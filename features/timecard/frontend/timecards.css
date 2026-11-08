@@ -1,7 +1,3 @@
-/* Timecard runs wider than the 1600px page cap, but stops before wide screens stretch its tables. */
-.page-container:has(.paycom-page) {
-  max-width: 1800px;
-}
 .paycom-page .page-heading {
   margin-bottom: 24px;
 }

@@ -1,5 +1,9 @@
+/* Its panels side by side as the page widens, as a page of Settings sets its cards. */
 .security-settings {
-  max-width: 900px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--card-column)), 1fr));
+  align-items: start;
+  gap: 28px;
 }
 .security-panel {
   padding: 25px;
@@ -11,7 +15,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 20px;
-  margin-bottom: 28px;
 }
 .security-panel-heading {
   display: flex;
@@ -86,9 +89,6 @@ button.security-quiet:hover {
   border-radius: 10px;
   background: var(--card);
   overflow: hidden;
-}
-.security-mfa {
-  margin-bottom: 28px;
 }
 .security-factor-row {
   align-items: flex-start;
