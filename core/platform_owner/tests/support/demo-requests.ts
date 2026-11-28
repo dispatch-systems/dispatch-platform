@@ -88,9 +88,11 @@ export async function delivered(f: Fixture, to: string, raw: string) {
     forward: async (to: string) => void forwarded.push(to),
     setReject: () => undefined,
   } as unknown as ForwardableEmailMessage;
-  // The Worker reaches the platform by its address, which a fixture's requests go to.
+  // The Worker reaches the platform by its address, which a fixture's requests go to: its one
+  // request is handed to the fixture, which makes its own the usual way.
   const reach = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
+    globalThis.fetch = reach;
     const answer = await f.request(
       new URL(String(input)).pathname,
       JSON.parse(String(init?.body)),
