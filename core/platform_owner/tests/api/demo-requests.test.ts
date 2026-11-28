@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { demo, fixture } from '../../../shell/tests/support/support.js';
-import { asked, fromSite } from '../support/demo-requests.js';
+import { capturedMail } from '../../../shell/tests/support/mail-support.js';
+import { INBOX, REPLIES, asked, delivered, email, fromSite } from '../support/demo-requests.js';
 
 test('a request the site signed is kept once for the platform owners, who are emailed it, say where it stands and delete it', async (t) => {
   const f = await fixture();
@@ -92,10 +95,243 @@ test('a request the site signed is kept once for the platform owners, who are em
     (await requests()).map((request: { name: string }) => request.name),
     ['Maria Alvarez'],
   );
+  // The deleted one's own notice left the mail log with it.
   assert.equal(
     (await owner.read('/api/platform/mail')).filter(
       (mail: { kind: string }) => mail.kind === 'demo_request',
     ).length,
-    notices.length,
+    notices.length - 1,
   );
+});
+
+test('the owner replies to a request by email, and what they answer joins its conversation', async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const owner = await f.client();
+  assert.equal((await fromSite(f, asked('a'))).status, 200);
+  assert.equal((await fromSite(f, asked('b', { name: 'Luis Carrasco' }))).status, 200);
+  const requests = () => owner.read('/api/platform/demo-requests');
+  const waiting = () => owner.read('/api/platform/demo-requests/new');
+  const [luis, maria] = await requests();
+  assert.equal(maria.heardAt, maria.receivedAt);
+  await owner.post(`/api/platform/demo-requests/${luis.id}/status`, { status: 'declined' });
+  const conversation = () => owner.read(`/api/platform/demo-requests/${maria.id}/messages`);
+  const reply = (text: unknown, id = maria.id) =>
+    owner.post(`/api/platform/demo-requests/${id}/reply`, { text });
+  assert.deepEqual([(await conversation()).replies, (await conversation()).messages], [true, []]);
+
+  // A reply is something to send, to a request there is.
+  assert.equal((await reply('   ')).status, 400);
+  assert.equal((await reply('x'.repeat(10_001))).status, 400);
+  const long = await reply('"'.repeat(8000));
+  assert.deepEqual([long.status, long.value.error], [400, 'demo_reply_too_long']);
+  assert.equal((await reply('Hello', 'dmr_none')).status, 404);
+
+  // The first moves a new request on, and goes from the replies address, to be answered at an
+  // address of the request's own.
+  const first = await reply('Hi Maria, does Thursday at 2 PM work?');
+  assert.equal(first.status, 200);
+  const [said] = first.value.conversation.messages;
+  assert.deepEqual(
+    [said.mine, said.author === first.value.conversation.you, said.body, said.attachments],
+    [true, true, 'Hi Maria, does Thursday at 2 PM work?', 0],
+  );
+  // A reply of the owner's leaves the requests in their order.
+  assert.deepEqual(
+    first.value.requests.map((request: { name: string }) => request.name),
+    ['Luis Carrasco', 'Maria Alvarez'],
+  );
+  assert.deepEqual(
+    [first.value.requests[1].status, first.value.requests[1].latest, await waiting()],
+    ['contacted', { text: 'Hi Maria, does Thursday at 2 PM work?', mine: true }, 0],
+  );
+  const sent = (await capturedMail(f.root, asked('a').email)) as unknown as Record<string, string>;
+  assert.deepEqual(
+    [sent.from, sent.subject, sent.text, sent.html, sent.headers],
+    [
+      REPLIES,
+      '[Dispatch Dev] Your Dispatch demo request',
+      'Hi Maria, does Thursday at 2 PM work?',
+      undefined,
+      undefined,
+    ],
+  );
+  assert.match(sent.replyTo!, /^contact\+[0-9a-f]{20}@dispatch\.test$/);
+  // Delivered, the conversation says so.
+  for (let tries = 0; (await conversation()).messages[0].delivery !== 'sent'; tries++) {
+    assert(tries < 100, 'the reply was never marked sent');
+    await new Promise((done) => setTimeout(done, 100));
+  }
+
+  // Their answer, as the mail Worker passes it on: kept once, without what it quotes, unread,
+  // and emailed to the owners.
+  const answer = email(
+    'Thursday works. Can my ops manager join?\r\n\r\nOn Tue, Nov 24, 2026 at 1:40 PM Dispatch <contact@dispatch.test> wrote:\r\n> Hi Maria, does Thursday at 2 PM work?',
+    'answer-1',
+  );
+  assert.deepEqual(await delivered(f, sent.replyTo!, answer), []);
+  assert.deepEqual(await delivered(f, sent.replyTo!, answer), []);
+  const theirs = (await conversation()).messages;
+  assert.deepEqual(
+    theirs
+      .slice(1)
+      .map((message: Record<string, unknown>) => [
+        message.mine,
+        message.author,
+        message.body,
+        message.delivery,
+      ]),
+    [[false, 'maria@northline.example', 'Thursday works. Can my ops manager join?', 'sent']],
+  );
+  // Their answer brings the request to the top, as of when they wrote it.
+  const [answered, below] = await requests();
+  assert.deepEqual(
+    [answered.name, below.name, answered.heardAt > answered.receivedAt],
+    ['Maria Alvarez', 'Luis Carrasco', true],
+  );
+  assert.deepEqual(
+    [answered.unread, answered.latest, answered.status, await waiting()],
+    [true, { text: 'Thursday works. Can my ops manager join?', mine: false }, 'contacted', 1],
+  );
+  assert.equal(
+    (await owner.read('/api/platform/mail')).filter(
+      (mail: { kind: string }) => mail.kind === 'demo_answer',
+    ).length,
+    1,
+  );
+  // Read as far as that answer, it no longer waits on the owner. Read only as far as something
+  // else, as when another answer came after the page last looked, it still does.
+  const read = (through: unknown) =>
+    owner.post(`/api/platform/demo-requests/${maria.id}/read`, { through });
+  assert.equal((await read(undefined)).status, 400);
+  const earlier = await read(theirs[0].id);
+  assert.deepEqual([earlier.status, earlier.value[0].unread, await waiting()], [200, true, 1]);
+  const through = await read(theirs[1].id);
+  assert.deepEqual([through.status, through.value[0].unread, await waiting()], [200, false, 0]);
+
+  // The next reply answers theirs, so mail apps show the two together.
+  assert.equal((await reply('Of course, bring them along.')).status, 200);
+  const next = (await capturedMail(f.root, asked('a').email, sent.text)) as unknown as Record<
+    string,
+    unknown
+  >;
+  assert.deepEqual(
+    [next.subject, next.replyTo, next.headers],
+    [
+      '[Dispatch Dev] Re: Your Dispatch demo request',
+      sent.replyTo,
+      {
+        'In-Reply-To': '<answer-1@northline.example>',
+        References: '<answer-1@northline.example>',
+      },
+    ],
+  );
+
+  // What isn't an answer goes on to whoever reads the address: mail to the address itself, to a
+  // token no request has, and what a machine wrote.
+  assert.deepEqual(await delivered(f, REPLIES, email('Do you have a brochure?', 'other-1')), [
+    INBOX,
+  ]);
+  const unknown = 'contact+00000000000000000000@dispatch.test';
+  assert.deepEqual(await delivered(f, unknown, email('Hello?', 'other-2')), [INBOX]);
+  const away = email('I am out of the office.', 'other-3', { 'Auto-Submitted': 'auto-replied' });
+  assert.deepEqual(await delivered(f, sent.replyTo!, away), [INBOX]);
+  assert.equal((await conversation()).messages.length, 3);
+  // An answer is kept without the email it answers quoted beneath, however the mail app that
+  // wrote it sets a quotation off, and whole when it is nothing but one.
+  const quoting = [
+    'Sounds good.\r\n\r\nOn Nov 24, 2026, at 1:40 PM, DSPDispatch\r\n<contact@dispatch.test> wrote:\r\n\r\nHi Maria',
+    'Sounds good.\r\n\r\n________________________________\r\nFrom: DSPDispatch <contact@dispatch.test>\r\nSent: Tuesday\r\n\r\nHi Maria',
+    'Sounds good.\r\n\r\n-----Original Message-----\r\nFrom: DSPDispatch\r\n\r\nHi Maria',
+    '> Hi Maria, does Thursday at 2 PM work?',
+  ];
+  for (const [at, text] of quoting.entries())
+    assert.deepEqual(await delivered(f, sent.replyTo!, email(text, `quoting-${at}`)), []);
+  assert.deepEqual(
+    (await conversation()).messages.slice(3).map((message: { body: string }) => message.body),
+    ['Sounds good.', 'Sounds good.', 'Sounds good.', '> Hi Maria, does Thursday at 2 PM work?'],
+  );
+  // One that came with a file and says nothing is an answer too: the file is counted, not kept.
+  const filed = [
+    'From: Maria Alvarez <maria@northline.example>',
+    'Subject: Re: Your Dispatch demo request',
+    'Message-ID: <filed-1@northline.example>',
+    'MIME-Version: 1.0',
+    'Content-Type: multipart/mixed; boundary="part"',
+    '',
+    '--part',
+    'Content-Type: application/pdf; name="stations.pdf"',
+    'Content-Disposition: attachment; filename="stations.pdf"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    'JVBERi0xLjQK',
+    '--part--',
+    '',
+  ].join('\r\n');
+  assert.deepEqual(await delivered(f, sent.replyTo!, filed), []);
+  const withFile = (await conversation()).messages.at(-1);
+  assert.deepEqual([withFile.body, withFile.attachments], ['', 1]);
+  assert.deepEqual((await requests())[0].latest, { text: '', mine: false });
+  // An email with no ID of its own is known by what it holds, and kept once all the same.
+  const unnamed = [
+    'From: Maria Alvarez <maria@northline.example>',
+    'Subject: Re: Your Dispatch demo request',
+    'Content-Type: text/plain; charset=utf-8',
+    '',
+    'No ID on this one.',
+  ].join('\r\n');
+  assert.deepEqual(await delivered(f, sent.replyTo!, unnamed), []);
+  assert.deepEqual(await delivered(f, sent.replyTo!, unnamed), []);
+  assert.deepEqual(
+    (await conversation()).messages.slice(-2).map((message: { body: string }) => message.body),
+    ['', 'No ID on this one.'],
+  );
+  // One that says nothing and came with nothing isn't.
+  assert.deepEqual(await delivered(f, sent.replyTo!, email('   ', 'empty-1')), [INBOX]);
+  // Nothing unsigned is taken as an answer.
+  const unsigned = await f.request('/demo-replies', {
+    token: sent.replyTo!.slice(8, 28),
+    from: 'maria@northline.example',
+    text: 'Hello',
+    messageId: null,
+    attachments: 0,
+  });
+  assert.deepEqual([unsigned.status, unsigned.value.error], [401, 'demo_request_unsigned']);
+
+  // Deleted, the request's conversation is gone with every email about it the outbox held, sent
+  // or waiting, a notice of an answer among them, and an answer to it finds no request.
+  const db = new DatabaseSync(path.join(f.root, 'data/platform/accounts.sqlite'), {
+    timeout: 5000,
+  });
+  t.after(() => db.close());
+  const count = (sql: string) => Number(db.prepare(sql).get(maria.id)!.count);
+  const about =
+    '(SELECT mail_id FROM demo_messages WHERE request_id=?1 UNION SELECT mail_id FROM demo_notices WHERE request_id=?1)';
+  const held = () => count(`SELECT count(*) count FROM outbox WHERE id IN ${about}`);
+  const mailed = held();
+  // Its two replies, and the notices of its answers, all sent by now or soon to be.
+  assert(mailed > 2);
+  // A notice still waiting, as when email is failing: far from due, to an owner there is.
+  db.prepare(
+    "INSERT INTO outbox(id,encrypted_message,available_at,created_at,kind,user_id) SELECT 'mail_waiting','waiting',?,?,'demo_answer',id FROM users WHERE platform_owner=1 LIMIT 1",
+  ).run(Date.now() + 86_400_000, Date.now());
+  db.prepare("INSERT INTO demo_notices(mail_id,request_id) VALUES ('mail_waiting',?)").run(
+    maria.id,
+  );
+  assert.equal(held(), mailed + 1);
+  assert.equal((await owner.post(`/api/platform/demo-requests/${maria.id}/delete`)).status, 200);
+  assert.equal((await owner.get(`/api/platform/demo-requests/${maria.id}/messages`)).status, 404);
+  assert.deepEqual(
+    [
+      count('SELECT count(*) count FROM demo_messages WHERE request_id=?'),
+      count('SELECT count(*) count FROM demo_notices WHERE request_id=?'),
+      count('SELECT count(*) count FROM demo_requests WHERE id=? AND reply_token IS NOT NULL'),
+      count("SELECT count(*) count FROM outbox WHERE id='mail_waiting' AND ?1=?1"),
+      count(
+        "SELECT count(*) count FROM outbox WHERE kind IN ('demo_reply','demo_answer') AND ?1=?1",
+      ),
+    ],
+    [0, 0, 0, 0, 0],
+  );
+  assert.deepEqual(await delivered(f, sent.replyTo!, email('Are you there?', 'answer-2')), [INBOX]);
 });

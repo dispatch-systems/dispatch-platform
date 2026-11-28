@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Columns3, List } from 'lucide-react';
 import type { DemoRequest, DemoStatus } from '../../api/index.js';
-import { deleteDemoRequest, setDemoRequestStatus, useDemoRequests } from '../../api/client.js';
+import {
+  countDemoRequests,
+  deleteDemoRequest,
+  setDemoRequestStatus,
+  useDemoRequests,
+} from '../../api/client.js';
 import { useFillsWindow } from '../../../shell/frontend/runtime/fills.js';
 import { useUpdateState } from '../../../shell/frontend/runtime/navigation-state.js';
 import {
@@ -46,8 +51,15 @@ const watchNarrow = (changed: () => void) => {
 };
 const useNarrow = () => useSyncExternalStore(watchNarrow, () => matchMedia(narrow).matches);
 
+/** How often the requests are read again, in ms: an answer shows within that of arriving. */
+const POLL_MS = 20_000;
+
 export function NewClientsPage() {
-  const { data, error, refresh } = useDemoRequests(60_000);
+  const { data, error, refresh } = useDemoRequests(POLL_MS);
+  // The sidebar's count follows each reading of them.
+  useEffect(() => {
+    if (data) countDemoRequests(data);
+  }, [data]);
   const phone = useNarrow();
   useFillsWindow(wide);
   const [view, setView] = useState<View>(() =>
@@ -127,10 +139,12 @@ export function NewClientsPage() {
   const request = (titled: boolean) =>
     chosen && (
       <Request
+        key={chosen.id}
         request={chosen}
         titled={titled}
         setStatus={(of, status) => void change.run(of, status)}
         remove={setDeleting}
+        heard={refresh}
       />
     );
   return (

@@ -47,6 +47,70 @@ pub struct DemoRequest {
     pub message: String,
     pub status: DemoStatus,
     pub received_at: String,
+    /// When they last wrote: their latest answer, or the request itself. The list is in this
+    /// order, so an answer brings its request to the top.
+    pub heard_at: String,
+    /// Whether they have answered since the owner last read the conversation.
+    pub unread: bool,
+    /// The last thing either wrote since the request, where anything was.
+    pub latest: Option<DemoLatest>,
+}
+/// The start of the last message of a request's conversation, for the list of requests.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "core/platform_owner/api/generated/"))]
+pub struct DemoLatest {
+    pub text: String,
+    /// Whether the owner wrote it, not whoever asked.
+    pub mine: bool,
+}
+crate::text_enum! {
+    /// How sending a reply went.
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "ts", ts(export_to = "core/platform_owner/api/generated/"))]
+        pub enum DemoDelivery {
+        Sending => "sending",
+        Sent => "sent",
+        Failed => "failed",
+    }
+}
+/// One message of a request's conversation: a reply of the owner's, or an answer of theirs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "core/platform_owner/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct DemoMessage {
+    pub id: String,
+    /// Whether an owner wrote it, not whoever asked.
+    pub mine: bool,
+    /// The owner who wrote it, by name, or the address an answer came from.
+    pub author: String,
+    pub body: String,
+    /// How many files an answer came with. None is kept.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub attachments: i64,
+    /// How sending a reply went. An answer was sent by whoever wrote it.
+    pub delivery: DemoDelivery,
+    pub written_at: String,
+}
+/// What was written about a request since it came, the oldest first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "core/platform_owner/api/generated/"))]
+pub struct DemoConversation {
+    /// Whether the owner can reply from here: an address to send from is set, and email is on.
+    pub replies: bool,
+    /// The name replies of the owner reading it are kept under, which the page calls "You".
+    pub you: String,
+    pub messages: Vec<DemoMessage>,
+}
+/// What a reply changes: every request as it now stands, and the conversation replied in.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "core/platform_owner/api/generated/"))]
+pub struct DemoReplied {
+    pub requests: Vec<DemoRequest>,
+    pub conversation: DemoConversation,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

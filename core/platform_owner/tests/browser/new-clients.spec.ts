@@ -1,5 +1,6 @@
 import { test, expect, login } from '../../../shell/tests/support/fixtures.js';
-import { asked, fromSite } from '../support/demo-requests.js';
+import { capturedMail } from '../../../shell/tests/support/mail-support.js';
+import { asked, delivered, email as answer, fromSite } from '../support/demo-requests.js';
 
 test('New Clients opens a request beside its list, keeps a status it is given, shows the same requests as a board, and deletes one', async ({
   page,
@@ -17,12 +18,10 @@ test('New Clients opens a request beside its list, keeps a status it is given, s
   await expect(sidebar.getByLabel('2 new')).toBeVisible();
   await sidebar.click();
 
-  // The newest is open beside the list until another is chosen, and its reply goes to its
-  // address whole.
+  // The newest is open beside the list until another is chosen, and the link that writes to its
+  // address takes the address whole.
   const newest = page.getByRole('region', { name: 'Luis Carrasco' });
-  const reply = new URL(
-    (await newest.getByRole('link', { name: 'Reply by email' }).getAttribute('href'))!,
-  );
+  const reply = new URL((await newest.getByRole('link', { name: email }).getAttribute('href'))!);
   expect([decodeURIComponent(reply.pathname), reply.search]).toEqual([email, '']);
   await page.getByRole('button', { name: /Maria Alvarez/ }).click();
   const open = page.getByRole('region', { name: 'Maria Alvarez' });
@@ -63,4 +62,55 @@ test('New Clients opens a request beside its list, keeps a status it is given, s
   await expect(page.getByText('Request deleted', { exact: true })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Maria Alvarez/ })).toHaveCount(0);
+});
+
+test('New Clients keeps the conversation of a request: the owner replies from the page, and their answer arrives unread', async ({
+  page,
+  dispatch: f,
+}) => {
+  await fromSite(f, asked('a'));
+  await fromSite(f, asked('b', { name: 'Luis Carrasco', dsp: 'Ironwood Parcel', message: '' }));
+  await login(page);
+  const sidebar = page.getByRole('link', { name: /New Clients/ });
+  await sidebar.click();
+  const row = page.getByRole('button', { name: /Maria Alvarez/ });
+  await row.click();
+  const open = page.getByRole('region', { name: 'Maria Alvarez' });
+  const box = open.getByLabel('Reply to Maria');
+  const send = open.getByRole('button', { name: 'Send' });
+
+  // What is written and not sent is still there after a look at another request.
+  await expect(send).toBeDisabled();
+  await box.fill('Hi Maria, does Thursday at 2 PM work?');
+  await page.getByRole('button', { name: /Luis Carrasco/ }).click();
+  await expect(
+    page.getByRole('region', { name: 'Luis Carrasco' }).getByLabel(/Reply to/),
+  ).toHaveValue('');
+  await row.click();
+  await expect(box).toHaveValue('Hi Maria, does Thursday at 2 PM work?');
+
+  // Sent, it is in the conversation as the owner's own, the box is empty, the request has been
+  // contacted, and its row says what was last written.
+  await send.click();
+  await expect(box).toHaveValue('');
+  const said = open.getByRole('article').filter({ hasText: 'Hi Maria, does Thursday' });
+  await expect(said.getByText('You', { exact: true })).toBeVisible();
+  await expect(open.getByLabel('Status')).toHaveValue('contacted');
+  await expect(row).toContainText('You: Hi Maria, does Thursday at 2 PM work?');
+  await expect(sidebar.getByLabel('1 new')).toBeVisible();
+
+  // Their answer arrives while the owner is elsewhere: the request waits on them again, until
+  // opening it reads the answer, under their name.
+  const sent = (await capturedMail(f.root, asked('a').email)) as unknown as { replyTo: string };
+  await page.getByRole('button', { name: /Luis Carrasco/ }).click();
+  await delivered(f, sent.replyTo, answer('Thursday works. Can my ops manager join?', 'answer-1'));
+  await page.reload();
+  await expect(sidebar.getByLabel('2 new')).toBeVisible();
+  await expect(row).toContainText('Thursday works. Can my ops manager join?');
+  // It is at the top of the list, above a request that came later.
+  await expect(page.locator('.client-list li').first()).toContainText('Maria Alvarez');
+  await row.click();
+  const theirs = open.getByRole('article').filter({ hasText: 'Thursday works.' });
+  await expect(theirs.getByText('Maria Alvarez')).toBeVisible();
+  await expect(sidebar.getByLabel('1 new')).toBeVisible();
 });

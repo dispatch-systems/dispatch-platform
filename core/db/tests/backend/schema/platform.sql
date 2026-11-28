@@ -9,7 +9,9 @@ CREATE TABLE authenticator_apps ( user_id TEXT PRIMARY KEY REFERENCES users(id) 
 CREATE TABLE backup_rules ( id TEXT PRIMARY KEY, dsp_id TEXT NOT NULL, position INTEGER NOT NULL, on_days TEXT NOT NULL CHECK(on_days IN ('week', 'month')), days INTEGER NOT NULL DEFAULT 0, dates INTEGER NOT NULL DEFAULT 0, last_day INTEGER NOT NULL DEFAULT 0, times TEXT, every INTEGER, from_time TEXT, to_time TEXT, keep TEXT NOT NULL CHECK(keep IN ('forever', 'for', 'last')), keep_count INTEGER, keep_unit TEXT CHECK(keep_unit IN ('day', 'week', 'month', 'year')), skipped TEXT NOT NULL DEFAULT '[]', next_run INTEGER );
 CREATE TABLE backup_schedules ( dsp_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, revision INTEGER NOT NULL DEFAULT 0, generation TEXT NOT NULL );
 CREATE TABLE backups ( id TEXT PRIMARY KEY, dsp_id TEXT NOT NULL, rule_id TEXT, requested_by TEXT, status TEXT NOT NULL CHECK(status IN ('queued', 'running', 'succeeded', 'failed')), created_at INTEGER NOT NULL, finished_at INTEGER, expires_at INTEGER, keep_last INTEGER, skipped TEXT NOT NULL DEFAULT '[]', size INTEGER, files TEXT, error TEXT );
-CREATE TABLE demo_requests ( id TEXT PRIMARY KEY, submission TEXT NOT NULL UNIQUE, name TEXT NOT NULL, email TEXT NOT NULL, dsp_name TEXT NOT NULL, message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'new', received_at TEXT NOT NULL , deleted_at TEXT);
+CREATE TABLE demo_messages ( id TEXT PRIMARY KEY, request_id TEXT NOT NULL REFERENCES demo_requests(id), direction TEXT NOT NULL, author TEXT NOT NULL, body TEXT NOT NULL, attachments INTEGER NOT NULL DEFAULT 0, email_key TEXT, message_id TEXT, mail_id TEXT, state TEXT NOT NULL DEFAULT 'sent', written_at TEXT NOT NULL, UNIQUE (request_id, email_key) );
+CREATE TABLE demo_notices ( mail_id TEXT PRIMARY KEY, request_id TEXT NOT NULL REFERENCES demo_requests(id) );
+CREATE TABLE demo_requests ( id TEXT PRIMARY KEY, submission TEXT NOT NULL UNIQUE, name TEXT NOT NULL, email TEXT NOT NULL, dsp_name TEXT NOT NULL, message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'new', received_at TEXT NOT NULL , deleted_at TEXT, reply_token TEXT, unread INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE driver_codes ( code TEXT PRIMARY KEY, dsp_id TEXT NOT NULL, created_at TEXT NOT NULL );
 CREATE TABLE dsp_deletions ( dsp_id TEXT PRIMARY KEY, started_at TEXT NOT NULL , code TEXT, custom_id TEXT);
 CREATE TABLE dsp_features ( dsp_id TEXT NOT NULL REFERENCES dsps(id), feature TEXT NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), changed_by TEXT, changed_at TEXT NOT NULL, shown INTEGER NOT NULL DEFAULT 1 CHECK (shown IN (0, 1)), beta INTEGER NOT NULL DEFAULT 0 CHECK (beta IN (0, 1)), PRIMARY KEY(dsp_id,feature) );
@@ -55,6 +57,10 @@ CREATE INDEX audit_dsp_time ON audit(dsp_id,id DESC);
 CREATE INDEX backup_rules_dsp ON backup_rules(dsp_id, position);
 CREATE INDEX backups_dsp ON backups(dsp_id, created_at DESC);
 CREATE INDEX backups_status ON backups(status);
+CREATE INDEX demo_messages_mail ON demo_messages(mail_id) WHERE mail_id IS NOT NULL;
+CREATE INDEX demo_messages_request ON demo_messages(request_id, written_at);
+CREATE INDEX demo_notices_request ON demo_notices(request_id);
+CREATE UNIQUE INDEX demo_requests_reply_token ON demo_requests(reply_token) WHERE reply_token IS NOT NULL;
 CREATE UNIQUE INDEX dsps_code ON dsps(code);
 CREATE UNIQUE INDEX dsps_custom_id ON dsps(custom_id);
 CREATE INDEX invitations_dsp_owner ON invitations(dsp_id,role,expires_at DESC) WHERE used_at IS NULL;
@@ -84,3 +90,4 @@ CREATE INDEX support_tickets_reporter ON support_tickets(reporter_scope,reporter
 CREATE INDEX support_tickets_status ON support_tickets(status,updated_at DESC);
 CREATE INDEX throttle_expiry ON throttle(reset_at);
 CREATE INDEX throttle_namespace_expiry ON throttle(namespace, reset_at);
+CREATE TRIGGER demo_requests_deleted AFTER UPDATE OF deleted_at ON demo_requests WHEN NEW.deleted_at IS NOT NULL BEGIN DELETE FROM outbox WHERE id IN (SELECT mail_id FROM demo_messages WHERE request_id=NEW.id) OR id IN (SELECT mail_id FROM demo_notices WHERE request_id=NEW.id); DELETE FROM demo_messages WHERE request_id=NEW.id; DELETE FROM demo_notices WHERE request_id=NEW.id; UPDATE demo_requests SET reply_token=NULL,unread=0 WHERE id=NEW.id; END;

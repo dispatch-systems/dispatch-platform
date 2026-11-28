@@ -10,7 +10,15 @@ interface Settings {
   name: string;
   origin: string;
   sender: string;
+  /** Where an owner's own messages come from and answers to them arrive, when it takes any. */
+  replies?: string;
+  /** Who reads what arrives at `replies` that the platform doesn't take. */
+  forward?: string;
 }
+
+const address = (value: string) =>
+  value.length <= 254 &&
+  /^[-\w.+]+@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i.test(value);
 
 /** The committed configurations are examples; only this private copy names a deployment. */
 export function mailConfig(settings: Settings) {
@@ -27,11 +35,13 @@ export function mailConfig(settings: Settings) {
     origin.password
   )
     throw new Error('A canonical HTTPS origin is required');
-  if (
-    settings.sender.length > 254 ||
-    !/^[-\w.+]+@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i.test(settings.sender)
-  )
-    throw new Error('A single sender email address is required');
+  if (!address(settings.sender)) throw new Error('A single sender email address is required');
+  const { replies, forward } = settings;
+  // Answers come back to the replies address with a token after a `+`, so it has none itself.
+  if (replies !== undefined && (!address(replies) || replies.includes('+')))
+    throw new Error('The replies address must be a single email address without a +');
+  if (forward !== undefined && (!address(forward) || !replies))
+    throw new Error('Forwarding needs a replies address and a single email address to forward to');
   const file = path.join(
     root,
     'services/cloudflare-mail',
@@ -43,11 +53,15 @@ export function mailConfig(settings: Settings) {
     ...template.config,
     name: settings.name,
     main: path.join(root, 'services/cloudflare-mail/worker.ts'),
-    send_email: [{ name: 'EMAIL', allowed_sender_addresses: [settings.sender] }],
+    send_email: [
+      { name: 'EMAIL', allowed_sender_addresses: [settings.sender, ...(replies ? [replies] : [])] },
+    ],
     vars: {
       DISPATCH_ENVIRONMENT: settings.environment,
       DISPATCH_ORIGIN: settings.origin,
       MAIL_FROM: settings.sender,
+      ...(replies ? { REPLIES_FROM: replies } : {}),
+      ...(forward ? { REPLIES_FORWARD_TO: forward } : {}),
     },
   };
 }
@@ -62,7 +76,10 @@ export function writeMailConfig(output: string, settings: Settings) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { values } = parseArgs({
     options: Object.fromEntries(
-      ['environment', 'name', 'origin', 'sender', 'output'].map((key) => [key, { type: 'string' }]),
+      ['environment', 'name', 'origin', 'sender', 'replies', 'forward', 'output'].map((key) => [
+        key,
+        { type: 'string' },
+      ]),
     ),
   });
   const read = (key: string) => {
@@ -75,6 +92,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     name: read('name'),
     origin: read('origin'),
     sender: read('sender'),
+    ...(typeof values.replies === 'string' ? { replies: values.replies } : {}),
+    ...(typeof values.forward === 'string' ? { forward: values.forward } : {}),
   });
   process.stdout.write('Private mail configuration written. No Worker was deployed.\n');
 }

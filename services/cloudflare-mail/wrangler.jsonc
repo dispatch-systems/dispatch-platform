@@ -10,13 +10,17 @@
   "send_email": [
     {
       "name": "EMAIL",
-      "allowed_sender_addresses": ["no-reply@dev.dispatch.test"],
+      "allowed_sender_addresses": ["no-reply@dev.dispatch.test", "contact@dev.dispatch.test"],
     },
   ],
   "vars": {
     "DISPATCH_ENVIRONMENT": "preview",
     "DISPATCH_ORIGIN": "https://dev.dispatch.test",
     "MAIL_FROM": "no-reply@dev.dispatch.test",
+    // Where an owner's own messages come from and answers to them arrive, and who reads what
+    // arrives there that the platform doesn't take.
+    "REPLIES_FROM": "contact@dev.dispatch.test",
+    "REPLIES_FORWARD_TO": "inbox@example.test",
   },
   "observability": {
     "enabled": true,

@@ -1,4 +1,7 @@
 import { createHmac } from 'node:crypto';
+import type { ForwardableEmailMessage } from '@cloudflare/workers-types';
+import worker from '../../../../services/cloudflare-mail/worker.js';
+import type { Env } from '../../../../services/cloudflare-mail/worker-configuration.js';
 import type { fixture } from '../../../shell/tests/support/support.js';
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -36,3 +39,71 @@ export const fromSite = (
       .digest('hex')}`,
     ...headers,
   });
+
+/** Where a fixture server's replies come from (`FIXTURE_ADDRESS`), and who reads the rest. */
+export const REPLIES = 'contact@dispatch.test';
+export const INBOX = 'inbox@example.test';
+
+/** An email as it arrives: `text` from whoever asked, under the ID `id`, with `headers` of its own. */
+export const email = (text: string, id: string, headers: Record<string, string> = {}) =>
+  [
+    'From: Maria Alvarez <maria@northline.example>',
+    'Subject: Re: Your Dispatch demo request',
+    `Message-ID: <${id}@northline.example>`,
+    ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`),
+    'Content-Type: text/plain; charset=utf-8',
+    '',
+    text,
+  ].join('\r\n');
+
+/**
+ * Delivers `raw` to the address `to` as Cloudflare does: to the mail Worker, which passes an
+ * answer on to the fixture's platform, signed with the token the two share. Says who the Worker
+ * forwarded it to instead, when it did.
+ */
+export async function delivered(f: Fixture, to: string, raw: string) {
+  const env = {
+    DISPATCH_ENVIRONMENT: 'preview',
+    DISPATCH_ORIGIN: 'https://admin.dispatch.test',
+    MAIL_FROM: 'no-reply@dispatch.test',
+    REPLIES_FROM: REPLIES,
+    REPLIES_FORWARD_TO: INBOX,
+    MAIL_TOKEN: SECRET,
+  } as Env;
+  const forwarded: string[] = [];
+  const message = {
+    from: 'maria@northline.example',
+    to,
+    headers: new Headers(
+      raw
+        .split('\r\n\r\n')[0]!
+        .split('\r\n')
+        .map((line): [string, string] => {
+          const named = line.indexOf(': ');
+          return [line.slice(0, named), line.slice(named + 2)];
+        }),
+    ),
+    raw: new Response(raw).body,
+    rawSize: raw.length,
+    forward: async (to: string) => void forwarded.push(to),
+    setReject: () => undefined,
+  } as unknown as ForwardableEmailMessage;
+  // The Worker reaches the platform by its address, which a fixture's requests go to: its one
+  // request is handed to the fixture, which makes its own the usual way.
+  const reach = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    globalThis.fetch = reach;
+    const answer = await f.request(
+      new URL(String(input)).pathname,
+      JSON.parse(String(init?.body)),
+      Object.fromEntries(new Headers(init?.headers)),
+    );
+    return Response.json(answer.value, { status: answer.status });
+  };
+  try {
+    await worker.email(message, env);
+  } finally {
+    globalThis.fetch = reach;
+  }
+  return forwarded;
+}

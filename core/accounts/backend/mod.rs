@@ -16,7 +16,7 @@ use crate::{
     db::{Db, FromRow, Row, Store, flag, iso, now, s},
     ensure,
     foundation::{config::Site, crypto, validate as v},
-    server::mail::templates as email,
+    server::mail::{Envelope, templates as email},
     tenancy::api::types::DspStatus,
 };
 use rusqlite::params;
@@ -64,6 +64,15 @@ const ACCEPTED_INVITATION: &str = "SELECT i.email,i.dsp_id dspId,COALESCE(r.name
     WHERE i.hash=? AND i.used_at IS NOT NULL AND i.expires_at>?";
 
 /// What a queued message is for. Diagnostics joins it back to the invitation or account.
+/// What the outbox files a message under: its kind, and whichever of an invitation, an account
+/// and a DSP it is for.
+#[derive(Clone, Copy)]
+struct Filed<'a> {
+    kind: &'a str,
+    invitation: Option<&'a str>,
+    user: Option<&'a str>,
+    dsp: Option<&'a str>,
+}
 enum MailContext<'a> {
     Invitation {
         hash: &'a str,
@@ -308,25 +317,59 @@ impl Store {
         mail: &email::Message,
         context: MailContext,
     ) -> Result<()> {
-        ensure(self.config.mail_available(), "email_unavailable", 503)?;
-        let (text, html) = (&mail.text, Some(&mail.html));
-        let subject = if self.config.environment.is_preview() {
-            format!("[Dispatch Dev] {}", mail.subject)
-        } else {
-            mail.subject.clone()
-        };
-        let id = crypto::id("mail")?;
-        let encrypted = crypto::encrypt(
-            &self.key,
-            &id,
-            &json!({"to":to,"subject":subject,"text":text,"html":html,"environment":self.config.environment.as_str(),"origin":self.config.origin}),
-        )?;
+        self.queued_mail(dsp, to, mail, context).map(drop)
+    }
+    /// Queues `mail` as `queue_mail` does, and gives the outbox's ID for it.
+    fn queued_mail(
+        &self,
+        dsp: Option<&str>,
+        to: &str,
+        mail: &email::Message,
+        context: MailContext,
+    ) -> Result<String> {
         let (kind, invitation, user) = match context {
             MailContext::Invitation { hash } => ("invitation", Some(hash), None),
             MailContext::Reset { user } => ("reset", None, Some(user)),
             MailContext::PlatformNotice { kind, user } => (kind, None, Some(user)),
             MailContext::Feature { kind, user } => (kind, None, Some(user)),
         };
+        let content = json!({"text":mail.text,"html":mail.html});
+        let filed = Filed {
+            kind,
+            invitation,
+            user,
+            dsp,
+        };
+        self.queue(to, &mail.subject, content, &filed)
+    }
+    /// Queues a message to `to`, filed as `filed` says, and gives the outbox's ID for it.
+    /// `content` holds its text and whatever else delivering it takes; who it goes to, its
+    /// subject and where it came from are added here.
+    fn queue(
+        &self,
+        to: &str,
+        subject: &str,
+        mut content: Value,
+        filed: &Filed<'_>,
+    ) -> Result<String> {
+        let Filed {
+            kind,
+            invitation,
+            user,
+            dsp,
+        } = *filed;
+        ensure(self.config.mail_available(), "email_unavailable", 503)?;
+        let subject = if self.config.environment.is_preview() {
+            format!("[Dispatch Dev] {subject}")
+        } else {
+            subject.to_owned()
+        };
+        content["to"] = json!(to);
+        content["subject"] = json!(subject);
+        content["environment"] = json!(self.config.environment.as_str());
+        content["origin"] = json!(self.config.origin);
+        let id = crypto::id("mail")?;
+        let encrypted = crypto::encrypt(&self.key, &id, &content)?;
         // Invitation traffic has its own ceiling; recovery keeps reserved capacity.
         ensure(
             self.platform.count(
@@ -342,7 +385,31 @@ impl Store {
             params![id, encrypted, now(), kind, invitation, user, dsp],
         )?;
         self.mail_queued();
-        Ok(())
+        Ok(id)
+    }
+    /// Emails someone who has no account what an owner wrote them, as plain text, from the
+    /// address `envelope` names in place of the one every automated email comes from, and gives
+    /// the outbox's ID for it. It is queued as every email is: retried and listed in the
+    /// platform owner's mail log, under `kind`.
+    pub fn email_outside(
+        &self,
+        kind: &str,
+        envelope: &Envelope<'_>,
+        to: &str,
+        subject: &str,
+        text: &str,
+    ) -> Result<String> {
+        let mut content = json!({"text":text,"from":envelope.from,"replyTo":envelope.reply_to});
+        if let Some(answered) = envelope.answering {
+            content["headers"] = json!({"In-Reply-To":answered,"References":answered});
+        }
+        let filed = Filed {
+            kind,
+            invitation: None,
+            user: None,
+            dsp: None,
+        };
+        self.queue(to, subject, content, &filed)
     }
 
     /// Emails a member what a feature wrote them, of its own `kind`, named
@@ -376,10 +443,17 @@ impl Store {
     /// Emails every active platform owner a notice of `kind`, a word without a dot,
     /// `message` written for each address, when email is on. What it reports has already
     /// happened, so a notice that cannot be queued is noted in the log and never fails the
-    /// caller. One still waiting is sent only while its owner is an active platform owner.
-    pub fn notify_platform_owners(&self, kind: &str, message: impl Fn(&str) -> email::Message) {
+    /// caller. One still waiting is sent only while its owner is an active platform owner. It
+    /// gives the outbox's ID for each notice queued, for a caller that files them under what
+    /// they are about.
+    pub fn notify_platform_owners(
+        &self,
+        kind: &str,
+        message: impl Fn(&str) -> email::Message,
+    ) -> Vec<String> {
+        let mut queued = Vec::new();
         if !self.config.mail_available() {
-            return;
+            return queued;
         }
         let skipped = |error: Error| {
             crate::foundation::observability::event(
@@ -393,14 +467,19 @@ impl Store {
             [],
         ) {
             Ok(owners) => owners,
-            Err(error) => return skipped(error),
+            Err(error) => {
+                skipped(error);
+                return queued;
+            }
         };
         for (user, to) in owners {
             let mail = message(&to);
             let context = MailContext::PlatformNotice { kind, user: &user };
-            if let Err(error) = self.queue_mail(None, &to, &mail, context) {
-                skipped(error);
+            match self.queued_mail(None, &to, &mail, context) {
+                Ok(id) => queued.push(id),
+                Err(error) => skipped(error),
             }
         }
+        queued
     }
 }
