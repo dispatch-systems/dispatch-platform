@@ -181,7 +181,9 @@ fn written(text: &str) -> String {
             || (line.starts_with("On ")
                 && (says_who_wrote(line) || lines.get(at + 1).is_some_and(|next| says_who_wrote(next))))
     };
-    let end = (0..lines.len()).find(|&at| quotes(at)).unwrap_or(lines.len());
+    let end = (0..lines.len())
+        .find(|&at| quotes(at))
+        .unwrap_or(lines.len());
     let own = lines[..end].join("\n");
     let kept = if own.trim().is_empty() { &text } else { &own };
     kept.trim().chars().take(MESSAGE_MOST).collect()

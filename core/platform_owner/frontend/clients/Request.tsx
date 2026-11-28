@@ -16,7 +16,7 @@ const mailto = (email: string) => `mailto:${encodeURIComponent(email)}`;
 const drafts = new Map<string, string>();
 // Whether the owner replies from the page, as the last conversation read said: the next request
 // opens with the right foot at once.
-let repliesHere: boolean | undefined;
+const last: { replies?: boolean } = {};
 /** How often an open conversation looks for more, in ms: sooner while a reply is being sent. */
 const SETTLED = 10_000;
 const SENDING = 2_000;
@@ -56,7 +56,10 @@ export function Request({
   const messages = data?.messages ?? [];
   const beingSent = messages.some((message) => message.delivery === 'sending');
   useEffect(() => hurry(beingSent), [beingSent]);
-  if (data) repliesHere = data.replies;
+  const repliesHere = data?.replies ?? last.replies;
+  useEffect(() => {
+    if (data) last.replies = data.replies;
+  }, [data]);
   // Open, an answer is read.
   useEffect(() => {
     if (request.unread) void readDemoRequest(request.id).catch(() => undefined);
