@@ -61,14 +61,14 @@ export const email = (text: string, id: string, headers: Record<string, string> 
 
 /**
  * Delivers `raw` to the address `to` as Cloudflare does: to the mail Worker, which passes an
- * answer on to the fixture's platform, signed with answers' secret, unless `bindings` set the
- * Worker's otherwise. Says who the Worker forwarded it to instead, when it did.
+ * answer on to the fixture's platform, signed with answers' secret or the one `bindings` give
+ * the Worker in its place. Says who the Worker forwarded it to instead, when it did.
  */
 export async function delivered(
   f: Fixture,
   to: string,
   raw: string,
-  bindings: Partial<Record<keyof Env, string | undefined>> = {},
+  bindings: { REPLIES_SECRET?: string | undefined } = {},
 ) {
   const env = {
     DISPATCH_ENVIRONMENT: 'preview',
