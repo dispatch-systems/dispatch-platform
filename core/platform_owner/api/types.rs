@@ -47,6 +47,9 @@ pub struct DemoRequest {
     pub message: String,
     pub status: DemoStatus,
     pub received_at: String,
+    /// When they last wrote: their latest answer, or the request itself. The list is in this
+    /// order, so an answer brings its request to the top.
+    pub heard_at: String,
     /// Whether they have answered since the owner last read the conversation.
     pub unread: bool,
     /// The last thing either wrote since the request, where anything was.

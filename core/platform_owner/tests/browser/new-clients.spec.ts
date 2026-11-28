@@ -107,6 +107,8 @@ test('New Clients keeps the conversation of a request: the owner replies from th
   await page.reload();
   await expect(sidebar.getByLabel('2 new')).toBeVisible();
   await expect(row).toContainText('Thursday works. Can my ops manager join?');
+  // It is at the top of the list, above a request that came later.
+  await expect(page.locator('.client-list li').first()).toContainText('Maria Alvarez');
   await row.click();
   const theirs = open.getByRole('article').filter({ hasText: 'Thursday works.' });
   await expect(theirs.getByText('Maria Alvarez')).toBeVisible();

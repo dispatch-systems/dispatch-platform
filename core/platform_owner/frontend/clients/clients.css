@@ -228,6 +228,15 @@
 .client-body small.client-failed {
   color: var(--destructive);
 }
+.client-body article > header button {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font-size: 12.5px;
+  font-weight: 550;
+}
 .client-body p {
   margin: 8px 0 0;
   font-size: 15.5px;
@@ -255,10 +264,13 @@
   align-items: center;
   gap: 10px;
 }
+/* The box grows with what is written in it, up to a third of the window. */
 .client-compose textarea {
   display: block;
   width: 100%;
   min-height: 76px;
+  max-height: 34vh;
+  field-sizing: content;
   resize: none;
 }
 .client-compose > div {

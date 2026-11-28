@@ -63,7 +63,7 @@ export function Inbox({
                   <span className="client-row">
                     <span className="client-line">
                       <strong>{request.name}</strong>
-                      <small>{time(request.receivedAt, zone)}</small>
+                      <small>{time(request.heardAt, zone)}</small>
                     </span>
                     <span className="client-line">
                       <span>{request.dsp}</span>

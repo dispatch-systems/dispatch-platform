@@ -106,9 +106,12 @@ test('the owner replies to a request by email, and what they answer joins its co
   t.after(f.close);
   const owner = await f.client();
   assert.equal((await fromSite(f, asked('a'))).status, 200);
+  assert.equal((await fromSite(f, asked('b', { name: 'Luis Carrasco' }))).status, 200);
   const requests = () => owner.read('/api/platform/demo-requests');
   const waiting = () => owner.read('/api/platform/demo-requests/new');
-  const [maria] = await requests();
+  const [luis, maria] = await requests();
+  assert.equal(maria.heardAt, maria.receivedAt);
+  await owner.post(`/api/platform/demo-requests/${luis.id}/status`, { status: 'declined' });
   const conversation = () => owner.read(`/api/platform/demo-requests/${maria.id}/messages`);
   const reply = (text: unknown, id = maria.id) =>
     owner.post(`/api/platform/demo-requests/${id}/reply`, { text });
@@ -130,8 +133,13 @@ test('the owner replies to a request by email, and what they answer joins its co
     [said.mine, said.author === first.value.conversation.you, said.body, said.attachments],
     [true, true, 'Hi Maria, does Thursday at 2 PM work?', 0],
   );
+  // A reply of the owner's leaves the requests in their order.
   assert.deepEqual(
-    [first.value.requests[0].status, first.value.requests[0].latest, await waiting()],
+    first.value.requests.map((request: { name: string }) => request.name),
+    ['Luis Carrasco', 'Maria Alvarez'],
+  );
+  assert.deepEqual(
+    [first.value.requests[1].status, first.value.requests[1].latest, await waiting()],
     ['contacted', { text: 'Hi Maria, does Thursday at 2 PM work?', mine: true }, 0],
   );
   const sent = (await capturedMail(f.root, asked('a').email)) as unknown as Record<string, string>;
@@ -172,7 +180,12 @@ test('the owner replies to a request by email, and what they answer joins its co
       ]),
     [[false, 'maria@northline.example', 'Thursday works. Can my ops manager join?', 'sent']],
   );
-  const [answered] = await requests();
+  // Their answer brings the request to the top, as of when they wrote it.
+  const [answered, below] = await requests();
+  assert.deepEqual(
+    [answered.name, below.name, answered.heardAt > answered.receivedAt],
+    ['Maria Alvarez', 'Luis Carrasco', true],
+  );
   assert.deepEqual(
     [answered.unread, answered.latest, answered.status, await waiting()],
     [true, { text: 'Thursday works. Can my ops manager join?', mine: false }, 'contacted', 1],
@@ -215,6 +228,20 @@ test('the owner replies to a request by email, and what they answer joins its co
   const away = email('I am out of the office.', 'other-3', { 'Auto-Submitted': 'auto-replied' });
   assert.deepEqual(await delivered(f, sent.replyTo!, away), [INBOX]);
   assert.equal((await conversation()).messages.length, 3);
+  // An answer is kept without the email it answers quoted beneath, however the mail app that
+  // wrote it sets a quotation off, and whole when it is nothing but one.
+  const quoting = [
+    'Sounds good.\r\n\r\nOn Nov 24, 2026, at 1:40 PM, DSPDispatch\r\n<contact@dispatch.test> wrote:\r\n\r\nHi Maria',
+    'Sounds good.\r\n\r\n________________________________\r\nFrom: DSPDispatch <contact@dispatch.test>\r\nSent: Tuesday\r\n\r\nHi Maria',
+    'Sounds good.\r\n\r\n-----Original Message-----\r\nFrom: DSPDispatch\r\n\r\nHi Maria',
+    '> Hi Maria, does Thursday at 2 PM work?',
+  ];
+  for (const [at, text] of quoting.entries())
+    assert.deepEqual(await delivered(f, sent.replyTo!, email(text, `quoting-${at}`)), []);
+  assert.deepEqual(
+    (await conversation()).messages.slice(3).map((message: { body: string }) => message.body),
+    ['Sounds good.', 'Sounds good.', 'Sounds good.', '> Hi Maria, does Thursday at 2 PM work?'],
+  );
   // Nothing unsigned is taken as an answer.
   const unsigned = await f.request('/demo-replies', {
     token: sent.replyTo!.slice(8, 28),

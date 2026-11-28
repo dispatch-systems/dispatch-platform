@@ -200,6 +200,7 @@ impl FromRow for DemoRequest {
             message: row.get("message")?,
             status: row.get("status")?,
             received_at: row.get("received_at")?,
+            heard_at: row.get("heard_at")?,
             unread: row.get("unread")?,
             latest: latest.map(|text| DemoLatest {
                 // On one line, as a row of the list shows it.
@@ -282,15 +283,18 @@ impl Store {
             })
         });
     }
-    /// Every request the owner hasn't deleted, the newest first, each with the start of the last
-    /// message of its conversation.
+    /// Every request the owner hasn't deleted, each with the start of the last message of its
+    /// conversation, the one they wrote in last first: a request as it comes, and again when
+    /// they answer.
     pub fn demo_requests(&self) -> Result<Vec<DemoRequest>> {
         self.platform.query_as(
             "SELECT r.id,r.name,r.email,r.dsp_name,r.message,r.status,r.received_at,r.unread,\
-             m.body latest,m.direction latest_direction FROM demo_requests r \
+             m.body latest,m.direction latest_direction,COALESCE((SELECT max(written_at) \
+             FROM demo_messages WHERE request_id=r.id AND direction='in'),r.received_at) heard_at \
+             FROM demo_requests r \
              LEFT JOIN demo_messages m ON m.rowid=(SELECT rowid FROM demo_messages \
              WHERE request_id=r.id ORDER BY written_at DESC,rowid DESC LIMIT 1) \
-             WHERE r.deleted_at IS NULL ORDER BY r.received_at DESC,r.id DESC",
+             WHERE r.deleted_at IS NULL ORDER BY heard_at DESC,r.id DESC",
             [],
         )
     }
@@ -310,8 +314,13 @@ impl Store {
         Ok(DemoConversation {
             replies: replies_from(&self.config).is_some(),
             you: reader.name(),
+            // A reply still to be sent that the outbox no longer holds won't be: it waited
+            // there too long, or an owner dropped it from the mail log.
             messages: self.platform.query_as(
-                "SELECT id,direction,author,body,attachments,state,written_at FROM demo_messages \
+                "SELECT id,direction,author,body,attachments,written_at,\
+                 CASE WHEN state='sending' AND NOT EXISTS \
+                 (SELECT 1 FROM outbox WHERE outbox.id=demo_messages.mail_id) \
+                 THEN 'failed' ELSE state END state FROM demo_messages \
                  WHERE request_id=? ORDER BY written_at,rowid",
                 [id],
             )?,

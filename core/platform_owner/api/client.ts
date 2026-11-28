@@ -57,13 +57,16 @@ export const useNewDemoRequests = (poll = 0) => useCachedData<number>(newDemoReq
  */
 export const useDemoConversation = (id: string, poll = 0, latest?: string) =>
   useCachedData<DemoConversation>(demoConversation(id), poll, latest);
-/** Shows every request as the server now holds them, on the page and in the sidebar's count. */
-function showDemoRequests(all: DemoRequest[]) {
-  dataCache.put(demoRequests, all);
+/** Shows the sidebar's count as `all`, every request the server holds, makes it. */
+export const countDemoRequests = (all: DemoRequest[]) =>
   dataCache.put(
     newDemoRequests,
     all.filter((request) => request.status === 'new' || request.unread).length,
   );
+/** Shows every request as the server now holds them, on the page and in the sidebar's count. */
+function showDemoRequests(all: DemoRequest[]) {
+  dataCache.put(demoRequests, all);
+  countDemoRequests(all);
 }
 // The change under way, if any: the next waits for it.
 let changing: Promise<void> = Promise.resolve();
@@ -86,8 +89,18 @@ export const setDemoRequestStatus = (id: string, status: DemoStatus) =>
   postDemoRequests(`${id}/status`, { status });
 /** Deletes a request, with everything it held. */
 export const deleteDemoRequest = (id: string) => postDemoRequests(`${id}/delete`, {});
-/** Says the owner has read what a request's conversation holds. */
-export const readDemoRequest = (id: string) => postDemoRequests(`${id}/read`, {});
+/**
+ * Says the owner has read what a request's conversation holds. The page shows it read at once;
+ * the server's answer, or the next read of the requests, puts right whatever that got wrong.
+ */
+export function readDemoRequest(id: string) {
+  const all = dataCache.peek(demoRequests).data as DemoRequest[] | undefined;
+  if (all)
+    showDemoRequests(
+      all.map((request) => (request.id === id ? { ...request, unread: false } : request)),
+    );
+  return postDemoRequests(`${id}/read`, {});
+}
 /** Emails whoever asked what the owner wrote, and keeps it in the request's conversation. */
 export const replyToDemoRequest = (id: string, text: string) =>
   changeDemoRequests(async () => {

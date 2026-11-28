@@ -187,8 +187,11 @@ export default {
     try {
       const result = await env.EMAIL.send({
         ...own,
-        // The name keeps "no-reply@" from being all a reader of an automated email sees.
-        from: { name: 'Dispatch', email: own.from ?? env.MAIL_FROM },
+        // An owner's own message comes from the product by the name its site goes by. On an
+        // automated email, the name keeps "no-reply@" from being all a reader sees.
+        from: own.from
+          ? { name: 'DSPDispatch', email: own.from }
+          : { name: 'Dispatch', email: env.MAIL_FROM },
         to: message.to,
         subject: message.subject,
         text: message.text,

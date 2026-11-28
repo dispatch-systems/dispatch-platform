@@ -31,7 +31,7 @@ export function Board({ all, choose }: { all: DemoRequest[]; choose: (id: string
                   </span>
                 </span>
                 {latest(request) && <span className="client-preview">{latest(request)}</span>}
-                <small>{time(request.receivedAt, zone)}</small>
+                <small>{time(request.heardAt, zone)}</small>
               </button>
             ))}
           </section>

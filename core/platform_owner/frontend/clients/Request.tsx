@@ -18,10 +18,13 @@ const drafts = new Map<string, string>();
 // opens with the right foot at once.
 let repliesHere: boolean | undefined;
 /** How often an open conversation looks for more, in ms: sooner while a reply is being sent. */
-const SETTLED = 30_000;
-const SENDING = 3_000;
+const SETTLED = 10_000;
+const SENDING = 2_000;
 /** The longest reply the box takes. */
 const MOST = 8000;
+/** The start of a message as the list of requests shows it: on one line, 140 characters. */
+const start = (body: string) =>
+  [...body.split(/\s+/).filter(Boolean).join(' ')].slice(0, 140).join('');
 
 /**
  * One request in full: who asked, for which DSP and where it stands, then its conversation, what
@@ -33,12 +36,15 @@ export function Request({
   titled = false,
   setStatus,
   remove,
+  heard,
 }: {
   request: DemoRequest;
   titled?: boolean;
   setStatus: (request: DemoRequest, status: DemoStatus) => void;
   /** Asks to delete it; the page confirms first. */
   remove: (request: DemoRequest) => void;
+  /** Says the conversation holds more than the list of requests has heard of. */
+  heard: () => void;
 }) {
   const zone = deviceTimezone();
   const [hurried, hurry] = useState(false);
@@ -55,6 +61,14 @@ export function Request({
   useEffect(() => {
     if (request.unread) void readDemoRequest(request.id).catch(() => undefined);
   }, [request.id, request.unread]);
+  // When this conversation reads an answer before the list of requests has, the list is read
+  // again: its row, its place and the count show the answer at once.
+  const newest = messages.at(-1);
+  const read = newest && `${newest.mine}:${start(newest.body)}`;
+  const listed = request.latest && `${request.latest.mine}:${request.latest.text}`;
+  useEffect(() => {
+    if (read !== undefined && read !== listed) heard();
+  }, [read, listed, heard]);
 
   const [text, setText] = useState(() => drafts.get(request.id) ?? ''),
     // A reply on its way to the server, shown as written until the conversation holds it.
@@ -77,15 +91,31 @@ export function Request({
       setLeaving(undefined);
     }
   });
+  const box = useRef<HTMLTextAreaElement>(null);
   const send = () => {
     const written = text.trim();
-    if (written && !reply.busy) void reply.run(written);
+    if (!written || reply.busy) return;
+    void reply.run(written);
+    // The box stays where the next thing is written.
+    box.current?.focus();
   };
-  // The newest message is the one in view.
+  // A reply that wasn't sent goes back in the box, to change or send again.
+  const again = (written: string) => {
+    write(written);
+    box.current?.focus();
+  };
+  // The newest message is the one in view: at once as the request opens, and gliding there as
+  // more is written.
   const body = useRef<HTMLDivElement>(null);
+  const shown = useRef(false);
+  const count = messages.length + (leaving ? 1 : 0);
   useEffect(() => {
-    body.current?.scrollTo({ top: body.current.scrollHeight });
-  }, [messages.length, leaving]);
+    const view = body.current;
+    if (!view) return;
+    const glide = shown.current && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    view.scrollTo({ top: view.scrollHeight, behavior: glide ? 'smooth' : 'auto' });
+    if (data) shown.current = true;
+  }, [count, data]);
 
   const first = request.name.split(' ')[0];
   const remover = (
@@ -139,7 +169,16 @@ export function Request({
               </strong>
               <small>{time(message.writtenAt, zone)}</small>
               {message.delivery === 'sending' && <small>Sending</small>}
-              {message.delivery === 'failed' && <small className="client-failed">Not sent</small>}
+              {message.delivery === 'failed' && (
+                <>
+                  <small className="client-failed">Not sent</small>
+                  {repliesHere && (
+                    <button type="button" onClick={() => again(message.body)}>
+                      Try again
+                    </button>
+                  )}
+                </>
+              )}
             </header>
             <p>{message.body}</p>
             {message.attachments > 0 && (
@@ -171,6 +210,7 @@ export function Request({
           }}
         >
           <textarea
+            ref={box}
             aria-label={`Reply to ${first}`}
             placeholder={`Reply to ${first}`}
             rows={3}

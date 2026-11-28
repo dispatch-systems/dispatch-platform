@@ -15,6 +15,11 @@ dsp: string,
  */
 message: string, status: DemoStatus, receivedAt: string,
 /**
+ * When they last wrote: their latest answer, or the request itself. The list is in this
+ * order, so an answer brings its request to the top.
+ */
+heardAt: string,
+/**
  * Whether they have answered since the owner last read the conversation.
  */
 unread: boolean,

@@ -178,7 +178,7 @@ test('Cloudflare Worker requires the private secret and matching environment bef
       html: message.html,
     },
     {
-      from: { name: 'Dispatch', email: env.REPLIES_FROM },
+      from: { name: 'DSPDispatch', email: env.REPLIES_FROM },
       replyTo: own.replyTo,
       headers: answered,
       to: message.to,
