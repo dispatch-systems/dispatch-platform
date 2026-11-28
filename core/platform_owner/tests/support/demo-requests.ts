@@ -78,7 +78,10 @@ export async function delivered(f: Fixture, to: string, raw: string) {
       raw
         .split('\r\n\r\n')[0]!
         .split('\r\n')
-        .map((line) => line.split(': ') as [string, string]),
+        .map((line): [string, string] => {
+          const named = line.indexOf(': ');
+          return [line.slice(0, named), line.slice(named + 2)];
+        }),
     ),
     raw: new Response(raw).body,
     rawSize: raw.length,

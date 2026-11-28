@@ -28,6 +28,25 @@ test('private mail config keeps the environment, sender restriction and secret b
   }
 });
 
+test('private mail config adds the replies address as a sender, and who reads the rest, only when given', () => {
+  const replies = 'contact@dev.example.test';
+  const forward = 'inbox@example.test';
+  const config = mailConfig({ ...settings, replies, forward });
+  assert.deepEqual(config.send_email, [
+    { name: 'EMAIL', allowed_sender_addresses: [settings.sender, replies] },
+  ]);
+  assert.deepEqual([config.vars.REPLIES_FROM, config.vars.REPLIES_FORWARD_TO], [replies, forward]);
+  const plain = mailConfig(settings);
+  assert.deepEqual(
+    [plain.vars.REPLIES_FROM, plain.vars.REPLIES_FORWARD_TO],
+    [undefined, undefined],
+  );
+  for (const bad of ['contact+token@dev.example.test', 'invalid', 'a@example.test,b@example.test'])
+    assert.throws(() => mailConfig({ ...settings, replies: bad }));
+  assert.throws(() => mailConfig({ ...settings, forward }));
+  assert.throws(() => mailConfig({ ...settings, replies, forward: 'invalid' }));
+});
+
 test('mail configuration rejects ambiguous origins, senders and environments before writing', () => {
   for (const origin of [
     'http://dev.example.test',
