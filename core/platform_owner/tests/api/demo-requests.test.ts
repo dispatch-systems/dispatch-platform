@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { demo, fixture } from '../../../shell/tests/support/support.js';
-import { asked, fromSite } from '../support/demo-requests.js';
+import { capturedMail } from '../../../shell/tests/support/mail-support.js';
+import { INBOX, REPLIES, asked, delivered, email, fromSite } from '../support/demo-requests.js';
 
 test('a request the site signed is kept once for the platform owners, who are emailed it, say where it stands and delete it', async (t) => {
   const f = await fixture();
@@ -98,4 +99,134 @@ test('a request the site signed is kept once for the platform owners, who are em
     ).length,
     notices.length,
   );
+});
+
+test('the owner replies to a request by email, and what they answer joins its conversation', async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const owner = await f.client();
+  assert.equal((await fromSite(f, asked('a'))).status, 200);
+  const requests = () => owner.read('/api/platform/demo-requests');
+  const waiting = () => owner.read('/api/platform/demo-requests/new');
+  const [maria] = await requests();
+  const conversation = () => owner.read(`/api/platform/demo-requests/${maria.id}/messages`);
+  const reply = (text: unknown, id = maria.id) =>
+    owner.post(`/api/platform/demo-requests/${id}/reply`, { text });
+  assert.deepEqual([(await conversation()).replies, (await conversation()).messages], [true, []]);
+
+  // A reply is something to send, to a request there is.
+  assert.equal((await reply('   ')).status, 400);
+  assert.equal((await reply('x'.repeat(10_001))).status, 400);
+  const long = await reply('"'.repeat(8000));
+  assert.deepEqual([long.status, long.value.error], [400, 'demo_reply_too_long']);
+  assert.equal((await reply('Hello', 'dmr_none')).status, 404);
+
+  // The first moves a new request on, and goes from the replies address, to be answered at an
+  // address of the request's own.
+  const first = await reply('Hi Maria, does Thursday at 2 PM work?');
+  assert.equal(first.status, 200);
+  const [said] = first.value.conversation.messages;
+  assert.deepEqual(
+    [said.mine, said.author === first.value.conversation.you, said.body, said.attachments],
+    [true, true, 'Hi Maria, does Thursday at 2 PM work?', 0],
+  );
+  assert.deepEqual(
+    [first.value.requests[0].status, first.value.requests[0].latest, await waiting()],
+    ['contacted', { text: 'Hi Maria, does Thursday at 2 PM work?', mine: true }, 0],
+  );
+  const sent = (await capturedMail(f.root, asked('a').email)) as unknown as Record<string, string>;
+  assert.deepEqual(
+    [sent.from, sent.subject, sent.text, sent.html, sent.headers],
+    [
+      REPLIES,
+      '[Dispatch Dev] Your Dispatch demo request',
+      'Hi Maria, does Thursday at 2 PM work?',
+      undefined,
+      undefined,
+    ],
+  );
+  assert.match(sent.replyTo!, /^contact\+[0-9a-f]{20}@dispatch\.test$/);
+  // Delivered, the conversation says so.
+  for (let tries = 0; (await conversation()).messages[0].delivery !== 'sent'; tries++) {
+    assert(tries < 100, 'the reply was never marked sent');
+    await new Promise((done) => setTimeout(done, 100));
+  }
+
+  // Their answer, as the mail Worker passes it on: kept once, without what it quotes, unread,
+  // and emailed to the owners.
+  const answer = email(
+    'Thursday works. Can my ops manager join?\r\n\r\nOn Tue, Nov 24, 2026 at 1:40 PM Dispatch <contact@dispatch.test> wrote:\r\n> Hi Maria, does Thursday at 2 PM work?',
+    'answer-1',
+  );
+  assert.deepEqual(await delivered(f, sent.replyTo!, answer), []);
+  assert.deepEqual(await delivered(f, sent.replyTo!, answer), []);
+  const theirs = (await conversation()).messages;
+  assert.deepEqual(
+    theirs
+      .slice(1)
+      .map((message: Record<string, unknown>) => [
+        message.mine,
+        message.author,
+        message.body,
+        message.delivery,
+      ]),
+    [[false, 'maria@northline.example', 'Thursday works. Can my ops manager join?', 'sent']],
+  );
+  const [answered] = await requests();
+  assert.deepEqual(
+    [answered.unread, answered.latest, answered.status, await waiting()],
+    [true, { text: 'Thursday works. Can my ops manager join?', mine: false }, 'contacted', 1],
+  );
+  assert.equal(
+    (await owner.read('/api/platform/mail')).filter(
+      (mail: { kind: string }) => mail.kind === 'demo_answer',
+    ).length,
+    1,
+  );
+  // Read, it no longer waits on the owner.
+  const read = await owner.post(`/api/platform/demo-requests/${maria.id}/read`);
+  assert.deepEqual([read.status, read.value[0].unread, await waiting()], [200, false, 0]);
+
+  // The next reply answers theirs, so mail apps show the two together.
+  assert.equal((await reply('Of course, bring them along.')).status, 200);
+  const next = (await capturedMail(f.root, asked('a').email, sent.text)) as unknown as Record<
+    string,
+    unknown
+  >;
+  assert.deepEqual(
+    [next.subject, next.replyTo, next.headers],
+    [
+      '[Dispatch Dev] Re: Your Dispatch demo request',
+      sent.replyTo,
+      {
+        'In-Reply-To': '<answer-1@northline.example>',
+        References: '<answer-1@northline.example>',
+      },
+    ],
+  );
+
+  // What isn't an answer goes on to whoever reads the address: mail to the address itself, to a
+  // token no request has, and what a machine wrote.
+  assert.deepEqual(await delivered(f, REPLIES, email('Do you have a brochure?', 'other-1')), [
+    INBOX,
+  ]);
+  const unknown = 'contact+00000000000000000000@dispatch.test';
+  assert.deepEqual(await delivered(f, unknown, email('Hello?', 'other-2')), [INBOX]);
+  const away = email('I am out of the office.', 'other-3', { 'Auto-Submitted': 'auto-replied' });
+  assert.deepEqual(await delivered(f, sent.replyTo!, away), [INBOX]);
+  assert.equal((await conversation()).messages.length, 3);
+  // Nothing unsigned is taken as an answer.
+  const unsigned = await f.request('/demo-replies', {
+    token: sent.replyTo!.slice(8, 28),
+    from: 'maria@northline.example',
+    text: 'Hello',
+    messageId: null,
+    attachments: 0,
+  });
+  assert.deepEqual([unsigned.status, unsigned.value.error], [401, 'demo_request_unsigned']);
+
+  // Deleted, the request's conversation is gone, and an answer to it finds no request.
+  assert.equal((await owner.post(`/api/platform/demo-requests/${maria.id}/delete`)).status, 200);
+  assert.equal((await owner.get(`/api/platform/demo-requests/${maria.id}/messages`)).status, 404);
+  assert.deepEqual(await delivered(f, sent.replyTo!, email('Are you there?', 'answer-2')), [INBOX]);
 });

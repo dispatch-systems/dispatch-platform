@@ -94,8 +94,8 @@ fn delete(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
     Reply::of(&db.demo_requests()?)
 }
 
-fn conversation(db: &Store, _: &User, input: &Input) -> Result<Reply> {
-    Reply::of(&db.demo_conversation(input.param("id"))?)
+fn conversation(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
+    Reply::of(&db.demo_conversation(&owner.user, input.param("id"))?)
 }
 fn reply(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
     v::fields(&input.body, &["text"])?;
@@ -106,7 +106,7 @@ fn reply(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
     // The reply may have moved the request on and is now the last thing written about it.
     Reply::of(&DemoReplied {
         requests: db.demo_requests()?,
-        conversation: db.demo_conversation(id)?,
+        conversation: db.demo_conversation(&owner.user, id)?,
     })
 }
 fn mark_read(db: &Store, _: &User, input: &Input) -> Result<Reply> {

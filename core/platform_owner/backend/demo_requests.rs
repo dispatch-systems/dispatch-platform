@@ -303,12 +303,13 @@ impl Store {
         )?;
         Ok(new.map_or(0, |(count,)| count))
     }
-    /// What was written about a request since it came, the oldest first, and whether the owner
-    /// can reply from the page.
-    pub fn demo_conversation(&self, id: &str) -> Result<DemoConversation> {
+    /// What was written about a request since it came, the oldest first, for the owner `reader`,
+    /// and whether they can reply from the page.
+    pub fn demo_conversation(&self, reader: &PublicUser, id: &str) -> Result<DemoConversation> {
         self.demo_request_dsp(id)?;
         Ok(DemoConversation {
             replies: replies_from(&self.config).is_some(),
+            you: reader.name(),
             messages: self.platform.query_as(
                 "SELECT id,direction,author,body,attachments,state,written_at FROM demo_messages \
                  WHERE request_id=? ORDER BY written_at,rowid",

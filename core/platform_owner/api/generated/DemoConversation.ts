@@ -8,4 +8,8 @@ export type DemoConversation = {
 /**
  * Whether the owner can reply from here: an address to send from is set, and email is on.
  */
-replies: boolean, messages: Array<DemoMessage>, };
+replies: boolean,
+/**
+ * The name replies of the owner reading it are kept under, which the page calls "You".
+ */
+you: string, messages: Array<DemoMessage>, };

@@ -156,6 +156,7 @@ const phrases: AuditPhrases = {
   'settings.changed': (e) => ['changed ', strong(e.target ?? (e.detail || 'settings'))],
   'dsp.profile_completed': () => ['completed the DSP profile'],
   'demo_request.deleted': (e) => ['deleted the demo request from ', strong(e.target ?? 'a DSP')],
+  'demo_request.replied': (e) => ['replied to the demo request from ', strong(e.target ?? 'a DSP')],
   'demo_request.status_changed': (e) => [
     'marked the demo request from ',
     strong(e.target ?? 'a DSP'),

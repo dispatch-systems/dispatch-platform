@@ -37,7 +37,10 @@ const emailId = (value: unknown): value is string =>
  * Undefined, and the message isn't sent, when it names any address but the one for replies, or
  * asks for an answer anywhere but that address with a token.
  */
-function envelope(message: Record<string, unknown>, env: Env) {
+function envelope(
+  message: Record<string, unknown>,
+  env: Env,
+): { from?: string; replyTo?: string; headers?: Record<string, string> } | undefined {
   if (message.from == null) return {};
   const answered = (message.headers ?? {}) as Record<string, unknown>;
   const named = Object.keys(answered);

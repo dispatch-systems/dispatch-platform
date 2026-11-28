@@ -97,6 +97,8 @@ pub struct DemoMessage {
 pub struct DemoConversation {
     /// Whether the owner can reply from here: an address to send from is set, and email is on.
     pub replies: bool,
+    /// The name replies of the owner reading it are kept under, which the page calls "You".
+    pub you: String,
     pub messages: Vec<DemoMessage>,
 }
 /// What a reply changes: every request as it now stands, and the conversation replied in.

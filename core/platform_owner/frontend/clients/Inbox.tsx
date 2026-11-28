@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { DemoRequest, DemoStatus } from '../../api/index.js';
 import { deviceTimezone, time } from '../../../shell/frontend/lib/format.js';
 import { DspAvatar, Empty } from '../../../shell/frontend/ui/index.js';
+import { latest, waits } from './latest.js';
 import { Status } from './Status.js';
 import { statusLabels, statuses } from './statuses.js';
 
@@ -54,7 +55,7 @@ export function Inbox({
             {rows.map((request) => (
               <li key={request.id}>
                 <button
-                  className={request.status === 'new' ? 'unread' : undefined}
+                  className={waits(request) ? 'unread' : undefined}
                   aria-current={chosen?.id === request.id}
                   onClick={() => choose(request.id)}
                 >
@@ -68,7 +69,7 @@ export function Inbox({
                       <span>{request.dsp}</span>
                       <Status status={request.status} />
                     </span>
-                    <span className="client-preview">{request.message}</span>
+                    <span className="client-preview">{latest(request)}</span>
                   </span>
                 </button>
               </li>

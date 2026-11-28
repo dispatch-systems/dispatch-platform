@@ -114,6 +114,8 @@ test('Cloudflare Worker requires the private secret and matching environment bef
     DISPATCH_ENVIRONMENT: 'preview',
     DISPATCH_ORIGIN: 'https://dev.dispatch.test',
     MAIL_FROM: 'no-reply@dev.dispatch.test',
+    REPLIES_FROM: 'contact@dev.dispatch.test',
+    REPLIES_FORWARD_TO: 'inbox@example.test',
     MAIL_TOKEN: token,
     EMAIL: {
       send: async (message) => {
@@ -147,11 +149,38 @@ test('Cloudflare Worker requires the private secret and matching environment bef
     400,
   );
   assert.equal((await send({ ...message, text: 'a'.repeat(20000) })).status, 413);
+  // A message that names where it comes from is an owner's own, from the address replies are
+  // given, answered there with a request's token, and naming at most the email it answers.
+  const own = {
+    ...message,
+    from: env.REPLIES_FROM,
+    replyTo: 'contact+3f9a0c51d27b48e6a1f0@dev.dispatch.test',
+  };
+  const answered = { 'In-Reply-To': '<answer@example.com>', References: '<answer@example.com>' };
+  for (const refused of [
+    { ...message, from: 'spoof@example.com' },
+    { ...own, from: env.MAIL_FROM },
+    { ...own, replyTo: 'someone@example.com' },
+    { ...own, replyTo: env.REPLIES_FROM },
+    { ...own, headers: { ...answered, Bcc: 'someone@example.com' } },
+    { ...own, headers: { 'In-Reply-To': 'answer@example.com\r\nBcc: someone@example.com' } },
+  ])
+    assert.equal((await send(refused)).status, 400);
   assert.equal(sent.length, 0);
-  assert.equal((await send({ ...message, from: 'spoof@example.com' })).status, 200);
+  assert.equal((await send()).status, 200);
+  assert.equal((await send({ ...own, headers: answered })).status, 200);
   assert.deepEqual(sent, [
     {
       from: { name: 'Dispatch', email: env.MAIL_FROM },
+      to: message.to,
+      subject: message.subject,
+      text: message.text,
+      html: message.html,
+    },
+    {
+      from: { name: 'Dispatch', email: env.REPLIES_FROM },
+      replyTo: own.replyTo,
+      headers: answered,
       to: message.to,
       subject: message.subject,
       text: message.text,

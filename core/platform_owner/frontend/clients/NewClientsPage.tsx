@@ -127,6 +127,7 @@ export function NewClientsPage() {
   const request = (titled: boolean) =>
     chosen && (
       <Request
+        key={chosen.id}
         request={chosen}
         titled={titled}
         setStatus={(of, status) => void change.run(of, status)}
