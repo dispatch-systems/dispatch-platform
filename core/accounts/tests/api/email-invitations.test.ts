@@ -117,6 +117,7 @@ test('Cloudflare Worker requires the private secret and matching environment bef
     REPLIES_FROM: 'contact@dev.dispatch.test',
     REPLIES_FORWARD_TO: 'inbox@example.test',
     MAIL_TOKEN: token,
+    REPLIES_SECRET: 'synthetic-replies-secret-for-invite-tests',
     EMAIL: {
       send: async (message) => {
         sent.push(message);

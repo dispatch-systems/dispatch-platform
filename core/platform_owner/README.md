@@ -32,10 +32,17 @@ set, or email off, the page has no box to reply in and links to the owner's mail
 The mail Worker (`services/cloudflare-mail/`) sends it, and is where the mail service delivers
 what arrives at that address. An answer it passes on to `POST /demo-replies`, as JSON (`token`,
 `from`, `text`, `key`, `messageId` and `attachments`, a count), signed as the site signs a
-request but under the token the platform sends mail through the Worker with. `key` is what the
+request but under answers' own secret: `DEMO_REPLIES_SECRET`, at least 32 characters, under the
+same prefix, which the Worker holds as `REPLIES_SECRET`, apart from the token the platform sends
+mail through it with. With none set the address answers as if it weren't there, as
+`/demo-requests` does, and a Worker with none offers no answer. A Worker with a replies address
+is deployed only with that secret, which the configuration `npm run mail:configure` writes for one requires; one without
+needs none. `key` is what the
 email is known by, its own ID or, without one, a digest of it: an answer is kept once by it,
 however often it is offered, and the Worker offers one three times to a platform it can't
-reach. Everything else, and an answer the platform refuses or never takes, the Worker forwards
+reach. A reply names the answer it follows (`In-Reply-To` and `References`) only by an ID of the
+standard form the Worker sends (`email_id`), and goes without one after an answer with any
+other. Everything else, and an answer the platform refuses or never takes, the Worker forwards
 to whoever reads the address, so none is lost. An answer is kept without the email it quotes,
 at most 240 in an hour, and the owners are emailed it. A file that came with one is counted
 and not kept.

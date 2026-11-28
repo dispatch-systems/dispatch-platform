@@ -16,7 +16,7 @@ use crate::{
     db::{Db, FromRow, Row, Store, flag, iso, now, s},
     ensure,
     foundation::{config::Site, crypto, validate as v},
-    server::mail::{Envelope, templates as email},
+    server::mail::{Envelope, email_id, templates as email},
     tenancy::api::types::DspStatus,
 };
 use rusqlite::params;
@@ -400,7 +400,9 @@ impl Store {
         text: &str,
     ) -> Result<String> {
         let mut content = json!({"text":text,"from":envelope.from,"replyTo":envelope.reply_to});
-        if let Some(answered) = envelope.answering {
+        // One the mail Worker wouldn't send it naming, as an answer kept with an odd ID, it
+        // sends without.
+        if let Some(answered) = envelope.answering.filter(|id| email_id(id)) {
             content["headers"] = json!({"In-Reply-To":answered,"References":answered});
         }
         let filed = Filed {
