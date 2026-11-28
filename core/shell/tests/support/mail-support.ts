@@ -5,7 +5,7 @@ export async function capturedMail(
   root: string,
   to: string,
   previousText?: string,
-  { subject }: { subject?: string } = {},
+  { subject, text }: { subject?: string; text?: string } = {},
 ): Promise<{
   to: string;
   subject: string;
@@ -24,7 +24,8 @@ export async function capturedMail(
       if (
         message.to === to &&
         message.text !== previousText &&
-        (subject === undefined || message.subject === subject)
+        (subject === undefined || message.subject === subject) &&
+        (text === undefined || message.text === text)
       ) {
         assert.equal(fs.statSync(file).mode & 0o077, 0);
         return message;

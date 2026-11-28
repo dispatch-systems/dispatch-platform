@@ -36,6 +36,7 @@ test('private mail config adds the replies address as a sender, and who reads th
     { name: 'EMAIL', allowed_sender_addresses: [settings.sender, replies] },
   ]);
   assert.deepEqual([config.vars.REPLIES_FROM, config.vars.REPLIES_FORWARD_TO], [replies, forward]);
+  assert.deepEqual(config.secrets, { required: ['MAIL_TOKEN', 'REPLIES_SECRET'] });
   const plain = mailConfig(settings);
   assert.deepEqual(
     [plain.vars.REPLIES_FROM, plain.vars.REPLIES_FORWARD_TO],

@@ -56,6 +56,8 @@ export function mailConfig(settings: Settings) {
     send_email: [
       { name: 'EMAIL', allowed_sender_addresses: [settings.sender, ...(replies ? [replies] : [])] },
     ],
+    // A Worker that takes answers signs them with a secret of their own; one without needs none.
+    secrets: { required: ['MAIL_TOKEN', ...(replies ? ['REPLIES_SECRET'] : [])] },
     vars: {
       DISPATCH_ENVIRONMENT: settings.environment,
       DISPATCH_ORIGIN: settings.origin,

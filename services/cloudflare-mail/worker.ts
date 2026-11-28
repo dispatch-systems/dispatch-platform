@@ -7,7 +7,8 @@ import { timingSafeEqual } from 'node:crypto';
 // automated email comes from, or, for an owner's own message to someone outside, from the address
 // replies are given (REPLIES_FROM). In: mail to that address, which Email Routing hands here. An
 // answer to one of those messages was written to the address with a `+` and its request's token,
-// and goes to the platform; everything else goes on to whoever reads the address.
+// and goes to the platform, signed with answers' own secret (REPLIES_SECRET), where the Worker
+// has one; everything else goes on to whoever reads the address. MAIL_TOKEN only authorizes /send.
 
 const reply = (status: number, value: object) =>
   Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -29,7 +30,7 @@ function tokenOf(address: unknown, replies: string | undefined) {
   return /^[a-z0-9]{1,64}$/.test(token) ? token : undefined;
 }
 
-/** An email's ID as a header names it. */
+/** An email's ID as a header names it. The platform holds a reply to the same form (`email_id`). */
 const emailId = (value: unknown): value is string =>
   typeof value === 'string' && /^<[^\s<>]{1,900}>$/.test(value);
 
@@ -84,9 +85,9 @@ const words = (html: string) =>
 /**
  * Whether the platform took `message` as an answer to the request `token` names: sent as JSON,
  * signed as the platform checks it, with the time in seconds and the hex HMAC-SHA256 of
- * `v1:<time>:<body>` under the token the two already share.
+ * `v1:<time>:<body>` under `secret`, answers' own, which the two share.
  */
-async function passed(message: ForwardableEmailMessage, token: string, env: Env) {
+async function passed(message: ForwardableEmailMessage, token: string, secret: string, env: Env) {
   try {
     const raw = await new Response(message.raw as unknown as ReadableStream).arrayBuffer();
     const email = await PostalMime.parse(raw);
@@ -114,7 +115,7 @@ async function passed(message: ForwardableEmailMessage, token: string, env: Env)
     const encode = (value: string) => new TextEncoder().encode(value);
     const key = await crypto.subtle.importKey(
       'raw',
-      encode(env.MAIL_TOKEN),
+      encode(secret),
       { name: 'HMAC', hash: 'SHA-256' },
       false,
       ['sign'],
@@ -227,8 +228,10 @@ export default {
   },
   async email(message: ForwardableEmailMessage, env: Env): Promise<void> {
     const token = tokenOf(message.to, env.REPLIES_FROM);
-    const answer = token && message.rawSize <= MOST_RAW && !automatic(message.headers);
-    if (answer && (await passed(message, token, env))) return;
+    // With no secret to sign one with, the Worker offers the platform no answer.
+    const secret = env.REPLIES_SECRET;
+    const answer = token && secret && message.rawSize <= MOST_RAW && !automatic(message.headers);
+    if (answer && (await passed(message, token, secret, env))) return;
     // Not an answer, or one the platform didn't take: it reaches a person all the same.
     if (env.REPLIES_FORWARD_TO) await message.forward(env.REPLIES_FORWARD_TO);
     else message.setReject('Address not in use');

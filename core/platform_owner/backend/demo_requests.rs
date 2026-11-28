@@ -74,12 +74,12 @@ fn reply_address(from: &str, token: &str) -> String {
     let (local, domain) = from.split_once('@').unwrap_or((from, ""));
     format!("{local}+{token}@{domain}")
 }
-/// The secret the mail Worker signs each answer with: the token the platform sends mail
-/// through it with, which the two already share. None takes no answers.
+/// The secret the mail Worker signs each answer with, `DEMO_REPLIES_SECRET` under the
+/// environment's prefix, its `REPLIES_SECRET`: answers' own, apart from the token the platform
+/// sends mail through it with. None takes no answers.
 pub fn answers_secret(config: &Config) -> Option<String> {
     config
-        .mail_worker_token
-        .clone()
+        .setting("DEMO_REPLIES_SECRET")
         .filter(|secret| secret.len() >= SECRET_LEAST)
         .or_else(|| config.fixture.then(|| FIXTURE_SECRET.to_owned()))
 }

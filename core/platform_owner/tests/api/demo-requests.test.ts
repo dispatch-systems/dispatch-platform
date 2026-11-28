@@ -4,7 +4,15 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { demo, fixture } from '../../../shell/tests/support/support.js';
 import { capturedMail } from '../../../shell/tests/support/mail-support.js';
-import { INBOX, REPLIES, asked, delivered, email, fromSite } from '../support/demo-requests.js';
+import {
+  INBOX,
+  MAIL_TOKEN,
+  REPLIES,
+  asked,
+  delivered,
+  email,
+  fromSite,
+} from '../support/demo-requests.js';
 
 test('a request the site signed is kept once for the platform owners, who are emailed it, say where it stands and delete it', async (t) => {
   const f = await fixture();
@@ -105,7 +113,8 @@ test('a request the site signed is kept once for the platform owners, who are em
 });
 
 test('the owner replies to a request by email, and what they answer joins its conversation', async (t) => {
-  const f = await fixture();
+  // The platform knows the token it sends mail through the Worker with, which signs no answer.
+  const f = await fixture({ env: { DISPATCH_DEV_MAIL_WORKER_TOKEN: MAIL_TOKEN } });
   t.after(f.close);
   const owner = await f.client();
   assert.equal((await fromSite(f, asked('a'))).status, 200);
@@ -158,10 +167,13 @@ test('the owner replies to a request by email, and what they answer joins its co
   );
   assert.match(sent.replyTo!, /^contact\+[0-9a-f]{20}@dispatch\.test$/);
   // Delivered, the conversation says so.
-  for (let tries = 0; (await conversation()).messages[0].delivery !== 'sent'; tries++) {
-    assert(tries < 100, 'the reply was never marked sent');
-    await new Promise((done) => setTimeout(done, 100));
-  }
+  const marked = async (at: number) => {
+    for (let tries = 0; (await conversation()).messages[at].delivery !== 'sent'; tries++) {
+      assert(tries < 100, 'the reply was never marked sent');
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  };
+  await marked(0);
 
   // Their answer, as the mail Worker passes it on: kept once, without what it quotes, unread,
   // and emailed to the owners.
@@ -226,6 +238,19 @@ test('the owner replies to a request by email, and what they answer joins its co
       },
     ],
   );
+  // After an answer whose ID isn't in the standard form, which the mail Worker wouldn't send a
+  // reply naming, the next is sent naming none.
+  const odd = email('Thursday it is.', 'answer-odd').replace(
+    '<answer-odd@northline.example>',
+    'answer-odd@northline.example',
+  );
+  assert.deepEqual(await delivered(f, sent.replyTo!, odd), []);
+  assert.equal((await reply('See you Thursday.')).status, 200);
+  const after = (await capturedMail(f.root, asked('a').email, undefined, {
+    text: 'See you Thursday.',
+  })) as unknown as Record<string, unknown>;
+  assert.deepEqual([after.replyTo, after.headers], [sent.replyTo, undefined]);
+  await marked(4);
 
   // What isn't an answer goes on to whoever reads the address: mail to the address itself, to a
   // token no request has, and what a machine wrote.
@@ -236,7 +261,7 @@ test('the owner replies to a request by email, and what they answer joins its co
   assert.deepEqual(await delivered(f, unknown, email('Hello?', 'other-2')), [INBOX]);
   const away = email('I am out of the office.', 'other-3', { 'Auto-Submitted': 'auto-replied' });
   assert.deepEqual(await delivered(f, sent.replyTo!, away), [INBOX]);
-  assert.equal((await conversation()).messages.length, 3);
+  assert.equal((await conversation()).messages.length, 5);
   // An answer is kept without the email it answers quoted beneath, however the mail app that
   // wrote it sets a quotation off, and whole when it is nothing but one.
   const quoting = [
@@ -248,7 +273,7 @@ test('the owner replies to a request by email, and what they answer joins its co
   for (const [at, text] of quoting.entries())
     assert.deepEqual(await delivered(f, sent.replyTo!, email(text, `quoting-${at}`)), []);
   assert.deepEqual(
-    (await conversation()).messages.slice(3).map((message: { body: string }) => message.body),
+    (await conversation()).messages.slice(5).map((message: { body: string }) => message.body),
     ['Sounds good.', 'Sounds good.', 'Sounds good.', '> Hi Maria, does Thursday at 2 PM work?'],
   );
   // One that came with a file and says nothing is an answer too: the file is counted, not kept.
@@ -288,6 +313,14 @@ test('the owner replies to a request by email, and what they answer joins its co
   );
   // One that says nothing and came with nothing isn't.
   assert.deepEqual(await delivered(f, sent.replyTo!, email('   ', 'empty-1')), [INBOX]);
+  // Only answers' own secret signs one: an answer signed with the mail token, or offered by a
+  // Worker with no secret for answers, isn't kept, and reaches whoever reads the address.
+  const before = (await conversation()).messages.length;
+  const signedWith = (secret: string | undefined, id: string) =>
+    delivered(f, sent.replyTo!, email('Signed otherwise.', id), { REPLIES_SECRET: secret });
+  assert.deepEqual(await signedWith(MAIL_TOKEN, 'mail-token-1'), [INBOX]);
+  assert.deepEqual(await signedWith(undefined, 'no-secret-1'), [INBOX]);
+  assert.equal((await conversation()).messages.length, before);
   // Nothing unsigned is taken as an answer.
   const unsigned = await f.request('/demo-replies', {
     token: sent.replyTo!.slice(8, 28),

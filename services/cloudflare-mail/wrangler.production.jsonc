@@ -26,7 +26,9 @@
     "enabled": true,
     "head_sampling_rate": 1,
   },
+  // REPLIES_SECRET signs the answers passed to the platform, and is required only of a Worker
+  // with a replies address: mail:configure leaves it out of one without.
   "secrets": {
-    "required": ["MAIL_TOKEN"],
+    "required": ["MAIL_TOKEN", "REPLIES_SECRET"],
   },
 }

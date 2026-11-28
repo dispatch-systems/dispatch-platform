@@ -6,8 +6,11 @@ import type { fixture } from '../../../shell/tests/support/support.js';
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
-/** The secret a fixture server checks the site's requests against (`FIXTURE_SECRET`). */
+/** The secret a fixture server checks the site's requests and the Worker's answers against
+ * (`FIXTURE_SECRET`). */
 const SECRET = 'fixture-demo-requests-secret-0123456789';
+/** The token the platform sends mail through the Worker with, which signs no answer. */
+export const MAIL_TOKEN = 'fixture-mail-worker-token-0123456789abc';
 
 /** What a visitor fills in on the site's form, under the site's own ID for it, `id` at its end. */
 export const asked = (id: string, fields: Record<string, string> = {}) => ({
@@ -58,17 +61,24 @@ export const email = (text: string, id: string, headers: Record<string, string> 
 
 /**
  * Delivers `raw` to the address `to` as Cloudflare does: to the mail Worker, which passes an
- * answer on to the fixture's platform, signed with the token the two share. Says who the Worker
- * forwarded it to instead, when it did.
+ * answer on to the fixture's platform, signed with answers' secret or the one `bindings` give
+ * the Worker in its place. Says who the Worker forwarded it to instead, when it did.
  */
-export async function delivered(f: Fixture, to: string, raw: string) {
+export async function delivered(
+  f: Fixture,
+  to: string,
+  raw: string,
+  bindings: { REPLIES_SECRET?: string | undefined } = {},
+) {
   const env = {
     DISPATCH_ENVIRONMENT: 'preview',
     DISPATCH_ORIGIN: 'https://admin.dispatch.test',
     MAIL_FROM: 'no-reply@dispatch.test',
     REPLIES_FROM: REPLIES,
     REPLIES_FORWARD_TO: INBOX,
-    MAIL_TOKEN: SECRET,
+    MAIL_TOKEN,
+    REPLIES_SECRET: SECRET,
+    ...bindings,
   } as Env;
   const forwarded: string[] = [];
   const message = {

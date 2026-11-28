@@ -19,11 +19,29 @@ pub use delivery::mailer;
 
 /// Where a message that isn't an automated one comes from: the address it is sent from, the one
 /// an answer to it goes to, and the ID of the email it answers, where it answers one, so mail
-/// apps show the two together.
+/// apps show the two together. It names that email only by an ID of the standard form
+/// (`email_id`).
 pub struct Envelope<'a> {
     pub from: &'a str,
     pub reply_to: &'a str,
     pub answering: Option<&'a str>,
+}
+
+/// Whether `value` is an email's ID in the standard form a header names it by: `<`, then 1 to 900
+/// characters with no whitespace or angle brackets, then `>`. It is the form the mail Worker's
+/// `emailId` (`services/cloudflare-mail/worker.ts`) accepts, which refuses a message naming any
+/// other: its length is counted as JavaScript counts it, and whitespace is Rust's with U+FEFF,
+/// which JavaScript's `\s` counts too, so that what passes here passes there.
+pub fn email_id(value: &str) -> bool {
+    value
+        .strip_prefix('<')
+        .and_then(|id| id.strip_suffix('>'))
+        .is_some_and(|id| {
+            (1..=900).contains(&id.encode_utf16().count())
+                && !id
+                    .chars()
+                    .any(|c| c.is_whitespace() || c == '\u{feff}' || c == '<' || c == '>')
+        })
 }
 
 /// A queued message's delivery metadata; its encrypted payload stays private to mail.
