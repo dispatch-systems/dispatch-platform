@@ -88,17 +88,19 @@ async function passed(message: ForwardableEmailMessage, token: string, env: Env)
   try {
     const email = await PostalMime.parse(message.raw as unknown as ReadableStream);
     const text = (email.text ?? words(email.html ?? '')).trim().slice(0, MOST_TEXT);
-    if (!text) return false;
+    const attachments = Math.min(
+      99,
+      email.attachments.filter((file) => file.disposition !== 'inline').length,
+    );
+    // An answer says something, or came with a file.
+    if (!text && !attachments) return false;
     const from = email.from && 'address' in email.from ? email.from.address : undefined;
     const body = JSON.stringify({
       token,
       from: from || message.from,
       text,
       messageId: email.messageId || null,
-      attachments: Math.min(
-        99,
-        email.attachments.filter((file) => file.disposition !== 'inline').length,
-      ),
+      attachments,
     });
     const at = Math.floor(Date.now() / 1000);
     const encode = (value: string) => new TextEncoder().encode(value);

@@ -148,10 +148,18 @@ pub struct Answer {
 impl Answer {
     /// An answer's fields: the token of the address it was written to, the address it came
     /// from, its text, its email's own ID where it has one, and how many files came with it.
+    /// One that came with a file may say nothing.
     pub fn of(sent: &Value) -> Result<Self> {
         v::fields(sent, &["token", "from", "text", "messageId", "attachments"])?;
         let token = v::text(sent, "token", 1, 64)?;
         ensure(v::token(token, 64), "invalid_input", 400)?;
+        let text = v::text(sent, "text", 0, 100_000)?;
+        let attachments = v::integer(sent, "attachments", 0, 99)?;
+        ensure(
+            !text.trim().is_empty() || attachments > 0,
+            "invalid_input",
+            400,
+        )?;
         let message_id = match &sent["messageId"] {
             Value::Null => None,
             _ => Some(v::text(sent, "messageId", 1, 998)?.to_owned()),
@@ -159,9 +167,9 @@ impl Answer {
         Ok(Self {
             token: token.to_owned(),
             from: v::email(sent, "from")?,
-            text: v::text(sent, "text", 1, 100_000)?.to_owned(),
+            text: text.to_owned(),
             message_id,
-            attachments: v::integer(sent, "attachments", 0, 99)?,
+            attachments,
         })
     }
 }
@@ -316,14 +324,17 @@ impl Store {
         Ok(DemoConversation {
             replies: replies_from(&self.config).is_some(),
             you: reader.name(),
-            // A reply still to be sent that the outbox no longer holds won't be: it waited
-            // there too long, or an owner dropped it from the mail log.
+            // How sending a reply went is as the outbox has it while it holds the reply, so one
+            // an owner tries again from the mail log is being sent once more. Once it holds it
+            // no longer, a reply that was sent stays sent, and one still to be sent won't be:
+            // it waited there too long, or an owner dropped it.
             messages: self.platform.query_as(
-                "SELECT id,direction,author,body,attachments,written_at,\
-                 CASE WHEN state='sending' AND NOT EXISTS \
-                 (SELECT 1 FROM outbox WHERE outbox.id=demo_messages.mail_id) \
-                 THEN 'failed' ELSE state END state FROM demo_messages \
-                 WHERE request_id=? ORDER BY written_at,rowid",
+                "SELECT m.id,m.direction,m.author,m.body,m.attachments,m.written_at,\
+                 CASE WHEN o.status='pending' THEN 'sending' \
+                 WHEN o.status IN ('sent','failed') THEN o.status \
+                 WHEN m.state='sending' THEN 'failed' ELSE m.state END state \
+                 FROM demo_messages m LEFT JOIN outbox o ON o.id=m.mail_id \
+                 WHERE m.request_id=? ORDER BY m.written_at,m.rowid",
                 [id],
             )?,
         })
@@ -467,6 +478,13 @@ impl Store {
         let config = &self.config;
         let subject = format!("{dsp} answered");
         let url = format!("{}/#new-clients?request={id}", config.origin);
+        // One that came with a file may say nothing.
+        let said = [from, body];
+        let said = if body.is_empty() {
+            &said[..1]
+        } else {
+            &said[..]
+        };
         self.notify_platform_owners(ANSWERED, |_| {
             templates::notice(&templates::Notice {
                 origin: &config.origin,
@@ -474,18 +492,22 @@ impl Store {
                 subject: &subject,
                 preheader: from,
                 heading: "New answer",
-                paragraphs: &[from, body],
+                paragraphs: said,
                 action: Some(("Open the conversation", &url)),
                 note: "",
                 footer: "You're getting this because you're a platform owner of Dispatch.",
             })
         });
     }
-    /// Says the owner has read what a request's conversation holds.
-    pub fn read_demo_request(&self, id: &str) -> Result<()> {
+    /// Says the owner has read a request's conversation as far as `through`, the last answer
+    /// the page showed them. An answer that has come since stays unread.
+    pub fn read_demo_request(&self, id: &str, through: &str) -> Result<()> {
         self.demo_request_dsp(id)?;
-        self.platform
-            .exec("UPDATE demo_requests SET unread=0 WHERE id=?", [id])?;
+        self.platform.exec(
+            "UPDATE demo_requests SET unread=0 WHERE id=?1 AND ?2=(SELECT id FROM demo_messages \
+             WHERE request_id=?1 AND direction='in' ORDER BY written_at DESC,rowid DESC LIMIT 1)",
+            params![id, through],
+        )?;
         Ok(())
     }
     /// Says where the owner `actor` stands with a request, and notes it in the audit log by the

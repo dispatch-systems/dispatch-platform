@@ -64,6 +64,15 @@ const ACCEPTED_INVITATION: &str = "SELECT i.email,i.dsp_id dspId,COALESCE(r.name
     WHERE i.hash=? AND i.used_at IS NOT NULL AND i.expires_at>?";
 
 /// What a queued message is for. Diagnostics joins it back to the invitation or account.
+/// What the outbox files a message under: its kind, and whichever of an invitation, an account
+/// and a DSP it is for.
+#[derive(Clone, Copy)]
+struct Filed<'a> {
+    kind: &'a str,
+    invitation: Option<&'a str>,
+    user: Option<&'a str>,
+    dsp: Option<&'a str>,
+}
 enum MailContext<'a> {
     Invitation {
         hash: &'a str,
@@ -315,23 +324,31 @@ impl Store {
             MailContext::Feature { kind, user } => (kind, None, Some(user)),
         };
         let content = json!({"text":mail.text,"html":mail.html});
-        self.queue(kind, to, &mail.subject, content, invitation, user, dsp)?;
+        let filed = Filed {
+            kind,
+            invitation,
+            user,
+            dsp,
+        };
+        self.queue(to, &mail.subject, content, &filed)?;
         Ok(())
     }
-    /// Queues a message of `kind` to `to` and gives the outbox's ID for it. `content` holds its
-    /// text and whatever else delivering it takes; who it goes to, its subject and where it
-    /// came from are added here.
-    #[allow(clippy::too_many_arguments)]
+    /// Queues a message to `to`, filed as `filed` says, and gives the outbox's ID for it.
+    /// `content` holds its text and whatever else delivering it takes; who it goes to, its
+    /// subject and where it came from are added here.
     fn queue(
         &self,
-        kind: &str,
         to: &str,
         subject: &str,
         mut content: Value,
-        invitation: Option<&str>,
-        user: Option<&str>,
-        dsp: Option<&str>,
+        filed: &Filed<'_>,
     ) -> Result<String> {
+        let Filed {
+            kind,
+            invitation,
+            user,
+            dsp,
+        } = *filed;
         ensure(self.config.mail_available(), "email_unavailable", 503)?;
         let subject = if self.config.environment.is_preview() {
             format!("[Dispatch Dev] {subject}")
@@ -377,7 +394,13 @@ impl Store {
         if let Some(answered) = envelope.answering {
             content["headers"] = json!({"In-Reply-To":answered,"References":answered});
         }
-        self.queue(kind, to, subject, content, None, None, None)
+        let filed = Filed {
+            kind,
+            invitation: None,
+            user: None,
+            dsp: None,
+        };
+        self.queue(to, subject, content, &filed)
     }
 
     /// Emails a member what a feature wrote them, of its own `kind`, named

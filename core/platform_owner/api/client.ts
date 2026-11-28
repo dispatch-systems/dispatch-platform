@@ -90,16 +90,17 @@ export const setDemoRequestStatus = (id: string, status: DemoStatus) =>
 /** Deletes a request, with everything it held. */
 export const deleteDemoRequest = (id: string) => postDemoRequests(`${id}/delete`, {});
 /**
- * Says the owner has read what a request's conversation holds. The page shows it read at once;
- * the server's answer, or the next read of the requests, puts right whatever that got wrong.
+ * Says the owner has read a request's conversation as far as the answer `through`, the last the
+ * page showed them. The page shows it read at once; the server's answer puts that right where
+ * another has come since.
  */
-export function readDemoRequest(id: string) {
+export function readDemoRequest(id: string, through: string) {
   const all = dataCache.peek(demoRequests).data as DemoRequest[] | undefined;
   if (all)
     showDemoRequests(
       all.map((request) => (request.id === id ? { ...request, unread: false } : request)),
     );
-  return postDemoRequests(`${id}/read`, {});
+  return postDemoRequests(`${id}/read`, { through });
 }
 /** Emails whoever asked what the owner wrote, and keeps it in the request's conversation. */
 export const replyToDemoRequest = (id: string, text: string) =>

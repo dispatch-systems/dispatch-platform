@@ -196,9 +196,15 @@ test('the owner replies to a request by email, and what they answer joins its co
     ).length,
     1,
   );
-  // Read, it no longer waits on the owner.
-  const read = await owner.post(`/api/platform/demo-requests/${maria.id}/read`);
-  assert.deepEqual([read.status, read.value[0].unread, await waiting()], [200, false, 0]);
+  // Read as far as that answer, it no longer waits on the owner. Read only as far as something
+  // else, as when another answer came after the page last looked, it still does.
+  const read = (through: unknown) =>
+    owner.post(`/api/platform/demo-requests/${maria.id}/read`, { through });
+  assert.equal((await read(undefined)).status, 400);
+  const earlier = await read(theirs[0].id);
+  assert.deepEqual([earlier.status, earlier.value[0].unread, await waiting()], [200, true, 1]);
+  const through = await read(theirs[1].id);
+  assert.deepEqual([through.status, through.value[0].unread, await waiting()], [200, false, 0]);
 
   // The next reply answers theirs, so mail apps show the two together.
   assert.equal((await reply('Of course, bring them along.')).status, 200);
@@ -242,6 +248,29 @@ test('the owner replies to a request by email, and what they answer joins its co
     (await conversation()).messages.slice(3).map((message: { body: string }) => message.body),
     ['Sounds good.', 'Sounds good.', 'Sounds good.', '> Hi Maria, does Thursday at 2 PM work?'],
   );
+  // One that came with a file and says nothing is an answer too: the file is counted, not kept.
+  const filed = [
+    'From: Maria Alvarez <maria@northline.example>',
+    'Subject: Re: Your Dispatch demo request',
+    'Message-ID: <filed-1@northline.example>',
+    'MIME-Version: 1.0',
+    'Content-Type: multipart/mixed; boundary="part"',
+    '',
+    '--part',
+    'Content-Type: application/pdf; name="stations.pdf"',
+    'Content-Disposition: attachment; filename="stations.pdf"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    'JVBERi0xLjQK',
+    '--part--',
+    '',
+  ].join('\r\n');
+  assert.deepEqual(await delivered(f, sent.replyTo!, filed), []);
+  const withFile = (await conversation()).messages.at(-1);
+  assert.deepEqual([withFile.body, withFile.attachments], ['', 1]);
+  assert.deepEqual((await requests())[0].latest, { text: '', mine: false });
+  // One that says nothing and came with nothing isn't.
+  assert.deepEqual(await delivered(f, sent.replyTo!, email('   ', 'empty-1')), [INBOX]);
   // Nothing unsigned is taken as an answer.
   const unsigned = await f.request('/demo-replies', {
     token: sent.replyTo!.slice(8, 28),

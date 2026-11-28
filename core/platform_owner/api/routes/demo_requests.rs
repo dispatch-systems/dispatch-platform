@@ -110,8 +110,9 @@ fn reply(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
     })
 }
 fn mark_read(db: &Store, _: &User, input: &Input) -> Result<Reply> {
-    v::fields(&input.body, &[])?;
-    db.read_demo_request(input.param("id"))?;
+    v::fields(&input.body, &["through"])?;
+    let through = v::text(&input.body, "through", 1, 64)?;
+    db.read_demo_request(input.param("id"), through)?;
     Reply::of(&db.demo_requests()?)
 }
 

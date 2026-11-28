@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Mail, Paperclip, Trash2 } from 'lucide-react';
 import type { DemoRequest, DemoStatus } from '../../api/index.js';
 import { readDemoRequest, replyToDemoRequest, useDemoConversation } from '../../api/client.js';
 import { deviceTimezone, time } from '../../../shell/frontend/lib/format.js';
 import { useAction } from '../../../shell/frontend/runtime/useAction.js';
-import { DspAvatar } from '../../../shell/frontend/ui/index.js';
+import { DataState, DspAvatar } from '../../../shell/frontend/ui/index.js';
 import { statusLabels, statuses } from './statuses.js';
 
 // A link that writes to `email`. The address is a visitor's own text, and a valid one may hold
@@ -12,8 +12,24 @@ import { statusLabels, statuses } from './statuses.js';
 const mailto = (email: string) => `mailto:${encodeURIComponent(email)}`;
 
 // What the owner has written to each request and not sent, for as long as the page is open:
-// looking at another request loses none of it.
+// looking at another request loses none of it. Whichever request is open shows its own as it
+// changes, also when that is a reply that failed after the owner had looked away and back.
 const drafts = new Map<string, string>();
+const shownDrafts = new Set<() => void>();
+const watchDrafts = (changed: () => void) => {
+  shownDrafts.add(changed);
+  return () => void shownDrafts.delete(changed);
+};
+function draft(id: string, written: string) {
+  if (written) drafts.set(id, written);
+  else drafts.delete(id);
+  for (const changed of shownDrafts) changed();
+}
+/** Puts back a reply that wasn't sent, ahead of whatever the owner has written since. */
+function putBack(id: string, written: string) {
+  const since = drafts.get(id);
+  draft(id, since ? `${written}\n\n${since}` : written);
+}
 // Whether the owner replies from the page, as the last conversation read said: the next request
 // opens with the right foot at once.
 const last: { replies?: boolean } = {};
@@ -48,7 +64,7 @@ export function Request({
 }) {
   const zone = deviceTimezone();
   const [hurried, hurry] = useState(false);
-  const { data } = useDemoConversation(
+  const { data, error, refresh } = useDemoConversation(
     request.id,
     hurried ? SENDING : SETTLED,
     request.latest?.text,
@@ -56,14 +72,17 @@ export function Request({
   const messages = data?.messages ?? [];
   const beingSent = messages.some((message) => message.delivery === 'sending');
   useEffect(() => hurry(beingSent), [beingSent]);
-  const repliesHere = data?.replies ?? last.replies;
+  // Until this conversation is read, the foot is as the last one's was; one that can't be read
+  // is not replied to.
+  const repliesHere = data ? data.replies : error ? undefined : last.replies;
   useEffect(() => {
     if (data) last.replies = data.replies;
   }, [data]);
-  // Open, an answer is read.
+  // An answer is read once the page shows it: the last one this conversation holds.
+  const answer = messages.filter((message) => !message.mine).at(-1)?.id;
   useEffect(() => {
-    if (request.unread) void readDemoRequest(request.id).catch(() => undefined);
-  }, [request.id, request.unread]);
+    if (request.unread && answer) void readDemoRequest(request.id, answer).catch(() => undefined);
+  }, [request.id, request.unread, answer]);
   // When this conversation reads an answer before the list of requests has, the list is read
   // again: its row, its place and the count show the answer at once.
   const newest = messages.at(-1);
@@ -73,22 +92,17 @@ export function Request({
     if (read !== undefined && read !== listed) heard();
   }, [read, listed, heard]);
 
-  const [text, setText] = useState(() => drafts.get(request.id) ?? ''),
-    // A reply on its way to the server, shown as written until the conversation holds it.
-    [leaving, setLeaving] = useState<string>();
-  const write = (written: string) => {
-    setText(written);
-    if (written) drafts.set(request.id, written);
-    else drafts.delete(request.id);
-  };
+  const text = useSyncExternalStore(watchDrafts, () => drafts.get(request.id) ?? '');
+  // A reply on its way to the server, shown as written until the conversation holds it.
+  const [leaving, setLeaving] = useState<string>();
   const reply = useAction(async (written: string) => {
     setLeaving(written);
-    write('');
+    draft(request.id, '');
     try {
       await replyToDemoRequest(request.id, written);
     } catch (failed) {
       // Not sent: it is back in the box, to send again.
-      write(written);
+      putBack(request.id, written);
       throw failed;
     } finally {
       setLeaving(undefined);
@@ -104,7 +118,7 @@ export function Request({
   };
   // A reply that wasn't sent goes back in the box, to change or send again.
   const again = (written: string) => {
-    write(written);
+    putBack(request.id, written);
     box.current?.focus();
   };
   // The newest message is the one in view: at once as the request opens, and gliding there as
@@ -157,43 +171,47 @@ export function Request({
           </header>
           {request.message ? <p>{request.message}</p> : <p className="client-none">No message</p>}
         </article>
-        {messages.map((message) => (
-          <article key={message.id}>
-            <header>
-              <strong>
-                {message.mine
-                  ? message.author === data?.you
-                    ? 'You'
-                    : message.author
-                  : // Their answer, by name when it came from the address they asked with.
-                    message.author.toLowerCase() === request.email.toLowerCase()
-                    ? request.name
-                    : message.author}
-              </strong>
-              <small>{time(message.writtenAt, zone)}</small>
-              {message.delivery === 'sending' && <small>Sending</small>}
-              {message.delivery === 'failed' && (
-                <>
-                  <small className="client-failed">Not sent</small>
-                  {repliesHere && (
-                    <button type="button" onClick={() => again(message.body)}>
-                      Try again
-                    </button>
+        <DataState data={data} error={error} retry={refresh}>
+          {() =>
+            messages.map((message) => (
+              <article key={message.id}>
+                <header>
+                  <strong>
+                    {message.mine
+                      ? message.author === data?.you
+                        ? 'You'
+                        : message.author
+                      : // Their answer, by name when it came from the address they asked with.
+                        message.author.toLowerCase() === request.email.toLowerCase()
+                        ? request.name
+                        : message.author}
+                  </strong>
+                  <small>{time(message.writtenAt, zone)}</small>
+                  {message.delivery === 'sending' && <small>Sending</small>}
+                  {message.delivery === 'failed' && (
+                    <>
+                      <small className="client-failed">Not sent</small>
+                      {repliesHere && (
+                        <button type="button" onClick={() => again(message.body)}>
+                          Try again
+                        </button>
+                      )}
+                    </>
                   )}
-                </>
-              )}
-            </header>
-            <p>{message.body}</p>
-            {message.attachments > 0 && (
-              <small className="client-files">
-                <Paperclip size={13} />
-                {message.attachments === 1
-                  ? '1 attachment, not kept'
-                  : `${message.attachments} attachments, not kept`}
-              </small>
-            )}
-          </article>
-        ))}
+                </header>
+                {message.body && <p>{message.body}</p>}
+                {message.attachments > 0 && (
+                  <small className="client-files">
+                    <Paperclip size={13} />
+                    {message.attachments === 1
+                      ? '1 attachment, not kept'
+                      : `${message.attachments} attachments, not kept`}
+                  </small>
+                )}
+              </article>
+            ))
+          }
+        </DataState>
         {leaving && (
           <article>
             <header>
@@ -219,7 +237,7 @@ export function Request({
             rows={3}
             maxLength={MOST}
             value={text}
-            onChange={(event) => write(event.target.value)}
+            onChange={(event) => draft(request.id, event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) send();
             }}
