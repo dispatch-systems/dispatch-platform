@@ -78,10 +78,15 @@ export function Request({
   useEffect(() => {
     if (data) last.replies = data.replies;
   }, [data]);
-  // An answer is read once the page shows it: the last one this conversation holds.
+  // An answer is read once the page shows it: the last one this conversation holds. Each is
+  // said to be read once. Where the server holds a newer one, the request stays unread until
+  // this conversation, read again, shows that one.
   const answer = messages.filter((message) => !message.mine).at(-1)?.id;
+  const said = useRef<string>(undefined);
   useEffect(() => {
-    if (request.unread && answer) void readDemoRequest(request.id, answer).catch(() => undefined);
+    if (!request.unread || !answer || said.current === answer) return;
+    said.current = answer;
+    void readDemoRequest(request.id, answer).catch(() => undefined);
   }, [request.id, request.unread, answer]);
   // When this conversation reads an answer before the list of requests has, the list is read
   // again: its row, its place and the count show the answer at once.

@@ -95,11 +95,12 @@ test('a request the site signed is kept once for the platform owners, who are em
     (await requests()).map((request: { name: string }) => request.name),
     ['Maria Alvarez'],
   );
+  // The deleted one's own notice left the mail log with it.
   assert.equal(
     (await owner.read('/api/platform/mail')).filter(
       (mail: { kind: string }) => mail.kind === 'demo_request',
     ).length,
-    notices.length,
+    notices.length - 1,
   );
 });
 
@@ -271,6 +272,20 @@ test('the owner replies to a request by email, and what they answer joins its co
   const withFile = (await conversation()).messages.at(-1);
   assert.deepEqual([withFile.body, withFile.attachments], ['', 1]);
   assert.deepEqual((await requests())[0].latest, { text: '', mine: false });
+  // An email with no ID of its own is known by what it holds, and kept once all the same.
+  const unnamed = [
+    'From: Maria Alvarez <maria@northline.example>',
+    'Subject: Re: Your Dispatch demo request',
+    'Content-Type: text/plain; charset=utf-8',
+    '',
+    'No ID on this one.',
+  ].join('\r\n');
+  assert.deepEqual(await delivered(f, sent.replyTo!, unnamed), []);
+  assert.deepEqual(await delivered(f, sent.replyTo!, unnamed), []);
+  assert.deepEqual(
+    (await conversation()).messages.slice(-2).map((message: { body: string }) => message.body),
+    ['', 'No ID on this one.'],
+  );
   // One that says nothing and came with nothing isn't.
   assert.deepEqual(await delivered(f, sent.replyTo!, email('   ', 'empty-1')), [INBOX]);
   // Nothing unsigned is taken as an answer.
@@ -283,9 +298,8 @@ test('the owner replies to a request by email, and what they answer joins its co
   });
   assert.deepEqual([unsigned.status, unsigned.value.error], [401, 'demo_request_unsigned']);
 
-  // Deleted, the request's conversation is gone with every email about it still to be sent, a
-  // notice of an answer among them, and an answer to it finds no request. What was sent stays
-  // in the mail log, which holds nothing it said.
+  // Deleted, the request's conversation is gone with every email about it the outbox held, sent
+  // or waiting, a notice of an answer among them, and an answer to it finds no request.
   const db = new DatabaseSync(path.join(f.root, 'data/platform/accounts.sqlite'), {
     timeout: 5000,
   });
@@ -295,6 +309,8 @@ test('the owner replies to a request by email, and what they answer joins its co
     '(SELECT mail_id FROM demo_messages WHERE request_id=?1 UNION SELECT mail_id FROM demo_notices WHERE request_id=?1)';
   const held = () => count(`SELECT count(*) count FROM outbox WHERE id IN ${about}`);
   const mailed = held();
+  // Its two replies, and the notices of its answers, all sent by now or soon to be.
+  assert(mailed > 2);
   // A notice still waiting, as when email is failing: far from due, to an owner there is.
   db.prepare(
     "INSERT INTO outbox(id,encrypted_message,available_at,created_at,kind,user_id) SELECT 'mail_waiting','waiting',?,?,'demo_answer',id FROM users WHERE platform_owner=1 LIMIT 1",
@@ -312,10 +328,10 @@ test('the owner replies to a request by email, and what they answer joins its co
       count('SELECT count(*) count FROM demo_requests WHERE id=? AND reply_token IS NOT NULL'),
       count("SELECT count(*) count FROM outbox WHERE id='mail_waiting' AND ?1=?1"),
       count(
-        "SELECT count(*) count FROM outbox WHERE status='sent' AND kind='demo_reply' AND ?1=?1",
+        "SELECT count(*) count FROM outbox WHERE kind IN ('demo_reply','demo_answer') AND ?1=?1",
       ),
     ],
-    [0, 0, 0, 0, 2],
+    [0, 0, 0, 0, 0],
   );
   assert.deepEqual(await delivered(f, sent.replyTo!, email('Are you there?', 'answer-2')), [INBOX]);
 });

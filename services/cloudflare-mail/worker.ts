@@ -88,7 +88,8 @@ const words = (html: string) =>
  */
 async function passed(message: ForwardableEmailMessage, token: string, env: Env) {
   try {
-    const email = await PostalMime.parse(message.raw as unknown as ReadableStream);
+    const raw = await new Response(message.raw as unknown as ReadableStream).arrayBuffer();
+    const email = await PostalMime.parse(raw);
     const text = (email.text ?? words(email.html ?? '')).trim().slice(0, MOST_TEXT);
     const attachments = Math.min(
       99,
@@ -97,10 +98,15 @@ async function passed(message: ForwardableEmailMessage, token: string, env: Env)
     // An answer says something, or came with a file.
     if (!text && !attachments) return false;
     const from = email.from && 'address' in email.from ? email.from.address : undefined;
+    const hex = (bytes: ArrayBuffer) =>
+      [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
     const body = JSON.stringify({
       token,
       from: from || message.from,
       text,
+      // What the platform keeps it once by, however often it is offered: its own ID, or for an
+      // email without one, a digest of the email.
+      key: email.messageId || `sha256:${hex(await crypto.subtle.digest('SHA-256', raw))}`,
       messageId: email.messageId || null,
       attachments,
     });
@@ -113,17 +119,14 @@ async function passed(message: ForwardableEmailMessage, token: string, env: Env)
       false,
       ['sign'],
     );
-    const signature = new Uint8Array(
-      await crypto.subtle.sign('HMAC', key, encode(`v1:${at}:${body}`)),
-    );
-    const hex = [...signature].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    const signature = hex(await crypto.subtle.sign('HMAC', key, encode(`v1:${at}:${body}`)));
     const offer = () =>
       fetch(`${env.DISPATCH_ORIGIN}/demo-replies`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
           'x-dispatch-timestamp': String(at),
-          'x-dispatch-signature': `v1=${hex}`,
+          'x-dispatch-signature': `v1=${signature}`,
         },
         body,
         signal: AbortSignal.timeout(10_000),

@@ -142,15 +142,19 @@ pub struct Answer {
     token: String,
     from: String,
     text: String,
+    key: String,
     message_id: Option<String>,
     attachments: i64,
 }
 impl Answer {
     /// An answer's fields: the token of the address it was written to, the address it came
-    /// from, its text, its email's own ID where it has one, and how many files came with it.
-    /// One that came with a file may say nothing.
+    /// from, its text, what its email is known by, that email's own ID where it has one, and
+    /// how many files came with it. One that came with a file may say nothing.
     pub fn of(sent: &Value) -> Result<Self> {
-        v::fields(sent, &["token", "from", "text", "messageId", "attachments"])?;
+        v::fields(
+            sent,
+            &["token", "from", "text", "key", "messageId", "attachments"],
+        )?;
         let token = v::text(sent, "token", 1, 64)?;
         ensure(v::token(token, 64), "invalid_input", 400)?;
         let text = v::text(sent, "text", 0, 100_000)?;
@@ -168,6 +172,7 @@ impl Answer {
             token: token.to_owned(),
             from: v::email(sent, "from")?,
             text: text.to_owned(),
+            key: v::text(sent, "key", 1, 998)?.to_owned(),
             message_id,
             attachments,
         })
@@ -454,13 +459,10 @@ impl Store {
             [&answer.token],
         )?;
         let (id, dsp) = request.ok_or_else(|| Error::new("demo_request_not_found", 404))?;
-        let known = match &answer.message_id {
-            Some(message) => self.platform.one(
-                "SELECT 1 FROM demo_messages WHERE request_id=? AND message_id=?",
-                params![id, message],
-            )?,
-            None => None,
-        };
+        let known = self.platform.one(
+            "SELECT 1 FROM demo_messages WHERE request_id=? AND email_key=?",
+            params![id, answer.key],
+        )?;
         if known.is_some() {
             return Ok(());
         }
@@ -469,13 +471,14 @@ impl Store {
         self.platform.transaction(|| {
             self.platform.exec(
                 "INSERT INTO demo_messages(id,request_id,direction,author,body,attachments,\
-                 message_id,written_at) VALUES (?,?,'in',?,?,?,?,?)",
+                 email_key,message_id,written_at) VALUES (?,?,'in',?,?,?,?,?,?)",
                 params![
                     crypto::id("dmm")?,
                     id,
                     answer.from,
                     body,
                     answer.attachments,
+                    answer.key,
                     answer.message_id,
                     iso()
                 ],
@@ -547,7 +550,7 @@ impl Store {
     /// asked. Everything it held goes; its row stays, empty, under the site's ID for it, so the
     /// site sending that one again doesn't bring it back, and an answer to its emails finds no
     /// request. Marked deleted, the database itself takes its conversation and every email
-    /// about it still to be sent with it (the trigger `demo_requests_deleted`).
+    /// about it with it, sent or still to be (the trigger `demo_requests_deleted`).
     pub fn delete_demo_request(&self, actor: &str, id: &str) -> Result<()> {
         self.platform.transaction(|| {
             let dsp = self.demo_request_dsp(id)?;

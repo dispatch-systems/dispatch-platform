@@ -31,16 +31,21 @@ that address with the request's own token after a `+` (`contact+<token>@…`). W
 set, or email off, the page has no box to reply in and links to the owner's mail app instead.
 The mail Worker (`services/cloudflare-mail/`) sends it, and is where the mail service delivers
 what arrives at that address. An answer it passes on to `POST /demo-replies`, as JSON (`token`,
-`from`, `text`, `messageId` and `attachments`, a count), signed as the site signs a request but
-under the token the platform sends mail through the Worker with. Everything else, and an answer
-the platform doesn't take, the Worker forwards to whoever reads the address. An answer is kept
-once by its email's ID, without the email it quotes, at most 240 in an hour, and the owners are
-emailed it. A file that came with one is counted and not kept.
+`from`, `text`, `key`, `messageId` and `attachments`, a count), signed as the site signs a
+request but under the token the platform sends mail through the Worker with. `key` is what the
+email is known by, its own ID or, without one, a digest of it: an answer is kept once by it,
+however often it is offered, and the Worker offers one three times to a platform it can't
+reach. Everything else, and an answer the platform refuses or never takes, the Worker forwards
+to whoever reads the address, so none is lost. An answer is kept without the email it quotes,
+at most 240 in an hour, and the owners are emailed it. A file that came with one is counted
+and not kept.
 
 It stores, in the platform's database, `demo_requests`: who asked, their address, their DSP's
 name, what they wrote, when, where the owner stands with it, the token of its reply address and
-whether an answer is unread; and `demo_messages`, its conversation: each reply and answer, who
-wrote it, when, and how sending a reply went. A request the owner deletes is emptied of all
-that, its conversation and any reply still waiting to be sent with it; its row stays, with when
-it was deleted, under the site's `id` for it, so the site sending that one again doesn't bring
-it back.
+whether an answer is unread; `demo_messages`, its conversation: each reply and answer, who
+wrote it, when, and how sending a reply went; and `demo_notices`, which of the outbox's emails
+are the owners' notices about it. A request the owner deletes is emptied of all that. Its
+conversation goes with it, and every email about it the outbox holds, a reply or a notice, sent
+or still to be: a trigger on the request being marked deleted does that, so the release before
+this one deletes a request whole too. Its row stays, with when it was deleted, under the site's
+`id` for it, so the site sending that one again doesn't bring it back.
