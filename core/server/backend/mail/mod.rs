@@ -17,6 +17,15 @@ mod delivery;
 pub mod templates;
 pub use delivery::mailer;
 
+/// Where a message that isn't an automated one comes from: the address it is sent from, the one
+/// an answer to it goes to, and the ID of the email it answers, where it answers one, so mail
+/// apps show the two together.
+pub struct Envelope<'a> {
+    pub from: &'a str,
+    pub reply_to: &'a str,
+    pub answering: Option<&'a str>,
+}
+
 /// A queued message's delivery metadata; its encrypted payload stays private to mail.
 #[derive(Clone)]
 pub struct PendingMail {
@@ -196,6 +205,9 @@ fn current(
                 .is_some(),
             _ => false,
         },
+        // An owner's reply to a request for a demo, which goes whoever the owners are now. Deleting
+        // the request takes it out of the outbox.
+        Some(crate::platform_owner::demo_requests::REPLY) => true,
         // A notice to a platform owner (`notify_platform_owners`).
         Some(kind) if !kind.contains('.') && dsp.is_none() => match user {
             Some(user) => db
@@ -295,7 +307,13 @@ pub fn record_delivery(db: &Store, row: &PendingMail, error: Option<&str>) -> Re
             params![db::iso(), db::now(), row.id],
         )?
     };
-    ensure(changed == 1, "email_delivery_record_missing", 500)
+    ensure(changed == 1, "email_delivery_record_missing", 500)?;
+    // A reply to a request for a demo says in its conversation how sending it went.
+    match error {
+        None => db.demo_reply_delivered(&row.id, true),
+        Some(_) if row.attempts >= 4 => db.demo_reply_delivered(&row.id, false),
+        Some(_) => Ok(()),
+    }
 }
 
 const LOG: &str = "SELECT o.id,o.kind,o.status,o.attempts,o.created_at,o.sent_at,\

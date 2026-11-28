@@ -47,6 +47,7 @@ pub const TABLES: Tables = &[
             "dsp_features",
             "dsp_deletions",
             "demo_requests",
+            "demo_messages",
             "backup_schedules",
             "backup_rules",
             "backups",
@@ -241,6 +242,18 @@ const PLATFORM: &[Migration] = &[
         id: 31,
         name: "deleted_demo_requests",
         apply: Code(deleted_demo_requests),
+    },
+    Migration {
+        id: 32,
+        name: "demo_messages",
+        apply: Sql(include_str!(
+            "../../platform_owner/migrations/platform/0032_demo_messages.sql"
+        )),
+    },
+    Migration {
+        id: 33,
+        name: "demo_conversations",
+        apply: Code(demo_conversations),
     },
 ];
 const JOBS: &[Migration] = &[
@@ -479,6 +492,18 @@ fn deleted_dsp_code(db: &Db) -> Result<()> {
 // stays for the site's ID for it alone, so the site sending that one again doesn't bring it back.
 fn deleted_demo_requests(db: &Db) -> Result<()> {
     add_column(db, "demo_requests", "deleted_at", "TEXT")
+}
+// What a request's conversation needs of the request itself: the part of the reply address that
+// is its alone, given at the owner's first reply, by which an answer finds it; and whether an
+// answer has come that the owner hasn't read.
+fn demo_conversations(db: &Db) -> Result<()> {
+    add_column(db, "demo_requests", "reply_token", "TEXT")?;
+    add_column(db, "demo_requests", "unread", "INTEGER NOT NULL DEFAULT 0")?;
+    db.0.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS demo_requests_reply_token \
+         ON demo_requests(reply_token) WHERE reply_token IS NOT NULL",
+    )?;
+    Ok(())
 }
 // The ID each DSP's custom features are owned by, apart from its short code, so a feature's
 // folder never names the DSP: a random one for each DSP, as each new DSP is given. No two DSPs

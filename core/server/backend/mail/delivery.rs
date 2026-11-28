@@ -199,17 +199,21 @@ fn deliver(
             message::{MultiPart, SinglePart},
         };
         let error = || Error::new("email_delivery_failed", 503);
-        let message = lettre::Message::builder()
-            .from(
-                config
-                    .mail_from
-                    .as_deref()
-                    .ok_or_else(error)?
-                    .parse()
-                    .map_err(|_| error())?,
-            )
+        // An owner's own message names where it comes from and where an answer goes
+        // (`Envelope`); every other comes from the one address automated email does.
+        let from = value["from"].as_str().or(config.mail_from.as_deref());
+        let mut message = lettre::Message::builder()
+            .from(from.ok_or_else(error)?.parse().map_err(|_| error())?)
             .to(s(&value, "to").parse().map_err(|_| error())?)
             .subject(s(&value, "subject"));
+        if let Some(reply_to) = value["replyTo"].as_str() {
+            message = message.reply_to(reply_to.parse().map_err(|_| error())?);
+        }
+        if let Some(answered) = value["headers"]["In-Reply-To"].as_str() {
+            message = message
+                .in_reply_to(answered.to_owned())
+                .references(answered.to_owned());
+        }
         let message = if let Some(html) = value["html"].as_str() {
             message.multipart(
                 MultiPart::alternative()

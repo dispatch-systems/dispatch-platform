@@ -16,7 +16,7 @@ use crate::{
     db::{Db, FromRow, Row, Store, flag, iso, now, s},
     ensure,
     foundation::{config::Site, crypto, validate as v},
-    server::mail::templates as email,
+    server::mail::{Envelope, templates as email},
     tenancy::api::types::DspStatus,
 };
 use rusqlite::params;
@@ -308,25 +308,42 @@ impl Store {
         mail: &email::Message,
         context: MailContext,
     ) -> Result<()> {
-        ensure(self.config.mail_available(), "email_unavailable", 503)?;
-        let (text, html) = (&mail.text, Some(&mail.html));
-        let subject = if self.config.environment.is_preview() {
-            format!("[Dispatch Dev] {}", mail.subject)
-        } else {
-            mail.subject.clone()
-        };
-        let id = crypto::id("mail")?;
-        let encrypted = crypto::encrypt(
-            &self.key,
-            &id,
-            &json!({"to":to,"subject":subject,"text":text,"html":html,"environment":self.config.environment.as_str(),"origin":self.config.origin}),
-        )?;
         let (kind, invitation, user) = match context {
             MailContext::Invitation { hash } => ("invitation", Some(hash), None),
             MailContext::Reset { user } => ("reset", None, Some(user)),
             MailContext::PlatformNotice { kind, user } => (kind, None, Some(user)),
             MailContext::Feature { kind, user } => (kind, None, Some(user)),
         };
+        let content = json!({"text":mail.text,"html":mail.html});
+        self.queue(kind, to, &mail.subject, content, invitation, user, dsp)?;
+        Ok(())
+    }
+    /// Queues a message of `kind` to `to` and gives the outbox's ID for it. `content` holds its
+    /// text and whatever else delivering it takes; who it goes to, its subject and where it
+    /// came from are added here.
+    #[allow(clippy::too_many_arguments)]
+    fn queue(
+        &self,
+        kind: &str,
+        to: &str,
+        subject: &str,
+        mut content: Value,
+        invitation: Option<&str>,
+        user: Option<&str>,
+        dsp: Option<&str>,
+    ) -> Result<String> {
+        ensure(self.config.mail_available(), "email_unavailable", 503)?;
+        let subject = if self.config.environment.is_preview() {
+            format!("[Dispatch Dev] {subject}")
+        } else {
+            subject.to_owned()
+        };
+        content["to"] = json!(to);
+        content["subject"] = json!(subject);
+        content["environment"] = json!(self.config.environment.as_str());
+        content["origin"] = json!(self.config.origin);
+        let id = crypto::id("mail")?;
+        let encrypted = crypto::encrypt(&self.key, &id, &content)?;
         // Invitation traffic has its own ceiling; recovery keeps reserved capacity.
         ensure(
             self.platform.count(
@@ -342,7 +359,25 @@ impl Store {
             params![id, encrypted, now(), kind, invitation, user, dsp],
         )?;
         self.mail_queued();
-        Ok(())
+        Ok(id)
+    }
+    /// Emails someone who has no account what an owner wrote them, as plain text, from the
+    /// address `envelope` names in place of the one every automated email comes from, and gives
+    /// the outbox's ID for it. It is queued as every email is: retried and listed in the
+    /// platform owner's mail log, under `kind`.
+    pub fn email_outside(
+        &self,
+        kind: &str,
+        envelope: &Envelope<'_>,
+        to: &str,
+        subject: &str,
+        text: &str,
+    ) -> Result<String> {
+        let mut content = json!({"text":text,"from":envelope.from,"replyTo":envelope.reply_to});
+        if let Some(answered) = envelope.answering {
+            content["headers"] = json!({"In-Reply-To":answered,"References":answered});
+        }
+        self.queue(kind, to, subject, content, None, None, None)
     }
 
     /// Emails a member what a feature wrote them, of its own `kind`, named
