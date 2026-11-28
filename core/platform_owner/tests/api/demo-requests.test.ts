@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { demo, fixture } from '../../../shell/tests/support/support.js';
 import { capturedMail } from '../../../shell/tests/support/mail-support.js';
 import { INBOX, REPLIES, asked, delivered, email, fromSite } from '../support/demo-requests.js';
@@ -281,8 +283,39 @@ test('the owner replies to a request by email, and what they answer joins its co
   });
   assert.deepEqual([unsigned.status, unsigned.value.error], [401, 'demo_request_unsigned']);
 
-  // Deleted, the request's conversation is gone, and an answer to it finds no request.
+  // Deleted, the request's conversation is gone with every email about it still to be sent, a
+  // notice of an answer among them, and an answer to it finds no request. What was sent stays
+  // in the mail log, which holds nothing it said.
+  const db = new DatabaseSync(path.join(f.root, 'data/platform/accounts.sqlite'), {
+    timeout: 5000,
+  });
+  t.after(() => db.close());
+  const count = (sql: string) => Number(db.prepare(sql).get(maria.id)!.count);
+  const about =
+    '(SELECT mail_id FROM demo_messages WHERE request_id=?1 UNION SELECT mail_id FROM demo_notices WHERE request_id=?1)';
+  const held = () => count(`SELECT count(*) count FROM outbox WHERE id IN ${about}`);
+  const mailed = held();
+  // A notice still waiting, as when email is failing: far from due, to an owner there is.
+  db.prepare(
+    "INSERT INTO outbox(id,encrypted_message,available_at,created_at,kind,user_id) SELECT 'mail_waiting','waiting',?,?,'demo_answer',id FROM users WHERE platform_owner=1 LIMIT 1",
+  ).run(Date.now() + 86_400_000, Date.now());
+  db.prepare("INSERT INTO demo_notices(mail_id,request_id) VALUES ('mail_waiting',?)").run(
+    maria.id,
+  );
+  assert.equal(held(), mailed + 1);
   assert.equal((await owner.post(`/api/platform/demo-requests/${maria.id}/delete`)).status, 200);
   assert.equal((await owner.get(`/api/platform/demo-requests/${maria.id}/messages`)).status, 404);
+  assert.deepEqual(
+    [
+      count('SELECT count(*) count FROM demo_messages WHERE request_id=?'),
+      count('SELECT count(*) count FROM demo_notices WHERE request_id=?'),
+      count('SELECT count(*) count FROM demo_requests WHERE id=? AND reply_token IS NOT NULL'),
+      count("SELECT count(*) count FROM outbox WHERE id='mail_waiting' AND ?1=?1"),
+      count(
+        "SELECT count(*) count FROM outbox WHERE status='sent' AND kind='demo_reply' AND ?1=?1",
+      ),
+    ],
+    [0, 0, 0, 0, 2],
+  );
   assert.deepEqual(await delivered(f, sent.replyTo!, email('Are you there?', 'answer-2')), [INBOX]);
 });

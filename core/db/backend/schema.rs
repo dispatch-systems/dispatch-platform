@@ -48,6 +48,7 @@ pub const TABLES: Tables = &[
             "dsp_deletions",
             "demo_requests",
             "demo_messages",
+            "demo_notices",
             "backup_schedules",
             "backup_rules",
             "backups",
@@ -495,13 +496,26 @@ fn deleted_demo_requests(db: &Db) -> Result<()> {
 }
 // What a request's conversation needs of the request itself: the part of the reply address that
 // is its alone, given at the owner's first reply, by which an answer finds it; and whether an
-// answer has come that the owner hasn't read.
+// answer has come that the owner hasn't read. And what deleting a request takes with it, done
+// here, as the request is marked deleted, so that the release before this one, which knows
+// nothing of conversations, deletes one whole too if Production is put back on it: the
+// conversation, the request's own part of it, and every email about it still to be sent, a
+// reply or a notice. An email already sent stays in the mail log, which holds nothing it said.
 fn demo_conversations(db: &Db) -> Result<()> {
     add_column(db, "demo_requests", "reply_token", "TEXT")?;
     add_column(db, "demo_requests", "unread", "INTEGER NOT NULL DEFAULT 0")?;
     db.0.execute_batch(
         "CREATE UNIQUE INDEX IF NOT EXISTS demo_requests_reply_token \
-         ON demo_requests(reply_token) WHERE reply_token IS NOT NULL",
+         ON demo_requests(reply_token) WHERE reply_token IS NOT NULL;
+         CREATE TRIGGER IF NOT EXISTS demo_requests_deleted \
+         AFTER UPDATE OF deleted_at ON demo_requests WHEN NEW.deleted_at IS NOT NULL BEGIN \
+           DELETE FROM outbox WHERE status<>'sent' AND (\
+             id IN (SELECT mail_id FROM demo_messages WHERE request_id=NEW.id) OR \
+             id IN (SELECT mail_id FROM demo_notices WHERE request_id=NEW.id)); \
+           DELETE FROM demo_messages WHERE request_id=NEW.id; \
+           DELETE FROM demo_notices WHERE request_id=NEW.id; \
+           UPDATE demo_requests SET reply_token=NULL,unread=0 WHERE id=NEW.id; \
+         END;",
     )?;
     Ok(())
 }

@@ -17,3 +17,12 @@ CREATE TABLE IF NOT EXISTS demo_messages (
 );
 CREATE INDEX IF NOT EXISTS demo_messages_request ON demo_messages(request_id, written_at);
 CREATE INDEX IF NOT EXISTS demo_messages_mail ON demo_messages(mail_id) WHERE mail_id IS NOT NULL;
+
+-- The notices the outbox holds about a request, emailed to the platform owners as it came and as
+-- each answer to it did, which say what was written: deleting the request takes with it any
+-- still to be sent.
+CREATE TABLE IF NOT EXISTS demo_notices (
+    mail_id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL REFERENCES demo_requests(id)
+);
+CREATE INDEX IF NOT EXISTS demo_notices_request ON demo_notices(request_id);

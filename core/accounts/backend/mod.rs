@@ -317,6 +317,16 @@ impl Store {
         mail: &email::Message,
         context: MailContext,
     ) -> Result<()> {
+        self.queued_mail(dsp, to, mail, context).map(drop)
+    }
+    /// Queues `mail` as `queue_mail` does, and gives the outbox's ID for it.
+    fn queued_mail(
+        &self,
+        dsp: Option<&str>,
+        to: &str,
+        mail: &email::Message,
+        context: MailContext,
+    ) -> Result<String> {
         let (kind, invitation, user) = match context {
             MailContext::Invitation { hash } => ("invitation", Some(hash), None),
             MailContext::Reset { user } => ("reset", None, Some(user)),
@@ -330,8 +340,7 @@ impl Store {
             user,
             dsp,
         };
-        self.queue(to, &mail.subject, content, &filed)?;
-        Ok(())
+        self.queue(to, &mail.subject, content, &filed)
     }
     /// Queues a message to `to`, filed as `filed` says, and gives the outbox's ID for it.
     /// `content` holds its text and whatever else delivering it takes; who it goes to, its
@@ -434,10 +443,17 @@ impl Store {
     /// Emails every active platform owner a notice of `kind`, a word without a dot,
     /// `message` written for each address, when email is on. What it reports has already
     /// happened, so a notice that cannot be queued is noted in the log and never fails the
-    /// caller. One still waiting is sent only while its owner is an active platform owner.
-    pub fn notify_platform_owners(&self, kind: &str, message: impl Fn(&str) -> email::Message) {
+    /// caller. One still waiting is sent only while its owner is an active platform owner. It
+    /// gives the outbox's ID for each notice queued, for a caller that files them under what
+    /// they are about.
+    pub fn notify_platform_owners(
+        &self,
+        kind: &str,
+        message: impl Fn(&str) -> email::Message,
+    ) -> Vec<String> {
+        let mut queued = Vec::new();
         if !self.config.mail_available() {
-            return;
+            return queued;
         }
         let skipped = |error: Error| {
             crate::foundation::observability::event(
@@ -451,14 +467,19 @@ impl Store {
             [],
         ) {
             Ok(owners) => owners,
-            Err(error) => return skipped(error),
+            Err(error) => {
+                skipped(error);
+                return queued;
+            }
         };
         for (user, to) in owners {
             let mail = message(&to);
             let context = MailContext::PlatformNotice { kind, user: &user };
-            if let Err(error) = self.queue_mail(None, &to, &mail, context) {
-                skipped(error);
+            match self.queued_mail(None, &to, &mail, context) {
+                Ok(id) => queued.push(id),
+                Err(error) => skipped(error),
             }
         }
+        queued
     }
 }

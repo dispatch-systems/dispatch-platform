@@ -12,8 +12,10 @@ import { timingSafeEqual } from 'node:crypto';
 const reply = (status: number, value: object) =>
   Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
 
-/** The largest email read for an answer: one beyond it is forwarded as it came. */
-const MOST_RAW = 5 * 1024 * 1024;
+/** The largest email read for an answer: the largest the mail service delivers. */
+const MOST_RAW = 25 * 1024 * 1024;
+/** How many times an answer is offered to a platform that can't be reached or is failing. */
+const TRIES = 3;
 /** The most characters of an answer passed on. The platform keeps fewer. */
 const MOST_TEXT = 50_000;
 
@@ -115,17 +117,28 @@ async function passed(message: ForwardableEmailMessage, token: string, env: Env)
       await crypto.subtle.sign('HMAC', key, encode(`v1:${at}:${body}`)),
     );
     const hex = [...signature].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-    const answer = await fetch(`${env.DISPATCH_ORIGIN}/demo-replies`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-dispatch-timestamp': String(at),
-        'x-dispatch-signature': `v1=${hex}`,
-      },
-      body,
-      signal: AbortSignal.timeout(10_000),
-    });
-    return answer.ok;
+    const offer = () =>
+      fetch(`${env.DISPATCH_ORIGIN}/demo-replies`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-dispatch-timestamp': String(at),
+          'x-dispatch-signature': `v1=${hex}`,
+        },
+        body,
+        signal: AbortSignal.timeout(10_000),
+      }).then(
+        (answer) => answer.status,
+        () => 0,
+      );
+    for (let tried = 1; ; tried++) {
+      const status = await offer();
+      if (status >= 200 && status < 300) return true;
+      // Refused, it isn't one the platform keeps. Unreachable or failing, it may yet take it: an
+      // answer it has kept already, whose word of that was lost, it keeps once.
+      if ((status >= 400 && status < 500) || tried === TRIES) return false;
+      await new Promise((waited) => setTimeout(waited, tried * 1000));
+    }
   } catch {
     return false;
   }

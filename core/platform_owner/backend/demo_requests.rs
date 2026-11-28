@@ -254,11 +254,12 @@ impl Store {
             return Ok(());
         }
         self.throttle("demo-requests:all", HOURLY, HOUR_MS)?;
+        let id = crypto::id("dmr")?;
         self.platform.exec(
             "INSERT INTO demo_requests(id,submission,name,email,dsp_name,message,received_at) \
              VALUES (?,?,?,?,?,?,?)",
             params![
-                crypto::id("dmr")?,
+                id,
                 asked.submission,
                 asked.name,
                 asked.email,
@@ -267,10 +268,22 @@ impl Store {
                 iso()
             ],
         )?;
-        self.notify_demo_request(asked);
+        let notices = self.notify_demo_request(asked);
+        self.file_demo_notices(&id, &notices)
+    }
+    /// Files the notices the outbox holds about a request under it, so that deleting the request
+    /// takes with it any still to be sent.
+    fn file_demo_notices(&self, request: &str, notices: &[String]) -> Result<()> {
+        for mail in notices {
+            self.platform.exec(
+                "INSERT INTO demo_notices(mail_id,request_id) VALUES (?,?)",
+                params![mail, request],
+            )?;
+        }
         Ok(())
     }
-    fn notify_demo_request(&self, asked: &Asked) {
+    /// Emails the owners a request, and gives the outbox's ID for each notice.
+    fn notify_demo_request(&self, asked: &Asked) -> Vec<String> {
         let config = &self.config;
         let subject = format!("{} asked for a demo", asked.dsp);
         let from = format!("{} at {}, {}", asked.name, asked.dsp, asked.email);
@@ -291,7 +304,7 @@ impl Store {
                 note: "",
                 footer: "You're getting this because you're a platform owner of Dispatch.",
             })
-        });
+        })
     }
     /// Every request the owner hasn't deleted, each with the start of the last message of its
     /// conversation, the one they wrote in last first: a request as it comes, and again when
@@ -471,10 +484,11 @@ impl Store {
                 .exec("UPDATE demo_requests SET unread=1 WHERE id=?", [&id])?;
             Ok(())
         })?;
-        self.notify_demo_answer(&id, &dsp, &answer.from, &body);
-        Ok(())
+        let notices = self.notify_demo_answer(&id, &dsp, &answer.from, &body);
+        self.file_demo_notices(&id, &notices)
     }
-    fn notify_demo_answer(&self, id: &str, dsp: &str, from: &str, body: &str) {
+    /// Emails the owners an answer, and gives the outbox's ID for each notice.
+    fn notify_demo_answer(&self, id: &str, dsp: &str, from: &str, body: &str) -> Vec<String> {
         let config = &self.config;
         let subject = format!("{dsp} answered");
         let url = format!("{}/#new-clients?request={id}", config.origin);
@@ -497,7 +511,7 @@ impl Store {
                 note: "",
                 footer: "You're getting this because you're a platform owner of Dispatch.",
             })
-        });
+        })
     }
     /// Says the owner has read a request's conversation as far as `through`, the last answer
     /// the page showed them. An answer that has come since stays unread.
@@ -530,22 +544,16 @@ impl Store {
         })
     }
     /// Deletes a request for the owner `actor`, and notes it in the audit log by the DSP that
-    /// asked. Everything it held goes, its conversation and any reply still waiting to be sent
-    /// with it; its row stays, empty, under the site's ID for it, so the site sending that one
-    /// again doesn't bring it back, and an answer to its emails finds no request.
+    /// asked. Everything it held goes; its row stays, empty, under the site's ID for it, so the
+    /// site sending that one again doesn't bring it back, and an answer to its emails finds no
+    /// request. Marked deleted, the database itself takes its conversation and every email
+    /// about it still to be sent with it (the trigger `demo_requests_deleted`).
     pub fn delete_demo_request(&self, actor: &str, id: &str) -> Result<()> {
         self.platform.transaction(|| {
             let dsp = self.demo_request_dsp(id)?;
             self.platform.exec(
-                "DELETE FROM outbox WHERE id IN \
-                 (SELECT mail_id FROM demo_messages WHERE request_id=?)",
-                [id],
-            )?;
-            self.platform
-                .exec("DELETE FROM demo_messages WHERE request_id=?", [id])?;
-            self.platform.exec(
-                "UPDATE demo_requests SET name='',email='',dsp_name='',message='',\
-                 reply_token=NULL,unread=0,deleted_at=? WHERE id=?",
+                "UPDATE demo_requests SET name='',email='',dsp_name='',message='',deleted_at=? \
+                 WHERE id=?",
                 params![iso(), id],
             )?;
             self.audit_with(
