@@ -25,11 +25,19 @@ answers as if it weren't there, except with fixture providers, where a fixed one
 (`FIXTURE_SECRET`) signs the tests' requests.
 
 An open request is its conversation: what they asked, then every reply of an owner's and every
-answer of theirs, the oldest first. A reply is emailed as plain text from the address
-`DEMO_REPLIES_ADDRESS` names, under the same prefix as the secret, and asks to be answered at
-that address with the request's own token after a `+` (`contact+<token>@…`). With no address
+answer of theirs, the oldest first. A reply is emailed from the address `DEMO_REPLIES_ADDRESS`
+names, under the same prefix as the secret, and asks to be answered at that address with the
+request's own token after a `+` (`contact+<token>@…`). It comes from the owner who wrote it by
+their first name and the first letter of their last, at the product (`Morgan R at DSPDispatch`):
+the first name alone for an account with no last name, and `DSPDispatch` for one with no first
+name or a name the Worker wouldn't send. It is the reply as written, above Dispatch's mark, `DSPDispatch` and a link to `https://dspdispatch.com`, as HTML
+(`templates::letter`) with a plain-text alternative that holds the same; the conversation keeps
+only what the owner wrote. With its letterhead, the whole message must fit in the 16 KiB the
+Worker reads, or the reply is refused as too long (`demo_reply_too_long`); the box takes 5,000
+characters. With no address
 set, or email off, the page has no box to reply in and links to the owner's mail app instead.
-The mail Worker (`services/cloudflare-mail/`) sends it, and is where the mail service delivers
+The mail Worker (`services/cloudflare-mail/`) sends it, from the name the platform gives
+(`fromName`, at most 100 characters on one line, or `DSPDispatch` where it gives none), and is where the mail service delivers
 what arrives at that address. An answer it passes on to `POST /demo-replies`, as JSON (`token`,
 `from`, `text`, `key`, `messageId` and `attachments`, a count), signed as the site signs a
 request but under answers' own secret: `DEMO_REPLIES_SECRET`, at least 32 characters, under the

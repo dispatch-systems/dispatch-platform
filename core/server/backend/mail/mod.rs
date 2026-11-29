@@ -17,11 +17,12 @@ mod delivery;
 pub mod templates;
 pub use delivery::mailer;
 
-/// Where a message that isn't an automated one comes from: the address it is sent from, the one
-/// an answer to it goes to, and the ID of the email it answers, where it answers one, so mail
-/// apps show the two together. It names that email only by an ID of the standard form
-/// (`email_id`).
+/// Where a message that isn't an automated one comes from: the name and address it is sent from,
+/// the address an answer to it goes to, and the ID of the email it answers, where it answers one,
+/// so mail apps show the two together. It names that email only by an ID of the standard form
+/// (`email_id`), and comes from a name the mail Worker takes (`sender_name`).
 pub struct Envelope<'a> {
+    pub name: &'a str,
     pub from: &'a str,
     pub reply_to: &'a str,
     pub answering: Option<&'a str>,
@@ -42,6 +43,20 @@ pub fn email_id(value: &str) -> bool {
                     .chars()
                     .any(|c| c.is_whitespace() || c == '\u{feff}' || c == '<' || c == '>')
         })
+}
+
+/// The most bytes of a message the mail Worker reads (`/send` in
+/// `services/cloudflare-mail/worker.ts`): one longer is refused there, so it isn't queued.
+pub const MESSAGE_MOST_BYTES: usize = 16 * 1024;
+
+/// Whether `value` is a name the mail Worker sends a message from: 1 to 100 characters, counted
+/// as JavaScript counts them, on one line with no control character in it. It is the Worker's
+/// `senderName`, so that what passes here passes there.
+pub fn sender_name(value: &str) -> bool {
+    (1..=100).contains(&value.encode_utf16().count())
+        && !value
+            .chars()
+            .any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}')
 }
 
 /// A queued message's delivery metadata; its encrypted payload stays private to mail.

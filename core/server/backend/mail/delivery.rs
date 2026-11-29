@@ -199,11 +199,22 @@ fn deliver(
             message::{MultiPart, SinglePart},
         };
         let error = || Error::new("email_delivery_failed", 503);
-        // An owner's own message names where it comes from and where an answer goes
-        // (`Envelope`); every other comes from the one address automated email does.
-        let from = value["from"].as_str().or(config.mail_from.as_deref());
+        // An owner's own message names who it comes from, at what address, and where an answer
+        // goes (`Envelope`); every other comes from the one address automated email does.
+        let from: lettre::message::Mailbox = match value["from"].as_str() {
+            Some(address) => lettre::message::Mailbox::new(
+                value["fromName"].as_str().map(str::to_owned),
+                address.parse().map_err(|_| error())?,
+            ),
+            None => config
+                .mail_from
+                .as_deref()
+                .ok_or_else(error)?
+                .parse()
+                .map_err(|_| error())?,
+        };
         let mut message = lettre::Message::builder()
-            .from(from.ok_or_else(error)?.parse().map_err(|_| error())?)
+            .from(from)
             .to(s(&value, "to").parse().map_err(|_| error())?)
             .subject(s(&value, "subject"));
         if let Some(reply_to) = value["replyTo"].as_str() {

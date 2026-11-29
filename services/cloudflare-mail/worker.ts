@@ -5,10 +5,11 @@ import { timingSafeEqual } from 'node:crypto';
 
 // Dispatch's mail, both ways. Out: what the platform posts to /send, from the one address every
 // automated email comes from, or, for an owner's own message to someone outside, from the address
-// replies are given (REPLIES_FROM). In: mail to that address, which Email Routing hands here. An
-// answer to one of those messages was written to the address with a `+` and its request's token,
-// and goes to the platform, signed with answers' own secret (REPLIES_SECRET), where the Worker
-// has one; everything else goes on to whoever reads the address. MAIL_TOKEN only authorizes /send.
+// replies are given (REPLIES_FROM), by the name of whoever wrote it. In: mail to that address,
+// which Email Routing hands here. An answer to one of those messages was written to the address
+// with a `+` and its request's token, and goes to the platform, signed with answers' own secret
+// (REPLIES_SECRET), where the Worker has one; everything else goes on to whoever reads the
+// address. MAIL_TOKEN only authorizes /send.
 
 const reply = (status: number, value: object) =>
   Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -34,20 +35,37 @@ function tokenOf(address: unknown, replies: string | undefined) {
 const emailId = (value: unknown): value is string =>
   typeof value === 'string' && /^<[^\s<>]{1,900}>$/.test(value);
 
+/** What an owner's own message goes by where its sender names none, as an older platform's. */
+const SITE_NAME = 'DSPDispatch';
+
 /**
- * What an owner's own message is sent with beyond an automated one's: the address it comes from,
- * where an answer goes, and the email it answers. Nothing for a message that names no address.
- * Undefined, and the message isn't sent, when it names any address but the one for replies, or
- * asks for an answer anywhere but that address with a token.
+ * A name a message is sent from: 1 to 100 characters on one line, with no control character. The
+ * platform holds an owner's to the same (`sender_name`).
+ */
+const senderName = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.length >= 1 &&
+  value.length <= 100 &&
+  !/[\p{Cc}\u2028\u2029]/u.test(value);
+
+/**
+ * What an owner's own message is sent with beyond an automated one's: who it comes from, at what
+ * address, where an answer goes, and the email it answers. Nothing for a message that names no
+ * address. Undefined, and the message isn't sent, when it names any address but the one for
+ * replies, asks for an answer anywhere but that address with a token, or names a sender no name
+ * is sent from; or when a message that names no address names a sender.
  */
 function envelope(
   message: Record<string, unknown>,
   env: Env,
-): { from?: string; replyTo?: string; headers?: Record<string, string> } | undefined {
-  if (message.from == null) return {};
+):
+  | { from?: { name: string; email: string }; replyTo?: string; headers?: Record<string, string> }
+  | undefined {
+  if (message.from == null) return message.fromName == null ? {} : undefined;
   const answered = (message.headers ?? {}) as Record<string, unknown>;
   const named = Object.keys(answered);
   if (
+    (message.fromName != null && !senderName(message.fromName)) ||
     message.from !== env.REPLIES_FROM ||
     tokenOf(message.replyTo, env.REPLIES_FROM) === undefined ||
     named.some((name) => name !== 'In-Reply-To' && name !== 'References') ||
@@ -55,7 +73,10 @@ function envelope(
   )
     return undefined;
   return {
-    from: message.from as string,
+    from: {
+      name: (message.fromName as string | undefined) ?? SITE_NAME,
+      email: message.from as string,
+    },
     replyTo: message.replyTo as string,
     ...(named.length ? { headers: answered as Record<string, string> } : {}),
   };
@@ -206,11 +227,10 @@ export default {
     try {
       const result = await env.EMAIL.send({
         ...own,
-        // An owner's own message comes from the product by the name its site goes by. On an
-        // automated email, the name keeps "no-reply@" from being all a reader sees.
-        from: own.from
-          ? { name: 'DSPDispatch', email: own.from }
-          : { name: 'Dispatch', email: env.MAIL_FROM },
+        // An owner's own message comes from whoever wrote it, at the product by the name its
+        // site goes by. On an automated email, the name keeps "no-reply@" from being all a
+        // reader sees.
+        from: own.from ?? { name: 'Dispatch', email: env.MAIL_FROM },
         to: message.to,
         subject: message.subject,
         text: message.text,

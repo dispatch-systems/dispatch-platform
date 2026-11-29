@@ -37,7 +37,7 @@ const last: { replies?: boolean } = {};
 const SETTLED = 10_000;
 const SENDING = 2_000;
 /** The longest reply the box takes. */
-const MOST = 8000;
+const MOST = 5000;
 /** The start of a message as the list of requests shows it: on one line, 140 characters. */
 const start = (body: string) =>
   [...body.split(/\s+/).filter(Boolean).join(' ')].slice(0, 140).join('');

@@ -165,11 +165,23 @@ test('Cloudflare Worker requires the private secret and matching environment bef
     { ...own, replyTo: env.REPLIES_FROM },
     { ...own, headers: { ...answered, Bcc: 'someone@example.com' } },
     { ...own, headers: { 'In-Reply-To': 'answer@example.com\r\nBcc: someone@example.com' } },
+    // It comes from who wrote it by a name on one line, of at most 100 characters; an automated
+    // one names nobody.
+    { ...message, fromName: 'Morgan R at DSPDispatch' },
+    { ...own, fromName: '' },
+    { ...own, fromName: 'D'.repeat(101) },
+    { ...own, fromName: 'Morgan R\r\nBcc: someone@example.com' },
+    { ...own, fromName: 'Morgan\u2028R' },
+    { ...own, fromName: 'Morgan\u0007R' },
+    { ...own, fromName: 42 },
   ])
     assert.equal((await send(refused)).status, 400);
   assert.equal(sent.length, 0);
   assert.equal((await send()).status, 200);
   assert.equal((await send({ ...own, headers: answered })).status, 200);
+  // Named, it comes from that name; with none, as from a platform older than the Worker, from the
+  // product alone.
+  assert.equal((await send({ ...own, fromName: 'Morgan R at DSPDispatch' })).status, 200);
   assert.deepEqual(sent, [
     {
       from: { name: 'Dispatch', email: env.MAIL_FROM },
@@ -182,6 +194,14 @@ test('Cloudflare Worker requires the private secret and matching environment bef
       from: { name: 'DSPDispatch', email: env.REPLIES_FROM },
       replyTo: own.replyTo,
       headers: answered,
+      to: message.to,
+      subject: message.subject,
+      text: message.text,
+      html: message.html,
+    },
+    {
+      from: { name: 'Morgan R at DSPDispatch', email: env.REPLIES_FROM },
+      replyTo: own.replyTo,
       to: message.to,
       subject: message.subject,
       text: message.text,
