@@ -102,7 +102,7 @@ export function readDemoRequest(id: string, through: string) {
     );
   return postDemoRequests(`${id}/read`, { through });
 }
-const replying = wordedApi({ demo_reply_too_long: 'This reply is too long to send. Shorten it.' });
+const replying = wordedApi({ demo_reply_too_long: 'This reply is too long.' });
 /** Emails whoever asked what the owner wrote, and keeps it in the request's conversation. */
 export const replyToDemoRequest = (id: string, text: string) =>
   changeDemoRequests(async () => {
