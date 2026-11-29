@@ -4,7 +4,7 @@
 //! on Dispatch's letterhead; the answer to it comes back through the mail Worker, signed, and
 //! joins the request's conversation.
 use crate::{
-    Error, Result,
+    Code, Error, Result,
     accounts::api::types::PublicUser,
     db::{FromRow, Row, Store, iso},
     ensure,
@@ -178,7 +178,7 @@ impl Answer {
 }
 
 /// What an owner signs a reply with, and is named by where it comes from: their first name and
-/// the first letter of their last, as "Dillon L". An account with no last name gives the first
+/// the first letter of their last, as "Morgan R". An account with no last name gives the first
 /// alone, and one with no first name, nothing.
 fn short_name(owner: &PublicUser) -> String {
     let first = owner.first_name.trim();
@@ -429,9 +429,12 @@ impl Store {
             // Its text, its letterhead and what goes with them fit in what the Worker reads.
             let mail = self
                 .email_outside(REPLY, &envelope, &to, &letter)
-                .map_err(|error| match error.code.as_str() {
-                    "email_too_large" => Error::new("demo_reply_too_long", 400),
-                    _ => error,
+                .map_err(|error| {
+                    if error.is(Code::EmailTooLarge) {
+                        Error::new("demo_reply_too_long", 400)
+                    } else {
+                        error
+                    }
                 })?;
             self.platform.exec(
                 "INSERT INTO demo_messages(id,request_id,direction,author,body,mail_id,state,\

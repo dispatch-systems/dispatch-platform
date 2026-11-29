@@ -28,7 +28,7 @@ An open request is its conversation: what they asked, then every reply of an own
 answer of theirs, the oldest first. A reply is emailed from the address `DEMO_REPLIES_ADDRESS`
 names, under the same prefix as the secret, and asks to be answered at that address with the
 request's own token after a `+` (`contact+<token>@…`). It comes from the owner who wrote it by
-their first name and the first letter of their last, at the product (`Dillon L at DSPDispatch`):
+their first name and the first letter of their last, at the product (`Morgan R at DSPDispatch`):
 the first name alone for an account with no last name, and `DSPDispatch` for one with no first
 name or a name the Worker wouldn't send. It is the reply as written, above Dispatch's mark, `DSPDispatch` and a link to `https://dspdispatch.com`, as HTML
 (`templates::letter`) with a plain-text alternative that holds the same; the conversation keeps

@@ -120,7 +120,7 @@ test('the owner replies to a request by email, and what they answer joins its co
     timeout: 5000,
   });
   t.after(() => db.close());
-  db.prepare("UPDATE users SET first_name='Dillon',last_name='Lillehaug' WHERE email=?").run(
+  db.prepare("UPDATE users SET first_name='Morgan',last_name='Reyes' WHERE email=?").run(
     demo.email,
   );
   const owner = await f.client();
@@ -176,7 +176,7 @@ test('the owner replies to a request by email, and what they answer joins its co
     [sent.from, sent.fromName, sent.subject, sent.text, sent.headers],
     [
       REPLIES,
-      'Dillon L at DSPDispatch',
+      'Morgan R at DSPDispatch',
       '[Dispatch Dev] Your Dispatch demo request',
       signed(hello),
       undefined,
@@ -192,7 +192,7 @@ test('the owner replies to a request by email, and what they answer joins its co
     ),
   );
   assert(!html.includes('<b>'));
-  assert(!html.includes('Dillon L'));
+  assert(!html.includes('Morgan R'));
   assert(html.includes(`<img src="${sent.origin}/assets/email-mark.png"`));
   assert(html.includes('>DSPDispatch</span>'));
   assert(html.includes('<a href="https://dspdispatch.com"'));

@@ -53,6 +53,7 @@ codes! {
     DspAlreadyInitialized => "dsp_already_initialized",
     AccountLocked => "account_locked",
     RateLimited => "rate_limited",
+    EmailTooLarge => "email_too_large",
     InvalidAuthenticatorCode => "invalid_authenticator_code",
     PasskeyFailed => "passkey_failed",
     InvalidRecoveryCode => "invalid_recovery_code",
