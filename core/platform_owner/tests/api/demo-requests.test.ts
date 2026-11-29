@@ -350,12 +350,12 @@ test('the owner replies to a request by email, and what they answer joins its co
   const lost = email('Kept, not forwarded.', 'forward-failed-1');
   assert.deepEqual(await delivered(f, sent.replyTo!, lost, { forwardFails: true }), []);
   assert.equal((await conversation()).messages.at(-1).body, 'Kept, not forwarded.');
-  const said = logged.mock.calls.map((call) => String(call.arguments[0]));
+  const lines = logged.mock.calls.map((call) => String(call.arguments[0]));
   assert.deepEqual(
-    said.map((line) => JSON.parse(line).event),
+    lines.map((line) => JSON.parse(line).event),
     ['answer_forward_failed'],
   );
-  assert(!said.some((line) => /@|Kept|Dispatch demo request/.test(line)));
+  assert(!lines.some((line) => /@|Kept|Dispatch demo request/.test(line)));
   await assert.rejects(
     delivered(f, REPLIES, email('Do you have a brochure?', 'other-4'), { forwardFails: true }),
     /forwarding failed/,
