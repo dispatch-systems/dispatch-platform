@@ -249,10 +249,10 @@ export default {
   },
   /**
    * Offers an answer to the platform, then forwards every email as it came, files and all, to
-   * whoever reads the address. An answer the platform took is kept, so a forward of it that
-   * fails is only logged, and with no one to forward to it is done; any other email is that
-   * person's only copy, so a forward of it that fails fails its delivery, and with no one to
-   * forward to it is rejected.
+   * whoever reads the address. The forward is the only whole copy of any email, an answer's
+   * too, whose files the platform doesn't keep: one that fails fails the email's delivery, so
+   * its sender learns of it, and an answer sent again is kept once. With no one to forward to,
+   * an answer the platform took is done and any other email is rejected.
    */
   async email(message: ForwardableEmailMessage, env: Env): Promise<void> {
     const token = tokenOf(message.to, env.REPLIES_FROM);
@@ -264,14 +264,6 @@ export default {
       if (!taken) message.setReject('Address not in use');
       return;
     }
-    try {
-      await message.forward(env.REPLIES_FORWARD_TO);
-    } catch (failed) {
-      if (!taken) throw failed;
-      // Never log addresses, subjects, or message bodies.
-      console.error(
-        JSON.stringify({ event: 'answer_forward_failed', environment: env.DISPATCH_ENVIRONMENT }),
-      );
-    }
+    await message.forward(env.REPLIES_FORWARD_TO);
   },
 };

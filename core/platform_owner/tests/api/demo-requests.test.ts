@@ -343,24 +343,23 @@ test('the owner replies to a request by email, and what they answer joins its co
   );
   // One that says nothing and came with nothing isn't.
   assert.deepEqual(await delivered(f, sent.replyTo!, email('   ', 'empty-1')), [INBOX]);
-  // When forwarding fails, an answer the platform kept is delivered all the same, and the
-  // failure logged without who it was from or what it said; any other email, whose only copy
-  // that was, fails to deliver.
-  const logged = t.mock.method(console, 'error', () => undefined);
-  const lost = email('Kept, not forwarded.', 'forward-failed-1');
-  assert.deepEqual(await delivered(f, sent.replyTo!, lost, { forwardFails: true }), []);
-  assert.equal((await conversation()).messages.at(-1).body, 'Kept, not forwarded.');
-  const lines = logged.mock.calls.map((call) => String(call.arguments[0]));
-  assert.deepEqual(
-    lines.map((line) => JSON.parse(line).event),
-    ['answer_forward_failed'],
+  // The forward is the only whole copy of an email, an answer's too: when it fails, the email
+  // fails to deliver, so its sender learns of it. An answer kept by then is kept once when it
+  // is sent again.
+  const unforwarded = email('Kept, not forwarded.', 'forward-failed-1');
+  await assert.rejects(
+    delivered(f, sent.replyTo!, unforwarded, { forwardFails: true }),
+    /forwarding failed/,
   );
-  assert(!lines.some((line) => /@|Kept|Dispatch demo request/.test(line)));
+  assert.deepEqual(await delivered(f, sent.replyTo!, unforwarded), [INBOX]);
+  assert.deepEqual(
+    (await conversation()).messages.slice(-2).map((message: { body: string }) => message.body),
+    ['No ID on this one.', 'Kept, not forwarded.'],
+  );
   await assert.rejects(
     delivered(f, REPLIES, email('Do you have a brochure?', 'other-4'), { forwardFails: true }),
     /forwarding failed/,
   );
-  logged.mock.restore();
   // Only answers' own secret signs one: an answer signed with the mail token, or offered by a
   // Worker with no secret for answers, isn't kept, and reaches whoever reads the address.
   const before = (await conversation()).messages.length;

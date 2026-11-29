@@ -55,9 +55,9 @@ emailed about it. A file that came with one is counted and not kept. Every email
 address, an answer the platform took as well as everything else, the Worker then forwards as
 it came, files included, to whoever reads the replies address (`REPLIES_FORWARD_TO`). A reply
 written from that inbox goes to whoever asked directly, and is not in the conversation. A
-forward of an answer the platform took that fails is only logged, as the answer is kept; one
-of any other email that fails fails its delivery, as it is the only copy, and with no one to
-forward to such an email is rejected.
+forward that fails fails the email's delivery, an answer's too, since the forward is the only
+whole copy of it: its sender learns of it, and an answer sent again is kept once. With no one
+to forward to, an answer the platform took is done and any other email is rejected.
 
 It stores, in the platform's database, `demo_requests`: who asked, their address, their DSP's
 name, what they wrote, when, where the owner stands with it, the token of its reply address and
