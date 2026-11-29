@@ -1,7 +1,8 @@
 //! Requests for a demo, as the public site's form sends them: each kept once for the platform
 //! owners, who are emailed it, say where they stand with it, and write back and forth with
-//! whoever asked. A reply goes out as an email from Dispatch's own address; the answer to it
-//! comes back through the mail Worker, signed, and joins the request's conversation.
+//! whoever asked. A reply goes out as an email from Dispatch's own address, by the owner's name,
+//! on Dispatch's letterhead; the answer to it comes back through the mail Worker, signed, and
+//! joins the request's conversation.
 use crate::{
     Error, Result,
     accounts::api::types::PublicUser,
@@ -11,7 +12,7 @@ use crate::{
     platform_owner::api::types::{
         DemoConversation, DemoDelivery, DemoLatest, DemoMessage, DemoRequest, DemoStatus,
     },
-    server::mail::{Envelope, templates},
+    server::mail::{Envelope, sender_name, templates},
 };
 use axum::http::HeaderMap;
 use rusqlite::params;
@@ -29,9 +30,6 @@ const SUBJECT: &str = "Your Dispatch demo request";
 const FIXTURE_ADDRESS: &str = "contact@dispatch.test";
 /// The most characters of a message kept: a reply's, and an answer's once what it quotes is cut.
 pub const MESSAGE_MOST: usize = 10_000;
-/// The most bytes a reply may take written as JSON, so that it and what goes with it fit in the
-/// 16 KiB the mail Worker reads of a message.
-const REPLY_MOST_BYTES: usize = 12_000;
 /// The most characters of a message the list of requests shows.
 const LATEST_MOST: usize = 140;
 /// The most answers kept in an hour, whoever sends them: anyone may write to a reply address.
@@ -176,6 +174,17 @@ impl Answer {
             message_id,
             attachments,
         })
+    }
+}
+
+/// What an owner signs a reply with, and is named by where it comes from: their first name and
+/// the first letter of their last, as "Dillon L". An account with no last name gives the first
+/// alone, and one with no first name, nothing.
+fn short_name(owner: &PublicUser) -> String {
+    let first = owner.first_name.trim();
+    match owner.last_name.trim().chars().next() {
+        Some(initial) if !first.is_empty() => format!("{first} {}", initial.to_uppercase()),
+        _ => first.to_owned(),
     }
 }
 
@@ -364,11 +373,19 @@ impl Store {
     pub fn reply_to_demo_request(&self, actor: &PublicUser, id: &str, text: &str) -> Result<()> {
         let from = replies_from(&self.config)
             .ok_or_else(|| Error::new("demo_replies_unavailable", 409))?;
-        ensure(
-            serde_json::to_string(text)?.len() <= REPLY_MOST_BYTES,
-            "demo_reply_too_long",
-            400,
-        )?;
+        let signature = short_name(actor);
+        let name = if signature.is_empty() {
+            templates::SITE_NAME.to_owned()
+        } else {
+            format!("{signature} at {}", templates::SITE_NAME)
+        };
+        // One the mail Worker wouldn't send it from, as a name with a line break in it, it comes
+        // from the product alone.
+        let name = if sender_name(&name) {
+            name
+        } else {
+            templates::SITE_NAME.to_owned()
+        };
         self.platform.transaction(|| {
             let request: Option<(String, String, DemoStatus, Option<String>)> =
                 self.platform.one_as(
@@ -399,11 +416,24 @@ impl Store {
                 SUBJECT.to_owned()
             };
             let envelope = Envelope {
+                name: &name,
                 from: &from,
                 reply_to: &reply_address(&from, &token),
                 answering: answered.as_ref().and_then(|(id,)| id.as_deref()),
             };
-            let mail = self.email_outside(REPLY, &envelope, &to, &subject, text)?;
+            let letter = templates::letter(&templates::Letter {
+                origin: &self.config.origin,
+                subject: &subject,
+                text,
+                signature: &signature,
+            });
+            // Its text, its letterhead and what goes with them fit in what the Worker reads.
+            let mail = self
+                .email_outside(REPLY, &envelope, &to, &letter)
+                .map_err(|error| match error.code.as_str() {
+                    "email_too_large" => Error::new("demo_reply_too_long", 400),
+                    _ => error,
+                })?;
             self.platform.exec(
                 "INSERT INTO demo_messages(id,request_id,direction,author,body,mail_id,state,\
                  written_at) VALUES (?,?,'out',?,?,?,?,?)",

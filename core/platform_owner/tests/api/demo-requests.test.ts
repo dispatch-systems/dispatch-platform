@@ -116,6 +116,13 @@ test('the owner replies to a request by email, and what they answer joins its co
   // The platform knows the token it sends mail through the Worker with, which signs no answer.
   const f = await fixture({ env: { DISPATCH_DEV_MAIL_WORKER_TOKEN: MAIL_TOKEN } });
   t.after(f.close);
+  const db = new DatabaseSync(path.join(f.root, 'data/platform/accounts.sqlite'), {
+    timeout: 5000,
+  });
+  t.after(() => db.close());
+  db.prepare("UPDATE users SET first_name='Dillon',last_name='Lillehaug' WHERE email=?").run(
+    demo.email,
+  );
   const owner = await f.client();
   assert.equal((await fromSite(f, asked('a'))).status, 200);
   assert.equal((await fromSite(f, asked('b', { name: 'Luis Carrasco' }))).status, 200);
@@ -136,14 +143,16 @@ test('the owner replies to a request by email, and what they answer joins its co
   assert.deepEqual([long.status, long.value.error], [400, 'demo_reply_too_long']);
   assert.equal((await reply('Hello', 'dmr_none')).status, 404);
 
-  // The first moves a new request on, and goes from the replies address, to be answered at an
-  // address of the request's own.
-  const first = await reply('Hi Maria, does Thursday at 2 PM work?');
+  // The first moves a new request on, and goes from the replies address, by the owner's first
+  // name and initial, to be answered at an address of the request's own.
+  const hello = 'Hi Maria,\n\nDoes Thursday at 2 PM work? Bring <b>questions</b> & notes.\nSee you.';
+  const signed = (text: string) => `${text}\n\nDillon L\n\nDSPDispatch · dspdispatch.com`;
+  const first = await reply(hello);
   assert.equal(first.status, 200);
   const [said] = first.value.conversation.messages;
   assert.deepEqual(
     [said.mine, said.author === first.value.conversation.you, said.body, said.attachments],
-    [true, true, 'Hi Maria, does Thursday at 2 PM work?', 0],
+    [true, true, hello, 0],
   );
   // A reply of the owner's leaves the requests in their order.
   assert.deepEqual(
@@ -152,20 +161,38 @@ test('the owner replies to a request by email, and what they answer joins its co
   );
   assert.deepEqual(
     [first.value.requests[1].status, first.value.requests[1].latest, await waiting()],
-    ['contacted', { text: 'Hi Maria, does Thursday at 2 PM work?', mine: true }, 0],
+    [
+      'contacted',
+      { text: 'Hi Maria, Does Thursday at 2 PM work? Bring <b>questions</b> & notes. See you.', mine: true },
+      0,
+    ],
   );
   const sent = (await capturedMail(f.root, asked('a').email)) as unknown as Record<string, string>;
   assert.deepEqual(
-    [sent.from, sent.subject, sent.text, sent.html, sent.headers],
+    [sent.from, sent.fromName, sent.subject, sent.text, sent.headers],
     [
       REPLIES,
+      'Dillon L at DSPDispatch',
       '[Dispatch Dev] Your Dispatch demo request',
-      'Hi Maria, does Thursday at 2 PM work?',
-      undefined,
+      signed(hello),
       undefined,
     ],
   );
   assert.match(sent.replyTo!, /^contact\+[0-9a-f]{20}@dispatch\.test$/);
+  // Beside the text, it goes on Dispatch's letterhead: what the owner wrote, escaped, line for
+  // line, signed, then the mark, the product's name and its site.
+  const html = sent.html!;
+  assert(
+    html.includes(
+      '>Hi Maria,<br><br>Does Thursday at 2 PM work? Bring &lt;b&gt;questions&lt;/b&gt; &amp; notes.<br>See you.</p>',
+    ),
+  );
+  assert(!html.includes('<b>'));
+  assert(html.includes('>Dillon L</p>'));
+  assert(html.includes(`<img src="${sent.origin}/assets/email-mark.png"`));
+  assert(html.includes('>DSPDispatch</span>'));
+  assert(html.includes('<a href="https://dspdispatch.com"'));
+  assert(html.includes('>dspdispatch.com</a>'));
   // Delivered, the conversation says so.
   const marked = async (at: number) => {
     for (let tries = 0; (await conversation()).messages[at].delivery !== 'sent'; tries++) {
@@ -247,7 +274,7 @@ test('the owner replies to a request by email, and what they answer joins its co
   assert.deepEqual(await delivered(f, sent.replyTo!, odd), []);
   assert.equal((await reply('See you Thursday.')).status, 200);
   const after = (await capturedMail(f.root, asked('a').email, undefined, {
-    text: 'See you Thursday.',
+    text: signed('See you Thursday.'),
   })) as unknown as Record<string, unknown>;
   assert.deepEqual([after.replyTo, after.headers], [sent.replyTo, undefined]);
   await marked(4);
@@ -333,10 +360,6 @@ test('the owner replies to a request by email, and what they answer joins its co
 
   // Deleted, the request's conversation is gone with every email about it the outbox held, sent
   // or waiting, a notice of an answer among them, and an answer to it finds no request.
-  const db = new DatabaseSync(path.join(f.root, 'data/platform/accounts.sqlite'), {
-    timeout: 5000,
-  });
-  t.after(() => db.close());
   const count = (sql: string) => Number(db.prepare(sql).get(maria.id)!.count);
   const about =
     '(SELECT mail_id FROM demo_messages WHERE request_id=?1 UNION SELECT mail_id FROM demo_notices WHERE request_id=?1)';

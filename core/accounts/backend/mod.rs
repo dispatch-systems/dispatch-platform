@@ -16,7 +16,7 @@ use crate::{
     db::{Db, FromRow, Row, Store, flag, iso, now, s},
     ensure,
     foundation::{config::Site, crypto, validate as v},
-    server::mail::{Envelope, email_id, templates as email},
+    server::mail::{Envelope, MESSAGE_MOST_BYTES, email_id, sender_name, templates as email},
     tenancy::api::types::DspStatus,
 };
 use rusqlite::params;
@@ -345,6 +345,19 @@ impl Store {
     /// Queues a message to `to`, filed as `filed` says, and gives the outbox's ID for it.
     /// `content` holds its text and whatever else delivering it takes; who it goes to, its
     /// subject and where it came from are added here.
+    /// Fills in where `content` goes, what it is called and the environment that sends it: all
+    /// `queue` adds to it of what is sent, the same however often it is filled in.
+    fn address(&self, content: &mut Value, to: &str, subject: &str) {
+        let subject = if self.config.environment.is_preview() {
+            format!("[Dispatch Dev] {subject}")
+        } else {
+            subject.to_owned()
+        };
+        content["to"] = json!(to);
+        content["subject"] = json!(subject);
+        content["environment"] = json!(self.config.environment.as_str());
+        content["origin"] = json!(self.config.origin);
+    }
     fn queue(
         &self,
         to: &str,
@@ -359,15 +372,7 @@ impl Store {
             dsp,
         } = *filed;
         ensure(self.config.mail_available(), "email_unavailable", 503)?;
-        let subject = if self.config.environment.is_preview() {
-            format!("[Dispatch Dev] {subject}")
-        } else {
-            subject.to_owned()
-        };
-        content["to"] = json!(to);
-        content["subject"] = json!(subject);
-        content["environment"] = json!(self.config.environment.as_str());
-        content["origin"] = json!(self.config.origin);
+        self.address(&mut content, to, subject);
         let id = crypto::id("mail")?;
         let encrypted = crypto::encrypt(&self.key, &id, &content)?;
         // Invitation traffic has its own ceiling; recovery keeps reserved capacity.
@@ -387,8 +392,8 @@ impl Store {
         self.mail_queued();
         Ok(id)
     }
-    /// Emails someone who has no account what an owner wrote them, as plain text, from the
-    /// address `envelope` names in place of the one every automated email comes from, and gives
+    /// Emails someone who has no account what an owner wrote them, `mail`, from the name and
+    /// address `envelope` names in place of those every automated email comes from, and gives
     /// the outbox's ID for it. It is queued as every email is: retried and listed in the
     /// platform owner's mail log, under `kind`.
     pub fn email_outside(
@@ -396,22 +401,35 @@ impl Store {
         kind: &str,
         envelope: &Envelope<'_>,
         to: &str,
-        subject: &str,
-        text: &str,
+        mail: &email::Message,
     ) -> Result<String> {
-        let mut content = json!({"text":text,"from":envelope.from,"replyTo":envelope.reply_to});
+        ensure(sender_name(envelope.name), "invalid_mail_sender", 500)?;
+        let mut content = json!({
+            "text":mail.text,
+            "html":mail.html,
+            "from":envelope.from,
+            "fromName":envelope.name,
+            "replyTo":envelope.reply_to,
+        });
         // One the mail Worker wouldn't send it naming, as an answer kept with an odd ID, it
         // sends without.
         if let Some(answered) = envelope.answering.filter(|id| email_id(id)) {
             content["headers"] = json!({"In-Reply-To":answered,"References":answered});
         }
+        // As the mail Worker reads it, one it would refuse for its length is never queued.
+        self.address(&mut content, to, &mail.subject);
+        ensure(
+            serde_json::to_vec(&content)?.len() <= MESSAGE_MOST_BYTES,
+            "email_too_large",
+            413,
+        )?;
         let filed = Filed {
             kind,
             invitation: None,
             user: None,
             dsp: None,
         };
-        self.queue(to, subject, content, &filed)
+        self.queue(to, &mail.subject, content, &filed)
     }
 
     /// Emails a member what a feature wrote them, of its own `kind`, named
