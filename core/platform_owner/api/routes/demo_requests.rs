@@ -8,7 +8,7 @@ use crate::{
     foundation::{config::Site, validate as v},
     platform_owner::{
         api::types::{DemoReplied, DemoStatus},
-        demo_requests::{Answer, Asked, MESSAGE_MOST, answers_secret, secret, signed},
+        demo_requests::{Answer, Asked, answers_secret, secret, signed},
     },
     server::http::{
         input::{Input, Reply},
@@ -99,7 +99,11 @@ fn conversation(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
 }
 fn reply(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
     v::fields(&input.body, &["text"])?;
-    let text = v::text(&input.body, "text", 1, MESSAGE_MOST)?.trim();
+    // How long it may be is the reply's to say, counted as the page's box counts it.
+    let text = input.body["text"]
+        .as_str()
+        .ok_or_else(|| Error::new("invalid_input", 400))?
+        .trim();
     ensure(!text.is_empty(), "invalid_input", 400)?;
     let id = input.param("id");
     db.reply_to_demo_request(&owner.user, id, text)?;

@@ -26,8 +26,12 @@ pub const REPLY: &str = "demo_reply";
 const SUBJECT: &str = "Your Dispatch demo request";
 /// The address replies come from where no setting names one: on the dev server and in tests.
 const FIXTURE_ADDRESS: &str = "contact@dispatch.test";
-/// The most characters of a message kept: a reply's, and an answer's once what it quotes is cut.
-pub const MESSAGE_MOST: usize = 10_000;
+/// The most characters of an answer kept, once what it quotes is cut.
+const MESSAGE_MOST: usize = 10_000;
+/// The longest reply an owner sends, in UTF-16 units as the page's box counts it (`MOST` in
+/// `frontend/clients/Request.tsx`), so that the server takes whatever the box does. With its
+/// letterhead it fits in what the Worker reads (`MESSAGE_MOST_BYTES`).
+const REPLY_MOST: usize = 5_000;
 /// The most characters of a message the list of requests shows.
 const LATEST_MOST: usize = 140;
 /// The most answers kept in an hour, whoever sends them: anyone may write to a reply address.
@@ -369,6 +373,11 @@ impl Store {
     /// (`reply_address`). The first reply to a new request says it has been contacted, and a
     /// reply reads whatever they had answered.
     pub fn reply_to_demo_request(&self, actor: &PublicUser, id: &str, text: &str) -> Result<()> {
+        ensure(
+            text.encode_utf16().count() <= REPLY_MOST,
+            "demo_reply_too_long",
+            400,
+        )?;
         let from = replies_from(&self.config)
             .ok_or_else(|| Error::new("demo_replies_unavailable", 409))?;
         let writer = short_name(actor);

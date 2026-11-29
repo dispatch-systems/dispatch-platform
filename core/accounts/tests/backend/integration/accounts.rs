@@ -259,6 +259,41 @@ fn a_feature_emails_an_active_member_under_a_kind_of_its_own() {
 }
 
 #[test]
+fn an_email_to_someone_outside_too_long_for_the_mail_worker_is_never_queued() {
+    common::install(&[], &[]);
+    use dispatch_core::server::mail::{Envelope, MESSAGE_MOST_BYTES, templates::Message};
+    let (_root, mut db) = seeded();
+    db.config.mail_mode = "capture".into();
+    let envelope = Envelope {
+        name: "Morgan R at DSPDispatch",
+        from: "contact@dispatch.test",
+        reply_to: "contact+3f9a0c51d27b48e6a1f0@dispatch.test",
+        answering: None,
+    };
+    let mail = |text: String| Message {
+        subject: "Your Dispatch demo request".into(),
+        html: String::new(),
+        text,
+    };
+    let queued = |db: &db::Store| {
+        db.platform
+            .count("SELECT count(*) FROM outbox WHERE kind='demo_reply'", [])
+            .unwrap()
+    };
+    let over = mail("a".repeat(MESSAGE_MOST_BYTES));
+    let refused = db
+        .email_outside("demo_reply", &envelope, "maria@northline.example", &over)
+        .unwrap_err();
+    assert_eq!(refused.code, "email_too_large");
+    assert_eq!(queued(&db), 0);
+    // What else goes with the text takes well under a kilobyte.
+    let under = mail("a".repeat(MESSAGE_MOST_BYTES - 1024));
+    db.email_outside("demo_reply", &envelope, "maria@northline.example", &under)
+        .unwrap();
+    assert_eq!(queued(&db), 1);
+}
+
+#[test]
 fn without_a_feature_to_invite_through_only_the_platform_owner_invites() {
     common::install(&[], &[]);
     use dispatch_core::{accounts::Auth, manifest::registry};

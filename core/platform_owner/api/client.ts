@@ -1,4 +1,4 @@
-import { api } from '../../shell/frontend/runtime/api.js';
+import { api, wordedApi } from '../../shell/frontend/runtime/api.js';
 import { dataCache } from '../../shell/frontend/runtime/data-cache.js';
 import { useCachedData, useData } from '../../shell/frontend/runtime/data-reads.js';
 import type {
@@ -102,10 +102,11 @@ export function readDemoRequest(id: string, through: string) {
     );
   return postDemoRequests(`${id}/read`, { through });
 }
+const replying = wordedApi({ demo_reply_too_long: 'This reply is too long to send. Shorten it.' });
 /** Emails whoever asked what the owner wrote, and keeps it in the request's conversation. */
 export const replyToDemoRequest = (id: string, text: string) =>
   changeDemoRequests(async () => {
-    const replied = await api<DemoReplied>(`${demoRequests}/${id}/reply`, { text });
+    const replied = await replying<DemoReplied>(`${demoRequests}/${id}/reply`, { text });
     showDemoRequests(replied.requests);
     dataCache.put(demoConversation(id), replied.conversation);
   });

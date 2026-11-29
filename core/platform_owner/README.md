@@ -32,9 +32,10 @@ their first name and the first letter of their last, at the product (`Morgan R a
 the first name alone for an account with no last name, and `DSPDispatch` for one with no first
 name or a name the Worker wouldn't send. It is the reply as written, above Dispatch's mark, `DSPDispatch` and a link to `https://dspdispatch.com`, as HTML
 (`templates::letter`) with a plain-text alternative that holds the same; the conversation keeps
-only what the owner wrote. With its letterhead, the whole message must fit in the 16 KiB the
-Worker reads, or the reply is refused as too long (`demo_reply_too_long`); the box takes 5,000
-characters. With no address
+only what the owner wrote. The box takes 5,000 characters, counted as JavaScript counts them,
+and the server refuses a longer reply as too long (`demo_reply_too_long`). Whatever it is
+written in, with its letterhead it fits in the 80 KiB the Worker reads (`MESSAGE_MOST_BYTES`,
+which says why), and a message that wouldn't is never queued. With no address
 set, or email off, the page has no box to reply in and links to the owner's mail app instead.
 The mail Worker (`services/cloudflare-mail/`) sends it, from the name the platform gives
 (`fromName`, at most 100 characters on one line, or `DSPDispatch` where it gives none), and is where the mail service delivers
