@@ -50,10 +50,14 @@ email is known by, its own ID or, without one, a digest of it: an answer is kept
 however often it is offered, and the Worker offers one three times to a platform it can't
 reach. A reply names the answer it follows (`In-Reply-To` and `References`) only by an ID of the
 standard form the Worker sends (`email_id`), and goes without one after an answer with any
-other. Everything else, and an answer the platform refuses or never takes, the Worker forwards
-to whoever reads the address, so none is lost. An answer is kept without the email it quotes,
-at most 240 in an hour, and the owners are emailed it. A file that came with one is counted
-and not kept.
+other. An answer is kept without the email it quotes, at most 240 in an hour, and no one is
+emailed about it. A file that came with one is counted and not kept. Every email to a reply
+address, an answer the platform took as well as everything else, the Worker then forwards as
+it came, files included, to whoever reads the replies address (`REPLIES_FORWARD_TO`). A reply
+written from that inbox goes to whoever asked directly, and is not in the conversation. A
+forward that fails fails the email's delivery, an answer's too, since the forward is the only
+whole copy of it: its sender learns of it, and an answer sent again is kept once. With no one
+to forward to, an answer the platform took is done and any other email is rejected.
 
 It stores, in the platform's database, `demo_requests`: who asked, their address, their DSP's
 name, what they wrote, when, where the owner stands with it, the token of its reply address and

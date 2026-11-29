@@ -207,13 +207,18 @@ test('the owner replies to a request by email, and what they answer joins its co
   await marked(0);
 
   // Their answer, as the mail Worker passes it on: kept once, without what it quotes, unread,
-  // and emailed to the owners.
+  // and each time it comes forwarded as it came to whoever reads the address, with no email
+  // about it to the owners.
   const answer = email(
     'Thursday works. Can my ops manager join?\r\n\r\nOn Tue, Nov 24, 2026 at 1:40 PM Dispatch <contact@dispatch.test> wrote:\r\n> Hi Maria, does Thursday at 2 PM work?',
     'answer-1',
   );
-  assert.deepEqual(await delivered(f, sent.replyTo!, answer), []);
-  assert.deepEqual(await delivered(f, sent.replyTo!, answer), []);
+  const mailKinds = async () =>
+    (await owner.read('/api/platform/mail')).map((mail: { kind: string }) => mail.kind);
+  const mailedBefore = await mailKinds();
+  assert.deepEqual(await delivered(f, sent.replyTo!, answer), [INBOX]);
+  assert.deepEqual(await delivered(f, sent.replyTo!, answer), [INBOX]);
+  assert.deepEqual(await mailKinds(), mailedBefore);
   const theirs = (await conversation()).messages;
   assert.deepEqual(
     theirs
@@ -235,12 +240,6 @@ test('the owner replies to a request by email, and what they answer joins its co
   assert.deepEqual(
     [answered.unread, answered.latest, answered.status, await waiting()],
     [true, { text: 'Thursday works. Can my ops manager join?', mine: false }, 'contacted', 1],
-  );
-  assert.equal(
-    (await owner.read('/api/platform/mail')).filter(
-      (mail: { kind: string }) => mail.kind === 'demo_answer',
-    ).length,
-    1,
   );
   // Read as far as that answer, it no longer waits on the owner. Read only as far as something
   // else, as when another answer came after the page last looked, it still does.
@@ -275,7 +274,7 @@ test('the owner replies to a request by email, and what they answer joins its co
     '<answer-odd@northline.example>',
     'answer-odd@northline.example',
   );
-  assert.deepEqual(await delivered(f, sent.replyTo!, odd), []);
+  assert.deepEqual(await delivered(f, sent.replyTo!, odd), [INBOX]);
   assert.equal((await reply('See you Thursday.')).status, 200);
   const after = (await capturedMail(f.root, asked('a').email, undefined, {
     text: signed('See you Thursday.'),
@@ -283,8 +282,8 @@ test('the owner replies to a request by email, and what they answer joins its co
   assert.deepEqual([after.replyTo, after.headers], [sent.replyTo, undefined]);
   await marked(4);
 
-  // What isn't an answer goes on to whoever reads the address: mail to the address itself, to a
-  // token no request has, and what a machine wrote.
+  // What isn't an answer goes on to whoever reads the address all the same: mail to the address
+  // itself, to a token no request has, and what a machine wrote.
   assert.deepEqual(await delivered(f, REPLIES, email('Do you have a brochure?', 'other-1')), [
     INBOX,
   ]);
@@ -302,7 +301,7 @@ test('the owner replies to a request by email, and what they answer joins its co
     '> Hi Maria, does Thursday at 2 PM work?',
   ];
   for (const [at, text] of quoting.entries())
-    assert.deepEqual(await delivered(f, sent.replyTo!, email(text, `quoting-${at}`)), []);
+    assert.deepEqual(await delivered(f, sent.replyTo!, email(text, `quoting-${at}`)), [INBOX]);
   assert.deepEqual(
     (await conversation()).messages.slice(5).map((message: { body: string }) => message.body),
     ['Sounds good.', 'Sounds good.', 'Sounds good.', '> Hi Maria, does Thursday at 2 PM work?'],
@@ -324,7 +323,7 @@ test('the owner replies to a request by email, and what they answer joins its co
     '--part--',
     '',
   ].join('\r\n');
-  assert.deepEqual(await delivered(f, sent.replyTo!, filed), []);
+  assert.deepEqual(await delivered(f, sent.replyTo!, filed), [INBOX]);
   const withFile = (await conversation()).messages.at(-1);
   assert.deepEqual([withFile.body, withFile.attachments], ['', 1]);
   assert.deepEqual((await requests())[0].latest, { text: '', mine: false });
@@ -336,14 +335,31 @@ test('the owner replies to a request by email, and what they answer joins its co
     '',
     'No ID on this one.',
   ].join('\r\n');
-  assert.deepEqual(await delivered(f, sent.replyTo!, unnamed), []);
-  assert.deepEqual(await delivered(f, sent.replyTo!, unnamed), []);
+  assert.deepEqual(await delivered(f, sent.replyTo!, unnamed), [INBOX]);
+  assert.deepEqual(await delivered(f, sent.replyTo!, unnamed), [INBOX]);
   assert.deepEqual(
     (await conversation()).messages.slice(-2).map((message: { body: string }) => message.body),
     ['', 'No ID on this one.'],
   );
   // One that says nothing and came with nothing isn't.
   assert.deepEqual(await delivered(f, sent.replyTo!, email('   ', 'empty-1')), [INBOX]);
+  // The forward is the only whole copy of an email, an answer's too: when it fails, the email
+  // fails to deliver, so its sender learns of it. An answer kept by then is kept once when it
+  // is sent again.
+  const unforwarded = email('Kept, not forwarded.', 'forward-failed-1');
+  await assert.rejects(
+    delivered(f, sent.replyTo!, unforwarded, { forwardFails: true }),
+    /forwarding failed/,
+  );
+  assert.deepEqual(await delivered(f, sent.replyTo!, unforwarded), [INBOX]);
+  assert.deepEqual(
+    (await conversation()).messages.slice(-2).map((message: { body: string }) => message.body),
+    ['No ID on this one.', 'Kept, not forwarded.'],
+  );
+  await assert.rejects(
+    delivered(f, REPLIES, email('Do you have a brochure?', 'other-4'), { forwardFails: true }),
+    /forwarding failed/,
+  );
   // Only answers' own secret signs one: an answer signed with the mail token, or offered by a
   // Worker with no secret for answers, isn't kept, and reaches whoever reads the address.
   const before = (await conversation()).messages.length;
@@ -363,17 +379,17 @@ test('the owner replies to a request by email, and what they answer joins its co
   assert.deepEqual([unsigned.status, unsigned.value.error], [401, 'demo_request_unsigned']);
 
   // Deleted, the request's conversation is gone with every email about it the outbox held, sent
-  // or waiting, a notice of an answer among them, and an answer to it finds no request.
+  // or waiting, its notice among them, and an answer to it finds no request.
   const count = (sql: string) => Number(db.prepare(sql).get(maria.id)!.count);
   const about =
     '(SELECT mail_id FROM demo_messages WHERE request_id=?1 UNION SELECT mail_id FROM demo_notices WHERE request_id=?1)';
   const held = () => count(`SELECT count(*) count FROM outbox WHERE id IN ${about}`);
   const mailed = held();
-  // Its two replies, and the notices of its answers, all sent by now or soon to be.
-  assert(mailed > 2);
+  // Its three replies, and its notice, all sent by now or soon to be.
+  assert.equal(mailed, 4);
   // A notice still waiting, as when email is failing: far from due, to an owner there is.
   db.prepare(
-    "INSERT INTO outbox(id,encrypted_message,available_at,created_at,kind,user_id) SELECT 'mail_waiting','waiting',?,?,'demo_answer',id FROM users WHERE platform_owner=1 LIMIT 1",
+    "INSERT INTO outbox(id,encrypted_message,available_at,created_at,kind,user_id) SELECT 'mail_waiting','waiting',?,?,'demo_request',id FROM users WHERE platform_owner=1 LIMIT 1",
   ).run(Date.now() + 86_400_000, Date.now());
   db.prepare("INSERT INTO demo_notices(mail_id,request_id) VALUES ('mail_waiting',?)").run(
     maria.id,
@@ -387,9 +403,7 @@ test('the owner replies to a request by email, and what they answer joins its co
       count('SELECT count(*) count FROM demo_notices WHERE request_id=?'),
       count('SELECT count(*) count FROM demo_requests WHERE id=? AND reply_token IS NOT NULL'),
       count("SELECT count(*) count FROM outbox WHERE id='mail_waiting' AND ?1=?1"),
-      count(
-        "SELECT count(*) count FROM outbox WHERE kind IN ('demo_reply','demo_answer') AND ?1=?1",
-      ),
+      count("SELECT count(*) count FROM outbox WHERE kind='demo_reply' AND ?1=?1"),
     ],
     [0, 0, 0, 0, 0],
   );

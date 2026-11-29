@@ -22,8 +22,6 @@ use serde_json::Value;
 const NOTICE: &str = "demo_request";
 /// The kind an owner's reply to whoever asked is.
 pub const REPLY: &str = "demo_reply";
-/// The kind the notice of their answer is.
-const ANSWERED: &str = "demo_answer";
 /// What the first email about a request is called. Later ones answer it.
 const SUBJECT: &str = "Your Dispatch demo request";
 /// The address replies come from where no setting names one: on the dev server and in tests.
@@ -482,15 +480,15 @@ impl Store {
         )?;
         Ok(())
     }
-    /// Keeps an answer to a request's emails in its conversation, unread, and emails the
-    /// platform owners, the first time the mail Worker sends it. The request is the one whose
-    /// reply address it was written to; with none, there is nothing to keep it under.
+    /// Keeps an answer to a request's emails in its conversation, unread, the first time the mail
+    /// Worker sends it. The request is the one whose reply address it was written to; with none,
+    /// there is nothing to keep it under.
     pub fn keep_demo_answer(&self, answer: &Answer) -> Result<()> {
-        let request: Option<(String, String)> = self.platform.one_as(
-            "SELECT id,dsp_name FROM demo_requests WHERE reply_token=? AND deleted_at IS NULL",
+        let request: Option<(String,)> = self.platform.one_as(
+            "SELECT id FROM demo_requests WHERE reply_token=? AND deleted_at IS NULL",
             [&answer.token],
         )?;
-        let (id, dsp) = request.ok_or_else(|| Error::new("demo_request_not_found", 404))?;
+        let (id,) = request.ok_or_else(|| Error::new("demo_request_not_found", 404))?;
         let known = self.platform.one(
             "SELECT 1 FROM demo_messages WHERE request_id=? AND email_key=?",
             params![id, answer.key],
@@ -518,34 +516,6 @@ impl Store {
             self.platform
                 .exec("UPDATE demo_requests SET unread=1 WHERE id=?", [&id])?;
             Ok(())
-        })?;
-        let notices = self.notify_demo_answer(&id, &dsp, &answer.from, &body);
-        self.file_demo_notices(&id, &notices)
-    }
-    /// Emails the owners an answer, and gives the outbox's ID for each notice.
-    fn notify_demo_answer(&self, id: &str, dsp: &str, from: &str, body: &str) -> Vec<String> {
-        let config = &self.config;
-        let subject = format!("{dsp} answered");
-        let url = format!("{}/#new-clients?request={id}", config.origin);
-        // One that came with a file may say nothing.
-        let said = [from, body];
-        let said = if body.is_empty() {
-            &said[..1]
-        } else {
-            &said[..]
-        };
-        self.notify_platform_owners(ANSWERED, |_| {
-            templates::notice(&templates::Notice {
-                origin: &config.origin,
-                dev: config.environment.is_preview(),
-                subject: &subject,
-                preheader: from,
-                heading: "New answer",
-                paragraphs: said,
-                action: Some(("Open the conversation", &url)),
-                note: "",
-                footer: "You're getting this because you're a platform owner of Dispatch.",
-            })
         })
     }
     /// Says the owner has read a request's conversation as far as `through`, the last answer

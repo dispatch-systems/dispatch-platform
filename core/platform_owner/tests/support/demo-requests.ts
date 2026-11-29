@@ -62,13 +62,17 @@ export const email = (text: string, id: string, headers: Record<string, string> 
 /**
  * Delivers `raw` to the address `to` as Cloudflare does: to the mail Worker, which passes an
  * answer on to the fixture's platform, signed with answers' secret or the one `bindings` give
- * the Worker in its place. Says who the Worker forwarded it to instead, when it did.
+ * the Worker in its place. Says who the Worker forwarded it to. With `forwardFails`, forwarding
+ * it fails, as when the mail service can't.
  */
 export async function delivered(
   f: Fixture,
   to: string,
   raw: string,
-  bindings: { REPLIES_SECRET?: string | undefined } = {},
+  {
+    forwardFails = false,
+    ...bindings
+  }: { REPLIES_SECRET?: string | undefined; forwardFails?: boolean } = {},
 ) {
   const env = {
     DISPATCH_ENVIRONMENT: 'preview',
@@ -95,7 +99,10 @@ export async function delivered(
     ),
     raw: new Response(raw).body,
     rawSize: raw.length,
-    forward: async (to: string) => void forwarded.push(to),
+    forward: async (to: string) => {
+      if (forwardFails) throw new Error('forwarding failed');
+      forwarded.push(to);
+    },
     setReject: () => undefined,
   } as unknown as ForwardableEmailMessage;
   // The Worker reaches the platform by its address, which a fixture's requests go to: its one

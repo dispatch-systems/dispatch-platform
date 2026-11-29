@@ -8,8 +8,9 @@ import { timingSafeEqual } from 'node:crypto';
 // replies are given (REPLIES_FROM), by the name of whoever wrote it. In: mail to that address,
 // which Email Routing hands here. An answer to one of those messages was written to the address
 // with a `+` and its request's token, and goes to the platform, signed with answers' own secret
-// (REPLIES_SECRET), where the Worker has one; everything else goes on to whoever reads the
-// address. MAIL_TOKEN only authorizes /send.
+// (REPLIES_SECRET), where the Worker has one. Every email, an answer the platform took as well,
+// then goes on as it came to whoever reads the address (REPLIES_FORWARD_TO). MAIL_TOKEN only
+// authorizes /send.
 
 const reply = (status: number, value: object) =>
   Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -246,14 +247,23 @@ export default {
       return reply(502, { error: 'email_delivery_failed' });
     }
   },
+  /**
+   * Offers an answer to the platform, then forwards every email as it came, files and all, to
+   * whoever reads the address. The forward is the only whole copy of any email, an answer's
+   * too, whose files the platform doesn't keep: one that fails fails the email's delivery, so
+   * its sender learns of it, and an answer sent again is kept once. With no one to forward to,
+   * an answer the platform took is done and any other email is rejected.
+   */
   async email(message: ForwardableEmailMessage, env: Env): Promise<void> {
     const token = tokenOf(message.to, env.REPLIES_FROM);
     // With no secret to sign one with, the Worker offers the platform no answer.
     const secret = env.REPLIES_SECRET;
     const answer = token && secret && message.rawSize <= MOST_RAW && !automatic(message.headers);
-    if (answer && (await passed(message, token, secret, env))) return;
-    // Not an answer, or one the platform didn't take: it reaches a person all the same.
-    if (env.REPLIES_FORWARD_TO) await message.forward(env.REPLIES_FORWARD_TO);
-    else message.setReject('Address not in use');
+    const taken = answer ? await passed(message, token, secret, env) : false;
+    if (!env.REPLIES_FORWARD_TO) {
+      if (!taken) message.setReject('Address not in use');
+      return;
+    }
+    await message.forward(env.REPLIES_FORWARD_TO);
   },
 };
