@@ -373,11 +373,11 @@ impl Store {
     pub fn reply_to_demo_request(&self, actor: &PublicUser, id: &str, text: &str) -> Result<()> {
         let from = replies_from(&self.config)
             .ok_or_else(|| Error::new("demo_replies_unavailable", 409))?;
-        let signature = short_name(actor);
-        let name = if signature.is_empty() {
+        let writer = short_name(actor);
+        let name = if writer.is_empty() {
             templates::SITE_NAME.to_owned()
         } else {
-            format!("{signature} at {}", templates::SITE_NAME)
+            format!("{writer} at {}", templates::SITE_NAME)
         };
         // One the mail Worker wouldn't send it from, as a name with a line break in it, it comes
         // from the product alone.
@@ -425,7 +425,6 @@ impl Store {
                 origin: &self.config.origin,
                 subject: &subject,
                 text,
-                signature: &signature,
             });
             // Its text, its letterhead and what goes with them fit in what the Worker reads.
             let mail = self

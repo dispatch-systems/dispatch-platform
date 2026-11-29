@@ -147,7 +147,7 @@ test('the owner replies to a request by email, and what they answer joins its co
   // name and initial, to be answered at an address of the request's own.
   const hello =
     'Hi Maria,\n\nDoes Thursday at 2 PM work? Bring <b>questions</b> & notes.\nSee you.';
-  const signed = (text: string) => `${text}\n\nDillon L\n\nDSPDispatch · dspdispatch.com`;
+  const signed = (text: string) => `${text}\n\nDSPDispatch · dspdispatch.com`;
   const first = await reply(hello);
   assert.equal(first.status, 200);
   const [said] = first.value.conversation.messages;
@@ -184,7 +184,7 @@ test('the owner replies to a request by email, and what they answer joins its co
   );
   assert.match(sent.replyTo!, /^contact\+[0-9a-f]{20}@dispatch\.test$/);
   // Beside the text, it goes on Dispatch's letterhead: what the owner wrote, escaped, line for
-  // line, signed, then the mark, the product's name and its site.
+  // line, then the mark, the product's name and its site. Who wrote it is its sender's name alone.
   const html = sent.html!;
   assert(
     html.includes(
@@ -192,7 +192,7 @@ test('the owner replies to a request by email, and what they answer joins its co
     ),
   );
   assert(!html.includes('<b>'));
-  assert(html.includes('>Dillon L</p>'));
+  assert(!html.includes('Dillon L'));
   assert(html.includes(`<img src="${sent.origin}/assets/email-mark.png"`));
   assert(html.includes('>DSPDispatch</span>'));
   assert(html.includes('<a href="https://dspdispatch.com"'));

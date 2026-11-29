@@ -30,8 +30,7 @@ names, under the same prefix as the secret, and asks to be answered at that addr
 request's own token after a `+` (`contact+<token>@…`). It comes from the owner who wrote it by
 their first name and the first letter of their last, at the product (`Dillon L at DSPDispatch`):
 the first name alone for an account with no last name, and `DSPDispatch` for one with no first
-name or a name the Worker wouldn't send. It is the reply as written, signed with that short name,
-above Dispatch's mark, `DSPDispatch` and a link to `https://dspdispatch.com`, as HTML
+name or a name the Worker wouldn't send. It is the reply as written, above Dispatch's mark, `DSPDispatch` and a link to `https://dspdispatch.com`, as HTML
 (`templates::letter`) with a plain-text alternative that holds the same; the conversation keeps
 only what the owner wrote. With its letterhead, the whole message must fit in the 16 KiB the
 Worker reads, or the reply is refused as too long (`demo_reply_too_long`); the box takes 5,000

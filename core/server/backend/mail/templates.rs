@@ -259,42 +259,27 @@ pub const SITE: &str = "https://dspdispatch.com";
 pub const SITE_NAME: &str = "DSPDispatch";
 
 /// An email an owner writes someone outside, on Dispatch's letterhead: their text as they wrote
-/// it, signed, then Dispatch's mark, its name and its site. No frame and no heading, so it reads
-/// as a person's email.
+/// it, then Dispatch's mark, its name and its site. No frame and no heading, so it reads as a
+/// person's email; who wrote it is its sender's name.
 pub struct Letter<'a> {
     pub origin: &'a str,
     pub subject: &'a str,
     pub text: &'a str,
-    /// The name it is signed with, or none.
-    pub signature: &'a str,
 }
 pub fn letter(l: &Letter) -> Message {
     let text = l.text.replace("\r\n", "\n");
     // Each line as written, blank ones too.
     let written: Vec<String> = text.split('\n').map(escape).collect();
     let line = format!("font:400 15px/1.6 {FONT};color:{INK}");
-    let signature = if l.signature.is_empty() {
-        String::new()
-    } else {
-        format!(
-            r#"<p style="margin:20px 0 0;{line}">{}</p>"#,
-            escape(l.signature)
-        )
-    };
     let site = SITE.trim_start_matches("https://");
     let html = format!(
-        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"></head><body style="margin:0;padding:0;background:#ffffff"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff"><tr><td align="left" style="padding:24px 16px"><table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px"><tr><td align="left"><p style="margin:0;{line}">{}</p>{signature}<p style="margin:28px 0 0;padding-top:16px;border-top:1px solid {BORDER};font:400 13px/1.6 {FONT};color:{MUTED}"><img src="{}/assets/email-mark.png" width="16" height="16" alt="" style="vertical-align:middle;border:0"><span style="vertical-align:middle;margin-left:7px;font-weight:600;color:{INK}">{SITE_NAME}</span><span style="vertical-align:middle"> · <a href="{SITE}" style="color:{MUTED};text-decoration:underline">{site}</a></span></p></td></tr></table></td></tr></table></body></html>"#,
+        r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"></head><body style="margin:0;padding:0;background:#ffffff"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff"><tr><td align="left" style="padding:24px 16px"><table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px"><tr><td align="left"><p style="margin:0;{line}">{}</p><p style="margin:28px 0 0;padding-top:16px;border-top:1px solid {BORDER};font:400 13px/1.6 {FONT};color:{MUTED}"><img src="{}/assets/email-mark.png" width="16" height="16" alt="" style="vertical-align:middle;border:0"><span style="vertical-align:middle;margin-left:7px;font-weight:600;color:{INK}">{SITE_NAME}</span><span style="vertical-align:middle"> · <a href="{SITE}" style="color:{MUTED};text-decoration:underline">{site}</a></span></p></td></tr></table></td></tr></table></body></html>"#,
         written.join("<br>"),
         escape(l.origin),
     );
-    let mut plain = text.clone();
-    if !l.signature.is_empty() {
-        plain += &format!("\n\n{}", l.signature);
-    }
-    plain += &format!("\n\n{SITE_NAME} · {site}");
     Message {
         subject: l.subject.to_owned(),
-        text: plain,
+        text: format!("{text}\n\n{SITE_NAME} · {site}"),
         html,
     }
 }
