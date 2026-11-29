@@ -36,7 +36,7 @@ const last: { replies?: boolean } = {};
 /** How often an open conversation looks for more, in ms: sooner while a reply is being sent. */
 const SETTLED = 10_000;
 const SENDING = 2_000;
-/** The longest reply the box takes. */
+/** The longest reply the box takes, in UTF-16 units as the server counts it (`REPLY_MOST`). */
 const MOST = 5000;
 /** The start of a message as the list of requests shows it: on one line, 140 characters. */
 const start = (body: string) =>

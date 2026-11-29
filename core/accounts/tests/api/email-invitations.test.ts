@@ -149,7 +149,6 @@ test('Cloudflare Worker requires the private secret and matching environment bef
     (await send({ ...message, to: ['one@example.com', 'two@example.com'] })).status,
     400,
   );
-  assert.equal((await send({ ...message, text: 'a'.repeat(20000) })).status, 413);
   // A message that names where it comes from is an owner's own, from the address replies are
   // given, answered there with a request's token, and naming at most the email it answers.
   const own = {
@@ -208,6 +207,16 @@ test('Cloudflare Worker requires the private secret and matching environment bef
       html: message.html,
     },
   ]);
+  // It reads a message of up to 80 KiB, the most the platform queues, as the stream brings it,
+  // and none longer.
+  const sized = (bytes: number) => {
+    const text = 'a'.repeat(bytes - Buffer.byteLength(JSON.stringify({ ...message, text: '' })));
+    return { ...message, text };
+  };
+  assert.equal((await send(sized(80 * 1024 + 1))).status, 413);
+  assert.equal(sent.length, 3);
+  assert.equal((await send(sized(80 * 1024))).status, 200);
+  assert.equal(sent.length, 4);
   env.EMAIL.send = async () => {
     throw new Error('private provider details');
   };

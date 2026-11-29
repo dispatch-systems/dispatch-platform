@@ -45,9 +45,24 @@ pub fn email_id(value: &str) -> bool {
         })
 }
 
-/// The most bytes of a message the mail Worker reads (`/send` in
-/// `services/cloudflare-mail/worker.ts`): one longer is refused there, so it isn't queued.
-pub const MESSAGE_MOST_BYTES: usize = 16 * 1024;
+/// The most bytes of a message the mail Worker reads (`MESSAGE_MOST_BYTES` in
+/// `services/cloudflare-mail/worker.ts`): `/send` refuses one longer, so it isn't queued.
+///
+/// It holds the largest an owner's reply to a demo request can be (`REPLY_MOST`, 5,000 UTF-16
+/// units, in `platform_owner/backend/demo_requests.rs`), as `email_outside` serializes it. In a
+/// JSON string a UTF-16 unit takes at most 6 bytes (a control character is `\u00XX`; a character
+/// beyond the BMP is 4 bytes for 2 units), and escaped for HTML first at most 6 too (`"` is
+/// `&quot;`, a line break `<br>`, a control character still `\u00XX`), so:
+/// - the reply, as text and as HTML: 5,000 × (6 + 6) = 60,000
+/// - its letterhead's HTML (`templates::letter`) and the text's sign-off: 1,335 + 34 = 1,369
+/// - the answer it follows, as `In-Reply-To` and `References`: 2 × (902 units × 6) = 10,824
+/// - who it goes to (254 characters) and its sender's name (100): 354 × 6 = 2,124
+/// - the replies address twice, the origin twice, the subject, the environment and the keys
+///   and quotes, from settings of at most 254 ASCII characters: 254 × 4 + 21 + 45 + 10 + 153
+///   = 1,245
+///
+/// 75,562 bytes in all, every field at its worst at once; 80 KiB leaves 6,358 to spare.
+pub const MESSAGE_MOST_BYTES: usize = 80 * 1024;
 
 /// Whether `value` is a name the mail Worker sends a message from: 1 to 100 characters, counted
 /// as JavaScript counts them, on one line with no control character in it. It is the Worker's

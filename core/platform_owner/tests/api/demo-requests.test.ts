@@ -112,6 +112,28 @@ test('a request the site signed is kept once for the platform owners, who are em
   );
 });
 
+test('any reply the box takes is sent, however much its characters take once escaped', async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const owner = await f.client();
+  assert.equal((await fromSite(f, asked('a'))).status, 200);
+  const [maria] = await owner.read('/api/platform/demo-requests');
+  // 5,000 UTF-16 units of what takes the most bytes as text and HTML both: a character pair, a
+  // quote escaped twice, a line break, which is `<br>` too, and a control character.
+  for (const text of [
+    '😀'.repeat(2500),
+    '"'.repeat(5000),
+    "'".repeat(5000),
+    `x${'\n'.repeat(4998)}x`,
+    '\u0001'.repeat(5000),
+  ]) {
+    const sent = await owner.post(`/api/platform/demo-requests/${maria.id}/reply`, { text });
+    assert.equal(sent.status, 200);
+    const signed = `${text}\n\nDSPDispatch · dspdispatch.com`;
+    await capturedMail(f.root, maria.email, undefined, { text: signed });
+  }
+});
+
 test('the owner replies to a request by email, and what they answer joins its conversation', async (t) => {
   // The platform knows the token it sends mail through the Worker with, which signs no answer.
   const f = await fixture({ env: { DISPATCH_DEV_MAIL_WORKER_TOKEN: MAIL_TOKEN } });
@@ -138,9 +160,12 @@ test('the owner replies to a request by email, and what they answer joins its co
 
   // A reply is something to send, to a request there is.
   assert.equal((await reply('   ')).status, 400);
-  assert.equal((await reply('x'.repeat(10_001))).status, 400);
-  const long = await reply('"'.repeat(8000));
-  assert.deepEqual([long.status, long.value.error], [400, 'demo_reply_too_long']);
+  assert.equal((await reply(42)).status, 400);
+  // One longer than the box takes is too long, counted as the box counts it, in UTF-16 units.
+  for (const long of ['x'.repeat(5001), '😀'.repeat(2500) + 'x']) {
+    const refused = await reply(long);
+    assert.deepEqual([refused.status, refused.value.error], [400, 'demo_reply_too_long']);
+  }
   assert.equal((await reply('Hello', 'dmr_none')).status, 404);
 
   // The first moves a new request on, and goes from the replies address, by the owner's first

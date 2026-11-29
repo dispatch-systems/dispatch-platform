@@ -17,6 +17,11 @@ const reply = (status: number, value: object) =>
 
 /** The largest email read for an answer: the largest the mail service delivers. */
 const MOST_RAW = 25 * 1024 * 1024;
+/**
+ * The most bytes of a message `/send` reads: the platform queues none longer
+ * (`MESSAGE_MOST_BYTES` in `core/server/backend/mail/mod.rs`, which says what it holds).
+ */
+const MESSAGE_MOST_BYTES = 80 * 1024;
 /** How many times an answer is offered to a platform that can't be reached or is failing. */
 const TRIES = 3;
 /** The most characters of an answer passed on. The platform keeps fewer. */
@@ -190,7 +195,7 @@ export default {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > 16384) {
+      if (size > MESSAGE_MOST_BYTES) {
         await reader.cancel();
         return reply(413, { error: 'message_too_large' });
       }
