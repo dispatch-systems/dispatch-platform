@@ -73,7 +73,10 @@ function envelope(
   )
     return undefined;
   return {
-    from: { name: (message.fromName as string | undefined) ?? SITE_NAME, email: message.from as string },
+    from: {
+      name: (message.fromName as string | undefined) ?? SITE_NAME,
+      email: message.from as string,
+    },
     replyTo: message.replyTo as string,
     ...(named.length ? { headers: answered as Record<string, string> } : {}),
   };

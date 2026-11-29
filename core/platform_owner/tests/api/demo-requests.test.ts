@@ -145,7 +145,8 @@ test('the owner replies to a request by email, and what they answer joins its co
 
   // The first moves a new request on, and goes from the replies address, by the owner's first
   // name and initial, to be answered at an address of the request's own.
-  const hello = 'Hi Maria,\n\nDoes Thursday at 2 PM work? Bring <b>questions</b> & notes.\nSee you.';
+  const hello =
+    'Hi Maria,\n\nDoes Thursday at 2 PM work? Bring <b>questions</b> & notes.\nSee you.';
   const signed = (text: string) => `${text}\n\nDillon L\n\nDSPDispatch · dspdispatch.com`;
   const first = await reply(hello);
   assert.equal(first.status, 200);
@@ -163,7 +164,10 @@ test('the owner replies to a request by email, and what they answer joins its co
     [first.value.requests[1].status, first.value.requests[1].latest, await waiting()],
     [
       'contacted',
-      { text: 'Hi Maria, Does Thursday at 2 PM work? Bring <b>questions</b> & notes. See you.', mine: true },
+      {
+        text: 'Hi Maria, Does Thursday at 2 PM work? Bring <b>questions</b> & notes. See you.',
+        mine: true,
+      },
       0,
     ],
   );
