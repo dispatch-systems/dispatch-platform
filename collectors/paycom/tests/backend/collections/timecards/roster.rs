@@ -100,6 +100,30 @@ fn an_odd_row_leaves_the_rest_of_the_roster_read() -> Result<()> {
             .any(|event| event["event"] == "paycom.roster_codes"
                 && event["fields"] == json!({"missing":["BB02"],"added":["CC03"]}))
     );
+    // Someone asked for with no row of their own, such as a new hire, is left out and named;
+    // more than one in twenty is not the roster asked for.
+    let asked = (0..20).map(|n| row(&format!("A{n:03}"))).collect();
+    let (mut raw, expected) = roster(asked);
+    for gone in 1..=2 {
+        raw["eeCodes"].as_array_mut().unwrap().pop();
+        raw["employees"].as_array_mut().unwrap().pop();
+        let (read, events) =
+            dispatch_core::foundation::observability::recorded(|| employees(&raw, &expected));
+        let missing = (20 - gone..20)
+            .map(|n| format!("A{n:03}"))
+            .collect::<Vec<_>>();
+        assert!(
+            events
+                .iter()
+                .any(|event| event["event"] == "paycom.roster_codes"
+                    && event["fields"] == json!({"missing":missing,"added":[]}))
+        );
+        match gone {
+            1 => assert_eq!(read?.len(), 19),
+            _ => assert!(read.is_err()),
+        }
+    }
+    let (mut raw, expected) = roster(vec![row("AA01"), row("BB02")]);
     // Something other than a code in a code's place is logged by its kind alone.
     raw["eeCodes"] = json!(["AA01", "a@example.test"]);
     let (_, events) =
