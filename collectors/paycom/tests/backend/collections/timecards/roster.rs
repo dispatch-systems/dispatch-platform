@@ -88,6 +88,18 @@ fn an_odd_row_leaves_the_rest_of_the_roster_read() -> Result<()> {
         employees(&raw, &expected).unwrap_err().code,
         "roster_not_complete"
     );
+    // Paycom listing someone other than who was asked for names both, for the owner to find.
+    let (mut raw, expected) = roster(vec![row("AA01"), row("BB02")]);
+    raw["eeCodes"] = json!(["AA01", "CC03"]);
+    let (refused, events) =
+        dispatch_core::foundation::observability::recorded(|| employees(&raw, &expected));
+    assert!(refused.is_err());
+    assert!(
+        events
+            .iter()
+            .any(|event| event["event"] == "paycom.roster_codes"
+                && event["fields"] == json!({"missing":["BB02"],"added":["CC03"]}))
+    );
     let (mut raw, expected) = roster(vec![row("AA01"), row("BB02")]);
     raw["employees"][1]["employeeCode"] = json!("AA01");
     assert!(employees(&raw, &expected).is_err());
