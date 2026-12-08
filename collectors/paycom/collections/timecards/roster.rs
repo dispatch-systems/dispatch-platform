@@ -83,6 +83,23 @@ fn valid(ok: bool, check: &str) -> Result<()> {
 fn differing(fields: Value) {
     dispatch_core::foundation::observability::event("warn", "paycom.roster_codes", fields);
 }
+/// A value logged in a code's place: itself when it looks like one, otherwise only its kind
+/// and length, since it may be anything.
+fn shown(value: &Value) -> Value {
+    match value.as_str() {
+        Some(code) if code.len() <= 16 && code.bytes().all(|b| b.is_ascii_alphanumeric()) => {
+            json!(code)
+        }
+        Some(text) => json!({"kind":"text","length":text.chars().count()}),
+        None => json!({"kind":match value {
+            Value::Null => "null",
+            Value::Bool(_) => "boolean",
+            Value::Number(_) => "number",
+            Value::Array(_) => "list",
+            _ => "object",
+        }}),
+    }
+}
 fn few<'a>(codes: impl Iterator<Item = &'a String>) -> Vec<&'a String> {
     codes.take(20).collect()
 }
@@ -93,7 +110,7 @@ fn codes(value: &Value, check: &str) -> Result<BTreeSet<String>> {
     for value in values {
         let code = value.as_str().unwrap_or("");
         if !(code.len() == 4 && code.bytes().all(|b| b.is_ascii_alphanumeric())) {
-            differing(json!({"invalid":value.to_string().chars().take(16).collect::<String>()}));
+            differing(json!({"invalid":shown(value)}));
             return Err(refused(check));
         }
         if !codes.insert(code.to_ascii_uppercase()) {
@@ -183,7 +200,7 @@ fn employees(raw: &Value, expected: &BTreeSet<String>) -> Result<Vec<Value>> {
         if !(expected.contains(&code.to_ascii_uppercase())
             && seen.insert(code.to_ascii_uppercase()))
         {
-            differing(json!({"row":code.chars().take(16).collect::<String>()}));
+            differing(json!({"row":shown(&row["employeeCode"])}));
             return Err(refused("response_row_code"));
         }
         let (employee, unexpected) = employee(code, row);

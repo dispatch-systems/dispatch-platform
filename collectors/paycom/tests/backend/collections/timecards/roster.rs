@@ -100,6 +100,16 @@ fn an_odd_row_leaves_the_rest_of_the_roster_read() -> Result<()> {
             .any(|event| event["event"] == "paycom.roster_codes"
                 && event["fields"] == json!({"missing":["BB02"],"added":["CC03"]}))
     );
+    // Something other than a code in a code's place is logged by its kind alone.
+    raw["eeCodes"] = json!(["AA01", "a@b.co"]);
+    let (_, events) =
+        dispatch_core::foundation::observability::recorded(|| employees(&raw, &expected));
+    assert!(
+        events
+            .iter()
+            .any(|event| event["event"] == "paycom.roster_codes"
+                && event["fields"] == json!({"invalid":{"kind":"text","length":6}}))
+    );
     let (mut raw, expected) = roster(vec![row("AA01"), row("BB02")]);
     raw["employees"][1]["employeeCode"] = json!("AA01");
     assert!(employees(&raw, &expected).is_err());
