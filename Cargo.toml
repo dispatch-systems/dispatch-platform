@@ -53,7 +53,7 @@ lettre = { version = "0.11", default-features = false, features = ["builder", "s
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 sha1 = "0.11"
 webauthn-rs = { version = "0.6.2", default-features = false, features = ["danger-allow-state-serialisation"] }
-calamine = { version = "0.38.0", default-features = false }
+calamine = { version = "0.40.0", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 rmcp = { version = "3.9", default-features = false, features = ["server", "transport-streamable-http-server"] }
 # The JSON Schema of what each agent tool takes and answers, which the MCP server publishes.
