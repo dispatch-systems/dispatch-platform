@@ -102,11 +102,7 @@ fn date(value: &str) -> Result<Date> {
 }
 fn selected_body(body: &Value, today: Date) -> Result<(Value, Value, BTreeSet<String>)> {
     let object = body.as_object().ok_or_else(|| refused("request"))?;
-    valid(
-        FIELDS.iter().all(|key| object.contains_key(*key)),
-        "request_fields",
-    )?;
-    // A field the search page sends that Dispatch doesn't know goes back as the page sent it.
+    // Field names are Paycom's own, so a request that differs names what it added.
     let added = object
         .keys()
         .filter(|key| !FIELDS.contains(&key.as_str()))
@@ -118,6 +114,10 @@ fn selected_body(body: &Value, today: Date) -> Result<(Value, Value, BTreeSet<St
             json!({"added":added}),
         );
     }
+    valid(
+        added.is_empty() && FIELDS.iter().all(|key| object.contains_key(*key)),
+        "request_fields",
+    )?;
     let codes = codes(&body["eeCodes"], "request_codes")?;
     valid(
         body["isAdvancedFilterApplied"].is_boolean()

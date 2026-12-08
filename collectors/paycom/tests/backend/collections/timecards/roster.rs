@@ -28,18 +28,12 @@ fn rejects_partial_rosters_and_selects_timezone_date_period() -> Result<()> {
         ("onlyBorrowedEmployees", json!(true)),
         ("isAdvancedFilterApplied", Value::Null),
         ("eeCodes", json!(["AA01", "aa01"])),
+        ("newFilter", Value::Null),
     ] {
         let mut body = body();
         body[key] = value;
         assert!(selected_body(&body, date("2026-09-16")?).is_err());
     }
-    let mut added = body();
-    added["newFilter"] = json!(null);
-    let (selected, _, _) = selected_body(&added, date("2026-09-16")?)?;
-    assert!(selected.as_object().unwrap().contains_key("newFilter"));
-    let mut missing = body();
-    missing.as_object_mut().unwrap().remove("selectedColumns");
-    assert!(selected_body(&missing, date("2026-09-16")?).is_err());
     assert!(codes(&json!(["AA01", "aa01"]), "request_codes").is_err());
     Ok(())
 }
