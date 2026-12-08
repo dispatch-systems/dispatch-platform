@@ -66,14 +66,22 @@ const FIELDS: &[&str] = &[
     "startDate",
     "take",
 ];
-fn valid(ok: bool) -> Result<()> {
-    ensure(ok, "roster_not_complete", 409)
+/// A roster Dispatch won't read from, with the check it failed logged as a fixed label:
+/// the job's error alone doesn't say which.
+fn refused(check: &str) -> Error {
+    dispatch_core::foundation::observability::event(
+        "warn",
+        "paycom.roster_refused",
+        json!({"check":check}),
+    );
+    Error::new("roster_not_complete", 409)
 }
-fn codes(value: &Value) -> Result<BTreeSet<String>> {
-    let values = value
-        .as_array()
-        .ok_or_else(|| Error::new("roster_not_complete", 409))?;
-    valid(!values.is_empty() && values.len() <= 5000)?;
+fn valid(ok: bool, check: &str) -> Result<()> {
+    if ok { Ok(()) } else { Err(refused(check)) }
+}
+fn codes(value: &Value, check: &str) -> Result<BTreeSet<String>> {
+    let values = value.as_array().ok_or_else(|| refused(check))?;
+    valid(!values.is_empty() && values.len() <= 5000, check)?;
     let mut codes = BTreeSet::new();
     for value in values {
         let code = value.as_str().unwrap_or("");
@@ -81,6 +89,7 @@ fn codes(value: &Value) -> Result<BTreeSet<String>> {
             code.len() == 4
                 && code.bytes().all(|b| b.is_ascii_alphanumeric())
                 && codes.insert(code.to_ascii_uppercase()),
+            check,
         )?;
     }
     Ok(codes)
@@ -92,11 +101,24 @@ fn date(value: &str) -> Result<Date> {
     Ok(parsed)
 }
 fn selected_body(body: &Value, today: Date) -> Result<(Value, Value, BTreeSet<String>)> {
-    let object = body
-        .as_object()
-        .ok_or_else(|| Error::new("roster_not_complete", 409))?;
-    valid(object.len() == FIELDS.len() && FIELDS.iter().all(|key| object.contains_key(*key)))?;
-    let codes = codes(&body["eeCodes"])?;
+    let object = body.as_object().ok_or_else(|| refused("request"))?;
+    valid(
+        FIELDS.iter().all(|key| object.contains_key(*key)),
+        "request_fields",
+    )?;
+    // A field the search page sends that Dispatch doesn't know goes back as the page sent it.
+    let added = object
+        .keys()
+        .filter(|key| !FIELDS.contains(&key.as_str()))
+        .collect::<Vec<_>>();
+    if !added.is_empty() {
+        dispatch_core::foundation::observability::event(
+            "warn",
+            "paycom.roster_request_fields",
+            json!({"added":added}),
+        );
+    }
+    let codes = codes(&body["eeCodes"], "request_codes")?;
     valid(
         body["isAdvancedFilterApplied"].is_boolean()
             && (body["q"].is_null() || body["q"] == "")
@@ -107,6 +129,7 @@ fn selected_body(body: &Value, today: Date) -> Result<(Value, Value, BTreeSet<St
                     .as_u64()
                     .is_some_and(|n| n >= codes.len() as u64))
             && (body["getCount"].is_null() || body["getCount"] == true),
+        "request_filters",
     )?;
     let start = date(s(body, "startDate"))?;
     let end = date(s(body, "endDate"))?;
@@ -134,61 +157,102 @@ fn selected_body(body: &Value, today: Date) -> Result<(Value, Value, BTreeSet<St
     Ok((selected, period, codes))
 }
 fn employees(raw: &Value, expected: &BTreeSet<String>) -> Result<Vec<Value>> {
-    valid(codes(&raw["eeCodes"])? == *expected)?;
+    valid(
+        codes(&raw["eeCodes"], "response_codes")? == *expected,
+        "response_codes",
+    )?;
     let rows = raw["employees"]
         .as_array()
-        .ok_or_else(|| Error::new("roster_not_complete", 409))?;
-    valid(rows.len() == expected.len())?;
+        .ok_or_else(|| refused("response_rows"))?;
+    valid(rows.len() == expected.len(), "response_rows")?;
     let mut seen = BTreeSet::new();
     let mut employees = Vec::new();
     for row in rows {
         let code = s(row, "employeeCode");
         valid(
-            expected.contains(&code.to_ascii_uppercase())
-                && seen.insert(code.to_ascii_uppercase())
-                && !s(row, "fullName").trim().is_empty()
-                && row["eestatus"] == "A",
+            expected.contains(&code.to_ascii_uppercase()) && seen.insert(code.to_ascii_uppercase()),
+            "response_codes",
         )?;
-        let selections = row["allocation"]["selections"]
-            .as_array()
-            .ok_or_else(|| Error::new("roster_not_complete", 409))?;
-        valid(selections.len() == 2)?;
-        let department = selections
-            .iter()
-            .find(|v| v["categoryName"] == "Department")
-            .ok_or_else(|| Error::new("roster_not_complete", 409))?;
-        let station = selections
-            .iter()
-            .find(|v| v["categoryName"] == "Delivery Station Code")
-            .ok_or_else(|| Error::new("roster_not_complete", 409))?;
-        valid(department["isDepartment"] == true && station["isDepartment"] == false)?;
-        for item in [department, station] {
-            valid(item["code"].is_string() && item["description"].is_string())?;
+        let (employee, unexpected) = employee(code, row);
+        if !unexpected.is_empty() {
+            dispatch_core::foundation::observability::event(
+                "warn",
+                "paycom.roster_row",
+                json!({"employee":code,"unexpected":unexpected,"read":employee.is_some()}),
+            );
         }
-        for key in [
-            "position",
-            "payClassCode",
-            "terminalCode",
-            "payType",
-            "primarySupervisor",
-        ] {
-            valid(row[key].is_string())?;
+        employees.extend(employee);
+    }
+    valid(!employees.is_empty(), "response_rows")?;
+    Ok(employees)
+}
+/// One listed employee as Dispatch keeps them, and what in their row was not as expected.
+/// Nobody is read for a row with no name or that isn't active; one missing a department,
+/// station or position is read with it left blank.
+fn employee(code: &str, row: &Value) -> (Option<Value>, Vec<&'static str>) {
+    let mut unexpected = Vec::new();
+    let selections = row["allocation"]["selections"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    if selections.len() != 2 {
+        unexpected.push("allocation");
+    }
+    let mut allocation = |category: &str, department: bool, key: &str, label| {
+        let value = selections
+            .iter()
+            .find(|v| {
+                v["categoryName"] == category
+                    && v["isDepartment"] == department
+                    && v["code"].is_string()
+                    && v["description"].is_string()
+            })
+            .map(|v| v[key].clone());
+        if value.is_none() {
+            unexpected.push(label);
         }
-        valid(row["missingPunches"].is_i64())?;
-        for number in [
+        value.unwrap_or_else(|| json!(""))
+    };
+    let department = allocation("Department", true, "description", "department");
+    let station = allocation("Delivery Station Code", false, "code", "station");
+    let position = if row["position"].is_string() {
+        row["position"].clone()
+    } else {
+        unexpected.push("position");
+        json!("")
+    };
+    let shaped = [
+        "payClassCode",
+        "terminalCode",
+        "payType",
+        "primarySupervisor",
+    ]
+    .iter()
+    .all(|key| row[*key].is_string())
+        && row["missingPunches"].is_i64()
+        && [
             &row["totals"]["totalHours"],
             &row["totals"]["otHours"],
             &row["approvalPercentages"]["employee"],
             &row["approvalPercentages"]["supervisor"],
-        ] {
-            valid(number.as_f64().is_some_and(f64::is_finite))?;
-        }
-        employees.push(
-            json!({"code":code,"name":row["fullName"],"department":department["description"],
-            "position":row["position"],"station":station["code"],"active":true}),
-        );
+        ]
+        .iter()
+        .all(|number| number.as_f64().is_some_and(f64::is_finite));
+    if !shaped {
+        unexpected.push("fields");
     }
-    Ok(employees)
+    let named = !s(row, "fullName").trim().is_empty();
+    if !named {
+        unexpected.push("name");
+    }
+    let active = row["eestatus"] == "A";
+    if !active {
+        unexpected.push("status");
+    }
+    let employee = (named && active).then(|| {
+        json!({"code":code,"name":row["fullName"],"department":department,
+            "position":position,"station":station,"active":true})
+    });
+    (employee, unexpected)
 }
 /// The roster request the search page made, sent again with the selected period.
 async fn read_roster(
@@ -200,9 +264,8 @@ async fn read_roster(
     let text = http
         .post(url, headers, body, Duration::from_secs(55))
         .await?;
-    let value: Value =
-        serde_json::from_str(&text).map_err(|_| Error::new("roster_not_complete", 409))?;
-    ensure(value.is_object(), "roster_not_complete", 409)?;
+    let value: Value = serde_json::from_str(&text).map_err(|_| refused("response"))?;
+    valid(value.is_object(), "response")?;
     Ok(value)
 }
 
@@ -274,8 +337,8 @@ impl Driver {
         };
         self.page.command("Fetch.disable", json!({})).await?;
         let zone = dispatch_core::foundation::clock::zone(timezone)?;
-        let body: Value = serde_json::from_str(s(&observed, "postData"))
-            .map_err(|_| Error::new("roster_not_complete", 409))?;
+        let body: Value =
+            serde_json::from_str(s(&observed, "postData")).map_err(|_| refused("request"))?;
         let (body, period, codes) = selected_body(
             &body,
             selected_date.unwrap_or_else(|| dispatch_core::foundation::clock::today(&zone)),
