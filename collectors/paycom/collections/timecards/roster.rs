@@ -184,21 +184,28 @@ fn selected_body(body: &Value, today: Date) -> Result<(Value, Value, BTreeSet<St
 }
 fn employees(raw: &Value, expected: &BTreeSet<String>) -> Result<Vec<Value>> {
     let listed = codes(&raw["eeCodes"], "response_code_list")?;
-    if listed != *expected {
-        differing(json!({"missing":few(expected.difference(&listed)),
-            "added":few(listed.difference(expected))}));
-        return Err(refused("response_codes"));
+    let missing = expected.difference(&listed).collect::<Vec<_>>();
+    let added = listed.difference(expected).collect::<Vec<_>>();
+    if !(missing.is_empty() && added.is_empty()) {
+        differing(json!({"missing":few(missing.iter().copied()),
+            "added":few(added.iter().copied())}));
     }
+    // Paycom has no row for some people its search page asks about, such as one just hired:
+    // everyone else is read without them. Anyone not asked for, or more than one in twenty
+    // missing, is a different roster.
+    valid(
+        added.is_empty() && missing.len() * 20 <= expected.len(),
+        "response_codes",
+    )?;
     let rows = raw["employees"]
         .as_array()
         .ok_or_else(|| refused("response_rows"))?;
-    valid(rows.len() == expected.len(), "response_rows")?;
+    valid(rows.len() == listed.len(), "response_rows")?;
     let mut seen = BTreeSet::new();
     let mut employees = Vec::new();
     for row in rows {
         let code = s(row, "employeeCode");
-        if !(expected.contains(&code.to_ascii_uppercase())
-            && seen.insert(code.to_ascii_uppercase()))
+        if !(listed.contains(&code.to_ascii_uppercase()) && seen.insert(code.to_ascii_uppercase()))
         {
             differing(json!({"row":shown(&row["employeeCode"])}));
             return Err(refused("response_row_code"));
