@@ -28,12 +28,73 @@ fn rejects_partial_rosters_and_selects_timezone_date_period() -> Result<()> {
         ("onlyBorrowedEmployees", json!(true)),
         ("isAdvancedFilterApplied", Value::Null),
         ("eeCodes", json!(["AA01", "aa01"])),
+        ("newFilter", Value::Null),
     ] {
         let mut body = body();
         body[key] = value;
         assert!(selected_body(&body, date("2026-09-16")?).is_err());
     }
-    assert!(codes(&json!(["AA01", "aa01"])).is_err());
+    let mut missing = body();
+    missing.as_object_mut().unwrap().remove("selectedColumns");
+    assert!(selected_body(&missing, date("2026-09-16")?).is_err());
+    assert!(codes(&json!(["AA01", "aa01"]), "request_codes").is_err());
+    Ok(())
+}
+fn row(code: &str) -> Value {
+    json!({"employeeCode":code,"fullName":format!("Fixture {code}"),"eestatus":"A",
+        "allocation":{"selections":[
+            {"categoryName":"Department","isDepartment":true,"code":"D","description":"Driver"},
+            {"categoryName":"Delivery Station Code","isDepartment":false,"code":"S","description":"Station"}]},
+        "position":"Driver","payClassCode":"Driver","terminalCode":"S","payType":"Hourly",
+        "primarySupervisor":"Fixture Manager","missingPunches":0,
+        "totals":{"totalHours":16,"otHours":0},"approvalPercentages":{"employee":100,"supervisor":100}})
+}
+fn roster(rows: Vec<Value>) -> (Value, BTreeSet<String>) {
+    let codes = rows
+        .iter()
+        .map(|row| s(row, "employeeCode").to_owned())
+        .collect::<Vec<_>>();
+    let expected = codes.iter().cloned().collect();
+    (json!({"eeCodes":codes,"employees":rows}), expected)
+}
+// One person Paycom lists oddly is read or left out on their own; only a response that
+// isn't the roster asked for refuses everyone.
+#[test]
+fn an_odd_row_leaves_the_rest_of_the_roster_read() -> Result<()> {
+    let mut unplaced = row("BB02");
+    unplaced["allocation"]["selections"] = json!([
+        {"categoryName":"Department","isDepartment":true,"code":"D","description":"Driver"}]);
+    unplaced["position"] = Value::Null;
+    unplaced["primarySupervisor"] = Value::Null;
+    let mut pending = row("CC03");
+    pending["eestatus"] = json!("P");
+    let mut unnamed = row("DD04");
+    unnamed["fullName"] = json!(" ");
+    let (raw, expected) = roster(vec![row("AA01"), unplaced, pending, unnamed]);
+    let read = employees(&raw, &expected)?;
+    assert_eq!(read.len(), 2);
+    assert_eq!(
+        read[0],
+        json!({"code":"AA01","name":"Fixture AA01","department":"Driver","position":"Driver","station":"S","active":true})
+    );
+    assert_eq!(
+        read[1],
+        json!({"code":"BB02","name":"Fixture BB02","department":"Driver","position":"","station":"","active":true})
+    );
+
+    let (mut raw, expected) = roster(vec![row("AA01"), row("BB02")]);
+    raw["employees"].as_array_mut().unwrap().pop();
+    assert_eq!(
+        employees(&raw, &expected).unwrap_err().code,
+        "roster_not_complete"
+    );
+    let (mut raw, expected) = roster(vec![row("AA01"), row("BB02")]);
+    raw["employees"][1]["employeeCode"] = json!("AA01");
+    assert!(employees(&raw, &expected).is_err());
+    let mut alone = row("AA01");
+    alone["eestatus"] = json!("T");
+    let (raw, expected) = roster(vec![alone]);
+    assert!(employees(&raw, &expected).is_err());
     Ok(())
 }
 #[test]
