@@ -10,7 +10,9 @@ use super::{
 use crate::backend::origins::{self, Transport};
 use crate::backend::phone::{
     LIMITS,
-    model::{Direction, EXPIRY_MS, Origin, Outgoing, PHONE_OFFLINE, PHONE_REMOVED, Status, Text},
+    model::{
+        By, Direction, EXPIRY_MS, Origin, Outgoing, PHONE_OFFLINE, PHONE_REMOVED, Status, Text,
+    },
     numbers::normal,
 };
 use crate::backend::{gifs, lines::On};
@@ -91,7 +93,8 @@ pub trait TextStore {
     /// or a text with nothing in it or past `LIMITS`.
     fn phones_send(&self, dsp: &str, outgoing: &Outgoing, at: i64) -> Result<Text>;
     /// Queues again the text `id`, one Dispatch sent that failed, as a new attempt from the phone
-    /// a new text to its number would go from: refused as `phones_none` while none is paired.
+    /// a new text to its number would go from, or an automation's from the phone it named:
+    /// refused as `phones_none` while none is paired, or once that one is removed.
     fn phones_retry(&self, dsp: &str, id: &str, at: i64) -> Result<Text>;
     /// The texts Dispatch queued that wait past their expiry at `at` on a phone of a line `on`,
     /// offline then: not checked in within `ONLINE_MS`.
@@ -238,20 +241,29 @@ impl TextStore for Store {
     }
     fn phones_send(&self, dsp: &str, outgoing: &Outgoing, at: i64) -> Result<Text> {
         let to = normal(&outgoing.to).ok_or_else(|| Error::new("invalid_input", 400))?;
+        let (member, automation) = match &outgoing.by {
+            By::Member(user) => (Some(user), None),
+            By::Automation { id, name, phone } => (None, Some((id, name, phone))),
+        };
         ensure(
             (!outgoing.body.trim().is_empty()
                 || !outgoing.files.is_empty()
                 || outgoing.gif.is_some())
                 && !(outgoing.gif.is_some() && !outgoing.files.is_empty())
                 && outgoing.body.chars().count() <= LIMITS.body
-                && outgoing.files.len() <= LIMITS.files,
+                && outgoing.files.len() <= LIMITS.files
+                && (member.is_some() || outgoing.files.is_empty()),
             "invalid_input",
             400,
         )?;
         let id = crypto::id("text")?;
         let db = self.dsp(dsp)?;
         db.transaction(|| {
-            let device = sender(&db, outgoing.line.as_deref(), &to, at)?;
+            let line = outgoing.line.as_deref();
+            let device = match automation {
+                Some((_, _, phone)) => chosen(&db, line, phone)?,
+                None => sender(&db, line, &to, at)?,
+            };
             let change = next_change(&db)?;
             db.exec(
                 "INSERT INTO phones_texts \
@@ -263,10 +275,18 @@ impl TextStore for Store {
                     to,
                     outgoing.body,
                     at,
-                    outgoing.by,
+                    member,
                     change
                 ],
             )?;
+            // Its automation, under the name its texts are shown by, kept apart as their columns
+            // came later than the text's own (migrations 9 and 28).
+            if let Some((automation, name, _)) = automation {
+                db.exec(
+                    "UPDATE phones_texts SET automation=?,sender_name=? WHERE id=?",
+                    params![automation, name, id],
+                )?;
+            }
             // Its GIF, kept apart as its column came later than the text's own (migration 19).
             if let Some(gif) = &outgoing.gif {
                 db.exec(
@@ -277,7 +297,7 @@ impl TextStore for Store {
             for file in &outgoing.files {
                 let attached = db.exec(
                     "UPDATE phones_files SET text_id=? WHERE id=? AND text_id IS NULL AND added_by=?",
-                    params![id, file, outgoing.by],
+                    params![id, file, member],
                 )?;
                 ensure(attached == 1, "phones_file_not_found", 404)?;
             }
@@ -292,15 +312,21 @@ impl TextStore for Store {
         db.transaction(|| {
             let found = db
                 .one(
-                    "SELECT t.number,d.line FROM phones_texts t \
+                    "SELECT t.number,t.automation,t.device_id,d.line FROM phones_texts t \
                      JOIN phones_devices d ON d.id=t.device_id \
                      WHERE t.id=? AND t.origin='dispatch' AND t.status='failed'",
                     [id],
                 )?
                 .ok_or_else(|| Error::new("phones_text_not_found", 404))?;
-            // A new attempt, from the phone of its line a new text to its number would go from;
-            // the one before kept by the phone that had it, whose delivery report still counts.
-            let device = sender(&db, found["line"].as_str(), s(&found, "number"), at)?;
+            // A new attempt, from the phone of its line a new text to its number would go from,
+            // or, of an automation's, from the phone it named and no other; the one before kept
+            // by the phone that had it, whose delivery report still counts.
+            let line = found["line"].as_str();
+            let device = if found["automation"].is_null() {
+                sender(&db, line, s(&found, "number"), at)?
+            } else {
+                chosen(&db, line, s(&found, "device_id"))?
+            };
             db.exec(
                 "INSERT INTO phones_attempts (text_id,attempt,device_id) \
                  SELECT id,attempt,device_id FROM phones_texts WHERE id=?",
@@ -379,6 +405,17 @@ fn sender(db: &Db, line: Option<&str>, to: &str, at: i64) -> Result<String> {
     Ok(s(&found, "id").to_owned())
 }
 
+/// The phone `id` an automation's text goes from, first and tried again, one paired on the line
+/// `line`: refused as `phones_none` once it's removed.
+fn chosen(db: &Db, line: Option<&str>, id: &str) -> Result<String> {
+    let found = db.one(
+        "SELECT id FROM phones_devices WHERE id=?1 AND removed_at IS NULL AND line IS ?2",
+        params![id, line],
+    )?;
+    ensure(found.is_some(), "phones_none", 409)?;
+    Ok(id.to_owned())
+}
+
 /// Fails the texts Dispatch queued that still wait on the phone `device`, which was removed:
 /// those it failed. Inside the write that removed it.
 pub(super) fn orphaned(db: &Db, device: &str, at: i64) -> Result<Vec<String>> {
@@ -421,6 +458,7 @@ fn texts(db: &Store, dsp: &str, rows: Vec<Value>) -> Result<Vec<Text>> {
                 body: s(row, "body").into(),
                 at: n(row, "at"),
                 sent_by: row["sent_by"].as_str().map(str::to_owned),
+                automation: row["automation"].as_str().map(str::to_owned),
                 status: parse_status(s(row, "status")),
                 status_at: row["status_at"].as_i64(),
                 error: row["error"].as_str().map(str::to_owned),

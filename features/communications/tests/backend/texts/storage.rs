@@ -9,7 +9,7 @@ use crate::backend::{
     inbox,
     model::ConversationKind,
     phone::{
-        model::{Direction, Outgoing, Status},
+        model::{By, Direction, Outgoing, Status},
         storage::{
             DeviceStore, FileStore, Kept, Reported, ReportedFile, StatusReport, TextStore as _,
         },
@@ -194,7 +194,7 @@ async fn texts_filed_before_migration_9_read_as_they_did_their_done_block_and_se
                 body: "Van 214 instead".into(),
                 files: Vec::new(),
                 gif: None,
-                by: owner,
+                by: By::Member(owner),
                 line: None,
             };
             let answer = db.phones_send(&at_dsp, &outgoing, now() - 8 * minute)?.id;
@@ -335,7 +335,7 @@ async fn texts_the_copy_never_read_before_migration_9_are_filed_by_the_next_upke
                 body: "4410".into(),
                 files: Vec::new(),
                 gif: None,
-                by: owner,
+                by: By::Member(owner),
                 line: None,
             };
             let answer = db.phones_send(&at_dsp, &outgoing, now() - 7 * minute)?.id;

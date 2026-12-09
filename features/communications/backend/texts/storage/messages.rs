@@ -123,7 +123,8 @@ pub trait TextStore {
         most: usize,
     ) -> Result<Vec<Unfiled>>;
     /// Files the text `id`, waiting to be, of a phone of the line `line`, as `filed` on that line,
-    /// sent by someone at the DSP shown by `sender_name`, as their name stands now: one with a
+    /// sent by someone at the DSP shown by `sender_name`, as their name stands now, an
+    /// automation's keeping the name it was queued under: one with a
     /// number of its own as blocked while the line blocks its number. The conversation it's in.
     /// Where a text is filed is decided again only as its day's route data changes
     /// (`refile_communications_texts`), and only Dispatch Phone's own line's.
@@ -217,11 +218,13 @@ pub trait TextStore {
     ) -> Result<bool>;
 }
 
-/// When the conversation `c`'s latest text out that didn't fail was written.
+/// When the conversation `c`'s latest text out that didn't fail was written: one someone at the
+/// DSP wrote or the phone sent itself, as an automation's answers nobody.
 macro_rules! last_out {
     () => {
         "(SELECT max(o.at) FROM phones_texts o WHERE o.conversation_id=c.id \
-         AND o.direction='out' AND coalesce(o.status,'sent')<>'failed')"
+         AND o.direction='out' AND o.automation IS NULL \
+         AND coalesce(o.status,'sent')<>'failed')"
     };
 }
 /// Since when the conversation `c` waits, on texts written from `?1` on: the first text in, but
@@ -498,7 +501,7 @@ impl TextStore for Store {
             // Only on its own phone's line.
             let placed = origins::place(&db, Transport::Text, id, Some(&conversation), || {
                 db.exec(
-                    "UPDATE phones_texts SET conversation_id=?,sender_name=?,blocked=? \
+                    "UPDATE phones_texts SET conversation_id=?,sender_name=coalesce(?,sender_name),blocked=? \
                      WHERE id=? AND conversation_id IS NULL \
                      AND device_id IN (SELECT id FROM phones_devices WHERE line IS ?)",
                     params![conversation, sender_name, blocked, id, line],
@@ -846,6 +849,9 @@ pub(crate) fn add_filing(db: &Db) -> Result<()> {
         "TEXT REFERENCES communications_text_conversations (id)",
     )?;
     add_column(db, "phones_texts", "sender_name", "TEXT")?;
+    // Settling, below, reads the automation a text was sent for, which a database this old gets
+    // only with migration 28: added here first, which that one then finds done.
+    add_column(db, "phones_texts", "automation", "TEXT")?;
     add_column(db, "phones_texts", "blocked", "INTEGER NOT NULL DEFAULT 0")?;
     add_column(db, "phones_texts", "done_at", "INTEGER")?;
     add_column(db, "phones_texts", "done_by", "TEXT")?;

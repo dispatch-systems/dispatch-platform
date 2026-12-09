@@ -112,8 +112,11 @@ pub struct Text {
     pub body: String,
     /// When it was written, epoch milliseconds.
     pub at: i64,
-    /// Who at the DSP sent it, for one Dispatch sent.
+    /// Who at the DSP sent it, for one Dispatch sent that someone did.
     pub sent_by: Option<String>,
+    /// The automation it was sent for, for one Dispatch sent that nobody did, by the ID its
+    /// feature gave it.
+    pub automation: Option<String>,
     /// How one Dispatch sent went; none for one the phone reported.
     pub status: Option<Status>,
     pub status_at: Option<i64>,
@@ -181,14 +184,27 @@ pub struct Outgoing {
     pub to: String,
     /// What it says, at most `LIMITS.body` characters: empty only with a picture.
     pub body: String,
-    /// Pictures `by` added for it, at most `LIMITS.files`.
+    /// Pictures the member `by` added for it, at most `LIMITS.files`: none for an automation's.
     pub files: Vec<String>,
     /// A GIF in place of pictures, if any.
     pub gif: Option<MessageGif>,
-    /// Who at the DSP sends it.
-    pub by: String,
+    pub by: By,
     /// The line it goes from, by its feature's name: none for Dispatch Phone's own.
     pub line: Option<String>,
+}
+
+/// Who sends a text Dispatch queues.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum By {
+    /// Someone at the DSP, by their account.
+    Member(String),
+    /// An automation, by the ID its feature gave it, under the name the conversation shows its
+    /// texts by, from the phone its DSP chose for it, of the text's line.
+    Automation {
+        id: String,
+        name: String,
+        phone: String,
+    },
 }
 
 /// A picture someone adds for a text not sent yet.

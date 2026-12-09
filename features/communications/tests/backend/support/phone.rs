@@ -31,16 +31,22 @@ pub(super) static FRONT_DESK: Feature = Feature {
 
 /// Pairs the DSP's phone, as its app does with a code the DSP's owner made.
 pub(super) fn pair(db: &Store, dsp: &str) {
-    let code = crypto::sha("phone-code");
+    pair_own(db, dsp, NUMBER);
+}
+/// Pairs a phone, `number`, to Dispatch Phone's own line, the same way: the phone's ID.
+pub fn pair_own(db: &Store, dsp: &str, number: &str) -> String {
+    let code = crypto::sha(number);
     db.phones_new_pairing(dsp, None, &testing::a_user(db), &code, now())
         .unwrap();
     let pairing = Pairing {
-        number: NUMBER,
+        number,
         model: "Pixel 8a",
         app_version: "1.0.0",
     };
     let key = crypto::sha(crypto::random::<32>().unwrap());
-    db.phones_pair(dsp, &code, &key, &pairing, now()).unwrap();
+    db.phones_pair(dsp, &code, &key, &pairing, now())
+        .unwrap()
+        .id
 }
 /// Pairs a phone to another feature's line, `line`, beside the DSP's own, as its app does with a
 /// code the DSP's owner made for that line: the phone's ID.
@@ -59,7 +65,7 @@ pub fn pair_to(db: &Store, dsp: &str, line: Line, number: &str) -> String {
         .id
 }
 /// The DSP's phone, by its ID.
-fn phone(db: &Store, dsp: &str) -> Result<String> {
+pub fn paired_phone(db: &Store, dsp: &str) -> Result<String> {
     Ok(db
         .phones_devices(dsp, None)?
         .into_iter()
@@ -107,7 +113,7 @@ async fn report(
     filing::changing(state, dsp, move |db| {
         let to = match to {
             Some(to) => to,
-            None => phone(db, &at_dsp)?,
+            None => paired_phone(db, &at_dsp)?,
         };
         let kept = db.phones_report(&at_dsp, &to, vec![text])?;
         let id = kept[0].id.clone();
@@ -121,7 +127,7 @@ async fn report(
 pub async fn reported(state: &Arc<State>, dsp: &str, id: &str, status: Status) {
     let (at_dsp, id) = (dsp.to_owned(), id.to_owned());
     filing::changing(state, dsp, move |db| {
-        let phone = phone(db, &at_dsp)?;
+        let phone = paired_phone(db, &at_dsp)?;
         let attempt = db
             .phones_outbox(&at_dsp, &phone)?
             .into_iter()
@@ -145,7 +151,7 @@ pub async fn reported(state: &Arc<State>, dsp: &str, id: &str, status: Status) {
 pub async fn sent(state: &Arc<State>, dsp: &str) -> Vec<(String, String, String)> {
     let dsp = dsp.to_owned();
     let waiting = state
-        .read(move |db| db.phones_outbox(&dsp, &phone(db, &dsp)?))
+        .read(move |db| db.phones_outbox(&dsp, &paired_phone(db, &dsp)?))
         .await
         .unwrap();
     waiting

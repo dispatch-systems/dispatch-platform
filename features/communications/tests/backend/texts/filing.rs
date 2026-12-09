@@ -14,7 +14,7 @@ use crate::backend::{
     model::{ConversationKind, PAGE},
     phone::{
         self,
-        model::{Outgoing, Status},
+        model::{By, Outgoing, Status},
         outbox,
         storage::{DeviceStore, MOST_TEXTS, Reported, TextStore as _},
     },
@@ -518,7 +518,7 @@ async fn a_text_dispatch_sent_filed_by_the_upkeep_is_under_whoever_at_the_dsp_se
         body: "Your shift moved to 9".into(),
         files: Vec::new(),
         gif: None,
-        by: owner,
+        by: By::Member(owner),
         line: None,
     };
     let at_dsp = dsp.clone();

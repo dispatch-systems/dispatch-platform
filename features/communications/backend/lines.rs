@@ -41,6 +41,10 @@ impl On {
     pub fn any(&self) -> bool {
         !self.0.is_empty()
     }
+    /// Each of them, Dispatch Phone's own first.
+    pub fn each(&self) -> impl Iterator<Item = Option<&'static str>> + '_ {
+        self.0.iter().copied()
+    }
     /// Whether `line` is.
     pub fn has(&self, line: Option<&str>) -> bool {
         self.0.contains(&line)
