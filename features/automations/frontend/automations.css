@@ -227,6 +227,14 @@ button.automations-new {
   color: inherit;
   font: inherit;
 }
+.automations-choice {
+  max-width: 100%;
+}
+.automations-choice select {
+  min-width: 0;
+  padding-right: 28px;
+  text-overflow: ellipsis;
+}
 .automations-thread {
   flex: 1;
   padding: 24px 28px;
