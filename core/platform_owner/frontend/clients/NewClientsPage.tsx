@@ -23,6 +23,7 @@ import {
   ErrorBox,
   Header,
   Modal,
+  useKeptView,
   ViewSwitch,
   type ViewOption,
 } from '../../../shell/frontend/ui/index.js';
@@ -62,9 +63,7 @@ export function NewClientsPage() {
   }, [data]);
   const phone = useNarrow();
   useFillsWindow(wide);
-  const [view, setView] = useState<View>(() =>
-      localStorage.getItem(VIEW) === 'board' ? 'board' : 'inbox',
-    ),
+  const [view, setView] = useKeptView(VIEW, views, 'inbox'),
     [showing, show] = useUpdateState<Showing>('clients-status', 'all'),
     // The open request rides in the address, so a reload, a link and Back keep it.
     [chosenId, setChosen] = useState(() => hashQuery().get('request') ?? ''),
@@ -128,7 +127,6 @@ export function NewClientsPage() {
   // A view opens with no request over it: the one open beside the inbox's list isn't the board's.
   const switchTo = (to: View) => {
     setView(to);
-    localStorage.setItem(VIEW, to);
     if (chosenId) choose('');
   };
   // A wide inbox always has a request open beside its list: the newest shown, until another is
