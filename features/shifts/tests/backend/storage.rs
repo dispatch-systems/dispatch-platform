@@ -1,6 +1,6 @@
 //! The weeks it keeps, against a real store in a temporary directory.
 use super::*;
-use crate::backend::support::{station, week};
+use crate::backend::support::{station, week, week_on};
 use dispatch_core::testing;
 
 #[test]
@@ -94,5 +94,35 @@ fn each_run_adds_to_the_week_logging_every_assignment_added_changed_or_removed()
             "SELECT count(*) FROM shift_assignments WHERE mapping_id='{gone}' AND listed=0"
         )),
         1
+    );
+}
+
+#[test]
+fn last_weeks_read_finishing_late_changes_no_day_this_weeks_read_holds() {
+    testing::install(&[&dispatch_cortex::COLLECTOR], &[&crate::FEATURE]);
+    let (_root, store, dsp) = testing::bootstrapped();
+    station(&store, &dsp);
+    let this = week_on(&store, &dsp, "2026-11-22", 1_790_917_200_000);
+    store.publish_shifts(&dsp, "job-this", &this).unwrap();
+    // Last week's read held this week too, as its week after: read earlier, when one of this
+    // week's shifts started an hour later, it publishes last.
+    let mut last = week_on(&store, &dsp, "2026-11-15", 1_790_830_800_000);
+    let shared = last
+        .assignments
+        .iter_mut()
+        .find(|assignment| assignment.date.as_str() >= "2026-11-22")
+        .unwrap();
+    shared.start_min += 60;
+    shared.start_max += 60;
+    store.publish_shifts(&dsp, "job-last", &last).unwrap();
+
+    let db = store.shifts_db(&dsp).unwrap();
+    let count = |sql: &str| db.count(sql, []).unwrap();
+    assert_eq!(
+        (
+            count("SELECT count(*) FROM shift_runs"),
+            count("SELECT count(*) FROM shift_changes WHERE job_id='job-last'"),
+        ),
+        (1, 0)
     );
 }

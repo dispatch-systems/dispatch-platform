@@ -34,8 +34,8 @@ export const collected: Record<string, Collected> = {
         ],
       },
     ],
-    period: [{ label: 'This week', detail: 'Sunday to Saturday' }],
-    each: 'Keeps every change to the week',
+    period: [{ label: 'This week and next', detail: 'Sunday to Saturday' }],
+    each: 'Keeps every change to either week',
     dropped: ['Rostered work blocks', 'Email', 'Phone'],
   },
 };
