@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
-import type { DocumentsItem } from '../../api/client.js';
+import type { DocumentsFolder, DocumentsFolderRead, DocumentsItem } from '../../api/client.js';
 import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
 
 // The seeded DSP has every feature switched on, and its owner holds every permission. Fixture
@@ -84,9 +84,9 @@ test('large folders keep one page mounted in both layouts, search every item and
         const since = url.searchParams.get('since');
         url.searchParams.delete('since');
         const response = await route.fetch({ url: url.toString() });
-        const { folder } = await response.json();
+        const { folder } = (await response.json()) as { folder: DocumentsFolder };
         const query = url.searchParams.get('q')?.toLowerCase() ?? '';
-        const full = {
+        const full: DocumentsFolder = {
           ...folder,
           items: items.filter((item) => item.name.toLowerCase().includes(query)),
         };
@@ -97,7 +97,10 @@ test('large folders keep one page mounted in both layouts, search every item and
           .digest('hex');
         await route.fulfill({
           response,
-          json: { revision, folder: since === revision ? null : full },
+          json: {
+            revision,
+            folder: since === revision ? null : full,
+          } satisfies DocumentsFolderRead,
         });
       },
     );
