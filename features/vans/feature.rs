@@ -1,7 +1,6 @@
 //! Vans: every vehicle Amazon's fleet lists for the DSP, with the name the DSP gives it,
 //! collected from Cortex's Vehicles page, so a VIN reads as the DSP's own van. Its README says
 //! more.
-mod api;
 mod backend;
 
 /// What the app uses: the fleet's storage and the cache domain its collections change.
@@ -17,7 +16,6 @@ pub const FEATURE: Feature = Feature {
     place: 130,
     switch: optional("vans", "Vans", &["vans"]),
     permissions: &[perm("vans.collect", "Collect Vans", 131)],
-    routes: api::routes::routes,
     live: &["vans.collect"],
     keeps: &[&backend::keeper::Fleet],
     tables: &[("vans", &["vans", "fleet_runs"])],

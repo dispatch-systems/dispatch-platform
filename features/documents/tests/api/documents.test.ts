@@ -101,7 +101,7 @@ test('an owner connects Google, reconnects only the same account, and disconnect
   const obsolete = await owner.post(path, { name: 'Obsolete', grantGeneration: generation });
   assert.equal(obsolete.status, 409, obsolete.body);
   assert.equal(obsolete.value.error, 'documents_not_connected');
-  const reading = await owner.read('/api/dsp/documents/folder');
+  const reading = (await owner.read('/api/dsp/documents/folder/read')).folder;
   assert.equal(reading.grantGeneration, current.grantGeneration);
   assert.equal(
     reading.items.find((item: { id: string }) => item.id === prepared.value.id)?.name,
@@ -206,7 +206,7 @@ test('a team makes, finds, renames, moves and trashes files, and never reaches a
 
   // The top holds the folder first, counting what it holds, then the files; each names who
   // added it through Dispatch, not the account Google says made it.
-  const top = (await owner.get('/api/dsp/documents/folder')).value;
+  const top = (await owner.get('/api/dsp/documents/folder/read')).value.folder;
   assert.deepEqual(
     top.items.map((item: { name: string; kind: string; items: number | null }) => [
       item.name,
@@ -220,14 +220,14 @@ test('a team makes, finds, renames, moves and trashes files, and never reaches a
   );
   assert.equal(top.items[1].addedBy, 'Platform support');
   assert.equal(top.items[1].modifiedBy, 'Platform support');
-  const inside = (await owner.get(`/api/dsp/documents/folder?id=${safety.id}`)).value;
+  const inside = (await owner.get(`/api/dsp/documents/folder/read?id=${safety.id}`)).value.folder;
   assert.deepEqual(inside.path, [{ id: safety.id, name: 'Safety & Compliance' }]);
   assert.deepEqual(
     inside.items.map((item: { name: string }) => item.name),
     ['Rescue plan'],
   );
   // A search from the top finds what is inside a folder, and says where.
-  const found = (await owner.get('/api/dsp/documents/folder?q=rescue')).value.items;
+  const found = (await owner.get('/api/dsp/documents/folder/read?q=rescue')).value.folder.items;
   assert.deepEqual(
     found.map((item: { name: string; location: string }) => [item.name, item.location]),
     [['Rescue plan', 'Safety & Compliance']],
@@ -247,7 +247,8 @@ test('a team makes, finds, renames, moves and trashes files, and never reaches a
   const move = (id: string, folder: string | null) =>
     owner.post(`/api/dsp/documents/items/${id}/move`, { folder });
   const listed = async (folder?: string) =>
-    (await owner.get(`/api/dsp/documents/folder${folder ? `?id=${folder}` : ''}`)).value;
+    (await owner.get(`/api/dsp/documents/folder/read${folder ? `?id=${folder}` : ''}`)).value
+      .folder;
   const out = await move(plan.id, null);
   assert.equal(out.value.from, safety.id, out.body);
   const atTop = (await listed()).items as { name: string; items: number | null }[];
@@ -273,9 +274,9 @@ test('a team makes, finds, renames, moves and trashes files, and never reaches a
   // Summit connects the same Google account, and none of Northline's files are its to reach.
   await owner.select(summit.id);
   await connect(owner);
-  assert.deepEqual((await owner.get('/api/dsp/documents/folder')).value.items, []);
+  assert.deepEqual((await owner.get('/api/dsp/documents/folder/read')).value.folder.items, []);
   for (const [path, body] of [
-    [`/api/dsp/documents/folder?id=${safety.id}`, undefined],
+    [`/api/dsp/documents/folder/read?id=${safety.id}`, undefined],
     [`/api/dsp/documents/items/${plan.id}/rename`, { name: 'Mine now' }],
     [`/api/dsp/documents/items/${plan.id}/trash`, {}],
     [`/api/dsp/documents/items/${plan.id}/move`, { folder: null }],
@@ -291,7 +292,7 @@ test('a team makes, finds, renames, moves and trashes files, and never reaches a
   await owner.select(north.id);
   assert.equal((await owner.post(`/api/dsp/documents/items/${safety.id}/trash`, {})).status, 200);
   assert.deepEqual(
-    (await owner.get('/api/dsp/documents/folder')).value.items.map(
+    (await owner.get('/api/dsp/documents/folder/read')).value.folder.items.map(
       (item: { name: string }) => item.name,
     ),
     ['Archive', 'Fuel cards'],
@@ -476,7 +477,8 @@ test('a team uploads files into its folders, sees pictures of them, renames them
     [file.name, file.kind, file.size, file.addedBy],
     ['Rescue plan.pdf', 'pdf', pdf.length, 'Platform support'],
   );
-  const inside = (await owner.get(`/api/dsp/documents/folder?id=${safety.id}`)).value.items;
+  const inside = (await owner.get(`/api/dsp/documents/folder/read?id=${safety.id}`)).value.folder
+    .items;
   assert.deepEqual(
     inside.map((item: { name: string; size: number | null }) => [item.name, item.size]),
     [['Rescue plan.pdf', pdf.length]],
@@ -514,7 +516,7 @@ test('a team uploads files into its folders, sees pictures of them, renames them
   // An image's card shows Google's picture of it, which the browser keeps for that view.
   const png = 'fixture png bytes';
   const photo = await (await send(into(null, 'Route map.png', 'image/png'), png)).json();
-  const listed = (await owner.get('/api/dsp/documents/folder')).value.items.find(
+  const listed = (await owner.get('/api/dsp/documents/folder/read')).value.folder.items.find(
     (item: { id: string }) => item.id === photo.id,
   );
   const picture = (url: string) => fetch(origin + url, { headers: owner.headers });
@@ -595,7 +597,8 @@ test('every member adds files and folders from Drive, and what the team makes in
     ['Route tracker', 'sheet'],
   ]);
   const listed = async (folder?: string) =>
-    (await owner.read(`/api/dsp/documents/folder${folder ? `?id=${folder}` : ''}`)).items as {
+    (await owner.read(`/api/dsp/documents/folder/read${folder ? `?id=${folder}` : ''}`)).folder
+      .items as {
       id: string;
       name: string;
     }[];
@@ -648,7 +651,7 @@ test('every member adds files and folders from Drive, and what the team makes in
     assert.equal(tracker.status, 200, tracker.body);
     assert.deepEqual(tracker.value.unshared, []);
   }
-  const trackers = (await owner.read('/api/dsp/documents/folder')).items.filter(
+  const trackers = (await owner.read('/api/dsp/documents/folder/read')).folder.items.filter(
     (item: { name: string }) => item.name === 'Route tracker',
   );
   assert.equal(trackers.length, 1);
@@ -821,7 +824,6 @@ test('conditional folder reads preserve the full response and scope, validate re
   };
   const first = await request();
   assert.match(first.revision, /^[a-f0-9]{64}$/);
-  assert.deepEqual(first.folder, await owner.read('/api/dsp/documents/folder'));
   const unchanged = await request(`?since=${first.revision}`);
   assert.deepEqual(unchanged, {
     revision: first.revision,
@@ -838,7 +840,6 @@ test('conditional folder reads preserve the full response and scope, validate re
   assert.notEqual(counted.revision, first.revision);
   assert.equal(counted.folder.items[0].items, 1);
   const search = await request('?q=rescue+plan');
-  assert.deepEqual(search.folder, await owner.read('/api/dsp/documents/folder?q=rescue+plan'));
   assert.equal(search.folder.items[0].location, 'Safety');
   assert.deepEqual(await request(`?q=rescue+plan&since=${search.revision}`), {
     revision: search.revision,

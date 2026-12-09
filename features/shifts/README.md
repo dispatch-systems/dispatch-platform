@@ -11,10 +11,9 @@ page.
 - **Permission:** `shifts.collect`, to see when schedules were collected, collect them on demand
   and set when they're collected, on the Collectors page (its keeper's `permission` and
   `schedules`).
-- **API:** `POST /api/dsp/shifts/jobs/{id}/cancel`, behind `shifts.collect`. The week is
-  collected, and its schedule set, as the `shifts` collection on core's Collectors routes; what
-  it collects, as the Collectors page shows under it, is `frontend/collected.ts` (the
-  `collected` slot).
+- **API:** none of its own. The week is collected, and its schedule set, as the `shifts`
+  collection on core's Collectors routes; what it collects, as the Collectors page shows under
+  it, is `frontend/collected.ts` (the `collected` slot).
 - **Collection:** Cortex's `shifts` reads the Sunday-to-Saturday week holding the day it runs
   at the DSP's station, and no other: no backfill, no week ahead. It reads the roster the week
   view draws, `/schedulingV2/home/api/v4/rosters`, over plain HTTP with the session the job's

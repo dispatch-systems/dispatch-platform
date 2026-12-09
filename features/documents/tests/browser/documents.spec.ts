@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
-import type { DocumentsItem } from '../../api/client.js';
+import type { DocumentsFolder, DocumentsFolderRead, DocumentsItem } from '../../api/client.js';
 import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
 
 // The seeded DSP has every feature switched on, and its owner holds every permission. Fixture
@@ -78,30 +78,31 @@ test('large folders keep one page mounted in both layouts, search every item and
       unavailable: false,
     }));
     await page.route(
-      (url) =>
-        url.pathname === '/api/dsp/documents/folder' ||
-        url.pathname === '/api/dsp/documents/folder/read',
+      (url) => url.pathname === '/api/dsp/documents/folder/read',
       async (route) => {
         const url = new URL(route.request().url());
-        const conditional = url.pathname.endsWith('/read');
         const since = url.searchParams.get('since');
-        if (conditional) url.pathname = url.pathname.slice(0, -'/read'.length);
         url.searchParams.delete('since');
         const response = await route.fetch({ url: url.toString() });
-        const folder = await response.json();
+        // Asked with no revision, the route answers with the folder.
+        const read = (await response.json()) as DocumentsFolderRead;
         const query = url.searchParams.get('q')?.toLowerCase() ?? '';
-        const full = {
-          ...folder,
+        const full: DocumentsFolder = {
+          ...read.folder!,
           items: items.filter((item) => item.name.toLowerCase().includes(query)),
         };
-        // This existing synthetic large-folder fixture still supplies full results, now in
-        // the conditional envelope. Product revision/projection behavior is covered separately.
+        // This synthetic large folder supplies full results in the route's envelope. Product
+        // revision/projection behavior is covered separately.
         const revision = createHash('sha256')
           .update(JSON.stringify([url.search, full]))
           .digest('hex');
         await route.fulfill({
           response,
-          json: conditional ? { revision, folder: since === revision ? null : full } : full,
+          json: {
+            ...read,
+            revision,
+            folder: since === revision ? null : full,
+          } satisfies DocumentsFolderRead,
         });
       },
     );

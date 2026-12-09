@@ -229,8 +229,8 @@ pub struct FolderStep {
     pub name: String,
 }
 
-/// `GET /api/dsp/documents/folder`: a folder of the DSP's Documents and what it holds, or what
-/// a search inside it found.
+/// A folder of the DSP's Documents and what it holds, or what a search inside it found, as
+/// `GET /api/dsp/documents/folder/read` answers.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/documents/api/generated/"))]

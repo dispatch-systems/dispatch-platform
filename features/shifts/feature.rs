@@ -1,6 +1,5 @@
 //! Schedules: every shift Amazon's Scheduling lists for the DSP's drivers, collected week by
 //! week from Cortex, with every change to one kept. Its README says more.
-mod api;
 mod backend;
 
 /// What the app uses: the schedules' storage and the cache domain its collections change.
@@ -15,7 +14,6 @@ pub const FEATURE: Feature = Feature {
     place: 180,
     switch: optional("shifts", "Schedules", &["shifts"]),
     permissions: &[perm("shifts.collect", "Collect Schedules", 181)],
-    routes: api::routes::routes,
     live: &["shifts.collect"],
     keeps: &[&backend::keeper::Shifts],
     tables: &[(
