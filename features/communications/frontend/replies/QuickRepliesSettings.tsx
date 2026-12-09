@@ -6,7 +6,11 @@ import { useFeedback } from '../../../../core/shell/frontend/runtime/feedback.js
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
 import { useLeaveGuard, type Leave } from '../../../../core/shell/frontend/runtime/leave.js';
 import { randomId } from '../../../../core/shell/frontend/lib/random-id.js';
-import { DataState, ErrorBox, Modal } from '../../../../core/shell/frontend/ui/index.js';
+import {
+  DataState,
+  ErrorBox,
+  SaveChangesDialog,
+} from '../../../../core/shell/frontend/ui/index.js';
 import './quick-replies-settings.css';
 
 // Settings' Quick replies, on Communications' own page: the DSP's short answers, edited by anyone
@@ -120,32 +124,24 @@ export function QuickRepliesSettings() {
         )}
       </DataState>
       {moving && (
-        <Modal title="Save changes?" dismissible={false} onClose={() => {}} above>
-          <div className="form-actions">
-            <button
-              type="button"
-              onClick={() => {
-                setMoving(undefined);
-                setEdits(undefined);
-                moving();
-              }}
-            >
-              Discard changes
-            </button>
-            <button
-              type="button"
-              className="primary"
-              disabled={save.busy}
-              onClick={async () => {
-                const saved = await save.run();
-                setMoving(undefined);
-                if (saved) moving();
-              }}
-            >
-              Save changes
-            </button>
-          </div>
-        </Modal>
+        <SaveChangesDialog
+          saveable={!save.busy}
+          discard={() => {
+            setMoving(undefined);
+            setEdits(undefined);
+            moving();
+          }}
+          save={async () => {
+            const saved = await save.run();
+            if (saved) {
+              setMoving(undefined);
+              moving();
+            }
+            return saved;
+          }}
+          stay={() => setMoving(undefined)}
+          above
+        />
       )}
     </section>
   );
