@@ -146,7 +146,13 @@ impl AutomatedTexts for Phone {
         });
         Ok(())
     }
-    fn outcomes(&self, _: &Store, dsp: &str, keys: &[String]) -> Result<Vec<(String, Outcome)>> {
+    fn outcomes(
+        &self,
+        _: &Store,
+        dsp: &str,
+        _: &str,
+        keys: &[String],
+    ) -> Result<Vec<(String, Outcome)>> {
         Ok(TEXTS.of(dsp, |known| {
             keys.iter()
                 .filter(|key| known.iter().any(|text| &text.0 == *key))

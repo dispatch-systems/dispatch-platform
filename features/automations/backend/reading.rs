@@ -186,7 +186,10 @@ pub fn history(db: &Store, dsp: &str, automation: &str) -> Result<History> {
             .map(|text| text.key.clone())
             .collect();
         let mut went: HashMap<String, Outcome> = match sender {
-            Some(sender) => sender.outcomes(db, dsp, &keys)?.into_iter().collect(),
+            Some(sender) => sender
+                .outcomes(db, dsp, automation, &keys)?
+                .into_iter()
+                .collect(),
             None => HashMap::new(),
         };
         let texts = kept
