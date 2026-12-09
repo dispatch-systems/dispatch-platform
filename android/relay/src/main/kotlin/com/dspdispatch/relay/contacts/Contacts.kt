@@ -143,6 +143,19 @@ class Contacts internal constructor(
         }
         if (!changed) return
         changed = false
+        var answered = false
+        try {
+            tell(paired, key, saves)
+            answered = true
+        } finally {
+            // What Dispatch didn't answer is read and told again at the next try.
+            if (!answered) changed = true
+        }
+    }
+
+    /** Tells Dispatch what the phone's contacts differ by from what it was last told, with [saves]. */
+    private suspend fun tell(paired: Paired, key: String, saves: List<SavedContact>) {
+        val phone = paired.phoneId
         val now = withContext(io) { book.read() }
         val saved = saves.map { SavedNumber(it.number, it.at) }
         for (batch in report(told.all(phone), now, saved)) {
