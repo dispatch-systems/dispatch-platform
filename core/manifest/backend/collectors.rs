@@ -80,7 +80,7 @@ pub trait Collector: Sync {
         Ok(())
     }
     /// Writes what a new DSP's storage holds beyond `seed`, once all of its storage exists.
-    fn provision(&self, _: &Store, _dsp: &str, _timezone: &str) -> Result<()> {
+    fn provision(&self, _: &Store, _dsp: &str) -> Result<()> {
         Ok(())
     }
     /// Connects a development seed's DSP with fixture credentials, as its owner would.
@@ -167,10 +167,6 @@ pub trait Collector: Sync {
     /// Drops what it kept to resume jobs that have ended or expired. The platform's
     /// periodic cleanup runs it for every DSP.
     fn prune(&self, _: &Store, _dsp: &str) -> Result<()> {
-        Ok(())
-    }
-    /// Runs with the connection's own disable, in its transaction.
-    fn disabled(&self, _: &Db) -> Result<()> {
         Ok(())
     }
 }

@@ -312,7 +312,7 @@ impl Store {
             drop(people);
             self.initialize_collectors(id)?;
             for provider in Provider::all() {
-                provider.collector().provision(self, id, &dsp.timezone)?;
+                provider.collector().provision(self, id)?;
             }
             self.platform
                 .exec("UPDATE dsps SET status='active' WHERE id=?", [id])?;

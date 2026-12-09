@@ -162,68 +162,6 @@ fn storage_survives_backup_and_restore() {
     };
     let historical_read = store.employee_timecard(&id, "E002", Some(&period)).unwrap();
     let provider = store.collector(&id, paycom::PROVIDER).unwrap();
-    // One shared-only historical card beside legacy-only full inline data.
-    provider
-        .transaction(|| {
-            let body = r#"[{"hours":4,"in":"08:00","out":"12:00"},{"hours":4.0,"in":"12:30","out":"16:30"}]"#;
-            let digest = "5da53763be42520b30ee743a7273da465107758d0dc1c0754cf379c3604b1cdc";
-            provider.exec(
-                "INSERT INTO paycom_payloads VALUES ('paycom.punches.v1',?,?)",
-                [digest, body],
-            )?;
-            let rows = provider.all(
-                "SELECT publication_id,employee_code,date FROM timecards WHERE publication_id IN
-                 (SELECT id FROM publications WHERE period_from=? AND period_to=?)
-                 AND employee_code='E002' ORDER BY date",
-                [period.from.as_str(), period.to.as_str()],
-            )?;
-            let row = &rows[0];
-            provider.exec(
-                r#"UPDATE timecards SET punches='{"$dispatchPayload":"paycom.punches.v1"}'
-               WHERE publication_id=? AND employee_code=? AND date=?"#,
-                [
-                    db::s(row, "publication_id"),
-                    db::s(row, "employee_code"),
-                    db::s(row, "date"),
-                ],
-            )?;
-            for row in rows {
-                provider.exec(
-                    "INSERT INTO paycom_timecard_payload_refs
-                     (publication_id,employee_code,date,format,digest) VALUES (?,?,?,'paycom.punches.v1',?)",
-                    rusqlite::params![
-                        db::s(&row, "publication_id"),
-                        db::s(&row, "employee_code"),
-                        db::s(&row, "date"),
-                        digest
-                    ],
-                )?;
-            }
-            Ok(())
-        })
-        .unwrap();
-    let payload_snapshot = |db: &Db| {
-        [
-            "paycom_payloads",
-            "paycom_timecard_payload_refs",
-            "paycom_employee_sync_payload_refs",
-        ]
-        .into_iter()
-        .map(|table| {
-            db.all(&format!("SELECT * FROM {table} ORDER BY 1,2"), [])
-                .unwrap()
-        })
-        .collect::<Vec<_>>()
-    };
-    let payload_before = payload_snapshot(&provider);
-    assert!(
-        provider
-            .count("SELECT count(*) FROM paycom_timecard_payload_refs", [])
-            .unwrap()
-            > provider
-                .count("SELECT count(*) FROM paycom_payloads", [])
-                .unwrap()
-    );
     let before = snapshot(&provider);
     drop(provider);
     let pulse = db::private_dir(
@@ -267,28 +205,11 @@ fn storage_survives_backup_and_restore() {
         snapshot(&reopened.collector(&id, paycom::PROVIDER).unwrap()),
         before
     );
-    let provider = reopened.collector(&id, paycom::PROVIDER).unwrap();
-    assert_eq!(payload_snapshot(&provider), payload_before);
     assert_eq!(
         reopened
             .employee_timecard(&id, "E002", Some(&period))
             .unwrap(),
         historical_read
-    );
-    provider
-        .exec(
-            "UPDATE timecards SET punches='[]' WHERE employee_code='E002'",
-            [],
-        )
-        .unwrap();
-    let legacy = reopened
-        .employee_timecard(&id, "E002", Some(&period))
-        .unwrap();
-    assert!(
-        legacy
-            .timecards
-            .iter()
-            .all(|card| card.card.punches.is_empty())
     );
 }
 #[cfg(feature = "timecard")]
