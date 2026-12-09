@@ -4,7 +4,7 @@ import { demo, fixture } from '../../../../core/shell/tests/support/support.js';
 
 const route = '/api/dsp/automations';
 
-test('an automation is made from a template, changed, switched and deleted by those who may, and a message or time that is not one is refused', async (t) => {
+test('an automation is made from a template, changed, tested, switched and deleted by those who may, and a message or time that is not one is refused', async (t) => {
   const f = await fixture();
   t.after(f.close);
   const owner = await f.client();
@@ -74,6 +74,28 @@ test('an automation is made from a template, changed, switched and deleted by th
   await member.select(north.id);
   assert.equal((await member.get(route)).status, 403);
   assert.equal((await member.post(`${route}/${added.value.id}/delete`, {})).status, 403);
+
+  // A test goes from a connected phone to the number given, for one who may text from that
+  // phone themselves: changing automations alone sends nothing by hand.
+  const sent = { template: template.id, message: template.message, phone: phone.id };
+  const test = { ...sent, to: '(206) 555-0199' };
+  assert.equal((await owner.post(`${route}/test`, test)).status, 200);
+  const gone = await owner.post(`${route}/test`, { ...test, phone: 'phone_gone' });
+  assert.match(gone.body, /automations_no_phone/);
+  const role = await owner.post('/api/dsp/roles', {
+    name: 'Scheduler',
+    permissions: ['automations.manage'],
+  });
+  const members = (await owner.get('/api/dsp/members')).value;
+  const memberId = members.find((m: { email: string }) => m.email === demo.member).id;
+  await owner.post(`/api/dsp/members/${memberId}`, { role: role.value.id });
+  assert.equal((await member.get(route)).status, 200);
+  const refused = await member.post(`${route}/test`, test);
+  assert.equal(refused.status, 403, refused.body);
+  assert.match(refused.body, /automations_test_refused/);
+  const texting = { name: 'Scheduler', permissions: ['automations.manage', 'communications.use'] };
+  assert.equal((await owner.post(`/api/dsp/roles/${role.value.id}`, texting)).status, 200);
+  assert.equal((await member.post(`${route}/test`, test)).status, 200);
 
   assert.equal((await owner.post(`${route}/${added.value.id}/delete`, {})).status, 200);
   assert.deepEqual((await owner.get(route)).value.automations, kept);

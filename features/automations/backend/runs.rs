@@ -8,9 +8,10 @@ use super::{
     storage::{Automation, AutomationsStore, Run, SENT, SKIPPED, Text},
     templates::{Words, minutes, written},
 };
-use dispatch_communications_contract::{self as texts, Asked, Unready};
+use dispatch_communications_contract::{self as texts, Asked, Phone, Unready};
 use dispatch_core::{
     Error, Result, State,
+    accounts::Context,
     db::{Store, now},
     ensure,
     foundation::{clock, crypto, observability},
@@ -135,9 +136,13 @@ fn start(
 }
 
 /// Carries on the run `run`, reading the schedule: sent once Schedules has read tomorrow since
-/// it started, skipped once it has waited too long for that.
+/// it started, skipped once it has waited too long for that, or its automation was switched off
+/// meanwhile.
 fn carry_on(db: &Store, state: &State, dsp: &str, run: &Run, at: i64) -> Result<()> {
     let automation = db.automation(dsp, &run.automation_id)?;
+    if !automation.enabled {
+        return skip(db, dsp, &automation, run, "turned_off");
+    }
     let tomorrow = day_after(clock::date(&run.day)?)?;
     let read = audience::scheduled(db, state, dsp, tomorrow, automation.backups)?
         .filter(|audience| audience.read_at >= run.started_at);
@@ -163,37 +168,42 @@ fn send(
     let Some(sender) = texts::for_dsp(db, dsp)? else {
         return skip(db, dsp, automation, run, "phone_off");
     };
-    let mut asked = 0;
-    for (index, person) in audience.people.iter().enumerate() {
-        let mut text = Text {
-            key: format!("{}_{index}", run.id),
-            run_id: run.id.clone(),
-            name: person.name.clone(),
-            body: written(&automation.message, &person.words),
-            left_out: None,
-        };
-        text.left_out = match &person.number {
-            None => Some("no_number".to_owned()),
-            Some(number) => {
-                let ask = Asked {
-                    key: &text.key,
-                    automation: &automation.id,
-                    name: &automation.name,
-                    from: &automation.phone,
-                    to: number,
-                    body: &text.body,
-                    until: at + SEND_WITHIN_MS,
-                };
-                sender
-                    .ask(db, dsp, &ask)
-                    .err()
-                    .map(|_| "refused".to_owned())
-            }
-        };
-        asked += usize::from(text.left_out.is_none());
-        db.add_automation_text(dsp, &text)?;
-    }
-    db.finish_automation_run(dsp, &run.id, SENT, None, at)?;
+    // All of it or none: a run cut short is sent whole on the next pass, to whoever is scheduled
+    // then, with no text of the first try kept or asked for.
+    let asked = db.dsp(dsp)?.transaction(|| {
+        let mut asked = 0;
+        for (index, person) in audience.people.iter().enumerate() {
+            let mut text = Text {
+                key: format!("{}_{index}", run.id),
+                run_id: run.id.clone(),
+                name: person.name.clone(),
+                body: written(&automation.message, &person.words),
+                left_out: None,
+            };
+            text.left_out = match &person.number {
+                None => Some("no_number".to_owned()),
+                Some(number) => {
+                    let ask = Asked {
+                        key: &text.key,
+                        automation: &automation.id,
+                        name: &automation.name,
+                        from: &automation.phone,
+                        to: number,
+                        body: &text.body,
+                        until: at + SEND_WITHIN_MS,
+                    };
+                    sender
+                        .ask(db, dsp, &ask)
+                        .err()
+                        .map(|_| "refused".to_owned())
+                }
+            };
+            asked += usize::from(text.left_out.is_none());
+            db.add_automation_text(dsp, &text)?;
+        }
+        db.finish_automation_run(dsp, &run.id, SENT, None, at)?;
+        Ok(asked)
+    })?;
     let detail = format!("{} ({asked} of {})", automation.name, audience.people.len());
     db.audit_with(
         None,
@@ -215,10 +225,13 @@ fn tick(db: &Store, state: &State, dsp: &str, at: i64) -> Result<()> {
     for (automation, time) in &due {
         start(db, dsp, automation, today, *time, at)?;
     }
+    // One run that can't carry on holds no other back: each is tried, and the first failure told.
+    let mut failed = Ok(());
     for run in &reading {
-        carry_on(db, state, dsp, run, at)?;
+        let carried = carry_on(db, state, dsp, run, at);
+        failed = failed.and(carried);
     }
-    Ok(())
+    failed
 }
 
 /// Does what's owed of the DSP's at `at`, writing only when something is.
@@ -268,24 +281,31 @@ fn pass(state: Arc<State>, due: bool) -> Upkeep {
 }
 
 /// Sends `message` now, as the automation called `name` would write it, from the phone `from`
-/// to `to` alone: with `words` in place of a scheduled person's. Refused while Dispatch Phone
-/// is off for the DSP (`automations_phone_off`) or `from` isn't one of its connected phones
-/// (`automations_no_phone`).
+/// to `to` alone, with `words` in place of a scheduled person's, and answers that phone. A text
+/// the member `c` writes to a number they choose is theirs to send only if they may text from
+/// that phone themselves: refused as `automations_test_refused` otherwise, as
+/// `automations_phone_off` while Dispatch Phone is off for the DSP, and as `automations_no_phone`
+/// unless `from` is one of its connected phones.
 pub fn test(
     db: &Store,
-    dsp: &str,
+    c: &Context,
     name: &str,
     message: &str,
     words: &Words,
     (from, to): (&str, &str),
-) -> Result<()> {
+) -> Result<Phone> {
+    let dsp = c.dsp.id.as_str();
     let sender =
         texts::for_dsp(db, dsp)?.ok_or_else(|| Error::new("automations_phone_off", 409))?;
-    let unready = sender.unready(db, dsp, from)?;
+    let phone = sender
+        .phones(db, dsp)?
+        .into_iter()
+        .find(|phone| phone.id == from)
+        .ok_or_else(|| Error::new("automations_no_phone", 409))?;
     ensure(
-        unready != Some(Unready::NoPhone),
-        "automations_no_phone",
-        409,
+        sender.may_text(db, c, from)?,
+        "automations_test_refused",
+        403,
     )?;
     let (key, at) = (crypto::id("test")?, now());
     let ask = Asked {
@@ -297,7 +317,8 @@ pub fn test(
         body: &written(message, words),
         until: at + TEST_WITHIN_MS,
     };
-    sender.ask(db, dsp, &ask)
+    sender.ask(db, dsp, &ask)?;
+    Ok(phone)
 }
 
 #[cfg(test)]

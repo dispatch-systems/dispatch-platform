@@ -13,6 +13,7 @@ use crate::api::types::{
 use dispatch_communications_contract::{self as texts, Outcome};
 use dispatch_core::{
     Result, State,
+    accounts::Context,
     db::{Store, now},
     foundation::clock,
 };
@@ -104,7 +105,8 @@ pub fn shown(
     })
 }
 
-pub fn overview(db: &Store, dsp: &str) -> Result<AutomationsOverview> {
+pub fn overview(db: &Store, c: &Context) -> Result<AutomationsOverview> {
+    let dsp = c.dsp.id.as_str();
     let latest: HashMap<String, storage::Run> = db
         .latest_automation_runs(dsp)?
         .into_iter()
@@ -121,22 +123,27 @@ pub fn overview(db: &Store, dsp: &str) -> Result<AutomationsOverview> {
     Ok(AutomationsOverview {
         automations,
         templates: TEMPLATES.iter().map(|each| template(each)).collect(),
-        phones: phones(db, dsp)?,
+        phones: phones(db, c)?,
     })
 }
 
-/// The DSP's connected phones: none while Dispatch Phone is off for it.
-pub fn phones(db: &Store, dsp: &str) -> Result<Vec<Phone>> {
+/// The DSP's connected phones, as the member `c` reads them: none while Dispatch Phone is off
+/// for it.
+pub fn phones(db: &Store, c: &Context) -> Result<Vec<Phone>> {
+    let dsp = c.dsp.id.as_str();
     let Some(sender) = texts::for_dsp(db, dsp)? else {
         return Ok(Vec::new());
     };
-    let phones = sender.phones(db, dsp)?.into_iter().map(|phone| Phone {
-        id: phone.id,
-        name: phone.name,
-        number: phone.number,
-        online: phone.online,
-    });
-    Ok(phones.collect())
+    let shown = |phone: texts::Phone| {
+        Ok(Phone {
+            may_text: sender.may_text(db, c, &phone.id)?,
+            id: phone.id,
+            name: phone.name,
+            number: phone.number,
+            online: phone.online,
+        })
+    };
+    sender.phones(db, dsp)?.into_iter().map(shown).collect()
 }
 
 /// Tomorrow where the DSP is.

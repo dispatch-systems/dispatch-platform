@@ -119,6 +119,8 @@ struct Phone;
 /// A text asked for: its key, its automation's name, its number and what it says.
 pub type AskedText = (String, String, String, String);
 static TEXTS: Known<Vec<AskedText>> = Known::new();
+/// What a member holds to text from the stand-in's phone themselves.
+pub const TEXTING: &str = "phone.use";
 /// The one phone the stand-in has connected.
 pub const DESK: &str = "phone_desk";
 impl AutomatedTexts for Phone {
@@ -132,6 +134,9 @@ impl AutomatedTexts for Phone {
     }
     fn unready(&self, _: &Store, _: &str, from: &str) -> Result<Option<Unready>> {
         Ok((from != DESK).then_some(Unready::NoPhone))
+    }
+    fn may_text(&self, _: &Store, c: &Context, from: &str) -> Result<bool> {
+        Ok(from == DESK && c.can(TEXTING))
     }
     fn ask(&self, _: &Store, dsp: &str, text: &Asked<'_>) -> Result<()> {
         dispatch_core::ensure(text.from == DESK, "phones_none", 409)?;

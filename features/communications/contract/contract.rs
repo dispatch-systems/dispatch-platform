@@ -2,7 +2,7 @@
 //! a text an automation sends from the one of the DSP's connected phones it names, once however
 //! often it's asked for, handed to that phone no faster than it sends, and how each went. Dispatch Phone exposes it
 //! as `automated_texts`.
-use dispatch_core::{Result, db::Store};
+use dispatch_core::{Result, accounts::Context, db::Store};
 
 /// The longest text an automation may send, in characters.
 pub const MOST_BODY: usize = 1000;
@@ -20,6 +20,10 @@ pub trait AutomatedTexts: Send + Sync {
     /// Why a text asked for now from the phone `from` wouldn't be handed to it yet, or none
     /// when it would. One asked for all the same waits for that phone until its `until`.
     fn unready(&self, db: &Store, dsp: &str, from: &str) -> Result<Option<Unready>>;
+    /// Whether the member `c` may write a text of their own from the phone `from`, as on its
+    /// line's page: one who may not sets up what an automation sends, and sends nothing by hand.
+    /// No one may from a phone that isn't connected.
+    fn may_text(&self, db: &Store, c: &Context, from: &str) -> Result<bool>;
     /// Asks for `text` to be sent: kept in the caller's write, then handed to its phone by the
     /// minute's upkeep, the earliest asked first, and never to another. One whose key its automation asked before changes
     /// nothing, so asking again after a restart never sends a second. Refused with

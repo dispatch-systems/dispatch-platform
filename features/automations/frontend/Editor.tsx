@@ -1,8 +1,14 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CalendarClock, Repeat, Send, Smartphone } from 'lucide-react';
 import { PersonAvatar } from '../../../core/shell/frontend/runtime/PersonAvatar.js';
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
-import { ConfirmDialog, Empty, Modal } from '../../../core/shell/frontend/ui/index.js';
+import { useLeaveGuard, type Leave } from '../../../core/shell/frontend/runtime/leave.js';
+import {
+  ConfirmDialog,
+  Empty,
+  Modal,
+  SaveChangesDialog,
+} from '../../../core/shell/frontend/ui/index.js';
 import {
   addAutomation,
   deleteAutomation,
@@ -107,38 +113,72 @@ function TestDialog({
 /**
  * An automation being made from `template` or, with `automation`, changed: whom it goes to,
  * which of the DSP's `phones` sends it and when, how it reads to tomorrow's first people, and where its message is written. `heading`
- * draws the page's heading around its actions.
+ * draws the page's heading around its actions. Saved, `onSaved` reads the list again and the
+ * page goes back to it (`onDone`); left with changes unsaved, it asks first, and goes on where it
+ * was going.
  */
 export function Editor({
   template,
   automation,
   phones,
   heading,
+  onSaved,
   onDone,
 }: {
   template: Template;
   automation?: Automation;
   phones: readonly Phone[];
   heading: (actions: ReactNode) => ReactNode;
+  onSaved: () => void;
   onDone: () => void;
 }) {
-  const [enabled, setEnabled] = useState(automation?.enabled ?? true);
-  const [sendAt, setSendAt] = useState(automation?.sendAt ?? template.sendAt);
-  const [backups, setBackups] = useState(automation?.backups ?? false);
   // One made new starts from the first phone; one whose phone was removed has none until picked.
-  const [phone, setPhone] = useState(automation?.phone ?? phones[0]?.id ?? '');
-  const from = phones.some((each) => each.id === phone) ? phone : '';
-  const [message, setMessage] = useState(automation?.message ?? template.message);
+  const [start] = useState(() => ({
+    enabled: automation?.enabled ?? true,
+    sendAt: automation?.sendAt ?? template.sendAt,
+    backups: automation?.backups ?? false,
+    phone: automation?.phone ?? phones[0]?.id ?? '',
+    message: automation?.message ?? template.message,
+  }));
+  const [enabled, setEnabled] = useState(start.enabled);
+  const [sendAt, setSendAt] = useState(start.sendAt);
+  const [backups, setBackups] = useState(start.backups);
+  const [phone, setPhone] = useState(start.phone);
+  const chosen = phones.find((each) => each.id === phone);
+  const from = chosen?.id ?? '';
+  const [message, setMessage] = useState(start.message);
   const [asking, setAsking] = useState<'test' | 'delete'>();
   const written = message.trim();
   const { data: preview } = usePreview(useSettled(written, 300), backups);
-  const save = useAction(async () => {
+  // One that is off may be saved with no phone yet.
+  const saveable = Boolean(written) && (!enabled || Boolean(from));
+  // Once saved or discarded, nothing is left to ask about, however the page then moves.
+  const released = useRef(false);
+  const save = useAction(async (then: () => void = onDone) => {
     const input = { enabled, sendAt, backups, phone: from, message: written };
     await (automation ? saveAutomation(automation.id, input) : addAutomation(template.id, input));
-    onDone();
+    released.current = true;
+    onSaved();
+    then();
   });
+  // Changes leave only through Save or Discard; closing the tab drops them silently.
+  const dirty =
+    enabled !== start.enabled ||
+    sendAt !== start.sendAt ||
+    backups !== start.backups ||
+    phone !== start.phone ||
+    message !== start.message;
+  const [leaving, setLeaving] = useState<(() => void) | null>(null);
+  const guard = useRef<Leave | null>(null);
+  useEffect(() => {
+    guard.current = (then) =>
+      dirty && !released.current && !save.busy ? setLeaving(() => then) : then();
+  });
+  useLeaveGuard(guard);
   const remove = useAction(async () => {
     if (automation) await deleteAutomation(automation.id);
+    released.current = true;
+    onSaved();
     onDone();
   });
   const people = preview?.people ?? [];
@@ -160,14 +200,18 @@ export function Editor({
               onChange={(event) => setEnabled(event.target.checked)}
             />
           </label>
-          <button type="button" disabled={!written || !from} onClick={() => setAsking('test')}>
+          <button
+            type="button"
+            disabled={!written || !chosen?.mayText}
+            onClick={() => setAsking('test')}
+          >
             <Send size={16} />
             Send test
           </button>
           <button
             type="button"
             className="primary"
-            disabled={save.busy || !written || !from}
+            disabled={save.busy || !saveable}
             onClick={() => void save.run()}
           >
             Save
@@ -259,9 +303,23 @@ export function Editor({
       </div>
       {asking === 'test' && (
         <TestDialog
-          send={(to) => sendTest(template.id, written, backups, from, to)}
+          send={(to) => sendTest(template.id, written, from, to)}
           onClose={() => setAsking(undefined)}
         />
+      )}
+      {leaving && (
+        <SaveChangesDialog
+          saveable={saveable && !save.busy}
+          discard={() => {
+            released.current = true;
+            setLeaving(null);
+            leaving();
+          }}
+          save={() => save.run(leaving)}
+          stay={() => setLeaving(null)}
+        >
+          This automation has unsaved changes.
+        </SaveChangesDialog>
       )}
       {asking === 'delete' && automation && (
         <ConfirmDialog

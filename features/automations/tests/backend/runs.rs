@@ -1,7 +1,7 @@
 //! An automation's day: nothing before its time; then the schedule read again, and a text asked
 //! for everyone on a published shift tomorrow, once each, with whom it couldn't write to kept;
-//! skipped, with why, when the schedule isn't read in time, its time is found too late or its
-//! phone is one the DSP has no more; and
+//! skipped, with why, when the schedule isn't read in time, it's switched off meanwhile, its time
+//! is found too late or its phone is one the DSP has no more; and
 //! never owed for a time that passed before it was switched on.
 use super::*;
 use crate::backend::{
@@ -147,6 +147,43 @@ async fn a_run_whose_schedule_isnt_read_in_time_is_skipped_and_says_why() {
     assert_eq!(
         (run.status.as_str(), run.reason.as_deref(), written.len()),
         (SKIPPED, Some("schedule_not_read"), 0)
+    );
+    assert!(texts(&dsp).is_empty());
+}
+
+#[tokio::test]
+async fn a_run_switched_off_while_the_schedule_is_read_is_skipped_and_writes_to_nobody() {
+    let (_root, state, dsp) = started();
+    let (time, tomorrow) = six(&state, &dsp).await;
+    know(
+        &state,
+        &dsp,
+        vec![driver("AB", "Aisha Bello", "A1", Some("(206) 555-0111"))],
+    );
+    let on = vec![shift("A1", "Bello, Aisha", Kind::Working, 620, true)];
+    schedule(&dsp, &tomorrow.to_string(), time - MINUTE, on.clone());
+    let automation = reminder(&state, &dsp, time - 60 * MINUTE).await;
+    running(&state, &dsp, time).await.unwrap();
+
+    let (of, id) = (dsp.clone(), automation.id.clone());
+    let off = Written {
+        name: automation.name.clone(),
+        enabled: false,
+        send_at: automation.send_at.clone(),
+        backups: automation.backups,
+        phone: automation.phone.clone(),
+        message: automation.message.clone(),
+    };
+    state
+        .run(move |db| db.change_automation(&of, &id, &off, time + MINUTE))
+        .await
+        .unwrap();
+    schedule(&dsp, &tomorrow.to_string(), time + MINUTE, on);
+    running(&state, &dsp, time + 2 * MINUTE).await.unwrap();
+    let (run, written) = ran(&state, &dsp, &automation.id).await.unwrap();
+    assert_eq!(
+        (run.status.as_str(), run.reason.as_deref(), written.len()),
+        (SKIPPED, Some("turned_off"), 0)
     );
     assert!(texts(&dsp).is_empty());
 }

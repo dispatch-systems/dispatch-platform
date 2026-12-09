@@ -8,7 +8,8 @@ use crate::backend::{
     support::{self, filed, started},
     texts::reading,
 };
-use dispatch_core::db::now;
+use crate::backend::phone::storage::Line;
+use dispatch_core::{accounts::Context, db::now};
 
 const DRIVER: &str = "+12535550177";
 
@@ -244,4 +245,35 @@ async fn an_automations_text_is_filed_under_its_name_and_answers_nothing_that_wa
         (Some("shift-reminder"), "Shift reminder")
     );
     assert_eq!((sender.user_id, sender.phone_id), (None, None));
+}
+
+#[tokio::test]
+async fn a_member_may_text_from_a_phone_only_with_what_its_lines_page_takes() {
+    let (_root, state, dsp) = started();
+    let owner = support::member(&state, &dsp, "Test", "Owner", "owner@example.test").await;
+    let without = Context {
+        owner: false,
+        permissions: vec!["phones.manage".into()],
+        ..owner.clone()
+    };
+    let desk = Line {
+        id: "front_desk",
+        name: "Front Desk",
+    };
+    let of = dsp.clone();
+    let may = state
+        .run(move |db| {
+            let own = support::paired_phone(db, &of)?;
+            // A line whose feature keeps no Message display has no page to text from.
+            let desk = support::pair_to(db, &of, desk, "+12065550144");
+            Ok([
+                may_text(db, &owner, &own)?,
+                may_text(db, &without, &own)?,
+                may_text(db, &owner, &desk)?,
+                may_text(db, &owner, "phone_gone")?,
+            ])
+        })
+        .await
+        .unwrap();
+    assert_eq!(may, [true, false, false, false]);
 }

@@ -59,6 +59,7 @@ const reasons: Record<string, string> = {
   phone_off: 'Dispatch Phone is off',
   no_phone: 'Its phone was removed',
   schedule_not_read: 'Schedule not read',
+  turned_off: 'Switched off',
   connection_required: 'Amazon not connected',
   shifts_station_required: 'Station not set',
   shifts_abbreviation_required: 'Station not set',
@@ -81,7 +82,7 @@ export const outcomes: Record<TextOutcome, { label: string; tone: 'ok' | 'bad' |
   failed: { label: 'Not sent', tone: 'bad' },
   no_number: { label: 'No phone number', tone: 'bad' },
   refused: { label: 'Not sent', tone: 'bad' },
-  unknown: { label: 'Sent', tone: 'wait' },
+  unknown: { label: 'Unknown', tone: 'wait' },
 };
 
 /** A message in parts: what's written, and each word it holds, as `{first_name}`, that `words`

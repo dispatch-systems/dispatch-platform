@@ -19,6 +19,7 @@ use dispatch_communications_contract::{
 };
 use dispatch_core::{
     Error, Result, State,
+    accounts::Context,
     db::{Db, FromRow, Row, Store, migrations::add_column, now},
     ensure,
     foundation::observability,
@@ -110,6 +111,17 @@ pub(crate) fn unready(db: &Store, dsp: &str, from: &str, at: i64) -> Result<Opti
 /// Whether `phone` would take a text at `at`: online, its line on.
 fn taking(db: &Store, dsp: &str, phone: &Device, at: i64) -> Result<bool> {
     Ok(phone.online(at) && lines::on(db, dsp, phone.line.as_deref())?)
+}
+
+/// Whether the member `c` may write a text of their own from the phone `from`: it is connected,
+/// its line on, and they hold what that line's page takes.
+pub(crate) fn may_text(db: &Store, c: &Context, from: &str) -> Result<bool> {
+    let dsp = &c.dsp.id;
+    let Some(phone) = db.phones_device(dsp, from)? else {
+        return Ok(false);
+    };
+    let line = phone.line.as_deref();
+    Ok(lines::on(db, dsp, line)? && lines::permission(line).is_some_and(|held| c.can(held)))
 }
 
 /// Keeps `text` to be sent, asked for at `at`, unless its key was asked before.

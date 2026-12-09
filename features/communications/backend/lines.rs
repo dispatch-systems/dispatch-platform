@@ -8,6 +8,23 @@ use dispatch_core::{Result, db::Store, manifest::registry};
 pub(crate) fn switch(line: Option<&str>) -> &str {
     line.unwrap_or(crate::FEATURE.switch.id)
 }
+/// What a member holds to read and answer the line `line`'s texts: Dispatch Phone's own
+/// permission for its own, else the one its feature keeps its Message display under, as its page
+/// takes. None for a line that keeps none.
+pub(crate) fn permission(line: Option<&str>) -> Option<&'static str> {
+    let Some(line) = line else {
+        return Some(super::push::OWN.permission);
+    };
+    let feature = registry()
+        .features
+        .iter()
+        .find(|feature| feature.switch.id == line)?;
+    let display = feature
+        .settings
+        .iter()
+        .find(|section| section.record().id == super::display::DISPLAY.id)?;
+    Some(display.permission)
+}
 /// Whether the line `line` is on for the DSP.
 pub(crate) fn on(db: &Store, dsp: &str, line: Option<&str>) -> Result<bool> {
     db.feature_enabled(dsp, switch(line))

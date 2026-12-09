@@ -24,6 +24,8 @@ pub struct Phone {
     pub name: String,
     pub number: String,
     pub online: bool,
+    /// Whether the member reading may text from it themselves, so may send a test from it.
+    pub may_text: bool,
 }
 
 /// An automation, as its card and its editor show it.

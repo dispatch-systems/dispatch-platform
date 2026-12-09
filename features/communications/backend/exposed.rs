@@ -2,7 +2,7 @@
 //! contract (`dispatch_communications_contract`).
 use super::automated;
 use dispatch_communications_contract::{Asked, AutomatedTexts, Outcome, Phone, Unready};
-use dispatch_core::{Result, db::Store};
+use dispatch_core::{Result, accounts::Context, db::Store};
 
 /// Dispatch Phone's automated texts, as its contract says.
 pub(crate) struct Exposed;
@@ -14,6 +14,9 @@ impl AutomatedTexts for Exposed {
     }
     fn unready(&self, db: &Store, dsp: &str, from: &str) -> Result<Option<Unready>> {
         automated::unready(db, dsp, from, dispatch_core::db::now())
+    }
+    fn may_text(&self, db: &Store, c: &Context, from: &str) -> Result<bool> {
+        automated::may_text(db, c, from)
     }
     fn ask(&self, db: &Store, dsp: &str, text: &Asked<'_>) -> Result<()> {
         automated::ask(db, dsp, text, dispatch_core::db::now())

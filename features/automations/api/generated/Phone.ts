@@ -3,4 +3,8 @@
 /**
  * One of the DSP's connected phones.
  */
-export type Phone = { id: string, name: string, number: string, online: boolean, };
+export type Phone = { id: string, name: string, number: string, online: boolean,
+/**
+ * Whether the member reading may text from it themselves, so may send a test from it.
+ */
+mayText: boolean, };

@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowLeft, Plus } from 'lucide-react';
 import type { DspView } from '../../../core/accounts/api/index.js';
+import { holdAddress } from '../../../core/shell/frontend/runtime/holds.js';
+import { LeaveGuards, leaving, type Guards } from '../../../core/shell/frontend/runtime/leave.js';
 import { useHashQuery } from '../../../core/shell/frontend/runtime/navigation.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
@@ -45,15 +47,16 @@ export function AutomationsPage({ view }: { view: DspView }) {
   useEffect(() => setSwitched({}), [data]);
   const manages = can(view, 'automations.manage');
   const zone = view.dsp.timezone;
-  const go = (next: Showing) => {
+  // The editor open is asked before the page shows something else, or the address moves on.
+  const [guards] = useState<Guards>(() => new Set());
+  useEffect(() => holdAddress((then) => leaving(guards, then)), [guards]);
+  // What an editor saved or deleted leaves nothing to ask about, so it moves at once.
+  const move = (next: Showing) => {
     show(next);
     setAt(next);
   };
+  const go = (next: Showing) => leaving(guards, () => move(next));
   const back = () => go({ view: 'list' });
-  const done = () => {
-    refresh();
-    back();
-  };
   const toggle = useAction(async (automation: Automation, enabled: boolean) => {
     setSwitched((before) => ({ ...before, [automation.id]: enabled }));
     try {
@@ -66,107 +69,115 @@ export function AutomationsPage({ view }: { view: DspView }) {
     }
   });
   return (
-    <DataState data={data} error={error} retry={refresh}>
-      {(overview) => {
-        const automations = overview.automations.map((each) => ({
-          ...each,
-          enabled: switched[each.id] ?? each.enabled,
-        }));
-        const template = (id: string) => overview.templates.find((each) => each.id === id);
-        if (at.view === 'templates' && manages) {
-          return (
-            <>
-              <Heading title="New automation" onBack={back} />
-              <Templates
-                templates={overview.templates}
-                onUse={({ id }) => go({ view: 'new', template: id })}
-              />
-            </>
-          );
-        }
-        const made = at.view === 'new' && manages ? template(at.template) : undefined;
-        if (made) {
-          return (
-            <Editor
-              key={made.id}
-              template={made}
-              phones={overview.phones}
-              heading={(actions) => (
-                <Heading title={made.name} onBack={() => go({ view: 'templates' })}>
-                  {actions}
-                </Heading>
-              )}
-              onDone={done}
-            />
-          );
-        }
-        const open =
-          at.view === 'edit' || at.view === 'history'
-            ? automations.find((each) => each.id === at.id)
-            : undefined;
-        const from = open && template(open.template);
-        if (open && from) {
-          const tabs = manages && (
-            <div className="automations-tabs">
-              <Tabs
-                label={open.name}
-                value={at.view}
-                onChange={(next) => go({ view: next as 'edit' | 'history', id: open.id })}
-                items={[
-                  ['edit', 'Setup'],
-                  ['history', 'History'],
-                ]}
-              />
-            </div>
-          );
-          return at.view === 'edit' && manages ? (
-            <Editor
-              key={open.id}
-              template={from}
-              phones={overview.phones}
-              automation={open}
-              heading={(actions) => (
-                <>
-                  <Heading title={open.name} onBack={back}>
+    <LeaveGuards value={guards}>
+      <DataState data={data} error={error} retry={refresh}>
+        {(overview) => {
+          const automations = overview.automations.map((each) => ({
+            ...each,
+            enabled: switched[each.id] ?? each.enabled,
+          }));
+          const template = (id: string) => overview.templates.find((each) => each.id === id);
+          if (at.view === 'templates' && manages) {
+            return (
+              <>
+                <Heading title="New automation" onBack={back} />
+                <Templates
+                  templates={overview.templates}
+                  onUse={({ id }) => go({ view: 'new', template: id })}
+                />
+              </>
+            );
+          }
+          const made = at.view === 'new' && manages ? template(at.template) : undefined;
+          if (made) {
+            return (
+              <Editor
+                key={made.id}
+                template={made}
+                phones={overview.phones}
+                heading={(actions) => (
+                  <Heading title={made.name} onBack={() => go({ view: 'templates' })}>
                     {actions}
                   </Heading>
-                  {tabs}
-                </>
-              )}
-              onDone={done}
-            />
-          ) : (
+                )}
+                onSaved={refresh}
+                onDone={() => move({ view: 'list' })}
+              />
+            );
+          }
+          const open =
+            at.view === 'edit' || at.view === 'history'
+              ? automations.find((each) => each.id === at.id)
+              : undefined;
+          const from = open && template(open.template);
+          if (open && from) {
+            const tabs = manages && (
+              <div className="automations-tabs">
+                <Tabs
+                  label={open.name}
+                  value={at.view}
+                  onChange={(next) => go({ view: next as 'edit' | 'history', id: open.id })}
+                  items={[
+                    ['edit', 'Setup'],
+                    ['history', 'History'],
+                  ]}
+                />
+              </div>
+            );
+            return at.view === 'edit' && manages ? (
+              <Editor
+                key={open.id}
+                template={from}
+                phones={overview.phones}
+                automation={open}
+                heading={(actions) => (
+                  <>
+                    <Heading title={open.name} onBack={back}>
+                      {actions}
+                    </Heading>
+                    {tabs}
+                  </>
+                )}
+                onSaved={refresh}
+                onDone={() => move({ view: 'list' })}
+              />
+            ) : (
+              <>
+                <Heading title={open.name} onBack={back} />
+                {tabs}
+                <History id={open.id} zone={zone} />
+              </>
+            );
+          }
+          return (
             <>
-              <Heading title={open.name} onBack={back} />
-              {tabs}
-              <History id={open.id} zone={zone} />
+              <Header title="Automations">
+                {manages && (
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => go({ view: 'templates' })}
+                  >
+                    <Plus size={18} />
+                    New automation
+                  </button>
+                )}
+              </Header>
+              {automations.length === 0 && !manages ? (
+                <Empty title="No automations yet" />
+              ) : (
+                <AutomationList
+                  overview={{ ...overview, automations }}
+                  zone={zone}
+                  manages={manages}
+                  onToggle={(automation, enabled) => void toggle.run(automation, enabled)}
+                  onOpen={go}
+                />
+              )}
             </>
           );
-        }
-        return (
-          <>
-            <Header title="Automations">
-              {manages && (
-                <button type="button" className="primary" onClick={() => go({ view: 'templates' })}>
-                  <Plus size={18} />
-                  New automation
-                </button>
-              )}
-            </Header>
-            {automations.length === 0 && !manages ? (
-              <Empty title="No automations yet" />
-            ) : (
-              <AutomationList
-                overview={{ ...overview, automations }}
-                zone={zone}
-                manages={manages}
-                onToggle={(automation, enabled) => void toggle.run(automation, enabled)}
-                onOpen={go}
-              />
-            )}
-          </>
-        );
-      }}
-    </DataState>
+        }}
+      </DataState>
+    </LeaveGuards>
   );
 }
