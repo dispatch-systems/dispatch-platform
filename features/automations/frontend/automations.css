@@ -152,6 +152,7 @@ button.automations-new {
   color: var(--destructive);
 }
 .automations-on {
+  flex-direction: row;
   align-items: center;
   gap: 10px;
   font-weight: 550;
@@ -166,7 +167,7 @@ button.automations-new {
   display: grid;
 }
 .automations-write {
-  min-height: calc(100vh - 190px);
+  min-height: calc(100dvh - 240px);
   flex-direction: column;
   overflow: hidden;
   display: flex;
@@ -192,6 +193,7 @@ button.automations-new {
   background: var(--selection);
   color: var(--primary);
   font-weight: 600;
+  flex-direction: row;
   align-items: center;
   gap: 8px;
   display: inline-flex;
@@ -199,6 +201,7 @@ button.automations-new {
 .automations-choice select,
 .automations-choice input {
   width: auto;
+  height: 34px;
   min-height: 0;
   padding: 0;
   border: 0;

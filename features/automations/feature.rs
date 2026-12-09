@@ -8,7 +8,7 @@ use dispatch_core::manifest::{Audit, Feature, feature, optional, perm};
 use dispatch_core::tenancy::api::audit::AuditArea::Schedules;
 
 pub const FEATURE: Feature = Feature {
-    place: 190,
+    place: 97,
     switch: optional("automations", "Automations", &[]),
     permissions: &[
         perm("automations.view", "View Automations", 190),

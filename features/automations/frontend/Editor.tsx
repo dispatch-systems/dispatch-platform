@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { CalendarClock, Clock, Repeat, Send } from 'lucide-react';
+import { CalendarClock, Repeat, Send } from 'lucide-react';
 import { PersonAvatar } from '../../../core/shell/frontend/runtime/PersonAvatar.js';
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
 import { ConfirmDialog, Empty, Modal } from '../../../core/shell/frontend/ui/index.js';
@@ -196,7 +196,6 @@ export function Editor({
             </span>
             at
             <label className="automations-choice">
-              <Clock size={16} />
               <input
                 type="time"
                 aria-label="Time"
