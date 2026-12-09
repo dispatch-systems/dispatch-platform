@@ -193,8 +193,6 @@ fn publication_is_atomic_and_keeps_the_last_successful_dataset() {
             "employees",
             "timecards",
             "timecard_sources",
-            "paycom_payloads",
-            "paycom_timecard_payload_refs",
             "paycom_people",
             "paycom_people_workdays",
             "paycom_people_collected_days",
@@ -335,23 +333,11 @@ fn timecard_links_publish_with_unchanged_hours_and_are_returned() {
     };
     assert_eq!(count("publications"), 2);
     assert_eq!(count("timecard_sources"), 12);
-    assert_eq!(count("paycom_payloads"), 0);
     // An identical repeat only refreshes the collection time.
     linked["collectedAt"] = json!("2099-01-02T00:00:00.000Z");
     db.publish_timecards(id, &linked).unwrap();
     assert_eq!(count("publications"), 2);
     db.publish_timecards(id, &linked).unwrap();
-    assert_eq!(
-        paycom
-            .count(
-                "SELECT count(*) FROM paycom_timecard_payload_refs WHERE employee_code='E003'
-         AND publication_id=(SELECT id FROM publications WHERE active=1)",
-                [],
-            )
-            .unwrap(),
-        0,
-        "fingerprint reuse must not reconcile incoming bytes into stored history"
-    );
     for card in db.employee_timecard(id, "E003", None).unwrap().timecards {
         assert_eq!(card.card.source_url, Some(link("E003")));
     }
@@ -365,7 +351,6 @@ fn timecard_links_publish_with_unchanged_hours_and_are_returned() {
     linked["collectedAt"] = json!("2099-01-03T00:00:00.000Z");
     db.publish_timecards(id, &linked).unwrap();
     assert_eq!(count("publications"), 3);
-    assert_eq!(count("paycom_payloads"), 0);
     assert_eq!(
         db.employee_timecard(id, "E001", None)
             .unwrap()
@@ -376,7 +361,7 @@ fn timecard_links_publish_with_unchanged_hours_and_are_returned() {
 }
 
 #[test]
-fn publications_keep_every_inline_punch_without_pool_or_reference_rows() {
+fn publications_keep_every_inline_punch() {
     install();
     let (_root, store, id) = bootstrapped();
     let mut data = fixtures::fixture_date("UTC", Some("2026-09-19".parse().unwrap())).unwrap();
@@ -385,18 +370,6 @@ fn publications_keep_every_inline_punch_without_pool_or_reference_rows() {
     data["timecards"][0]["status"] = json!("No punches");
     store.publish_timecards(&id, &data).unwrap();
     let db = store.collector(&id, paycom::PROVIDER).unwrap();
-    for table in [
-        "paycom_payloads",
-        "paycom_timecard_payload_refs",
-        "paycom_employee_sync_payload_refs",
-    ] {
-        assert_eq!(
-            db.count(&format!("SELECT count(*) FROM {table}"), [])
-                .unwrap(),
-            0,
-            "{table} must stay empty after publication"
-        );
-    }
     let keeper = dispatch_timecard::FEATURE
         .keeps
         .iter()
@@ -510,18 +483,6 @@ fn unchanged_publications_reuse_storage_but_changed_data_and_history_survive() {
             .len(),
         3
     );
-    for table in [
-        "paycom_payloads",
-        "paycom_timecard_payload_refs",
-        "paycom_employee_sync_payload_refs",
-    ] {
-        assert_eq!(
-            provider
-                .count(&format!("SELECT count(*) FROM {table}"), [])
-                .unwrap(),
-            0
-        );
-    }
     let date = "2026-09-13";
     let card = data["timecards"]
         .as_array_mut()
@@ -544,12 +505,6 @@ fn unchanged_publications_reuse_storage_but_changed_data_and_history_survive() {
     db.publish_timecards(id, &data).unwrap();
     assert_eq!(
         provider
-            .count("SELECT count(*) FROM paycom_payloads", [])
-            .unwrap(),
-        0
-    );
-    assert_eq!(
-        provider
             .count("SELECT count(*) FROM publications", [])
             .unwrap(),
         4
@@ -562,44 +517,6 @@ fn unchanged_publications_reuse_storage_but_changed_data_and_history_survive() {
         "SELECT punches FROM timecards WHERE publication_id=? AND employee_code='E002' AND date=?",
         [&active.0, date],
     ).unwrap().unwrap()["punches"], inline);
-    // Fixture for the future stored format; product writers never emit this marker.
-    provider
-        .transaction(|| {
-            // Explicit old-build fixture: canonical v1 bodies and sidecar references.
-            let mut refs = Vec::new();
-            for mut row in provider.all("SELECT publication_id,employee_code,date,punches FROM timecards", [])? {
-                let punches: Vec<std::collections::BTreeMap<String, Value>> =
-                    serde_json::from_str(s(&row, "punches"))?;
-                let body = serde_json::to_string(&punches)?;
-                let digest = dispatch_core::foundation::crypto::sha(format!("paycom.punches.v1\0{body}"));
-                provider.exec(
-                    "INSERT INTO paycom_payloads VALUES ('paycom.punches.v1',?,?) ON CONFLICT DO NOTHING",
-                    rusqlite::params![digest, body],
-                )?;
-                row["format"] = json!("paycom.punches.v1");
-                row["digest"] = json!(digest);
-                refs.push(row);
-            }
-            provider.exec(
-                r#"UPDATE timecards SET punches='{"$dispatchPayload":"paycom.punches.v1"}'"#,
-                [],
-            )?;
-            for row in refs {
-                provider.exec(
-                    "INSERT INTO paycom_timecard_payload_refs
-                 (publication_id,employee_code,date,format,digest) VALUES (?,?,?,?,?)",
-                    rusqlite::params![
-                        s(&row, "publication_id"),
-                        s(&row, "employee_code"),
-                        s(&row, "date"),
-                        s(&row, "format"),
-                        s(&row, "digest")
-                    ],
-                )?;
-            }
-            Ok(())
-        })
-        .unwrap();
     let detail = db.employee_timecard(id, "E002", None).unwrap();
     assert_eq!(detail.employee.name, "Changed Name");
     let card = &detail
@@ -641,157 +558,6 @@ fn unchanged_publications_reuse_storage_but_changed_data_and_history_survive() {
             .find(|c| c["employeeCode"] == "E002" && c["date"] == date)
             .unwrap()["punches"][0]["in"],
         "07:59"
-    );
-    // A shared body is protected while any row (including inactive history) needs it.
-    assert!(
-        provider
-            .exec(
-                "DELETE FROM paycom_payloads WHERE digest IN
-         (SELECT digest FROM paycom_timecard_payload_refs)",
-                [],
-            )
-            .is_err()
-    );
-    // Old code can update hours/status without invalidating a punch-only reference.
-    provider
-        .exec(
-            "UPDATE timecards SET hours=7.5,status='Missing punch'
-         WHERE publication_id=? AND employee_code='E002' AND date=?",
-            [&active.0, date],
-        )
-        .unwrap();
-    let changed = db.employee_timecard(id, "E002", None).unwrap();
-    let changed = &changed
-        .timecards
-        .iter()
-        .find(|c| c.card.date == date)
-        .unwrap()
-        .card;
-    assert_eq!(
-        (changed.hours, changed.status.as_str()),
-        (7.5, "Missing punch")
-    );
-    assert_eq!(changed.punches[0].clock_in.as_deref(), Some("07:59"));
-    // A rollback writer's changed inline bytes immediately supersede the old sidecar.
-    provider.exec(
-        "UPDATE timecards SET punches=? WHERE publication_id=? AND employee_code='E002' AND date=?",
-        rusqlite::params![r#"[{"in":"07:57","out":"16:30","hours":8}]"#,active.0,date],
-    ).unwrap();
-    assert_eq!(
-        provider
-            .count(
-                "SELECT count(*) FROM paycom_timecard_payload_refs
-         WHERE publication_id=? AND employee_code='E002' AND date=?",
-                [&active.0, date],
-            )
-            .unwrap(),
-        0
-    );
-    assert_eq!(
-        db.employee_timecard(id, "E002", None)
-            .unwrap()
-            .timecards
-            .iter()
-            .find(|c| c.card.date == date)
-            .unwrap()
-            .card
-            .punches[0]
-            .clock_in
-            .as_deref(),
-        Some("07:57")
-    );
-    provider
-        .exec(
-            "INSERT OR REPLACE INTO timecards VALUES (?,'E004',?,0,'No punches','[]')",
-            [&active.0, date],
-        )
-        .unwrap();
-    assert_eq!(
-        provider
-            .count(
-                "SELECT count(*) FROM paycom_timecard_payload_refs
-         WHERE publication_id=? AND employee_code='E004' AND date=?",
-                [&active.0, date],
-            )
-            .unwrap(),
-        0
-    );
-    assert!(
-        db.employee_timecard(id, "E004", None)
-            .unwrap()
-            .timecards
-            .iter()
-            .find(|c| c.card.date == date)
-            .unwrap()
-            .card
-            .punches
-            .is_empty()
-    );
-    // An ordinary legacy insert is still readable after deleting its original row.
-    provider
-        .exec(
-            "DELETE FROM timecards WHERE publication_id=? AND employee_code='E002' AND date=?",
-            [&active.0, date],
-        )
-        .unwrap();
-    provider
-        .exec(
-            "INSERT INTO timecards VALUES (?,'E002',?,0,'No punches','[]')",
-            [&active.0, date],
-        )
-        .unwrap();
-    assert!(
-        db.daily_timecards(id, date, "name", false)
-            .unwrap()
-            .rows
-            .iter()
-            .find(|r| r.card.employee_code == "E002")
-            .unwrap()
-            .card
-            .punches
-            .is_empty()
-    );
-    // Deleting one publication cascades its refs, never bodies used by other history.
-    provider
-        .exec("DELETE FROM publications WHERE id=?", [s(&first, "id")])
-        .unwrap();
-    assert_eq!(
-        provider
-            .count(
-                "SELECT count(*) FROM paycom_timecard_payload_refs WHERE publication_id=?",
-                [s(&first, "id")]
-            )
-            .unwrap(),
-        0
-    );
-    assert_eq!(
-        provider
-            .count("SELECT count(*) FROM paycom_payloads", [])
-            .unwrap(),
-        3
-    );
-    assert!(keeper.published(&provider).is_ok());
-    // A marker whose ref disappeared is an error on every independent publication reader.
-    provider
-        .exec(
-            "DELETE FROM paycom_timecard_payload_refs
-         WHERE publication_id=? AND employee_code='E003' AND date=?",
-            [&active.0, date],
-        )
-        .unwrap();
-    assert_eq!(
-        db.employee_timecard(id, "E003", None).unwrap_err().code,
-        "paycom_payload_unavailable"
-    );
-    assert_eq!(
-        db.daily_timecards(id, date, "name", false)
-            .unwrap_err()
-            .code,
-        "paycom_payload_unavailable"
-    );
-    assert_eq!(
-        keeper.published(&provider).unwrap_err().code,
-        "paycom_payload_unavailable"
     );
 }
 

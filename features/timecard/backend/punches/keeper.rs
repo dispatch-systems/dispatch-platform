@@ -1,5 +1,4 @@
 //! Timecard keeps Paycom's timecards: a pay period's, or one employee's.
-use super::payloads::{COLUMNS, punches_join};
 use crate::backend::TimecardStore;
 use dispatch_core::{
     Result,
@@ -87,12 +86,8 @@ impl Keeper for Timecards {
     fn published(&self, db: &Db) -> Result<Vec<Value>> {
         super::daily::cards(
             db,
-            &format!(
-                "SELECT t.employee_code employeeCode,t.date,t.hours,t.status,t.punches,{COLUMNS} \
-                 FROM timecards t {} \
-                 WHERE t.publication_id=(SELECT id FROM publications WHERE active=1)",
-                punches_join()
-            ),
+            "SELECT employee_code employeeCode,date,hours,status,punches FROM timecards \
+             WHERE publication_id=(SELECT id FROM publications WHERE active=1)",
             [],
         )
     }

@@ -111,17 +111,10 @@ through Driver Match.
   publications to their actual collection job. Each day validates and publishes all scopes
   in one transaction. Existing meal fields and privacy cleanup remain unchanged. The additive
   table can remain during a code rollback; do not remove it or rewrite shipped migrations.
-  Paycom's own migration 2 adds a pool of JSON bodies, each stored once in the DSP's database
-  and never changed, with references to them beside timecard punches and employee captures.
-  Every row holds its whole JSON inline as well. A read joins the pooled body where a reference
-  in a format it supports names one, and takes the inline JSON otherwise, as for publications
-  from before the pool. A write by an older release, after a rollback, drops only the
-  references of the rows it touches. A capture's raw collectedAt envelope stays separate from
-  its ordering timestamp. The private v1 formats sort object keys, preserve array order and
-  null/absent keys, and use SHA-256 over format, NUL and body. Publications and employee
-  captures now write only full inline JSON, with no new pool bodies or references. The
-  compatibility readers and additive schema remain for older stored data. No backfill,
-  marker emission or garbage collection is enabled.
+  Publications and employee captures hold their whole JSON inline. Paycom's own migration 2
+  added a pool of JSON bodies with references to them beside both, which no release wrote to
+  and nothing reads now. Its three tables and their triggers stay while v0.0.63, which still
+  joins them, can be rolled back to; a later release drops them.
 - **Exposed:** `timecards`, through its contract in `contract/` (`dispatch-timecard-contract`),
   for any feature or agent tool, while it's on for the DSP: the days its collections of
   everyone reached, and a driver's timecards by their Paycom codes, matched exactly, over up
