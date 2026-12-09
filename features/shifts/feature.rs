@@ -34,7 +34,7 @@ pub const FEATURE: Feature = Feature {
         dyn dispatch_shifts_contract::ScheduledShifts,
         &backend::exposed::EXPOSED,
         "scheduled_shifts",
-        "Who is scheduled on a day, on a shift, a backup or off, and when Schedules last read it.",
+        "Who is scheduled on a day, on a shift, a backup or off, when Schedules last read it, and a read of it now.",
     )],
     ..feature("shifts")
 };

@@ -1,6 +1,7 @@
 //! Scheduled Shifts, as any feature or agent tool uses it without depending on Schedules:
 //! who Amazon's Scheduling has on a day, on a shift, a backup for one or off, as Schedules
-//! last read it, and when that was. Schedules exposes it as `scheduled_shifts`.
+//! last read it, and when that was, and a read of it now for one who needs it fresh. Schedules
+//! exposes it as `scheduled_shifts`.
 use dispatch_core::{Result, db::Store, manifest::people::Source};
 
 /// Reads a DSP's scheduled shifts, as Schedules keeps them.
@@ -11,6 +12,13 @@ pub trait ScheduledShifts: Send + Sync {
     /// holding it listed them: none while no read holds the day, which is unknown then, not
     /// empty. A day that isn't YYYY-MM-DD is refused with `invalid_date`.
     fn day(&self, db: &Store, dsp: &str, day: &str) -> Result<Option<Day>>;
+    /// Queues a read of the schedule now, as nobody's, under the caller's own `key` for it:
+    /// one whose key was queued before queues nothing more. A day read since has a later
+    /// `read_at`, which is how the caller sees it done; a read that fails leaves it as it was.
+    /// Refused as queueing any collection is: while Amazon isn't connected
+    /// (`connection_required`), the DSP's station isn't set (`shifts_station_required`,
+    /// `shifts_abbreviation_required`), or too many wait (`queue_full`). Inside a write.
+    fn read_again(&self, db: &Store, dsp: &str, key: &str) -> Result<()>;
 }
 
 /// A day as Schedules last read it.

@@ -57,6 +57,21 @@ fn scheduled_shifts_reads_a_day_as_its_newest_read_listed_it_only_while_shifts_i
     assert!(kinds("2026-11-18").contains(&Kind::Backup));
     assert!(kinds("2026-11-21").contains(&Kind::Off));
 
+    // A read asked for now is queued once for its key, as nobody's, once Amazon is connected.
+    let asked = offered.read_again(&db, &dsp, "reminder:2026-11-21");
+    assert_eq!(asked.unwrap_err().code, "connection_required");
+    db.connect_demo(&dsp, dispatch_cortex::PROVIDER, "Amazon")
+        .unwrap();
+    for _ in 0..2 {
+        offered
+            .read_again(&db, &dsp, "reminder:2026-11-21")
+            .unwrap();
+    }
+    let queued = db
+        .recent_jobs_of(&dsp, dispatch_cortex::shifts::JOB_KIND)
+        .unwrap();
+    assert_eq!(queued.len(), 1);
+
     let owner = testing::a_user(&db);
     db.set_feature(&dsp, "shifts", false, &owner).unwrap();
     assert!(
