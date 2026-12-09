@@ -1,5 +1,5 @@
-//! Schedules keeps Cortex's `shifts` collection: the station's current week, each run adding
-//! to what it keeps.
+//! Schedules keeps Cortex's `shifts` collection: the station's current week and the next,
+//! each run adding to what it keeps.
 use super::DOMAIN;
 use super::storage::{STORAGE, bind_week_request, week_request};
 use crate::ShiftsStore;

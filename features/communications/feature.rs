@@ -87,6 +87,7 @@ pub const FEATURE: Feature = Feature {
             "phones_files",
             "phones_change",
             "phones_contacts",
+            "communications_automated_texts",
             "communications_push",
             "communications_line_push",
             "communications_origin_state",
@@ -279,6 +280,13 @@ pub const FEATURE: Feature = Feature {
                 name: "phones_contacts",
                 apply: Sql(include_str!("migrations/dsp/0027_phones_contacts.sql")),
             },
+            // The texts automations ask for, each kept once by its key until a phone takes it,
+            // and the automation a text was sent for.
+            Migration {
+                id: 28,
+                name: "communications_automated_texts",
+                apply: Code(backend::automated::add_automated),
+            },
         ],
     }],
     // Its dispatch phones are the DSP's own, managed on DSP Connections.
@@ -330,6 +338,7 @@ pub const FEATURE: Feature = Feature {
         backend::texts::filing::MAINTENANCE,
         backend::origins::backfill::MAINTENANCE,
         backend::phone::tidy::MAINTENANCE,
+        backend::automated::MAINTENANCE,
         backend::push::MAINTENANCE,
         backend::copies::MAINTENANCE,
         backend::copies::CACHE,
@@ -354,6 +363,13 @@ pub const FEATURE: Feature = Feature {
         forgotten: Some(|_, dsp| backend::groups::send::forgotten(dsp)),
         ..Deleting::NONE
     },
+    // What it offers every other feature and agent tool, through its contract.
+    exposes: &[dispatch_core::expose!(
+        dyn dispatch_communications_contract::AutomatedTexts,
+        &backend::exposed::EXPOSED,
+        "automated_texts",
+        "Sends a text for an automation from the DSP's dispatch phones, once however often it's asked for and no faster than a phone sends, and says how each went.",
+    )],
     ..feature("communications")
 };
 

@@ -137,7 +137,7 @@ and every other number's in Recents.
   first; older ones read as the list is scrolled to its end, and once a read of them failed, as
   Try again is pressed. Each shows who it's with, by their
   photo, when they last wrote, and what was written last, under the first name of whoever at the
-  DSP wrote it, or who at the DSP is writing in it. In Recents, every section's, Waiting, then
+  DSP wrote it, or a phone's or an automation's whole name, or who at the DSP is writing in it. In Recents, every section's, Waiting, then
   those answered under the day each was last written in (Today, Yesterday, then the day), the
   latest written in first under each, each face marked with where it is (Today's Routes, by text, or Slack), a driver's with their
   route as Today's Routes shows it; down to where the first of the sections it pages stops, the
@@ -583,7 +583,8 @@ queues a text for a phone.
   as it's queued, under the full name of whoever sent it (`sent_by`), taken as it's first filed,
   however it was sent, keeping the conversation it was written in as it was queued (`queued_in`),
   wherever it's filed. Retry sends again one Dispatch sent that failed, from the phone a new text
-  to its number would go from (`phones_none` while none is paired), only while it's filed in the
+  to its number would go from, or an automation's from the phone it named and no other
+  (`phones_none` while none is paired, or once that one is removed), only while it's filed in the
   conversation it was written in, refused once it's in another (`communications_text_moved`), as
   with a work phone handed to another driver, which takes the day's texts with it, or one filed
   as it went under a driver other than the work phone it was written to; and only where a text
@@ -598,6 +599,23 @@ queues a text for a phone.
   upkeep, with
   `phones_offline` as its error, filed as it fails, so its conversation waits again and Retry
   sends it anew. Should the phone say that attempt was sent after all, it counts.
+- **Automated:** a text an automation sends is asked for through `automated_texts` (below), never
+  written on the page: kept by the key its automation gives it (`communications_automated_texts`,
+  keyed by automation and key, so no automation claims or reads another's),
+  once however often it's asked for, so asking again after a restart sends no second. Every
+  minute's upkeep (`backend/automated.rs`) hands what waits to the phone each was asked from,
+  one of the DSP's connected phones of any line, and never to another, the earliest asked first,
+  while that phone is online and its line on: twenty message parts' worth a phone a pass, under
+  the thirty a minute Android sends before it asks its owner,
+  leaving room for what members write (a part is 160 characters, 153 of a longer text, or 70 and
+  67 where any is outside ASCII). Handed, it's a text like any other, queued and filed in that
+  write, on its phone's line, expiring as a member's does; its
+  sender is its automation (`phones_texts.automation`, by the ID its feature gave it), shown
+  under the name it was asked with, by an automation's mark in place of a face. One its phone
+  hadn't taken by the latest it was asked to go (`until`, at most a day on) fails instead:
+  `too_late` with that phone online, as when more waited than the pace let through, else
+  `phones_offline`; and one whose phone was removed fails at once, as `phones_removed`. How each went is read back by its key: waiting, sending, sent,
+  delivered, or failed and why. It carries no picture, and at most 1,000 characters.
 - **Log:** in the audit log, under Settings, with the DSP: a name saved for a number, or changed,
   `communications.contact_saved`, by the number, with the name before and after; a number
   blocked or unblocked, `communications.number_blocked` and `communications.number_unblocked`,
@@ -791,7 +809,8 @@ answered it or marked it done, since the first of their messages after that. An 
 message the page showed, to its `ts`, so one it hadn't shown yet, kept before the Done or after,
 keeps it waiting; a new message from the member, waiting again. It follows from its messages in
 the order they were written, so one caught up later, written before an answer, leaves it
-answered.
+answered. A text an automation sent answers nothing: a conversation waiting before it waits
+still, since when it did, and what the driver writes back makes it wait as any text does.
 
 ## Live
 
@@ -1136,7 +1155,11 @@ server, at a DSP's own address, by a phone's key, the phones' own:
   said it stands, `health`, migration 14), `phones_pairings` (the code that pairs the
   next, by its SHA-256, with its ID and when a newer one replaced it), `phones_texts` (each text,
   with its phone, direction, origin, the other party's number, how one Dispatch sent went, each
-  attempt at it, and its latest change), `phones_files` (each text's pictures and files, and those
+  attempt at it, its latest change, and the automation one was sent for, `automation`, migration
+  28), `communications_automated_texts` (each text an automation asked for, by its key: its
+  automation and the name it's shown by, the phone it goes from, the number, what it says, when it was asked and the
+  latest it may be handed, then the text it became or why it never was; kept, so a key is never
+  sent twice: migration 28), `phones_files` (each text's pictures and files, and those
   added for one not sent yet) and `phones_change` (the last change given); and its own,
   `phones_attempts` (each earlier attempt at a text Dispatch sent, by the phone it was given to,
   kept as Retry queues the next: migration 12), and, on `phones_files`, a video its phone keeps,
@@ -1191,6 +1214,9 @@ server, at a DSP's own address, by a phone's key, the phones' own:
   the cache within its limit. Each on its own: one that fails, logged as
   `communications_copies_failed` with its DSP, store and job, is tried again the next hour, its
   bytes still waiting in the DSP's data, and R2 being down or slow holds up no text or message.
+  And every minute, in each DSP with any line on, the texts automations asked for are handed to
+  its phones (Texts, above); one that fails is logged as `communications_automated_failed` with
+  its DSP, and what waited is handed the next minute.
   And every minute, while the server pushes, each DSP with Dispatch Phone on and a browser kept
   is watched for what to push, as after a restart; one whose pushes fail is logged as
   `communications_push_failed` with its DSP, and one a push service refused twice as
@@ -1211,6 +1237,13 @@ server, at a DSP's own address, by a phone's key, the phones' own:
   `PICTURE_CACHE_MB`, how many megabytes of cached pictures and files the server keeps:
   `DISPATCH_DEV_PICTURE_CACHE_MB` on Dev and its previews, `DISPATCH_PRODUCTION_PICTURE_CACHE_MB`
   on Production; 10 GB unless it's set. The object store, and `R2_ONLY`, are core's.
+- **Exposed:** `automated_texts`, through its contract in `contract/`
+  (`dispatch-communications-contract`), for any feature or agent tool, while it's on for the DSP:
+  `ask` keeps a text to send for an automation, in the caller's own write; `outcomes` says how
+  each went, by the keys they were asked with; `phones` lists the DSP's connected phones, of
+  every line that is on, one of which each text names; `unready` says why that phone wouldn't
+  be handed one now, removed or offline. Whom an automation texts, from which phone, when and
+  what it says are its feature's; pacing and the conversation are Dispatch Phone's.
 
 ## Conversation window protocol
 

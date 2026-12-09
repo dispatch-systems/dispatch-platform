@@ -1,6 +1,6 @@
 //! What a shifts collection brings: every shift assignment Amazon's Scheduling lists at the
-//! DSP's station for the week holding the day it ran, as its "Shifts & Availability" sheet
-//! lists them. Every field is untrusted input, bounded here.
+//! DSP's station for the week holding the day it ran and the week after, as its "Shifts &
+//! Availability" sheet lists them. Every field is untrusted input, bounded here.
 use crate::discovery::{CollectionRequest, Discovery};
 use dispatch_core::{Error, Result, ensure, foundation::validate::token};
 use jiff::{ToSpan, civil::Date};
@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 pub const JOB_KIND: &str = "cortex.shifts.collect";
-/// Far more assignments than one station's week holds: one DSP's came to 482.
+/// Far more assignments than one station's two weeks hold: one DSP's week came to 482.
 pub const MAX_ASSIGNMENTS: usize = 20_000;
 /// Far more drivers than one DSP's roster lists: one DSP's came to 127.
 pub const MAX_DRIVERS: usize = 5_000;
@@ -26,7 +26,7 @@ pub enum Collection {
     Shifts,
 }
 
-/// The week a job asks for: the one holding `date`, at the DSP's station.
+/// The weeks a job asks for: the one holding `date` and the next, at the DSP's station.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Request {
@@ -64,9 +64,9 @@ impl Request {
             dsp_abbreviation: self.dsp_abbreviation.clone(),
         })
     }
-    /// The first and last day of the week it reads.
-    pub fn week(&self) -> Result<(Date, Date)> {
-        Ok(week(dispatch_core::foundation::clock::date(&self.date)?))
+    /// The first and last day of the weeks it reads.
+    pub fn weeks(&self) -> Result<(Date, Date)> {
+        Ok(weeks(dispatch_core::foundation::clock::date(&self.date)?))
     }
     pub fn validate(&self) -> Result<()> {
         ensure(token(&self.dsp_abbreviation, 32), "invalid_input", 400)?;
@@ -78,10 +78,11 @@ impl Request {
     }
 }
 
-/// The Sunday-to-Saturday week holding `date`, as Amazon's Scheduling counts its weeks.
-pub fn week(date: Date) -> (Date, Date) {
+/// The Sunday-to-Saturday week holding `date`, as Amazon's Scheduling counts its weeks, and
+/// the week after: the Saturday's read knows who works on the Sunday.
+pub fn weeks(date: Date) -> (Date, Date) {
     let sunday = date - i64::from(date.weekday().to_sunday_zero_offset()).days();
-    (sunday, sunday + 6.days())
+    (sunday, sunday + 13.days())
 }
 
 /// One shift assignment: a driver on a shift on a day, a backup for one, or time off.
@@ -242,7 +243,8 @@ fn code(value: &Value) -> Option<String> {
     })
 }
 
-/// The station's week as collected, before publication.
+/// The station's weeks as collected, before publication: `week_start` is the first day of
+/// the week holding the day it ran, `week_end` the last of the week after.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Capture {
@@ -261,7 +263,7 @@ pub struct Capture {
 impl Capture {
     pub fn validate(&self, request: &Request) -> Result<()> {
         request.validate()?;
-        let (start, end) = request.week()?;
+        let (start, end) = request.weeks()?;
         ensure(self.version == 1, "shifts_capture_invalid", 502)?;
         ensure(
             self.station == request.station

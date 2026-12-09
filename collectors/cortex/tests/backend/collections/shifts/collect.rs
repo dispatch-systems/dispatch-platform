@@ -29,7 +29,7 @@ fn reply(body: Value) -> Response<String> {
 }
 
 #[tokio::test]
-async fn the_week_is_read_at_the_service_area_every_assignment_with_its_driver() {
+async fn both_weeks_are_read_at_the_service_area_every_assignment_with_its_driver() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{FIXTURE}:{}", listener.local_addr().unwrap().port());
     // What the stand-in answers: the week, a row of another service area, a week with no shift
@@ -43,19 +43,21 @@ async fn the_week_is_read_at_the_service_area_every_assignment_with_its_driver()
                 url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes())
                     .into_owned()
                     .collect();
-            // The Sunday-to-Saturday week, at the service area.
+            // Both Sunday-to-Saturday weeks in one request, at the service area.
             assert_eq!(
                 (
                     query["fromDate"].as_str(),
                     query["toDate"].as_str(),
                     query["serviceAreaId"].as_str()
                 ),
-                ("2026-11-15", "2026-11-21", "area-1")
+                ("2026-11-15", "2026-11-28", "area-1")
             );
             let week = json!([
                 driver("A1FIXTURE00001", "area-1", json!({
                     "2026-11-16": [assignment("m-1", "2026-11-16")],
                     "2026-11-17": [assignment("m-2", "2026-11-17"), assignment("m-3", "2026-11-17")],
+                    // The Sunday after the week it ran in.
+                    "2026-11-22": [assignment("m-4", "2026-11-22")],
                 })),
                 // A driver with nothing that week is on the roster still.
                 driver("A1FIXTURE00002", "area-1", json!({})),
@@ -77,7 +79,7 @@ async fn the_week_is_read_at_the_service_area_every_assignment_with_its_driver()
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let http = Http::detached(&origin, &cortex::HOSTS).unwrap();
     let turn = Turn::of(&origin, "p-1", Box::new(|| Box::pin(async { Ok(()) })));
-    let week = crate::shifts::week(dispatch_core::foundation::clock::date("2026-11-18").unwrap());
+    let week = crate::shifts::weeks(dispatch_core::foundation::clock::date("2026-11-18").unwrap());
     let (assignments, drivers) = roster(&http, &turn, &origin, "area-1", week).await.unwrap();
     assert_eq!(drivers, 2);
     assert_eq!(
@@ -93,6 +95,7 @@ async fn the_week_is_read_at_the_service_area_every_assignment_with_its_driver()
             ("m-1", "2026-11-16", "A1FIXTURE00001"),
             ("m-2", "2026-11-17", "A1FIXTURE00001"),
             ("m-3", "2026-11-17", "A1FIXTURE00001"),
+            ("m-4", "2026-11-22", "A1FIXTURE00001"),
         ]
     );
     *scenario.lock().unwrap() = "unscheduled";
