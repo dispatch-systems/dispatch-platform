@@ -1222,7 +1222,7 @@
         {
           "name": "scheduled_shifts",
           "contract": "dispatch_shifts_contract::ScheduledShifts",
-          "about": "Who is scheduled on a day, on a shift, a backup or off, and when Schedules last read it."
+          "about": "Who is scheduled on a day, on a shift, a backup or off, when Schedules last read it, and a read of it now."
         }
       ],
       "env": [],
