@@ -59,7 +59,7 @@ pub fn pair_to(db: &Store, dsp: &str, line: Line, number: &str) -> String {
         .id
 }
 /// The DSP's phone, by its ID.
-fn phone(db: &Store, dsp: &str) -> Result<String> {
+pub fn paired_phone(db: &Store, dsp: &str) -> Result<String> {
     Ok(db
         .phones_devices(dsp, None)?
         .into_iter()
@@ -107,7 +107,7 @@ async fn report(
     filing::changing(state, dsp, move |db| {
         let to = match to {
             Some(to) => to,
-            None => phone(db, &at_dsp)?,
+            None => paired_phone(db, &at_dsp)?,
         };
         let kept = db.phones_report(&at_dsp, &to, vec![text])?;
         let id = kept[0].id.clone();
@@ -121,7 +121,7 @@ async fn report(
 pub async fn reported(state: &Arc<State>, dsp: &str, id: &str, status: Status) {
     let (at_dsp, id) = (dsp.to_owned(), id.to_owned());
     filing::changing(state, dsp, move |db| {
-        let phone = phone(db, &at_dsp)?;
+        let phone = paired_phone(db, &at_dsp)?;
         let attempt = db
             .phones_outbox(&at_dsp, &phone)?
             .into_iter()
@@ -145,7 +145,7 @@ pub async fn reported(state: &Arc<State>, dsp: &str, id: &str, status: Status) {
 pub async fn sent(state: &Arc<State>, dsp: &str) -> Vec<(String, String, String)> {
     let dsp = dsp.to_owned();
     let waiting = state
-        .read(move |db| db.phones_outbox(&dsp, &phone(db, &dsp)?))
+        .read(move |db| db.phones_outbox(&dsp, &paired_phone(db, &dsp)?))
         .await
         .unwrap();
     waiting

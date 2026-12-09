@@ -1,20 +1,21 @@
 //! The texts automations send: each kept as it's asked for (`communications_automated_texts`),
-//! once for its key, then handed to one of Dispatch Phone's own phones by the minute's upkeep,
+//! once for its key, then handed to the connected phone it was asked from by the minute's upkeep,
 //! the earliest asked first and no faster than a phone sends, where it becomes a text like any
-//! other (`phones_texts`), under its automation's name. One no phone took by its `until` fails.
+//! other (`phones_texts`), under its automation's name. One its phone hadn't taken by its `until`
+//! fails, as does one whose phone was removed; none goes from another phone.
 use super::{
     lines,
     phone::{
         self,
-        model::{By, Outgoing, PHONE_OFFLINE, identifier},
+        model::{By, Outgoing, PHONE_OFFLINE, PHONE_REMOVED, identifier},
         numbers::normal,
         outbox,
-        storage::DeviceStore,
+        storage::{Device, DeviceStore},
     },
     texts::filing,
 };
 use dispatch_communications_contract::{
-    Asked, LONGEST_WAIT_MS, MOST_BODY, MOST_NAME, Outcome, Unready,
+    Asked, LONGEST_WAIT_MS, MOST_BODY, MOST_NAME, Outcome, Phone, Unready,
 };
 use dispatch_core::{
     Error, Result, State,
@@ -35,12 +36,12 @@ pub const MAINTENANCE: Maintenance = Maintenance {
 /// The most message parts handed to the phones in one pass: Android sends 30 a minute before it
 /// asks its owner, so a pass a minute stays under it with room for what members send.
 const PARTS: usize = 20;
-/// Why a text no phone took by its `until` failed, while a phone was paired and online.
+/// Why a text its phone hadn't taken by its `until` failed, while that phone was online.
 const TOO_LATE: &str = "too_late";
 
 /// Communications' migration 28: the automation a text was sent for, if any, by the ID its
 /// feature gave it (`phones_texts.automation`), and each text an automation asked for, by its
-/// key: what it says and to whom, the latest it may be handed to a phone (`until`), the text it
+/// key: the phone it goes from (`device`), what it says and to whom, the latest it may be handed to a phone (`until`), the text it
 /// became once handed (`text_id`), or why it never was (`failed`). Each step is taken only if
 /// it wasn't.
 pub(crate) fn add_automated(db: &Db) -> Result<()> {
@@ -48,13 +49,13 @@ pub(crate) fn add_automated(db: &Db) -> Result<()> {
     db.exec(
         "CREATE TABLE IF NOT EXISTS communications_automated_texts (\
          key TEXT PRIMARY KEY, automation TEXT NOT NULL, name TEXT NOT NULL, \
-         number TEXT NOT NULL, body TEXT NOT NULL, asked_at INTEGER NOT NULL, \
+         device TEXT NOT NULL, number TEXT NOT NULL, body TEXT NOT NULL, asked_at INTEGER NOT NULL, \
          until INTEGER NOT NULL, text_id TEXT, failed TEXT) WITHOUT ROWID",
         [],
     )?;
     db.exec(
         "CREATE INDEX IF NOT EXISTS communications_automated_texts_due \
-         ON communications_automated_texts (asked_at, key) \
+         ON communications_automated_texts (device, asked_at, key) \
          WHERE text_id IS NULL AND failed IS NULL",
         [],
     )?;
@@ -81,16 +82,33 @@ impl FromRow for Due {
     }
 }
 
-/// Why none of Dispatch Phone's own phones would take a text at `at`.
-pub(crate) fn unready(db: &Store, dsp: &str, at: i64) -> Result<Option<Unready>> {
-    let phones = db.phones_devices(dsp, None)?;
-    Ok(if phones.is_empty() {
-        Some(Unready::NoPhone)
-    } else if phones.iter().any(|phone| phone.online(at)) {
-        None
-    } else {
-        Some(Unready::PhoneOffline)
+/// The DSP's connected phones at `at`: each line's that is on, Dispatch Phone's own first.
+pub(crate) fn phones(db: &Store, dsp: &str, at: i64) -> Result<Vec<Phone>> {
+    let mut phones = Vec::new();
+    for line in lines::On::of(db, dsp)?.each() {
+        for device in db.phones_devices(dsp, line)? {
+            phones.push(Phone {
+                online: device.online(at),
+                id: device.id,
+                name: device.name,
+                number: device.number,
+            });
+        }
+    }
+    Ok(phones)
+}
+
+/// Why the phone `from` wouldn't take a text at `at`.
+pub(crate) fn unready(db: &Store, dsp: &str, from: &str, at: i64) -> Result<Option<Unready>> {
+    Ok(match db.phones_device(dsp, from)? {
+        None => Some(Unready::NoPhone),
+        Some(phone) if taking(db, dsp, &phone, at)? => None,
+        Some(_) => Some(Unready::PhoneOffline),
     })
+}
+/// Whether `phone` would take a text at `at`: online, its line on.
+fn taking(db: &Store, dsp: &str, phone: &Device, at: i64) -> Result<bool> {
+    Ok(phone.online(at) && lines::on(db, dsp, phone.line.as_deref())?)
 }
 
 /// Keeps `text` to be sent, asked for at `at`, unless its key was asked before.
@@ -99,6 +117,7 @@ pub(crate) fn ask(db: &Store, dsp: &str, text: &Asked<'_>, at: i64) -> Result<()
     ensure(
         identifier(text.key)
             && identifier(text.automation)
+            && identifier(text.from)
             && (1..=MOST_NAME).contains(&name.chars().count())
             && !text.body.trim().is_empty()
             && text.body.chars().count() <= MOST_BODY
@@ -109,12 +128,13 @@ pub(crate) fn ask(db: &Store, dsp: &str, text: &Asked<'_>, at: i64) -> Result<()
     let number = normal(text.to).ok_or_else(|| Error::new("invalid_input", 400))?;
     db.dsp(dsp)?.exec(
         "INSERT INTO communications_automated_texts \
-         (key,automation,name,number,body,asked_at,until) VALUES (?,?,?,?,?,?,?) \
+         (key,automation,name,device,number,body,asked_at,until) VALUES (?,?,?,?,?,?,?,?) \
          ON CONFLICT(key) DO NOTHING",
         params![
             text.key,
             text.automation,
             name,
+            text.from,
             number,
             text.body,
             at,
@@ -166,64 +186,75 @@ fn parts(body: &str) -> usize {
     }
 }
 
-/// Hands the DSP's texts due at `at` to its phones, while Dispatch Phone is on there and one is
-/// online: up to `PARTS` parts' worth, the earliest asked first, each filed as it's queued; and
-/// fails those still waiting past their `until`, by why no phone took them. The phones to wake.
+/// Hands the DSP's texts due at `at` to the phone each was asked from, while that phone is
+/// online and its line on: up to `PARTS` parts' worth a phone, the earliest asked first, each
+/// filed as it's queued. One whose phone was removed fails at once, and one still waiting past
+/// its `until` fails by why its phone didn't take it. The phones to wake, and the texts handed.
 fn hand(db: &Store, dsp: &str, at: i64) -> Result<(BTreeSet<String>, Vec<String>)> {
-    let nothing = (BTreeSet::new(), Vec::new());
-    if !lines::on(db, dsp, None)? {
-        return Ok(nothing);
-    }
-    let unready = unready(db, dsp, at)?;
     let lease = db.dsp(dsp)?;
-    lease.exec(
-        "UPDATE communications_automated_texts SET failed=?1 \
-         WHERE text_id IS NULL AND failed IS NULL AND until<?2",
-        params![
-            match unready {
-                Some(Unready::NoPhone) => "phones_none",
-                Some(Unready::PhoneOffline) => PHONE_OFFLINE,
-                None => TOO_LATE,
-            },
-            at
-        ],
+    let waiting = lease.query_as::<(String,)>(
+        "SELECT DISTINCT device FROM communications_automated_texts \
+         WHERE text_id IS NULL AND failed IS NULL ORDER BY device",
+        [],
     )?;
-    if unready.is_some() {
-        return Ok(nothing);
-    }
-    let due = lease.query_as::<Due>(
-        "SELECT key,automation,name,number,body FROM communications_automated_texts \
-         WHERE text_id IS NULL AND failed IS NULL ORDER BY asked_at,key LIMIT ?",
-        [PARTS as i64],
-    )?;
-    let (mut left, mut phones, mut texts) = (PARTS, BTreeSet::new(), Vec::new());
-    for text in due {
-        // One longer than a pass allows goes alone, first in its pass.
-        let needs = parts(&text.body);
-        if needs > left && !texts.is_empty() {
-            break;
-        }
-        left = left.saturating_sub(needs);
-        let outgoing = Outgoing {
-            to: text.number,
-            body: text.body,
-            files: Vec::new(),
-            gif: None,
-            by: By::Automation {
-                id: text.automation,
-                name: text.name,
-            },
-            line: None,
+    let (mut phones, mut texts) = (BTreeSet::new(), Vec::new());
+    for (id,) in waiting {
+        let Some(phone) = db.phones_device(dsp, &id)? else {
+            lease.exec(
+                "UPDATE communications_automated_texts SET failed=?1 \
+                 WHERE device=?2 AND text_id IS NULL AND failed IS NULL",
+                params![PHONE_REMOVED, id],
+            )?;
+            continue;
         };
-        let sent = outbox::send(db, dsp, &outgoing, at)?;
+        let taking = taking(db, dsp, &phone, at)?;
         lease.exec(
-            "UPDATE communications_automated_texts SET text_id=? WHERE key=?",
-            params![sent.id, text.key],
+            "UPDATE communications_automated_texts SET failed=?1 \
+             WHERE device=?2 AND text_id IS NULL AND failed IS NULL AND until<?3",
+            params![if taking { TOO_LATE } else { PHONE_OFFLINE }, id, at],
         )?;
-        phones.insert(sent.phone);
-        texts.push(sent.id);
-        if left == 0 {
-            break;
+        if !taking {
+            continue;
+        }
+        let due = lease.query_as::<Due>(
+            "SELECT key,automation,name,number,body FROM communications_automated_texts \
+             WHERE device=?1 AND text_id IS NULL AND failed IS NULL \
+             ORDER BY asked_at,key LIMIT ?2",
+            params![id, PARTS as i64],
+        )?;
+        let (mut left, mut handed) = (PARTS, 0);
+        for text in due {
+            // One longer than a pass allows goes alone, first in its pass.
+            let needs = parts(&text.body);
+            if needs > left && handed > 0 {
+                break;
+            }
+            left = left.saturating_sub(needs);
+            let outgoing = Outgoing {
+                to: text.number,
+                body: text.body,
+                files: Vec::new(),
+                gif: None,
+                by: By::Automation {
+                    id: text.automation,
+                    name: text.name,
+                    phone: id.clone(),
+                },
+                line: phone.line.clone(),
+            };
+            let sent = outbox::send(db, dsp, &outgoing, at)?;
+            lease.exec(
+                "UPDATE communications_automated_texts SET text_id=? WHERE key=?",
+                params![sent.id, text.key],
+            )?;
+            texts.push(sent.id);
+            handed += 1;
+            if left == 0 {
+                break;
+            }
+        }
+        if handed > 0 {
+            phones.insert(id);
         }
     }
     Ok((phones, texts))

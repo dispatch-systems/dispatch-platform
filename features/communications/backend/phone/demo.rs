@@ -31,6 +31,9 @@ pub fn demo(db: &Store, dsp: &str, _timezone: &str) -> Result<()> {
     })
     .collect();
     db.phones_demo(dsp, "+12065550100", received, now)?;
+    let Some(phone) = db.phones_devices(dsp, None)?.into_iter().next() else {
+        return Ok(());
+    };
     let reminder = Outgoing {
         to: "+14255550199".into(),
         body: "You're scheduled tomorrow at 9:40 AM".into(),
@@ -39,6 +42,7 @@ pub fn demo(db: &Store, dsp: &str, _timezone: &str) -> Result<()> {
         by: By::Automation {
             id: "demo-shift-reminder".into(),
             name: "Shift reminder".into(),
+            phone: phone.id,
         },
         line: None,
     };

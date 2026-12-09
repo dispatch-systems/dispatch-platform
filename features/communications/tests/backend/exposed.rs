@@ -10,11 +10,16 @@ fn automated_texts_is_offered_only_while_communications_is_on() {
     let offered = dispatch_communications_contract::for_dsp(&db, &dsp)
         .unwrap()
         .expect("Dispatch Phone is on");
-    assert_eq!(offered.unready(&db, &dsp).unwrap(), Some(Unready::NoPhone));
+    assert_eq!(offered.phones(&db, &dsp).unwrap(), []);
+    assert_eq!(
+        offered.unready(&db, &dsp, "phone_none").unwrap(),
+        Some(Unready::NoPhone)
+    );
     let text = Asked {
         key: "run-1",
         automation: "shift-reminder",
         name: "Shift reminder",
+        from: "phone_none",
         to: "(253) 555-0177",
         body: "You're on tomorrow at 9:40",
         until: now() + 60_000,

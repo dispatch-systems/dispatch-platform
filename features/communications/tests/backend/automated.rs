@@ -1,4 +1,4 @@
-//! The texts automations send: each handed to the DSP's phone once for its key, the earliest asked
+//! The texts automations send: each handed to the phone it was asked from once for its key, the earliest asked
 //! first and no faster than a phone sends, and failed once no phone took it in time; filed where
 //! its number's texts are, under its automation's name, answering nothing that waits there.
 use super::*;
@@ -18,10 +18,12 @@ async fn asked(state: &Arc<State>, dsp: &str, key: &str, body: &str, at: i64, wa
     let (dsp, key, body) = (dsp.to_owned(), key.to_owned(), body.to_owned());
     state
         .run(move |db| {
+            let from = support::paired_phone(db, &dsp)?;
             let text = Asked {
                 key: &key,
                 automation: "shift-reminder",
                 name: "Shift reminder",
+                from: &from,
                 to: DRIVER,
                 body: &body,
                 until: at + wait,
@@ -138,6 +140,41 @@ async fn a_text_asked_for_is_handed_once_at_a_phones_pace_and_fails_once_none_to
     assert_eq!(
         went(&state, &dsp, &["run-2-00"]).await,
         [Outcome::Failed("phones_offline".into())]
+    );
+
+    // One asked from a phone removed since fails at once, though its time hasn't come.
+    let removed = offline + 2 * minute;
+    asked(
+        &state,
+        &dsp,
+        "run-3-00",
+        "You're on tomorrow",
+        removed,
+        minute,
+    )
+    .await;
+    let at_dsp = dsp.clone();
+    state
+        .run(move |db| {
+            let phone = support::paired_phone(db, &at_dsp)?;
+            assert_eq!(
+                unready(db, &at_dsp, &phone, removed)?,
+                Some(Unready::PhoneOffline)
+            );
+            db.phones_remove(&at_dsp, None, &phone, removed)?;
+            assert_eq!(
+                unready(db, &at_dsp, &phone, removed)?,
+                Some(Unready::NoPhone)
+            );
+            assert_eq!(phones(db, &at_dsp, removed)?, []);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    handing(&state, &dsp, removed).await.unwrap();
+    assert_eq!(
+        went(&state, &dsp, &["run-3-00"]).await,
+        [Outcome::Failed("phones_removed".into())]
     );
 }
 
