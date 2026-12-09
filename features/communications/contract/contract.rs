@@ -1,6 +1,6 @@
 //! Automated texts, as any feature or agent tool uses it without depending on Dispatch Phone:
-//! a text an automation sends from the DSP's dispatch phones, once however often it's asked
-//! for, handed to a phone no faster than it sends, and how each went. Dispatch Phone exposes it
+//! a text an automation sends from the one of the DSP's connected phones it names, once however
+//! often it's asked for, handed to that phone no faster than it sends, and how each went. Dispatch Phone exposes it
 //! as `automated_texts`.
 use dispatch_core::{Result, db::Store};
 
@@ -12,20 +12,35 @@ pub const MOST_NAME: usize = 80;
 /// long after it's asked for.
 pub const LONGEST_WAIT_MS: i64 = 24 * 60 * 60 * 1000;
 
-/// Sends a DSP's automated texts from its dispatch phones, and says how each went.
+/// Sends a DSP's automated texts from its connected phones, and says how each went.
 pub trait AutomatedTexts: Send + Sync {
-    /// Why a text asked for now wouldn't be handed to a phone yet, or none when it would. One
-    /// asked for all the same waits for a phone until its `until`.
-    fn unready(&self, db: &Store, dsp: &str) -> Result<Option<Unready>>;
-    /// Asks for `text` to be sent: kept in the caller's write, then handed to a phone by the
-    /// minute's upkeep, the earliest asked first. One whose key was asked before changes
+    /// The phones a text may be sent from: every one the DSP has connected, of each line that
+    /// is on, the earliest paired first.
+    fn phones(&self, db: &Store, dsp: &str) -> Result<Vec<Phone>>;
+    /// Why a text asked for now from the phone `from` wouldn't be handed to it yet, or none
+    /// when it would. One asked for all the same waits for that phone until its `until`.
+    fn unready(&self, db: &Store, dsp: &str, from: &str) -> Result<Option<Unready>>;
+    /// Asks for `text` to be sent: kept in the caller's write, then handed to its phone by the
+    /// minute's upkeep, the earliest asked first, and never to another. One whose key was asked before changes
     /// nothing, so asking again after a restart never sends a second. Refused with
-    /// `invalid_input`: a key or an automation that isn't 1 to 64 letters, digits, `_` or `-`,
+    /// `invalid_input`: a key, an automation or a phone that isn't 1 to 64 letters, digits, `_` or `-`,
     /// a name empty or over `MOST_NAME`, a body empty or over `MOST_BODY`, a number that isn't
     /// a phone number, or an `until` past or over `LONGEST_WAIT_MS` away.
     fn ask(&self, db: &Store, dsp: &str, text: &Asked<'_>) -> Result<()>;
     /// How each of `keys` asked for went, in their order: one never asked is left out.
     fn outcomes(&self, db: &Store, dsp: &str, keys: &[String]) -> Result<Vec<(String, Outcome)>>;
+}
+
+/// One of a DSP's connected phones.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Phone {
+    pub id: String,
+    /// The name the DSP gave it.
+    pub name: String,
+    /// Its own number.
+    pub number: String,
+    /// Whether it checked in lately, so would take a text now.
+    pub online: bool,
 }
 
 /// A text to send.
@@ -38,6 +53,8 @@ pub struct Asked<'a> {
     pub automation: &'a str,
     /// The name the conversation shows it under, where a member's goes, as "Shift reminder".
     pub name: &'a str,
+    /// The phone it goes from, by its ID, one of `phones`.
+    pub from: &'a str,
     /// The number it goes to, as written.
     pub to: &'a str,
     pub body: &'a str,
@@ -46,12 +63,12 @@ pub struct Asked<'a> {
     pub until: i64,
 }
 
-/// Why no phone would take a text now.
+/// Why a phone wouldn't take a text now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unready {
-    /// The DSP has paired no dispatch phone.
+    /// It isn't one of the DSP's connected phones: never was, or was removed since.
     NoPhone,
-    /// Every dispatch phone is offline.
+    /// It is offline, or its line is off.
     PhoneOffline,
 }
 
@@ -64,9 +81,10 @@ pub enum Outcome {
     Sending,
     Sent,
     Delivered,
-    /// Never sent, and why: `too_late`, `phones_none` or `phones_offline` for one no phone took
-    /// by its `until`, `phones_offline` or `phones_removed` for one its phone never started, or
-    /// the phone's own words, as "No service".
+    /// Never sent, and why: `phones_removed` for one whose phone was removed before it went,
+    /// `phones_offline` for one its phone, offline, never took by its `until` or never started,
+    /// `too_late` for one its phone, online, hadn't taken by then, or the phone's own words, as
+    /// "No service".
     Failed(String),
 }
 

@@ -242,7 +242,7 @@ impl TextStore for Store {
         let to = normal(&outgoing.to).ok_or_else(|| Error::new("invalid_input", 400))?;
         let (member, automation) = match &outgoing.by {
             By::Member(user) => (Some(user), None),
-            By::Automation { id, name } => (None, Some((id, name))),
+            By::Automation { id, name, phone } => (None, Some((id, name, phone))),
         };
         ensure(
             (!outgoing.body.trim().is_empty()
@@ -258,7 +258,11 @@ impl TextStore for Store {
         let id = crypto::id("text")?;
         let db = self.dsp(dsp)?;
         db.transaction(|| {
-            let device = sender(&db, outgoing.line.as_deref(), &to, at)?;
+            let line = outgoing.line.as_deref();
+            let device = match automation {
+                Some((_, _, phone)) => chosen(&db, line, phone)?,
+                None => sender(&db, line, &to, at)?,
+            };
             let change = next_change(&db)?;
             db.exec(
                 "INSERT INTO phones_texts \
@@ -276,7 +280,7 @@ impl TextStore for Store {
             )?;
             // Its automation, under the name its texts are shown by, kept apart as their columns
             // came later than the text's own (migrations 9 and 28).
-            if let Some((automation, name)) = automation {
+            if let Some((automation, name, _)) = automation {
                 db.exec(
                     "UPDATE phones_texts SET automation=?,sender_name=? WHERE id=?",
                     params![automation, name, id],
@@ -392,6 +396,17 @@ fn sender(db: &Db, line: Option<&str>, to: &str, at: i64) -> Result<String> {
         )?
         .ok_or_else(|| Error::new("phones_none", 409))?;
     Ok(s(&found, "id").to_owned())
+}
+
+/// The phone `id` an automation's text goes from, one paired on the line `line`: refused as
+/// `phones_none` once it's removed.
+fn chosen(db: &Db, line: Option<&str>, id: &str) -> Result<String> {
+    let found = db.one(
+        "SELECT id FROM phones_devices WHERE id=?1 AND removed_at IS NULL AND line IS ?2",
+        params![id, line],
+    )?;
+    ensure(found.is_some(), "phones_none", 409)?;
+    Ok(id.to_owned())
 }
 
 /// Fails the texts Dispatch queued that still wait on the phone `device`, which was removed:

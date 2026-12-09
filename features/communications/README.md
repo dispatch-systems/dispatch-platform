@@ -601,17 +601,18 @@ queues a text for a phone.
 - **Automated:** a text an automation sends is asked for through `automated_texts` (below), never
   written on the page: kept by the key its feature gives it (`communications_automated_texts`),
   once however often it's asked for, so asking again after a restart sends no second. Every
-  minute's upkeep (`backend/automated.rs`) hands what waits to one of Dispatch Phone's own
-  phones, the earliest asked first, while Dispatch Phone is on and one of them is online: twenty
-  message parts' worth a pass, under the thirty a minute Android sends before it asks its owner,
+  minute's upkeep (`backend/automated.rs`) hands what waits to the phone each was asked from,
+  one of the DSP's connected phones of any line, and never to another, the earliest asked first,
+  while that phone is online and its line on: twenty message parts' worth a phone a pass, under
+  the thirty a minute Android sends before it asks its owner,
   leaving room for what members write (a part is 160 characters, 153 of a longer text, or 70 and
   67 where any is outside ASCII). Handed, it's a text like any other, queued and filed in that
-  write, from the phone a member's to its number would go from, expiring as theirs does; its
+  write, on its phone's line, expiring as a member's does; its
   sender is its automation (`phones_texts.automation`, by the ID its feature gave it), shown
-  under the name it was asked with, by an automation's mark in place of a face. One no phone took
-  by the latest it was asked to go (`until`, at most a day on) fails instead: `too_late` with a
-  phone online, as when more waited than the pace let through, else `phones_offline`, or
-  `phones_none` with none paired. How each went is read back by its key: waiting, sending, sent,
+  under the name it was asked with, by an automation's mark in place of a face. One its phone
+  hadn't taken by the latest it was asked to go (`until`, at most a day on) fails instead:
+  `too_late` with that phone online, as when more waited than the pace let through, else
+  `phones_offline`; and one whose phone was removed fails at once, as `phones_removed`. How each went is read back by its key: waiting, sending, sent,
   delivered, or failed and why. It carries no picture, and at most 1,000 characters.
 - **Log:** in the audit log, under Settings, with the DSP: a name saved for a number, or changed,
   `communications.contact_saved`, by the number, with the name before and after; a number
@@ -1154,7 +1155,7 @@ server, at a DSP's own address, by a phone's key, the phones' own:
   with its phone, direction, origin, the other party's number, how one Dispatch sent went, each
   attempt at it, its latest change, and the automation one was sent for, `automation`, migration
   28), `communications_automated_texts` (each text an automation asked for, by its key: its
-  automation and the name it's shown by, the number, what it says, when it was asked and the
+  automation and the name it's shown by, the phone it goes from, the number, what it says, when it was asked and the
   latest it may be handed, then the text it became or why it never was; kept, so a key is never
   sent twice: migration 28), `phones_files` (each text's pictures and files, and those
   added for one not sent yet) and `phones_change` (the last change given); and its own,
@@ -1237,9 +1238,10 @@ server, at a DSP's own address, by a phone's key, the phones' own:
 - **Exposed:** `automated_texts`, through its contract in `contract/`
   (`dispatch-communications-contract`), for any feature or agent tool, while it's on for the DSP:
   `ask` keeps a text to send for an automation, in the caller's own write; `outcomes` says how
-  each went, by the keys they were asked with; `unready` says why none would be handed now, with
-  no phone paired or every one offline. Whom an automation texts, when and what it says are its
-  feature's; pacing, the phone and the conversation are Dispatch Phone's.
+  each went, by the keys they were asked with; `phones` lists the DSP's connected phones, of
+  every line that is on, one of which each text names; `unready` says why that phone wouldn't
+  be handed one now, removed or offline. Whom an automation texts, from which phone, when and
+  what it says are its feature's; pacing and the conversation are Dispatch Phone's.
 
 ## Conversation window protocol
 

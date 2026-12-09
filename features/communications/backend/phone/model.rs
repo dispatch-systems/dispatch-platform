@@ -199,8 +199,12 @@ pub enum By {
     /// Someone at the DSP, by their account.
     Member(String),
     /// An automation, by the ID its feature gave it, under the name the conversation shows its
-    /// texts by.
-    Automation { id: String, name: String },
+    /// texts by, from the phone its DSP chose for it, of the text's line.
+    Automation {
+        id: String,
+        name: String,
+        phone: String,
+    },
 }
 
 /// A picture someone adds for a text not sent yet.
