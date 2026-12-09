@@ -128,13 +128,6 @@ release an update replaced, so a hidden driver stays out once hidden. A release 
 migration 2 ignores the table: if one ever collects for the DSP again, rerun `dvic-hide` for
 each listed driver to remove what it stored.
 
-## Release order
-
-The `feat/dvic-schema` commit widens the jobs/schedules CHECK constraints without
-queueing the new values. Release that preparation first. `feat/dvic-collection` adds
-the collector on top and must ship in a subsequent release, so the rollback target
-already accepts DVIC job/schedule values. The feature is off by default.
-
 ## Verification
 
 A native collector run against a private copy of Dev data read 14 real workbooks

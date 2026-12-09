@@ -45,7 +45,7 @@ const collectorPieces = [
 
 /**
  * Whether a collector's api/ holds only generated/: it serves no endpoints, but the TypeScript
- * of its types that features answer with is written there (enforcement.md, section 2).
+ * of its types that features answer with is written there.
  */
 const generatedOnly = (dir: string) => entries(`${dir}/api`).every((name) => name === 'generated');
 
