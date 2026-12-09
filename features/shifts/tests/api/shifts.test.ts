@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { collectNow } from '../../../../core/collection/tests/support/collect.js';
 import { demo, fixture } from '../../../../core/shell/tests/support/support.js';
 
-test('the week collects, adding to what is kept, for those who may collect it', async (t) => {
+test('both weeks collect, adding to what is kept, for those who may collect it', async (t) => {
   const f = await fixture();
   t.after(f.close);
   const owner = await f.client();
@@ -24,7 +24,8 @@ test('the week collects, adding to what is kept, for those who may collect it', 
   assert.equal(connected.status, 200, connected.body);
   await collectNow(owner, 'shifts', 'first');
   await collectNow(owner, 'shifts', 'second');
-  // Two runs of the same week: the first adds each assignment, the second finds none changed.
+  // Two runs of the same two weeks: the first adds each assignment, the second finds none
+  // changed.
   const kept = f.database(`dsps/${dsp.id}/data/shifts/shifts.sqlite`, (db) =>
     [
       'SELECT count(*) AS n FROM shift_runs',
@@ -33,7 +34,7 @@ test('the week collects, adding to what is kept, for those who may collect it', 
       "SELECT count(*) AS n FROM shift_changes WHERE change<>'added'",
     ].map((sql) => Number((db.prepare(sql).get() as { n: number }).n)),
   );
-  assert.deepEqual(kept, [2, 20, 20, 0]);
+  assert.deepEqual(kept, [2, 40, 40, 0]);
   // No default role holds shifts.collect, so a member is refused until a role grants it.
   const member = await f.client(demo.member);
   await member.select(dsp.id);
