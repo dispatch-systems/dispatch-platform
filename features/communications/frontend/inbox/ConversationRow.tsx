@@ -11,7 +11,7 @@ import './conversation-row.css';
 /**
  * A conversation in the list: who it's with, their face marked with where it is while `channel`,
  * when they last wrote, and what was written last, under the first name of whoever at the DSP
- * wrote it, or who at the DSP is writing in it; while it waits, how long it has, and Done.
+ * wrote it, a phone's or an automation's whole name, or who at the DSP is writing in it; while it waits, how long it has, and Done.
  */
 export function ConversationRow({
   conversation,
@@ -53,7 +53,7 @@ export function ConversationRow({
   );
 }
 /** What was written last in a conversation, under the first name of whoever at the DSP wrote it,
- * or who is writing in it now. */
+ * a phone's or an automation's whole name, or who is writing in it now. */
 function LastWritten({
   conversation,
   typing,

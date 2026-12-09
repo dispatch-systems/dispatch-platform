@@ -48,9 +48,10 @@ pub(crate) fn add_automated(db: &Db) -> Result<()> {
     add_column(db, "phones_texts", "automation", "TEXT")?;
     db.exec(
         "CREATE TABLE IF NOT EXISTS communications_automated_texts (\
-         key TEXT PRIMARY KEY, automation TEXT NOT NULL, name TEXT NOT NULL, \
+         automation TEXT NOT NULL, key TEXT NOT NULL, name TEXT NOT NULL, \
          device TEXT NOT NULL, number TEXT NOT NULL, body TEXT NOT NULL, asked_at INTEGER NOT NULL, \
-         until INTEGER NOT NULL, text_id TEXT, failed TEXT) WITHOUT ROWID",
+         until INTEGER NOT NULL, text_id TEXT, failed TEXT, PRIMARY KEY (automation, key)) \
+         WITHOUT ROWID",
         [],
     )?;
     db.exec(
@@ -129,7 +130,7 @@ pub(crate) fn ask(db: &Store, dsp: &str, text: &Asked<'_>, at: i64) -> Result<()
     db.dsp(dsp)?.exec(
         "INSERT INTO communications_automated_texts \
          (key,automation,name,device,number,body,asked_at,until) VALUES (?,?,?,?,?,?,?,?) \
-         ON CONFLICT(key) DO NOTHING",
+         ON CONFLICT(automation,key) DO NOTHING",
         params![
             text.key,
             text.automation,
@@ -144,15 +145,20 @@ pub(crate) fn ask(db: &Store, dsp: &str, text: &Asked<'_>, at: i64) -> Result<()
     Ok(())
 }
 
-/// How each of `keys` asked for went, in their order.
-pub(crate) fn outcomes(db: &Store, dsp: &str, keys: &[String]) -> Result<Vec<(String, Outcome)>> {
+/// How each of `keys` the automation `automation` asked for went, in their order.
+pub(crate) fn outcomes(
+    db: &Store,
+    dsp: &str,
+    automation: &str,
+    keys: &[String],
+) -> Result<Vec<(String, Outcome)>> {
     let db = db.dsp(dsp)?;
     let mut went = Vec::new();
     for key in keys {
         let found = db.one_as::<(Option<String>, Option<String>, Option<String>)>(
             "SELECT a.failed,t.status,t.error FROM communications_automated_texts a \
-             LEFT JOIN phones_texts t ON t.id=a.text_id WHERE a.key=?",
-            [key],
+             LEFT JOIN phones_texts t ON t.id=a.text_id WHERE a.automation=? AND a.key=?",
+            params![automation, key],
         )?;
         let Some((failed, status, error)) = found else {
             continue;
@@ -230,6 +236,7 @@ fn hand(db: &Store, dsp: &str, at: i64) -> Result<(BTreeSet<String>, Vec<String>
                 break;
             }
             left = left.saturating_sub(needs);
+            let automation = text.automation.clone();
             let outgoing = Outgoing {
                 to: text.number,
                 body: text.body,
@@ -244,8 +251,9 @@ fn hand(db: &Store, dsp: &str, at: i64) -> Result<(BTreeSet<String>, Vec<String>
             };
             let sent = outbox::send(db, dsp, &outgoing, at)?;
             lease.exec(
-                "UPDATE communications_automated_texts SET text_id=? WHERE key=?",
-                params![sent.id, text.key],
+                "UPDATE communications_automated_texts SET text_id=? \
+                 WHERE automation=? AND key=?",
+                params![sent.id, automation, text.key],
             )?;
             texts.push(sent.id);
             handed += 1;

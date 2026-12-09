@@ -18,8 +18,14 @@ impl AutomatedTexts for Exposed {
     fn ask(&self, db: &Store, dsp: &str, text: &Asked<'_>) -> Result<()> {
         automated::ask(db, dsp, text, dispatch_core::db::now())
     }
-    fn outcomes(&self, db: &Store, dsp: &str, keys: &[String]) -> Result<Vec<(String, Outcome)>> {
-        automated::outcomes(db, dsp, keys)
+    fn outcomes(
+        &self,
+        db: &Store,
+        dsp: &str,
+        automation: &str,
+        keys: &[String],
+    ) -> Result<Vec<(String, Outcome)>> {
+        automated::outcomes(db, dsp, automation, keys)
     }
 }
 

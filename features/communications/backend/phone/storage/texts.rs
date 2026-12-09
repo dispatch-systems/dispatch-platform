@@ -311,15 +311,21 @@ impl TextStore for Store {
         db.transaction(|| {
             let found = db
                 .one(
-                    "SELECT t.number,d.line FROM phones_texts t \
+                    "SELECT t.number,t.automation,t.device_id,d.line FROM phones_texts t \
                      JOIN phones_devices d ON d.id=t.device_id \
                      WHERE t.id=? AND t.origin='dispatch' AND t.status='failed'",
                     [id],
                 )?
                 .ok_or_else(|| Error::new("phones_text_not_found", 404))?;
-            // A new attempt, from the phone of its line a new text to its number would go from;
-            // the one before kept by the phone that had it, whose delivery report still counts.
-            let device = sender(&db, found["line"].as_str(), s(&found, "number"), at)?;
+            // A new attempt, from the phone of its line a new text to its number would go from,
+            // or, of an automation's, from the phone it named and no other; the one before kept
+            // by the phone that had it, whose delivery report still counts.
+            let line = found["line"].as_str();
+            let device = if found["automation"].is_null() {
+                sender(&db, line, s(&found, "number"), at)?
+            } else {
+                chosen(&db, line, s(&found, "device_id"))?
+            };
             db.exec(
                 "INSERT INTO phones_attempts (text_id,attempt,device_id) \
                  SELECT id,attempt,device_id FROM phones_texts WHERE id=?",
@@ -398,8 +404,8 @@ fn sender(db: &Db, line: Option<&str>, to: &str, at: i64) -> Result<String> {
     Ok(s(&found, "id").to_owned())
 }
 
-/// The phone `id` an automation's text goes from, one paired on the line `line`: refused as
-/// `phones_none` once it's removed.
+/// The phone `id` an automation's text goes from, first and tried again, one paired on the line
+/// `line`: refused as `phones_none` once it's removed.
 fn chosen(db: &Db, line: Option<&str>, id: &str) -> Result<String> {
     let found = db.one(
         "SELECT id FROM phones_devices WHERE id=?1 AND removed_at IS NULL AND line IS ?2",
