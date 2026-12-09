@@ -28,7 +28,7 @@ const ORIGIN: &str = "https://logistics.amazon.com";
 const ORIGINS: &[&str] = &[ORIGIN, "https://www.amazon.com", "https://amazon.com"];
 const LANDING: &str = "/dspconsolev2";
 const AUTH: &str = include_str!("../scripts/auth.js");
-/// As much as the company list a session check reads may hold.
+/// As much as the company list may hold, wherever it is read.
 const COMPANIES_LIMIT: usize = 2 * 1024 * 1024;
 /// How long one request of the session check may take: a stalled answer signs in on the
 /// page instead, well within the start's own time.
@@ -240,6 +240,21 @@ impl Driver {
                 Http::signed_in(&application.browser, &self.origin, &crate::HOSTS).await?,
             )),
             (None, None) => Err(browser_required()),
+        }
+    }
+    /// The account's companies: the list the start's session check read, or, that one taken
+    /// or never read, the list as `http` reads it now.
+    pub(crate) async fn company_list(&mut self, http: &Http) -> Result<Value> {
+        match self.companies.take() {
+            Some(companies) => Ok(companies),
+            None => http
+                .json(
+                    &format!("{}{COMPANIES}", self.origin),
+                    &format!("{}/workforce", self.origin),
+                    COMPANIES_LIMIT,
+                )
+                .await
+                .map_err(companies::refusal),
         }
     }
     /// Closes its browser once a collection needs no page: one reading with the saved session

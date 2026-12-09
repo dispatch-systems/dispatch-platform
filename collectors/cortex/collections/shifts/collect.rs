@@ -7,7 +7,7 @@ use crate as cortex;
 use crate::{
     connection::{
         Driver,
-        companies::{COMPANIES, refusal, sole_company},
+        companies::{refusal, sole_company},
         gate::{self, Turn},
         performance::{Found, mismatched},
     },
@@ -141,17 +141,7 @@ impl Driver {
         run.progress(30, "Checking the DSP's company".into())
             .await?;
         let http = self.http().await?;
-        let companies = match self.companies.take() {
-            Some(companies) => companies,
-            None => http
-                .json(
-                    &format!("{}{COMPANIES}", self.origin),
-                    &format!("{}/workforce", self.origin),
-                    LIMIT,
-                )
-                .await
-                .map_err(refusal)?,
-        };
+        let companies = self.company_list(&http).await?;
         // The roster answers for the account at the service area: one seeing several
         // companies could answer with another DSP's drivers.
         sole_company(&companies, &request.dsp_abbreviation)?;
