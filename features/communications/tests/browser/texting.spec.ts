@@ -63,8 +63,7 @@ test('the first conversation opening once the address has moved to another page 
     },
   );
   await page.getByRole('link', { name: 'Dispatch Phone' }).click();
-  const list = page.getByRole('region', { name: 'Conversations' });
-  await expect(list.getByRole('status')).toContainText('Loading');
+  await expect(page.getByRole('main').getByRole('status')).toContainText('Loading');
   // The address moves to Settings' Display, as a link's does, a moment before the app draws it:
   // this page is still drawn when its conversations come and the first of them opens.
   await page.evaluate(() =>
