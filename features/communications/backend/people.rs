@@ -110,6 +110,7 @@ impl People {
         Sender {
             user_id: Some(user.to_owned()),
             phone_id: None,
+            automation_id: None,
             name: name.to_owned(),
             code,
             photo,

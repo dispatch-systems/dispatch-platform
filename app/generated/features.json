@@ -295,7 +295,13 @@
         "POST /api/communications/phone/statuses",
         "POST /api/communications/phone/contacts"
       ],
-      "exposes": [],
+      "exposes": [
+        {
+          "name": "automated_texts",
+          "contract": "dispatch_communications_contract::AutomatedTexts",
+          "about": "TODO(scaffold): what it offers, in a sentence."
+        }
+      ],
       "env": [
         [
           "VAPID_PRIVATE_KEY"

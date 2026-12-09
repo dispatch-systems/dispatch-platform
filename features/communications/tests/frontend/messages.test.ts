@@ -30,6 +30,7 @@ const text = (id: string, minutes: number, sender: Sender | null = null): Messag
 const phone = (id: string, name: string): Sender => ({
   userId: null,
   phoneId: id,
+  automationId: null,
   name,
   code: null,
   photo: null,

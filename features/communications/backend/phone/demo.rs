@@ -1,8 +1,9 @@
 //! What a development or preview DSP shows of its dispatch phone: a stand-in, which no app holds,
-//! with a few texts it received this morning. A text Dispatch sends from it is delivered at once
-//! (`outbox::send`).
+//! with a few texts it received this morning, and one an automation sent since. A text Dispatch
+//! sends from it is delivered at once (`outbox::send`).
 use super::{
-    model::Direction,
+    model::{By, Direction, Outgoing},
+    outbox,
     storage::{DeviceStore, Reported},
 };
 use dispatch_core::{
@@ -29,5 +30,18 @@ pub fn demo(db: &Store, dsp: &str, _timezone: &str) -> Result<()> {
         files: Vec::new(),
     })
     .collect();
-    db.phones_demo(dsp, "+12065550100", received, now)
+    db.phones_demo(dsp, "+12065550100", received, now)?;
+    let reminder = Outgoing {
+        to: "+14255550199".into(),
+        body: "You're scheduled tomorrow at 9:40 AM".into(),
+        files: Vec::new(),
+        gif: None,
+        by: By::Automation {
+            id: "demo-shift-reminder".into(),
+            name: "Shift reminder".into(),
+        },
+        line: None,
+    };
+    outbox::send(db, dsp, &reminder, minutes(12))?;
+    Ok(())
 }

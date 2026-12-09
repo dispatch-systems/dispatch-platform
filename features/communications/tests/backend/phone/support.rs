@@ -2,7 +2,7 @@
 //! as every Communications test installs it, a phone paired to it, and the texts and pictures they
 //! make.
 use crate::backend::phone::{
-    model::{Direction, Outgoing},
+    model::{By, Direction, Outgoing},
     storage::{Device, DeviceStore, Pairing, Reported, ReportedFile},
 };
 use dispatch_core::{
@@ -56,7 +56,7 @@ pub fn outgoing(to: &str, files: Vec<String>, by: &str) -> Outgoing {
         body: "On my way".into(),
         files,
         gif: None,
-        by: by.into(),
+        by: By::Member(by.into()),
         line: None,
     }
 }

@@ -110,8 +110,8 @@ pub fn conversations(
         .collect())
 }
 
-/// `kept` as the page reads them: the DSP's under who sent each, by their account, or the phone's
-/// own, under its name, with each picture and file, and how one Dispatch sent went, and why it
+/// `kept` as the page reads them: the DSP's under who sent each, by their account, an automation's
+/// under its name, or the phone's own, under its name, with each picture and file, and how one Dispatch sent went, and why it
 /// failed.
 pub fn messages(people: &People, numbers: &Numbers, kept: Vec<Text>) -> Vec<Message> {
     kept.into_iter()
@@ -119,15 +119,27 @@ pub fn messages(people: &People, numbers: &Numbers, kept: Vec<Text>) -> Vec<Mess
         .map(|(moved, text)| Message {
             id: text.id.clone(),
             ts: place(&text),
-            sender: (text.direction == Direction::Out).then(|| match &text.sent_by {
-                Some(user) => people.sent_by(user, text.sender_name.as_deref().unwrap_or_default()),
-                None => Sender {
-                    user_id: None,
-                    phone_id: Some(text.phone.clone()),
-                    name: numbers.phone(&text.phone).unwrap_or("Phone").to_owned(),
-                    code: None,
-                    photo: None,
-                },
+            sender: (text.direction == Direction::Out).then(|| {
+                let name = text.sender_name.as_deref().unwrap_or_default();
+                match (&text.sent_by, &text.automation) {
+                    (Some(user), _) => people.sent_by(user, name),
+                    (None, Some(automation)) => Sender {
+                        user_id: None,
+                        phone_id: None,
+                        automation_id: Some(automation.clone()),
+                        name: name.to_owned(),
+                        code: None,
+                        photo: None,
+                    },
+                    (None, None) => Sender {
+                        user_id: None,
+                        phone_id: Some(text.phone.clone()),
+                        automation_id: None,
+                        name: numbers.phone(&text.phone).unwrap_or("Phone").to_owned(),
+                        code: None,
+                        photo: None,
+                    },
+                }
             }),
             files: text
                 .files

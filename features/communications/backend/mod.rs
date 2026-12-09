@@ -3,6 +3,7 @@
 //! app's and declared dependants' entry points.
 pub(crate) mod access;
 pub(crate) mod attachments;
+pub(crate) mod automated;
 pub(crate) mod bytes;
 pub(crate) mod changes;
 pub(crate) mod compose;
@@ -12,6 +13,7 @@ pub(crate) mod copies;
 pub(crate) mod dispatcher;
 pub(crate) mod display;
 pub(crate) mod elsewhere;
+pub(crate) mod exposed;
 pub(crate) mod files;
 pub(crate) mod gifs;
 pub(crate) mod groups;

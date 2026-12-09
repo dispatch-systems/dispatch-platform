@@ -5,7 +5,7 @@ use crate::backend::{
     lines::On,
     phone::{
         LIMITS,
-        model::Status,
+        model::{By, Status},
         storage::MOST_TEXTS,
         support::{paired, store},
     },
@@ -20,7 +20,7 @@ fn to(to: &str, body: String, files: Vec<String>, by: &str) -> Outgoing {
         body,
         files,
         gif: None,
-        by: by.into(),
+        by: By::Member(by.into()),
         line: None,
     }
 }

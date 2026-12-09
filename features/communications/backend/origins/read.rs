@@ -53,28 +53,30 @@ impl Projection {
         )
     }
     /// Who sent the row, exactly as conversations::messages / texts::reading::messages name a
-    /// message's sender, without hydrating a Message: the member, under the name the row keeps,
-    /// else the phone, under its current name. `Transport::columns` decides which a row has:
-    /// Slack's sender is sent_by when present; a text has a member or a phone only when outgoing.
+    /// message's sender, without hydrating a Message: the member or the automation, under the
+    /// name the row keeps, else the phone, under its current name. `Transport::columns` decides
+    /// which a row has: Slack's sender is sent_by when present; a text has a member, an
+    /// automation or a phone only when outgoing.
     fn sender(&self, numbers: Option<&Numbers>) -> Option<MessageSenderIdentity> {
         let row = &self.topology;
-        row.sent_by
-            .as_ref()
-            .map(|id| MessageSenderIdentity {
-                user_id: Some(id.clone()),
-                phone_id: None,
-                name: self.name.clone().unwrap_or_default(),
+        let kept = row.sent_by.is_some() || row.automation.is_some();
+        kept.then(|| MessageSenderIdentity {
+            user_id: row.sent_by.clone(),
+            phone_id: None,
+            automation_id: row.automation.clone().filter(|_| row.sent_by.is_none()),
+            name: self.name.clone().unwrap_or_default(),
+        })
+        .or_else(|| {
+            row.phone_id.as_ref().map(|id| MessageSenderIdentity {
+                user_id: None,
+                phone_id: Some(id.clone()),
+                automation_id: None,
+                name: numbers
+                    .and_then(|numbers| numbers.phone(id))
+                    .unwrap_or("Phone")
+                    .to_owned(),
             })
-            .or_else(|| {
-                row.phone_id.as_ref().map(|id| MessageSenderIdentity {
-                    user_id: None,
-                    phone_id: Some(id.clone()),
-                    name: numbers
-                        .and_then(|numbers| numbers.phone(id))
-                        .unwrap_or("Phone")
-                        .to_owned(),
-                })
-            })
+        })
     }
     /// The row as a selection's neighbor: its place and writer, nothing of its body.
     fn beside(self, numbers: Option<&Numbers>) -> MessageNeighbor {
@@ -96,6 +98,7 @@ impl Projection {
             None => Sender {
                 user_id: None,
                 phone_id: sender.phone_id,
+                automation_id: sender.automation_id,
                 name: sender.name,
                 code: None,
                 photo: None,
@@ -120,6 +123,7 @@ fn identity(sender: &Sender) -> MessageSenderIdentity {
     MessageSenderIdentity {
         user_id: sender.user_id.clone(),
         phone_id: sender.phone_id.clone(),
+        automation_id: sender.automation_id.clone(),
         name: sender.name.clone(),
     }
 }
@@ -234,7 +238,7 @@ fn seek(
     };
     let sql = format!(
         "SELECT {columns},m.conversation_id,'in' AS direction,NULL AS sent_by, \
-        NULL AS phone_id,NULL AS group_id,NULL AS number FROM {} m{index} WHERE m.conversation_id=?1 \
+        NULL AS phone_id,NULL AS automation,NULL AS group_id,NULL AS number FROM {} m{index} WHERE m.conversation_id=?1 \
         AND m.generation=?2 AND {bound}{subset}{lower_sql} AND ?3 IS NOT NULL AND ?5 IS NOT NULL {} \
         ORDER BY {} LIMIT 1",
         transport.boundaries(),
@@ -298,6 +302,7 @@ fn selection(
         direction: first.direction,
         sent_by: None,
         phone_id: None,
+        automation: None,
         group_id: None,
         number: None,
     };

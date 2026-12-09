@@ -1012,6 +1012,7 @@ dependencies = [
  "aes-gcm",
  "axum",
  "base64 0.23.1",
+ "dispatch-communications-contract",
  "dispatch-core",
  "dispatch-routes-contract",
  "dispatch-slack",
@@ -1034,6 +1035,13 @@ dependencies = [
  "tokio",
  "ts-rs",
  "url",
+]
+
+[[package]]
+name = "dispatch-communications-contract"
+version = "0.0.0"
+dependencies = [
+ "dispatch-core",
 ]
 
 [[package]]

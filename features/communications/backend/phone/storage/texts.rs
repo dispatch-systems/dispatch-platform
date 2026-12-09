@@ -10,7 +10,9 @@ use super::{
 use crate::backend::origins::{self, Transport};
 use crate::backend::phone::{
     LIMITS,
-    model::{Direction, EXPIRY_MS, Origin, Outgoing, PHONE_OFFLINE, PHONE_REMOVED, Status, Text},
+    model::{
+        By, Direction, EXPIRY_MS, Origin, Outgoing, PHONE_OFFLINE, PHONE_REMOVED, Status, Text,
+    },
     numbers::normal,
 };
 use crate::backend::{gifs, lines::On};
@@ -238,13 +240,18 @@ impl TextStore for Store {
     }
     fn phones_send(&self, dsp: &str, outgoing: &Outgoing, at: i64) -> Result<Text> {
         let to = normal(&outgoing.to).ok_or_else(|| Error::new("invalid_input", 400))?;
+        let (member, automation) = match &outgoing.by {
+            By::Member(user) => (Some(user), None),
+            By::Automation { id, name } => (None, Some((id, name))),
+        };
         ensure(
             (!outgoing.body.trim().is_empty()
                 || !outgoing.files.is_empty()
                 || outgoing.gif.is_some())
                 && !(outgoing.gif.is_some() && !outgoing.files.is_empty())
                 && outgoing.body.chars().count() <= LIMITS.body
-                && outgoing.files.len() <= LIMITS.files,
+                && outgoing.files.len() <= LIMITS.files
+                && (member.is_some() || outgoing.files.is_empty()),
             "invalid_input",
             400,
         )?;
@@ -263,10 +270,18 @@ impl TextStore for Store {
                     to,
                     outgoing.body,
                     at,
-                    outgoing.by,
+                    member,
                     change
                 ],
             )?;
+            // Its automation, under the name its texts are shown by, kept apart as their columns
+            // came later than the text's own (migrations 9 and 28).
+            if let Some((automation, name)) = automation {
+                db.exec(
+                    "UPDATE phones_texts SET automation=?,sender_name=? WHERE id=?",
+                    params![automation, name, id],
+                )?;
+            }
             // Its GIF, kept apart as its column came later than the text's own (migration 19).
             if let Some(gif) = &outgoing.gif {
                 db.exec(
@@ -277,7 +292,7 @@ impl TextStore for Store {
             for file in &outgoing.files {
                 let attached = db.exec(
                     "UPDATE phones_files SET text_id=? WHERE id=? AND text_id IS NULL AND added_by=?",
-                    params![id, file, outgoing.by],
+                    params![id, file, member],
                 )?;
                 ensure(attached == 1, "phones_file_not_found", 404)?;
             }
@@ -421,6 +436,7 @@ fn texts(db: &Store, dsp: &str, rows: Vec<Value>) -> Result<Vec<Text>> {
                 body: s(row, "body").into(),
                 at: n(row, "at"),
                 sent_by: row["sent_by"].as_str().map(str::to_owned),
+                automation: row["automation"].as_str().map(str::to_owned),
                 status: parse_status(s(row, "status")),
                 status_at: row["status_at"].as_i64(),
                 error: row["error"].as_str().map(str::to_owned),

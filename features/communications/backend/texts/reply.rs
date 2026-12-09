@@ -27,7 +27,7 @@ use crate::{
         model::ConversationKind,
         phone::{
             self, files,
-            model::{Added, Outgoing},
+            model::{Added, By, Outgoing},
             outbox,
         },
         storage::DOMAIN,
@@ -63,7 +63,7 @@ pub async fn send(
             body,
             files,
             gif,
-            by: c.auth.user.id.clone(),
+            by: By::Member(c.auth.user.id.clone()),
             line: from,
         };
         let sent = outbox::send(db, &c.dsp.id, &outgoing, now())?;
