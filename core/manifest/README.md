@@ -51,7 +51,6 @@ Every field of `Feature`, as `feature.rs` fills it.
 | `retired_migrations`       | `storage`         | The ledger of a database it no longer opens, kept so its retired storage can be read during an import.                                       |
 | `retired_identifiers`      | `retirement`      | Identifiers it renamed, migrated at startup and refused by current readers.                                                                  |
 | `retired_schedule_aliases` | `retirement`      | Schedule names it no longer keeps, each split as a DSP opens into a rule of each collection that replaces it, timed as it was.               |
-| `upgrade_storage`          | `retirement`      | An import of its storage from before, run before a collector's storage is opened.                                                            |
 | `tables`                   | `storage`         | The tables it keeps, by database, which no other owner's code runs SQL on.                                                                   |
 | `domains`                  | `caching`         | The kinds of data its reviewed writes change, for the read cache.                                                                            |
 | `cached`                   | `caching`         | What evicts the reads it caches, and any other owner's read its data feeds.                                                                  |

@@ -1030,13 +1030,15 @@ fn a_failing_dev_update_says_why_until_one_gets_through() {
 }
 #[test]
 fn dev_follows_main_and_refuses_other_branches() {
-    let f = Fixture::new(Environment::Dev);
-    git(&f.root, &["checkout", "-q", "-B", "feature"]);
-    f.dev_download();
-    f.system
-        .reply(&f.run_url(), vec![json!({"workflow_runs":[f.run()]})]);
-    assert!(f.updater().run_locked().is_err());
-    f.assert_old();
+    for branch in ["feature", "dev"] {
+        let f = Fixture::new(Environment::Dev);
+        git(&f.root, &["checkout", "-q", "-B", branch]);
+        f.dev_download();
+        f.system
+            .reply(&f.run_url(), vec![json!({"workflow_runs":[f.run()]})]);
+        assert!(f.updater().run_locked().is_err(), "{branch}");
+        f.assert_old();
+    }
 }
 #[test]
 fn production_download_rechecks_publication_and_records_failed_release() {

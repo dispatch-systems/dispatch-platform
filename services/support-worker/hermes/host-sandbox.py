@@ -53,7 +53,7 @@ def inner_preview(input):
         "PATH": "/usr/bin:/bin", "HOME": "/tmp", "NODE_ENV": "development",
         "DISPATCH_ENVIRONMENT": "preview", "DISPATCH_STATE_ROOT": str(state),
         "DISPATCH_ARTIFACT_ROOT": "/artifact", "DISPATCH_PROVIDER_MODE": "fixture",
-        "DISPATCH_DEV_MAIL_MODE": "capture", "DISPATCH_STANDALONE": "1",
+        "DISPATCH_DEV_MAIL_MODE": "capture",
         "DISPATCH_ORIGIN": input["origin"], "PORT": "39000",
     }
     backend = "/artifact/services/rust/dispatch-backend"

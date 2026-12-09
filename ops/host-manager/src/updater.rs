@@ -198,14 +198,13 @@ impl<'a> Updater<'a> {
                 .to_owned(),
         )
     }
-    /// The branch Dev follows: main. A checkout still on `dev`, as a legacy host handing
-    /// over from the Python updater is, keeps following it until it is moved onto main.
+    /// The branch Dev follows: main, which its checkout must be on.
     pub fn tracked_branch(&self) -> Result<&'static str> {
-        let branch = self.git(&["branch", "--show-current"])?;
-        ["main", "dev"]
-            .into_iter()
-            .find(|trusted| *trusted == branch)
-            .ok_or_else(|| "Dev checkout must be on main".into())
+        require(
+            self.git(&["branch", "--show-current"])? == "main",
+            "Dev checkout must be on main",
+        )?;
+        Ok("main")
     }
     pub fn clean_checkout(&self) -> Result<()> {
         self.tracked_branch()?;

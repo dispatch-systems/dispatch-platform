@@ -102,7 +102,7 @@ pub(crate) fn described(
             options,
             none: words(none),
         },
-        Kind::Many { ordered, .. } => SettingsKind::Many { options, ordered },
+        Kind::Many { .. } => SettingsKind::Many { options },
         Kind::Number {
             min,
             max,
@@ -168,8 +168,8 @@ pub(crate) fn checked(
                 text.to_owned()
             })
         }
-        // Unordered, they're kept in their options' order, so a change is only one of which.
-        (Kind::Many { ordered: false, .. }, Value::Array(values)) => {
+        // They're kept in their options' order, so a change is only one of which.
+        (Kind::Many { .. }, Value::Array(values)) => {
             let mut values = values.clone();
             values.sort_by_key(|value| {
                 options

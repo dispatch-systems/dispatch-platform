@@ -326,7 +326,6 @@ fn prepare(options: &Options, system: &dyn System) -> Result<transaction::Journa
     )?;
     let mut env: BTreeMap<String, String> = [
         ("NODE_ENV", "production"),
-        ("DISPATCH_STANDALONE", "1"),
         (
             "DISPATCH_ENVIRONMENT",
             if options.production {

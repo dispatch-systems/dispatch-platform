@@ -9,7 +9,6 @@ pub struct Config {
     pub environment: Environment,
     pub development: bool,
     pub trusted_proxy: crate::server::http::proxy::TrustedProxy,
-    pub standalone: bool,
     /// The platform owner's address: the dashboard's admin, the agent API and its sign-in.
     pub origin: String,
     /// Where a new DSP's owner accepts their invitation and sets the DSP up.
@@ -143,7 +142,6 @@ impl Config {
                 "DISPATCH_TRUSTED_PROXY",
                 "none",
             ))?,
-            standalone: variable("DISPATCH_STANDALONE", "1") == "1",
             origin: variable("DISPATCH_ORIGIN", "http://127.0.0.1:5173"),
             invite_origin: String::new(),
             dsp_origin: String::new(),
@@ -199,8 +197,7 @@ impl Config {
         )?;
         ensure(
             development
-                || (origin.scheme() == "https"
-                    && (!c.fixture || (c.standalone && c.environment.is_preview()))),
+                || (origin.scheme() == "https" && (!c.fixture || c.environment.is_preview())),
             "production_configuration_required",
             400,
         )?;
@@ -295,7 +292,6 @@ impl Config {
                 400,
             )?;
         }
-        ensure(c.standalone, "independent_environment_required", 400)?;
         crate::foundation::clock::pin(today);
         Ok(c)
     }

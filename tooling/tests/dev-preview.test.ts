@@ -234,7 +234,6 @@ test('parallel worktree previews isolate ports, files, fixtures and browser sess
       env: {
         ...process.env,
         NODE_ENV: 'development',
-        DISPATCH_STANDALONE: '1',
         DISPATCH_ENVIRONMENT: 'preview',
         DISPATCH_STATE_ROOT: first.root,
         DISPATCH_PROVIDER_MODE: 'fixture',
