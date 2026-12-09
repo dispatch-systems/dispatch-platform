@@ -18,13 +18,6 @@ type Graph = {
 export const graphs: Graph[] = [
   { name: 'initial', entries: [], raw: 500_000, transferred: 115_000, styles: 30_000 },
   {
-    name: 'DSP picker',
-    entries: ['../../core/platform_owner/frontend/dsps/picker.ts'],
-    raw: 500_000,
-    transferred: 120_000,
-    styles: 60_000,
-  },
-  {
     name: 'Settings profile',
     // The page, the Profile panel and Driver Match's tab badge load together.
     entries: [

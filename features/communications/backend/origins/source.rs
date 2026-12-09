@@ -64,13 +64,15 @@ impl Transport {
         match self {
             Self::Slack => {
                 "m.id,m.conversation_id,m.ts,m.at,m.direction,m.sent_by, \
-                NULL AS phone_id,CASE WHEN m.direction='out' THEN g.id END AS group_id, \
-                NULL AS number"
+                NULL AS phone_id,NULL AS automation, \
+                CASE WHEN m.direction='out' THEN g.id END AS group_id,NULL AS number"
             }
             Self::Text => {
                 "m.id,m.conversation_id,printf('%013d',m.at)||':'||m.id AS ts, \
                 m.at,m.direction,CASE WHEN m.direction='out' THEN m.sent_by END AS sent_by, \
-                CASE WHEN m.direction='out' AND m.sent_by IS NULL THEN m.device_id END AS phone_id, \
+                CASE WHEN m.direction='out' AND m.sent_by IS NULL AND m.automation IS NULL \
+                THEN m.device_id END AS phone_id, \
+                CASE WHEN m.direction='out' THEN m.automation END AS automation, \
                 NULL AS group_id,m.number"
             }
         }
@@ -94,6 +96,10 @@ pub(crate) struct Topology {
     pub(super) direction: Direction,
     pub(super) sent_by: Option<String>,
     pub(super) phone_id: Option<String>,
+    /// The automation a text was sent for: absent from a chunk carried since before there were
+    /// any.
+    #[serde(default)]
+    pub(super) automation: Option<String>,
     pub(super) group_id: Option<String>,
     pub(super) number: Option<String>,
 }
@@ -107,6 +113,7 @@ impl FromRow for Topology {
             direction: row.get("direction")?,
             sent_by: row.get("sent_by")?,
             phone_id: row.get("phone_id")?,
+            automation: row.get("automation")?,
             group_id: row.get("group_id")?,
             number: row.get("number")?,
         })
@@ -119,14 +126,15 @@ impl Topology {
             return format!("in:{number}");
         }
         format!(
-            "out:{}:{}:{}:{number}",
+            "out:{}:{}:{}:{}:{number}",
             self.sent_by.as_deref().unwrap_or_default(),
             self.phone_id.as_deref().unwrap_or_default(),
+            self.automation.as_deref().unwrap_or_default(),
             self.group_id.as_deref().unwrap_or_default()
         )
     }
     pub(super) fn sender_present(&self) -> bool {
-        self.sent_by.is_some() || self.phone_id.is_some()
+        self.sent_by.is_some() || self.phone_id.is_some() || self.automation.is_some()
     }
 }
 /// Use actual timestamp dates, never clock::day's fixture-today override. An instant no calendar

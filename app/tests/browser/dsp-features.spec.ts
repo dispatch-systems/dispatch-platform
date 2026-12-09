@@ -1,4 +1,5 @@
 import type { Locator } from '@playwright/test';
+import type { BetaMember, DspBetaTesters } from '../../../core/platform_owner/api/index.js';
 import { test, expect, login, openDsp } from '../../../core/shell/tests/support/fixtures.js';
 
 // A feature's row in the Features tab's list, which opens its panel.
@@ -297,19 +298,79 @@ test('the platform puts a feature in beta at a DSP, and only the testers it adds
   await refresh();
   await expect(memberLink).toBeVisible();
 
-  // Removed, they leave the list at once, and lose it again.
+  // Removed, they leave the list at once and stay gone while another's removal still saves,
+  // though the testers are read again meanwhile, and lose it again. The DSP has one member, so
+  // what is read here gains a second tester, Morgan Lane, whose removal the test answers; and
+  // the reading asked for before either removal, answered between them, a third, Riley Stone,
+  // who shows once it has drawn.
+  const reading = '**/api/platform/dsps/*/beta-testers';
   const removing = '**/beta-testers/*/remove';
-  let release = () => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route(removing, async (route) => {
-    await held;
-    await route.continue();
+  let jordan: BetaMember | undefined;
+  let late = false;
+  let morgan = true;
+  let asked = () => {};
+  const waiting = new Promise<void>((resolve) => (asked = resolve));
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  await page.route(reading, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const stale = late;
+    late = false;
+    const response = await route.fetch();
+    const read = (await response.json()) as DspBetaTesters;
+    jordan ??= read.members.find((each) => each.name === 'Jordan Ellis')!;
+    const another = (id: string, name: string): BetaMember => ({ ...jordan!, id, name });
+    if (stale) {
+      asked();
+      await answered;
+    }
+    await route.fulfill({
+      response,
+      json: {
+        members: [
+          ...read.members,
+          ...(morgan ? [another('usr_morgan', 'Morgan Lane')] : []),
+          ...(stale ? [another('usr_riley', 'Riley Stone')] : []),
+        ],
+      } satisfies DspBetaTesters,
+    });
   });
+  let first = () => {};
+  const firstHeld = new Promise<void>((resolve) => (first = resolve));
+  let second = () => {};
+  const secondHeld = new Promise<void>((resolve) => (second = resolve));
+  await page.route(removing, async (route) => {
+    if (!route.request().url().includes('usr_morgan')) {
+      await firstHeld;
+      return route.continue();
+    }
+    await secondHeld;
+    await route.fulfill({ json: { members: [] } satisfies DspBetaTesters });
+  });
+  const readAgain = () =>
+    page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await readAgain();
+  await expect(testers).toContainText('Morgan Lane');
+  late = true;
+  await readAgain();
+  await waiting;
   await testers.getByRole('button', { name: 'Remove Jordan Ellis' }).click();
   await expect(testers).not.toContainText('Jordan Ellis');
-  release();
-  await page.unroute(removing);
+  await testers.getByRole('button', { name: 'Remove Morgan Lane' }).click();
+  await expect(testers).not.toContainText('Morgan Lane');
+  first();
   await expect(page.getByText('Jordan Ellis removed from beta testers')).toBeVisible();
+  answer();
+  await expect(testers).toContainText('Riley Stone');
+  await expect(testers).not.toContainText('Jordan Ellis');
+  await expect(testers).not.toContainText('Morgan Lane');
+  // The last removal done, the testers are read again, as they are.
+  morgan = false;
+  second();
+  await expect(page.getByText('Morgan Lane removed from beta testers')).toBeVisible();
+  await expect(testers).not.toContainText('Riley Stone');
+  await page.unroute(removing);
+  await page.unroute(reading);
   await expect(testers).not.toContainText('Jordan Ellis');
   await refresh();
   await expect(memberLink).toHaveCount(0);
