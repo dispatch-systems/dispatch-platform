@@ -149,4 +149,17 @@ test('Driver Match asks who might be listed twice and makes them one person', as
     'true',
   );
   await expect(people.getByRole('table')).toHaveCount(0);
+  // Where the browser refuses to keep anything, the page still opens, as a list until cards
+  // are picked.
+  await page.addInitScript(() =>
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new DOMException('Storage is blocked.', 'SecurityError');
+      },
+    }),
+  );
+  await page.reload();
+  await expect(people.getByRole('table')).toBeVisible();
+  await views.getByRole('button', { name: 'Cards', exact: true }).click();
+  await expect(card('Benjamin Collins')).toContainText('Dispatch');
 });
