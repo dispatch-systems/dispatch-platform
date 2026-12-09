@@ -35,7 +35,8 @@
     ["conduct.use", "Use Conduct"],
     ["conduct.manage", "Manage Conduct"],
     ["cjf87gqd_hr_line.phones", "Manage HR Line Phones"],
-    ["shifts.collect", "Collect Schedules"]
+    ["shifts.collect", "Collect Schedules"],
+    ["automations.view", "View Automations"]
   ],
   "implied": [
     ["timecard.manage", "timecard.view"],

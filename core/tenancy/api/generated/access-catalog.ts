@@ -18,7 +18,8 @@ export const pages = [
   "vans",
   "live_route_data",
   "conduct",
-  "shifts"
+  "shifts",
+  "automations"
 ] as const;
 export const subfeatures = [
   "timecard.daily",
@@ -51,6 +52,7 @@ export const features = [
   "live_route_data",
   "conduct",
   "shifts",
+  "automations",
   "timecard.daily",
   "timecard.meal_breaks",
   "timecard.employees",
@@ -275,6 +277,16 @@ export const featureCatalog = [
     "place": 180
   },
   {
+    "id": "automations",
+    "label": "Automations",
+    "permissions": [
+      "automations.view"
+    ],
+    "requires": [],
+    "kind": "page",
+    "place": 190
+  },
+  {
     "id": "timecard.daily",
     "label": "Timecard",
     "permissions": [],
@@ -359,6 +371,7 @@ export const featureCatalog = [
   }
 ] as const;
 export const permissions = [
+  "automations.view",
   "collections.run",
   "communications.use",
   "conduct.manage",
@@ -395,6 +408,7 @@ export const permissions = [
   "weekly_scorecard.view"
 ] as const;
 export const permissionLabels = {
+  "automations.view": "View Automations",
   "collections.run": "Run Collections",
   "communications.use": "Use Dispatch Phone",
   "conduct.manage": "Manage Conduct",
@@ -533,6 +547,12 @@ export const permissionGroups = [
     "Schedules",
     [
       "shifts.collect"
+    ]
+  ],
+  [
+    "Automations",
+    [
+      "automations.view"
     ]
   ],
   [

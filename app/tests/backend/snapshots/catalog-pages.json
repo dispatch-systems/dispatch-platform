@@ -167,6 +167,14 @@
       "requires": ["shifts"],
       "default": false,
       "mandatory": false
+    },
+    {
+      "id": "automations",
+      "label": "Automations",
+      "permissions": ["automations.view"],
+      "requires": [],
+      "default": false,
+      "mandatory": false
     }
   ],
   "subfeatures": [
@@ -252,6 +260,7 @@
     "cjf87gqd_hr_line",
     "cjf87gqd_legacy_tracker",
     "shifts",
+    "automations",
     "timecard.daily",
     "timecard.meal_breaks",
     "timecard.employees",

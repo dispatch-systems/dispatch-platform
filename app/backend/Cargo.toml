@@ -23,6 +23,7 @@ test = false
 # it. A test that needs the whole product asks for `default`. A feature's own lists the features its crate uses.
 # Every feature: written from features/ by `dispatchdev generate`, to the blank line.
 default = [
+    "automations",
     "cjf87gqd_hr_line",
     "cjf87gqd_legacy_tracker",
     "communications",
@@ -44,6 +45,7 @@ default = [
     "vans",
     "weekly_scorecard",
 ]
+automations = ["dep:dispatch-automations"]
 cjf87gqd_hr_line = ["dep:dispatch-cjf87gqd-hr-line", "communications"]
 cjf87gqd_legacy_tracker = ["dep:dispatch-cjf87gqd-legacy-tracker", "conduct"]
 communications = ["dep:dispatch-communications", "slack"]
@@ -76,6 +78,7 @@ dispatch-host = { path = "../../ops/host-manager" }
 dispatch-mcp = { path = "../../mcp", default-features = false }
 dispatch-paycom = { path = "../../collectors/paycom" }
 # Every feature: written from features/ by `dispatchdev generate`, to the blank line.
+dispatch-automations = { path = "../../features/automations", optional = true }
 dispatch-cjf87gqd-hr-line = { path = "../../features/custom/cjf87gqd/hr_line", optional = true }
 dispatch-cjf87gqd-legacy-tracker = { path = "../../features/custom/cjf87gqd/legacy_tracker", optional = true }
 dispatch-communications = { path = "../../features/communications", optional = true }
@@ -111,6 +114,7 @@ dispatch-core = { path = "../../core", features = ["testing", "ts"] }
 dispatch-mcp = { path = "../../mcp", default-features = false, features = ["testing", "ts"] }
 dispatch-paycom = { path = "../../collectors/paycom", features = ["ts"] }
 # Every feature: written from features/ by `dispatchdev generate`, to the blank line.
+dispatch-automations = { path = "../../features/automations", features = ["ts"] }
 dispatch-cjf87gqd-legacy-tracker = { path = "../../features/custom/cjf87gqd/legacy_tracker", features = ["ts"] }
 dispatch-communications = { path = "../../features/communications", features = ["ts"] }
 dispatch-conduct = { path = "../../features/conduct", features = ["ts"] }
