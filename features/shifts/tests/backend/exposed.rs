@@ -15,7 +15,7 @@ fn scheduled_shifts_reads_a_day_as_its_newest_read_listed_it_only_while_shifts_i
     let offered = dispatch_shifts_contract::for_dsp(&db, &dsp)
         .unwrap()
         .expect("Schedules is on");
-    assert_eq!(offered.source(), dispatch_cortex::SOURCE);
+    assert!(offered.source() == dispatch_cortex::SOURCE);
     // A day no read holds is unknown, not empty.
     assert_eq!(offered.day(&db, &dsp, "2026-11-22").unwrap(), None);
     assert_eq!(

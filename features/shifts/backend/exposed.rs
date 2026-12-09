@@ -3,12 +3,33 @@
 use crate::ShiftsStore;
 use dispatch_core::{
     Result,
-    db::{Store, millis},
+    db::{FromRow, Row, Store, millis},
     foundation::validate,
     manifest::people::Source,
 };
 use dispatch_shifts_contract::{Day, Kind, ScheduledShifts, Shift};
 use rusqlite::params;
+
+/// An assignment as the contract gives it: none for one of a kind it doesn't know.
+struct Listed(Option<Shift>);
+impl FromRow for Listed {
+    fn from_row(row: &Row<'_>) -> Result<Self> {
+        let kind = match row.get::<String>("kind")?.as_str() {
+            "PRIMARY" => Kind::Working,
+            "BACKUP" => Kind::Backup,
+            "TIMEOFF" => Kind::Off,
+            _ => return Ok(Self(None)),
+        };
+        Ok(Self(Some(Shift {
+            driver_id: row.get("transporter_id")?,
+            driver_name: row.get("driver_name")?,
+            kind,
+            shift_name: row.get("shift_name")?,
+            start_minute: row.get("start_min")?,
+            published: row.get::<Option<String>>("state")?.as_deref() == Some("PUBLISH"),
+        })))
+    }
+}
 
 /// Schedules' scheduled shifts, as its contract says.
 pub(crate) struct Exposed;
@@ -32,30 +53,14 @@ impl ScheduledShifts for Exposed {
             return Ok(None);
         };
         let shifts = db
-            .query_as::<(String, Option<String>, String, String, i64, Option<String>)>(
+            .query_as::<Listed>(
                 "SELECT transporter_id,driver_name,kind,shift_name,start_min,state \
                  FROM shift_assignments WHERE listed=1 AND status='ACTIVE' \
                  AND service_area_id=? AND date=? ORDER BY start_min,driver_name,mapping_id",
                 params![service_area, day],
             )?
             .into_iter()
-            .filter_map(
-                |(driver_id, driver_name, kind, shift_name, start_minute, state)| {
-                    Some(Shift {
-                        driver_id,
-                        driver_name,
-                        kind: match kind.as_str() {
-                            "PRIMARY" => Kind::Working,
-                            "BACKUP" => Kind::Backup,
-                            "TIMEOFF" => Kind::Off,
-                            _ => return None,
-                        },
-                        shift_name,
-                        start_minute,
-                        published: state.as_deref() == Some("PUBLISH"),
-                    })
-                },
-            )
+            .filter_map(|listed| listed.0)
             .collect();
         Ok(Some(Day {
             read_at: millis(&read_at).unwrap_or_default(),
