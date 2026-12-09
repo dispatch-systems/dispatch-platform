@@ -247,7 +247,8 @@ test('a team makes, finds, renames, moves and trashes files, and never reaches a
   const move = (id: string, folder: string | null) =>
     owner.post(`/api/dsp/documents/items/${id}/move`, { folder });
   const listed = async (folder?: string) =>
-    (await owner.get(`/api/dsp/documents/folder/read${folder ? `?id=${folder}` : ''}`)).value.folder;
+    (await owner.get(`/api/dsp/documents/folder/read${folder ? `?id=${folder}` : ''}`)).value
+      .folder;
   const out = await move(plan.id, null);
   assert.equal(out.value.from, safety.id, out.body);
   const atTop = (await listed()).items as { name: string; items: number | null }[];
@@ -476,7 +477,8 @@ test('a team uploads files into its folders, sees pictures of them, renames them
     [file.name, file.kind, file.size, file.addedBy],
     ['Rescue plan.pdf', 'pdf', pdf.length, 'Platform support'],
   );
-  const inside = (await owner.get(`/api/dsp/documents/folder/read?id=${safety.id}`)).value.folder.items;
+  const inside = (await owner.get(`/api/dsp/documents/folder/read?id=${safety.id}`)).value.folder
+    .items;
   assert.deepEqual(
     inside.map((item: { name: string; size: number | null }) => [item.name, item.size]),
     [['Rescue plan.pdf', pdf.length]],
@@ -595,7 +597,8 @@ test('every member adds files and folders from Drive, and what the team makes in
     ['Route tracker', 'sheet'],
   ]);
   const listed = async (folder?: string) =>
-    (await owner.read(`/api/dsp/documents/folder/read${folder ? `?id=${folder}` : ''}`)).folder.items as {
+    (await owner.read(`/api/dsp/documents/folder/read${folder ? `?id=${folder}` : ''}`)).folder
+      .items as {
       id: string;
       name: string;
     }[];

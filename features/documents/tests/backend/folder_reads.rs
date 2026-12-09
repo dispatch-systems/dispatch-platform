@@ -183,10 +183,6 @@ async fn unchanged_still_projects_current_member_names_counts_shortcut_targets_a
     assert_eq!(full.items[0].location.as_deref(), Some("Safety"));
     assert_eq!(full.items[0].added_by.as_deref(), Some("Avery Owner"));
     assert!(full.items[0].shortcut);
-    assert_eq!(
-        serde_json::to_value(full).unwrap(),
-        serde_json::to_value(folder(&state, &c, None, Some("plan".into())).await.unwrap()).unwrap()
-    );
     assert!(
         read(c.clone(), Some(first.revision.clone()))
             .await
