@@ -1,4 +1,64 @@
 {
+  "automations": {
+    "directory": "features/automations",
+    "owner": null,
+    "collectors": [],
+    "depends_on": [],
+    "frontend": true,
+    "keeps": [],
+    "migrations": {},
+    "permissions": [
+      "automations.view",
+      "automations.manage"
+    ],
+    "slots": {
+      "audit": {
+        "areas": [
+          [
+            "automations.",
+            "schedules"
+          ]
+        ],
+        "names": false,
+        "subjects": []
+      },
+      "cached": [],
+      "commands": null,
+      "demo": true,
+      "domains": [
+        "automations"
+      ],
+      "integrations": [],
+      "live": [],
+      "maintenance": [
+        60
+      ],
+      "on": [],
+      "people": [],
+      "routes": [
+        "GET /api/dsp/automations",
+        "GET /api/dsp/automations/preview",
+        "GET /api/dsp/automations/{id}/runs",
+        "POST /api/dsp/automations",
+        "POST /api/dsp/automations/test",
+        "POST /api/dsp/automations/{id}/save",
+        "POST /api/dsp/automations/{id}/delete"
+      ],
+      "exposes": [],
+      "env": [],
+      "settings": []
+    },
+    "switch": "automations",
+    "mandatory": false,
+    "tables": {
+      "dsp": [
+        "automations",
+        "automations_runs",
+        "automations_texts"
+      ]
+    },
+    "subfeatures": []
+  },
   "cjf87gqd_hr_line": {
     "directory": "features/custom/cjf87gqd/hr_line",
     "owner": "cjf87gqd",

@@ -12,6 +12,7 @@ import { feature as driverMatch } from '../../features/driver_match/frontend/fea
 import { feature as dailyPerformance } from '../../features/daily_performance/frontend/feature.js';
 import { feature as documents } from '../../features/documents/frontend/feature.js';
 import { feature as communications } from '../../features/communications/frontend/feature.js';
+import { feature as automations } from '../../features/automations/frontend/feature.js';
 import { feature as team } from '../../features/team/frontend/feature.js';
 import { feature as settings } from '../../features/settings/frontend/feature.js';
 import { feature as slack } from '../../features/slack/frontend/feature.js';
@@ -42,6 +43,7 @@ export const features: readonly FrontendFeature[] = [
   dailyPerformance,
   documents,
   communications,
+  automations,
   team,
   settings,
   slack,

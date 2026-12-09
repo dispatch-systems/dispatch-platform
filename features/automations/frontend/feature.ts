@@ -1,0 +1,40 @@
+import { createElement, lazy } from 'react';
+import { Zap } from 'lucide-react';
+import { can } from '../../../core/shell/frontend/runtime/permissions.js';
+import type { FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
+import { automationsUrl } from '../api/client.js';
+
+// Automations's frontend manifest, loaded up front: it stays small and loads the rest lazily.
+
+declare module '../../../core/shell/frontend/runtime/slots.js' {
+  interface DspPages {
+    automations: true;
+  }
+}
+
+const loadPage = () => import('./index.js');
+const AutomationsPage = lazy(() =>
+  loadPage().then((module) => ({ default: module.AutomationsPage })),
+);
+
+export const feature: FrontendFeature = {
+  name: 'automations',
+  routes: [
+    {
+      id: 'automations',
+      scope: 'dsp',
+      label: 'Automations',
+      icon: Zap,
+      nav: true,
+      feature: 'automations',
+      permission: ({ view }) => can(view, 'automations.view'),
+      preload: loadPage,
+      render: ({ view }) => createElement(AutomationsPage, { key: view.token, view }),
+      prefetch: ({ view, warm }) => {
+        if (can(view, 'automations.view')) warm([automationsUrl]);
+      },
+    },
+  ],
+  // Its switch's icon on the DSPs page.
+  platformSlots: () => import('./platform-slots.js'),
+};

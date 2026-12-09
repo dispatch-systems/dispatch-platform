@@ -942,11 +942,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "dispatch-automations"
+version = "0.0.0"
+dependencies = [
+ "dispatch-communications-contract",
+ "dispatch-core",
+ "dispatch-shifts-contract",
+ "jiff 1.0.1",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+ "ts-rs",
+]
+
+[[package]]
 name = "dispatch-backend"
 version = "0.0.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
+ "dispatch-automations",
  "dispatch-cjf87gqd-hr-line",
  "dispatch-cjf87gqd-legacy-tracker",
  "dispatch-communications",

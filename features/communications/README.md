@@ -1242,7 +1242,8 @@ server, at a DSP's own address, by a phone's key, the phones' own:
   `ask` keeps a text to send for an automation, in the caller's own write; `outcomes` says how
   each went, by the keys they were asked with; `phones` lists the DSP's connected phones, of
   every line that is on, one of which each text names; `unready` says why that phone wouldn't
-  be handed one now, removed or offline. Whom an automation texts, from which phone, when and
+  be handed one now, removed or offline; `may_text` says whether a member may write a text of
+  their own from a phone, by what its line's page takes, for a caller that sends one by hand. Whom an automation texts, from which phone, when and
   what it says are its feature's; pacing and the conversation are Dispatch Phone's.
 
 ## Conversation window protocol

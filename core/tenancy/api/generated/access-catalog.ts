@@ -12,6 +12,7 @@ export const pages = [
   "daily_performance",
   "documents",
   "communications",
+  "automations",
   "team",
   "settings",
   "slack",
@@ -44,6 +45,7 @@ export const features = [
   "daily_performance",
   "documents",
   "communications",
+  "automations",
   "team",
   "settings",
   "slack",
@@ -197,6 +199,17 @@ export const featureCatalog = [
     "kind": "page",
     "place": 95,
     "connects": true
+  },
+  {
+    "id": "automations",
+    "label": "Automations",
+    "permissions": [
+      "automations.view",
+      "automations.manage"
+    ],
+    "requires": [],
+    "kind": "page",
+    "place": 97
   },
   {
     "id": "team",
@@ -359,6 +372,8 @@ export const featureCatalog = [
   }
 ] as const;
 export const permissions = [
+  "automations.manage",
+  "automations.view",
   "collections.run",
   "communications.use",
   "conduct.manage",
@@ -395,6 +410,8 @@ export const permissions = [
   "weekly_scorecard.view"
 ] as const;
 export const permissionLabels = {
+  "automations.manage": "Create and change automations",
+  "automations.view": "View Automations",
   "collections.run": "Run Collections",
   "communications.use": "Use Dispatch Phone",
   "conduct.manage": "Manage Conduct",
@@ -505,6 +522,13 @@ export const permissionGroups = [
     ]
   ],
   [
+    "Automations",
+    [
+      "automations.view",
+      "automations.manage"
+    ]
+  ],
+  [
     "Slack",
     [
       "slack.manage"
@@ -552,6 +576,9 @@ export const permissionGroups = [
   ]
 ] as const;
 export const impliedPermissions = {
+  "automations.manage": [
+    "automations.view"
+  ],
   "conduct.manage": [
     "conduct.use"
   ],

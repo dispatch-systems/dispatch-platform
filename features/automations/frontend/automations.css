@@ -1,0 +1,426 @@
+/* Automations: its cards, the editor written like a message, and a run's history. */
+.automations-title {
+  align-items: center;
+  gap: 12px;
+  display: flex;
+}
+.automations-heading {
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+.automations-heading .heading-actions {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  display: flex;
+}
+.automations-tabs {
+  margin-bottom: 24px;
+}
+.automations-grid {
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 20px;
+  display: grid;
+}
+.automations-card,
+.automations-panel {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+.automations-card {
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  display: flex;
+}
+.automations-card-head {
+  align-items: center;
+  gap: 12px;
+  display: flex;
+}
+.automations-tile {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--selection);
+  color: var(--primary);
+  flex: none;
+  place-items: center;
+  display: grid;
+}
+.automations-tile.off {
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+.automations-name {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 16px;
+  font-weight: 600;
+  justify-content: flex-start;
+  text-align: left;
+}
+.automations-facts {
+  flex-direction: column;
+  gap: 9px;
+  display: flex;
+}
+.automations-facts span {
+  align-items: center;
+  gap: 9px;
+  display: flex;
+}
+.automations-facts span.amiss {
+  color: var(--destructive);
+}
+.automations-says,
+.automations-sample {
+  background: var(--surface);
+  line-height: 1.9;
+}
+.automations-says {
+  min-height: 92px;
+  padding: 13px 14px;
+  border-radius: 10px;
+}
+.automations-sample {
+  align-self: flex-start;
+  max-width: 420px;
+  padding: 10px 14px;
+  border-radius: 18px 18px 18px 4px;
+  line-height: 1.45;
+}
+.automations-card-foot {
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  display: flex;
+}
+.automations-last {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+}
+.automations-last.amiss {
+  color: var(--destructive);
+}
+button.automations-new {
+  min-height: 270px;
+  border-style: dashed;
+  color: var(--primary);
+  font-weight: 600;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+}
+.automations-group h2 {
+  margin: 8px 0 14px;
+  font-size: 16px;
+  font-weight: 650;
+}
+.automations-group {
+  margin-bottom: 28px;
+}
+.automations-word {
+  height: 24px;
+  margin: 0 2px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--selection);
+  color: var(--primary);
+  font-size: 13.5px;
+  font-weight: 550;
+  align-items: center;
+  display: inline-flex;
+}
+.automations-pill {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 12px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  align-items: center;
+  display: inline-flex;
+}
+.automations-pill.blue {
+  background: var(--selection);
+  color: var(--primary);
+}
+.automations-pill.ok {
+  background: var(--sage-surface);
+  color: var(--success);
+}
+.automations-pill.bad {
+  background: color-mix(in srgb, var(--destructive) 10%, transparent);
+  color: var(--destructive);
+}
+.automations-on {
+  width: auto;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  font-weight: 550;
+  display: flex;
+}
+
+/* The editor: who and when in rows, how it reads, where it's written; tomorrow's people beside. */
+.automations-editor {
+  grid-template-columns: minmax(0, 1fr) 440px;
+  align-items: start;
+  gap: 32px;
+  display: grid;
+}
+.automations-write {
+  min-height: calc(100dvh - 240px);
+  flex-direction: column;
+  overflow: hidden;
+  display: flex;
+}
+.automations-row {
+  min-height: 64px;
+  padding: 12px 22px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  display: flex;
+}
+.automations-row > span:first-child {
+  width: 52px;
+  font-size: 15px;
+}
+.automations-choice {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 18px;
+  background: var(--selection);
+  color: var(--primary);
+  font-weight: 600;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  display: inline-flex;
+}
+.automations-choice select,
+.automations-choice input {
+  width: auto;
+  height: 34px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+  color: inherit;
+  font: inherit;
+}
+.automations-choice {
+  max-width: 100%;
+}
+.automations-choice select {
+  min-width: 0;
+  padding-right: 28px;
+  text-overflow: ellipsis;
+}
+.automations-thread {
+  flex: 1;
+  padding: 24px 28px;
+  background: var(--surface);
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 10px;
+  display: flex;
+}
+.automations-thread p {
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  text-align: center;
+}
+.automations-thread p.more {
+  font-size: 13px;
+  text-align: right;
+}
+.automations-got {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  display: flex;
+}
+.automations-got > span {
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  align-items: center;
+  gap: 8px;
+  display: flex;
+}
+.automations-bubble {
+  max-width: 420px;
+  padding: 10px 14px;
+  border-radius: 18px 18px 4px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 14.5px;
+  line-height: 1.45;
+}
+.automations-face {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 10.5px;
+  flex: none;
+}
+.automations-face.small {
+  width: 22px;
+  height: 22px;
+  font-size: 9.5px;
+}
+.automations-compose {
+  margin: 18px 22px 22px;
+  padding: 14px 16px 12px;
+  border: 1px solid var(--input);
+  border-radius: 14px;
+}
+.automations-compose:focus-within {
+  border-color: var(--primary);
+}
+.automations-message {
+  min-height: 62px;
+  outline: none;
+  font-size: 15.5px;
+  line-height: 1.9;
+  white-space: pre-wrap;
+}
+.automations-words {
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  display: flex;
+}
+button.automations-chip {
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: 16px;
+  font-size: 13px;
+  font-weight: 500;
+  gap: 6px;
+}
+.automations-tomorrow {
+  padding: 14px 10px;
+}
+.automations-tomorrow-head {
+  padding: 4px 10px 10px;
+  align-items: center;
+  gap: 12px;
+  display: flex;
+}
+.automations-tomorrow-head h2,
+.automations-run-head h2 {
+  font-size: 16px;
+  font-weight: 650;
+}
+.automations-tomorrow-head > span:last-child {
+  margin-left: auto;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.automations-tomorrow ul {
+  list-style: none;
+}
+.automations-tomorrow li {
+  padding: 9px 10px;
+  align-items: center;
+  gap: 10px;
+  display: flex;
+}
+.automations-tomorrow li b {
+  flex: 1;
+  font-weight: 500;
+}
+.automations-tomorrow li > span:last-child:not(.automations-pill) {
+  color: var(--muted-foreground);
+}
+.automations-tomorrow > .text-button {
+  margin: 6px 0 0 10px;
+}
+
+/* History: each run, and how the one picked went for each person. */
+.automations-history {
+  grid-template-columns: 440px minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+  display: grid;
+}
+.automations-runs {
+  padding: 8px;
+  flex-direction: column;
+  display: flex;
+}
+.automations-runs button {
+  padding: 14px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  justify-content: space-between;
+}
+.automations-runs button.on {
+  background: var(--selection);
+}
+.automations-runs b {
+  font-size: 15px;
+  font-weight: 600;
+}
+.automations-run-head {
+  padding: 20px 22px;
+  border-bottom: 1px solid var(--border);
+  justify-content: space-between;
+  align-items: center;
+  display: flex;
+}
+.automations-texts {
+  width: 100%;
+  border-collapse: collapse;
+}
+.automations-texts th,
+.automations-texts td {
+  padding: 15px 18px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+.automations-texts th {
+  font-weight: 550;
+  white-space: nowrap;
+}
+.automations-texts td:nth-child(2) {
+  color: var(--muted-foreground);
+}
+.automations-texts td:last-child {
+  width: 1%;
+  white-space: nowrap;
+}
+.automations-texts tr:last-child > * {
+  border-bottom: 0;
+}
+
+@media (max-width: 1100px) {
+  .automations-editor,
+  .automations-history {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .automations-write {
+    min-height: 0;
+  }
+}

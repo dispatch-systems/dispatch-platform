@@ -35,7 +35,9 @@
     ["conduct.use", "Use Conduct"],
     ["conduct.manage", "Manage Conduct"],
     ["cjf87gqd_hr_line.phones", "Manage HR Line Phones"],
-    ["shifts.collect", "Collect Schedules"]
+    ["shifts.collect", "Collect Schedules"],
+    ["automations.view", "View Automations"],
+    ["automations.manage", "Create and change automations"]
   ],
   "implied": [
     ["timecard.manage", "timecard.view"],
@@ -49,6 +51,7 @@
     ["weekly_scorecard.manage", "weekly_scorecard.view"],
     ["daily_performance.collect", "daily_performance.view"],
     ["daily_performance.manage", "daily_performance.view"],
+    ["automations.manage", "automations.view"],
     ["conduct.manage", "conduct.use"]
   ],
   "groups": [

@@ -1,0 +1,220 @@
+//! An automation's day: nothing before its time; then the schedule read again, and a text asked
+//! for everyone on a published shift tomorrow, once each, with whom it couldn't write to kept;
+//! skipped, with why, when the schedule isn't read in time, it's switched off meanwhile, its time
+//! is found too late or its phone is one the DSP has no more; and
+//! never owed for a time that passed before it was switched on.
+use super::*;
+use crate::backend::{
+    storage::{READING, Written},
+    support::{DESK, driver, know, reads, schedule, shift, started, texts},
+    templates::{SHIFT_REMINDER, day_name},
+};
+use dispatch_shifts_contract::Kind;
+
+const MINUTE: i64 = 60 * 1000;
+
+/// When the DSP's automations set to 18:00 send today, and tomorrow there.
+async fn six(state: &Arc<State>, dsp: &str) -> (i64, Date) {
+    let dsp = dsp.to_owned();
+    state
+        .read(move |db| {
+            let zone = zone(db, &dsp)?;
+            let today = clock::day(&zone, now());
+            Ok((sends_at(&zone, today, "18:00")?, day_after(today)?))
+        })
+        .await
+        .unwrap()
+}
+/// A Shift reminder at 18:00 from the DSP's phone, on since `since`.
+async fn reminder(state: &Arc<State>, dsp: &str, since: i64) -> Automation {
+    reminder_from(state, dsp, DESK, since).await
+}
+/// One from the phone `phone`.
+async fn reminder_from(state: &Arc<State>, dsp: &str, phone: &str, since: i64) -> Automation {
+    let written = Written {
+        name: SHIFT_REMINDER.name.into(),
+        enabled: true,
+        send_at: "18:00".into(),
+        backups: false,
+        phone: phone.into(),
+        message: SHIFT_REMINDER.message.into(),
+    };
+    let dsp = dsp.to_owned();
+    state
+        .run(move |db| db.add_automation(&dsp, SHIFT_REMINDER.id, &written, "owner", since))
+        .await
+        .unwrap()
+}
+/// The automation's run today, and whom it wrote to.
+async fn ran(state: &Arc<State>, dsp: &str, automation: &str) -> Option<(Run, Vec<Text>)> {
+    let (dsp, automation) = (dsp.to_owned(), automation.to_owned());
+    state
+        .read(move |db| {
+            let Some(run) = db.automation_runs(&dsp, &automation, 1)?.pop() else {
+                return Ok(None);
+            };
+            let texts = db.automation_texts(&dsp, &run.id)?;
+            Ok(Some((run, texts)))
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn at_its_time_the_schedule_is_read_again_then_everyone_on_tomorrow_is_asked_a_text_once() {
+    let (_root, state, dsp) = started();
+    let (time, tomorrow) = six(&state, &dsp).await;
+    know(
+        &state,
+        &dsp,
+        vec![
+            driver("AB", "Aisha Bello", "A1", Some("(206) 555-0111")),
+            driver("BC", "Ben Cole", "B2", Some("(206) 555-0112")),
+            driver("ED", "Eli Dunn", "E5", None),
+        ],
+    );
+    let shifts = vec![
+        shift("A1", "Bello, Aisha", Kind::Working, 620, true),
+        shift("B2", "Cole, Ben", Kind::Backup, 640, true),
+        shift("C3", "Cy Hale", Kind::Working, 660, false),
+        shift("D4", "Dana Fox", Kind::Working, 680, true),
+        shift("E5", "Dunn, Eli", Kind::Working, 690, true),
+        shift("A1", "Bello, Aisha", Kind::Working, 700, true),
+    ];
+    schedule(
+        &dsp,
+        &tomorrow.to_string(),
+        time - 60 * MINUTE,
+        shifts.clone(),
+    );
+    let automation = reminder(&state, &dsp, time - 60 * MINUTE).await;
+
+    running(&state, &dsp, time - MINUTE).await.unwrap();
+    assert_eq!(ran(&state, &dsp, &automation.id).await, None);
+
+    // At its time the schedule is read again first, and nobody written to on the old one.
+    running(&state, &dsp, time).await.unwrap();
+    running(&state, &dsp, time + MINUTE).await.unwrap();
+    let (run, written) = ran(&state, &dsp, &automation.id).await.unwrap();
+    assert_eq!((run.status.as_str(), written.len()), (READING, 0));
+    assert_eq!(reads(&dsp), std::slice::from_ref(&run.id));
+    assert!(texts(&dsp).is_empty());
+
+    // Read since, it's sent: to those on a published shift, each once by their earliest, backups
+    // left out, and those with no number kept as that.
+    schedule(&dsp, &tomorrow.to_string(), time + MINUTE, shifts);
+    running(&state, &dsp, time + 2 * MINUTE).await.unwrap();
+    running(&state, &dsp, time + 3 * MINUTE).await.unwrap();
+    let (run, written) = ran(&state, &dsp, &automation.id).await.unwrap();
+    assert_eq!(run.status, SENT);
+    let body = format!(
+        "Hi Aisha, you're scheduled tomorrow, {}. Your shift starts at 10:20 AM.",
+        day_name(tomorrow)
+    );
+    assert_eq!(
+        texts(&dsp),
+        [(
+            format!("{}_0", run.id),
+            "Shift reminder".to_owned(),
+            "(206) 555-0111".to_owned(),
+            body
+        )]
+    );
+    let kept = |text: &Text| (text.name.clone(), text.left_out.clone());
+    assert_eq!(
+        written.iter().map(kept).collect::<Vec<_>>(),
+        [
+            ("Aisha Bello".to_owned(), None),
+            ("Dana Fox".to_owned(), Some("no_number".to_owned())),
+            ("Eli Dunn".to_owned(), Some("no_number".to_owned())),
+        ]
+    );
+    assert_eq!(reads(&dsp).len(), 1);
+}
+
+#[tokio::test]
+async fn a_run_whose_schedule_isnt_read_in_time_is_skipped_and_says_why() {
+    let (_root, state, dsp) = started();
+    let (time, tomorrow) = six(&state, &dsp).await;
+    let on = vec![shift("A1", "Aisha Bello", Kind::Working, 620, true)];
+    schedule(&dsp, &tomorrow.to_string(), time - MINUTE, on);
+    let automation = reminder(&state, &dsp, time - 60 * MINUTE).await;
+    running(&state, &dsp, time).await.unwrap();
+    running(&state, &dsp, time + READ_WAIT_MS + MINUTE)
+        .await
+        .unwrap();
+    let (run, written) = ran(&state, &dsp, &automation.id).await.unwrap();
+    assert_eq!(
+        (run.status.as_str(), run.reason.as_deref(), written.len()),
+        (SKIPPED, Some("schedule_not_read"), 0)
+    );
+    assert!(texts(&dsp).is_empty());
+}
+
+#[tokio::test]
+async fn a_run_switched_off_while_the_schedule_is_read_is_skipped_and_writes_to_nobody() {
+    let (_root, state, dsp) = started();
+    let (time, tomorrow) = six(&state, &dsp).await;
+    know(
+        &state,
+        &dsp,
+        vec![driver("AB", "Aisha Bello", "A1", Some("(206) 555-0111"))],
+    );
+    let on = vec![shift("A1", "Bello, Aisha", Kind::Working, 620, true)];
+    schedule(&dsp, &tomorrow.to_string(), time - MINUTE, on.clone());
+    let automation = reminder(&state, &dsp, time - 60 * MINUTE).await;
+    running(&state, &dsp, time).await.unwrap();
+
+    let (of, id) = (dsp.clone(), automation.id.clone());
+    let off = Written {
+        name: automation.name.clone(),
+        enabled: false,
+        send_at: automation.send_at.clone(),
+        backups: automation.backups,
+        phone: automation.phone.clone(),
+        message: automation.message.clone(),
+    };
+    state
+        .run(move |db| db.change_automation(&of, &id, &off, time + MINUTE))
+        .await
+        .unwrap();
+    schedule(&dsp, &tomorrow.to_string(), time + MINUTE, on);
+    running(&state, &dsp, time + 2 * MINUTE).await.unwrap();
+    let (run, written) = ran(&state, &dsp, &automation.id).await.unwrap();
+    assert_eq!(
+        (run.status.as_str(), run.reason.as_deref(), written.len()),
+        (SKIPPED, Some("turned_off"), 0)
+    );
+    assert!(texts(&dsp).is_empty());
+}
+
+#[tokio::test]
+async fn a_run_from_a_phone_the_dsp_has_no_more_is_skipped_before_the_schedule_is_read() {
+    let (_root, state, dsp) = started();
+    let (time, _) = six(&state, &dsp).await;
+    let automation = reminder_from(&state, &dsp, "phone_gone", time - 60 * MINUTE).await;
+    running(&state, &dsp, time).await.unwrap();
+    let (run, _) = ran(&state, &dsp, &automation.id).await.unwrap();
+    assert_eq!(
+        (run.status.as_str(), run.reason.as_deref()),
+        (SKIPPED, Some("no_phone"))
+    );
+    assert!(reads(&dsp).is_empty());
+}
+
+#[tokio::test]
+async fn a_time_found_too_late_is_skipped_as_missed_and_one_passed_before_it_was_on_isnt_owed() {
+    let (_root, state, dsp) = started();
+    let (time, _) = six(&state, &dsp).await;
+    let late = time + LATEST_START_MS + MINUTE;
+    let before = reminder(&state, &dsp, time - 60 * MINUTE).await;
+    let after = reminder(&state, &dsp, time + MINUTE).await;
+    running(&state, &dsp, late).await.unwrap();
+    let (run, _) = ran(&state, &dsp, &before.id).await.unwrap();
+    assert_eq!(
+        (run.status.as_str(), run.reason.as_deref()),
+        (SKIPPED, Some("missed"))
+    );
+    assert_eq!(ran(&state, &dsp, &after.id).await, None);
+    assert!(reads(&dsp).is_empty());
+}

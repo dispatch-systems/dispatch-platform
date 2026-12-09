@@ -1,0 +1,10 @@
+# Every route automations registers: its method and path, who may call it, the
+# database access its work runs under, and whether it wakes the scheduler.
+# Each changes with this file, so a reviewer sees who can reach what.
+GET /api/dsp/automations Dsp("automations.view") Read
+GET /api/dsp/automations/preview Dsp("automations.view") Read
+GET /api/dsp/automations/{id}/runs Dsp("automations.view") Read
+POST /api/dsp/automations Dsp("automations.manage") Scoped(DataDomain("automations"))
+POST /api/dsp/automations/test Dsp("automations.manage") Scoped(DataDomain("automations"))
+POST /api/dsp/automations/{id}/save Dsp("automations.manage") Scoped(DataDomain("automations"))
+POST /api/dsp/automations/{id}/delete Dsp("automations.manage") Scoped(DataDomain("automations"))

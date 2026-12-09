@@ -1,5 +1,8 @@
 CREATE TABLE account_passkeys ( id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, credential TEXT NOT NULL, name TEXT NOT NULL, created_at INTEGER NOT NULL );
 CREATE TABLE authenticator_apps ( user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, secret TEXT NOT NULL, created_at INTEGER NOT NULL, last_counter INTEGER NOT NULL DEFAULT -1 );
+CREATE TABLE automations ( id TEXT PRIMARY KEY, template TEXT NOT NULL, name TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, send_at TEXT NOT NULL, backups INTEGER NOT NULL DEFAULT 0, phone TEXT NOT NULL DEFAULT '', message TEXT NOT NULL, since INTEGER NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL );
+CREATE TABLE automations_runs ( id TEXT PRIMARY KEY, automation_id TEXT NOT NULL REFERENCES automations (id), day TEXT NOT NULL, status TEXT NOT NULL, reason TEXT, started_at INTEGER NOT NULL, finished_at INTEGER, UNIQUE (automation_id, day) );
+CREATE TABLE automations_texts ( key TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES automations_runs (id), name TEXT NOT NULL, body TEXT NOT NULL, left_out TEXT );
 CREATE TABLE beta_testers ( user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, added_at TEXT NOT NULL );
 CREATE TABLE "collection_schedules" ( id TEXT PRIMARY KEY, name TEXT NOT NULL, collection TEXT NOT NULL, cadence TEXT NOT NULL CHECK(cadence IN ('interval','daily')), interval_minutes INTEGER, local_time TEXT NOT NULL, anchor INTEGER NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), next_run TEXT, revision INTEGER NOT NULL DEFAULT 1, last_error TEXT, created_at TEXT NOT NULL , days INTEGER NOT NULL DEFAULT 127 CHECK (days BETWEEN 1 AND 127), times TEXT CHECK (times IS NULL OR json_valid(times)), until_time TEXT, position INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE communications_automated_texts (automation TEXT NOT NULL, key TEXT NOT NULL, name TEXT NOT NULL, device TEXT NOT NULL, number TEXT NOT NULL, body TEXT NOT NULL, asked_at INTEGER NOT NULL, until INTEGER NOT NULL, text_id TEXT, failed TEXT, PRIMARY KEY (automation, key)) WITHOUT ROWID;
@@ -85,6 +88,7 @@ CREATE TABLE uniform_variants ( id TEXT PRIMARY KEY, uniform_id TEXT NOT NULL RE
 CREATE TABLE uniforms ( id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL, revision INTEGER NOT NULL, position INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)) );
 CREATE TABLE users ( id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, first_name TEXT NOT NULL, last_name TEXT NOT NULL, password TEXT NOT NULL, platform_owner INTEGER NOT NULL DEFAULT 0 CHECK(platform_owner=0), status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','disabled')), version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL );
 CREATE INDEX account_passkeys_user ON account_passkeys(user_id);
+CREATE INDEX automations_texts_run ON automations_texts (run_id);
 CREATE INDEX communications_automated_texts_due ON communications_automated_texts (device, asked_at, key) WHERE text_id IS NULL AND failed IS NULL;
 CREATE INDEX communications_changes_lines ON communications_changes (line, revision);
 CREATE INDEX communications_conversations_channels ON communications_conversations (team_id, channel_id);

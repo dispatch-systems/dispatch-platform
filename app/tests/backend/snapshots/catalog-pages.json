@@ -97,6 +97,14 @@
       "mandatory": false
     },
     {
+      "id": "automations",
+      "label": "Automations",
+      "permissions": ["automations.view", "automations.manage"],
+      "requires": [],
+      "default": false,
+      "mandatory": false
+    },
+    {
       "id": "team",
       "label": "Team & Roles",
       "permissions": [],
@@ -243,6 +251,7 @@
     "daily_performance",
     "documents",
     "communications",
+    "automations",
     "team",
     "settings",
     "slack",
