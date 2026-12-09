@@ -64,7 +64,9 @@ function LastWritten({
   const writing = typing.filter((writer) => writer.conversationId === conversation.id);
   if (writing.length) return <span className="preview typing-note">{typingNote(writing)}</span>;
   const { last } = conversation;
-  const writer = last?.sender?.name.split(' ')[0];
+  // Someone by their first name; a phone or an automation by its whole name.
+  const sender = last?.sender;
+  const writer = sender?.userId ? sender.name.split(' ')[0] : sender?.name;
   return (
     <span className="preview">
       {writer && <span className="preview-writer">{writer}: </span>}

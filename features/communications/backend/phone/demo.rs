@@ -1,5 +1,5 @@
 //! What a development or preview DSP shows of its dispatch phone: a stand-in, which no app holds,
-//! with a few texts it received this morning, and one an automation sent since. A text Dispatch
+//! with a few texts it received this morning, one of them answering what an automation sent. A text Dispatch
 //! sends from it is delivered at once (`outbox::send`).
 use super::{
     model::{By, Direction, Outgoing},
@@ -42,6 +42,6 @@ pub fn demo(db: &Store, dsp: &str, _timezone: &str) -> Result<()> {
         },
         line: None,
     };
-    outbox::send(db, dsp, &reminder, minutes(12))?;
+    outbox::send(db, dsp, &reminder, minutes(55))?;
     Ok(())
 }
