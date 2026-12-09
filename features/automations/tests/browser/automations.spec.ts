@@ -33,3 +33,37 @@ test('an automation is made from a template, and the list shows it switched on',
   await expect(switches).toHaveCount(2);
   await expect(page.getByRole('switch', { checked: true })).toHaveCount(0);
 });
+
+test('an editor with changes asks before it is left, by its own Back or the browser’s', async ({
+  page,
+}) => {
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Automations', exact: true }).click();
+  await page.getByRole('button', { name: 'New automation' }).first().click();
+  await page.getByRole('button', { name: 'Use' }).click();
+  const editor = page.getByRole('heading', { name: 'Shift reminder', level: 1 });
+  await expect(editor).toBeVisible();
+  const asks = page.getByRole('dialog', { name: 'Save changes?' });
+
+  // Unchanged, Back just goes; changed, it asks, and Discard goes on.
+  await page.getByRole('button', { name: 'Back' }).click();
+  await expect(page.getByRole('heading', { name: 'New automation', level: 1 })).toBeVisible();
+  await page.getByRole('button', { name: 'Use' }).click();
+  await page.getByRole('combobox', { name: 'To' }).selectOption('backups');
+  await page.getByRole('button', { name: 'Back' }).click();
+  await expect(asks).toBeVisible();
+  await asks.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(page.getByRole('heading', { name: 'New automation', level: 1 })).toBeVisible();
+
+  // The browser's Back asks too, and Save keeps what was written.
+  await page.getByRole('button', { name: 'Use' }).click();
+  await page.getByRole('combobox', { name: 'To' }).selectOption('backups');
+  await page.goBack();
+  await expect(asks).toBeVisible();
+  await expect(editor).toBeVisible();
+  await asks.getByRole('button', { name: 'Save' }).click();
+  await expect(asks).toBeHidden();
+  await page.getByRole('link', { name: 'Automations', exact: true }).click();
+  await expect(page.getByText('Everyone scheduled tomorrow and backups')).toBeVisible();
+});

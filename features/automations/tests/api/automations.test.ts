@@ -89,12 +89,18 @@ test('an automation is made from a template, changed, tested, switched and delet
   const members = (await owner.get('/api/dsp/members')).value;
   const memberId = members.find((m: { email: string }) => m.email === demo.member).id;
   await owner.post(`/api/dsp/members/${memberId}`, { role: role.value.id });
-  assert.equal((await member.get(route)).status, 200);
+  await member.select(north.id);
+  const shown = await member.get(route);
+  assert.equal(shown.status, 200, shown.body);
   const refused = await member.post(`${route}/test`, test);
   assert.equal(refused.status, 403, refused.body);
   assert.match(refused.body, /automations_test_refused/);
   const texting = { name: 'Scheduler', permissions: ['automations.manage', 'communications.use'] };
-  assert.equal((await owner.post(`/api/dsp/roles/${role.value.id}`, texting)).status, 200);
+  // A change to who may do what ends each view of the DSP, so each picks it again.
+  await owner.select(north.id);
+  const granted = await owner.post(`/api/dsp/roles/${role.value.id}`, texting);
+  assert.equal(granted.status, 200, granted.body);
+  await Promise.all([owner.select(north.id), member.select(north.id)]);
   assert.equal((await member.post(`${route}/test`, test)).status, 200);
 
   assert.equal((await owner.post(`${route}/${added.value.id}/delete`, {})).status, 200);
