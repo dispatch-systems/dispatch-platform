@@ -1,0 +1,69 @@
+//! What Schedules exposes to every other feature and agent tool: `scheduled_shifts`, through its
+//! contract (`dispatch_shifts_contract`).
+use crate::ShiftsStore;
+use dispatch_core::{
+    Result,
+    db::{Store, millis},
+    foundation::validate,
+    manifest::people::Source,
+};
+use dispatch_shifts_contract::{Day, Kind, ScheduledShifts, Shift};
+use rusqlite::params;
+
+/// Schedules' scheduled shifts, as its contract says.
+pub(crate) struct Exposed;
+pub(crate) static EXPOSED: Exposed = Exposed;
+
+impl ScheduledShifts for Exposed {
+    fn source(&self) -> Source {
+        dispatch_cortex::SOURCE
+    }
+    fn day(&self, db: &Store, dsp: &str, day: &str) -> Result<Option<Day>> {
+        validate::date(day)?;
+        let db = db.shifts_db(dsp)?;
+        // The newest read holding the day, at the service area it read: an assignment kept
+        // from a station the DSP has left isn't that read's.
+        let Some((service_area, read_at)) = db.one_as::<(String, String)>(
+            "SELECT service_area_id,collected_at FROM shift_runs WHERE week_start<=?1 \
+             AND week_end>=?1 ORDER BY collected_at DESC LIMIT 1",
+            [day],
+        )?
+        else {
+            return Ok(None);
+        };
+        let shifts = db
+            .query_as::<(String, Option<String>, String, String, i64, Option<String>)>(
+                "SELECT transporter_id,driver_name,kind,shift_name,start_min,state \
+                 FROM shift_assignments WHERE listed=1 AND status='ACTIVE' \
+                 AND service_area_id=? AND date=? ORDER BY start_min,driver_name,mapping_id",
+                params![service_area, day],
+            )?
+            .into_iter()
+            .filter_map(
+                |(driver_id, driver_name, kind, shift_name, start_minute, state)| {
+                    Some(Shift {
+                        driver_id,
+                        driver_name,
+                        kind: match kind.as_str() {
+                            "PRIMARY" => Kind::Working,
+                            "BACKUP" => Kind::Backup,
+                            "TIMEOFF" => Kind::Off,
+                            _ => return None,
+                        },
+                        shift_name,
+                        start_minute,
+                        published: state.as_deref() == Some("PUBLISH"),
+                    })
+                },
+            )
+            .collect();
+        Ok(Some(Day {
+            read_at: millis(&read_at).unwrap_or_default(),
+            shifts,
+        }))
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/backend/exposed.rs"]
+mod tests;

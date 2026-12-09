@@ -44,3 +44,11 @@ page.
     how many drivers, assignments and changes it found. A read older than another of any of its
     days, finishing last, changes nothing: last week's read shares a week with this week's.
 - **Log:** none of its own: Collect now is core's, on the Collectors page.
+- **Exposed:** `scheduled_shifts`, through its contract in `contract/` (`dispatch-shifts-contract`),
+  for any feature or agent tool, while it's on for the DSP: everyone scheduled on a day, each by
+  their transporter ID and name, on a shift, a backup or off, with the shift's name, its
+  earliest start and whether its schedule is published, the earliest start first, and when the
+  newest read holding that day finished. It answers from that read's service area alone, and
+  leaves out an assignment no longer listed, one Amazon no longer calls active, and one of a
+  kind it doesn't know. A day no read holds is unknown (`None`), not empty; a day that isn't
+  YYYY-MM-DD is refused `invalid_date`.

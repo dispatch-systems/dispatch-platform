@@ -29,5 +29,12 @@ pub const FEATURE: Feature = Feature {
         }],
     }],
     domains: &[backend::DOMAIN],
+    // What it offers every other feature and agent tool, through its contract.
+    exposes: &[dispatch_core::expose!(
+        dyn dispatch_shifts_contract::ScheduledShifts,
+        &backend::exposed::EXPOSED,
+        "scheduled_shifts",
+        "Who is scheduled on a day, on a shift, a backup or off, and when Schedules last read it.",
+    )],
     ..feature("shifts")
 };

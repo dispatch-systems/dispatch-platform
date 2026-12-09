@@ -1218,7 +1218,13 @@
       "on": [],
       "people": [],
       "routes": [],
-      "exposes": [],
+      "exposes": [
+        {
+          "name": "scheduled_shifts",
+          "contract": "dispatch_shifts_contract::ScheduledShifts",
+          "about": "TODO(scaffold): what it offers, in a sentence."
+        }
+      ],
       "env": [],
       "settings": []
     },
