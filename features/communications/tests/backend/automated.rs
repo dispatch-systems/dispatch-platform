@@ -3,12 +3,12 @@
 //! its number's texts are, under its automation's name, answering nothing that waits there.
 use super::*;
 use crate::ConversationState;
+use crate::backend::phone::storage::Line;
 use crate::backend::{
     phone::model::Status,
     support::{self, filed, started},
     texts::reading,
 };
-use crate::backend::phone::storage::Line;
 use dispatch_core::{accounts::Context, db::now};
 
 const DRIVER: &str = "+12535550177";

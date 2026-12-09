@@ -45,10 +45,7 @@ fn written(db: &Store, c: &Member, body: &Value, name: &str) -> Result<Written> 
     let send_at = v::text(body, "sendAt", 5, 5)?.to_owned();
     minutes(&send_at)?;
     let (enabled, phone) = (v::boolean(body, "enabled")?, v::text(body, "phone", 0, 64)?);
-    let connected = enabled
-        && reading::phones(db, c)?
-            .iter()
-            .any(|each| each.id == phone);
+    let connected = enabled && reading::phones(db, c)?.iter().any(|each| each.id == phone);
     ensure(!enabled || connected, "automations_no_phone", 409)?;
     Ok(Written {
         name: name.to_owned(),
@@ -149,7 +146,11 @@ fn test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     let phone = runs::test(db, c, template.name, &message, &words, (from, to))?;
     let sent = [
         ("to", None, Some(to.to_owned())),
-        ("from", None, Some(format!("{} ({})", phone.name, phone.number))),
+        (
+            "from",
+            None,
+            Some(format!("{} ({})", phone.name, phone.number)),
+        ),
     ];
     db.audit_with(
         Some(c.actor()),
