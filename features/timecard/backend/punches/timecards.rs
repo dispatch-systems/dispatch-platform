@@ -1,9 +1,5 @@
 //! Employee timecards: calendar navigation and explicitly scoped collections.
-use super::{
-    cards,
-    payloads::{COLUMNS, capture_join, punches_join},
-    sync::synced_cards,
-};
+use super::{cards, sync::synced_cards};
 use crate::api::types::{EmployeeTimecardResponse, Timecard};
 use dispatch_core::{
     Error, Result,
@@ -131,26 +127,18 @@ pub(crate) fn employee_timecard(
     let mut timecards = if let Some(p) = &publication {
         cards(
             &db,
-            &format!(
-                "SELECT t.employee_code employeeCode,t.date,t.hours,t.status,t.punches,{COLUMNS},\
-                 u.url sourceUrl FROM timecards t {} \
-                 LEFT JOIN timecard_sources u ON \
-                 u.publication_id=t.publication_id AND u.employee_code=t.employee_code \
-                 WHERE t.publication_id=? AND t.employee_code=? ORDER BY t.date DESC",
-                punches_join()
-            ),
+            "SELECT t.employee_code employeeCode,t.date,t.hours,t.status,t.punches,u.url \
+             sourceUrl FROM timecards t LEFT JOIN timecard_sources u ON \
+             u.publication_id=t.publication_id AND u.employee_code=t.employee_code \
+             WHERE t.publication_id=? AND t.employee_code=? ORDER BY t.date DESC",
             [s(p, "id"), code],
         )?
     } else {
         vec![]
     };
     if let Some(sync) = db.one(
-        &format!(
-            "SELECT s.data,s.collected_at,{COLUMNS},r.payload_collected_at \
-             FROM employee_timecard_syncs s {} \
-             WHERE s.employee_code=? AND s.period_from=? AND s.period_to=? AND s.collected_at>=?",
-            capture_join()
-        ),
+        "SELECT data,collected_at FROM employee_timecard_syncs WHERE employee_code=? \
+         AND period_from=? AND period_to=? AND collected_at>=?",
         params![
             code,
             period.from,
@@ -158,7 +146,7 @@ pub(crate) fn employee_timecard(
             collected_at.as_deref().unwrap_or("")
         ],
     )? {
-        timecards = synced_cards(&super::payloads::capture(&sync)?);
+        timecards = synced_cards(&serde_json::from_str::<Value>(s(&sync, "data"))?);
         timecards.sort_by(|a, b| s(b, "date").cmp(s(a, "date")));
         collected_at = Some(s(&sync, "collected_at").to_owned());
     }
