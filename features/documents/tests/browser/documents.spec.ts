@@ -84,10 +84,11 @@ test('large folders keep one page mounted in both layouts, search every item and
         const since = url.searchParams.get('since');
         url.searchParams.delete('since');
         const response = await route.fetch({ url: url.toString() });
-        const { folder } = (await response.json()) as { folder: DocumentsFolder };
+        // Asked with no revision, the route answers with the folder.
+        const read = (await response.json()) as DocumentsFolderRead;
         const query = url.searchParams.get('q')?.toLowerCase() ?? '';
         const full: DocumentsFolder = {
-          ...folder,
+          ...read.folder!,
           items: items.filter((item) => item.name.toLowerCase().includes(query)),
         };
         // This synthetic large folder supplies full results in the route's envelope. Product
@@ -98,6 +99,7 @@ test('large folders keep one page mounted in both layouts, search every item and
         await route.fulfill({
           response,
           json: {
+            ...read,
             revision,
             folder: since === revision ? null : full,
           } satisfies DocumentsFolderRead,
