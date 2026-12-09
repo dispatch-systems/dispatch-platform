@@ -1,19 +1,23 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import type { DspSummary } from '../../../accounts/api/index.js';
-import type { BetaMember, DspBetaTesters } from '../../api/index.js';
+import type { BetaMember } from '../../api/index.js';
 import {
   addBetaTesters,
   removeBetaTester,
   useDspBetaTesters,
   useDspFeatures,
 } from '../../api/client.js';
+import { useChanges } from '../../../shell/frontend/runtime/changes.js';
 import { featureCatalog } from '../../../shell/frontend/runtime/features.js';
 import { switchIcon } from '../../../shell/frontend/runtime/slots.js';
 import { useAction } from '../../../shell/frontend/runtime/useAction.js';
 import { calendarDay } from '../../../shell/frontend/lib/format.js';
 import { Empty, ErrorBox, Modal, SearchInput } from '../../../shell/frontend/ui/index.js';
 import { switchLabel } from './switches.js';
+
+/** The testers before they are read: one list, so each drawing without them is the same reading. */
+const none: readonly BetaMember[] = [];
 
 // A DSP's beta testers: those of its people who see what is in beta there, and hold all of it,
 // whatever their roles. Above them, what is in beta there, as its Features tab sets it.
@@ -28,32 +32,18 @@ export function DspBetaTab({ dsp }: { dsp: DspSummary }) {
   );
   const off = (id: string) =>
     !features.data?.features.some((state) => state.feature === id && state.enabled);
-  // A tester removed here leaves the list at once and stays gone until the testers are read again
-  // once the last removal is done; one whose removal fails comes back.
-  const [removed, setRemoved] = useState<{ ids: string[]; read?: DspBetaTesters }>({ ids: [] });
-  const latest = useRef(data);
-  latest.current = data;
-  const removals = useRef(0);
   const removing = useAction((member: BetaMember) => removeBetaTester(dsp.id, member.id), {
     success: (member) => `${member.name} removed from beta testers`,
   });
-  const gone = (id: string) => removed.ids.includes(id) && (!removed.read || removed.read === data);
-  const testers = data?.members.filter((member) => member.testerSince && !gone(member.id)) ?? [];
-  const remove = (member: BetaMember) => {
-    removals.current += 1;
-    setRemoved((before) => ({
-      ids: [...(before.read && before.read !== latest.current ? [] : before.ids), member.id],
-    }));
-    void removing.run(member).then((done) => {
-      removals.current -= 1;
-      const last = !removals.current;
-      setRemoved((before) => ({
-        ids: done ? before.ids : before.ids.filter((id) => id !== member.id),
-        read: last ? latest.current : undefined,
-      }));
-      if (last) refresh();
-    });
-  };
+  // A tester removed here leaves the list at once and stays gone until the testers are read again
+  // once the last removal is done; one whose removal fails comes back.
+  const { shown, change } = useChanges(data?.members ?? none, dsp.id, refresh);
+  const testers = shown.filter((member) => member.testerSince);
+  const remove = (member: BetaMember) =>
+    change(
+      (members) => members.filter((each) => each.id !== member.id),
+      () => removing.run(member),
+    );
   return (
     <div className="dsp-features">
       <ErrorBox message={error || features.error} />
