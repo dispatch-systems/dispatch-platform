@@ -47,6 +47,7 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         AutomationsOverview,
         Automation,
         LastRun,
+        Phone,
         RunStatus,
         Template,
         Word,

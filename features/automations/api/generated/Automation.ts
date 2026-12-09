@@ -8,7 +8,11 @@ export type Automation = { id: string, template: string, name: string, enabled: 
 /**
  * When it sends each day, HH:MM in the DSP's own time.
  */
-sendAt: string, backups: boolean, message: string,
+sendAt: string, backups: boolean,
+/**
+ * The connected phone it sends from, by its ID: empty with none chosen.
+ */
+phone: string, message: string,
 /**
  * When it sends next, in milliseconds: none while it's off.
  */

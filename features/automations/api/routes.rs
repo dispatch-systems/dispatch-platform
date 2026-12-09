@@ -45,12 +45,11 @@ fn written(db: &Store, dsp: &str, body: &Value, name: &str) -> Result<Written> {
     let send_at = v::text(body, "sendAt", 5, 5)?.to_owned();
     minutes(&send_at)?;
     let (enabled, phone) = (v::boolean(body, "enabled")?, v::text(body, "phone", 0, 64)?);
-    let connected = || {
-        Ok(reading::phones(db, dsp)?
+    let connected = enabled
+        && reading::phones(db, dsp)?
             .iter()
-            .any(|each| each.id == phone))
-    };
-    ensure(!enabled || connected()?, "automations_no_phone", 409)?;
+            .any(|each| each.id == phone);
+    ensure(!enabled || connected, "automations_no_phone", 409)?;
     Ok(Written {
         name: name.to_owned(),
         enabled,
