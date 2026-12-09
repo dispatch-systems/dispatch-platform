@@ -20,7 +20,6 @@ import {
 } from 'lucide-react';
 import type { DspView, SessionView, SidebarArrangement } from '../../../accounts/api/index.js';
 import { Brand } from '../runtime/Brand.js';
-import { PersonAvatar } from '../runtime/PersonAvatar.js';
 import { PageBadge } from '../ui/PageBadge.js';
 import { Popover } from '../ui/Popover.js';
 import { SidebarHead } from '../ui/SidebarHead.js';
@@ -28,6 +27,7 @@ import { useFocusTrap } from '../ui/useFocusTrap.js';
 import { dspHash, platformHash } from '../runtime/navigation.js';
 import { usePreference } from '../runtime/preferences.js';
 import { useFillRequested } from '../runtime/fills.js';
+import { initials, personTone } from '../lib/avatar.js';
 import { sourceLink } from '../lib/source.js';
 import {
   accountActions,
@@ -433,7 +433,7 @@ export function Shell({
             label="Account menu"
             trigger={
               <>
-                <PersonAvatar name={name} className="avatar" />
+                <span className={`person-avatar avatar ${personTone(name)}`}>{initials(name)}</span>
                 <span className="account-copy">
                   <strong>{name}</strong>
                   <span>
