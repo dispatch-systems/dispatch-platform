@@ -137,7 +137,7 @@ and every other number's in Recents.
   first; older ones read as the list is scrolled to its end, and once a read of them failed, as
   Try again is pressed. Each shows who it's with, by their
   photo, when they last wrote, and what was written last, under the first name of whoever at the
-  DSP wrote it, or who at the DSP is writing in it. In Recents, every section's, Waiting, then
+  DSP wrote it, or a phone's or an automation's whole name, or who at the DSP is writing in it. In Recents, every section's, Waiting, then
   those answered under the day each was last written in (Today, Yesterday, then the day), the
   latest written in first under each, each face marked with where it is (Today's Routes, by text, or Slack), a driver's with their
   route as Today's Routes shows it; down to where the first of the sections it pages stops, the
@@ -599,7 +599,8 @@ queues a text for a phone.
   `phones_offline` as its error, filed as it fails, so its conversation waits again and Retry
   sends it anew. Should the phone say that attempt was sent after all, it counts.
 - **Automated:** a text an automation sends is asked for through `automated_texts` (below), never
-  written on the page: kept by the key its feature gives it (`communications_automated_texts`),
+  written on the page: kept by the key its automation gives it (`communications_automated_texts`,
+  keyed by automation and key, so no automation claims or reads another's),
   once however often it's asked for, so asking again after a restart sends no second. Every
   minute's upkeep (`backend/automated.rs`) hands what waits to the phone each was asked from,
   one of the DSP's connected phones of any line, and never to another, the earliest asked first,

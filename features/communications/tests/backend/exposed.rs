@@ -26,7 +26,9 @@ fn automated_texts_is_offered_only_while_communications_is_on() {
     };
     offered.ask(&db, &dsp, &text).unwrap();
     assert_eq!(
-        offered.outcomes(&db, &dsp, &["run-1".to_owned()]).unwrap(),
+        offered
+            .outcomes(&db, &dsp, "shift-reminder", &["run-1".to_owned()])
+            .unwrap(),
         [("run-1".to_owned(), Outcome::Waiting)]
     );
     // One that names no number, says nothing or may wait past a day is refused.

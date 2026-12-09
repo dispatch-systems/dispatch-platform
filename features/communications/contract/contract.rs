@@ -21,14 +21,21 @@ pub trait AutomatedTexts: Send + Sync {
     /// when it would. One asked for all the same waits for that phone until its `until`.
     fn unready(&self, db: &Store, dsp: &str, from: &str) -> Result<Option<Unready>>;
     /// Asks for `text` to be sent: kept in the caller's write, then handed to its phone by the
-    /// minute's upkeep, the earliest asked first, and never to another. One whose key was asked before changes
+    /// minute's upkeep, the earliest asked first, and never to another. One whose key its automation asked before changes
     /// nothing, so asking again after a restart never sends a second. Refused with
     /// `invalid_input`: a key, an automation or a phone that isn't 1 to 64 letters, digits, `_` or `-`,
     /// a name empty or over `MOST_NAME`, a body empty or over `MOST_BODY`, a number that isn't
     /// a phone number, or an `until` past or over `LONGEST_WAIT_MS` away.
     fn ask(&self, db: &Store, dsp: &str, text: &Asked<'_>) -> Result<()>;
-    /// How each of `keys` asked for went, in their order: one never asked is left out.
-    fn outcomes(&self, db: &Store, dsp: &str, keys: &[String]) -> Result<Vec<(String, Outcome)>>;
+    /// How each of `keys` the automation `automation` asked for went, in their order: one it
+    /// never asked is left out.
+    fn outcomes(
+        &self,
+        db: &Store,
+        dsp: &str,
+        automation: &str,
+        keys: &[String],
+    ) -> Result<Vec<(String, Outcome)>>;
 }
 
 /// One of a DSP's connected phones.
@@ -46,7 +53,8 @@ pub struct Phone {
 /// A text to send.
 #[derive(Clone, Copy, Debug)]
 pub struct Asked<'a> {
-    /// The caller's own name for this text, to ask for it once and read how it went.
+    /// The automation's own name for this text, to ask for it once and read how it went:
+    /// another automation's same key is another text.
     pub key: &'a str,
     /// The automation it's for, by the ID its feature gives it: its texts in a conversation are
     /// one sender's.

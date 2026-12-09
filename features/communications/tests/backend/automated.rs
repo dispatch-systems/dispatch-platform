@@ -37,7 +37,9 @@ async fn asked(state: &Arc<State>, dsp: &str, key: &str, body: &str, at: i64, wa
 async fn went(state: &Arc<State>, dsp: &str, keys: &[&str]) -> Vec<Outcome> {
     let (dsp, keys) = (dsp.to_owned(), keys.iter().map(|key| (*key).to_owned()));
     let keys: Vec<String> = keys.collect();
-    let went = state.read(move |db| outcomes(db, &dsp, &keys)).await;
+    let went = state
+        .read(move |db| outcomes(db, &dsp, "shift-reminder", &keys))
+        .await;
     went.unwrap().into_iter().map(|(_, went)| went).collect()
 }
 /// The text the one asked for by `key` became.
@@ -176,6 +178,30 @@ async fn a_text_asked_for_is_handed_once_at_a_phones_pace_and_fails_once_none_to
         went(&state, &dsp, &["run-3-00"]).await,
         [Outcome::Failed("phones_removed".into())]
     );
+
+    // Tried again by a member, one that failed goes from the phone it named or not at all,
+    // though the DSP has paired another since.
+    let (at_dsp, failed) = (dsp.clone(), second);
+    state
+        .run(move |db| {
+            let code = dispatch_core::foundation::crypto::sha("second-phone");
+            let owner = dispatch_core::testing::a_user(db);
+            db.phones_new_pairing(&at_dsp, None, &owner, &code, removed)?;
+            let pairing = crate::backend::phone::storage::Pairing {
+                number: "+12065550101",
+                model: "Pixel 8a",
+                app_version: "1.0.0",
+            };
+            db.phones_pair(&at_dsp, &code, "second-key", &pairing, removed)?;
+            let error = outbox::retry(db, &at_dsp, &failed, removed).unwrap_err();
+            assert_eq!(error.code.as_str(), "phones_none");
+            // Another automation's same key is another text, which this one's never reads.
+            let other = outcomes(db, &at_dsp, "roll-call", &["run-1-00".to_owned()])?;
+            assert_eq!(other, []);
+            Ok(())
+        })
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
