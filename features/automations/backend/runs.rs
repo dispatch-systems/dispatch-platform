@@ -1,6 +1,7 @@
 //! Running automations: each one that's on runs once a day, at its time in the DSP's own time.
 //! A run first has Schedules read the schedule again, so it writes to whoever is on it now, then
-//! asks Dispatch Phone for a text to each of them; one that can't is skipped, and says why.
+//! asks Dispatch Phone for a text to each of them, from the phone the automation names; one that
+//! can't is skipped, and says why.
 use super::{
     DOMAIN,
     audience::{self, Audience},
@@ -104,7 +105,8 @@ fn start(
             (None, _) => Some("schedules_off".to_owned()),
             (_, None) => Some("phone_off".to_owned()),
             (Some(reader), Some(sender)) => {
-                if sender.unready(db, dsp)? == Some(Unready::NoPhone) {
+                // A phone only offline is waited for: its texts have `SEND_WITHIN_MS` to go.
+                if sender.unready(db, dsp, &automation.phone)? == Some(Unready::NoPhone) {
                     Some("no_phone".to_owned())
                 } else {
                     let asked = reader.read_again(db, dsp, &run.id);
@@ -164,6 +166,7 @@ fn send(
                     key: &text.key,
                     automation: &automation.id,
                     name: &automation.name,
+                    from: &automation.phone,
                     to: number,
                     body: &text.body,
                     until: at + SEND_WITHIN_MS,
@@ -247,20 +250,21 @@ fn pass(state: Arc<State>, due: bool) -> Upkeep {
     })
 }
 
-/// Sends `message` now, as the automation called `name` would write it, to `to` alone: with
-/// `words` in place of a scheduled person's. Refused while Dispatch Phone is off for the DSP
-/// (`automations_phone_off`) or has no phone (`automations_no_phone`).
+/// Sends `message` now, as the automation called `name` would write it, from the phone `from`
+/// to `to` alone: with `words` in place of a scheduled person's. Refused while Dispatch Phone
+/// is off for the DSP (`automations_phone_off`) or `from` isn't one of its connected phones
+/// (`automations_no_phone`).
 pub fn test(
     db: &Store,
     dsp: &str,
     name: &str,
     message: &str,
     words: &Words,
-    to: &str,
+    (from, to): (&str, &str),
 ) -> Result<()> {
     let sender =
         texts::for_dsp(db, dsp)?.ok_or_else(|| Error::new("automations_phone_off", 409))?;
-    let unready = sender.unready(db, dsp)?;
+    let unready = sender.unready(db, dsp, from)?;
     ensure(
         unready != Some(Unready::NoPhone),
         "automations_no_phone",
@@ -271,6 +275,7 @@ pub fn test(
         key: &key,
         automation: "test",
         name,
+        from,
         to,
         body: &written(message, words),
         until: at + TEST_WITHIN_MS,

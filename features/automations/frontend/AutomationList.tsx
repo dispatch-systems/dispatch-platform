@@ -1,4 +1,4 @@
-import { CalendarClock, Clock, Plus, Users } from 'lucide-react';
+import { CalendarClock, Clock, Plus, Smartphone, Users } from 'lucide-react';
 import type { Automation, AutomationsOverview } from '../api/index.js';
 import { Message } from './MessageBox.js';
 import { amiss, clockTime, dayName, went, when } from './format.js';
@@ -28,6 +28,7 @@ export function AutomationList({
         const words =
           overview.templates.find((template) => template.id === automation.template)?.words ?? [];
         const { last } = automation;
+        const phone = overview.phones.find((each) => each.id === automation.phone);
         return (
           <article key={automation.id} className="automations-card">
             <div className="automations-card-head">
@@ -58,6 +59,10 @@ export function AutomationList({
               <span>
                 <Users size={16} />
                 {audience(automation.backups)}
+              </span>
+              <span className={phone ? '' : 'amiss'}>
+                <Smartphone size={16} />
+                {phone ? phone.name : 'No phone chosen'}
               </span>
             </div>
             <div className="automations-says">

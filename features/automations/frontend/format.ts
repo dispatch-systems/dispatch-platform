@@ -2,6 +2,12 @@ import type { LastRun, TextOutcome, Word } from '../api/index.js';
 
 // How Automations words times, days and how a run went.
 
+/** A phone number as "(425) 555-0142" where it's a US one, else as it is. */
+export function phoneNumber(number: string) {
+  const us = /^\+?1?(\d{3})(\d{3})(\d{4})$/.exec(number);
+  return us ? `(${us[1]}) ${us[2]}-${us[3]}` : number;
+}
+
 /** A time of day written HH:MM, as "6:00 PM". */
 export function clockTime(time: string) {
   const [hour = 0, minute = 0] = time.split(':').map(Number);
@@ -51,7 +57,7 @@ const reasons: Record<string, string> = {
   missed: 'Dispatch was down',
   schedules_off: 'Schedules is off',
   phone_off: 'Dispatch Phone is off',
-  no_phone: 'No dispatch phone',
+  no_phone: 'Its phone was removed',
   schedule_not_read: 'Schedule not read',
   connection_required: 'Amazon not connected',
   shifts_station_required: 'Station not set',

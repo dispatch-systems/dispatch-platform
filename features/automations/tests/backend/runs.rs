@@ -1,11 +1,12 @@
 //! An automation's day: nothing before its time; then the schedule read again, and a text asked
 //! for everyone on a published shift tomorrow, once each, with whom it couldn't write to kept;
-//! skipped, with why, when the schedule isn't read in time or its time is found too late; and
+//! skipped, with why, when the schedule isn't read in time, its time is found too late or its
+//! phone is one the DSP has no more; and
 //! never owed for a time that passed before it was switched on.
 use super::*;
 use crate::backend::{
     storage::{READING, Written},
-    support::{driver, know, reads, schedule, shift, started, texts},
+    support::{DESK, driver, know, reads, schedule, shift, started, texts},
     templates::{SHIFT_REMINDER, day_name},
 };
 use dispatch_shifts_contract::Kind;
@@ -24,13 +25,18 @@ async fn six(state: &Arc<State>, dsp: &str) -> (i64, Date) {
         .await
         .unwrap()
 }
-/// A Shift reminder at 18:00, on since `since`.
+/// A Shift reminder at 18:00 from the DSP's phone, on since `since`.
 async fn reminder(state: &Arc<State>, dsp: &str, since: i64) -> Automation {
+    reminder_from(state, dsp, DESK, since).await
+}
+/// One from the phone `phone`.
+async fn reminder_from(state: &Arc<State>, dsp: &str, phone: &str, since: i64) -> Automation {
     let written = Written {
         name: SHIFT_REMINDER.name.into(),
         enabled: true,
         send_at: "18:00".into(),
         backups: false,
+        phone: phone.into(),
         message: SHIFT_REMINDER.message.into(),
     };
     let dsp = dsp.to_owned();
@@ -143,6 +149,20 @@ async fn a_run_whose_schedule_isnt_read_in_time_is_skipped_and_says_why() {
         (SKIPPED, Some("schedule_not_read"), 0)
     );
     assert!(texts(&dsp).is_empty());
+}
+
+#[tokio::test]
+async fn a_run_from_a_phone_the_dsp_has_no_more_is_skipped_before_the_schedule_is_read() {
+    let (_root, state, dsp) = started();
+    let (time, _) = six(&state, &dsp).await;
+    let automation = reminder_from(&state, &dsp, "phone_gone", time - 60 * MINUTE).await;
+    running(&state, &dsp, time).await.unwrap();
+    let (run, _) = ran(&state, &dsp, &automation.id).await.unwrap();
+    assert_eq!(
+        (run.status.as_str(), run.reason.as_deref()),
+        (SKIPPED, Some("no_phone"))
+    );
+    assert!(reads(&dsp).is_empty());
 }
 
 #[tokio::test]

@@ -1,5 +1,6 @@
 export type { AutomationsOverview } from './generated/AutomationsOverview';
 export type { Automation } from './generated/Automation';
+export type { Phone } from './generated/Phone';
 export type { LastRun } from './generated/LastRun';
 export type { RunStatus } from './generated/RunStatus';
 export type { Template } from './generated/Template';
@@ -16,5 +17,7 @@ export interface AutomationInput {
   enabled: boolean;
   sendAt: string;
   backups: boolean;
+  /** The connected phone it sends from, by its ID. */
+  phone: string;
   message: string;
 }

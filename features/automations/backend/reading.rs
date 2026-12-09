@@ -7,8 +7,8 @@ use super::{
     templates::{TEMPLATES, Template, Words, written},
 };
 use crate::api::types::{
-    Automation, AutomationsOverview, History, LastRun, Preview, PreviewPerson, Run, RunStatus,
-    SentText, TextOutcome, Word,
+    Automation, AutomationsOverview, History, LastRun, Phone, Preview, PreviewPerson, Run,
+    RunStatus, SentText, TextOutcome, Word,
 };
 use dispatch_communications_contract::{self as texts, Outcome};
 use dispatch_core::{
@@ -97,6 +97,7 @@ pub fn shown(
         enabled: kept.enabled,
         send_at: kept.send_at,
         backups: kept.backups,
+        phone: kept.phone,
         message: kept.message,
         next_at,
         last,
@@ -120,7 +121,22 @@ pub fn overview(db: &Store, dsp: &str) -> Result<AutomationsOverview> {
     Ok(AutomationsOverview {
         automations,
         templates: TEMPLATES.iter().map(|each| template(each)).collect(),
+        phones: phones(db, dsp)?,
     })
+}
+
+/// The DSP's connected phones: none while Dispatch Phone is off for it.
+pub fn phones(db: &Store, dsp: &str) -> Result<Vec<Phone>> {
+    let Some(sender) = texts::for_dsp(db, dsp)? else {
+        return Ok(Vec::new());
+    };
+    let phones = sender.phones(db, dsp)?.into_iter().map(|phone| Phone {
+        id: phone.id,
+        name: phone.name,
+        number: phone.number,
+        online: phone.online,
+    });
+    Ok(phones.collect())
 }
 
 /// Tomorrow where the DSP is.

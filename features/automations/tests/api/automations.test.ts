@@ -22,7 +22,17 @@ test('an automation is made from a template, changed, switched and deleted by th
   assert.equal(template.id, 'shift_reminder');
   assert.match(template.sample, /^Hi Aisha, you're scheduled tomorrow, Thursday\./);
 
-  const input = { enabled: true, sendAt: '18:00', backups: false, message: template.message };
+  // The demo DSP's one connected phone, which the demo's reminder sends from.
+  const [phone] = overview.value.phones;
+  assert.equal(typeof phone.name, 'string');
+  assert.equal(kept[0].phone, phone.id);
+  const input = {
+    enabled: true,
+    sendAt: '18:00',
+    backups: false,
+    phone: phone.id,
+    message: template.message,
+  };
   for (const refused of [
     { ...input, sendAt: '6pm' },
     { ...input, message: ' ' },
@@ -31,6 +41,10 @@ test('an automation is made from a template, changed, switched and deleted by th
     const answer = await owner.post(route, { template: template.id, ...refused });
     assert.equal(answer.status, 400, answer.body);
   }
+  // One switched on sends from a phone the DSP has connected; one off may name none yet.
+  const unknown = await owner.post(route, { template: template.id, ...input, phone: 'phone_gone' });
+  assert.equal(unknown.status, 409, unknown.body);
+  assert.match(unknown.body, /automations_no_phone/);
   const added = await owner.post(route, { template: template.id, ...input });
   assert.equal(added.status, 201, added.body);
   assert.equal(added.value.name, 'Shift reminder');

@@ -2,7 +2,9 @@
 //! stand-ins for what it reads of other features, each as a test says: who people are
 //! (`directory`), who is scheduled (`scheduled_shifts`) and the texts it asks Dispatch Phone for
 //! (`automated_texts`).
-use dispatch_communications_contract::{Asked, AutomatedTexts, Outcome, Unready};
+use dispatch_communications_contract::{
+    Asked, AutomatedTexts, Outcome, Phone as Connected, Unready,
+};
 use dispatch_core::{
     Error, Result, State,
     accounts::Context,
@@ -117,11 +119,22 @@ struct Phone;
 /// A text asked for: its key, its automation's name, its number and what it says.
 pub type AskedText = (String, String, String, String);
 static TEXTS: Known<Vec<AskedText>> = Known::new();
+/// The one phone the stand-in has connected.
+pub const DESK: &str = "phone_desk";
 impl AutomatedTexts for Phone {
-    fn unready(&self, _: &Store, _: &str) -> Result<Option<Unready>> {
-        Ok(None)
+    fn phones(&self, _: &Store, _: &str) -> Result<Vec<Connected>> {
+        Ok(vec![Connected {
+            id: DESK.into(),
+            name: "Desk".into(),
+            number: "+12065550100".into(),
+            online: true,
+        }])
+    }
+    fn unready(&self, _: &Store, _: &str, from: &str) -> Result<Option<Unready>> {
+        Ok((from != DESK).then_some(Unready::NoPhone))
     }
     fn ask(&self, _: &Store, dsp: &str, text: &Asked<'_>) -> Result<()> {
+        dispatch_core::ensure(text.from == DESK, "phones_none", 409)?;
         let asked = (text.key, text.name, text.to, text.body);
         TEXTS.of(dsp, |known| {
             known.push((

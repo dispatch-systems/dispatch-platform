@@ -19,6 +19,8 @@ pub struct Automation {
     pub send_at: String,
     /// Whether backups get it too.
     pub backups: bool,
+    /// The connected phone it sends from, by its ID: empty until one is chosen.
+    pub phone: String,
     pub message: String,
     /// Since when it has been on and sending at `send_at`: a day's send due before isn't owed.
     pub since: i64,
@@ -32,6 +34,7 @@ impl FromRow for Automation {
             enabled: row.get("enabled")?,
             send_at: row.get("send_at")?,
             backups: row.get("backups")?,
+            phone: row.get("phone")?,
             message: row.get("message")?,
             since: row.get("since")?,
         })
@@ -45,6 +48,7 @@ pub struct Written {
     pub enabled: bool,
     pub send_at: String,
     pub backups: bool,
+    pub phone: String,
     pub message: String,
 }
 
@@ -171,8 +175,8 @@ impl AutomationsStore for Store {
         let id = crypto::id("auto")?;
         self.dsp(dsp)?.exec(
             "INSERT INTO automations \
-             (id,template,name,enabled,send_at,backups,message,since,created_by,created_at) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?8)",
+             (id,template,name,enabled,send_at,backups,message,since,created_by,created_at,phone) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?8,?10)",
             params![
                 id,
                 template,
@@ -182,7 +186,8 @@ impl AutomationsStore for Store {
                 written.backups,
                 written.message,
                 at,
-                by
+                by,
+                written.phone
             ],
         )?;
         self.automation(dsp, &id)
@@ -197,7 +202,7 @@ impl AutomationsStore for Store {
         self.dsp(dsp)?.exec(
             "UPDATE automations SET \
              since=CASE WHEN (enabled=0 AND ?2) OR send_at<>?3 THEN ?6 ELSE since END, \
-             name=?1,enabled=?2,send_at=?3,backups=?4,message=?5 WHERE id=?7",
+             name=?1,enabled=?2,send_at=?3,backups=?4,message=?5,phone=?8 WHERE id=?7",
             params![
                 written.name,
                 written.enabled,
@@ -205,7 +210,8 @@ impl AutomationsStore for Store {
                 written.backups,
                 written.message,
                 at,
-                id
+                id,
+                written.phone
             ],
         )?;
         self.automation(dsp, id)

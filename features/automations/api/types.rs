@@ -10,6 +10,20 @@ use serde::Serialize;
 pub struct AutomationsOverview {
     pub automations: Vec<Automation>,
     pub templates: Vec<Template>,
+    /// The DSP's connected phones, one of which an automation sends from.
+    pub phones: Vec<Phone>,
+}
+
+/// One of the DSP's connected phones.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct Phone {
+    pub id: String,
+    pub name: String,
+    pub number: String,
+    pub online: bool,
 }
 
 /// An automation, as its card and its editor show it.
@@ -25,6 +39,8 @@ pub struct Automation {
     /// When it sends each day, HH:MM in the DSP's own time.
     pub send_at: String,
     pub backups: bool,
+    /// The connected phone it sends from, by its ID: empty with none chosen.
+    pub phone: String,
     pub message: String,
     /// When it sends next, in milliseconds: none while it's off.
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]

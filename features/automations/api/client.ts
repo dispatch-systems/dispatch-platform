@@ -13,7 +13,7 @@ import type {
 const call = wordedApi({
   automations_not_found: 'That automation was deleted.',
   automations_phone_off: 'Dispatch Phone is off for this DSP.',
-  automations_no_phone: 'No dispatch phone is connected.',
+  automations_no_phone: 'Choose a phone to send from.',
   invalid_input: 'Check the message, the time and the phone number.',
 });
 
@@ -33,5 +33,10 @@ export const addAutomation = (template: string, input: AutomationInput) =>
 export const saveAutomation = (id: string, input: AutomationInput) =>
   call<Automation>(`${automationsUrl}/${id}/save`, input);
 export const deleteAutomation = (id: string) => call(`${automationsUrl}/${id}/delete`, {});
-export const sendTest = (template: string, message: string, backups: boolean, to: string) =>
-  call(`${automationsUrl}/test`, { template, message, backups, to });
+export const sendTest = (
+  template: string,
+  message: string,
+  backups: boolean,
+  phone: string,
+  to: string,
+) => call(`${automationsUrl}/test`, { template, message, backups, phone, to });

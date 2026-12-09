@@ -1,6 +1,7 @@
 -- What Automations keeps for a DSP. Shipped migrations never change: add the next one instead.
 -- Each automation: the template it was made from, when it sends each day in the DSP's own time,
--- whether backups get it too, what it says, and since when it has stood as it is (`since`): a
+-- whether backups get it too, the connected phone it sends from by Dispatch Phone's ID for it
+-- (`phone`, empty until one is chosen), what it says, and since when it has stood as it is (`since`): a
 -- day's send whose time came before that isn't owed.
 CREATE TABLE IF NOT EXISTS automations (
     id TEXT PRIMARY KEY,
@@ -9,6 +10,7 @@ CREATE TABLE IF NOT EXISTS automations (
     enabled INTEGER NOT NULL DEFAULT 0,
     send_at TEXT NOT NULL,
     backups INTEGER NOT NULL DEFAULT 0,
+    phone TEXT NOT NULL DEFAULT '',
     message TEXT NOT NULL,
     since INTEGER NOT NULL,
     created_by TEXT NOT NULL,

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { CalendarClock, Repeat, Send } from 'lucide-react';
+import { CalendarClock, Repeat, Send, Smartphone } from 'lucide-react';
 import { PersonAvatar } from '../../../core/shell/frontend/runtime/PersonAvatar.js';
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
 import { ConfirmDialog, Empty, Modal } from '../../../core/shell/frontend/ui/index.js';
@@ -10,10 +10,10 @@ import {
   sendTest,
   usePreview,
 } from '../api/client.js';
-import type { Automation, Preview, Template } from '../api/index.js';
+import type { Automation, Phone, Preview, Template } from '../api/index.js';
 import { audience } from './AutomationList.js';
 import { MessageBox } from './MessageBox.js';
-import { clockTime, fullDay } from './format.js';
+import { clockTime, fullDay, phoneNumber } from './format.js';
 
 /** How many of tomorrow's people are listed before Show all, and how many texts are shown. */
 const LISTED = 12;
@@ -105,30 +105,35 @@ function TestDialog({
 }
 
 /**
- * An automation being made from `template` or, with `automation`, changed: whom it goes to and
- * when, how it reads to tomorrow's first people, and where its message is written. `heading`
+ * An automation being made from `template` or, with `automation`, changed: whom it goes to,
+ * which of the DSP's `phones` sends it and when, how it reads to tomorrow's first people, and where its message is written. `heading`
  * draws the page's heading around its actions.
  */
 export function Editor({
   template,
   automation,
+  phones,
   heading,
   onDone,
 }: {
   template: Template;
   automation?: Automation;
+  phones: readonly Phone[];
   heading: (actions: ReactNode) => ReactNode;
   onDone: () => void;
 }) {
   const [enabled, setEnabled] = useState(automation?.enabled ?? true);
   const [sendAt, setSendAt] = useState(automation?.sendAt ?? template.sendAt);
   const [backups, setBackups] = useState(automation?.backups ?? false);
+  // One made new starts from the first phone; one whose phone was removed has none until picked.
+  const [phone, setPhone] = useState(automation?.phone ?? phones[0]?.id ?? '');
+  const from = phones.some((each) => each.id === phone) ? phone : '';
   const [message, setMessage] = useState(automation?.message ?? template.message);
   const [asking, setAsking] = useState<'test' | 'delete'>();
   const written = message.trim();
   const { data: preview } = usePreview(useSettled(written, 300), backups);
   const save = useAction(async () => {
-    const input = { enabled, sendAt, backups, message: written };
+    const input = { enabled, sendAt, backups, phone: from, message: written };
     await (automation ? saveAutomation(automation.id, input) : addAutomation(template.id, input));
     onDone();
   });
@@ -155,14 +160,14 @@ export function Editor({
               onChange={(event) => setEnabled(event.target.checked)}
             />
           </label>
-          <button type="button" disabled={!written} onClick={() => setAsking('test')}>
+          <button type="button" disabled={!written || !from} onClick={() => setAsking('test')}>
             <Send size={16} />
             Send test
           </button>
           <button
             type="button"
             className="primary"
-            disabled={save.busy || !written}
+            disabled={save.busy || !written || !from}
             onClick={() => void save.run()}
           >
             Save
@@ -187,6 +192,26 @@ export function Editor({
             {preview?.read && (
               <span className="automations-pill blue">{preview.people.length} people</span>
             )}
+          </div>
+          <div className="automations-row">
+            <span>From</span>
+            <label className="automations-choice">
+              <Smartphone size={16} />
+              <select
+                aria-label="From"
+                value={from}
+                required
+                onChange={(event) => setPhone(event.target.value)}
+              >
+                {!from && <option value="">Choose a phone</option>}
+                {phones.map((each) => (
+                  <option key={each.id} value={each.id}>
+                    {each.name} · {phoneNumber(each.number)}
+                    {each.online ? '' : ' · Offline'}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
           <div className="automations-row">
             <span>Send</span>
@@ -234,7 +259,7 @@ export function Editor({
       </div>
       {asking === 'test' && (
         <TestDialog
-          send={(to) => sendTest(template.id, written, backups, to)}
+          send={(to) => sendTest(template.id, written, backups, from, to)}
           onClose={() => setAsking(undefined)}
         />
       )}

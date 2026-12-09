@@ -74,6 +74,9 @@
   gap: 9px;
   display: flex;
 }
+.automations-facts span.amiss {
+  color: var(--destructive);
+}
 .automations-says,
 .automations-sample {
   background: var(--surface);
@@ -198,7 +201,7 @@ button.automations-new {
   display: flex;
 }
 .automations-row > span:first-child {
-  width: 48px;
+  width: 52px;
   font-size: 15px;
 }
 .automations-choice {
