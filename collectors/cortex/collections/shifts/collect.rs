@@ -1,7 +1,7 @@
 //! Reads the station's two weeks over plain HTTP with the browser's session, in one request:
 //! the roster the Scheduling week view draws, every driver with the assignments of each day,
 //! for the station's service area. Only finding the service area may need a page, the first time;
-//! the browser closes once the week is read.
+//! the browser closes once both weeks are read.
 use super::capture::{Assignment, Capture, Collection, MAX_ASSIGNMENTS, MAX_DRIVERS, Request};
 use crate as cortex;
 use crate::{
