@@ -117,6 +117,7 @@
       ["communications", 26, "communications_work_phones_refiled", "139a19322a43b16c"],
       ["communications", 27, "phones_contacts", "2f44f3bba59fc70d"],
       ["communications", 28, "communications_automated_texts", "code"],
+      ["automations", 1, "automations", "286cd9c39c6d4369"],
       ["slack", 1, "slack", "8ca8fd50f814a724"],
       ["slack", 2, "slack_new_connections", "code"],
       ["slack", 3, "slack_members", "a3cacf7486f2ded9"],
@@ -133,8 +134,7 @@
       ["conduct", 2, "conduct_backups", "9ff3abe01501a3fe"],
       ["conduct", 3, "conduct_requests", "3bd801964443c98f"],
       ["conduct", 4, "conduct_backup_replaced", "ece93656ada2b2d7"],
-      ["conduct", 5, "conduct_signed_by", "code"],
-      ["automations", 1, "automations", "286cd9c39c6d4369"]
+      ["conduct", 5, "conduct_signed_by", "code"]
     ]
   },
   {

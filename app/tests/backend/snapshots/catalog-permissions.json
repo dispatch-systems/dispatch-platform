@@ -51,8 +51,8 @@
     ["weekly_scorecard.manage", "weekly_scorecard.view"],
     ["daily_performance.collect", "daily_performance.view"],
     ["daily_performance.manage", "daily_performance.view"],
-    ["conduct.manage", "conduct.use"],
-    ["automations.manage", "automations.view"]
+    ["automations.manage", "automations.view"],
+    ["conduct.manage", "conduct.use"]
   ],
   "groups": [
     ["Team", ["members.invite", "members.manage", "roles.manage"]],

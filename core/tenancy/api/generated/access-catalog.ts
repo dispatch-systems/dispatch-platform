@@ -12,14 +12,14 @@ export const pages = [
   "daily_performance",
   "documents",
   "communications",
+  "automations",
   "team",
   "settings",
   "slack",
   "vans",
   "live_route_data",
   "conduct",
-  "shifts",
-  "automations"
+  "shifts"
 ] as const;
 export const subfeatures = [
   "timecard.daily",
@@ -45,6 +45,7 @@ export const features = [
   "daily_performance",
   "documents",
   "communications",
+  "automations",
   "team",
   "settings",
   "slack",
@@ -52,7 +53,6 @@ export const features = [
   "live_route_data",
   "conduct",
   "shifts",
-  "automations",
   "timecard.daily",
   "timecard.meal_breaks",
   "timecard.employees",
@@ -201,6 +201,17 @@ export const featureCatalog = [
     "connects": true
   },
   {
+    "id": "automations",
+    "label": "Automations",
+    "permissions": [
+      "automations.view",
+      "automations.manage"
+    ],
+    "requires": [],
+    "kind": "page",
+    "place": 97
+  },
+  {
     "id": "team",
     "label": "Team & Roles",
     "permissions": [],
@@ -275,17 +286,6 @@ export const featureCatalog = [
     ],
     "kind": "page",
     "place": 180
-  },
-  {
-    "id": "automations",
-    "label": "Automations",
-    "permissions": [
-      "automations.view",
-      "automations.manage"
-    ],
-    "requires": [],
-    "kind": "page",
-    "place": 190
   },
   {
     "id": "timecard.daily",
@@ -522,6 +522,13 @@ export const permissionGroups = [
     ]
   ],
   [
+    "Automations",
+    [
+      "automations.view",
+      "automations.manage"
+    ]
+  ],
+  [
     "Slack",
     [
       "slack.manage"
@@ -550,13 +557,6 @@ export const permissionGroups = [
     "Schedules",
     [
       "shifts.collect"
-    ]
-  ],
-  [
-    "Automations",
-    [
-      "automations.view",
-      "automations.manage"
     ]
   ],
   [

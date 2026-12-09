@@ -30,6 +30,7 @@ pub const FEATURE: Feature = Feature {
         }],
     }],
     maintenance: &[backend::runs::MAINTENANCE],
+    demo: Some(backend::demo),
     audit: Audit {
         areas: &[("automations.", Schedules)],
         ..Audit::NONE

@@ -12,6 +12,7 @@ import { feature as driverMatch } from '../../features/driver_match/frontend/fea
 import { feature as dailyPerformance } from '../../features/daily_performance/frontend/feature.js';
 import { feature as documents } from '../../features/documents/frontend/feature.js';
 import { feature as communications } from '../../features/communications/frontend/feature.js';
+import { feature as automations } from '../../features/automations/frontend/feature.js';
 import { feature as team } from '../../features/team/frontend/feature.js';
 import { feature as settings } from '../../features/settings/frontend/feature.js';
 import { feature as slack } from '../../features/slack/frontend/feature.js';
@@ -19,7 +20,6 @@ import { feature as vans } from '../../features/vans/frontend/feature.js';
 import { feature as liveRouteData } from '../../features/live_route_data/frontend/feature.js';
 import { feature as conduct } from '../../features/conduct/frontend/feature.js';
 import { feature as shifts } from '../../features/shifts/frontend/feature.js';
-import { feature as automations } from '../../features/automations/frontend/feature.js';
 import { feature as paycom } from '../../collectors/paycom/frontend/feature.js';
 import { feature as cortex } from '../../collectors/cortex/frontend/feature.js';
 import { feature as accounts } from '../../core/accounts/frontend/feature.js';
@@ -43,6 +43,7 @@ export const features: readonly FrontendFeature[] = [
   dailyPerformance,
   documents,
   communications,
+  automations,
   team,
   settings,
   slack,
@@ -50,7 +51,6 @@ export const features: readonly FrontendFeature[] = [
   liveRouteData,
   conduct,
   shifts,
-  automations,
   paycom,
   cortex,
   accounts,

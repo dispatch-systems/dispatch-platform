@@ -152,6 +152,7 @@ button.automations-new {
   color: var(--destructive);
 }
 .automations-on {
+  width: auto;
   flex-direction: row;
   align-items: center;
   gap: 10px;
