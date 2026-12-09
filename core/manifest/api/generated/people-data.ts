@@ -1,5 +1,5 @@
 // Generated from the kinds of data the features' people declare, their sources and the titles a person may be given.
-// Run `npm run contracts:generate` after changing them.
+// Run `dispatchdev generate` after changing them.
 import { Award, CalendarDays, ClipboardCheck, Contact, MessageSquare, Route, UserRound, Utensils } from 'lucide-react';
 export const peopleKinds = [
   { id: "timecards", label: "Timecards", order: 10, unit: "day", icon: CalendarDays },
