@@ -73,7 +73,9 @@ impl ScheduledShifts for Exposed {
     fn read_again(&self, db: &Store, dsp: &str, key: &str) -> Result<()> {
         // What a read needs of the DSP's profile, checked as it's queued rather than as it runs.
         bind_week_request(db, dsp)?;
-        let read = (key.to_owned(), dispatch_cortex::PROVIDER, week_request());
+        // Under a name of its own among the DSP's jobs, so a caller's key is never another's.
+        let key = format!("scheduled_shifts:{key}");
+        let read = (key, dispatch_cortex::PROVIDER, week_request());
         db.enqueue_batch(dsp, None, &[read])?;
         Ok(())
     }
