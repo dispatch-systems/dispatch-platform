@@ -1,6 +1,9 @@
 //! What Schedules exposes to every other feature and agent tool: `scheduled_shifts`, through its
 //! contract (`dispatch_shifts_contract`).
-use crate::ShiftsStore;
+use crate::{
+    ShiftsStore,
+    backend::storage::{bind_week_request, week_request},
+};
 use dispatch_core::{
     Result,
     db::{FromRow, Row, Store, millis},
@@ -66,6 +69,13 @@ impl ScheduledShifts for Exposed {
             read_at: millis(&read_at).unwrap_or_default(),
             shifts,
         }))
+    }
+    fn read_again(&self, db: &Store, dsp: &str, key: &str) -> Result<()> {
+        // What a read needs of the DSP's profile, checked as it's queued rather than as it runs.
+        bind_week_request(db, dsp)?;
+        let read = (key.to_owned(), dispatch_cortex::PROVIDER, week_request());
+        db.enqueue_batch(dsp, None, &[read])?;
+        Ok(())
     }
 }
 
