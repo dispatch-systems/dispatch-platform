@@ -30,6 +30,7 @@ const text = (id: string, minutes: number, sender: Sender | null = null): Messag
 const phone = (id: string, name: string): Sender => ({
   userId: null,
   phoneId: id,
+  automationId: null,
   name,
   code: null,
   photo: null,
@@ -126,6 +127,11 @@ test('Send asks first once a teammate or the phone wrote what the page didn’t 
   // Typed on the phone itself, by the phone's name.
   replies.hold([...read, text('ok', 16, phone('phone_1', 'Dispatch 2'))]);
   assert.equal(replies.check(), 'Dispatch 2 just replied');
+  // An automation's text is nobody's answer.
+  replies.seen();
+  const reminder = { ...phone('', 'Shift reminder'), phoneId: null, automationId: 'auto_1' };
+  replies.hold([...read, text('You are on tomorrow', 17, reminder)]);
+  assert.equal(replies.check(), undefined);
   // A teammate without a name on their account.
   assert.equal(repliedText(text('ok', 17, { ...keisha, name: '' })), 'Someone just replied');
 });

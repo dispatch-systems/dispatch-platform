@@ -3,10 +3,15 @@
 /**
  * Someone at the DSP who sent a message: by the name it went out under, their account, and
  * the person Driver Match knows them as, by their email address, if it does. A text sent from the
- * phone itself is the phone's, under its name, by no account but the phone's ID.
+ * phone itself is the phone's, under its name, by no account but the phone's ID; one an automation
+ * sent is the automation's, under its name, by the ID its feature gave it.
  */
 export type Sender = { userId: string | null,
 /**
  * The DSP's phone that sent it from its own messaging app, for such a text.
  */
-phoneId: string | null, name: string, code: string | null, photo: string | null, };
+phoneId: string | null,
+/**
+ * The automation that sent it, for such a text.
+ */
+automationId: string | null, name: string, code: string | null, photo: string | null, };

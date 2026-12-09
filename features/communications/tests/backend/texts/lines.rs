@@ -19,7 +19,7 @@ use crate::backend::{
     inbox, live,
     model::ConversationKind,
     phone::{
-        model::{Direction, EXPIRY_MS, Outgoing, PHONE_OFFLINE},
+        model::{By, Direction, EXPIRY_MS, Outgoing, PHONE_OFFLINE},
         storage::{DeviceStore, Line, PhoneContactStore, Reported, TextStore as _},
     },
     push::storage::{Address, PushStore, Subscription},
@@ -449,7 +449,7 @@ async fn queued(state: &Arc<State>, dsp: &str, line: Option<&str>, at: i64) -> S
                 body: "Payroll will call you".into(),
                 files: Vec::new(),
                 gif: None,
-                by: testing::a_user(db),
+                by: By::Member(testing::a_user(db)),
                 line,
             };
             Ok(db.phones_send(&dsp, &answer, at)?.id)

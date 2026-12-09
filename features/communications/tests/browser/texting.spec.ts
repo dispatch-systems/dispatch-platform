@@ -47,6 +47,42 @@ test('without Slack, a number not saved as a contact can be texted first and ope
   await expect(conversation.getByRole('button', { name: 'Save contact' })).toBeVisible();
 });
 
+test('the first conversation opening once the address has moved to another page leaves that page’s address as it is', async ({
+  page,
+}) => {
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  // The page's first read of its conversations waits until the test lets it go.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(
+    (url) => url.pathname === '/api/dsp/communications',
+    async (route) => {
+      await held;
+      await route.continue();
+    },
+  );
+  await page.getByRole('link', { name: 'Dispatch Phone' }).click();
+  await expect(page.getByRole('main').getByRole('status')).toContainText('Loading');
+  // The address moves to Settings' Display, as a link's does, a moment before the app draws it:
+  // this page is still drawn when its conversations come and the first of them opens.
+  await page.evaluate(() =>
+    history.replaceState(
+      history.state,
+      '',
+      location.hash.replace(/[^/]+$/, 'settings?tab=display'),
+    ),
+  );
+  const opened = page.waitForResponse((response) =>
+    /\/api\/dsp\/communications\/conversations\/[^/]+(?:\/window)?$/.test(
+      new URL(response.url()).pathname,
+    ),
+  );
+  release();
+  await opened;
+  expect(new URL(page.url()).hash).toMatch(/\/settings\?tab=display$/);
+});
+
 test('with its phone and no Slack, Communications opens on Recents, where its texts wait, beside Today’s Routes, with no routes before live route data reads today: a number saved as a contact, asked before a name is left unsaved, added to a driver and taken off them, answered by text with a picture, blocked into Contacts and unblocked', async ({
   page,
 }) => {
