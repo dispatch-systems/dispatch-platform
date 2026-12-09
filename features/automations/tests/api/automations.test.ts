@@ -4,18 +4,59 @@ import { demo, fixture } from '../../../../core/shell/tests/support/support.js';
 
 const route = '/api/dsp/automations';
 
-test('Automations answers the members who may view it, and only them', async (t) => {
+test('an automation is made from a template, changed, switched and deleted by those who may, and a message or time that is not one is refused', async (t) => {
   const f = await fixture();
   t.after(f.close);
   const owner = await f.client();
   const north = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
   await owner.select(north.id);
-  const summary = await owner.get(route);
-  assert.equal(summary.status, 200, summary.body);
-  assert.equal(summary.value.dspId, north.id);
-  assert.equal(summary.value.items, 0);
-  // No default role holds automations.view, so a member is refused until a role grants it.
+  const overview = await owner.get(route);
+  assert.equal(overview.status, 200, overview.body);
+  assert.deepEqual(overview.value.automations, []);
+  const [template] = overview.value.templates;
+  assert.equal(template.id, 'shift_reminder');
+  assert.match(template.sample, /^Hi Aisha, you're scheduled tomorrow, Thursday\./);
+
+  const input = { enabled: true, sendAt: '18:00', backups: false, message: template.message };
+  for (const refused of [
+    { ...input, sendAt: '6pm' },
+    { ...input, message: ' ' },
+    { ...input, template: 'nothing' },
+  ]) {
+    const answer = await owner.post(route, { template: template.id, ...refused });
+    assert.equal(answer.status, 400, answer.body);
+  }
+  const added = await owner.post(route, { template: template.id, ...input });
+  assert.equal(added.status, 201, added.body);
+  assert.equal(added.value.name, 'Shift reminder');
+  assert.equal(typeof added.value.nextAt, 'number');
+
+  const saved = await owner.post(`${route}/${added.value.id}/save`, {
+    ...input,
+    enabled: false,
+    backups: true,
+    message: 'See you {day}, {first_name}',
+  });
+  assert.equal(saved.status, 200, saved.body);
+  assert.deepEqual(
+    [saved.value.enabled, saved.value.backups, saved.value.nextAt],
+    [false, true, null],
+  );
+  const preview = await owner.get(
+    `${route}/preview?message=${encodeURIComponent('Hi {first_name}')}&backups=0`,
+  );
+  assert.equal(preview.status, 200, preview.body);
+  assert.match(preview.value.day, /^\d{4}-\d{2}-\d{2}$/);
+  const history = await owner.get(`${route}/${added.value.id}/runs`);
+  assert.deepEqual(history.value, { runs: [] });
+
+  // No default role holds its permissions, so a member is refused until a role grants them.
   const member = await f.client(demo.member);
   await member.select(north.id);
   assert.equal((await member.get(route)).status, 403);
+  assert.equal((await member.post(`${route}/${added.value.id}/delete`, {})).status, 403);
+
+  assert.equal((await owner.post(`${route}/${added.value.id}/delete`, {})).status, 200);
+  assert.deepEqual((await owner.get(route)).value.automations, []);
+  assert.equal((await owner.get(`${route}/${added.value.id}/runs`)).status, 404);
 });

@@ -280,7 +280,8 @@ export const featureCatalog = [
     "id": "automations",
     "label": "Automations",
     "permissions": [
-      "automations.view"
+      "automations.view",
+      "automations.manage"
     ],
     "requires": [],
     "kind": "page",
@@ -371,6 +372,7 @@ export const featureCatalog = [
   }
 ] as const;
 export const permissions = [
+  "automations.manage",
   "automations.view",
   "collections.run",
   "communications.use",
@@ -408,6 +410,7 @@ export const permissions = [
   "weekly_scorecard.view"
 ] as const;
 export const permissionLabels = {
+  "automations.manage": "Create and change automations",
   "automations.view": "View Automations",
   "collections.run": "Run Collections",
   "communications.use": "Use Dispatch Phone",
@@ -552,7 +555,8 @@ export const permissionGroups = [
   [
     "Automations",
     [
-      "automations.view"
+      "automations.view",
+      "automations.manage"
     ]
   ],
   [
@@ -572,6 +576,9 @@ export const permissionGroups = [
   ]
 ] as const;
 export const impliedPermissions = {
+  "automations.manage": [
+    "automations.view"
+  ],
   "conduct.manage": [
     "conduct.use"
   ],

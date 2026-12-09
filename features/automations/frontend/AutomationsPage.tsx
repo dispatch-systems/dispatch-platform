@@ -1,16 +1,165 @@
+import { useState, type ReactNode } from 'react';
+import { ArrowLeft, Plus } from 'lucide-react';
 import type { DspView } from '../../../core/accounts/api/index.js';
-import { DataState, Header } from '../../../core/shell/frontend/ui/index.js';
-import { useAutomationsSummary } from '../api/client.js';
+import { useHashQuery } from '../../../core/shell/frontend/runtime/navigation.js';
+import { can } from '../../../core/shell/frontend/runtime/permissions.js';
+import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
+import { DataState, Empty, Header, Tabs } from '../../../core/shell/frontend/ui/index.js';
+import { saveAutomation, useAutomations } from '../api/client.js';
+import type { Automation } from '../api/index.js';
+import { AutomationList } from './AutomationList.js';
+import { Editor } from './Editor.js';
+import { History } from './History.js';
+import { Templates } from './Templates.js';
+import { show, showing, type Showing } from './address.js';
+import './automations.css';
 
-export function AutomationsPage(_: { view: DspView }) {
-  const { data, error, refresh } = useAutomationsSummary();
+/** A page's heading under the list: the way back, its name, and what it does. */
+function Heading({
+  title,
+  onBack,
+  children,
+}: {
+  title: string;
+  onBack: () => void;
+  children?: ReactNode;
+}) {
   return (
-    <>
-      <Header title="Automations" />
-      <DataState data={data} error={error} retry={refresh}>
-        {/* TODO(scaffold): what the page shows of its summary, as (summary) => … */}
-        {() => null}
-      </DataState>
-    </>
+    <div className="page-heading">
+      <div className="automations-title">
+        <button type="button" className="icon-button" aria-label="Back" onClick={onBack}>
+          <ArrowLeft size={18} />
+        </button>
+        <h1>{title}</h1>
+      </div>
+      <div className="heading-actions">{children}</div>
+    </div>
+  );
+}
+
+export function AutomationsPage({ view }: { view: DspView }) {
+  const { data, error, refresh } = useAutomations();
+  const [at, setAt] = useHashQuery(showing);
+  // A switch shows where it was put at once, until the list read again says the same.
+  const [switched, setSwitched] = useState<Record<string, boolean>>({});
+  const manages = can(view, 'automations.manage');
+  const zone = view.dsp.timezone;
+  const go = (next: Showing) => {
+    show(next);
+    setAt(next);
+  };
+  const back = () => go({ view: 'list' });
+  const done = () => {
+    refresh();
+    back();
+  };
+  const toggle = useAction(async (automation: Automation, enabled: boolean) => {
+    setSwitched((before) => ({ ...before, [automation.id]: enabled }));
+    try {
+      const { sendAt, backups, message } = automation;
+      await saveAutomation(automation.id, { enabled, sendAt, backups, message });
+      await refresh();
+    } finally {
+      setSwitched(({ [automation.id]: _, ...rest }) => rest);
+    }
+  });
+  return (
+    <DataState data={data} error={error} retry={refresh}>
+      {(overview) => {
+        const automations = overview.automations.map((each) => ({
+          ...each,
+          enabled: switched[each.id] ?? each.enabled,
+        }));
+        const template = (id: string) => overview.templates.find((each) => each.id === id);
+        if (at.view === 'templates' && manages) {
+          return (
+            <>
+              <Heading title="New automation" onBack={back} />
+              <Templates
+                templates={overview.templates}
+                onUse={({ id }) => go({ view: 'new', template: id })}
+              />
+            </>
+          );
+        }
+        const made = at.view === 'new' && manages ? template(at.template) : undefined;
+        if (made) {
+          return (
+            <Editor
+              key={made.id}
+              template={made}
+              heading={(actions) => (
+                <Heading title={made.name} onBack={() => go({ view: 'templates' })}>
+                  {actions}
+                </Heading>
+              )}
+              onDone={done}
+            />
+          );
+        }
+        const open =
+          at.view === 'edit' || at.view === 'history'
+            ? automations.find((each) => each.id === at.id)
+            : undefined;
+        const from = open && template(open.template);
+        if (open && from) {
+          const tabs = manages && (
+            <Tabs
+              label={open.name}
+              value={at.view}
+              onChange={(next) => go({ view: next as 'edit' | 'history', id: open.id })}
+              items={[
+                ['edit', 'Setup'],
+                ['history', 'History'],
+              ]}
+            />
+          );
+          return at.view === 'edit' && manages ? (
+            <Editor
+              key={open.id}
+              template={from}
+              automation={open}
+              heading={(actions) => (
+                <Heading title={open.name} onBack={back}>
+                  {tabs}
+                  {actions}
+                </Heading>
+              )}
+              onDone={done}
+            />
+          ) : (
+            <>
+              <Heading title={open.name} onBack={back}>
+                {tabs}
+              </Heading>
+              <History id={open.id} zone={zone} />
+            </>
+          );
+        }
+        return (
+          <>
+            <Header title="Automations">
+              {manages && (
+                <button type="button" className="primary" onClick={() => go({ view: 'templates' })}>
+                  <Plus size={18} />
+                  New automation
+                </button>
+              )}
+            </Header>
+            {automations.length === 0 && !manages ? (
+              <Empty title="No automations yet" />
+            ) : (
+              <AutomationList
+                overview={{ ...overview, automations }}
+                zone={zone}
+                manages={manages}
+                onToggle={(automation, enabled) => void toggle.run(automation, enabled)}
+                onOpen={go}
+              />
+            )}
+          </>
+        );
+      }}
+    </DataState>
   );
 }

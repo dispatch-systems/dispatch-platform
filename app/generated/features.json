@@ -8,25 +8,41 @@
     "keeps": [],
     "migrations": {},
     "permissions": [
-      "automations.view"
+      "automations.view",
+      "automations.manage"
     ],
     "slots": {
       "audit": {
-        "areas": [],
+        "areas": [
+          [
+            "automations.",
+            "schedules"
+          ]
+        ],
         "names": false,
         "subjects": []
       },
       "cached": [],
       "commands": null,
       "demo": false,
-      "domains": [],
+      "domains": [
+        "automations"
+      ],
       "integrations": [],
       "live": [],
-      "maintenance": [],
+      "maintenance": [
+        60
+      ],
       "on": [],
       "people": [],
       "routes": [
-        "GET /api/dsp/automations"
+        "GET /api/dsp/automations",
+        "GET /api/dsp/automations/preview",
+        "GET /api/dsp/automations/{id}/runs",
+        "POST /api/dsp/automations",
+        "POST /api/dsp/automations/test",
+        "POST /api/dsp/automations/{id}/save",
+        "POST /api/dsp/automations/{id}/delete"
       ],
       "exposes": [],
       "env": [],
@@ -36,7 +52,9 @@
     "mandatory": false,
     "tables": {
       "dsp": [
-        "automations_items"
+        "automations",
+        "automations_runs",
+        "automations_texts"
       ]
     },
     "subfeatures": []
