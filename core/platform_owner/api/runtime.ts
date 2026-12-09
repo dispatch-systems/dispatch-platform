@@ -1,21 +1,10 @@
 import { z } from 'zod/mini';
 import type { AuditPage, PlatformDiagnostics, PlatformHealth } from './index.js';
-import {
-  count,
-  environment,
-  providerMode,
-  text,
-  type Replies,
-} from '../../foundation/api/runtime.js';
+import { count, text, type Replies } from '../../foundation/api/runtime.js';
 import { auditSubjects } from '../../tenancy/api/generated/audit-subjects.js';
 
 const platformHealthSchema = z.object({
-  environment,
   release: text,
-  jobs: z.partialRecord(
-    z.enum(['queued', 'running', 'waiting_verification', 'succeeded', 'failed', 'cancelled']),
-    count,
-  ),
   browsers: z.object({
     active: count,
     capacity: count,
@@ -25,8 +14,6 @@ const platformHealthSchema = z.object({
       canStart: z.boolean(),
     }),
   }),
-  dsps: count,
-  email: z.boolean(),
   mail: z.object({
     enabled: z.boolean(),
     pending: count,
@@ -37,7 +24,6 @@ const platformHealthSchema = z.object({
     lastError: z.nullable(text),
     transport: z.object({ error: z.nullable(text), checkedAt: z.nullable(text) }),
   }),
-  providerMode,
 }) satisfies z.ZodMiniType<PlatformHealth>;
 
 // Rust's u64 byte counts can exceed JavaScript's safe integer range.

@@ -49,13 +49,15 @@ fn a_disabled_switch_is_migrated_once_and_old_input_is_rejected() {
     db.platform.exec("UPDATE dsp_features SET feature='scorecard',enabled=0,changed_at='2026-01-01' WHERE dsp_id=? AND feature='weekly_scorecard'",[&dsp]).unwrap();
     let db = restart(db);
     assert!(!db.feature_enabled(&dsp, "weekly_scorecard").unwrap());
-    let report = db.feature_report(&dsp).unwrap();
-    let state = report
-        .features
-        .iter()
-        .find(|feature| feature.feature == "weekly_scorecard")
+    let (changed_at,): (String,) = db
+        .platform
+        .one_as(
+            "SELECT changed_at FROM dsp_features WHERE dsp_id=? AND feature='weekly_scorecard'",
+            [&dsp],
+        )
+        .unwrap()
         .unwrap();
-    assert_eq!(state.changed_at.as_deref(), Some("2026-01-01"));
+    assert_eq!(changed_at, "2026-01-01");
     assert!(
         db.set_feature(&dsp, "scorecard", true, &common::platform_owner(&db))
             .is_err()

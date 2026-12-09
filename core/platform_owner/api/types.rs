@@ -1,13 +1,10 @@
 pub use crate::tenancy::visibility::Visibility;
 use crate::{
     Result,
-    collection::api::jobs::JobStatus,
     db::{FromRow, Row},
-    foundation::config::{Environment, ProviderMode},
     tenancy::{api::types::DspStatus, switches::SwitchedFeatures, visibility::FeatureVisibility},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -153,8 +150,7 @@ pub struct FeatureChange {
     pub feature: String,
     pub enabled: bool,
 }
-/// One feature of a DSP: whether it has it, who among its people sees it, and who last changed
-/// either and when.
+/// One feature of a DSP: whether it has it, and who among its people sees it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "core/platform_owner/api/generated/"))]
@@ -163,10 +159,8 @@ pub struct FeatureState {
     pub feature: String,
     pub enabled: bool,
     pub visibility: Visibility,
-    pub changed_at: Option<String>,
-    pub changed_by: Option<String>,
 }
-/// A DSP's features, with its schedules switched on and its jobs under way.
+/// A DSP's features, and its custom ones.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "core/platform_owner/api/generated/"))]
@@ -176,10 +170,6 @@ pub struct DspFeatureReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub custom: Option<Vec<crate::accounts::api::types::CustomFeature>>,
-    #[cfg_attr(feature = "ts", ts(type = "number"))]
-    pub schedules: i64,
-    #[cfg_attr(feature = "ts", ts(type = "number"))]
-    pub active_jobs: i64,
 }
 /// What a DSP's members don't all see of its features, after one was shown, put in beta or
 /// hidden: what is hidden from them, and what only its beta testers see.
@@ -224,15 +214,9 @@ pub struct DspFeatures {
 #[cfg_attr(feature = "ts", ts(export_to = "core/platform_owner/api/generated/"))]
 #[serde(rename_all = "camelCase")]
 pub struct PlatformHealth {
-    pub environment: Environment,
     pub release: String,
-    pub jobs: BTreeMap<JobStatus, u32>,
     pub browsers: BrowserHealth,
-    #[cfg_attr(feature = "ts", ts(type = "number"))]
-    pub dsps: i64,
-    pub email: bool,
     pub mail: MailHealth,
-    pub provider_mode: ProviderMode,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
