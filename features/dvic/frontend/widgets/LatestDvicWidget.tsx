@@ -4,7 +4,8 @@ import type { DvicCoverage } from '../../api/index.js';
 import type { WidgetProps } from '../../../../core/shell/frontend/runtime/slots.js';
 import { useCollectionUpdates } from '../../../../core/collection/frontend/live-collection.js';
 import { dspHash } from '../../../../core/shell/frontend/runtime/navigation.js';
-import { localDate, shiftDate } from '../../../../core/shell/frontend/lib/day.js';
+import { addDays } from '../../../../core/shell/frontend/lib/calendar.js';
+import { localDate } from '../../../../core/shell/frontend/lib/day.js';
 import { performancePolicy } from '../../../../core/shell/frontend/lib/performance-policy.js';
 import {
   WidgetBar,
@@ -133,10 +134,10 @@ function Quiet({
 }) {
   const across = columns === 1;
   const shown = rows === 1 ? 0 : across ? (rows >= 3 ? 7 : 4) : columns >= 3 ? 7 : 5;
-  const from = shiftDate(date, 1 - shown);
+  const from = addDays(date, 1 - shown);
   const summary = useSummary(shown ? summaryUrl(from, date, '', '') : '', publication).data;
   const counts = new Map(summary?.days.map((day) => [day.date, day.count]));
-  const days = Array.from({ length: shown }, (_, i) => shiftDate(from, i));
+  const days = Array.from({ length: shown }, (_, i) => addDays(from, i));
   const most = Math.max(1, ...counts.values());
   return (
     <div className="dvic-latest-quiet" data-days={shown || undefined}>
