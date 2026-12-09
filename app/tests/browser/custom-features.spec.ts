@@ -443,8 +443,6 @@ test("the platform lists custom controls only on their owning DSP's Features tab
       feature: id,
       enabled: id === part || enabled,
       visibility: id === part ? ('shown' as const) : visibility,
-      changedAt: null,
-      changedBy: null,
     }));
   await page.route(`**/api/platform/dsps/${own}/features`, async (route) => {
     if (route.request().method() === 'POST') {

@@ -3,6 +3,6 @@ import type { CustomFeature } from "../../../accounts/api/generated/CustomFeatur
 import type { FeatureState } from "./FeatureState";
 
 /**
- * A DSP's features, with its schedules switched on and its jobs under way.
+ * A DSP's features, and its custom ones.
  */
-export type DspFeatureReport = { features: Array<FeatureState>, custom?: Array<CustomFeature>, schedules: number, activeJobs: number, };
+export type DspFeatureReport = { features: Array<FeatureState>, custom?: Array<CustomFeature>, };

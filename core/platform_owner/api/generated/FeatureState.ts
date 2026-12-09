@@ -2,7 +2,6 @@
 import type { Visibility } from "./Visibility";
 
 /**
- * One feature of a DSP: whether it has it, who among its people sees it, and who last changed
- * either and when.
+ * One feature of a DSP: whether it has it, and who among its people sees it.
  */
-export type FeatureState = { feature: string, enabled: boolean, visibility: Visibility, changedAt: string | null, changedBy: string | null, };
+export type FeatureState = { feature: string, enabled: boolean, visibility: Visibility, };
