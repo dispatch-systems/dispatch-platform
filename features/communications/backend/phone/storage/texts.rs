@@ -93,7 +93,8 @@ pub trait TextStore {
     /// or a text with nothing in it or past `LIMITS`.
     fn phones_send(&self, dsp: &str, outgoing: &Outgoing, at: i64) -> Result<Text>;
     /// Queues again the text `id`, one Dispatch sent that failed, as a new attempt from the phone
-    /// a new text to its number would go from: refused as `phones_none` while none is paired.
+    /// a new text to its number would go from, or an automation's from the phone it named:
+    /// refused as `phones_none` while none is paired, or once that one is removed.
     fn phones_retry(&self, dsp: &str, id: &str, at: i64) -> Result<Text>;
     /// The texts Dispatch queued that wait past their expiry at `at` on a phone of a line `on`,
     /// offline then: not checked in within `ONLINE_MS`.

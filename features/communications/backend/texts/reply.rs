@@ -7,7 +7,7 @@
 //! (`Stopped::phones`), and none while they have none. Its pictures are kept by the phone side as
 //! they're added, its adder's alone until they go with it, and none of one kept should the adder's
 //! access end while its bytes come. One that failed is sent again with Retry, from the phone a new
-//! text would go from, only from the conversation it was written in, kept as it's queued: one filed
+//! text would go from, or an automation's from the phone it named, only from the conversation it was written in, kept as it's queued: one filed
 //! elsewhere, as with a work phone handed to another driver, never is. Either is queued, and filed,
 //! in the write that checks where it goes and that the member may still send it, so no handoff,
 //! stop or change of their access comes between. Each goes from a phone of its conversation's line

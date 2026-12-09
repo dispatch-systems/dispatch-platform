@@ -583,7 +583,8 @@ queues a text for a phone.
   as it's queued, under the full name of whoever sent it (`sent_by`), taken as it's first filed,
   however it was sent, keeping the conversation it was written in as it was queued (`queued_in`),
   wherever it's filed. Retry sends again one Dispatch sent that failed, from the phone a new text
-  to its number would go from (`phones_none` while none is paired), only while it's filed in the
+  to its number would go from, or an automation's from the phone it named and no other
+  (`phones_none` while none is paired, or once that one is removed), only while it's filed in the
   conversation it was written in, refused once it's in another (`communications_text_moved`), as
   with a work phone handed to another driver, which takes the day's texts with it, or one filed
   as it went under a driver other than the work phone it was written to; and only where a text
