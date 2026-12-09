@@ -1367,9 +1367,17 @@ version = "0.0.0"
 dependencies = [
  "dispatch-core",
  "dispatch-cortex",
+ "dispatch-shifts-contract",
  "rusqlite",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "dispatch-shifts-contract"
+version = "0.0.0"
+dependencies = [
+ "dispatch-core",
 ]
 
 [[package]]

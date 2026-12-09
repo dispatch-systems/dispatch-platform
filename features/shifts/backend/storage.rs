@@ -38,7 +38,7 @@ pub(crate) fn week_request() -> Value {
     json!({"collection": "shifts"})
 }
 /// The request a week's job runs with: the DSP's station, names and time zone as its profile
-/// has them now, and the day it is there, whose week it reads.
+/// has them now, and the day it is there, whose week it reads with the week after.
 pub(crate) fn bind_week_request(store: &Store, dsp: &str) -> Result<Request> {
     let profile = store.profile(dsp)?;
     let found = store.find_dsp(dsp)?;
@@ -146,10 +146,10 @@ impl FromRow for Kept {
 /// What Schedules reads and writes for one DSP.
 pub trait ShiftsStore {
     fn shifts_db(&self, dsp: &str) -> Result<DspLease<'_>>;
-    /// Adds a collected week to what it keeps: each assignment as the week now lists it, and
-    /// a change for each one added, changed or no longer listed since the week's last read. A
-    /// read older than the week's newest kept one, or a job's already published, changes
-    /// nothing; one listing nothing of a week that listed shifts is refused.
+    /// Adds the collected weeks to what it keeps: each assignment as they now list it, and a
+    /// change for each one added, changed or no longer listed since their days' last read. A
+    /// read older than a kept one of any of its days, or a job's already published, changes
+    /// nothing; one listing nothing of days that listed shifts is refused.
     fn publish_shifts(&self, dsp: &str, job: &str, capture: &Capture) -> Result<()>;
 }
 impl ShiftsStore for Store {
@@ -157,8 +157,8 @@ impl ShiftsStore for Store {
         self.added_storage(dsp, cortex::PROVIDER, &STORAGE)
     }
     fn publish_shifts(&self, dsp: &str, job: &str, capture: &Capture) -> Result<()> {
-        // The week it read, at the station the DSP's profile names now: a job bound late on a
-        // Saturday may publish on Sunday.
+        // The weeks it read, at the station the DSP's profile names now: a job bound late on
+        // a Saturday may publish on Sunday.
         let mut request = bind_week_request(self, dsp)?;
         request.date = capture.week_start.clone();
         capture.validate(&request)?;
@@ -172,10 +172,17 @@ impl ShiftsStore for Store {
             {
                 return Ok(());
             }
+            // Each read holds the week after its own, so last week's read, finishing late,
+            // shares days with this week's.
             let newer = db.count(
-                "SELECT count(*) FROM shift_runs WHERE service_area_id=? AND week_start=? \
-                 AND collected_at>?",
-                params![capture.service_area_id, capture.week_start, collected_at],
+                "SELECT count(*) FROM shift_runs WHERE service_area_id=? AND week_start<=? \
+                 AND week_end>=? AND collected_at>?",
+                params![
+                    capture.service_area_id,
+                    capture.week_end,
+                    capture.week_start,
+                    collected_at
+                ],
             )?;
             if newer > 0 {
                 return Ok(());
@@ -200,7 +207,7 @@ impl ShiftsStore for Store {
                 .into_iter()
                 .map(|kept| (kept.mapping_id.clone(), kept))
                 .collect();
-            // A week that lists nothing after listing shifts, as a roster answering before its
+            // Weeks that list nothing after listing shifts, as a roster answering before its
             // assignments do, would log every shift removed: the read is refused instead.
             ensure(
                 !capture.assignments.is_empty() || !kept.values().any(|kept| kept.listed),

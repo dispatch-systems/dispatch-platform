@@ -1,6 +1,6 @@
-//! Reads the station's week over plain HTTP with the browser's session: the roster the
-//! Scheduling week view draws, every driver with the assignments of each day, for the
-//! station's service area. Only finding the service area may need a page, the first time;
+//! Reads the station's two weeks over plain HTTP with the browser's session, in one request:
+//! the roster the Scheduling week view draws, every driver with the assignments of each day,
+//! for the station's service area. Only finding the service area may need a page, the first time;
 //! the browser closes once the week is read.
 use super::capture::{Assignment, Capture, Collection, MAX_ASSIGNMENTS, MAX_DRIVERS, Request};
 use crate as cortex;
@@ -34,7 +34,7 @@ fn changed() -> Error {
     Error::new(cortex::codes::CORTEX_SOURCE_CHANGED.as_str(), 502)
 }
 
-/// The address of `path` for the week from `start` to `end` at `service_area`.
+/// The address of `path` for the days from `start` to `end` at `service_area`.
 fn address(origin: &str, path: &str, service_area: &str, dates: Option<(Date, Date)>) -> String {
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     match dates {
@@ -47,7 +47,7 @@ fn address(origin: &str, path: &str, service_area: &str, dates: Option<(Date, Da
     format!("{origin}{path}?{}", query.finish())
 }
 
-/// Every assignment of the week from `start` to `end` the roster lists at `service_area`,
+/// Every assignment of the days from `start` to `end` the roster lists at `service_area`,
 /// asked for once `turn` admits it, and how many drivers it listed.
 pub(crate) async fn roster(
     http: &Http,
@@ -118,20 +118,20 @@ impl Driver {
         run.progress(10, "Finding the station".into()).await?;
         // A kept service area whose roster named another is found again.
         let (scope, found) = self.scope_for(&request.scope_request(), false, run).await?;
-        let captured = match self.week_of_shifts(request, &scope, run).await {
+        let captured = match self.weeks_of_shifts(request, &scope, run).await {
             Err(error) if mismatched(&error) && found == Found::Known => {
                 let _ = self.known.forget(&request.station);
                 run.metrics.detail("known_scope_mismatched");
                 let (scope, _) = self.scope_for(&request.scope_request(), true, run).await?;
-                self.week_of_shifts(request, &scope, run).await
+                self.weeks_of_shifts(request, &scope, run).await
             }
             captured => captured,
         };
-        // It exits while the week is published, rather than holding it up.
+        // It exits while the weeks are published, rather than holding it up.
         self.stop_browser();
         captured
     }
-    async fn week_of_shifts(
+    async fn weeks_of_shifts(
         &mut self,
         request: &Request,
         scope: &Scope,
@@ -145,8 +145,9 @@ impl Driver {
         // The roster answers for the account at the service area: one seeing several
         // companies could answer with another DSP's drivers.
         sole_company(&companies, &request.dsp_abbreviation)?;
-        run.progress(50, "Reading the week's shifts".into()).await?;
-        let (start, end) = request.week()?;
+        run.progress(50, "Reading two weeks of shifts".into())
+            .await?;
+        let (start, end) = request.weeks()?;
         let turn = Turn::of(&self.origin, &scope.provider, gate::job(run));
         let (assignments, drivers) = roster(
             &http,
@@ -157,8 +158,7 @@ impl Driver {
         )
         .await?;
         turn.finished();
-        run.progress(95, "Validating the week's shifts".into())
-            .await?;
+        run.progress(95, "Validating the shifts".into()).await?;
         let capture = Capture {
             version: 1,
             collection: Collection::Shifts,

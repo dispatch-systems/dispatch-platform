@@ -1,0 +1,67 @@
+//! What Schedules exposes, as a feature using it finds it: only while it's on for the
+//! DSP.
+use crate::{
+    ShiftsStore,
+    backend::support::{station, week_on},
+};
+use dispatch_core::testing;
+use dispatch_shifts_contract::{Kind, Shift};
+
+#[test]
+fn scheduled_shifts_reads_a_day_as_its_newest_read_listed_it_only_while_shifts_is_on() {
+    testing::install(&[&dispatch_cortex::COLLECTOR], &[&crate::FEATURE]);
+    let (_root, db, dsp) = testing::bootstrapped();
+    station(&db, &dsp);
+    let offered = dispatch_shifts_contract::for_dsp(&db, &dsp)
+        .unwrap()
+        .expect("Schedules is on");
+    assert!(offered.source() == dispatch_cortex::SOURCE);
+    // A day no read holds is unknown, not empty.
+    assert_eq!(offered.day(&db, &dsp, "2026-11-22").unwrap(), None);
+    assert_eq!(
+        offered.day(&db, &dsp, "11/22/2026").unwrap_err().code,
+        "invalid_date"
+    );
+    // Saturday's read holds the Sunday after: who works it, the earliest start first, and a
+    // shift no longer listed or no longer active left out.
+    let mut read = week_on(&db, &dsp, "2026-11-21", 1_790_830_800_000);
+    db.publish_shifts(&dsp, "job-1", &read).unwrap();
+    let sunday = |shift: &Shift| (shift.driver_id.clone(), shift.kind, shift.start_minute);
+    let day = offered.day(&db, &dsp, "2026-11-22").unwrap().unwrap();
+    assert_eq!(day.read_at, 1_790_830_800_000);
+    assert_eq!(
+        day.shifts.iter().map(sunday).collect::<Vec<_>>(),
+        [
+            ("A1FIXTURE00002".to_owned(), Kind::Working, 630),
+            ("A1FIXTURE00003".to_owned(), Kind::Working, 660),
+        ]
+    );
+    assert!(day.shifts.iter().all(|shift| shift.published));
+    read.finished_at += 1;
+    read.assignments
+        .retain(|a| a.date != "2026-11-22" || a.transporter_id != "A1FIXTURE00002");
+    let ended = read
+        .assignments
+        .iter_mut()
+        .find(|a| a.date == "2026-11-22")
+        .unwrap();
+    ended.status = "INACTIVE".into();
+    db.publish_shifts(&dsp, "job-2", &read).unwrap();
+    let day = offered.day(&db, &dsp, "2026-11-22").unwrap().unwrap();
+    assert_eq!((day.read_at, day.shifts), (1_790_830_800_001, vec![]));
+    // A backup and a day off say so.
+    let kinds = |day: &str| {
+        let day = offered.day(&db, &dsp, day).unwrap().unwrap();
+        day.shifts.iter().map(|s| s.kind).collect::<Vec<_>>()
+    };
+    assert!(kinds("2026-11-18").contains(&Kind::Backup));
+    assert!(kinds("2026-11-21").contains(&Kind::Off));
+
+    let owner = testing::a_user(&db);
+    db.set_feature(&dsp, "shifts", false, &owner).unwrap();
+    assert!(
+        dispatch_shifts_contract::for_dsp(&db, &dsp)
+            .unwrap()
+            .is_none()
+    );
+}
