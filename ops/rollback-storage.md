@@ -21,14 +21,23 @@ As of 2026-12-09, with v0.0.63 the newest release.
 A drop is its own migration, never an edit of a shipped one, and it comes with the table's
 removal from its owner's manifest, the schema snapshot and this list.
 
-## Kept for an older backup
+## Left by the move of each DSP's people
 
-One thing stays for a backup rather than a rollback. When each DSP's people moved into its own
-directory in v0.0.29 (#398), the move copied them and left the platform's rows where they were:
-`roles`, `memberships` and `invitations` of each DSP, and the `users`, `authenticator_apps` and
-`recovery_codes` of everyone who isn't a platform owner, so their password hashes, encrypted
-authenticator secrets and recovery-code hashes. The platform's directory admits its owners
-alone (`admitted` in `core/accounts/backend/sessions.rs`), so nobody signs in with them. They
-are what the move reads for a DSP restored from a backup older than v0.0.29
-(`core/accounts/backend/directories.rs`). They go, as deleted rows, once those backups are no
-longer restored.
+When each DSP's people moved into its own directory in v0.0.29 (#398), the move copied them and
+left the platform's rows where they were. The platform's directory admits its owners alone
+(`admitted` in `core/accounts/backend/sessions.rs`), so nobody signs in with any of them.
+
+- Kept for an older backup: the `roles`, `memberships` and `invitations` of each DSP, and the
+  `users`, `authenticator_apps` and `recovery_codes` of everyone who isn't a platform owner, so
+  their password hashes, encrypted authenticator secrets and recovery-code hashes. They are what
+  the move reads for a DSP restored from a backup older than v0.0.29
+  (`core/accounts/backend/directories.rs`). Once those backups are no longer restored, the
+  credentials can go, as deleted rows. A `users` row that the platform's log or an invitation
+  still names stays for its name, as `forget_legacy_people` keeps it when a DSP is deleted.
+- Kept for nothing: the same people's `account_passkeys`, each a passkey as it was registered
+  and the name its owner gave it. The move never copies them, since a passkey belongs to the
+  address it was made at, and nothing reads them. They can go, as deleted rows, in a change of
+  their own.
+
+Their sign-ins there went on their own: upkeep deletes each expired row of `sessions`
+(`core/collection/backend/jobs/maintenance.rs`).
