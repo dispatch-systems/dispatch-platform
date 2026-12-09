@@ -1,5 +1,5 @@
 // Generated from custom declarations for the platform owner.
-// Run `npm run contracts:generate` after changing them.
+// Run `dispatchdev generate` after changing them.
 export const featureLabels = {
   "cjf87gqd_hr_line": "HR Line",
   "cjf87gqd_legacy_tracker": "Legacy Tracker"

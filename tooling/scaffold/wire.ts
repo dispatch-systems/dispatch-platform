@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { rustfmt } from './source-editing.js';
 
-// The first step of `npm run contracts:generate`: lists every feature
+// The first step of `dispatchdev generate`: lists every feature
 // in features/ in the app, as only the app may. Its crate goes in the app's Cargo manifest, as
 // a Cargo feature the product has by default and a build may leave out, and its manifest in
 // the registry's list, `app/backend/features.rs`. So adding a feature is adding its folder, and
@@ -21,7 +21,7 @@ export const appManifest = 'app/backend/Cargo.toml';
 export const featureList = 'app/backend/features.rs';
 /** Each of the app manifest's sections that lists the features starts at this line. */
 export const marker =
-  '# Every feature: written from features/ by `npm run contracts:generate`, to the blank line.';
+  '# Every feature: written from features/ by `dispatchdev generate`, to the blank line.';
 
 /** What the app needs of a feature's crate. */
 export type Crate = {
@@ -168,7 +168,7 @@ export function wiredList(features: Crate[]) {
         `    #[cfg(feature = "${name}")]\n    all.extend(${ident(crate)}::typescript(cfg));\n`,
     );
   return rustfmt(
-    "//! Every feature in features/, written by `npm run contracts:generate`: the registry's,\n" +
+    "//! Every feature in features/, written by `dispatchdev generate`: the registry's,\n" +
       "//! each while the app's Cargo feature of its name is on. The registry puts them in their\n" +
       '//! places.\n' +
       'use dispatch_core::manifest::Feature;\n\n' +
@@ -191,7 +191,7 @@ const toolList = 'mcp/tools/mod.rs';
 const productList = 'mcp/tests/support/product.rs';
 /** Each of the MCP manifest's sections that lists the features its tools need starts here. */
 export const mcpMarker =
-  "# Every feature the MCP's tools need: written from mcp/tools/ by `npm run contracts:generate`, to the blank line.";
+  "# Every feature the MCP's tools need: written from mcp/tools/ by `dispatchdev generate`, to the blank line.";
 
 /** A tool, as its file in mcp/tools/ declares it. */
 export type Tool = {
@@ -358,7 +358,7 @@ export function wiredTools(list: Tool[]) {
     .map(({ module, needs }) => `${cfgOf(needs) ? `${cfgOf(needs)}\n` : ''}mod ${module};\n`)
     .join('');
   return (
-    '//! Every tool agents use, a file each, written by `npm run contracts:generate` from the\n' +
+    '//! Every tool agents use, a file each, written by `dispatchdev generate` from the\n' +
     "//! files here: a tool that needs features is in a build only while the MCP's Cargo feature of\n" +
     '//! each is on. A tool is a type implementing `toolbox::Tool`; `dispatchdev new tool <name>`\n' +
     '//! makes one that works as written, with its test. The connection, never the tool, says who\n' +
@@ -387,7 +387,7 @@ export function wiredProduct(root: string, features: Crate[], list: Tool[]) {
       .sort((a, b) => a.item.localeCompare(b.item));
   return (
     "//! The product's features the MCP's tools need, with the features those use and the\n" +
-    '//! collectors whose collections they keep, written by `npm run contracts:generate`: its tests\n' +
+    '//! collectors whose collections they keep, written by `dispatchdev generate`: its tests\n' +
     "//! install them, each while the MCP's Cargo feature of a feature that brings it is on.\n" +
     'use dispatch_core::manifest::{Collector, Feature};\n\n' +
     rustList(

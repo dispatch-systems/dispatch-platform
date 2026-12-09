@@ -1,4 +1,4 @@
-//! Every feature in features/, written by `npm run contracts:generate`: the registry's,
+//! Every feature in features/, written by `dispatchdev generate`: the registry's,
 //! each while the app's Cargo feature of its name is on. The registry puts them in their
 //! places.
 use dispatch_core::manifest::Feature;
