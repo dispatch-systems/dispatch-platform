@@ -31,9 +31,12 @@ left the platform's rows where they were. The platform's directory admits its ow
   `users`, `authenticator_apps` and `recovery_codes` of everyone who isn't a platform owner, so
   their password hashes, encrypted authenticator secrets and recovery-code hashes. They are what
   the move reads for a DSP restored from a backup older than v0.0.29
-  (`core/accounts/backend/directories.rs`). Once those backups are no longer restored, the
-  credentials can go, as deleted rows. A `users` row that the platform's log or an invitation
-  still names stays for its name, as `forget_legacy_people` keeps it when a DSP is deleted.
+  (`core/accounts/backend/directories.rs`). Once those backups are no longer restored, their
+  `authenticator_apps` and `recovery_codes` rows can be deleted, and so can a `users` row that
+  nothing names. A `users` row that the platform's log or an invitation still names stays for
+  its name, as `forget_legacy_people` keeps it when a DSP is deleted; its password hash is a
+  column of that row, so it is gone only once `password` is overwritten with a value no
+  password matches.
 - Kept for nothing: the same people's `account_passkeys`, each a passkey as it was registered
   and the name its owner gave it. The move never copies them, since a passkey belongs to the
   address it was made at, and nothing reads them. They can go, as deleted rows, in a change of
