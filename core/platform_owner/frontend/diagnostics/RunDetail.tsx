@@ -4,6 +4,7 @@ import { errorLabel } from '../../../shell/frontend/runtime/api.js';
 import { runWording } from '../../../shell/frontend/runtime/slots.js';
 import { DetailList } from '../../../shell/frontend/ui/index.js';
 import { bytes, duration, title } from '../../../shell/frontend/lib/format.js';
+import { collected } from './collection-history.js';
 
 export const memory = (value: number | null) =>
   value === null ? 'Not sampled' : bytes(value, 'MiB', 1);
@@ -23,8 +24,9 @@ export function RunDetail({ job }: { job: Job }) {
   const attempt = metrics.find((m) => m.attempt === chosen) ?? metrics.at(-1);
   if (!attempt) return <p className="muted">Performance was not recorded for this collection.</p>;
   const reads = attempt.pageReads;
-  // What it collected and its page reads, as an owner words them; Diagnostics loads with them.
-  const wording = runWording();
+  // What it collected and its page reads, as its collection's owner words them, if one does;
+  // Diagnostics loads with them. Else what it collected is the count its collection keeps.
+  const wording = runWording(job.kind);
   const SlowReads = wording?.slowReads;
   return (
     <div className="run-detail">
@@ -77,7 +79,10 @@ export function RunDetail({ job }: { job: Job }) {
             ['Elapsed', duration(attempt.elapsedMs)],
             ['Peak private memory', memory(attempt.peakPrivateBytes)],
             ['Peak summed memory (RSS)', memory(attempt.peakRssBytes)],
-            ['Collected', wording?.collected(attempt) ?? '—'],
+            [
+              'Collected',
+              (wording ? wording.collected(attempt) : collected(job.kind, attempt)) ?? '—',
+            ],
             ...(reads && wording ? wording.reads(reads) : []),
             [
               'Memory samples',
