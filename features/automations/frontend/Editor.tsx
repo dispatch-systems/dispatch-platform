@@ -154,12 +154,19 @@ export function Editor({
   const saveable = Boolean(written) && (!enabled || Boolean(from));
   // Once saved or discarded, nothing is left to ask about, however the page then moves.
   const released = useRef(false);
+  // A move asked for while a save is on its way waits for it, and goes on in place of the list.
+  const held = useRef<(() => void) | null>(null);
   const save = useAction(async (then: () => void = onDone) => {
     const input = { enabled, sendAt, backups, phone: from, message: written };
-    await (automation ? saveAutomation(automation.id, input) : addAutomation(template.id, input));
+    try {
+      await (automation ? saveAutomation(automation.id, input) : addAutomation(template.id, input));
+    } catch (failure) {
+      held.current = null;
+      throw failure;
+    }
     released.current = true;
     onSaved();
-    then();
+    (held.current ?? then)();
   });
   // Changes leave only through Save or Discard; closing the tab drops them silently.
   const dirty =
@@ -171,8 +178,12 @@ export function Editor({
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
   const guard = useRef<Leave | null>(null);
   useEffect(() => {
-    guard.current = (then) =>
-      dirty && !released.current && !save.busy ? setLeaving(() => then) : then();
+    guard.current = (then) => {
+      if (released.current) then();
+      else if (save.busy) held.current = then;
+      else if (dirty) setLeaving(() => then);
+      else then();
+    };
   });
   useLeaveGuard(guard);
   const remove = useAction(async () => {
