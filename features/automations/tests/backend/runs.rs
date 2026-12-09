@@ -97,7 +97,7 @@ async fn at_its_time_the_schedule_is_read_again_then_everyone_on_tomorrow_is_ask
     running(&state, &dsp, time + MINUTE).await.unwrap();
     let (run, written) = ran(&state, &dsp, &automation.id).await.unwrap();
     assert_eq!((run.status.as_str(), written.len()), (READING, 0));
-    assert_eq!(reads(&dsp), [run.id.clone()]);
+    assert_eq!(reads(&dsp), std::slice::from_ref(&run.id));
     assert!(texts(&dsp).is_empty());
 
     // Read since, it's sent: to those on a published shift, each once by their earliest, backups

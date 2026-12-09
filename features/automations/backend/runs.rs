@@ -54,9 +54,18 @@ pub fn zone(db: &Store, dsp: &str) -> Result<TimeZone> {
     clock::zone(&db.find_dsp(dsp)?.timezone)
 }
 
-/// What's owed of the DSP's at `at`: each automation whose time today has come since it stood
-/// as it is, with no run today, with that time; and the runs still reading the schedule.
-fn owed(db: &Store, dsp: &str, at: i64) -> Result<(Date, Vec<(Automation, i64)>, Vec<Run>)> {
+/// What's owed of a DSP's at some moment.
+struct Owed {
+    /// The day it is there.
+    today: Date,
+    /// Each automation whose time today has come since it stood as it is, with no run today,
+    /// with that time.
+    due: Vec<(Automation, i64)>,
+    /// The runs still reading the schedule.
+    reading: Vec<Run>,
+}
+/// What's owed of the DSP's at `at`.
+fn owed(db: &Store, dsp: &str, at: i64) -> Result<Owed> {
     let zone = zone(db, dsp)?;
     let today = clock::day(&zone, at);
     let mut due = Vec::new();
@@ -70,7 +79,11 @@ fn owed(db: &Store, dsp: &str, at: i64) -> Result<(Date, Vec<(Automation, i64)>,
             due.push((automation, time));
         }
     }
-    Ok((today, due, db.reading_automation_runs(dsp)?))
+    Ok(Owed {
+        today,
+        due,
+        reading: db.reading_automation_runs(dsp)?,
+    })
 }
 
 /// Ends `run` as skipped for `reason`, and logs it.
@@ -194,7 +207,11 @@ fn send(
 
 /// Does what's owed of the DSP's at `at`.
 fn tick(db: &Store, state: &State, dsp: &str, at: i64) -> Result<()> {
-    let (today, due, reading) = owed(db, dsp, at)?;
+    let Owed {
+        today,
+        due,
+        reading,
+    } = owed(db, dsp, at)?;
     for (automation, time) in &due {
         start(db, dsp, automation, today, *time, at)?;
     }
@@ -207,8 +224,8 @@ fn tick(db: &Store, state: &State, dsp: &str, at: i64) -> Result<()> {
 /// Does what's owed of the DSP's at `at`, writing only when something is.
 pub(crate) async fn running(state: &Arc<State>, dsp: &str, at: i64) -> Result<()> {
     let of = dsp.to_owned();
-    let (_, due, reading) = state.read(move |db| owed(db, &of, at)).await?;
-    if due.is_empty() && reading.is_empty() {
+    let owed = state.read(move |db| owed(db, &of, at)).await?;
+    if owed.due.is_empty() && owed.reading.is_empty() {
         return Ok(());
     }
     let (of, shared) = (dsp.to_owned(), state.clone());
