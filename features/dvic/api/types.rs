@@ -69,10 +69,8 @@ pub struct DvicInspection {
     pub short_by_seconds: f64,
     pub source_report_date: String,
 }
-#[derive(Clone, Debug, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(export_to = "features/dvic/api/generated/"))]
-#[serde(rename_all = "camelCase")]
+/// A page of short inspections by their dates, for the contract's readers.
+#[derive(Clone, Debug)]
 pub struct DvicInspections {
     pub inspections: Vec<DvicInspection>,
     pub next_cursor: Option<String>,

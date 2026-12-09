@@ -396,7 +396,11 @@ async fn confirmed_undo_survives(refresh: OlderRefresh) {
     .await
     .unwrap();
     assert_eq!(undone.from.as_deref(), Some(destination.as_str()));
-    let before = files::folder(&state, &c, None, None).await.unwrap();
+    let before = files::folder_read(&state, c.clone(), Dsp("documents.use"), None, None, None)
+        .await
+        .unwrap()
+        .folder
+        .unwrap();
     let before_count = before
         .items
         .iter()
@@ -456,7 +460,11 @@ async fn confirmed_undo_survives(refresh: OlderRefresh) {
             .await
             .unwrap();
     }
-    let after = files::folder(&state, &c, None, None).await.unwrap();
+    let after = files::folder_read(&state, c.clone(), Dsp("documents.use"), None, None, None)
+        .await
+        .unwrap()
+        .folder
+        .unwrap();
     let after_count = after
         .items
         .iter()

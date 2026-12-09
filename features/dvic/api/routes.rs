@@ -15,7 +15,6 @@ use dispatch_cortex::dvic;
 pub fn routes() -> Vec<Route> {
     vec![
         read("/api/dsp/dvic/status", Dsp("dvic.view"), status),
-        read("/api/dsp/dvic/inspections", Dsp("dvic.view"), inspections),
         coalesced_read("/api/dsp/dvic/summary", Dsp("dvic.view"), summary),
         coalesced_read("/api/dsp/dvic/day", Dsp("dvic.view"), day),
         coalesced_read("/api/dsp/dvic/inspection", Dsp("dvic.view"), detail),
@@ -110,19 +109,4 @@ fn collect(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
         week.unwrap_or("recent"),
     )?;
     Ok(Reply::status(job, 202))
-}
-fn inspections(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
-    let q = &input.query;
-    v::fields(q, &["from", "to", "driver", "after", "limit"])?;
-    let from = v::text(q, "from", 10, 10)?;
-    let to = v::text(q, "to", 10, 10)?;
-    let driver = optional(q, "driver", |q, key| v::text(q, key, 1, 128))?;
-    let after = optional(q, "after", |q, key| v::text(q, key, 1, 256))?.unwrap_or("");
-    let limit = match optional(q, "limit", |q, key| v::text(q, key, 1, 3))? {
-        Some(limit) => limit
-            .parse()
-            .map_err(|_| dispatch_core::Error::new("invalid_input", 400))?,
-        None => 100,
-    };
-    Reply::of(&db.dvic_inspections(c.dsp_id(), from, to, driver, after, limit)?)
 }

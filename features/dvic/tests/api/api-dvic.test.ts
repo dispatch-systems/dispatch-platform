@@ -265,13 +265,6 @@ test('DVIC collects into its own database and schedules run independently of tim
   assert.equal(status.shortInspections, 2);
   assert.equal(status.reports.length, 2);
   assert.equal(status.jobs[0].metrics.at(-1).rows, 2);
-  const rows = (await member.get(`${base}/inspections?from=2026-09-01&to=2026-09-30&limit=1`))
-    .value;
-  assert.equal(rows.inspections.length, 1);
-  assert.equal(rows.inspections[0].durationSeconds, 75);
-  assert.equal(rows.inspections[0].minimumSeconds, 90);
-  assert.ok(rows.nextCursor);
-  assert.equal((await member.get(`${base}/inspections?from=2026-09-30&to=2026-09-01`)).status, 400);
   // DVIC's own permission sets its schedule, and no other collection's.
   assert.deepEqual(
     (await member.read(collectors)).collections.map((each: Collection) => each.collection),
