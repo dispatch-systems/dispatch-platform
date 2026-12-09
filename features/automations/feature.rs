@@ -1,20 +1,26 @@
-//! Automations: TODO(scaffold): what it does for a DSP, in a sentence. Its README says more.
+//! Automations: texts a DSP's drivers on its own, as the evening before a shift, from templates
+//! the DSP switches on and words itself. Its README says more.
 mod api;
 mod backend;
 
-/// What its API answers with, which the app writes to TypeScript.
-pub use api::types::AutomationsSummary;
-pub use backend::storage::{AutomationsItem, AutomationsStore};
-
 use dispatch_core::db::{Kind, Migration, OwnMigrations, migrations::Apply::Sql};
-use dispatch_core::manifest::{Feature, feature, optional, perm};
+use dispatch_core::manifest::{Audit, Feature, feature, optional, perm};
+use dispatch_core::tenancy::api::audit::AuditArea::Schedules;
 
 pub const FEATURE: Feature = Feature {
     place: 190,
     switch: optional("automations", "Automations", &[]),
-    permissions: &[perm("automations.view", "View Automations", 190)],
+    permissions: &[
+        perm("automations.view", "View Automations", 190),
+        perm("automations.manage", "Create and change automations", 191)
+            .implies(&["automations.view"]),
+    ],
     routes: api::routes::routes,
-    tables: &[("dsp", &["automations_items"])],
+    domains: &[backend::DOMAIN],
+    tables: &[(
+        "dsp",
+        &["automations", "automations_runs", "automations_texts"],
+    )],
     own_migrations: &[OwnMigrations {
         kind: Kind::DSP,
         list: &[Migration {
@@ -23,11 +29,31 @@ pub const FEATURE: Feature = Feature {
             apply: Sql(include_str!("migrations/dsp/0001_automations.sql")),
         }],
     }],
+    maintenance: &[backend::runs::MAINTENANCE],
+    audit: Audit {
+        areas: &[("automations.", Schedules)],
+        ..Audit::NONE
+    },
     ..feature("automations")
 };
 
 /// Its API types, which the app's export writes to TypeScript in its `api/generated/`.
 #[cfg(feature = "ts")]
 pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
-    dispatch_core::typescript!(cfg, AutomationsSummary)
+    use api::types::*;
+    dispatch_core::typescript!(
+        cfg,
+        AutomationsOverview,
+        Automation,
+        LastRun,
+        RunStatus,
+        Template,
+        Word,
+        Preview,
+        PreviewPerson,
+        History,
+        Run,
+        SentText,
+        TextOutcome
+    )
 }

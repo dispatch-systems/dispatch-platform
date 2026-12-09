@@ -71,7 +71,10 @@ pub fn written(message: &str, words: &Words) -> String {
     while let Some(open) = rest.find('{') {
         out.push_str(&rest[..open]);
         let after = &rest[open + 1..];
-        match after.find('}').and_then(|close| Some((close, words.of(&after[..close])?))) {
+        match after
+            .find('}')
+            .and_then(|close| Some((close, words.of(&after[..close])?)))
+        {
             Some((close, value)) => {
                 out.push_str(value);
                 rest = &after[close + 1..];

@@ -1,0 +1,198 @@
+//! What Automations's backend tests start from: a platform with one DSP and Automations on, and
+//! stand-ins for what it reads of other features, each as a test says: who people are
+//! (`directory`), who is scheduled (`scheduled_shifts`) and the texts it asks Dispatch Phone for
+//! (`automated_texts`).
+use dispatch_communications_contract::{Asked, AutomatedTexts, Outcome, Unready};
+use dispatch_core::{
+    Error, Result, State,
+    accounts::Context,
+    db::Store,
+    manifest::{
+        Feature, feature, mandatory, optional,
+        people::{Directory, Everyone, Person, PersonRole, Photo, Source, SourceInfo},
+    },
+    testing,
+};
+use dispatch_shifts_contract::{Day, Kind, ScheduledShifts, Shift};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
+
+/// The source whose IDs name the stand-ins' drivers.
+pub const DRIVERS: Source = Source::new(&SourceInfo {
+    id: "drivers",
+    label: "Drivers",
+    order: 90,
+});
+
+/// What a stand-in knows of each DSP, by its ID: nothing until a test says.
+struct Known<T>(Mutex<BTreeMap<String, T>>);
+impl<T: Default> Known<T> {
+    const fn new() -> Self {
+        Self(Mutex::new(BTreeMap::new()))
+    }
+    fn of<R>(&self, dsp: &str, with: impl FnOnce(&mut T) -> R) -> R {
+        let mut known = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        with(known.entry(dsp.to_owned()).or_default())
+    }
+}
+
+static NAMING: Feature = Feature {
+    switch: mandatory("naming", "Naming"),
+    exposes: &[dispatch_core::expose!(
+        dyn Directory,
+        &Naming,
+        "directory",
+        "Who people are, as a test says.",
+    )],
+    ..feature("naming")
+};
+struct Naming;
+static PEOPLE: Known<Vec<Person>> = Known::new();
+impl Directory for Naming {
+    fn everyone(&self, _: &Store, dsp: &str) -> Result<Everyone> {
+        Ok(Everyone::new(
+            PEOPLE.of(dsp, |known| known.clone()),
+            BTreeMap::new(),
+        ))
+    }
+    fn photo(&self, _: &Store, _: &str, _: &str) -> Result<Option<Photo>> {
+        Ok(None)
+    }
+    fn add_phone(&self, _: &Store, _: &Context, _: &str, _: &str) -> Result<()> {
+        Err(Error::new("not_found", 404))
+    }
+}
+
+pub static ROSTER: Feature = Feature {
+    switch: optional("roster", "Roster", &[]),
+    exposes: &[dispatch_core::expose!(
+        dyn ScheduledShifts,
+        &Roster,
+        "scheduled_shifts",
+        "Who is scheduled, as a test says.",
+    )],
+    ..feature("roster")
+};
+struct Roster;
+/// The one day a test's schedule holds, when it was last read, and the reads asked for since,
+/// by their keys.
+#[derive(Default)]
+struct Scheduled {
+    day: Option<(String, Day)>,
+    asked: Vec<String>,
+}
+static SCHEDULED: Known<Scheduled> = Known::new();
+impl ScheduledShifts for Roster {
+    fn source(&self) -> Source {
+        DRIVERS
+    }
+    fn day(&self, _: &Store, dsp: &str, day: &str) -> Result<Option<Day>> {
+        Ok(SCHEDULED.of(dsp, |known| {
+            known
+                .day
+                .as_ref()
+                .filter(|(held, _)| held == day)
+                .map(|(_, read)| read.clone())
+        }))
+    }
+    fn read_again(&self, _: &Store, dsp: &str, key: &str) -> Result<()> {
+        SCHEDULED.of(dsp, |known| known.asked.push(key.to_owned()));
+        Ok(())
+    }
+}
+
+static PHONE: Feature = Feature {
+    switch: optional("phone", "Phone", &[]),
+    exposes: &[dispatch_core::expose!(
+        dyn AutomatedTexts,
+        &Phone,
+        "automated_texts",
+        "The texts asked for, as a test reads them.",
+    )],
+    ..feature("phone")
+};
+struct Phone;
+/// A text asked for: its key, its automation's name, its number and what it says.
+pub type AskedText = (String, String, String, String);
+static TEXTS: Known<Vec<AskedText>> = Known::new();
+impl AutomatedTexts for Phone {
+    fn unready(&self, _: &Store, _: &str) -> Result<Option<Unready>> {
+        Ok(None)
+    }
+    fn ask(&self, _: &Store, dsp: &str, text: &Asked<'_>) -> Result<()> {
+        let asked = (text.key, text.name, text.to, text.body);
+        TEXTS.of(dsp, |known| {
+            known.push((
+                asked.0.into(),
+                asked.1.into(),
+                asked.2.into(),
+                asked.3.into(),
+            ));
+        });
+        Ok(())
+    }
+    fn outcomes(&self, _: &Store, dsp: &str, keys: &[String]) -> Result<Vec<(String, Outcome)>> {
+        Ok(TEXTS.of(dsp, |known| {
+            keys.iter()
+                .filter(|key| known.iter().any(|text| &text.0 == *key))
+                .map(|key| (key.clone(), Outcome::Delivered))
+                .collect()
+        }))
+    }
+}
+
+/// A platform with one DSP, Automations and every stand-in on for it, and its server's state.
+pub fn started() -> (impl Drop, Arc<State>, String) {
+    testing::install(&[], &[&crate::FEATURE, &NAMING, &ROSTER, &PHONE]);
+    let (root, store, dsp) = testing::bootstrapped();
+    let config = store.config.clone();
+    drop(store);
+    (root, State::new(config).unwrap(), dsp)
+}
+/// A driver the DSP knows by their ID `id` of the stand-in's source, texted at `phone`.
+pub fn driver(code: &str, name: &str, id: &str, phone: Option<&str>) -> Person {
+    Person {
+        code: code.into(),
+        name: name.into(),
+        names: vec![name.into()],
+        role: PersonRole::Driver,
+        title: None,
+        ids: BTreeMap::from([(DRIVERS, vec![id.into()])]),
+        emails: Vec::new(),
+        phones: phone.into_iter().map(str::to_owned).collect(),
+        added_phones: Vec::new(),
+        confirmed: true,
+        photo: None,
+    }
+}
+/// The driver `id`'s shift, starting at `start` minutes after midnight.
+pub fn shift(id: &str, name: &str, kind: Kind, start: i64, published: bool) -> Shift {
+    Shift {
+        driver_id: id.into(),
+        driver_name: Some(name.into()),
+        kind,
+        shift_name: "Morning".into(),
+        start_minute: start,
+        published,
+    }
+}
+/// Has the stand-ins answer who the DSP's `people` are.
+pub fn know(state: &State, dsp: &str, people: Vec<Person>) {
+    PEOPLE.of(dsp, |known| *known = people);
+    state.changed(Some(dsp));
+}
+/// Has the schedule hold `shifts` on `day`, as read at `read_at`.
+pub fn schedule(dsp: &str, day: &str, read_at: i64, shifts: Vec<Shift>) {
+    let read = Day { read_at, shifts };
+    SCHEDULED.of(dsp, |known| known.day = Some((day.to_owned(), read)));
+}
+/// The reads of the schedule asked for, by their keys.
+pub fn reads(dsp: &str) -> Vec<String> {
+    SCHEDULED.of(dsp, |known| known.asked.clone())
+}
+/// The texts asked of Dispatch Phone, in the order asked.
+pub fn texts(dsp: &str) -> Vec<AskedText> {
+    TEXTS.of(dsp, |known| known.clone())
+}

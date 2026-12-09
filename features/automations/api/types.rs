@@ -2,12 +2,165 @@
 //! `generated/`, which `client.ts` imports.
 use serde::Serialize;
 
-/// `GET /api/dsp/automations`: what Automations holds for the DSP in view.
+/// `GET /api/dsp/automations`: the DSP's automations, and the templates one is made from.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
 #[serde(rename_all = "camelCase")]
-pub struct AutomationsSummary {
-    pub dsp_id: String,
-    pub items: usize,
+pub struct AutomationsOverview {
+    pub automations: Vec<Automation>,
+    pub templates: Vec<Template>,
+}
+
+/// An automation, as its card and its editor show it.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct Automation {
+    pub id: String,
+    pub template: String,
+    pub name: String,
+    pub enabled: bool,
+    /// When it sends each day, HH:MM in the DSP's own time.
+    pub send_at: String,
+    pub backups: bool,
+    pub message: String,
+    /// When it sends next, in milliseconds: none while it's off.
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub next_at: Option<i64>,
+    pub last: Option<LastRun>,
+}
+
+/// An automation's latest run.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct LastRun {
+    /// The day it ran, YYYY-MM-DD.
+    pub day: String,
+    pub status: RunStatus,
+    /// Why it was skipped.
+    pub reason: Option<String>,
+    /// How many it asked Dispatch Phone to text, of how many were scheduled.
+    pub asked: usize,
+    pub total: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    Reading,
+    Sent,
+    Skipped,
+}
+
+/// A template, as the templates' page lists it and a new automation starts from it.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct Template {
+    pub id: String,
+    pub name: String,
+    pub group: String,
+    pub send_at: String,
+    pub message: String,
+    pub words: Vec<Word>,
+    /// Its message as it would read to someone.
+    pub sample: String,
+}
+
+/// A word a message may hold, as `{id}`, shown by `label`.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct Word {
+    pub id: String,
+    pub label: String,
+}
+
+/// `GET /api/dsp/automations/preview`: whom a message would go to tomorrow, and how it would
+/// read to each.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    /// Tomorrow, YYYY-MM-DD in the DSP's own time.
+    pub day: String,
+    /// Whether Schedules has read a schedule holding it: `people` is empty while it hasn't.
+    pub read: bool,
+    pub people: Vec<PreviewPerson>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewPerson {
+    pub name: String,
+    pub code: Option<String>,
+    pub photo: Option<String>,
+    /// When their shift starts, as "10:20 AM".
+    pub start: String,
+    /// Whether the DSP has a number to text them at.
+    pub has_number: bool,
+    pub text: String,
+}
+
+/// `GET /api/dsp/automations/{id}/runs`: its latest runs, the latest first.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct History {
+    pub runs: Vec<Run>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct Run {
+    pub id: String,
+    pub day: String,
+    pub status: RunStatus,
+    pub reason: Option<String>,
+    pub texts: Vec<SentText>,
+}
+
+/// Someone a run wrote to, and how their text went.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct SentText {
+    pub name: String,
+    pub body: String,
+    pub outcome: TextOutcome,
+    /// Why it failed, as Dispatch Phone says.
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "snake_case")]
+pub enum TextOutcome {
+    Waiting,
+    Sending,
+    Sent,
+    Delivered,
+    Failed,
+    /// The DSP has no number for them.
+    NoNumber,
+    /// Dispatch Phone took no text for them.
+    Refused,
+    /// Dispatch Phone is off, so how it went can't be read.
+    Unknown,
 }
