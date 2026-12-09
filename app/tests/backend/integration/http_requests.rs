@@ -452,14 +452,23 @@ async fn the_request_pipeline_checks_host_origin_content_type_and_size() {
         );
         assert_eq!(answer.header("cache-control"), "no-store");
         // With what features' pages load from outside: KLIPY, where Communications' page
-        // searches for GIFs and shows them from.
+        // searches for GIFs and shows them from, in a build that has Communications.
+        let (images, calls) = if cfg!(feature = "communications") {
+            (
+                " https://static.klipy.com https://static1.klipy.com https://static2.klipy.com",
+                " https://api.klipy.com",
+            )
+        } else {
+            ("", "")
+        };
         assert_eq!(
             answer.header("content-security-policy"),
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' \
-             'unsafe-inline'; img-src 'self' data: blob: https://static.klipy.com \
-             https://static1.klipy.com https://static2.klipy.com; media-src 'self' blob:; \
-             connect-src 'self' blob: https://api.klipy.com ws:; font-src 'self'; \
-             object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+            format!(
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' \
+                 'unsafe-inline'; img-src 'self' data: blob:{images}; media-src 'self' blob:; \
+                 connect-src 'self' blob:{calls} ws:; font-src 'self'; \
+                 object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+            )
         );
     }
     let update = server.send(Call::get("/api/browser-update")).await;
