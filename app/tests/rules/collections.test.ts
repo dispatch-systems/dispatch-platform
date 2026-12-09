@@ -2,31 +2,19 @@ import test from 'node:test';
 import { localDependencies, readCrate } from './support/cargo.js';
 import { collections, keepers, kept } from './support/manifests.js';
 import { holds } from './support/holds.js';
-import { features, files, isFile, ownerOf, type Owner } from './support/repo.js';
+import { features, type Owner } from './support/repo.js';
 import { rust } from './support/rust.js';
 
 // Collectors gather, features keep: each collection's data goes to the one feature that keeps
 // it.
 
-/** The collectors a feature uses: its Cargo.toml's, or until crates exist, those its Rust names. */
-function uses(owner: Owner): Set<string> {
-  const manifest = `${owner.dir}/Cargo.toml`;
-  if (isFile(manifest))
-    return new Set(
-      localDependencies(readCrate(manifest), rust().crates).filter((dir) =>
-        dir.startsWith('collectors/'),
-      ),
-    );
-  const named = new Set<string>();
-  for (const file of files.filter(
-    (file) => file.startsWith(`${owner.dir}/`) && rust().mounts.has(file),
-  ))
-    for (const reference of rust().references(file)) {
-      const target = ownerOf(reference.to);
-      if (target?.layer === 'collector') named.add(target.dir);
-    }
-  return named;
-}
+/** The collectors a feature uses: its Cargo.toml's. */
+const uses = (owner: Owner) =>
+  new Set(
+    localDependencies(readCrate(`${owner.dir}/Cargo.toml`), rust().crates).filter((dir) =>
+      dir.startsWith('collectors/'),
+    ),
+  );
 
 test('every collection has exactly one keeper, and every keeper keeps a collection', () => {
   const offered = collections();

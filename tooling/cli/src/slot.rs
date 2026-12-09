@@ -204,12 +204,16 @@ mod tests {
             &|_| drop(second.borrow_mut().take()),
             &mut said,
         );
+        // How long it waited is the clock's to say.
+        assert_eq!(said.len(), 2, "{said:#?}");
         assert_eq!(
-            said,
-            [
-                "Waiting for a build slot, held by cargo test in one and by cargo clippy in two.",
-                "Got a build slot after 0s.",
-            ]
+            said[0],
+            "Waiting for a build slot, held by cargo test in one and by cargo clippy in two."
+        );
+        assert!(
+            said[1].starts_with("Got a build slot after "),
+            "{}",
+            said[1]
         );
         assert_eq!(third.path, folder.path().join(BUILD.folder).join("1"));
         // A slot is let go of when it drops, as when its process ends. A process another test

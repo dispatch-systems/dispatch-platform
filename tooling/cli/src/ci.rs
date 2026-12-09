@@ -418,21 +418,20 @@ pub fn run(
                 own += 1;
                 "the change's own: main's latest run passes it"
             }
-            Some(theirs) => {
-                let theirs = failing(&theirs.lines(&log(theirs.id)));
-                let ours = failing(&failed);
-                // Main's only when everything that fails here fails there too.
-                if ours.is_empty() || theirs.is_empty() {
+            Some(theirs) => match same_way(&failed, &theirs.lines(&log(theirs.id))) {
+                None => {
                     unsure += 1;
                     "main's latest run fails it too; its log doesn't say whether the same way"
-                } else if ours.iter().all(|test| theirs.contains(test)) {
+                }
+                Some(true) => {
                     shared += 1;
                     "main's latest run fails it the same way"
-                } else {
+                }
+                Some(false) => {
                     own += 1;
                     "the change's own: main's latest run fails it, but not the same way"
                 }
-            }
+            },
         };
         writeln!(out, "FAIL {}: {verdict}", job.title())?;
         for line in &failed[failed.len().saturating_sub(LINES)..] {
@@ -802,6 +801,13 @@ fn failing<Line: AsRef<str>>(lines: &[Line]) -> Vec<String> {
     failing.dedup();
     failing
 }
+/// Whether a job fails the same way in two runs, by what each failed log says failed: only when
+/// everything that fails in `ours` fails in `theirs` too. `None` when either names nothing that
+/// failed, so its log can't say.
+fn same_way<Line: AsRef<str>>(ours: &[Line], theirs: &[Line]) -> Option<bool> {
+    let (ours, theirs) = (failing(ours), failing(theirs));
+    (!ours.is_empty() && !theirs.is_empty()).then(|| ours.iter().all(|test| theirs.contains(test)))
+}
 
 #[cfg(test)]
 mod tests {
@@ -827,7 +833,14 @@ mod tests {
         asked: RefCell<Vec<Vec<String>>>,
         /// The checkout's name, its own for each fixture, so the marker `landed` leaves goes to
         /// a scratch folder no other test writes.
-        name: String,
+        name: Name,
+    }
+    /// A fixture's name, whose scratch folder goes with it.
+    struct Name(String);
+    impl Drop for Name {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(workspace::scratch(&self.0).unwrap());
+        }
     }
     impl Github {
         fn new(merged: &'static str, (conclusion, jobs): (&'static str, String)) -> Self {
@@ -846,22 +859,19 @@ mod tests {
                     static MADE: std::sync::atomic::AtomicUsize =
                         std::sync::atomic::AtomicUsize::new(0);
                     let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    format!("landed-test-{}-{made}", std::process::id())
+                    Name(format!("landed-test-{}-{made}", std::process::id()))
                 },
             }
         }
-        /// What `landed` left in the fixture's scratch folder, taken away.
+        /// What `landed` left in the fixture's scratch folder.
         fn left(&self) -> Option<String> {
-            let marker = workspace::scratch(&self.name).unwrap().join(LANDED);
-            let text = fs::read_to_string(&marker).ok();
-            let _ = fs::remove_dir_all(workspace::scratch(&self.name).unwrap());
-            text
+            fs::read_to_string(workspace::scratch(&self.name.0).unwrap().join(LANDED)).ok()
         }
         /// What `landed` answers, and what it said while it waited.
         fn landed(&self) -> (std::result::Result<(), String>, Vec<String>) {
             let mut out = vec![];
             let result =
-                landed(Path::new(&self.name), self, &mut out).map_err(|error| error.to_string());
+                landed(Path::new(&self.name.0), self, &mut out).map_err(|error| error.to_string());
             let said = String::from_utf8(out).unwrap();
             (result, said.lines().map(str::to_owned).collect())
         }
@@ -1306,20 +1316,21 @@ mod tests {
         };
         let reload = "meal-breaks.spec.ts:594:1 › survives a reload";
         let home = "home.spec.ts:3:1 › opens";
-        let ours = failing(&lines(&log(&[("22", reload)]), None));
-        assert_eq!(ours, [format!("✘ {reload}")]);
-        let shared = |theirs: &[(&str, &str)]| {
-            let theirs = failing(&lines(&log(theirs), None));
-            ours.iter().all(|test| theirs.contains(test))
-        };
-        assert!(
+        let ours = lines(&log(&[("22", reload)]), None);
+        assert_eq!(failing(&ours), [format!("✘ {reload}")]);
+        let shared = |theirs: &[(&str, &str)]| same_way(&ours, &lines(&log(theirs), None));
+        assert_eq!(
             shared(&[("7", reload), ("3", home)]),
+            Some(true),
             "another worker, another duration"
         );
-        assert!(
-            !shared(&[("3", home)]),
+        assert_eq!(
+            shared(&[("3", home)]),
+            Some(false),
             "the same wrapper and error lines aren't the same test"
         );
+        // A log that names nothing that failed can't say.
+        assert_eq!(shared(&[]), None);
         assert_eq!(
             failing(
                 &[

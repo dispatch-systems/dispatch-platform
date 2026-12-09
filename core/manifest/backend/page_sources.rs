@@ -35,18 +35,6 @@ impl Registry {
                 .map(move |each| (*feature, each))
         })
     }
-
-    /// The origins the pages load `loads` from, each once, as a policy lists them.
-    pub fn page_origins(&self, loads: Loads) -> Vec<&'static str> {
-        let mut origins: Vec<_> = self
-            .page_sources()
-            .filter(|(_, each)| each.loads == loads)
-            .map(|(_, each)| each.origin)
-            .collect();
-        origins.sort_unstable();
-        origins.dedup();
-        origins
-    }
 }
 
 /// Panics unless each of the page_sources has an id of its own, under its feature's name, and

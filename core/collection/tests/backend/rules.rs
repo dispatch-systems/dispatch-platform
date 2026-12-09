@@ -150,7 +150,8 @@ fn a_rule_is_refused_unless_its_days_and_times_hold() {
             "invalid_schedule_time",
         ),
         (
-            json!({"kind":"times","days":[1],"times":vec!["06:00"; MAX_TIMES + 1]}),
+            // One more than the most, each a time of its own.
+            json!({"kind":"times","days":[1],"times":(0..=MAX_TIMES).map(|hour| format!("{hour:02}:00")).collect::<Vec<_>>()}),
             "invalid_schedule_time",
         ),
         (

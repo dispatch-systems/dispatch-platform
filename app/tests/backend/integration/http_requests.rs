@@ -451,23 +451,23 @@ async fn the_request_pipeline_checks_host_origin_content_type_and_size() {
             "accelerometer=(), camera=(), geolocation=(), gyroscope=(), microphone=(), payment=(), usb=(), publickey-credentials-create=(self), publickey-credentials-get=(self)"
         );
         assert_eq!(answer.header("cache-control"), "no-store");
-        // With what features' pages load from outside, as their `page_sources` declare it.
-        let outside = |loads| {
-            dispatch_core::manifest::registry()
-                .page_origins(loads)
-                .iter()
-                .map(|origin| format!(" {origin}"))
-                .collect::<String>()
+        // With what features' pages load from outside: KLIPY, where Communications' page
+        // searches for GIFs and shows them from, in a build that has Communications.
+        let (images, calls) = if cfg!(feature = "communications") {
+            (
+                " https://static.klipy.com https://static1.klipy.com https://static2.klipy.com",
+                " https://api.klipy.com",
+            )
+        } else {
+            ("", "")
         };
         assert_eq!(
             answer.header("content-security-policy"),
             format!(
                 "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' \
-                 'unsafe-inline'; img-src 'self' data: blob:{}; media-src 'self' blob:; \
-                 connect-src 'self' blob:{} ws:; font-src 'self'; \
-                 object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
-                outside(dispatch_core::manifest::Loads::Images),
-                outside(dispatch_core::manifest::Loads::Calls),
+                 'unsafe-inline'; img-src 'self' data: blob:{images}; media-src 'self' blob:; \
+                 connect-src 'self' blob:{calls} ws:; font-src 'self'; \
+                 object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
             )
         );
     }
