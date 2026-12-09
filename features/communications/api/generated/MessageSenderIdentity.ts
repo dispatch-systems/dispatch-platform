@@ -3,8 +3,8 @@
 /**
  * Only the identity compared by writer/sameSender: no photo, directory code or message body.
  */
-export type MessageSenderIdentity = { userId: string | null, phoneId: string | null,
+export type MessageSenderIdentity = { userId: string | null, phoneId: string | null, automationId: string | null,
 /**
- * sameSender compares the displayed name as well as both IDs.
+ * sameSender compares the displayed name as well as the IDs.
  */
 name: string, };
