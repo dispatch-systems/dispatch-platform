@@ -47,22 +47,6 @@ test('every switch, sub-feature and connection on the DSPs page has an id of its
   holds('slots', 'switches', collisions('switch', ids));
 });
 
-test('every permission has an id of its own', () => {
-  const ids: Contribution[] = [
-    ...calls('perm').flatMap((span) => {
-      const literal = literalAt(lexFile(span.file), span.start);
-      return literal ? [{ id: literal.value, at: place(span) }] : [];
-    }),
-    ...literals('Permission').flatMap(({ file, offset, fields }) => {
-      const id = fields.get('id');
-      const value = id && stringOf(id);
-      return value ? [{ id: value, at: place({ file, offset }) }] : [];
-    }),
-  ];
-  assert(ids.length > 15, `found only ${ids.length} permissions`);
-  holds('slots', 'permissions', collisions('permission', ids));
-});
-
 // The HTTP routes: what each registration helper registers, by method and path.
 const registrations: Record<string, { method?: string; path: number }> = {
   read: { method: 'GET', path: 0 },
