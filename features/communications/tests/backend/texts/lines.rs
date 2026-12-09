@@ -489,6 +489,11 @@ async fn the_minutes_upkeep_files_and_fails_each_lines_texts_only_while_its_own_
     let upkeep = || (filing::MAINTENANCE.run)(state.clone(), true);
     // Each answer was queued long enough ago to have expired by now, its phone offline since.
     let long_ago = now() - 2 * EXPIRY_MS;
+    let at = dsp.clone();
+    state
+        .run(move |db| (db.dsp(&at)?).exec("UPDATE phones_devices SET last_seen_at=?", [long_ago]))
+        .await
+        .unwrap();
     let failed = Some(PHONE_OFFLINE.to_owned());
 
     // With Dispatch Phone off, its own line's text and answer wait, and the Front Desk's are filed,
