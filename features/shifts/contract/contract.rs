@@ -13,8 +13,10 @@ pub trait ScheduledShifts: Send + Sync {
     /// empty. A day that isn't YYYY-MM-DD is refused with `invalid_date`.
     fn day(&self, db: &Store, dsp: &str, day: &str) -> Result<Option<Day>>;
     /// Queues a read of the schedule now, as nobody's, under the caller's own `key` for it:
-    /// one whose key was queued before queues nothing more. A day read since has a later
-    /// `read_at`, which is how the caller sees it done; a read that fails leaves it as it was.
+    /// one whose key was queued before queues nothing more, and no other job of the DSP's
+    /// shares it. A read takes the week holding the day it runs and the week after: a day of
+    /// those read since has a later `read_at`, which is how the caller sees it done, and no
+    /// other day's changes; a read that fails leaves each as it was.
     /// Refused as queueing any collection is: while Amazon isn't connected
     /// (`connection_required`), the DSP's station isn't set (`shifts_station_required`,
     /// `shifts_abbreviation_required`), or too many wait (`queue_full`). Inside a write.
