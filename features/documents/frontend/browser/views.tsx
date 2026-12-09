@@ -8,6 +8,7 @@ import {
 import { ChevronRight, Download, Ellipsis, ExternalLink } from 'lucide-react';
 import type { DspView } from '../../../../core/accounts/api/index.js';
 import { dspHash } from '../../../../core/shell/frontend/runtime/navigation.js';
+import { PersonAvatar } from '../../../../core/shell/frontend/runtime/PersonAvatar.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
 import { Pagination, Popover, openContextMenu } from '../../../../core/shell/frontend/ui/index.js';
 import {
@@ -16,7 +17,7 @@ import {
   type DocumentsItem,
   type FolderStep,
 } from '../../api/client.js';
-import { Initials, Thumb, Tile, editedLabels, typeOf } from '../items.js';
+import { Thumb, Tile, editedLabels, typeOf } from '../items.js';
 import type { Place } from '../Moving.js';
 import { look, making, type Asked, type Layout } from './browsing.js';
 
@@ -263,7 +264,7 @@ function Table({ view, items, searching, ask, moves }: ViewProps) {
               <td>
                 {item.addedBy ? (
                   <span className="documents-person">
-                    <Initials name={item.addedBy} />
+                    <PersonAvatar name={item.addedBy} className="documents-initials" />
                     {item.addedBy}
                   </span>
                 ) : (

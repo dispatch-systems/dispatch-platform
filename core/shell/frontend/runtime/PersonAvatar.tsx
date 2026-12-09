@@ -1,11 +1,5 @@
+import { initials, personTone } from '../lib/avatar.js';
 import { usePicture } from './usePicture.js';
-
-/** The first letters of someone's first two names. */
-const initials = (name: string) =>
-  (name.match(/[\p{L}\p{N}]+/gu) ?? [])
-    .slice(0, 2)
-    .map((word) => [...word][0]!.toLocaleUpperCase('en-US'))
-    .join('') || '?';
 
 /** The address of the photo of the person `code` names, at its `version`, which it carries. */
 const personPhoto = (code: string, version: string) =>
@@ -13,8 +7,8 @@ const personPhoto = (code: string, version: string) =>
 
 /**
  * A person: the photo of the person `code` names, at the version `photo` names, once it nears
- * the screen, and their initials until it comes or without one. Its owner's `className` sizes
- * and colors it.
+ * the screen, and their initials in their tone until it comes or without one. Its owner's
+ * `className` sizes it.
  */
 export function PersonAvatar({
   name,
@@ -33,7 +27,7 @@ export function PersonAvatar({
   return (
     <span
       ref={box}
-      className={className ? `person-avatar ${className}` : 'person-avatar'}
+      className={`person-avatar ${personTone(name)}${className ? ` ${className}` : ''}`}
       aria-hidden="true"
     >
       {src ? <img src={src} alt="" onError={lost} /> : initials(name)}

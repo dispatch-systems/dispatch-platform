@@ -1,5 +1,6 @@
 import { CircleCheck, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { initials, personTone } from '../lib/avatar.js';
 import { dateFormatter } from '../lib/date-format.js';
 import './widget.css';
 
@@ -29,14 +30,6 @@ export const widgetDay = (day: string, weekday = false) =>
     day: 'numeric',
     ...(weekday ? { weekday: 'short' } : {}),
   }).format(new Date(day + 'T12:00:00Z'));
-
-/** A name's initials, from its first two words. */
-export const initials = (name: string) =>
-  name
-    .split(' ')
-    .slice(0, 2)
-    .map((word) => word[0])
-    .join('');
 
 /**
  * A widget: a link to what it shows on its owner's page, filling its cell, under its header of
@@ -117,29 +110,31 @@ export const WidgetList = ({ children }: { children: ReactNode }) => (
 export type WidgetTone = 'good' | 'warn' | 'bad';
 
 /**
- * A row: its `title`, with a `badge` beside it and its `detail` under it, after its `initials`,
- * with what `children` adds at its end, as a `WidgetValue`, `WidgetPill` or `WidgetBar`.
+ * A row: its `title`, with a `badge` beside it and its `detail` under it, after the initials of
+ * the `person` it's about, with what `children` adds at its end, as a `WidgetValue`, `WidgetPill`
+ * or `WidgetBar`.
  */
 export function WidgetRow({
   title,
   badge,
   detail,
-  initials,
+  person,
   tone = 'warn',
   children,
 }: {
   title: ReactNode;
   badge?: ReactNode;
   detail?: ReactNode;
-  initials?: string;
+  /** The name of who it's about, whose initials it shows. */
+  person?: string;
   tone?: WidgetTone;
   children?: ReactNode;
 }) {
   return (
     <li data-tone={tone}>
-      {initials && (
-        <span className="widget-initials" aria-hidden="true">
-          {initials}
+      {person && (
+        <span className={`person-avatar widget-initials ${personTone(person)}`} aria-hidden="true">
+          {initials(person)}
         </span>
       )}
       <span className="widget-row-main">

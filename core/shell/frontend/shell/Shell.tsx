@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { DspView, SessionView, SidebarArrangement } from '../../../accounts/api/index.js';
 import { Brand } from '../runtime/Brand.js';
+import { PersonAvatar } from '../runtime/PersonAvatar.js';
 import { PageBadge } from '../ui/PageBadge.js';
 import { Popover } from '../ui/Popover.js';
 import { SidebarHead } from '../ui/SidebarHead.js';
@@ -432,10 +433,7 @@ export function Shell({
             label="Account menu"
             trigger={
               <>
-                <span className="avatar">
-                  {session.user.firstName[0]}
-                  {session.user.lastName[0]}
-                </span>
+                <PersonAvatar name={name} className="avatar" />
                 <span className="account-copy">
                   <strong>{name}</strong>
                   <span>

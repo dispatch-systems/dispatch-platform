@@ -138,8 +138,6 @@
 .employee-avatar {
   width: 32px;
   height: 32px;
-  background: var(--muted);
-  color: var(--muted-foreground);
   font-size: 11px;
   font-weight: 600;
 }
@@ -154,8 +152,6 @@
 .employee-detail-heading .employee-avatar {
   width: 40px;
   height: 40px;
-  background: var(--selection);
-  color: var(--primary);
   font-size: 13px;
 }
 .employee-detail-heading .status-indicator {
