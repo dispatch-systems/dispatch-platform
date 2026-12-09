@@ -16,9 +16,11 @@ export const providerName = (kind: Job['kind']) => {
 /** What an attempt of a job of `kind` collected, by the count its collection keeps, as
  * "128 itineraries": nothing before it has counted. */
 export const collected = (kind: Job['kind'], attempt: JobMetrics) => {
-  const counted = collectionOf(kind)?.counted;
-  const count = counted && attempt[counted];
-  return count == null ? undefined : `${count} ${counted}`;
+  const collection = collectionOf(kind);
+  const count = collection && attempt[collection.counted];
+  return count == null
+    ? undefined
+    : `${count} ${count === 1 ? collection.unit : collection.counted}`;
 };
 /** What one unit of a run's workload is, for the per-item comparison. */
 export const unit = (kind: Job['kind']) => collectionOf(kind)?.unit ?? 'item';
