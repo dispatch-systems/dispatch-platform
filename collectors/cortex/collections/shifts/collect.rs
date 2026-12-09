@@ -158,8 +158,7 @@ impl Driver {
         )
         .await?;
         turn.finished();
-        run.progress(95, "Validating the shifts".into())
-            .await?;
+        run.progress(95, "Validating the shifts".into()).await?;
         let capture = Capture {
             version: 1,
             collection: Collection::Shifts,
