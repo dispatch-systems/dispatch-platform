@@ -184,15 +184,7 @@ async fn a_text_asked_for_is_handed_once_at_a_phones_pace_and_fails_once_none_to
     let (at_dsp, failed) = (dsp.clone(), second);
     state
         .run(move |db| {
-            let code = dispatch_core::foundation::crypto::sha("second-phone");
-            let owner = dispatch_core::testing::a_user(db);
-            db.phones_new_pairing(&at_dsp, None, &owner, &code, removed)?;
-            let pairing = crate::backend::phone::storage::Pairing {
-                number: "+12065550101",
-                model: "Pixel 8a",
-                app_version: "1.0.0",
-            };
-            db.phones_pair(&at_dsp, &code, "second-key", &pairing, removed)?;
+            support::pair_own(db, &at_dsp, "+12065550101");
             let error = outbox::retry(db, &at_dsp, &failed, removed).unwrap_err();
             assert_eq!(error.code.as_str(), "phones_none");
             // Another automation's same key is another text, which this one's never reads.
