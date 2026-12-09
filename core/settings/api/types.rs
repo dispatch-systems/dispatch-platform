@@ -106,12 +106,8 @@ pub enum SettingsKind {
         options: Vec<SettingsOption>,
         none: Option<String>,
     },
-    /// Several of its options' values, kept in their order, or in the member's when
-    /// `ordered`.
-    Many {
-        options: Vec<SettingsOption>,
-        ordered: bool,
-    },
+    /// Several of its options' values, kept in their order.
+    Many { options: Vec<SettingsOption> },
     /// A whole number from `min` to `max`, or `null` when it may be none, which reads as
     /// `none`; `presets` are offered beside any other.
     Number {

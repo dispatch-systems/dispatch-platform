@@ -143,7 +143,6 @@ impl Server {
         config.development = true;
         config.fixture = true;
         config.environment = Environment::Preview;
-        config.standalone = true;
         config.dashboard = dashboard;
         config.port = port;
         config.origin = origin.clone();

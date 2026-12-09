@@ -53,8 +53,7 @@ pub use switches::{Sub, Switch, custom, mandatory, optional, sub, tab};
 pub use upkeep::{Maintenance, Upkeep};
 
 use crate::{
-    Result,
-    db::{Migrations, OwnMigrations, Store},
+    db::{Migrations, OwnMigrations},
     server::{
         cache::{Cached, DataDomain},
         http::Route,
@@ -167,8 +166,6 @@ pub struct Feature {
     pub place: u16,
     /// Identifiers migrated at startup and rejected by current readers.
     pub retired_identifiers: &'static [(&'static str, &'static str)],
-    /// Owner storage import, before collector storage is opened.
-    pub upgrade_storage: Option<fn(&Store, &str) -> Result<()>>,
     /// The features and collectors it uses, by name, beyond the collectors whose
     /// collections it keeps.
     pub depends_on: &'static [&'static str],
@@ -273,7 +270,6 @@ pub const fn feature(name: &'static str) -> Feature {
         owner: None,
         place: u16::MAX,
         retired_identifiers: &[],
-        upgrade_storage: None,
         depends_on: &[],
         switch: switches::UNDECLARED,
         subfeatures: &[],
