@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, RefreshCw, Settings2 } from 'lucide-react';
 import type { DspView } from '../../../core/accounts/api/index.js';
 import { navigate } from '../../../core/shell/frontend/runtime/navigation.js';
 import { inspectionDate, inspectionWeekday, weekStart, type VehicleClass } from './dvic.js';
-import { shiftDate } from '../../../core/shell/frontend/lib/day.js';
+import { addDays } from '../../../core/shell/frontend/lib/calendar.js';
 import { time } from '../../../core/shell/frontend/lib/format.js';
 import {
   ErrorBox,
@@ -48,7 +48,7 @@ export function DvicPage({ view }: { view: DspView }) {
             className="icon-button"
             aria-label="Previous week"
             disabled={!dvic.status.data || dvic.start <= '2000-01-02'}
-            onClick={() => dvic.selectWeek(shiftDate(dvic.start, -7))}
+            onClick={() => dvic.selectWeek(addDays(dvic.start, -7))}
           >
             <ChevronLeft size={16} />
           </button>
@@ -59,7 +59,7 @@ export function DvicPage({ view }: { view: DspView }) {
             className="icon-button"
             aria-label="Next week"
             disabled={!dvic.status.data || dvic.end >= dvic.today}
-            onClick={() => dvic.selectWeek(shiftDate(dvic.start, 7))}
+            onClick={() => dvic.selectWeek(addDays(dvic.start, 7))}
           >
             <ChevronRight size={16} />
           </button>

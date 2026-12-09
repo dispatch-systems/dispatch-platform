@@ -9,7 +9,8 @@ import type {
 } from '../../api/index.js';
 import { personTitles } from '../../../../core/manifest/api/generated/people-data.js';
 import { dateFormatter } from '../../../../core/shell/frontend/lib/date-format.js';
-import { localDate, shiftDate } from '../../../../core/shell/frontend/lib/day.js';
+import { addDays } from '../../../../core/shell/frontend/lib/calendar.js';
+import { localDate } from '../../../../core/shell/frontend/lib/day.js';
 import { phoneText } from '../../../../core/shell/frontend/lib/format.js';
 
 // How the page words times, waits, files and people, in the DSP's timezone so everyone reads one
@@ -24,7 +25,7 @@ function daysBack(at: number, timeZone: string, now: number) {
   const day = localDate(timeZone, new Date(at));
   const today = localDate(timeZone, new Date(now));
   let back = 0;
-  while (back < 7 && shiftDate(today, -back) !== day) back++;
+  while (back < 7 && addDays(today, -back) !== day) back++;
   return { back, sameYear: day.slice(0, 4) === today.slice(0, 4) };
 }
 /** "Oct 15", with its year outside this one. */
@@ -67,7 +68,7 @@ export function workdayLabel(day: string, timeZone: string, now = Date.now()) {
     timeZone: 'UTC',
   }).format(Date.UTC(year, month - 1, date));
   if (day === today) return `Today · ${shown}`;
-  if (day === shiftDate(today, -1)) return `Yesterday · ${shown}`;
+  if (day === addDays(today, -1)) return `Yesterday · ${shown}`;
   return shown;
 }
 
