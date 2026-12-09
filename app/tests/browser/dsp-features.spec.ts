@@ -300,11 +300,12 @@ test('the platform puts a feature in beta at a DSP, and only the testers it adds
 
   // Removed, they leave the list at once and stay gone while another's removal still saves,
   // though the testers are read again meanwhile, and lose it again. The DSP has one member, so
-  // what is read here gains a second tester, Morgan Lane, whose removal waits on the test; and
+  // what is read here gains a second tester, Morgan Lane, whose removal the test answers; and
   // the reading asked for before either removal, answered between them, a third, Riley Stone,
   // who shows once it has drawn.
   const reading = '**/api/platform/dsps/*/beta-testers';
-  const removing = '**/beta-testers/usr_morgan/remove';
+  const removing = '**/beta-testers/*/remove';
+  let jordan: BetaMember | undefined;
   let late = false;
   let morgan = true;
   let asked = () => {};
@@ -317,8 +318,8 @@ test('the platform puts a feature in beta at a DSP, and only the testers it adds
     late = false;
     const response = await route.fetch();
     const read = (await response.json()) as DspBetaTesters;
-    const jordan = read.members.find((each) => each.name === 'Jordan Ellis')!;
-    const another = (id: string, name: string): BetaMember => ({ ...jordan, id, name });
+    jordan ??= read.members.find((each) => each.name === 'Jordan Ellis')!;
+    const another = (id: string, name: string): BetaMember => ({ ...jordan!, id, name });
     if (stale) {
       asked();
       await answered;
@@ -334,10 +335,16 @@ test('the platform puts a feature in beta at a DSP, and only the testers it adds
       } satisfies DspBetaTesters,
     });
   });
-  let release = () => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
+  let first = () => {};
+  const firstHeld = new Promise<void>((resolve) => (first = resolve));
+  let second = () => {};
+  const secondHeld = new Promise<void>((resolve) => (second = resolve));
   await page.route(removing, async (route) => {
-    await held;
+    if (!route.request().url().includes('usr_morgan')) {
+      await firstHeld;
+      return route.continue();
+    }
+    await secondHeld;
     await route.fulfill({ json: { members: [] } satisfies DspBetaTesters });
   });
   const readAgain = () =>
@@ -349,16 +356,17 @@ test('the platform puts a feature in beta at a DSP, and only the testers it adds
   await waiting;
   await testers.getByRole('button', { name: 'Remove Jordan Ellis' }).click();
   await expect(testers).not.toContainText('Jordan Ellis');
-  await expect(page.getByText('Jordan Ellis removed from beta testers')).toBeVisible();
   await testers.getByRole('button', { name: 'Remove Morgan Lane' }).click();
   await expect(testers).not.toContainText('Morgan Lane');
+  first();
+  await expect(page.getByText('Jordan Ellis removed from beta testers')).toBeVisible();
   answer();
   await expect(testers).toContainText('Riley Stone');
   await expect(testers).not.toContainText('Jordan Ellis');
   await expect(testers).not.toContainText('Morgan Lane');
   // The last removal done, the testers are read again, as they are.
   morgan = false;
-  release();
+  second();
   await expect(page.getByText('Morgan Lane removed from beta testers')).toBeVisible();
   await expect(testers).not.toContainText('Riley Stone');
   await page.unroute(removing);
