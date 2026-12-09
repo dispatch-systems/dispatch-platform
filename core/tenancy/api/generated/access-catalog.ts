@@ -1,5 +1,5 @@
 // Generated from backend feature, collector and permission catalogs.
-// Run `npm run contracts:generate` after changing them.
+// Run `dispatchdev generate` after changing them.
 export const pages = [
   "home",
   "timecard",
