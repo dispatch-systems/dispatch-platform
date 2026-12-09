@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowLeft, Plus } from 'lucide-react';
 import type { DspView } from '../../../core/accounts/api/index.js';
 import { useHashQuery } from '../../../core/shell/frontend/runtime/navigation.js';
@@ -25,7 +25,7 @@ function Heading({
   children?: ReactNode;
 }) {
   return (
-    <div className="page-heading">
+    <div className="page-heading automations-heading">
       <div className="automations-title">
         <button type="button" className="icon-button" aria-label="Back" onClick={onBack}>
           <ArrowLeft size={18} />
@@ -40,8 +40,9 @@ function Heading({
 export function AutomationsPage({ view }: { view: DspView }) {
   const { data, error, refresh } = useAutomations();
   const [at, setAt] = useHashQuery(showing);
-  // A switch shows where it was put at once, until the list read again says the same.
+  // A switch shows where it was put at once, until the list is read again.
   const [switched, setSwitched] = useState<Record<string, boolean>>({});
+  useEffect(() => setSwitched({}), [data]);
   const manages = can(view, 'automations.manage');
   const zone = view.dsp.timezone;
   const go = (next: Showing) => {
@@ -58,9 +59,10 @@ export function AutomationsPage({ view }: { view: DspView }) {
     try {
       const { sendAt, backups, message } = automation;
       await saveAutomation(automation.id, { enabled, sendAt, backups, message });
-      await refresh();
-    } finally {
+      refresh();
+    } catch (failure) {
       setSwitched(({ [automation.id]: _, ...rest }) => rest);
+      throw failure;
     }
   });
   return (
@@ -104,15 +106,17 @@ export function AutomationsPage({ view }: { view: DspView }) {
         const from = open && template(open.template);
         if (open && from) {
           const tabs = manages && (
-            <Tabs
-              label={open.name}
-              value={at.view}
-              onChange={(next) => go({ view: next as 'edit' | 'history', id: open.id })}
-              items={[
-                ['edit', 'Setup'],
-                ['history', 'History'],
-              ]}
-            />
+            <div className="automations-tabs">
+              <Tabs
+                label={open.name}
+                value={at.view}
+                onChange={(next) => go({ view: next as 'edit' | 'history', id: open.id })}
+                items={[
+                  ['edit', 'Setup'],
+                  ['history', 'History'],
+                ]}
+              />
+            </div>
           );
           return at.view === 'edit' && manages ? (
             <Editor
@@ -120,18 +124,19 @@ export function AutomationsPage({ view }: { view: DspView }) {
               template={from}
               automation={open}
               heading={(actions) => (
-                <Heading title={open.name} onBack={back}>
+                <>
+                  <Heading title={open.name} onBack={back}>
+                    {actions}
+                  </Heading>
                   {tabs}
-                  {actions}
-                </Heading>
+                </>
               )}
               onDone={done}
             />
           ) : (
             <>
-              <Heading title={open.name} onBack={back}>
-                {tabs}
-              </Heading>
+              <Heading title={open.name} onBack={back} />
+              {tabs}
               <History id={open.id} zone={zone} />
             </>
           );

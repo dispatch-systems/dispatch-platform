@@ -4,6 +4,19 @@
   gap: 12px;
   display: flex;
 }
+.automations-heading {
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+.automations-heading .heading-actions {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  display: flex;
+}
+.automations-tabs {
+  margin-bottom: 24px;
+}
 .automations-grid {
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
   gap: 20px;
@@ -175,7 +188,7 @@ button.automations-new {
 }
 .automations-row {
   min-height: 64px;
-  padding: 0 22px;
+  padding: 12px 22px;
   border-bottom: 1px solid var(--border);
   color: var(--muted-foreground);
   flex-wrap: wrap;

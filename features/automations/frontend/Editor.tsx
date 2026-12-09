@@ -136,7 +136,7 @@ export function Editor({
     if (automation) await deleteAutomation(automation.id);
     onDone();
   });
-  const texted = preview?.people.filter((person) => person.hasNumber) ?? [];
+  const people = preview?.people ?? [];
   return (
     <>
       {heading(
@@ -206,8 +206,8 @@ export function Editor({
             </label>
           </div>
           <div className="automations-thread">
-            {texted.length > 0 && <p>Today · {clockTime(sendAt)}</p>}
-            {texted.slice(0, SHOWN).map((person, index) => (
+            {people.length > 0 && <p>Today · {clockTime(sendAt)}</p>}
+            {people.slice(0, SHOWN).map((person, index) => (
               <div key={index} className="automations-got">
                 <span>
                   {person.name}
@@ -221,7 +221,7 @@ export function Editor({
                 <div className="automations-bubble">{person.text}</div>
               </div>
             ))}
-            {texted.length > SHOWN && <p className="more">and {texted.length - SHOWN} more</p>}
+            {people.length > SHOWN && <p className="more">and {people.length - SHOWN} more</p>}
           </div>
           <MessageBox
             value={message}

@@ -1,10 +1,35 @@
 import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
 
-// The seeded DSP has every feature switched on, and its owner holds every permission.
+// The seeded DSP has every feature switched on, its owner holds every permission, and it starts
+// with a Shift reminder, off.
 
-test('Automations opens from the sidebar of a DSP that has it', async ({ page }) => {
+test('an automation is made from a template, and the list shows it switched on', async ({
+  page,
+}) => {
   await login(page);
   await openDsp(page, 'Northline Logistics');
   await page.getByRole('link', { name: 'Automations', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Automations', level: 1 })).toBeVisible();
+  const switches = page.getByRole('switch', { name: 'Shift reminder on' });
+  await expect(switches).toHaveCount(1);
+  await expect(switches).not.toBeChecked();
+
+  await page.getByRole('button', { name: 'New automation' }).first().click();
+  await expect(page.getByRole('heading', { name: 'New automation', level: 1 })).toBeVisible();
+  await page.getByRole('button', { name: 'Use' }).click();
+  await expect(page.getByRole('heading', { name: 'Shift reminder', level: 1 })).toBeVisible();
+  await page.getByRole('combobox', { name: 'To' }).selectOption('backups');
+  await page.getByRole('button', { name: 'Save' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Automations', level: 1 })).toBeVisible();
+  await expect(switches).toHaveCount(2);
+  await expect(page.getByText('Everyone scheduled tomorrow and backups')).toBeVisible();
+  await expect(switches.last()).toBeChecked();
+
+  // A switch on its card turns it off at once, and it stays off.
+  await switches.last().click();
+  await expect(switches.last()).not.toBeChecked();
+  await page.reload();
+  await expect(switches).toHaveCount(2);
+  await expect(page.getByRole('switch', { checked: true })).toHaveCount(0);
 });

@@ -12,7 +12,12 @@ test('an automation is made from a template, changed, switched and deleted by th
   await owner.select(north.id);
   const overview = await owner.get(route);
   assert.equal(overview.status, 200, overview.body);
-  assert.deepEqual(overview.value.automations, []);
+  // The demo DSP starts with a Shift reminder, off.
+  const kept = overview.value.automations;
+  assert.deepEqual(
+    kept.map((each: { name: string; enabled: boolean }) => [each.name, each.enabled]),
+    [['Shift reminder', false]],
+  );
   const [template] = overview.value.templates;
   assert.equal(template.id, 'shift_reminder');
   assert.match(template.sample, /^Hi Aisha, you're scheduled tomorrow, Thursday\./);
@@ -57,6 +62,6 @@ test('an automation is made from a template, changed, switched and deleted by th
   assert.equal((await member.post(`${route}/${added.value.id}/delete`, {})).status, 403);
 
   assert.equal((await owner.post(`${route}/${added.value.id}/delete`, {})).status, 200);
-  assert.deepEqual((await owner.get(route)).value.automations, []);
+  assert.deepEqual((await owner.get(route)).value.automations, kept);
   assert.equal((await owner.get(`${route}/${added.value.id}/runs`)).status, 404);
 });
