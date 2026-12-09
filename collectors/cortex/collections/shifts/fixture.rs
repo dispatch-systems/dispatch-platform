@@ -1,5 +1,5 @@
-//! What fixture mode collects: a small made-up week at the station, a few drivers on the
-//! shifts a DSP runs, a backup and a day off.
+//! What fixture mode collects: two small made-up weeks at the station, alike, a few drivers
+//! on the shifts a DSP runs, a backup and a day off.
 use super::capture::{Assignment, Capture, Collection, Request};
 use dispatch_core::{Result, db::now};
 use jiff::ToSpan;
@@ -66,19 +66,20 @@ const ROSTER: [(&str, &str, [Day; 7]); 4] = [
 pub fn fixture(request: &Request) -> Result<Capture> {
     request.validate()?;
     let started_at = now();
-    let (start, end) = request.week()?;
+    let (start, end) = request.weeks()?;
     let service_area = "area-fixture";
     let mut assignments = Vec::new();
     for (driver_index, (transporter, name, days)) in ROSTER.iter().enumerate() {
         let driver = json!({"driverPersonId": transporter, "driverName": name});
-        for (day_index, day) in days.iter().enumerate() {
+        for (day_index, day) in days.iter().cycle().take(14).enumerate() {
             let Some((shift, start_at, kind)) = day else {
                 continue;
             };
             let date = (start + (day_index as i64).days()).to_string();
             let off = *kind == "TIMEOFF";
             let item = json!({
-                "mappingId": format!("mapping-fixture-{driver_index}-{day_index}"),
+                // By its day, so the next week's read finds the same assignment.
+                "mappingId": format!("mapping-fixture-{driver_index}-{date}"),
                 "mappingDate": date,
                 "serviceAreaId": service_area,
                 "employeeId": format!("E{:04}", driver_index + 1),
