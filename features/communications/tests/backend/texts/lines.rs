@@ -439,9 +439,9 @@ async fn unplaced(state: &Arc<State>, dsp: &str, from: &str, body: &'static str)
         .await
         .unwrap()
 }
-/// An answer to Jordan queued on the line `line`, waiting on its phone: its ID.
-async fn queued(state: &Arc<State>, dsp: &str, line: Option<&str>) -> String {
-    let (at, line) = (dsp.to_owned(), line.map(str::to_owned));
+/// An answer to Jordan queued on the line `line` at `at`, waiting on its phone: its ID.
+async fn queued(state: &Arc<State>, dsp: &str, line: Option<&str>, at: i64) -> String {
+    let (dsp, line) = (dsp.to_owned(), line.map(str::to_owned));
     state
         .run(move |db| {
             let answer = Outgoing {
@@ -452,7 +452,7 @@ async fn queued(state: &Arc<State>, dsp: &str, line: Option<&str>) -> String {
                 by: testing::a_user(db),
                 line,
             };
-            Ok(db.phones_send(&at, &answer, now())?.id)
+            Ok(db.phones_send(&dsp, &answer, at)?.id)
         })
         .await
         .unwrap()
@@ -487,15 +487,15 @@ async fn the_minutes_upkeep_files_and_fails_each_lines_texts_only_while_its_own_
         .await
         .unwrap();
     let upkeep = || (filing::MAINTENANCE.run)(state.clone(), true);
-    // Past each answer's expiry, its phone offline by then.
-    let later = now() + 2 * EXPIRY_MS;
+    // Each answer was queued long enough ago to have expired by now, its phone offline since.
+    let long_ago = now() - 2 * EXPIRY_MS;
     let failed = Some(PHONE_OFFLINE.to_owned());
 
     // With Dispatch Phone off, its own line's text and answer wait, and the Front Desk's are filed,
     // its answer as it fails.
     let (our_answer, their_answer) = (
-        queued(&state, &dsp, None).await,
-        queued(&state, &dsp, Some(DESK.id)).await,
+        queued(&state, &dsp, None, long_ago).await,
+        queued(&state, &dsp, Some(DESK.id), long_ago).await,
     );
     support::switch(&state, &dsp, crate::FEATURE.switch.id, false).await;
     let (our_text, their_text) = (
@@ -503,7 +503,6 @@ async fn the_minutes_upkeep_files_and_fails_each_lines_texts_only_while_its_own_
         unplaced(&state, &dsp, &desk, "About my paycheck").await,
     );
     upkeep().await;
-    filing::expire(&state, &dsp, later).await.unwrap();
     assert_eq!(
         kept_as(
             &state,
@@ -524,10 +523,9 @@ async fn the_minutes_upkeep_files_and_fails_each_lines_texts_only_while_its_own_
     support::switch(&state, &dsp, DESK.id, false).await;
     let (their_next, their_last) = (
         unplaced(&state, &dsp, &desk, "It's short this week").await,
-        queued(&state, &dsp, Some(DESK.id)).await,
+        queued(&state, &dsp, Some(DESK.id), long_ago).await,
     );
     upkeep().await;
-    filing::expire(&state, &dsp, later).await.unwrap();
     assert_eq!(
         kept_as(
             &state,

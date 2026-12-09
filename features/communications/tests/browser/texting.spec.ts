@@ -1236,6 +1236,8 @@ test('a large photo goes by text as a JPEG the size its phone sends, uploaded in
   expect([sent.get('name'), sent.get('type')]).toEqual(['dock.jpg', 'image/jpeg']);
   const bytes = upload.postDataBuffer()!;
   expect(bytes.length).toBeLessThan(original.length);
+  // A JPEG's first bytes, whatever its name and type say.
+  expect([...bytes.subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
   const side = await page.evaluate(async (jpeg) => {
     const bytes = Uint8Array.from(atob(jpeg), (letter) => letter.charCodeAt(0));
     const bitmap = await createImageBitmap(new Blob([bytes]));
