@@ -849,6 +849,9 @@ pub(crate) fn add_filing(db: &Db) -> Result<()> {
         "TEXT REFERENCES communications_text_conversations (id)",
     )?;
     add_column(db, "phones_texts", "sender_name", "TEXT")?;
+    // Settling, below, reads the automation a text was sent for, which a database this old gets
+    // only with migration 28: added here first, which that one then finds done.
+    add_column(db, "phones_texts", "automation", "TEXT")?;
     add_column(db, "phones_texts", "blocked", "INTEGER NOT NULL DEFAULT 0")?;
     add_column(db, "phones_texts", "done_at", "INTEGER")?;
     add_column(db, "phones_texts", "done_by", "TEXT")?;
