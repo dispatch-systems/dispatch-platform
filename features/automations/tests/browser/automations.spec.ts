@@ -19,11 +19,14 @@ test('an automation is made from a template, and the list shows it switched on',
   await page.getByRole('button', { name: 'Use' }).click();
   await expect(page.getByRole('heading', { name: 'Shift reminder', level: 1 })).toBeVisible();
   await page.getByRole('combobox', { name: 'To' }).selectOption('backups');
+  // Its time is picked from a menu of quarter hours.
+  await page.getByRole('combobox', { name: 'Time' }).selectOption({ label: '7:15 PM' });
   await page.getByRole('button', { name: 'Save' }).click();
 
   await expect(page.getByRole('heading', { name: 'Automations', level: 1 })).toBeVisible();
   await expect(switches).toHaveCount(2);
   await expect(page.getByText('Everyone scheduled tomorrow and backups')).toBeVisible();
+  await expect(page.getByText('7:15 PM')).toBeVisible();
   await expect(switches.last()).toBeChecked();
 
   // A switch on its card turns it off at once, and it stays off.

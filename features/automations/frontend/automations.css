@@ -216,8 +216,7 @@ button.automations-new {
   gap: 8px;
   display: inline-flex;
 }
-.automations-choice select,
-.automations-choice input {
+.automations-choice select {
   width: auto;
   height: 34px;
   min-height: 0;

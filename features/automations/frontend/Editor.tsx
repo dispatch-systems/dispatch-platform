@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CalendarClock, Repeat, Send, Smartphone } from 'lucide-react';
+import { CalendarClock, Clock, Repeat, Send, Smartphone } from 'lucide-react';
 import { PersonAvatar } from '../../../core/shell/frontend/runtime/PersonAvatar.js';
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
 import { useLeaveGuard, type Leave } from '../../../core/shell/frontend/runtime/leave.js';
@@ -19,7 +19,7 @@ import {
 import type { Automation, Phone, Preview, Template } from '../api/index.js';
 import { audience } from './AutomationList.js';
 import { MessageBox } from './MessageBox.js';
-import { clockTime, fullDay, phoneNumber } from './format.js';
+import { clockTime, fullDay, phoneNumber, sendTimes } from './format.js';
 
 /** How many of tomorrow's people are listed before Show all, and how many texts are shown. */
 const LISTED = 12;
@@ -276,13 +276,18 @@ export function Editor({
             </span>
             at
             <label className="automations-choice">
-              <input
-                type="time"
+              <Clock size={16} />
+              <select
                 aria-label="Time"
                 value={sendAt}
-                required
-                onChange={(event) => event.target.value && setSendAt(event.target.value)}
-              />
+                onChange={(event) => setSendAt(event.target.value)}
+              >
+                {sendTimes(start.sendAt).map((time) => (
+                  <option key={time} value={time}>
+                    {clockTime(time)}
+                  </option>
+                ))}
+              </select>
             </label>
           </div>
           <div className="automations-thread">
