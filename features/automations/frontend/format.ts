@@ -13,6 +13,17 @@ export function clockTime(time: string) {
   const [hour = 0, minute = 0] = time.split(':').map(Number);
   return `${((hour + 11) % 12) + 1}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`;
 }
+/** How far apart the times offered are, in minutes. */
+const STEP = 15;
+/** The times of day one may be sent at, as HH:MM, earliest first: every quarter hour, and `kept`,
+ * a time already chosen, where it is none of them. */
+export function sendTimes(kept: string) {
+  const offered = Array.from({ length: (24 * 60) / STEP }, (_, index) => {
+    const minutes = index * STEP;
+    return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+  });
+  return offered.includes(kept) ? offered : [...offered, kept].sort();
+}
 
 const dayOf = (zone: string, at: number) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(at);
