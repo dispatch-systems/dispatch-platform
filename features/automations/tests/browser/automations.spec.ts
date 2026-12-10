@@ -26,7 +26,7 @@ test('an automation is made from a template, and the list shows it switched on',
   await expect(page.getByRole('heading', { name: 'Automations', level: 1 })).toBeVisible();
   await expect(switches).toHaveCount(2);
   await expect(page.getByText('Everyone scheduled tomorrow and backups')).toBeVisible();
-  await expect(page.getByText('7:15 PM')).toBeVisible();
+  await expect(page.getByText('Every day at 7:15 PM')).toBeVisible();
   await expect(switches.last()).toBeChecked();
 
   // A switch on its card turns it off at once, and it stays off.
