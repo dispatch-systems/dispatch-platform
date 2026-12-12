@@ -177,6 +177,7 @@ pub fn preview(
                 photo: person.photo,
             })
             .collect(),
+        example: written(message, &sample()),
     })
 }
 

@@ -114,6 +114,8 @@ pub struct Preview {
     /// Whether Schedules has read a schedule holding it: `people` is empty while it hasn't.
     pub read: bool,
     pub people: Vec<PreviewPerson>,
+    /// How the message reads with the sample's words, shown while `people` is empty.
+    pub example: String,
 }
 
 #[derive(Clone, Debug, Serialize)]

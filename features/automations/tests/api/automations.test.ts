@@ -66,6 +66,8 @@ test('an automation is made from a template, changed, tested, switched and delet
   );
   assert.equal(preview.status, 200, preview.body);
   assert.match(preview.value.day, /^\d{4}-\d{2}-\d{2}$/);
+  // With no one to write to, it reads as it would to the sample's person.
+  assert.deepEqual([preview.value.people, preview.value.example], [[], 'Hi Aisha']);
   const history = await owner.get(`${route}/${added.value.id}/runs`);
   assert.deepEqual(history.value, { runs: [] });
 
