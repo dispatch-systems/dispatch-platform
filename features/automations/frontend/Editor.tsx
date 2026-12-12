@@ -193,6 +193,7 @@ export function Editor({
     onDone();
   });
   const people = preview?.people ?? [];
+  const example = people.length === 0 && preview?.example;
   return (
     <>
       {heading(
@@ -291,7 +292,12 @@ export function Editor({
             </label>
           </div>
           <div className="automations-thread">
-            {people.length > 0 && <p>Today · {clockTime(sendAt)}</p>}
+            {(people.length > 0 || example) && <p>Today · {clockTime(sendAt)}</p>}
+            {example && (
+              <div className="automations-got">
+                <div className="automations-bubble">{example}</div>
+              </div>
+            )}
             {people.slice(0, SHOWN).map((person, index) => (
               <div key={index} className="automations-got">
                 <span>

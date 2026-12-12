@@ -18,6 +18,10 @@ test('an automation is made from a template, and the list shows it switched on',
   await expect(page.getByRole('heading', { name: 'New automation', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: 'Use' }).click();
   await expect(page.getByRole('heading', { name: 'Shift reminder', level: 1 })).toBeVisible();
+  // With nobody scheduled tomorrow, the message reads as one example text.
+  await expect(
+    page.getByText("Hi Aisha, you're scheduled tomorrow, Thursday. Your shift starts at 10:20 AM."),
+  ).toBeVisible();
   await page.getByRole('combobox', { name: 'To' }).selectOption('backups');
   // Its time is picked from a menu of quarter hours.
   await page.getByRole('combobox', { name: 'Time' }).selectOption({ label: '7:15 PM' });
