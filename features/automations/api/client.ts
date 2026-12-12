@@ -21,10 +21,15 @@ const call = wordedApi({
 export const automationsUrl = '/api/dsp/automations';
 /** The DSP's automations, and the templates one is made from. */
 export const useAutomations = () => useData<AutomationsOverview>(automationsUrl);
-/** Whom `message` would go to tomorrow, and how it would read to each. */
+const previewUrl = `${automationsUrl}/preview`;
+/** Whom `message` would go to tomorrow, and how it would read to each: the last one read stays
+ * until the next is. */
 export const usePreview = (message: string, backups: boolean) =>
   useData<Preview>(
-    `${automationsUrl}/preview?${new URLSearchParams({ message, backups: backups ? '1' : '0' })}`,
+    `${previewUrl}?${new URLSearchParams({ message, backups: backups ? '1' : '0' })}`,
+    0,
+    undefined,
+    previewUrl,
   );
 /** The automation's latest runs. */
 export const useHistory = (id: string) =>
