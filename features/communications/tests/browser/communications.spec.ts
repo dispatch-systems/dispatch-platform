@@ -691,7 +691,7 @@ test('on a wide screen a bubble is as wide as chosen, plain lines stay readable,
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-  test('Communications draws by the phone’s own Message display, where Return starts a new line, Send sends, its text size is the phone’s alone, and its header keeps a line each', async ({
+  test('Communications draws by the phone’s own Message display, where Return starts a new line, Send sends, its text size is the phone’s alone, and its header keeps a line', async ({
     page,
     dispatch,
   }) => {
@@ -735,15 +735,17 @@ test.describe('on a phone', () => {
     const casey = page.getByRole('region', { name: 'Casey Rivera' });
     const asked = casey.getByText('Can I swap Saturday?');
     await expect(asked).toHaveCSS('font-size', '20px');
-    // Its header keeps a line each at that size: what they do and where, and Done, by its word.
-    const about = await casey.locator('.thread-head .who small').evaluate((element) => ({
+    // Its header keeps a line at that size: who it's with beside Back, and what they do and where
+    // on a line of its own; under it, Done, by its word.
+    const who = casey.locator('.thread-head .who');
+    const back = (await casey.getByRole('button', { name: 'Back' }).boundingBox())!;
+    expect((await who.boundingBox())!.y).toBeLessThan(back.y + back.height);
+    const about = await who.locator('small').evaluate((element) => ({
       height: element.getBoundingClientRect().height,
       size: parseFloat(getComputedStyle(element).fontSize),
     }));
     expect(about.height).toBeLessThan(about.size * 2);
-    await expect(casey.locator('.thread-head').getByRole('button', { name: 'Done' })).toHaveText(
-      'Done',
-    );
+    await expect(casey.getByRole('button', { name: 'Done' })).toHaveText('Done');
     const box = casey.getByLabel('Message');
     await box.fill('Yes');
     await box.press('Enter');

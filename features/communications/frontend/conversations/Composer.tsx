@@ -337,8 +337,13 @@ export function Composer({
             {to}
           </span>
         )}
-        <button type="submit" className="send-to" disabled={!ready}>
-          {label ?? 'Send'}
+        <button
+          type="submit"
+          className={label ? 'send-to counted' : 'send-to'}
+          aria-label={label ?? 'Send'}
+          disabled={!ready}
+        >
+          <span>{label ?? 'Send'}</span>
           {sending}
         </button>
       </div>

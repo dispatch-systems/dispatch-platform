@@ -240,6 +240,13 @@
     margin-left: auto;
     position: static;
   }
+  /* What's open takes the bar's place (`useCoversBar`), from the top of the window. */
+  .main-area.covered > .topbar {
+    display: none;
+  }
+  .main-area.covered > .page-container {
+    padding-top: 0;
+  }
   .page-container {
     --page-gutter: 24px;
     --page-bottom: 40px;
