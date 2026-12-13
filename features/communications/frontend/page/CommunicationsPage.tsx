@@ -170,9 +170,6 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
     chooseSection,
     showGroup,
   });
-  // On a phone, what's open has the window from its top, the app's bar's place too: its Back
-  // leads to the list, under the bar.
-  useCoversBar(Boolean(reading) && layout === 'phone');
   const drafts = useMemo(() => draftsOf(view.dsp.id, user), [view.dsp.id, user]);
   const now = useNow();
   const today = dayOf(now, timeZone);
@@ -241,6 +238,9 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
   // Slack is Dispatch Phone's own line's to connect.
   const connect =
     own(line) && manages && inbox?.workspaces.length === 0 && inbox.phones.length === 0;
+  // On a phone, what's open has the window from its top, the app's bar's place too, once it's
+  // drawn with its Back, which leads to the list, under the bar.
+  useCoversBar(layout === 'phone' && Boolean(reading) && inbox !== undefined && !connect);
   const unlisted =
     pinnedNow && !shownRows.some((each) => each.row.id === pinnedNow.row.id)
       ? pinnedNow

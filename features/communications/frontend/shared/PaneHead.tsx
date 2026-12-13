@@ -26,7 +26,7 @@ export function PaneHead({
   done,
   next,
   actions,
-  phone = false,
+  phone,
   under,
 }: {
   /** Whom it's with, by their face; none until it's read. */
@@ -53,7 +53,7 @@ export function PaneHead({
   /** What else can be done with it, before Done. */
   actions?: ReactNode;
   /** Whether one pane shows at a time, as on a phone. */
-  phone?: boolean;
+  phone: boolean;
   /** What shows under the head, as whom it's with's other conversations. */
   under?: ReactNode;
 }) {
