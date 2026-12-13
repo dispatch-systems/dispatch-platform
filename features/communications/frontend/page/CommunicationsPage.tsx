@@ -10,6 +10,7 @@ import { navigate, settingsHash } from '../../../../core/shell/frontend/runtime/
 import { can } from '../../../../core/shell/frontend/runtime/permissions.js';
 import { hasFeature } from '../../../../core/shell/frontend/runtime/features.js';
 import { cacheLimits } from '../../../../core/shell/frontend/runtime/data-cache.js';
+import { useCoversBar } from '../../../../core/shell/frontend/runtime/fills.js';
 import { prefetchRouteData } from '../../../../core/shell/frontend/runtime/route-prefetch.js';
 import { settingsPage } from '../../../../core/shell/frontend/runtime/slots.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
@@ -169,6 +170,9 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
     chooseSection,
     showGroup,
   });
+  // On a phone, what's open has the window from its top, the app's bar's place too: its Back
+  // leads to the list, under the bar.
+  useCoversBar(Boolean(reading) && layout === 'phone');
   const drafts = useMemo(() => draftsOf(view.dsp.id, user), [view.dsp.id, user]);
   const now = useNow();
   const today = dayOf(now, timeZone);
@@ -360,6 +364,7 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
                   id={pane.id}
                   listed={listedGroup}
                   workspaces={inbox.workspaces}
+                  phone={layout === 'phone'}
                   docked={docked}
                   drafts={drafts}
                   seen={seenGroup}
@@ -388,6 +393,7 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
                   conversations={inbox.conversations}
                   workspaces={inbox.workspaces}
                   texting={inbox.texting}
+                  phone={layout === 'phone'}
                   docked={docked}
                   kept={kept}
                   drafts={drafts}

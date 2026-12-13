@@ -79,20 +79,37 @@
   height: calc(var(--ui-size) + 2px);
 }
 
+/* On a phone, how long it waits and Done, or Next waiting, at the line's end. */
+.thread-turn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.thread-turn .wait {
+  font-size: calc(var(--small-size) + 1px);
+}
+.thread-turn button {
+  min-height: calc(var(--field-height) - 2px);
+  margin-left: auto;
+  padding-inline: 10px;
+  font-size: var(--ui-size);
+  white-space: nowrap;
+}
+.thread-turn button svg {
+  width: calc(var(--ui-size) + 2px);
+  height: calc(var(--ui-size) + 2px);
+}
+
 @container communications (width < 680px) {
-  /* Who it's with keeps most of the line; what can be done with it goes under them, at the end,
-     where it doesn't fit beside them. */
+  /* Who it's with keeps the line between the way back and what can be done with it, cut short
+     before anything leaves it. */
   .thread-head {
-    flex-wrap: wrap;
-    row-gap: 8px;
-    padding: 10px 12px;
+    padding: 8px 12px;
   }
   .thread-head .who {
-    flex: 1 1 auto;
-    min-width: 55%;
-  }
-  .thread-head .actions {
-    margin-left: auto;
+    flex: 1 1 0;
   }
   .thread-head .actions button {
     white-space: nowrap;

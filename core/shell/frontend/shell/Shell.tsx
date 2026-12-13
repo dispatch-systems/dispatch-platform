@@ -26,7 +26,7 @@ import { SidebarHead } from '../ui/SidebarHead.js';
 import { useFocusTrap } from '../ui/useFocusTrap.js';
 import { dspHash, platformHash } from '../runtime/navigation.js';
 import { usePreference } from '../runtime/preferences.js';
-import { useFillRequested } from '../runtime/fills.js';
+import { useBarCovered, useFillRequested } from '../runtime/fills.js';
 import { sourceLink } from '../lib/source.js';
 import {
   accountActions,
@@ -211,6 +211,7 @@ export function Shell({
   const name = `${session.user.firstName} ${session.user.lastName}`;
   const source = sourceLink(session.source);
   const filled = useFillRequested() || fills;
+  const covered = useBarCovered();
   // The DSP a platform owner is viewing, with the banner over it and its controls in the drawer.
   const viewing = session.user.platformOwner ? view : undefined;
   useEffect(() => {
@@ -502,7 +503,10 @@ export function Shell({
           </Popover>
         </div>
       </aside>
-      <div className={filled ? 'main-area fills' : 'main-area'} inert={mobile}>
+      <div
+        className={['main-area', filled && 'fills', covered && 'covered'].filter(Boolean).join(' ')}
+        inert={mobile}
+      >
         {viewing && (
           <Suspense fallback={null}>
             <DspViewBanner
