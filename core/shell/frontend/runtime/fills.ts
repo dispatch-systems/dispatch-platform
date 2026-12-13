@@ -11,12 +11,12 @@ function request() {
   const listeners = new Set<() => void>();
   return {
     /** Has `part` ask, or no longer. */
-    set(part: object, asks: boolean) {
+    set: (part: object, asks: boolean) => {
       if (asks) asking.add(part);
       else asking.delete(part);
       for (const listener of listeners) listener();
     },
-    subscribe(listener: () => void) {
+    subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
