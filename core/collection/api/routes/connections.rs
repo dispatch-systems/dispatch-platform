@@ -30,7 +30,6 @@ pub fn routes() -> Vec<Route> {
             provider_connection,
         ),
         async_post("/api/dsp/connections/{provider}", MANAGE, save),
-        async_post("/api/dsp/connections/{provider}/save", MANAGE, save),
         async_post("/api/dsp/connections/{provider}/check", MANAGE, check),
         async_post("/api/dsp/connections/{provider}/disable", MANAGE, disable),
         async_post("/api/dsp/connections/{provider}/verify", MANAGE, verify),

@@ -47,11 +47,12 @@ pub fn routes() -> Vec<Route> {
             switch,
         )
         .invalidates_schedules(),
-        write(
+        read(
             "/api/dsp/collectors/{collection}/preview",
             scheduling,
             preview,
-        ),
+        )
+        .post(),
         write(
             "/api/dsp/collectors/{collection}/collect",
             Dsp(COLLECTING.as_str()),
