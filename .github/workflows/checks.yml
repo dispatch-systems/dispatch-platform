@@ -583,9 +583,10 @@ jobs:
         with:
           path: ~/.cache/sccache
           key: dispatch-sccache-scaffold-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}
-  # The Android apps in android/: their unit tests, lint (the dev debug and production release
-  # builds) and debug builds, only when a change touches them or CI's own files (the changes
-  # job), so any other change skips it. Release builds are signed only in relay-dev and
+  # The Android apps in android/: their unit tests, once, since no test differs by the server
+  # or build it is compiled for, lint (the dev debug and production release builds) and debug
+  # builds, only when a change touches them or CI's own files (the changes job), so any other
+  # change skips it. Release builds are signed only in relay-dev and
   # relay-production. A dispatched run always runs it, a release's that names main's too: main's
   # run of the commit tested the apps only if the commit changed them.
   android:
@@ -605,7 +606,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
       - name: Test, lint and build
         working-directory: android
-        run: ./gradlew test lintDevDebug lintProductionRelease assembleDebug
+        run: ./gradlew testDevDebugUnitTest lintDevDebug lintProductionRelease assembleDebug
   # The debug backend and worker, built when the change reaches what they compile from (the
   # changes job), and saved for api and the collectors, which restore it instead of each
   # building their own, and for the build job of the PR's later pushes. Otherwise they restore main's, which main's own run of

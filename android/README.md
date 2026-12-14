@@ -14,7 +14,7 @@ a change touches this folder, and passes at once for any other.
 From this folder, with the SDK at `~/Library/Android/sdk` (`ANDROID_HOME`) and Java 25:
 
 ```sh
-./gradlew test lintDevDebug lintProductionRelease assembleDebug  # what CI runs
+./gradlew testDevDebugUnitTest lintDevDebug lintProductionRelease assembleDebug  # what CI runs
 ```
 
 For local development, open this task's emulator through T3, then run from the checkout:
