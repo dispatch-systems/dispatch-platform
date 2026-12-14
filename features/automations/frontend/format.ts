@@ -1,12 +1,8 @@
+import { addDays } from '../../../core/shell/frontend/lib/calendar.js';
+import { localDate } from '../../../core/shell/frontend/lib/day.js';
 import type { LastRun, TextOutcome, Word } from '../api/index.js';
 
 // How Automations words times, days and how a run went.
-
-/** A phone number as "(425) 555-0142" where it's a US one, else as it is. */
-export function phoneNumber(number: string) {
-  const us = /^\+?1?(\d{3})(\d{3})(\d{4})$/.exec(number);
-  return us ? `(${us[1]}) ${us[2]}-${us[3]}` : number;
-}
 
 /** A time of day written HH:MM, as "6:00 PM". */
 export function clockTime(time: string) {
@@ -25,21 +21,13 @@ export function sendTimes(kept: string) {
   return offered.includes(kept) ? offered : [...offered, kept].sort();
 }
 
-const dayOf = (zone: string, at: number) =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(at);
-const shifted = (day: string, days: number) => {
-  const date = new Date(`${day}T12:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
-};
-
 /** A day, YYYY-MM-DD, beside today in the DSP's own time: "Today", "Yesterday", "Tomorrow", else
  * as "Dec 3". */
 export function dayName(day: string, zone: string, now = Date.now()) {
-  const today = dayOf(zone, now);
+  const today = localDate(zone, new Date(now));
   if (day === today) return 'Today';
-  if (day === shifted(today, -1)) return 'Yesterday';
-  if (day === shifted(today, 1)) return 'Tomorrow';
+  if (day === addDays(today, -1)) return 'Yesterday';
+  if (day === addDays(today, 1)) return 'Tomorrow';
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: 'numeric',
@@ -61,7 +49,7 @@ export function when(at: number, zone: string) {
     minute: '2-digit',
     timeZone: zone,
   }).format(at);
-  return `${dayName(dayOf(zone, at), zone)}, ${time}`;
+  return `${dayName(localDate(zone, new Date(at)), zone)}, ${time}`;
 }
 
 const reasons: Record<string, string> = {
