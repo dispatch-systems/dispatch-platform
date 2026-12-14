@@ -175,8 +175,8 @@ impl Worktree {
                 free(config)? >= LOW_DISK,
                 "Host disk capacity must be restored before creating an isolated support build",
             )?;
-            // A worktree of its own on a new branch, with its packages: from current main, or
-            // from the commit an analysis reads.
+            // A worktree of its own on a new branch: from current main, or from the commit an
+            // analysis reads.
             let at = path.to_str().ok_or("Non-UTF8 worktree path")?;
             let from = match source {
                 Some(sha) => {
@@ -194,11 +194,15 @@ impl Worktree {
                 &["worktree", "add", "-q", "-b", &name, at, &from],
             )
             .await?;
-            command(&path, "npm", &["ci", "--silent"]).await?;
         } else if let Some(sha) = source {
             // Analysis never owns implementation edits. A reopened report may pin a later release.
             command(&path, "git", &["fetch", "origin", sha]).await?;
             command(&path, "git", &["reset", "--hard", sha]).await?;
+        }
+        // Its packages, once: npm writes this file as an install ends, so one that failed or
+        // was cut off, which leaves the worktree behind, is run again at the next claim.
+        if !path.join("node_modules/.package-lock.json").exists() {
+            command(&path, "npm", &["ci", "--silent"]).await?;
         }
         // Offline source checks use the clone's cached secret scanner, which the scan holds to
         // its pinned checksum.
