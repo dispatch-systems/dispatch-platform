@@ -10,7 +10,7 @@ locally the whole suite in sequence:
 | build            | `build [--debug]`                          | The runtime packages: the backend and worker, a PR's the debug ones, and the dashboard.   |
 | checks           | `checks`                                   | Source privacy/secrets, types, formatting, the linter and dashboard logic.                |
 | browser ×6       | `browser <n>/6 [spec]`                     | The browser suite against the packaged runtime.                                           |
-| smoke            | `smoke`                                    | The package's manifest, build paths and budgets, and that it starts, signs in and serves. |
+| smoke            | `smoke`                                    | The package's manifest, build paths, budgets, commit and inventory; it starts and serves. |
 | core-lint        | `core lint`                                | Rust formatting, lints and compile-only operator probes.                                  |
 | core             | `core tests unit`                          | The Rust tests inside the crates, through nextest (`nextest.py`), and the doctests.       |
 | core-integration | `core tests integration`                   | The Rust tests in the crates' `[[test]]` programs, through nextest.                       |
@@ -26,7 +26,7 @@ locally the whole suite in sequence:
 | relay-production |                                            | In a release's run that names its app version, Production's relay app, signed.            |
 | tools            |                                            | The CI and host tools and the assessment fixture, built where their cache lacks them.     |
 | changes          |                                            | Which suites the change can reach (`changes.py`).                                         |
-| publish          |                                            | The package carries the run's commit and a whole inventory; outside a PR, publishes it.   |
+| publish          |                                            | Outside a PR, publishes the package once every suite but the browser one passed.          |
 | platform         |                                            | The gate: the one required check.                                                         |
 
 On a PR, `changes.py` skips a suite when every file the change touches is of a kind it never
@@ -58,10 +58,10 @@ otherwise compiles them itself, beside the `debug` job rather than after it, so 
 suite starts sooner. Only `main`'s runs, a dispatched run and a release's compile the release
 executables.
 
-The gate passes only when every job passed, the relay apps' builds wherever they ran. `publish`
+The gate passes only when every job passed, the relay apps' builds wherever they ran. `smoke`
 is the one that finds the package to carry the run's own commit and a complete inventory
-(`ci-verify.py`, which runs `dispatch-host ci verify`), once every suite but the browser one
-passed. Outside a PR, where `build` attests the package, it then publishes it as
+(`ci-verify.py`, which runs `dispatch-host ci verify`), before it runs anything of the
+package. Outside a PR, where `build` attests the package, `publish` then publishes it, once every suite but the browser one passed, as
 `dispatch-main-<sha>` for 90 days: the Dev updater installs `main`'s, which carries Dev's app,
 without waiting for the browser suite, the last to end, so Dev can serve a commit whose browser
 tests then fail. A release takes its own run's only once that whole run passed. A release dispatches its own run on a temporary branch
