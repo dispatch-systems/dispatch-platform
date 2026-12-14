@@ -21,6 +21,7 @@ struct Case<'a> {
     shown: bool,
     pull: Option<Pull>,
     pending: Option<Pending>,
+    refused: Option<Refused>,
     progress: Progress,
     why: Option<&'a str>,
 }
@@ -34,6 +35,7 @@ impl Default for Case<'_> {
             shown: false,
             pull: None,
             pending: None,
+            refused: None,
             progress: Progress::NotStarted,
             why: None,
         }
@@ -51,6 +53,7 @@ impl Case<'_> {
             shown: self.shown,
             pull: self.pull.as_ref(),
             pending: self.pending.as_ref(),
+            refused: self.refused.as_ref(),
             progress: &self.progress,
         };
         standing.next(|_| Ok(self.why.map(str::to_owned))).unwrap()
@@ -159,6 +162,27 @@ fn an_open_pr_waits_on_github_until_its_checks_end() {
         (
             vec![
                 ci::restart("change"),
+                "`dispatchdev merge`, once its checks passed".to_owned()
+            ],
+            Whose::Agent
+        )
+    );
+    // Nor do checks start on a workflow file GitHub refused: mending it is the agent's.
+    let refused = Case {
+        refused: Some(Refused {
+            run: 6,
+            file: ".github/workflows/checks.yml".to_owned(),
+        }),
+        ..checks(Some(Check::Missing), None)
+    };
+    assert_eq!(
+        refused.next(),
+        (
+            vec![
+                "https://github.com/dispatch-systems/dispatch-platform/actions/runs/6 says what \
+                 GitHub refused in .github/workflows/checks.yml: fix it, commit, and \
+                 `dispatchdev pr`"
+                    .to_owned(),
                 "`dispatchdev merge`, once its checks passed".to_owned()
             ],
             Whose::Agent

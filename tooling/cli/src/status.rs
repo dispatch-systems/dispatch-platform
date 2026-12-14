@@ -5,7 +5,7 @@
 use crate::{
     Result, Runner,
     change::Repository,
-    ci::{self, Pending},
+    ci::{self, Pending, Refused},
     merge::{self, Check, Pull, short},
     preview::{self, Approval},
     review::{self, Progress, tier::Judged},
@@ -50,6 +50,8 @@ pub struct Change {
     pub pull: Option<Pull>,
     /// How its checks are getting on, while its required one hasn't ended on this commit.
     pub pending: Option<Pending>,
+    /// The workflow file GitHub refused on this commit, which then has no checks.
+    pub refused: Option<Refused>,
     pub progress: Progress,
     /// What comes next, in order.
     pub next: Vec<String>,
@@ -103,6 +105,14 @@ pub fn state(root: &Path, now: SystemTime, runner: &dyn Runner) -> Result<State>
         }
         _ => None,
     };
+    let refused = match &pull {
+        Some(pull)
+            if pull.head == head && pull.required == Some(Check::Missing) && pending.is_none() =>
+        {
+            ci::refused(root, &branch, &head, runner)?
+        }
+        _ => None,
+    };
     let progress = review::progress(root)?;
     let standing = Standing {
         branch: &branch,
@@ -115,6 +125,7 @@ pub fn state(root: &Path, now: SystemTime, runner: &dyn Runner) -> Result<State>
         shown: preview::shown(root, runner)?,
         pull: pull.as_ref(),
         pending: pending.as_ref(),
+        refused: refused.as_ref(),
         progress: &progress,
     };
     let (next, whose) = standing.next(|pull| merge::unreviewed(root, &pull.body, &head, runner))?;
@@ -127,6 +138,7 @@ pub fn state(root: &Path, now: SystemTime, runner: &dyn Runner) -> Result<State>
         approval,
         pull,
         pending,
+        refused,
         progress,
         next,
         whose,
@@ -146,6 +158,7 @@ struct Standing<'a> {
     shown: bool,
     pull: Option<&'a Pull>,
     pending: Option<&'a Pending>,
+    refused: Option<&'a Refused>,
     progress: &'a Progress,
 }
 impl Standing<'_> {
@@ -157,6 +170,8 @@ impl Standing<'_> {
     ) -> Result<(Vec<String>, Whose)> {
         let checked = self.checked;
         let dropped = matches!(self.pending, Some(Pending::Dropped { .. }));
+        // Checks that will not start as things are: the agent's to see to.
+        let stuck = dropped || self.refused.is_some();
         let (next, whose) = match (self.pull, self.dirty, self.pushed) {
             (_, true, _) if checked => (
                 "Commit it, then `dispatchdev check`".to_owned(),
@@ -186,7 +201,7 @@ impl Standing<'_> {
                     // What fails or never starts on GitHub is the agent's to see to, whoever
                     // has the review.
                     Some(why) => match self.progress {
-                        Progress::Prepared(_) if !failed && !dropped => (why, Whose::Reviewers),
+                        Progress::Prepared(_) if !failed && !stuck => (why, Whose::Reviewers),
                         _ => (why, Whose::Agent),
                     },
                     None => match (&pull.required, current) {
@@ -201,7 +216,7 @@ impl Standing<'_> {
                             "GitHub's PR head isn't this commit yet: wait a moment".to_owned(),
                             Whose::Github,
                         ),
-                        (Some(_), _) if dropped => (
+                        (Some(_), _) if stuck => (
                             "`dispatchdev merge`, once its checks passed".to_owned(),
                             Whose::Agent,
                         ),
@@ -213,9 +228,13 @@ impl Standing<'_> {
                 }
             }
         };
-        // A run GitHub dropped comes first: nothing that follows starts the checks.
-        let restart = dropped.then(|| ci::restart(self.branch));
-        Ok((restart.into_iter().chain([next]).collect(), whose))
+        // A workflow file GitHub refused, or a run it dropped, comes first: nothing that
+        // follows starts the checks.
+        let start = match self.refused {
+            Some(refused) => Some(refused.mend()),
+            None => dropped.then(|| ci::restart(self.branch)),
+        };
+        Ok((start.into_iter().chain([next]).collect(), whose))
     }
 }
 
@@ -243,6 +262,7 @@ pub fn run(root: &Path, now: SystemTime, runner: &dyn Runner) -> Result<()> {
         approval,
         pull,
         pending,
+        refused,
         progress,
         next,
         whose: _,
@@ -299,7 +319,11 @@ pub fn run(root: &Path, now: SystemTime, runner: &dyn Runner) -> Result<()> {
                         (_, Some(Pending::Running(waited))) =>
                             format!("running for {}", workspace::duration(*waited)),
                         (Check::Running, None) => "running".to_owned(),
-                        (Check::Missing, None) => "not started".to_owned(),
+                        (Check::Missing, None) => match &refused {
+                            Some(refused) =>
+                                format!("not started, GitHub refused {}", refused.file),
+                            None => "not started".to_owned(),
+                        },
                     }
                 ),
             }

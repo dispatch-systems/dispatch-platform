@@ -126,6 +126,55 @@ pub fn restart(branch: &str) -> String {
          {branch} && gh pr reopen {branch}` starts the checks again on the same commit, once"
     )
 }
+/// A workflow file GitHub refused as a commit has it. It starts no check on that commit then,
+/// and files a failed run of the push under the file's path, whose page alone says why.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub run: u64,
+    pub file: String,
+}
+impl Refused {
+    /// What gets the checks to start.
+    pub fn mend(&self) -> String {
+        format!(
+            "https://github.com/{REPOSITORY}/actions/runs/{} says what GitHub refused in {}: \
+             fix it, commit, and `dispatchdev pr`",
+            self.run, self.file
+        )
+    }
+}
+/// The workflow file GitHub refused as `head`, the pushed head of `branch`, has it, when the
+/// head has no run of the checks for that.
+pub fn refused(
+    root: &Path,
+    branch: &str,
+    head: &str,
+    runner: &dyn Runner,
+) -> Result<Option<Refused>> {
+    let list = [
+        "run",
+        "list",
+        "--branch",
+        branch,
+        "--commit",
+        head,
+        "--event",
+        "push",
+        "--status",
+        "failure",
+        "--json",
+        "databaseId,name",
+    ];
+    let runs: Vec<Value> = serde_json::from_str(&gh(root, &list, runner)?)?;
+    // A run of a file GitHub could read is named as the workflow names itself.
+    Ok(runs.iter().find_map(|run| {
+        let file = run["name"].as_str()?;
+        file.starts_with(".github/workflows/").then_some(Refused {
+            run: run["databaseId"].as_u64()?,
+            file: file.to_owned(),
+        })
+    }))
+}
 /// How the checks on `head`, the pushed head of `branch`'s PR, are getting on at `now`, while
 /// they haven't ended.
 pub fn pending(
@@ -362,7 +411,18 @@ pub fn run(
         writeln!(out, "{}", replaced.line(&head, run.as_ref(), now))?;
     }
     let Some(run) = run else {
-        writeln!(out, "No checks have started on {} yet.", short(&head))?;
+        match refused(root, &branch, &head, runner)? {
+            Some(refused) => {
+                writeln!(
+                    out,
+                    "GitHub refused {} as {} has it, and started no check.",
+                    refused.file,
+                    short(&head)
+                )?;
+                writeln!(out, "{}", workspace::next(&[refused.mend()]))?;
+            }
+            None => writeln!(out, "No checks have started on {} yet.", short(&head))?,
+        }
         return Ok(());
     };
     let pending = (!run.done).then(|| run.pending(now));
