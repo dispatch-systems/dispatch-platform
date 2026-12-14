@@ -2,6 +2,8 @@ import { test as base, expect, type Page } from '@playwright/test';
 import { built, demo, fixture, type FixtureOptions } from './support.js';
 
 export type Dispatch = Awaited<ReturnType<typeof fixture>>;
+/** The server of the test now running: a worker runs one test at a time. */
+let serving: Dispatch | undefined;
 export const test = base.extend<{
   /** Set with `test.use`, or override in `test.extend`, to change the server under test. */
   dispatchOptions: Pick<FixtureOptions, 'seed' | 'env'>;
@@ -33,9 +35,11 @@ export const test = base.extend<{
       ...built,
       env: { ...built.env, ...dispatchOptions.env },
     });
+    serving = app;
     try {
       await use(app);
     } finally {
+      serving = undefined;
       await app.close();
     }
   },
@@ -53,13 +57,26 @@ export async function signIn(page: Page, email = demo.email) {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 /**
- * Open the app and sign in, as the platform owner at the admin's address unless another
- * seeded account is named: the demo member at their DSP's own.
+ * Open the app signed in, as the platform owner at the admin's address unless another seeded
+ * account is named: the demo member at their DSP's own. The session is one the test's server
+ * gave for their password, placed in the browser: only a test about signing in fills the form,
+ * with `signIn`.
  */
 export async function login(page: Page, email = demo.email) {
-  await page.goto('/');
-  if (email === demo.member) await page.goto(dspAddress(page, demo.memberDsp));
-  await signIn(page, email);
+  const { headers } = await serving!.client(email);
+  const address = headers.origin ?? serving!.env.DISPATCH_ORIGIN;
+  const held = headers.cookie!;
+  const cut = held.indexOf('=');
+  await page.context().addCookies([
+    {
+      name: held.slice(0, cut),
+      value: held.slice(cut + 1),
+      url: address,
+      httpOnly: true,
+      sameSite: 'Strict',
+    },
+  ]);
+  await page.goto(address);
 }
 /** The address of the DSP whose short code is `code`, beside the admin's the page is at. */
 export function dspAddress(page: Page, code: string) {

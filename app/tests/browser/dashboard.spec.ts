@@ -501,6 +501,7 @@ test('archived Diagnostics creates a synthetic DSP and excludes Plugins and Back
   page,
 }) => {
   await login(page);
+  await atPage(page, 'platform:dsps');
   await expect(page.getByRole('link', { name: /Plugins|Backups/ })).toHaveCount(0);
   await page.getByRole('link', { name: 'Diagnostics', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Browsers', exact: true })).toContainText(
