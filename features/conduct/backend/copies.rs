@@ -19,18 +19,9 @@ pub(crate) const LIMIT: u64 = 8 * 1024 * 1024;
 /// it's signed, only a member who manages Conduct keeps one, noted in the activity log, and the
 /// copy backed up of the photo before is taken back once the new one is saved. Keeping one
 /// moves the writeup to its next revision, which signing it names, so a sign that read it
-/// before another photo was kept is refused.
+/// before another photo was kept is refused. Asked again under the same `request`, it answers
+/// as it did the first time.
 pub(crate) fn keep(
-    store: &Store,
-    c: &Context,
-    id: &str,
-    revision: i64,
-    bytes: &[u8],
-) -> Result<()> {
-    keep_requested(store, c, id, revision, bytes, None)
-}
-
-pub(crate) fn keep_requested(
     store: &Store,
     c: &Context,
     id: &str,

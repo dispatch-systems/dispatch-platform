@@ -23,12 +23,12 @@ fn uncertain_copy_and_sign_responses_replay_only_the_same_actors_operation() {
     .unwrap();
     let photo = [0xff, 0xd8, 0xff, 0xdb];
     let copy_request = Some("copy-request-123456789");
-    copies::keep_requested(&store, &c, &id, 1, &photo, copy_request).unwrap();
+    copies::keep(&store, &c, &id, 1, &photo, copy_request).unwrap();
     // The upload committed but the caller did not receive it: its retry is a read of the receipt.
-    copies::keep_requested(&store, &c, &id, 1, &photo, copy_request).unwrap();
+    copies::keep(&store, &c, &id, 1, &photo, copy_request).unwrap();
     assert_eq!(read(&store, &c.dsp.id, &id).unwrap().row.revision, 2);
     assert_eq!(
-        copies::keep_requested(&store, &c, &id, 1, &[0xff, 0xd8, 0xff, 0xe0], copy_request)
+        copies::keep(&store, &c, &id, 1, &[0xff, 0xd8, 0xff, 0xe0], copy_request)
             .unwrap_err()
             .code,
         "conduct_request_conflict"
@@ -36,23 +36,23 @@ fn uncertain_copy_and_sign_responses_replay_only_the_same_actors_operation() {
     let mut other = c.clone();
     other.auth.user.id = "another-supervisor".into();
     assert_eq!(
-        copies::keep_requested(&store, &other, &id, 1, &photo, copy_request)
+        copies::keep(&store, &other, &id, 1, &photo, copy_request)
             .unwrap_err()
             .code,
         "conduct_request_conflict"
     );
     let signing = Some("sign-request-123456789");
-    sign_requested(&store, &c, &id, 2, "2026-11-03", TODAY, signing).unwrap();
-    sign_requested(&store, &c, &id, 2, "2026-11-03", TODAY, signing).unwrap();
+    sign(&store, &c, &id, 2, "2026-11-03", TODAY, signing).unwrap();
+    sign(&store, &c, &id, 2, "2026-11-03", TODAY, signing).unwrap();
     assert_eq!(read(&store, &c.dsp.id, &id).unwrap().row.revision, 3);
     assert_eq!(
-        sign_requested(&store, &c, &id, 2, "2026-11-04", TODAY, signing)
+        sign(&store, &c, &id, 2, "2026-11-04", TODAY, signing)
             .unwrap_err()
             .code,
         "conduct_request_conflict"
     );
     assert_eq!(
-        sign_requested(&store, &other, &id, 2, "2026-11-03", TODAY, signing)
+        sign(&store, &other, &id, 2, "2026-11-03", TODAY, signing)
             .unwrap_err()
             .code,
         "conduct_request_conflict"
@@ -66,7 +66,7 @@ fn uncertain_copy_and_sign_responses_replay_only_the_same_actors_operation() {
         TODAY,
     )
     .unwrap();
-    copies::keep_requested(
+    copies::keep(
         &store,
         &c,
         &unsigned,
@@ -126,7 +126,7 @@ fn a_writeup_is_signed_with_a_photo_then_only_its_manager_replaces_that_or_delet
     let written = read(&store, &c.dsp.id, &id).unwrap();
     assert_eq!(written.row.supervisor_name, "Casey Supervisor");
     assert_eq!(written.row.revision, 1);
-    copies::keep(&store, &c, &id, 1, &[0xff, 0xd8, 0xff, 0xdb]).unwrap();
+    copies::keep(&store, &c, &id, 1, &[0xff, 0xd8, 0xff, 0xdb], None).unwrap();
 
     change(
         &store,
@@ -156,7 +156,7 @@ fn a_writeup_is_signed_with_a_photo_then_only_its_manager_replaces_that_or_delet
         "conduct_copy_not_found"
     );
     assert_eq!(
-        copies::keep(&store, &c, &id, 2, &[0xff, 0xd8, 0xff, 0xdb])
+        copies::keep(&store, &c, &id, 2, &[0xff, 0xd8, 0xff, 0xdb], None)
             .unwrap_err()
             .code,
         "conduct_writeup_changed"
@@ -165,27 +165,27 @@ fn a_writeup_is_signed_with_a_photo_then_only_its_manager_replaces_that_or_delet
     // Signed no earlier than it was written, and no later than today.
     for day in ["2026-11-01", "2026-11-09"] {
         assert_eq!(
-            sign(&store, &c, &id, 3, day, TODAY).unwrap_err().code,
+            sign(&store, &c, &id, 3, day, TODAY, None).unwrap_err().code,
             "conduct_signed_date"
         );
     }
     // Nor without a photo of the paper signed.
     assert_eq!(
-        sign(&store, &c, &id, 3, "2026-11-03", TODAY)
+        sign(&store, &c, &id, 3, "2026-11-03", TODAY, None)
             .unwrap_err()
             .code,
         "conduct_copy_required"
     );
     // A photo kept moves the writeup on: a sign that read it before is refused, so nobody signs
     // for a photo someone else chose.
-    copies::keep(&store, &c, &id, 3, &[0xff, 0xd8, 0xff, 0xe0]).unwrap();
+    copies::keep(&store, &c, &id, 3, &[0xff, 0xd8, 0xff, 0xe0], None).unwrap();
     assert_eq!(
-        sign(&store, &c, &id, 3, "2026-11-03", TODAY)
+        sign(&store, &c, &id, 3, "2026-11-03", TODAY, None)
             .unwrap_err()
             .code,
         "conduct_writeup_changed"
     );
-    sign(&store, &c, &id, 4, "2026-11-03", TODAY).unwrap();
+    sign(&store, &c, &id, 4, "2026-11-03", TODAY, None).unwrap();
     let signed = read(&store, &c.dsp.id, &id).unwrap();
     assert_eq!(signed.row.signed_on.as_deref(), Some("2026-11-03"));
     assert_eq!(
@@ -215,12 +215,12 @@ fn a_writeup_is_signed_with_a_photo_then_only_its_manager_replaces_that_or_delet
     member.owner = false;
     member.permissions = vec!["conduct.use".into()];
     assert_eq!(
-        copies::keep(&store, &member, &id, 5, &[0xff, 0xd8, 0xff, 0xe1])
+        copies::keep(&store, &member, &id, 5, &[0xff, 0xd8, 0xff, 0xe1], None)
             .unwrap_err()
             .code,
         "permission_denied"
     );
-    copies::keep(&store, &c, &id, 5, &[0xff, 0xd8, 0xff, 0xe1]).unwrap();
+    copies::keep(&store, &c, &id, 5, &[0xff, 0xd8, 0xff, 0xe1], None).unwrap();
     assert_eq!(
         copies::read(&store, &c.dsp.id, &id).unwrap().1,
         [0xff, 0xd8, 0xff, 0xe1]
