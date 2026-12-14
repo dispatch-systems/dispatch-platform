@@ -280,20 +280,21 @@ where
 /// throttle made longer meanwhile, within all the read may wait on throttling; the attempt
 /// then asks for fewer at once, if the read may still be made. A longer cooldown, or
 /// authority gone while it waited, ends the read as it ends a native one. An attempt that
-/// follows one Cortex was `unavailable` to pauses instead when no cooldown was there to wait
-/// out: a cooldown is the whole wait, and all of it is counted.
+/// follows one Cortex was `unavailable` to starts no sooner than a pause from now: a cooldown
+/// that long is the whole wait, and one that begins during the pause is waited out as well.
 async fn cooled(
     throttle: &Throttle,
     budget: &Mutex<RetryBudget>,
     check: &Check,
     unavailable: bool,
 ) -> Result<()> {
-    let mut waited = false;
-    while throttle.wait(budget).await.map_err(ended)? {
-        waited = true;
-    }
-    if unavailable && !waited {
-        tokio::time::sleep(RETRY_PAUSE).await;
+    let paused = Instant::now() + RETRY_PAUSE;
+    loop {
+        while throttle.wait(budget).await.map_err(ended)? {}
+        if !unavailable || Instant::now() >= paused {
+            break;
+        }
+        tokio::time::sleep_until(paused).await;
     }
     check().await?;
     throttle.gate.narrow();

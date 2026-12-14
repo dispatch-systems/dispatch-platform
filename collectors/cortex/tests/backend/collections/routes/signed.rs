@@ -282,7 +282,9 @@ async fn an_attempt_waits_a_cooldown_out_within_what_the_whole_read_may_wait() {
 }
 
 // Cortex unavailable with no cooldown at the gate is left a moment before the next attempt;
-// a first attempt, or one after a healthy one, starts at once.
+// a first attempt, or one after a healthy one, starts at once. A cooldown another reader's
+// throttle starts during the pause is waited out too, or ends the read when it is past what
+// the read may wait.
 #[tokio::test(start_paused = true)]
 async fn an_attempt_after_an_unavailable_cortex_pauses_when_no_cooldown_is_waited() {
     let throttle = Throttle::of("https://signed-pause.test", "company-1");
@@ -295,4 +297,19 @@ async fn an_attempt_after_an_unavailable_cortex_pauses_when_no_cooldown_is_waite
     cooled(&throttle, &budget, &*holds, true).await.unwrap();
     assert_eq!(started.elapsed(), RETRY_PAUSE);
     assert_eq!(throttle.gate.width(), 4);
+
+    let started = Instant::now();
+    let (waited, ()) = tokio::join!(cooled(&throttle, &budget, &*holds, true), async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        throttle.gate.throttled(Duration::from_secs(10));
+    });
+    waited.unwrap();
+    assert_eq!(started.elapsed(), Duration::from_secs(11));
+    assert_eq!(throttle.gate.width(), 2);
+    let (longer, ()) = tokio::join!(cooled(&throttle, &budget, &*holds, true), async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        throttle.gate.throttled(Duration::from_secs(200));
+    });
+    assert_eq!(longer.unwrap_err().code, "cortex_throttled");
+    assert!(throttle.gate.cooling());
 }
