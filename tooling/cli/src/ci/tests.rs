@@ -310,6 +310,8 @@ struct Pushed {
     newest: String,
     /// What it gives of the newest run that failed.
     failed: String,
+    /// What it gives of the head's own push, when that failed.
+    refused: &'static str,
     jobs: &'static str,
 }
 /// Run 4, on `OLD`, which failed.
@@ -325,6 +327,7 @@ impl Pushed {
                 format!(r#"[{{"databaseId":5,"headSha":"{HEAD}",{fields}}}]"#)
             }),
             failed: if failed { old() } else { "[]".to_owned() },
+            refused: "[]",
             jobs: r#"{"jobs":[{"name":"core","databaseId":9,"conclusion":"success"}]}"#,
         }
     }
@@ -359,6 +362,7 @@ impl Runner for Pushed {
             }
             ["gh", "run", "list", ..] => match (filter("--status"), filter("--commit")) {
                 (Some("failure"), None) => self.failed.clone(),
+                (Some("failure"), Some(HEAD)) => self.refused.to_owned(),
                 (None, Some(OLD)) => old(),
                 (None, Some(_)) => "[]".to_owned(),
                 (None, None) => self.newest.clone(),
@@ -451,6 +455,29 @@ fn ci_says_how_to_start_checks_github_never_started() {
             "  - GitHub refuses to cancel that run or run it again, and it never starts: \
                  `gh pr close change && gh pr reopen change` starts the checks again on the same \
                  commit, once"
+                .to_owned(),
+        ]
+    );
+}
+#[test]
+fn ci_names_a_workflow_file_github_refused() {
+    // GitHub files the push of a workflow file it can't read as a failed run named by the
+    // file's path, beside any other workflow's own failure, and starts no check on the PR.
+    let refused = Pushed {
+        refused: r#"[{"databaseId":7,"name":"Security"},
+            {"databaseId":6,"name":".github/workflows/checks.yml"}]"#,
+        ..Pushed::new(None, false)
+    };
+    assert_eq!(
+        refused.ci(None, UNIX_EPOCH).unwrap(),
+        [
+            "GitHub refused .github/workflows/checks.yml as bbbb111122 has it, and started no \
+                 check."
+                .to_owned(),
+            "Next:".to_owned(),
+            "  - https://github.com/dispatch-systems/dispatch-platform/actions/runs/6 says what \
+                 GitHub refused in .github/workflows/checks.yml: fix it, commit, and \
+                 `dispatchdev pr`"
                 .to_owned(),
         ]
     );
