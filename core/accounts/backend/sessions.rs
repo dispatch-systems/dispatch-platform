@@ -209,13 +209,14 @@ impl Store {
         // its owners and a role a platform owner looks through included, only what is shown,
         // and what is in beta there only if they are one of its beta testers, who hold all of
         // it as well as what their role holds.
+        let stored = self.stored_features(&dsp)?;
         let features = if a.user.platform_owner && a.preview.is_none() {
-            self.features(&dsp.id)?
+            stored.features()
         } else {
             let tester = !a.user.platform_owner && self.beta_tester(&dsp.id, &a.user.id)?;
-            let features = self.shown_features(&dsp.id, tester)?;
+            let features = stored.shown(tester);
             if tester {
-                let beta = self.beta_permissions(&dsp.id, &features)?;
+                let beta = stored.beta_permissions(&features);
                 grant.permissions = crate::tenancy::roles::with(&grant.permissions, &beta);
             }
             features
