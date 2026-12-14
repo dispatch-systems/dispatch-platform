@@ -473,12 +473,14 @@ jobs:
           fetch-depth: 2
       - uses: ./.github/actions/changes
         id: changes
-      # The tests' sandbox installs from apt while the rest sets up, as the API tests' does:
-      # also when nothing of core changed and no test runs, since a step that waits takes no
-      # condition.
+      # The tests' sandbox installs from apt while the rest sets up, as the API tests' does. A
+      # step that waits takes no condition, so the action itself installs nothing when nothing
+      # of core changed.
       - id: sandbox
         background: true
         uses: ./.github/actions/setup-support-sandbox
+        with:
+          needed: ${{ steps.changes.outputs.core }}
       - if: steps.changes.outputs.core == 'true'
         uses: ./.github/actions/setup-tools
       - if: steps.changes.outputs.core == 'true'
@@ -503,6 +505,8 @@ jobs:
       - id: sandbox
         background: true
         uses: ./.github/actions/setup-support-sandbox
+        with:
+          needed: ${{ steps.changes.outputs.core }}
       - if: steps.changes.outputs.core == 'true'
         uses: ./.github/actions/setup-tools
       - if: steps.changes.outputs.core == 'true'
