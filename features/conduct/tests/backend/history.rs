@@ -163,9 +163,9 @@ fn context_uses_the_selected_date_and_an_edits_original_position_on_that_date() 
 fn whoever_wrote_or_marked_a_writeup_signed_is_the_person_their_account_is() {
     let (_root, store, c) = ready();
     let id = add(&store, &c, "current", "2026-11-01", ConductTier::Verbal);
-    crate::backend::copies::keep(&store, &c, &id, 1, &[0xff, 0xd8, 0xff, 0xdb]).unwrap();
+    crate::backend::copies::keep(&store, &c, &id, 1, &[0xff, 0xd8, 0xff, 0xdb], None).unwrap();
     let revision = writeups::read(&store, &c.dsp.id, &id).unwrap().row.revision;
-    writeups::sign(&store, &c, &id, revision, "2026-11-02", "2026-11-08").unwrap();
+    writeups::sign(&store, &c, &id, revision, "2026-11-02", "2026-11-08", None).unwrap();
     // Another of the DSP's members, besides the platform's owner writing up.
     let member = testing::owner_of(&store, &c.dsp.id, "riley@example.test", "Riley").unwrap();
     let db = store.dsp(&c.dsp.id).unwrap();
