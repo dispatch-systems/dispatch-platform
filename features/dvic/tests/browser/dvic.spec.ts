@@ -8,7 +8,8 @@ import {
   demo,
   type Dispatch,
 } from '../../../../core/shell/tests/support/fixtures.js';
-import { connectDvic, seedDvic } from '../support/dvic.js';
+import { seedDvic } from '../support/dvic.js';
+import { connectCortex } from '../../../../collectors/cortex/tests/support/connect.js';
 
 test('unconfigured collection explains the missing station and Cortex connection', async ({
   page,
@@ -353,7 +354,8 @@ test('a run started elsewhere shows on an open DVIC page as soon as it finishes'
   page,
   dispatch,
 }) => {
-  const { dsp, owner } = await connectDvic(dispatch);
+  const owner = await dispatch.client();
+  const dsp = await connectCortex(owner);
   await login(page);
   await openDsp(page, dsp.name);
   // The page's second wait for collection updates is the one a finished run wakes.

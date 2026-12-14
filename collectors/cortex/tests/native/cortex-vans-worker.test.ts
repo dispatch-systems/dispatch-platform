@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { fixture, until } from '../../../../core/shell/tests/support/support.js';
 import { collectNow } from '../../../../core/collection/tests/support/collect.js';
 import { fileContainsAny } from '../../../../core/shell/tests/support/files.js';
+import { connectCortex } from '../support/connect.js';
 
 // What only the collected vans carry, so any copy of them outside their database shows.
 const NAME = 'VanMarker 214';
@@ -144,25 +145,7 @@ test(
     });
     t.after(f.close);
     const owner = await f.client();
-    const dsp = owner.session.dsps.find((d: any) => d.name === 'Northline Logistics');
-    await owner.select(dsp.id);
-    assert.equal(
-      (
-        await owner.post('/api/dsp/profile', {
-          name: 'Northline Logistics',
-          abbreviation: 'NLL',
-          stationCode: 'TST1',
-          timezone: 'America/Los_Angeles',
-        })
-      ).status,
-      200,
-    );
-    await owner.select(dsp.id);
-    const saved = await owner.post('/api/dsp/connections/cortex', {
-      username: 'fixture@example.test',
-      password: 'fixture-password',
-    });
-    assert.equal(saved.value.status, 'ready', saved.body);
+    const dsp = await connectCortex(owner, 'America/Los_Angeles');
     const collect = (requestId: string) => collectNow(owner, 'vans', requestId, 120000);
     // The first job may go on in the browser the connection signed in with.
     await collect('fleet-1');

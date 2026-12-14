@@ -2,26 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { collectNow } from '../../../../core/collection/tests/support/collect.js';
 import { demo, fixture } from '../../../../core/shell/tests/support/support.js';
+import { connectCortex } from '../../../../collectors/cortex/tests/support/connect.js';
 
 test('both weeks collect, adding to what is kept, for those who may collect it', async (t) => {
   const f = await fixture();
   t.after(f.close);
   const owner = await f.client();
-  const dsp = owner.session.dsps.find(
-    (item: { name: string }) => item.name === 'Northline Logistics',
-  );
-  await owner.select(dsp.id);
-  const profile = { name: dsp.name, abbreviation: 'NLL', stationCode: 'TST1' };
-  assert.equal(
-    (await owner.post('/api/dsp/profile', { ...profile, timezone: dsp.timezone })).status,
-    200,
-  );
-  await owner.select(dsp.id);
-  const connected = await owner.post('/api/dsp/connections/cortex', {
-    username: 'fixture@example.test',
-    password: 'fixture-password',
-  });
-  assert.equal(connected.status, 200, connected.body);
+  const dsp = await connectCortex(owner);
   await collectNow(owner, 'shifts', 'first');
   await collectNow(owner, 'shifts', 'second');
   // Two runs of the same two weeks: the first adds each assignment, the second finds none
