@@ -238,9 +238,9 @@ async fn a_throttled_signed_download_cools_the_account() {
 }
 
 // Before an attempt a cooldown is waited out, with what a throttle added to it meanwhile, and
-// the attempt asks for fewer at once. The read waits two minutes on throttling in all: a
-// cooldown past what is left of them fails it as throttled and stays with the gate. Authority
-// gone while it waited ends the read.
+// the attempt asks for fewer at once. The read waits two minutes on throttling in all, with
+// no pause added to a cooldown: one past what is left of them fails it as throttled and stays
+// with the gate. Authority gone while it waited ends the read.
 #[tokio::test(start_paused = true)]
 async fn an_attempt_waits_a_cooldown_out_within_what_the_whole_read_may_wait() {
     let throttle = Throttle::of("https://signed-cooldown.test", "company-1");
@@ -249,25 +249,50 @@ async fn an_attempt_waits_a_cooldown_out_within_what_the_whole_read_may_wait() {
     let started = Instant::now();
     throttle.gate.throttled(Duration::from_secs(10));
     let holds = authority(true, &asked);
-    let (waited, ()) = tokio::join!(cooled(&throttle, &budget, &*holds), async {
+    let (waited, ()) = tokio::join!(cooled(&throttle, &budget, &*holds, true), async {
         tokio::time::sleep(Duration::from_secs(5)).await;
         throttle.gate.throttled(Duration::from_secs(20));
     });
     waited.unwrap();
-    assert!(started.elapsed() >= Duration::from_secs(25));
+    assert_eq!(started.elapsed(), Duration::from_secs(25));
     assert!(throttle.gate.cooldown().is_none());
     assert_eq!(throttle.gate.width(), 2);
     assert_eq!(asked.load(Ordering::SeqCst), 1);
 
-    // 25 of its 120 seconds are spent: 100 more is past what is left.
-    throttle.gate.throttled(Duration::from_secs(100));
-    let longer = cooled(&throttle, &budget, &*holds).await;
+    // 25 of its 120 seconds are spent, and 95 more are all that is left.
+    throttle.gate.throttled(Duration::from_secs(95));
+    cooled(&throttle, &budget, &*holds, true).await.unwrap();
+    assert_eq!(started.elapsed(), Duration::from_secs(120));
+    throttle.gate.throttled(Duration::from_secs(1));
+    let longer = cooled(&throttle, &budget, &*holds, true).await;
     assert_eq!(longer.unwrap_err().code, "cortex_throttled");
     assert!(throttle.gate.cooling());
-    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
 
     let throttle = Throttle::of("https://signed-authority.test", "company-1");
     throttle.gate.throttled(Duration::from_secs(10));
-    let gone = cooled(&throttle, &RetryBudget::whole(), &*authority(false, &asked)).await;
+    let gone = cooled(
+        &throttle,
+        &RetryBudget::whole(),
+        &*authority(false, &asked),
+        false,
+    )
+    .await;
     assert_eq!(gone.unwrap_err().code, "connection_changed");
+}
+
+// Cortex unavailable with no cooldown at the gate is left a moment before the next attempt;
+// a first attempt, or one after a healthy one, starts at once.
+#[tokio::test(start_paused = true)]
+async fn an_attempt_after_an_unavailable_cortex_pauses_when_no_cooldown_is_waited() {
+    let throttle = Throttle::of("https://signed-pause.test", "company-1");
+    let budget = RetryBudget::whole();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let holds = authority(true, &asked);
+    let started = Instant::now();
+    cooled(&throttle, &budget, &*holds, false).await.unwrap();
+    assert_eq!(started.elapsed(), Duration::ZERO);
+    cooled(&throttle, &budget, &*holds, true).await.unwrap();
+    assert_eq!(started.elapsed(), RETRY_PAUSE);
+    assert_eq!(throttle.gate.width(), 4);
 }

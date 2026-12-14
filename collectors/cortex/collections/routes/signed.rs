@@ -279,9 +279,22 @@ where
 /// Before an attempt: a cooldown under way at the account's gate is waited out, and one a
 /// throttle made longer meanwhile, within all the read may wait on throttling; the attempt
 /// then asks for fewer at once, if the read may still be made. A longer cooldown, or
-/// authority gone while it waited, ends the read as it ends a native one.
-async fn cooled(throttle: &Throttle, budget: &Mutex<RetryBudget>, check: &Check) -> Result<()> {
-    while throttle.wait(budget).await.map_err(ended)? {}
+/// authority gone while it waited, ends the read as it ends a native one. An attempt that
+/// follows one Cortex was `unavailable` to pauses instead when no cooldown was there to wait
+/// out: a cooldown is the whole wait, and all of it is counted.
+async fn cooled(
+    throttle: &Throttle,
+    budget: &Mutex<RetryBudget>,
+    check: &Check,
+    unavailable: bool,
+) -> Result<()> {
+    let mut waited = false;
+    while throttle.wait(budget).await.map_err(ended)? {
+        waited = true;
+    }
+    if unavailable && !waited {
+        tokio::time::sleep(RETRY_PAUSE).await;
+    }
     check().await?;
     throttle.gate.narrow();
     Ok(())
@@ -408,11 +421,8 @@ impl Tab<'_> {
             }
             if attempt > 1 {
                 metrics.detail("routes_signed_retried");
-                if throttled {
-                    tokio::time::sleep(RETRY_PAUSE).await;
-                }
             }
-            cooled(&throttle, &budget, check).await?;
+            cooled(&throttle, &budget, check, throttled).await?;
             let mut signing = Signing {
                 day: &day,
                 read: &mut read,
