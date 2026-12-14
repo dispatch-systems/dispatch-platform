@@ -120,10 +120,8 @@ export const getContacts = (typed = '', team?: string) =>
 /** Opens a direct message with a member, to message them first. */
 export const openConversation = (teamId: string, userId: string) =>
   api<Conversation>(`${communicationsUrl}/conversations`, { teamId, userId });
-/** Where the page searches KLIPY's GIFs, while `wanted` and the server can: none until it
- * answers, and none when it can't. Read once and kept, as it's the same in every conversation. */
-export const useGifSearch = (wanted: boolean) =>
-  useCachedData<GifSearch>(wanted ? `${communicationsUrl}/gifs` : '', -1).data;
+/** Where the page searches KLIPY's GIFs, while the DSP has them and the server can. */
+export const getGifSearch = () => api<GifSearch>(`${communicationsUrl}/gifs`);
 /** Adds the number a conversation texts to the person `code`'s. */
 export const addToPerson = (id: string, code: string) =>
   api<Conversation>(`${communicationsUrl}/conversations/${id}/person`, { code });
