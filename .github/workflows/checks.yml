@@ -397,8 +397,10 @@ jobs:
   # The packaged runtime starts, signs in and serves: what a release's smoke test asks of the
   # same bytes, so a release never finds out first. Beside it, the package's own test checks
   # its manifest through the host tool, which setup-tools restores, its build paths, caching
-  # and bundle budgets. Both speak HTTP only, so it needs no browser. A release's run that
-  # names main's runs it too: the package it publishes is its own.
+  # and bundle budgets. Both speak HTTP only, so it needs no browser. Last, the host tool
+  # verifies that the package carries the run's own commit and a complete inventory, which
+  # `publish` and the gate rely on. A release's run that names main's runs it too: the package
+  # it publishes is its own.
   smoke:
     needs: build
     if: ${{ !cancelled() && needs.build.result == 'success' }}
@@ -419,6 +421,8 @@ jobs:
           name: ${{ needs.build.outputs.candidate }}
       - run: mkdir .build && tar -xzf dispatch-dev.tar.gz -C .build
       - run: npm run check:ci -- smoke
+      - name: Verify the build's source commit and inventory
+        run: python3 tooling/ci/ci-verify.py dispatch-dev.tar.gz
   # Source privacy, types, formatting, the linter and the dashboard logic tests.
   checks:
     if: ${{ !inputs.tested-run }}
@@ -468,7 +472,10 @@ jobs:
           fetch-depth: 2
       - uses: ./.github/actions/changes
         id: changes
+      # The tests' sandbox installs from apt while the rest sets up, as the API tests' does.
       - if: steps.changes.outputs.core == 'true'
+        id: sandbox
+        background: true
         uses: ./.github/actions/setup-support-sandbox
       - if: steps.changes.outputs.core == 'true'
         uses: ./.github/actions/setup-tools
@@ -477,6 +484,8 @@ jobs:
         with:
           profile: debug
           save: 'false'
+      - if: steps.changes.outputs.core == 'true'
+        wait: sandbox
       - if: steps.changes.outputs.core == 'true'
         run: npm run check:ci -- core tests unit
   core-integration:
@@ -491,6 +500,8 @@ jobs:
       - uses: ./.github/actions/changes
         id: changes
       - if: steps.changes.outputs.core == 'true'
+        id: sandbox
+        background: true
         uses: ./.github/actions/setup-support-sandbox
       - if: steps.changes.outputs.core == 'true'
         uses: ./.github/actions/setup-tools
@@ -499,6 +510,8 @@ jobs:
         with:
           profile: debug
           save: 'false'
+      - if: steps.changes.outputs.core == 'true'
+        wait: sandbox
       - if: steps.changes.outputs.core == 'true'
         run: npm run check:ci -- core tests integration
   # What every generator writes, made in a copy of the checkout: scaffold-lint holds it to
@@ -802,12 +815,13 @@ jobs:
         with:
           path: .ci-tools/fixture/
           key: ${{ steps.restore.outputs.fixture-key }}
-  # The build under the commit's name, once every suite but the browser one passed and it carries
-  # the run's own commit and a complete inventory: on a PR only checked, outside one published.
-  # Dev installs main's from here, about a minute and a half before the browser suite ends, so it
-  # can serve a commit whose browser tests then fail; a release stamps its own run's only once the
-  # whole run passed. A suite the change can't reach, or one a release's run leaves to main's,
-  # skips, and `platform` judges whether it may; here none may have failed.
+  # The build under the commit's name, once every suite but the browser one passed: `smoke`
+  # among them, which verified that it carries the run's own commit and a complete inventory. A
+  # PR publishes nothing, so it runs outside one only. Dev installs main's from here, about a
+  # minute and a half before the browser suite ends, so it can serve a commit whose browser tests
+  # then fail; a release stamps its own run's only once the whole run passed. A suite the change
+  # can't reach, or one a release's run leaves to main's, skips, and `platform` judges whether it
+  # may; here none may have failed.
   publish:
     needs:
       - changes
@@ -827,25 +841,16 @@ jobs:
       - android
       - relay-dev
       - relay-production
-    if: ${{ !cancelled() && !failure() && needs.smoke.result == 'success' }}
+    if: >-
+      ${{ !cancelled() && !failure() && needs.smoke.result == 'success' &&
+      github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-tools
-        id: tools
-      # The host tool the verification runs builds with Cargo when its cache missed.
-      - uses: ./.github/actions/setup-rust
-        if: steps.tools.outputs.tools-hit != 'true'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: ${{ needs.build.outputs.candidate }}
-      - name: Verify the build's source commit and inventory
-        run: python3 tooling/ci/ci-verify.py dispatch-dev.tar.gz
       - name: Publish the verified build
-        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: dispatch-main-${{ github.sha }}
@@ -854,10 +859,10 @@ jobs:
           # A release downloads this build; keep it as long as GitHub allows.
           retention-days: 90
   # The one required check. It passes only when every suite passed, the relay apps' builds too
-  # wherever they ran, and `publish` found the build to carry the run's own commit and a complete
-  # inventory. In a release's run that names main's, the source's suites passed there: GitHub
-  # must answer that the run it names is main's passed push run of these checks on the same
-  # commit.
+  # wherever they ran, `smoke` found the build to carry the run's own commit and a complete
+  # inventory, and outside a PR `publish` published it. In a release's run that names main's,
+  # the source's suites passed there: GitHub must answer that the run it names is main's passed
+  # push run of these checks on the same commit.
   platform:
     needs:
       - changes
@@ -890,8 +895,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # The relay apps' builds may be skipped: they run outside PRs, Production's in a
-          # release's run. So may the source's suites, in a release's run naming main's.
+          # release's run. So may `publish` on a PR, which publishes nothing, and the source's
+          # suites in a release's run naming main's.
           skippable='["relay-dev", "relay-production"]'
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            skippable='["relay-dev", "relay-production", "publish"]'
+          fi
           if [ -n "$TESTED_RUN" ]; then
             if ! [[ "$TESTED_RUN" =~ ^[1-9][0-9]*$ ]] ||
               ! tested=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TESTED_RUN") ||
