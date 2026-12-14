@@ -172,12 +172,20 @@ fn videos_asked_for_or_fetched_are_found_by_when_whatever_their_phones_history()
     ] {
         let plan = plan.unwrap();
         let steps: Vec<_> = plan.iter().map(|step| s(step, "detail")).collect();
-        // Each video's text is read by its ID alone.
-        let texts = steps
+        // Each video's text is read, and by its ID alone.
+        let texts: Vec<_> = steps
             .iter()
-            .filter(|step| step.split_whitespace().nth(1) == Some("t"))
-            .all(|step| step.starts_with("SEARCH t USING INDEX sqlite_autoindex_phones_texts_1 "));
-        assert!(steps[0] == found && texts, "{steps:?}");
+            .filter(|step| {
+                step.split_whitespace().nth(1) == Some("t") || step.contains("phones_texts")
+            })
+            .collect();
+        let by_id = "SEARCH t USING INDEX sqlite_autoindex_phones_texts_1 ";
+        assert!(
+            steps[0] == found
+                && !texts.is_empty()
+                && texts.iter().all(|step| step.starts_with(by_id)),
+            "{steps:?}"
+        );
     }
 }
 
