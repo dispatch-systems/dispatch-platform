@@ -215,23 +215,18 @@ button.automations-new {
   align-items: center;
   gap: 8px;
   display: inline-flex;
+  max-width: 100%;
 }
 .automations-choice select {
   width: auto;
+  min-width: 0;
   height: 34px;
   min-height: 0;
-  padding: 0;
+  padding: 0 28px 0 0;
   border: 0;
   background-color: transparent;
   color: inherit;
   font: inherit;
-}
-.automations-choice {
-  max-width: 100%;
-}
-.automations-choice select {
-  min-width: 0;
-  padding-right: 28px;
   text-overflow: ellipsis;
 }
 .automations-thread {

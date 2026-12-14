@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CalendarClock, Clock, Repeat, Send, Smartphone } from 'lucide-react';
+import { phoneText } from '../../../core/shell/frontend/lib/format.js';
 import { PersonAvatar } from '../../../core/shell/frontend/runtime/PersonAvatar.js';
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
 import { useLeaveGuard, type Leave } from '../../../core/shell/frontend/runtime/leave.js';
+import { useSettled } from '../../../core/shell/frontend/runtime/useSettled.js';
 import {
   ConfirmDialog,
   Empty,
@@ -19,21 +21,11 @@ import {
 import type { Automation, Phone, Preview, Template } from '../api/index.js';
 import { audience } from './AutomationList.js';
 import { MessageBox } from './MessageBox.js';
-import { clockTime, fullDay, phoneNumber, sendTimes } from './format.js';
+import { clockTime, fullDay, sendTimes } from './format.js';
 
 /** How many of tomorrow's people are listed before Show all, and how many texts are shown. */
 const LISTED = 12;
 const SHOWN = 3;
-
-/** `value`, once it has stood for `wait` milliseconds. */
-function useSettled<T>(value: T, wait: number) {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), wait);
-    return () => clearTimeout(timer);
-  }, [value, wait]);
-  return settled;
-}
 
 /** Tomorrow's people, each with when they start, or that there's no number to text them at. */
 function Tomorrow({ preview }: { preview: Preview }) {
@@ -262,7 +254,7 @@ export function Editor({
                 {!from && <option value="">Choose a phone</option>}
                 {phones.map((each) => (
                   <option key={each.id} value={each.id}>
-                    {each.name} · {phoneNumber(each.number)}
+                    {each.name} · {phoneText(each.number)}
                     {each.online ? '' : ' · Offline'}
                   </option>
                 ))}
