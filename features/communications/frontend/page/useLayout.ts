@@ -12,14 +12,17 @@ export type Layout = 'phone' | 'beside' | 'docked';
 
 /** The layout at `page`'s width, as it changes, docking from `dockAt`; none until it's measured. */
 export function useLayout(page: RefObject<HTMLElement | null>, dockAt: number) {
-  const [width, setWidth] = useState<number>();
+  // The layout is kept, not the width, so a resize draws the page again only as it crosses one.
+  const [layout, setLayout] = useState<Layout>();
   useLayoutEffect(() => {
     const element = page.current;
     if (!element) return;
-    const observer = new ResizeObserver(([entry]) => setWidth(entry!.contentRect.width));
+    const observer = new ResizeObserver(([entry]) => {
+      const { width } = entry!.contentRect;
+      setLayout(width < BESIDE ? 'phone' : width < dockAt ? 'beside' : 'docked');
+    });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [page]);
-  if (width === undefined) return undefined;
-  return width < BESIDE ? 'phone' : width < dockAt ? 'beside' : 'docked';
+  }, [page, dockAt]);
+  return layout;
 }

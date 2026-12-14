@@ -9,8 +9,8 @@ import {
   type ReactNode,
 } from 'react';
 import { ArrowUp, ImagePlus, LoaderCircle, Phone, X } from 'lucide-react';
-import type { ComposeLimits, GifSearch, MessageGif } from '../../api/index.js';
-import { getGifSearch, type Attachments } from '../../api/client.js';
+import type { ComposeLimits, MessageGif } from '../../api/index.js';
+import { useGifSearch, type Attachments } from '../../api/client.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
 import { Shown } from '../display/display.js';
 import type { Drafts } from './drafts.js';
@@ -349,22 +349,4 @@ export function Composer({
       </div>
     </form>
   );
-}
-
-/** Where KLIPY's GIFs are searched, while `wanted` and the server can: none until it answers,
- * and none when it can't. */
-function useGifSearch(wanted: boolean) {
-  const [search, setSearch] = useState<GifSearch>();
-  useEffect(() => {
-    if (!wanted) return setSearch(undefined);
-    let current = true;
-    getGifSearch().then(
-      (found) => current && setSearch(found),
-      () => current && setSearch(undefined),
-    );
-    return () => {
-      current = false;
-    };
-  }, [wanted]);
-  return search;
 }
