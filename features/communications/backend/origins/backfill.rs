@@ -47,19 +47,19 @@ impl FromRow for Build {
         })
     }
 }
-/// Delete at most one chunk from an unreferenced generation. Separate generation ranges
-/// skip protected generations by index seek, without walking their boundary rows.
-fn prune(
+/// A generation of the conversation's that neither `active` nor `candidate` names, if any holds
+/// boundaries. Separate generation ranges skip protected generations by index seek, without
+/// walking their boundary rows.
+fn obsolete(
     db: &Db,
     transport: Transport,
     conversation: &str,
     active: Option<&str>,
     candidate: Option<&str>,
-) -> Result<bool> {
+) -> Result<Option<String>> {
     let mut protected: Vec<&str> = active.into_iter().chain(candidate).collect();
     protected.sort_unstable();
     protected.dedup();
-    let mut obsolete = None;
     for edge in 0..=protected.len() {
         let mut sql = format!(
             "SELECT generation FROM {} WHERE conversation_id=?1",
@@ -77,11 +77,20 @@ fn prune(
         sql.push_str(" ORDER BY generation LIMIT 1");
         let found: Option<(String,)> = db.one_as(&sql, rusqlite::params_from_iter(values))?;
         if let Some((generation,)) = found {
-            obsolete = Some(generation);
-            break;
+            return Ok(Some(generation));
         }
     }
-    let Some(generation) = obsolete else {
+    Ok(None)
+}
+/// Delete at most one chunk from an unreferenced generation.
+fn prune(
+    db: &Db,
+    transport: Transport,
+    conversation: &str,
+    active: Option<&str>,
+    candidate: Option<&str>,
+) -> Result<bool> {
+    let Some(generation) = obsolete(db, transport, conversation, active, candidate)? else {
         return Ok(false);
     };
     let keys = match transport {
@@ -112,11 +121,7 @@ pub(crate) fn chunk(
     db.transaction(|| {
         lock(db)?;
         ensure_state(db, transport, conversation)?;
-        let exists: Option<(String,)> = db.one_as(
-            &format!("SELECT id FROM {} WHERE id=?", transport.conversations()),
-            [conversation],
-        )?;
-        if exists.is_none() {
+        if !exists(db, transport, conversation)? {
             // Conversation removal can leave derived rows behind. Discovery visits these
             // owners too, draining bounded chunks before forgetting their state.
             db.exec(
@@ -253,6 +258,32 @@ pub(crate) fn chunk(
         Ok(true)
     })
 }
+fn exists(db: &Db, transport: Transport, conversation: &str) -> Result<bool> {
+    let found: Option<(String,)> = db.one_as(
+        &format!("SELECT id FROM {} WHERE id=?", transport.conversations()),
+        [conversation],
+    )?;
+    Ok(found.is_some())
+}
+/// Whether `chunk` would change nothing of the conversation: it is there, its index is ready,
+/// no build of it is left, and no generation but its own holds boundaries. It only reads, so
+/// the upkeep asks it before it takes a write turn; `chunk` decides again under its own lock.
+fn settled(db: &Db, transport: Transport, conversation: &str, zone: &TimeZone) -> Result<bool> {
+    let Some(index) = state(db, transport, conversation)? else {
+        return Ok(false);
+    };
+    Ok(exists(db, transport, conversation)?
+        && index.ready(zone.iana_name().unwrap_or_default())
+        && build(db, transport, conversation)?.is_none()
+        && obsolete(
+            db,
+            transport,
+            conversation,
+            index.generation.as_deref(),
+            None,
+        )?
+        .is_none())
+}
 /// The conversation's unfinished build, if it has one.
 pub(super) fn build(db: &Db, transport: Transport, conversation: &str) -> Result<Option<Build>> {
     db.one_as(
@@ -345,6 +376,18 @@ fn pass(state: Arc<State>, due: bool) -> Upkeep {
                     }
                 };
                 for conversation in work {
+                    // The cursor comes round to every conversation for good, and finds most
+                    // built: that is asked under the lock reads share.
+                    let (asked, visited) = (dsp.clone(), conversation.clone());
+                    let built = state
+                        .read(move |db| {
+                            let zone = texts::zone(db, &asked)?;
+                            settled(&db.dsp(&asked)?, transport, &visited, &zone)
+                        })
+                        .await;
+                    if matches!(built, Ok(true)) {
+                        continue;
+                    }
                     let asked = dsp.clone();
                     let result = state
                         .run_bookkeeping(move |db| {

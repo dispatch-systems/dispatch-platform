@@ -305,8 +305,23 @@ fn pass(state: Arc<State>, due: bool) -> Upkeep {
     })
 }
 
-/// Hands what's due of the DSP's at `at`, and wakes each phone handed one.
+/// Whether any of the DSP's texts still waits to be handed to its phone, or failed.
+fn waiting(db: &Store, dsp: &str) -> Result<bool> {
+    let found = db.dsp(dsp)?.one(
+        "SELECT 1 FROM communications_automated_texts \
+         WHERE text_id IS NULL AND failed IS NULL LIMIT 1",
+        [],
+    )?;
+    Ok(found.is_some())
+}
+
+/// Hands what's due of the DSP's at `at`, and wakes each phone handed one. With none waiting
+/// it only reads: most minutes have none.
 pub(crate) async fn handing(state: &Arc<State>, dsp: &str, at: i64) -> Result<()> {
+    let of = dsp.to_owned();
+    if !state.read(move |db| waiting(db, &of)).await? {
+        return Ok(());
+    }
     let of = dsp.to_owned();
     let phones = filing::changing(state, dsp, move |db| hand(db, &of, at)).await?;
     for phone in &phones {

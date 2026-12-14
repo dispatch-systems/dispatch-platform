@@ -63,6 +63,10 @@ async fn text(state: &Arc<State>, dsp: &str, key: &str) -> String {
 async fn a_text_asked_for_is_handed_once_at_a_phones_pace_and_fails_once_none_took_it_in_time() {
     let (_root, state, dsp) = started();
     let (at, minute) = (now(), 60 * 1000);
+    // With nothing asked for, a pass takes no write turn.
+    support::unwritten(&state, handing(&state, &dsp, at))
+        .await
+        .unwrap();
     // More than a pass hands, the first asked twice, the last to be handed within the minute.
     for index in 0..PARTS + 2 {
         let key = format!("run-1-{index:02}");
