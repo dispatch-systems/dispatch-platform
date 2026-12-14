@@ -12,7 +12,7 @@ const answering = /\/(?:conversations|groups)\/[^/]+\/(?:messages(?:\/[^/]+\/ret
  * changes its reads, but saying who is typing, which changes none, and answering, which changes
  * how many wait alone: the page's wait brings it all else. */
 export const lineWrites =
-  (here: (path: string) => boolean): CacheRules['write'] =>
+  (here: (path: string) => boolean): NonNullable<CacheRules['write']> =>
   (write, url) => {
     if (!here(write)) return undefined;
     if (write.endsWith('/typing')) return false;

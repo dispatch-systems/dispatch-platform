@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { begins } from '../../../../core/shell/frontend/runtime/data-policy.js';
-import { lineWrites } from '../../frontend/writes.js';
+import { lineTexting } from '../../api/client.js';
+import { DISPATCH_PHONE } from '../../frontend/line.js';
+import { lineSlots } from '../../frontend/lines.js';
 
-test('a line’s writes read again its own reads: none for who is typing, how many wait alone for an answer, and no opinion on another’s', () => {
-  const base = '/api/dsp/hr-line';
-  const write = lineWrites((path) => begins(path, base))!;
+test('another feature’s line reads again its own reads as it writes: none for who is typing, how many wait alone for an answer, and no opinion on another’s', () => {
+  const base = '/api/dsp/front-desk';
+  const { write } = lineSlots({
+    ...DISPATCH_PHONE,
+    id: 'front_desk',
+    name: 'Front Desk',
+    page: 'front-desk',
+    texting: lineTexting(base),
+  }).cache;
   const reads = [`${base}/waiting`, `${base}/phones`, `${base}/push`];
   for (const read of [...reads, '/api/dsp/timecards', '/api/dsp/communications/waiting'])
     assert.equal(write(`${base}/conversations/C1/typing`, read), false, read);
