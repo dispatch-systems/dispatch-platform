@@ -9,14 +9,13 @@
 //! as downloads finish, so no signature waits long to be used. A read that fails is signed
 //! and downloaded once more; whatever is still unread is left to the application's moves.
 use super::capture::{Detail, ItineraryCapture, MAX_BODY};
+use super::collect::ReadContext;
+use super::native::{Check, Failure, RetryBudget, Throttle};
 use super::page::patterns;
 use super::protocol::{CaptureBudget, ITINERARY, ROUTE_SUMMARIES, itinerary_path, owned_by};
 use crate as cortex;
 use crate::{
-    connection::{
-        Tab,
-        gate::{self, Gate},
-    },
+    connection::{Tab, gate::Admitted},
     discovery::Scope,
 };
 use dispatch_core::{
@@ -34,7 +33,7 @@ use serde_json::{Map, Value, json};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     future::Future,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{task::JoinSet, time::Instant};
@@ -254,50 +253,45 @@ fn refused(refusal: &Refusal) -> &'static str {
 
 type Downloaded = (Read, std::result::Result<String, Refusal>);
 
-/// What `send` answered in its place at the account's gate, where every request for the
-/// account's data waits one. A cooldown under way refuses it unsent, as it does a native
-/// read's request: the attempt after waits the cooldown out and has the read signed afresh.
-/// A throttle it meets (HTTP 429) cools every reader of the account.
-async fn gated<Fut>(
-    gate: &Arc<Gate>,
+/// What `send` answered in the place `admitted` it at the account's gate. A throttle it
+/// meets (HTTP 429) cools every reader of the account before its place is free, so nothing
+/// admitted after it goes out unaware.
+async fn sent<Fut>(
+    throttle: &Throttle,
+    endpoint: &'static str,
+    admitted: Admitted,
     send: impl FnOnce() -> Fut,
 ) -> std::result::Result<String, Refusal>
 where
     Fut: Future<Output = std::result::Result<String, WireError>>,
 {
-    if gate.cooling() {
-        return Err(Refusal::Unavailable);
-    }
-    let _admitted = gate.admit().await;
-    // A throttle another request met while this one waited for its place.
-    if gate.cooling() {
-        return Err(Refusal::Unavailable);
-    }
-    send().await.map_err(|error| {
+    let answer = send().await.map_err(|error| {
         if error.status == Some(429) {
-            gate.throttled(
-                error
-                    .retry_after
-                    .unwrap_or(gate::PAUSE)
-                    .min(gate::MAX_COOLDOWN),
-            );
+            throttle.refused(endpoint, error);
+            Refusal::Unavailable
+        } else {
+            error.refusal
         }
-        error.refusal
-    })
+    });
+    drop(admitted);
+    answer
 }
-/// A cooldown under way at the account's gate, waited out before an attempt as a native
-/// read waits one out: the attempt then asks for fewer at once, and a cooldown longer than
-/// a read waits fails this one (`cortex_throttled`), leaving the account alone.
-async fn cooled(gate: &Gate) -> Result<()> {
-    if let Some(until) = gate.cooldown() {
-        if until.saturating_duration_since(Instant::now()) > gate::BUDGET {
-            return Err(Error::new(cortex::codes::CORTEX_THROTTLED.as_str(), 502));
-        }
-        tokio::time::sleep_until(until).await;
-        gate.cooled(until);
-    }
-    gate.narrow();
+/// Before an attempt: a cooldown under way at the account's gate is waited out, and one a
+/// throttle made longer meanwhile, within all the read may wait on throttling; the attempt
+/// then asks for fewer at once, if the read may still be made. A longer cooldown, or
+/// authority gone while it waited, ends the read as it ends a native one.
+async fn cooled(throttle: &Throttle, budget: &Mutex<RetryBudget>, check: &Check) -> Result<()> {
+    while throttle.wait(budget).await.map_err(ended)? {}
+    check().await?;
+    throttle.gate.narrow();
     Ok(())
+}
+/// The error a read ends with on a throttle that outlasts it, or once its authority is gone.
+fn ended(failure: Failure) -> Error {
+    match failure {
+        Failure::Throttled(error) | Failure::Stopped(error) | Failure::Unavailable(error) => error,
+        failure => Error::new(failure.label(), 502),
+    }
 }
 
 /// One attempt's state: what is left to read, and what came of it.
@@ -307,6 +301,10 @@ struct Signing<'a, 'b, F> {
     bytes: &'a CaptureBudget,
     metrics: &'a Recorder,
     progress: &'a F,
+    /// The account's gate as this read meets it, and the read's authority, asked again as
+    /// each download is admitted.
+    throttle: &'a Arc<Throttle>,
+    check: &'a Check,
     attempt: usize,
     /// Whether Cortex was unavailable or the account cooling: the next attempt waits first.
     throttled: bool,
@@ -379,7 +377,7 @@ impl Tab<'_> {
         listed: &[(String, String)],
         downloads: usize,
         bytes: &CaptureBudget,
-        metrics: &Recorder,
+        context: &ReadContext<'_>,
         progress: &F,
     ) -> Result<SignedDay>
     where
@@ -393,7 +391,9 @@ impl Tab<'_> {
         };
         let http = Arc::new(Http::signed_in(self.browser, self.origin, &cortex::HOSTS).await?);
         let referer: Arc<str> = format!("{}{}", self.origin, scope.list_path()).into();
-        let gate = gate::of(self.origin, &scope.provider);
+        let (metrics, check) = (context.metrics, context.check);
+        let throttle = Arc::new(Throttle::of(self.origin, &scope.provider));
+        let budget = RetryBudget::whole();
         let mut throttled = false;
         for attempt in 1..=ATTEMPTS {
             let pending: Vec<Read> = day
@@ -412,13 +412,15 @@ impl Tab<'_> {
                     tokio::time::sleep(RETRY_PAUSE).await;
                 }
             }
-            cooled(&gate).await?;
+            cooled(&throttle, &budget, check).await?;
             let mut signing = Signing {
                 day: &day,
                 read: &mut read,
                 bytes,
                 metrics,
                 progress,
+                throttle: &throttle,
+                check,
                 attempt,
                 throttled: false,
                 signed_out: false,
@@ -431,7 +433,7 @@ impl Tab<'_> {
                 )
                 .await?;
             let result = self
-                .sign(&mut signing, &pending, &http, &referer, &gate, downloads)
+                .sign(&mut signing, &pending, &http, &referer, downloads)
                 .await;
             throttled = signing.throttled;
             let signed_out = signing.signed_out;
@@ -455,7 +457,6 @@ impl Tab<'_> {
         pending: &[Read],
         http: &Arc<Http>,
         referer: &Arc<str>,
-        gate: &Arc<Gate>,
         downloads: usize,
     ) -> Result<Attempt>
     where
@@ -522,18 +523,44 @@ impl Tab<'_> {
                     }
                 }
             }
-            while tasks.len() < downloads
-                && let Some((read, signed)) = ready.pop_front()
-            {
-                if let Read::Itinerary(index) = read {
-                    signing.metrics.page_start(index + 1, signing.attempt);
-                    signing.metrics.page_stage(index + 1, "content");
-                }
+            // Each download takes its place at the account's gate as it starts, where the
+            // read's authority is asked again, as every other request for the account's data
+            // does. With no place free now it stays signed until the loop comes round: waiting
+            // here would leave the application's requests paused.
+            while tasks.len() < downloads && !ready.is_empty() {
+                let admitted = match signing.throttle.admitted_now(signing.check).await {
+                    Ok(Some(admitted)) => admitted,
+                    Ok(None) => break,
+                    // The account is cooling: nothing signed is sent into it, and the
+                    // application is handed no more. The attempt after waits the cooldown
+                    // out and has these signed afresh.
+                    Err(Failure::Throttled(_)) => {
+                        signing.throttled = true;
+                        signing.metrics.detail("routes_signed_cooling");
+                        ready.clear();
+                        asked.clear();
+                        open = false;
+                        break;
+                    }
+                    Err(failure) => return Err(ended(failure)),
+                };
+                let Some((read, signed)) = ready.pop_front() else {
+                    break;
+                };
+                let endpoint = match read {
+                    Read::Itinerary(index) => {
+                        signing.metrics.page_start(index + 1, signing.attempt);
+                        signing.metrics.page_stage(index + 1, "content");
+                        ITINERARY
+                    }
+                    Read::Routes => ROUTE_SUMMARIES,
+                };
                 let limit = MAX_BODY.min(signing.bytes.remaining());
-                let (http, referer, gate) = (http.clone(), referer.clone(), gate.clone());
+                let (http, referer) = (http.clone(), referer.clone());
+                let throttle = signing.throttle.clone();
                 tasks.spawn(async move {
                     let send = || http.json_text(&signed.url, &signed.headers, &referer, limit);
-                    (read, gated(&gate, send).await)
+                    (read, sent(&throttle, endpoint, admitted, send).await)
                 });
             }
             if asked.is_empty() && ready.is_empty() && tasks.is_empty() {

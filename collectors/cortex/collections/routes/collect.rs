@@ -142,7 +142,7 @@ impl Tab<'_> {
         let mut itineraries: Vec<Option<ItineraryCapture>> = vec![None; listed.len()];
         if method.navigation == Navigation::Signed {
             let read = self
-                .read_signed(scope, &listed, method.downloads, &bytes, metrics, &progress)
+                .read_signed(scope, &listed, method.downloads, &bytes, context, &progress)
                 .await?;
             itineraries = read.itineraries;
             route_summaries = read.routes;

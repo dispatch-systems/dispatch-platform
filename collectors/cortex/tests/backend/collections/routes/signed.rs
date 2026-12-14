@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const ORIGIN: &str = "https://logistics.amazon.com";
 
@@ -171,68 +172,102 @@ fn a_paused_request_is_used_only_as_the_read_asked_for_with_only_its_signature()
     }
 }
 
-fn throttle(retry: Option<u64>) -> WireError {
+fn throttled(retry: u64) -> WireError {
     WireError {
         refusal: Refusal::Unavailable,
         status: Some(429),
-        retry_after: retry.map(Duration::from_secs),
+        retry_after: Some(Duration::from_secs(retry)),
     }
 }
+/// A read's authority that holds, or has gone, counting each time it is asked.
+fn authority(holds: bool, asked: &Arc<AtomicUsize>) -> Box<Check> {
+    let asked = asked.clone();
+    Box::new(move || {
+        asked.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move { dispatch_core::ensure(holds, "connection_changed", 409) })
+    })
+}
 
-// A signed download waits its place at the account's gate, as every other request for the
-// account's data does: it is sent only once one is free.
+// A signed download starts only in a place at the account's gate, with the read's authority
+// asked again as it takes one: none free leaves it unsent and unasked, a cooldown ends the
+// attempt as throttled, and authority gone ends the read.
 #[tokio::test]
-async fn a_signed_download_is_sent_only_in_its_place_at_the_accounts_gate() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    let gate = Arc::<Gate>::default();
+async fn a_signed_download_takes_a_place_at_the_gate_and_asks_its_authority_there() {
+    let throttle = Throttle::of("https://signed-admission.test", "company-1");
+    let asked = Arc::new(AtomicUsize::new(0));
     // Another reader of the account holds every place its gate has.
     let mut held = Vec::new();
-    for _ in 0..gate.width() {
-        held.push(gate.admit().await);
+    for _ in 0..throttle.gate.width() {
+        held.push(throttle.gate.admit().await);
     }
-    let sent = AtomicBool::new(false);
-    let download = gated(&gate, || {
-        sent.store(true, Ordering::SeqCst);
-        async { Ok("{}".to_owned()) }
-    });
-    tokio::pin!(download);
-    let waited = tokio::time::timeout(Duration::from_millis(50), &mut download).await;
-    assert!(waited.is_err() && !sent.load(Ordering::SeqCst));
+    let none = throttle.admitted_now(&*authority(true, &asked)).await;
+    assert!(matches!(none, Ok(None)));
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
     held.pop();
-    assert_eq!(download.await.ok().as_deref(), Some("{}"));
-    assert!(sent.load(Ordering::SeqCst));
+    let placed = throttle.admitted_now(&*authority(true, &asked)).await;
+    assert!(matches!(placed, Ok(Some(_))));
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    drop(placed);
+    let gone = throttle.admitted_now(&*authority(false, &asked)).await;
+    assert!(matches!(gone, Err(Failure::Stopped(error)) if error.code == "connection_changed"));
+    throttle.gate.throttled(Duration::from_secs(30));
+    let cooling = throttle.admitted_now(&*authority(true, &asked)).await;
+    assert!(matches!(cooling, Err(Failure::Throttled(_))));
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
 }
 
-// A throttle a signed download meets cools the account for every reader, and what would be
-// downloaded next is refused unsent. Any other refusal leaves the gate as it was.
+// A throttle a signed download meets cools the account for every reader. Any other refusal
+// leaves the gate as it was.
 #[tokio::test]
-async fn a_throttled_signed_download_cools_the_account_and_the_next_is_not_sent() {
-    let gate = Arc::<Gate>::default();
-    let throttled = gated(&gate, || async { Err(throttle(Some(30))) }).await;
-    assert!(matches!(throttled, Err(Refusal::Unavailable)));
-    assert!(gate.cooling());
-    let next = gated(&gate, || async { panic!("sent to a cooling account") }).await;
-    assert!(matches!(next, Err(Refusal::Unavailable)));
-
-    let gate = Arc::<Gate>::default();
-    let failed = gated(&gate, || async { Err(Refusal::Unavailable.into()) }).await;
+async fn a_throttled_signed_download_cools_the_account() {
+    let throttle = Throttle::of("https://signed-throttle.test", "company-1");
+    let admitted = throttle.gate.admit().await;
+    let failed = sent(&throttle, ITINERARY, admitted, || async {
+        Err(Refusal::Unavailable.into())
+    })
+    .await;
     assert!(matches!(failed, Err(Refusal::Unavailable)));
-    assert!(gate.cooldown().is_none());
+    assert!(throttle.gate.cooldown().is_none());
+    let admitted = throttle.gate.admit().await;
+    let refused = sent(&throttle, ITINERARY, admitted, || async {
+        Err(throttled(30))
+    })
+    .await;
+    assert!(matches!(refused, Err(Refusal::Unavailable)));
+    assert!(throttle.gate.cooling());
 }
 
-// Before an attempt a cooldown is waited out, and the attempt asks for fewer at once. One
-// longer than a read waits fails the read as throttled, and stays with the gate.
+// Before an attempt a cooldown is waited out, with what a throttle added to it meanwhile, and
+// the attempt asks for fewer at once. The read waits two minutes on throttling in all: a
+// cooldown past what is left of them fails it as throttled and stays with the gate. Authority
+// gone while it waited ends the read.
 #[tokio::test(start_paused = true)]
-async fn an_attempt_waits_a_cooldown_out_and_a_long_one_fails_the_read() {
-    let gate = Gate::default();
-    gate.throttled(Duration::from_secs(10));
+async fn an_attempt_waits_a_cooldown_out_within_what_the_whole_read_may_wait() {
+    let throttle = Throttle::of("https://signed-cooldown.test", "company-1");
+    let budget = RetryBudget::whole();
+    let asked = Arc::new(AtomicUsize::new(0));
     let started = Instant::now();
-    cooled(&gate).await.unwrap();
-    assert!(started.elapsed() >= Duration::from_secs(10));
-    assert!(gate.cooldown().is_none());
-    assert_eq!(gate.width(), 2);
+    throttle.gate.throttled(Duration::from_secs(10));
+    let holds = authority(true, &asked);
+    let (waited, ()) = tokio::join!(cooled(&throttle, &budget, &*holds), async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        throttle.gate.throttled(Duration::from_secs(20));
+    });
+    waited.unwrap();
+    assert!(started.elapsed() >= Duration::from_secs(25));
+    assert!(throttle.gate.cooldown().is_none());
+    assert_eq!(throttle.gate.width(), 2);
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
 
-    gate.throttled(Duration::from_secs(600));
-    assert_eq!(cooled(&gate).await.unwrap_err().code, "cortex_throttled");
-    assert!(gate.cooling());
+    // 25 of its 120 seconds are spent: 100 more is past what is left.
+    throttle.gate.throttled(Duration::from_secs(100));
+    let longer = cooled(&throttle, &budget, &*holds).await;
+    assert_eq!(longer.unwrap_err().code, "cortex_throttled");
+    assert!(throttle.gate.cooling());
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    let throttle = Throttle::of("https://signed-authority.test", "company-1");
+    throttle.gate.throttled(Duration::from_secs(10));
+    let gone = cooled(&throttle, &RetryBudget::whole(), &*authority(false, &asked)).await;
+    assert_eq!(gone.unwrap_err().code, "connection_changed");
 }

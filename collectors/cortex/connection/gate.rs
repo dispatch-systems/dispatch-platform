@@ -39,9 +39,9 @@ const CLEAN_READS: usize = 3;
 const ROUNDS: usize = 12;
 /// What a turn spends waiting on throttling at most, as a day's routes do: a longer
 /// cooldown fails promptly and stays with the gate for a later attempt.
-pub(crate) const BUDGET: Duration = Duration::from_secs(120);
+const BUDGET: Duration = Duration::from_secs(120);
 /// A throttle's delay, bounded before it is added to an instant.
-pub(crate) const MAX_COOLDOWN: Duration = Duration::from_secs(24 * 60 * 60);
+const MAX_COOLDOWN: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Each gate by its account: the origin, then the company there.
 type Gates = HashMap<(String, String), Arc<Gate>>;
