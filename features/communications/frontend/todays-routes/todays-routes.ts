@@ -111,7 +111,7 @@ const busiest = (drivers: readonly RouteDriver[]) =>
  * hours after, then none, each as the server notes their conversation changed. A read failing, or
  * another driver's change, leaves each as it last answered.
  */
-export function dayOf(
+export function todayOf(
   conversation: Conversation,
   read: Answered<Day> | undefined,
   todays: TodaysRead | undefined,

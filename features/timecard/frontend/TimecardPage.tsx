@@ -234,7 +234,7 @@ export function PaycomPage({ view }: { view: DspView }) {
                     onViewChange={setEmployeeView}
                     showMeals={hasFeature(view, 'timecard.meal_breaks')}
                     today={today}
-                    refreshKey={`${refreshKey}:${refreshKey}`}
+                    refreshKey={refreshKey}
                     actionsTarget={employeeSync}
                     actions={(timecard) => (
                       <EmployeePeriodSync
