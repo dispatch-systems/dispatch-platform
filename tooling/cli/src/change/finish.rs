@@ -214,10 +214,10 @@ pub fn finish_plan(
                     plan.dev_server = preview::server(&plan.scratch, runner)
                         .map(|server| server.pid)
                         .or_else(|| {
-                            dev::status(&real, runner)
+                            dev::running(&real, runner)
                                 .ok()
-                                .filter(|status| status.running)
-                                .and_then(|status| status.process.map(|process| process.pid))
+                                .flatten()
+                                .map(|process| process.pid)
                         });
                 }
                 _ => plan.blockers.push("The directory is not this branch's registered worktree: inspect it before cleanup.".into()),

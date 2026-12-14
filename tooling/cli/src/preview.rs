@@ -770,6 +770,10 @@ fn serving(root: &Path, runner: &dyn Runner) -> Result<dev::Status> {
         if let Some(exit) = child.try_wait()? {
             return Err(format!("The dev server stopped ({exit}): see {}.", log.display()).into());
         }
+        // Its record comes once it serves: until then there's nothing to compare the checkout to.
+        if dev::running(root, runner)?.is_none() {
+            continue;
+        }
         let status = dev::status(root, runner)?;
         if status.running
             && status.source_matches == Some(true)
