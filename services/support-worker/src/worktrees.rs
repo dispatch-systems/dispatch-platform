@@ -172,20 +172,19 @@ impl Worktree {
         }
         let at = path.to_str().ok_or("Non-UTF8 worktree path")?;
         let clone = &config.checkout;
-        // A worktree's branch is made last, once its packages are in. A folder without it is
-        // what a claim that failed or was cut off left, which no agent was given: it goes, and
-        // the worktree is made afresh. Left, it would pass for a made one. The folder is
-        // removed as files, which a removal cut off part-way can finish; Git can't remove what
-        // one of its own left.
+        // A worktree's branch is made last, once its packages are in, so a folder without it
+        // was never finished: a claim cut off left it. It is neither taken for a made one nor
+        // removed here, where nothing says whose it is; an analysis's cleanup removes its own.
         let branch = format!("refs/heads/{name}");
         let branched = !command(clone, "git", &["for-each-ref", &branch])
             .await?
             .is_empty();
         let found = path.try_exists()?;
-        if found && !branched {
-            tokio::fs::remove_dir_all(&path).await?;
-        }
-        if !(found && branched) {
+        require(
+            branched || !found,
+            "A support worktree of this name was left unfinished, without its branch",
+        )?;
+        if !found {
             require(
                 free(config)? >= LOW_DISK,
                 "Host disk capacity must be restored before creating an isolated support build",
@@ -206,7 +205,8 @@ impl Worktree {
                     command(clone, "git", &["rev-parse", "origin/main"]).await?
                 }
             };
-            // Forced, it takes a path Git still lists though its folder is gone.
+            // Forced, it takes a path Git still lists though its folder is gone, as a removal
+            // cut off leaves it.
             command(
                 clone,
                 "git",
@@ -217,8 +217,10 @@ impl Worktree {
                 command(&path, "npm", &["ci", "--silent"]).await?;
                 command(&path, "git", &["switch", "-q", "-c", &name]).await
             };
+            // Until its branch is made, one step removes it, with no branch left behind to
+            // refuse the next claim's.
             if let Err(error) = made.await {
-                tokio::fs::remove_dir_all(&path).await?;
+                command(clone, "git", &["worktree", "remove", "--force", at]).await?;
                 return Err(error);
             }
         } else if let Some(sha) = source {
