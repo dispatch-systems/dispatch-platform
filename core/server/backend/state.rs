@@ -247,16 +247,8 @@ impl State {
             .await
         }
     }
-    /// A write that says what it changes with `changed`, under the exclusive lock, once it
-    /// knows and before it changes anything: a write route, once its caller is authorized.
-    #[track_caller]
-    pub(crate) fn run_declaring<T: Send + 'static>(
-        self: &Arc<Self>,
-        f: impl FnOnce(&db::Store) -> Result<T> + Send + 'static,
-    ) -> impl Future<Output = Result<T>> + Send {
-        self.database(Access::Write, CacheChange::Bookkeeping, f)
-    }
-    /// What a `run_declaring` write changes: one DSP's data, which evicts that DSP's cached
+    /// What a write route's work changes, said under the exclusive lock of `run_bookkeeping`
+    /// once its caller is authorized and before it changes anything: one DSP's data, which evicts that DSP's cached
     /// reads and those every DSP shares, or with none, anything, which advances the global
     /// revision and so evicts every cached read.
     pub fn changed(&self, dsp: Option<&str>) {
@@ -268,7 +260,7 @@ impl State {
             }
         }
     }
-    /// What a `run_declaring` write that changes only `domain` changes: one DSP's reads that
+    /// What a write route's work that changes only `domain` changes: one DSP's reads that
     /// depend on it, and those every DSP shares that do, or with no DSP, anything, as `changed`.
     pub fn changed_in(&self, dsp: Option<&str>, domain: cache::DataDomain) {
         match dsp {

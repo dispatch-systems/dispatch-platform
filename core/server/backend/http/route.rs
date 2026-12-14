@@ -252,7 +252,7 @@ pub enum Work {
     /// One closure under the shared lock: `State::read`.
     Read,
     /// One closure under the exclusive platform lock, which says what it changes once its
-    /// caller is authorized: `State::run_declaring`.
+    /// caller is authorized: `State::changed`.
     Write,
     /// As `Write`, changing only this kind of its DSP's data, as its owner reviewed: it evicts
     /// only the cached reads that depend on it.
@@ -791,8 +791,8 @@ impl Route {
         let work = move |db: &Store| handler(db, &shared, &input, changes);
         let reply = match self.work {
             Work::Read => state.read(work).await?,
-            Work::Bookkeeping => state.run_bookkeeping(work).await?,
-            _ => state.run_declaring(work).await?,
+            // A write evicts what its handler says it changed, once its caller is authorized.
+            _ => state.run_bookkeeping(work).await?,
         };
         if self.invalidates_schedules {
             state

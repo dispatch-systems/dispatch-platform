@@ -22,7 +22,8 @@ pub fn routes() -> Vec<Route> {
     vec![
         read("/api/site", Public, site),
         read("/api/session", Session, session),
-        write("/api/session/dsp", Session, open_dsp),
+        // Its one write is the visit in the log, which no cached read uses.
+        write("/api/session/dsp", Session, open_dsp).bookkeeping(),
     ]
 }
 
