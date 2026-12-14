@@ -1,40 +1,11 @@
 import assert from 'node:assert/strict';
 import { fixture, until } from '../../../../core/shell/tests/support/support.js';
-
-/** Northline Logistics with its station and a Cortex connection, ready to collect DVIC. */
-export async function connectDvic(app: Awaited<ReturnType<typeof fixture>>) {
-  const owner = await app.client();
-  const dsp = owner.session.dsps.find(
-    (item: { name: string }) => item.name === 'Northline Logistics',
-  );
-  await owner.select(dsp.id);
-  assert.equal(
-    (
-      await owner.post('/api/dsp/profile', {
-        name: dsp.name,
-        abbreviation: 'NLL',
-        stationCode: 'TST1',
-        timezone: dsp.timezone,
-      })
-    ).status,
-    200,
-  );
-  await owner.select(dsp.id);
-  assert.equal(
-    (
-      await owner.post('/api/dsp/connections/cortex', {
-        username: 'fixture@example.test',
-        password: 'fixture-password',
-      })
-    ).status,
-    200,
-  );
-  return { owner, dsp };
-}
+import { connectCortex } from '../../../../collectors/cortex/tests/support/connect.js';
 
 /** Synthetic inspections in the real DVIC store, for the daily log's browser checks. */
 export async function seedDvic(app: Awaited<ReturnType<typeof fixture>>, count = 19) {
-  const { owner, dsp } = await connectDvic(app);
+  const owner = await app.client();
+  const dsp = await connectCortex(owner);
   const job = await owner.post('/api/dsp/dvic/collect', {
     requestId: 'daily-log-fixture',
     week: '2026-W39',

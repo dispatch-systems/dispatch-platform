@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fixture, until } from '../../../../core/shell/tests/support/support.js';
+import { jobSucceeded } from '../../../../core/collection/tests/support/collect.js';
+import { fixture } from '../../../../core/shell/tests/support/support.js';
 import { routesSite } from '../support/routes-site.js';
+import { connectCortex } from '../support/connect.js';
 
 // The real Rust driver against a staged execution site: discovery finds the service
 // area and provider. Its list page carries no key to sign with at first, so the itinerary
@@ -33,37 +35,11 @@ test(
     });
     t.after(f.close);
     const owner = await f.client();
-    const dsp = owner.session.dsps.find((d: any) => d.name === 'Northline Logistics');
-    await owner.select(dsp.id);
-    assert.equal(
-      (
-        await owner.post('/api/dsp/profile', {
-          name: 'Northline Logistics',
-          abbreviation: 'NLL',
-          stationCode: 'TST1',
-          timezone: 'America/Los_Angeles',
-        })
-      ).status,
-      200,
-    );
-    await owner.select(dsp.id);
-    const saved = await owner.post('/api/dsp/connections/cortex', {
-      username: 'fixture@example.test',
-      password: 'fixture-password',
-    });
-    assert.equal(saved.value.status, 'ready', saved.body);
+    const dsp = await connectCortex(owner, 'America/Los_Angeles');
     const collected = async (requestId: string) => {
       const queued = await owner.post('/api/dsp/routes/collect', { requestId, date: day });
       assert.equal(queued.status, 202, queued.body);
-      let job: any;
-      await until(async () => {
-        job = (await owner.read('/api/dsp/routes/jobs')).find(
-          (j: any) => j.id === queued.value[0].id,
-        );
-        assert.notEqual(job.status, 'failed', JSON.stringify(job));
-        return job.status === 'succeeded';
-      }, 120000);
-      return job;
+      return jobSucceeded(owner, '/api/dsp/routes/jobs', queued.value[0].id, 120000);
     };
     const job = await collected(day);
     // The page carried no key: the application's signatures read the day, and moves the rest.

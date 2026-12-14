@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fixture, until } from '../../../../core/shell/tests/support/support.js';
+import { jobSucceeded } from '../../../../core/collection/tests/support/collect.js';
+import { fixture } from '../../../../core/shell/tests/support/support.js';
 
 const cortex = { username: 'fixture@example.test', password: 'fixture-password' };
 
@@ -60,15 +61,8 @@ test('a day of routes is collected on request, stored in normalized rows and lis
     job.id,
   );
   // Its jobs are Routes' own: listed by its routes, never the timecard's.
-  const jobOf = async (id: string) =>
-    (await owner.read('/api/dsp/routes/jobs')).find((j: any) => j.id === id);
-  await until(async () => {
-    const current = await jobOf(job.id);
-    assert.notEqual(current.status, 'failed', JSON.stringify(current));
-    return current.status === 'succeeded';
-  });
+  const finished = await jobSucceeded(owner, '/api/dsp/routes/jobs', job.id);
   assert.ok(!(await owner.read('/api/dsp/jobs')).some((j: any) => j.id === job.id));
-  const finished = await jobOf(job.id);
   assert.equal(finished.metrics.at(-1).itineraries, 2);
   const days = (await owner.get('/api/dsp/routes/days')).value;
   assert.equal(days.days.length, 1);
@@ -232,11 +226,7 @@ test("routes' schedules and jobs stay when the timecard is switched off, and onl
   const id = queued.value[0].id;
   const jobOf = async () =>
     (await owner.read('/api/dsp/routes/jobs')).find((j: any) => j.id === id);
-  await until(async () => {
-    const job = await jobOf();
-    assert.notEqual(job.status, 'failed', JSON.stringify(job));
-    return job.status === 'succeeded';
-  });
+  await jobSucceeded(owner, '/api/dsp/routes/jobs', id);
   // The job waits again, far off, so a cancel has something to stop; a timecard job sits
   // beside it.
   await f.stop();

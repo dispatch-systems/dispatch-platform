@@ -5,22 +5,13 @@ import {
   openDsp,
   type Dispatch,
 } from '../../../../core/shell/tests/support/fixtures.js';
+import { connectCortex } from '../../../../collectors/cortex/tests/support/connect.js';
 
 /** Northline Logistics' owner, the DSP and its profile, with a station and Cortex, as Routes needs. */
 async function seedRoutes(dispatch: Dispatch) {
   const owner = await dispatch.client();
-  const north = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
-  await owner.select(north.id);
+  const north = await connectCortex(owner);
   const profile = { name: north.name, abbreviation: 'NLL', stationCode: 'TST1' };
-  expect(
-    (await owner.post('/api/dsp/profile', { ...profile, timezone: north.timezone })).status,
-  ).toBe(200);
-  await owner.select(north.id);
-  const connected = await owner.post('/api/dsp/connections/cortex', {
-    username: 'fixture@example.test',
-    password: 'fixture-password',
-  });
-  expect(connected.status, connected.body).toBe(200);
   return { owner, north, profile };
 }
 
