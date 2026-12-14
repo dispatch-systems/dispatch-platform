@@ -189,7 +189,7 @@ async function custom(page: Page, dispatch: Dispatch, hold = false) {
   await page.route(`**${style}`, (route) =>
     route.fulfill({ contentType: 'text/css', body: ':root { --owner-fuel-style: 1; }' }),
   );
-  return { own, id, entry, lazy, held, module, platform, platformEntry, catalog };
+  return { own, id, entry, style, lazy, held, module, platform, platformEntry, catalog };
 }
 
 const ownerImage = (page: Page) =>
@@ -394,6 +394,23 @@ test('a delayed custom import cannot install its page or styles into the next DS
       ),
     ),
   ).toBe(false);
+});
+
+test('a custom feature’s stylesheet is asked for with its code, not after it', async ({
+  page,
+  dispatch,
+}) => {
+  const feature = await custom(page, dispatch, true);
+  const styled = page.waitForRequest(
+    (request) => new URL(request.url()).pathname === feature.style,
+  );
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  const held = await feature.held;
+  // Its code still held, the stylesheet is on its way.
+  await styled;
+  await held.fulfill({ contentType: 'text/javascript', body: feature.module });
+  await expect(page.getByRole('link', { name: 'Fuel Log', exact: true })).toBeVisible();
 });
 
 test("the platform lists custom controls only on their owning DSP's Features tab", async ({
