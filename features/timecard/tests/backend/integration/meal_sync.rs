@@ -205,9 +205,10 @@ fn employee_period_batches_all_proven_scopes_without_an_employee_or_station_job_
         seed(&db, &id, &date, index);
     }
     seed(&db, &id, &period.shift(-1).unwrap().from, 6);
-    let queued = db
-        .enqueue_employee_sync(&id, &actor, "period:ñ", &period)
-        .unwrap();
+    // A key may begin with the last character there is, and is still found by what it
+    // begins with.
+    let key = "\u{10ffff}period:ñ";
+    let queued = db.enqueue_employee_sync(&id, &actor, key, &period).unwrap();
     assert_eq!(queued.paycom.total, 1);
     assert_eq!(queued.cortex.total, 14);
     assert_eq!(jobs(&db, &id).len(), 15);
@@ -241,9 +242,7 @@ fn employee_period_batches_all_proven_scopes_without_an_employee_or_station_job_
     assert_eq!(dates.last().unwrap(), &period.to);
     db.cancel_dsp(&id).unwrap();
     seed(&db, &id, &period.from, 7);
-    let replay = db
-        .enqueue_employee_sync(&id, &actor, "period:ñ", &period)
-        .unwrap();
+    let replay = db.enqueue_employee_sync(&id, &actor, key, &period).unwrap();
     assert_eq!(queued.paycom.jobs[0].id, replay.paycom.jobs[0].id);
     assert_eq!(
         queued
@@ -260,7 +259,7 @@ fn employee_period_batches_all_proven_scopes_without_an_employee_or_station_job_
             .collect::<Vec<_>>(),
     );
     assert_eq!(
-        db.enqueue_employee_sync(&id, &actor, "period:ñ", &latest)
+        db.enqueue_employee_sync(&id, &actor, key, &latest)
             .unwrap_err()
             .code,
         "idempotency_conflict"
@@ -270,7 +269,7 @@ fn employee_period_batches_all_proven_scopes_without_an_employee_or_station_job_
             .unwrap()
             .request_id
             .as_deref(),
-        Some("period:ñ")
+        Some(key)
     );
 }
 

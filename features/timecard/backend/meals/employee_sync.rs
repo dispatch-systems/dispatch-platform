@@ -104,10 +104,7 @@ fn summarize(
     provider: Provider,
     rows: Vec<JobRow>,
 ) -> Result<EmployeeSyncSource> {
-    let jobs = rows
-        .into_iter()
-        .map(|row| store.public_job(row))
-        .collect::<Result<Vec<_>>>()?;
+    let jobs = store.public_jobs(rows)?;
     let total = jobs.len();
     let completed = jobs
         .iter()
