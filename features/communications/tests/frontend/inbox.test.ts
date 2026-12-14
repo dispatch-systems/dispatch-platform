@@ -74,6 +74,50 @@ const texts = (id: string, at: number, since: number | null = null): Conversatio
 const ids = (inbox: Communications, section: Section = 'slack') =>
   rows(inbox, section).map((each) => each.row.id);
 
+test('an update that changes nothing the list shows leaves the list itself, so the page draws nothing again', () => {
+  const phone = { id: 'phone', name: 'Dispatch', online: true, lastSeenAt: 900, cantSend: false };
+  // What every update brings as it is now.
+  const now = {
+    revision: 1,
+    waiting: 1,
+    workspaces: [],
+    texting: true,
+    routes: true,
+    phones: [phone],
+    typing: { version: 4, writing: [] },
+  };
+  const inbox: Communications = {
+    ...now,
+    conversations: [conversation('a', 300, 100)],
+    groups: [group('g1', 800)],
+    more: false,
+    moreTexts: false,
+    moreWork: false,
+  };
+  const idle = { ...now, reset: false, conversations: [], groups: [] };
+  // The wait ended with nothing new, and the phone checked in again meanwhile.
+  assert.equal(updated(inbox, idle), inbox);
+  assert.equal(updated(inbox, { ...idle, phones: [{ ...phone, lastSeenAt: 950 }] }), inbox);
+  // Each thing an update brings changes the list: someone writing, the phone going offline and
+  // since when, how many wait, a conversation.
+  for (const brought of [
+    { typing: { version: 5, writing: [] } },
+    { phones: [{ ...phone, online: false }] },
+    { waiting: 2 },
+    { routes: false },
+    { revision: 2 },
+    { conversations: [conversation('a', 300, 100)] },
+    { groups: [group('g1', 800)] },
+  ]) {
+    const next = updated(inbox, { ...idle, ...brought });
+    assert.notEqual(next, inbox);
+    assert.deepEqual(next, { ...inbox, ...brought });
+  }
+  const offline = { ...inbox, phones: [{ ...phone, online: false }] };
+  const later = [{ ...phone, online: false, lastSeenAt: 950 }];
+  assert.deepEqual(updated(offline, { ...idle, phones: later }).phones, later);
+});
+
 test('each section’s list keeps the server’s order as it changes, with the phones and Today’s Routes as each update brings them, and leaves its older answered ones to be read in turn; Recents lists every section’s, the latest written in first, down to where the first of them to stop stops', () => {
   const inbox: Communications = {
     revision: 1,

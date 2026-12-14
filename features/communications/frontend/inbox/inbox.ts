@@ -4,6 +4,7 @@ import type {
   CommunicationsWorkspace,
   Conversation,
   Conversations,
+  DispatchPhone,
   Group,
 } from '../../api/index.js';
 import {
@@ -141,11 +142,28 @@ function merged(
   };
 }
 
+/** A list or an update with its phones as the list shows them: when one last checked in only once
+ * it's offline, as that moves on with each check-in while it's online. */
+const shown = <T extends { phones: readonly DispatchPhone[] }>(each: T): T => ({
+  ...each,
+  phones: each.phones.map((phone) => ({
+    ...phone,
+    lastSeenAt: phone.online ? null : phone.lastSeenAt,
+  })),
+});
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
 /** The list after an update the page waited on, with all else it brings as it is now, as the
- * phones and whether Today's Routes is offered; one that resets is read afresh instead. */
+ * phones and whether Today's Routes is offered; one that resets is read afresh instead. An update
+ * that changes nothing the list shows, as one answering a wait that ended, leaves the list itself,
+ * so nothing is drawn again. */
 export function updated(inbox: Communications, update: CommunicationsUpdates): Communications {
   const { reset: _reset, conversations, groups, ...now } = update;
-  return { ...inbox, ...now, ...merged(inbox, conversations, groups) };
+  const [held, brought] = [shown(inbox), shown(now)];
+  const brings = Object.keys(now) as (keyof typeof now)[];
+  const nothing =
+    !conversations.length && !groups.length && brings.every((key) => same(held[key], brought[key]));
+  return nothing ? inbox : { ...inbox, ...now, ...merged(inbox, conversations, groups) };
 }
 /** The list with the older answered conversations and groups of `section` read after its last:
  * one that pages. */
