@@ -1,5 +1,6 @@
 import { createElement, lazy } from 'react';
 import { Zap } from 'lucide-react';
+import { begins } from '../../../core/shell/frontend/runtime/data-policy.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import type { FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
 import { automationsUrl } from '../api/client.js';
@@ -37,4 +38,9 @@ export const feature: FrontendFeature = {
   ],
   // Its switch's icon on the DSPs page.
   platformSlots: () => import('./platform-slots.js'),
+  // Each of its writes changes its own reads alone.
+  cache: {
+    write: (write, url) =>
+      begins(write, automationsUrl) ? begins(url, automationsUrl) : undefined,
+  },
 };
