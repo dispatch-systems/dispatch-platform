@@ -8,8 +8,6 @@ export const feature: FrontendFeature = {
   name: 'live_route_data',
   // The icon its page of Settings shows.
   icon: RadioTower,
-  // Its switch's icon on the DSPs page.
-  platformSlots: () => import('./platform-slots.js'),
   // Saving its section on Settings meets it, so the manifest words it.
   errors: {
     live_route_data_days_required: 'Choose at least one day.',
