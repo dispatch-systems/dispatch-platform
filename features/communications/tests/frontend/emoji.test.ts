@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import data from 'emojibase-data/en/data.json' with { type: 'json' };
 import { categorize, inTone, search } from '../../frontend/conversations/emoji.js';
+import { pickerEmoji } from '../../../../tooling/build/emoji-data.js';
 
 // What the picker offers, from Emojibase's own data: only emoji an iPhone on iOS 14.5 or an
 // Android phone on Android 12 draws (Emoji 13.1), so a text never reaches a driver as an empty box.
@@ -36,4 +37,11 @@ test('search finds an emoji by the start of each word of its name or tags, whate
   // Emojibase capitalizes some tags, as 👌's "OK".
   assert.ok(found('ok').includes('👌'));
   assert.ok(found('Shaka').includes('🤙'));
+});
+
+test('the build bundles the fields the picker reads, and they are all it reads', () => {
+  const bundled = pickerEmoji(data);
+  assert.deepEqual(categorize(bundled), categorize(data));
+  // Under half of what the package ships.
+  assert.ok(JSON.stringify(bundled).length < JSON.stringify(data).length / 2);
 });
