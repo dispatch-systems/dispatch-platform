@@ -63,7 +63,8 @@ fn questions(
         .query_as::<(String, String)>("SELECT first,second FROM people_apart", [])?
         .into_iter()
         .collect();
-    let pairs = pairs::pairs(held, people, &gathered.found, &gathered.days, &apart);
+    let days = gathered.days(store, dsp)?;
+    let pairs = pairs::pairs(held, people, &gathered.found, &days, &apart);
     let mut asked: Vec<&Person> = people.values().filter(|p| !p.role.left()).collect();
     asked.sort_by(|a, b| names::compare(&a.name, &b.name).then_with(|| a.code.cmp(&b.code)));
     let variants = asked.into_iter().flat_map(|person| {

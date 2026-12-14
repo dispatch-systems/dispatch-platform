@@ -7,7 +7,7 @@ use crate::api::types::{GivenRole, Person};
 use dispatch_core::{
     Result,
     db::Store,
-    manifest::people::{Kind, Source},
+    manifest::people::{Kind, People, Source},
 };
 use jiff::ToSpan;
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +16,6 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Gathered {
     pub found: Found,
     pub activity: BTreeMap<Key, BTreeMap<Kind, Seen>>,
-    pub days: Days,
     departments: DriverDepartments,
     driving: BTreeSet<Kind>,
     /// The roles someone gave people, by their codes.
@@ -27,6 +26,8 @@ pub(super) struct Gathered {
     pub sources: Vec<Source>,
     /// Every ID that counts, of the DSP's systems, as they came.
     pub rows: Vec<IdRow>,
+    /// The kinds of data it read, for what only some answers read of them (`days`).
+    kinds: Vec<&'static People>,
 }
 
 /// Reads what every kind of data the DSP has on says, and which of the IDs people hold count:
@@ -36,7 +37,6 @@ pub(super) fn gather(store: &Store, dsp: &str) -> Result<Gathered> {
     let kinds = sources::kinds(store, dsp)?;
     let found = sources::found(&kinds, store, dsp)?;
     let activity = sources::activity(&kinds, store, dsp)?;
-    let days = sources::days(&kinds, store, dsp)?;
     let departments = sources::driver_departments(&kinds, store, dsp)?;
     let driving = sources::driving(&kinds);
     // Counted from what was collected, not from today, so a DSP whose collections pause
@@ -74,17 +74,22 @@ pub(super) fn gather(store: &Store, dsp: &str) -> Result<Gathered> {
     Ok(Gathered {
         found,
         activity,
-        days,
         departments,
         driving,
         given,
         recent,
         sources,
         rows,
+        kinds,
     })
 }
 
 impl Gathered {
+    /// The days each ID worked and each source was collected for. It is every source's whole
+    /// history, so only the answers that show days read it: the directory never does.
+    pub fn days(&self, store: &Store, dsp: &str) -> Result<Days> {
+        sources::days(&self.kinds, store, dsp)
+    }
     /// Each person's IDs, by their code, in their sources' order, then as they came.
     pub fn held(&self) -> BTreeMap<&str, Vec<(&IdRow, Source)>> {
         let mut held: BTreeMap<&str, Vec<(&IdRow, Source)>> = BTreeMap::new();
