@@ -120,10 +120,12 @@ changes, and a whole pass is kept for the committed tree it ran on, so the same 
 again at once; `--plan` only names them.
 
 Caches: only `main`'s reach every branch, since a PR's run saves caches only that PR reads.
-`caches.yml` refreshes them on every push to `main`: the release executables keyed by their
-Rust inputs, which the build job outside a PR restores instead of compiling when the commit's
-Rust is that of an earlier one (`main`'s run of the `debug` job saves the debug ones, a PR's its
-own, for its later pushes whose Rust is the same), the CI
+`main`'s run of the build job saves the release executables it compiles, keyed by their Rust
+inputs, which the build job outside a PR restores instead of compiling when the commit's Rust
+is that of an earlier one (`main`'s run of the `debug` job saves the debug ones, a PR's its
+own, for its later pushes whose Rust is the same). `caches.yml` refreshes the rest on every
+push to `main`: Cargo's release dependencies, compiled there only when they changed and each
+Monday, the CI
 and host tools, the assessment fixture, the Playwright browser, the
 BrowserOS package and the installed packages, which every job restores through
 `.github/actions/setup-packages` instead of running `npm ci` (on a miss, `npm ci` installs from
