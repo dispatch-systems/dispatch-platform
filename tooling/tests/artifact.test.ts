@@ -171,8 +171,16 @@ test(
       Number(renderer.headers.get('content-length')) < assetBudget('renderer').budget,
       assetBudget('renderer').message,
     );
-    const font = await fetch(f.env.DISPATCH_ORIGIN + '/assets/inter.woff2');
-    assert.equal(font.headers.get('cache-control'), 'public, no-cache');
+    // The UI's font, named by its content: kept for good, and asked for as the page opens.
+    const fontFile = manifest.files.find((file) =>
+      /dashboard\/assets\/inter-.*\.woff2$/.test(file.path),
+    );
+    assert(fontFile, 'the UI ships its font');
+    const fontPath = fontFile.path.replace('dashboard', '');
+    const font = await fetch(f.env.DISPATCH_ORIGIN + fontPath);
+    assert.equal(font.headers.get('content-type'), 'font/woff2');
+    assert.equal(font.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    assert(document.includes(`<link rel="preload" href=".${fontPath}" as="font"`));
     // A Conduct notice's fonts, named by their content: kept for good, and sent compressed.
     const faceFile = manifest.files.find((file) =>
       /dashboard\/assets\/LiberationSans-Regular-.*\.ttf$/.test(file.path),
