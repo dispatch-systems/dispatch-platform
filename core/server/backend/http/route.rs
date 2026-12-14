@@ -632,6 +632,13 @@ impl Route {
         self.method = Method::GET;
         self
     }
+    /// Answers `POST` although it was registered with `read`, for a question asked in a
+    /// body, which changes nothing.
+    pub fn post(mut self) -> Self {
+        assert_eq!(self.work, Work::Read);
+        self.method = Method::POST;
+        self
+    }
     pub(super) async fn serve(&self, state: Arc<State>, request: Request) -> Response {
         // An agent's call is noted as the request goes, and handed to the agents' piece once
         // answered, which records it in memory, so recording it never waits for the database.

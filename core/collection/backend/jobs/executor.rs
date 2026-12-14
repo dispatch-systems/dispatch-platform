@@ -132,13 +132,14 @@ async fn run(state: Arc<State>, job: JobRow, owner: String) {
                         _ => {}
                     }
                 }
-                let jid=id.clone(); let worker=owner.clone(); let snapshot=metrics.snapshot();
-                let _=state.run_bookkeeping(move|db|db.save_metrics(&jid,&worker,&snapshot)).await;
             },
             _=heartbeat.tick()=>{
-                let jid=id.clone();let worker=owner.clone();
+                // The samples since the last beat are saved with the lease, in its one turn:
+                // nothing reads a running job's metrics more often.
+                let jid=id.clone();let worker=owner.clone();let snapshot=metrics.snapshot();
                 let guard=state.run_bookkeeping(move|db|{db.guard(&jid,&worker)?;db.jobs.exec("UPDATE \
-                    jobs SET lease_until=? WHERE id=? AND lease_owner=?",params![now()+120000,jid,worker])?;Ok(())}).await;
+                    jobs SET lease_until=? WHERE id=? AND lease_owner=?",params![now()+super::queue::LEASE_MS,jid,worker])?;
+                    let _=db.save_metrics(&jid,&worker,&snapshot);Ok(())}).await;
                 // A publication may have finished the job while this waited for the lock:
                 // the task's own outcome then stands, not the lease it released, so it is
                 // left to return it. Any other lost lease stops the work.

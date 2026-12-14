@@ -221,7 +221,7 @@ async fn a_live_reader_never_takes_over_a_browser_a_member_opened() {
             .unwrap();
         let owner = server.member("owner@dispatch.test").await;
         let credentials = json!({"username":"fixture@example.test","password":password});
-        let save = Call::post("/api/dsp/connections/cortex/save", credentials).who(&owner);
+        let save = Call::post("/api/dsp/connections/cortex", credentials).who(&owner);
         let saved = server.send(save).await;
         assert_eq!(saved.status, 200, "{}", saved.body);
         let opened = server
@@ -292,7 +292,7 @@ async fn a_connections_revision_moves_on_with_its_credentials_and_is_none_while_
     let mut revisions = Vec::new();
     for username in ["first@example.test", "second@example.test"] {
         let credentials = json!({"username":username,"password":"fixture-password"});
-        let save = Call::post("/api/dsp/connections/cortex/save", credentials).who(&owner);
+        let save = Call::post("/api/dsp/connections/cortex", credentials).who(&owner);
         assert_eq!(server.send(save).await.status, 200);
         revisions.push(revision().await.unwrap().unwrap());
     }

@@ -31,6 +31,8 @@ const INSERT: &str = "INSERT INTO jobs(id,dsp_id,environment,kind,status,availab
     VALUES (?,?,?,?,'queued',?,?,?,?,?,?,?)";
 // How many claimable jobs a claim reads at a time.
 const CLAIM_PAGE_SIZE: i64 = 200;
+/// How long a worker keeps a job it claimed without a heartbeat, in milliseconds.
+pub(super) const LEASE_MS: i64 = 120_000;
 // The oldest queued job of the DSP that has waited longest since its last collection,
 // among the DSPs' providers no worker is collecting from for them. A kind's provider is the
 // kind up to its first '.', as the index `one_active_provider` reads it.
@@ -417,7 +419,7 @@ impl Store {
                 offset += count;
             };
             self.jobs
-                .exec(START, params![iso(), owner, now() + 120000, id])?;
+                .exec(START, params![iso(), owner, now() + LEASE_MS, id])?;
             let job = self.job_row(&id, None)?;
             self.jobs.exec(
                 "INSERT INTO job_metrics(job_id,attempt,owner,metrics) VALUES (?,?,?,?)",

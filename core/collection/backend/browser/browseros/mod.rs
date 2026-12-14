@@ -408,7 +408,7 @@ async fn serve_child(
     if ready.send(Ok(())).is_err() {
         return;
     }
-    let lifetime = Instant::now() + Duration::from_secs(1800);
+    let lifetime = Instant::now() + super::LONGEST_COLLECTION;
     loop {
         let request = tokio::select! {
             biased;
