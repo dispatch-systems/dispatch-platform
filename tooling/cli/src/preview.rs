@@ -771,11 +771,11 @@ fn serving(root: &Path, runner: &dyn Runner) -> Result<dev::Status> {
             return Err(format!("The dev server stopped ({exit}): see {}.", log.display()).into());
         }
         // Its record comes once it serves: until then there's nothing to compare the checkout to.
-        if dev::running(root, runner)?.is_none() {
-            continue;
-        }
-        let status = dev::status(root, runner)?;
-        if status.running
+        let status = dev::running(root, runner)?
+            .map(|_| dev::status(root, runner))
+            .transpose()?;
+        if let Some(status) = status
+            && status.running
             && status.source_matches == Some(true)
             && let (Some(origin), Some(link)) = (&status.origin, &status.link)
         {
