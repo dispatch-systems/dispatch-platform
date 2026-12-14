@@ -150,11 +150,13 @@ test('with its phone and no Slack, Communications opens on Recents, where its te
     .first()
     .click();
 
-  // Answered by text, it goes from the DSP's phone, which delivers it.
+  // Answered by text, it goes from the DSP's phone, which delivers it, as it did the reminder an
+  // automation sent them before.
   const jamie = page.getByRole('region', { name: 'Jamie Ortiz' });
+  await expect(jamie.getByText('Delivered')).toHaveCount(1);
   await jamie.getByLabel('Message').fill('See you Monday at 7');
   await jamie.getByLabel('Message').press('Enter');
-  await expect(jamie.getByText('Delivered')).toBeVisible();
+  await expect(jamie.getByText('Delivered')).toHaveCount(2);
   // Recents lists the texts still waiting under Waiting, above it, now answered, under Today.
   const headings = list.getByRole('heading');
   await expect(headings.first()).toHaveText(/^Waiting/);
