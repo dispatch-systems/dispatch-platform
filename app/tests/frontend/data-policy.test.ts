@@ -17,9 +17,15 @@ test('a driver checkpoint touches its employee and days, not another driver, ros
     '/api/dsp/timecards?date=2026-09-22',
     '/api/dsp/paycom/meal-breaks?date=2026-09-22',
     '/api/dsp/jobs/meal-breaks?date=2026-09-22',
+    '/api/dsp/paycom/meal-breaks/period?date=2026-09-22&source=paycom%3AA',
   ])
     assert.equal(collectionAffects(url, changes), true, url);
+  // The period's gaps read who Paycom lists, never its days: only a roster or Cortex moves them.
+  const gaps = '/api/dsp/paycom/meal-breaks/period-gaps?date=2026-09-22';
+  assert.equal(collectionAffects(gaps, [{ ...changes[0]!, roster: true }]), true);
+  assert.equal(collectionAffects(gaps, [{ ...changes[0]!, provider: 'cortex' }]), true);
   for (const url of [
+    gaps,
     '/api/dsp/employees/B',
     '/api/dsp/employees?limit=100',
     '/api/dsp/timecards?date=2026-09-21',
