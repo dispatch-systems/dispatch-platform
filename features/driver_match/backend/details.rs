@@ -50,14 +50,15 @@ pub(super) fn details(store: &Store, dsp: &str, code: &str) -> Result<PersonDeta
     // Each source that knows them and was collected says, for each day it covers, whether
     // they worked.
     let known: BTreeSet<Source> = keys.iter().map(|(_, key)| key.0).collect();
+    let on_days = gathered.days(store, dsp)?;
     let days = known
         .into_iter()
         .filter_map(|source| {
-            let covered = gathered.days.collected.get(&source)?;
+            let covered = on_days.collected.get(&source)?;
             let worked: BTreeSet<&String> = keys
                 .iter()
                 .filter(|(_, key)| key.0 == source)
-                .filter_map(|(_, key)| gathered.days.of(key))
+                .filter_map(|(_, key)| on_days.of(key))
                 .flatten()
                 .collect();
             Some(SourceDays {
