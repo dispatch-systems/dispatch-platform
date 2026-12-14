@@ -379,13 +379,14 @@ fn pass(state: Arc<State>, due: bool) -> Upkeep {
                     // The cursor comes round to every conversation for good, and finds most
                     // built: that is asked under the lock reads share.
                     let (asked, visited) = (dsp.clone(), conversation.clone());
-                    let built = state
+                    let rests = state
                         .read(move |db| {
                             let zone = texts::zone(db, &asked)?;
-                            settled(&db.dsp(&asked)?, transport, &visited, &zone)
+                            let connection = db.dsp(&asked)?;
+                            settled(&connection, transport, &visited, &zone)
                         })
                         .await;
-                    if matches!(built, Ok(true)) {
+                    if matches!(rests, Ok(true)) {
                         continue;
                     }
                     let asked = dsp.clone();
