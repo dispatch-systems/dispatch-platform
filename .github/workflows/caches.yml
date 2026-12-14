@@ -85,8 +85,10 @@ jobs:
         id: tools
         with:
           profile: release
-          # The week's new cache generation fills only from a compile.
-          reuse-binary: ${{ github.event_name != 'schedule' }}
+          # The week's new cache generation fills only from a compile, and a push asks the
+          # dependency cache itself whether it is current: binaries the build job saved first
+          # would answer for it.
+          reuse-binary: ${{ github.event_name == 'workflow_dispatch' }}
       - name: Compile the release backend and support worker
         if: >-
           steps.tools.outputs.binary-hit != 'true' &&
