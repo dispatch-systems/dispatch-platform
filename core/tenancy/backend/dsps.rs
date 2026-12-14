@@ -518,8 +518,8 @@ impl Store {
     /// Disables the DSP, or enables it again. Nothing acts for a disabled DSP and nobody signs
     /// in to it, so disabling it signs its people out; enabling it runs its schedules from now
     /// on. What it had switched on and connected stays as it was. Either wakes the scheduler and
-    /// the live readers, so they stop or start at once, and enabling it the mailer, for the mail
-    /// that waited on it. A permanent DSP is never disabled, nor one being deleted enabled.
+    /// the live readers, so they stop or start at once. A permanent DSP is never disabled, nor
+    /// one being deleted enabled.
     pub fn set_enabled(&self, id: &str, enabled: bool, actor: &str) -> Result<Dsp> {
         let dsp = self.find_dsp(id)?;
         ensure(!dsp.permanent, "permanent_dev_required", 409)?;
@@ -545,9 +545,6 @@ impl Store {
         })?;
         self.schedules_moved();
         self.readers_moved();
-        if enabled {
-            self.mail_queued();
-        }
         self.find_dsp(id)
     }
     /// Whether `profile` can set `id` up: the abbreviation is the DSP's short code, which

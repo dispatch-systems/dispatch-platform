@@ -110,6 +110,19 @@ pub fn due(db: &Store, most: usize) -> Result<Vec<PendingMail>> {
         params![db::now(), most as i64],
     )
 }
+/// Whether any mail goes now, discarding nothing: what the mailer asks before a write turn.
+pub fn any_due(db: &Store) -> Result<bool> {
+    Ok(db
+        .platform
+        .one(
+            &format!(
+                "SELECT 1 FROM outbox \
+                 WHERE status='pending' AND available_at<=? AND {SENDABLE} LIMIT 1"
+            ),
+            [db::now()],
+        )?
+        .is_some())
+}
 /// Whether the message `id`, picked to send, still goes: its DSP may have been disabled since.
 pub fn sendable(db: &Store, id: &str) -> Result<bool> {
     Ok(db

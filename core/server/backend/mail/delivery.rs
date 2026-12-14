@@ -9,16 +9,19 @@ use serde_json::json;
 use std::{sync::Arc, time::Duration};
 /// Messages sent per look at the outbox.
 const BATCH: usize = 5;
+/// The ticks between two write turns taken with nothing due, to discard what no longer stands:
+/// a minute's worth.
+const TIDY: u32 = 12;
 pub async fn mailer(state: Arc<State>, mut stop: tokio::sync::watch::Receiver<bool>) {
-    // The tick brings retries that have come due, the soonest a minute after it failed. Mail
-    // queued, retried by hand or freed by its DSP being enabled wakes it at once.
-    let mut timer = tokio::time::interval(Duration::from_secs(60));
+    // The tick brings retries that have come due; a request that queues mail wakes it at once.
+    let mut timer = tokio::time::interval(Duration::from_secs(5));
     let mut transport = None;
+    let mut ticks = 0;
     loop {
-        tokio::select! {
+        let woken = tokio::select! {
             _ = crate::cancelled(&mut stop) => break,
-            _ = timer.tick() => {}
-            _ = state.mail_wake.notified() => {}
+            _ = timer.tick() => false,
+            _ = state.mail_wake.notified() => true,
         };
         if !state.config.mail_available() {
             continue;
@@ -42,6 +45,14 @@ pub async fn mailer(state: Arc<State>, mut stop: tokio::sync::watch::Receiver<bo
                     );
                     continue;
                 }
+            }
+        }
+        // A tick only looks, under the lock reads share, and takes its write turn when mail is
+        // due or the outbox is to be tidied.
+        if !woken {
+            ticks += 1;
+            if ticks % TIDY != 0 && !state.read(super::any_due).await.unwrap_or(true) {
+                continue;
             }
         }
         let pending = state.run_bookkeeping(|db| super::due(db, BATCH)).await;
