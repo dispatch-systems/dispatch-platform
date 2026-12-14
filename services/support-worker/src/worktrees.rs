@@ -178,6 +178,14 @@ impl Worktree {
             // A worktree of its own on a new branch, with its packages: from current main, or
             // from the commit an analysis reads.
             let at = path.to_str().ok_or("Non-UTF8 worktree path")?;
+            let clone = &config.checkout;
+            let branch = format!("refs/heads/{name}");
+            require(
+                command(clone, "git", &["rev-parse", "--verify", "--quiet", &branch])
+                    .await
+                    .is_err(),
+                "A support branch of this name exists without its worktree",
+            )?;
             let from = match source {
                 Some(sha) => {
                     command(&config.checkout, "git", &["fetch", "-q", "origin", sha]).await?;
@@ -188,18 +196,21 @@ impl Worktree {
                     command(&config.checkout, "git", &["rev-parse", "origin/main"]).await?
                 }
             };
+            // Its branch is made only once its packages are in. Until then one step removes
+            // it, with no branch left behind to refuse the next claim's: left without its
+            // packages, it would pass for a made one.
             command(
-                &config.checkout,
+                clone,
                 "git",
-                &["worktree", "add", "-q", "-b", &name, at, &from],
+                &["worktree", "add", "-q", "--detach", at, &from],
             )
             .await?;
-            if let Err(error) = command(&path, "npm", &["ci", "--silent"]).await {
-                // Left behind without its packages, it would pass for a made one at the next
-                // claim. Nothing but this has written to it, so nothing of anyone's goes.
-                let clone = &config.checkout;
+            let made = async {
+                command(&path, "npm", &["ci", "--silent"]).await?;
+                command(&path, "git", &["switch", "-q", "-c", &name]).await
+            };
+            if let Err(error) = made.await {
                 command(clone, "git", &["worktree", "remove", "--force", at]).await?;
-                command(clone, "git", &["branch", "-D", &name]).await?;
                 return Err(error);
             }
         } else if let Some(sha) = source {
