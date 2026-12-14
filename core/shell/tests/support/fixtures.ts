@@ -28,6 +28,10 @@ export const test = base.extend<{
         }),
       );
     await use(page);
+    // A request still on its way as the test ends is let go here, where a test's own handler
+    // would otherwise read an answer the closing browser has thrown away, and fail a test that
+    // had passed.
+    if (!page.isClosed()) await page.unrouteAll({ behavior: 'ignoreErrors' });
   },
   dispatch: async ({ dispatchOptions }, use) => {
     const app = await fixture({
