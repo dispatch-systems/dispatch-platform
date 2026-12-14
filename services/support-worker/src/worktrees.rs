@@ -69,6 +69,12 @@ async fn sweep(config: &Config) -> Result<()> {
     Ok(())
 }
 
+/// Where the worker notes that the worktree `name` is made and its packages are not yet
+/// installed: among its own files, which no agent's sandbox reaches.
+fn installing(config: &Config, name: &str) -> PathBuf {
+    config.runtime_root.join(format!("{name}.installing"))
+}
+
 #[derive(Clone)]
 pub struct Worktree {
     pub name: String,
@@ -166,6 +172,7 @@ impl Worktree {
         let suffix = if source.is_some() { "-analysis" } else { "" };
         let name = format!("support-{}-{identifier}{suffix}", job.environment);
         let path = config.worktrees.join(&name);
+        let installing = installing(config, &name);
         sweep(config).await?;
         if let Some(sha) = source {
             require(is_sha(sha), "Source commit is not an immutable Git SHA")?;
@@ -188,6 +195,7 @@ impl Worktree {
                     command(&config.checkout, "git", &["rev-parse", "origin/main"]).await?
                 }
             };
+            std::fs::write(&installing, "")?;
             command(
                 &config.checkout,
                 "git",
@@ -199,10 +207,12 @@ impl Worktree {
             command(&path, "git", &["fetch", "origin", sha]).await?;
             command(&path, "git", &["reset", "--hard", sha]).await?;
         }
-        // Its packages, once: npm writes this file as an install ends, so one that failed or
-        // was cut off, which leaves the worktree behind, is run again at the next claim.
-        if !path.join("node_modules/.package-lock.json").exists() {
+        // Its packages, until an install has ended: one that failed or was cut off leaves the
+        // worktree behind, and is run again at the next claim. npm runs on the host, so only
+        // while no agent has been given the worktree, which this returning does.
+        if installing.exists() {
             command(&path, "npm", &["ci", "--silent"]).await?;
+            std::fs::remove_file(&installing)?;
         }
         // Offline source checks use the clone's cached secret scanner, which the scan holds to
         // its pinned checksum.
@@ -373,6 +383,10 @@ impl Worktree {
         let scratch = self.scratch()?;
         if scratch.exists() {
             std::fs::remove_dir_all(scratch)?;
+        }
+        let installing = installing(config, &self.name);
+        if installing.exists() {
+            std::fs::remove_file(installing)?;
         }
         Ok(())
     }
