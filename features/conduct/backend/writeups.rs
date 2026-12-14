@@ -141,8 +141,8 @@ pub(crate) fn change(
 }
 
 /// Marks the writeup `id` signed on `signed_on`, a day from its own to `today`, once a photo of
-/// its signed paper is kept: its words never change again. Asked again under the same `request`,
-/// it answers as it did the first time.
+/// its signed paper is kept: its words never change again. A retry under the same `request`
+/// never signs it twice.
 pub(crate) fn sign(
     store: &Store,
     c: &Context,
