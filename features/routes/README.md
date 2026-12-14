@@ -126,9 +126,10 @@ it is live route data, in a database of its own, `routelive`.
   reads as, a fact at a time; a day with one row that differs, or a response it can't read,
   keeps every row (`routes.old_day_kept`, logged with why and the name of the fact that differed). The day is then marked
   (`route_publications.tasks_pruned`) and its packages named in `package_days` in one write, and
-  its rows deleted in small steps; a reprocess of the day rebuilds them all. For such a day an
-  itinerary's tasks are read from its stored response, as its rows had them (`stored_tasks`), and a package is found on such
-  a day through `package_days`, which names the itineraries whose response holds it. Its
+  its rows deleted in small steps; a reprocess of the day rebuilds them all and unmarks it, to be
+  checked again. For such a day an itinerary's tasks are read from its stored response, as its
+  rows had them (`stored_tasks`), and a package is found on such a day through `package_days`,
+  which names the itineraries whose response holds it. Its
   undelivered and removed tasks stay as rows, so what `driver_routes` reads of it is unchanged.
 - **Data:** each itinerary's work phone in its row, in both; in historical route data found by
   the phone too, for whether a number was ever one. Live route data, in `routelive`: today's one

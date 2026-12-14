@@ -495,6 +495,25 @@ async fn an_old_days_rows_go_only_once_they_read_the_same_from_its_responses() {
         (rows(&old, "1"), rows(&odd, "1"), rows(&recent, "1")),
         after
     );
+    // A reprocess gives the day every row again, so it stands as one never checked, naming
+    // no package: its rows go once they are proven afresh, and it reads as before.
+    db.reprocess_routes(&id, Some(&old)).unwrap();
+    let named = || {
+        count(
+            &db,
+            &id,
+            &format!(
+                "SELECT count(*) FROM package_days d JOIN route_publications p \
+                 ON p.id=d.publication_id WHERE p.day='{old}'"
+            ),
+        )
+    };
+    assert_eq!((pruned(&old), rows(&old, "1"), named()), (0, before.0, 0));
+    upkeep().await;
+    assert_eq!((pruned(&old), rows(&old, let_go)), (1, 0));
+    assert!(named() > 0);
+    assert_eq!(read(&old), itineraries);
+    assert_eq!(db.route_package(&id, "TBA000000000002").unwrap(), package);
 }
 
 #[tokio::test]

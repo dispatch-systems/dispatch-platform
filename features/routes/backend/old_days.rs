@@ -9,7 +9,8 @@
 //! `package_days`, in one write; its rows are then deleted a few at a time. A day with one
 //! itinerary that differs, or whose response can't be read, keeps every row. Its undelivered
 //! and removed tasks stay as rows, which what other features read of a day's drivers is made
-//! of. A reprocess of the day rebuilds every row from the same responses.
+//! of. A reprocess of the day rebuilds every row from the same responses and unmarks it, to be
+//! checked again.
 use super::{COLLECTION, RoutesStore, scope::routes_today, storage::stored_tasks};
 use dispatch_core::{
     Result,
