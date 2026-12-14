@@ -143,4 +143,16 @@ test('production rejects conflicting modes and unsafe defaults before opening st
     { DISPATCH_FIXTURE_UNLIMITED_SIGN_IN: '1' },
   ])
     assert.match(status({ ...real, ...fixtureOnly }).stderr, /fixture_forbidden/);
+  // A host outside development that names no provider mode reads its real providers.
+  const unnamed = {
+    ...production,
+    DISPATCH_ENVIRONMENT: 'preview',
+    NODE_ENV: 'production',
+    DISPATCH_PROVIDER_MODE: undefined,
+  };
+  assert.equal(status(unnamed).status, 0, status(unnamed).stderr);
+  assert.match(
+    status({ ...unnamed, DISPATCH_FIXTURE_TODAY: '2026-10-14' }).stderr,
+    /fixture_forbidden/,
+  );
 });
