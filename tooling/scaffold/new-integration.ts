@@ -109,6 +109,7 @@ export async function planIntegration(root: string, argv: string[]) {
   };
   await write('mod.rs', 'mod.rs');
   await write('frontend/integration.ts', 'frontend/integration.ts');
+  await write('frontend/words.ts', 'frontend/words.ts');
   if (own) {
     await write('api.rs', 'api.rs');
     await write('types.rs', 'types.rs');

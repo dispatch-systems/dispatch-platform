@@ -70,8 +70,11 @@ test('Communications is on from the start in a workspace just connected', async 
     .getByRole('navigation', { name: 'Sections' })
     .getByRole('button', { name: 'Integrations', exact: true })
     .click();
-  // Its card, under the workspace's Integrations, on.
+  // Its card, under the workspace's Integrations, on, saying what it does.
   await expect(page.getByRole('switch', { name: 'Dispatch Phone', exact: true })).toBeChecked();
+  await expect(page.getByRole('article', { name: 'Dispatch Phone', exact: true })).toContainText(
+    'people send Dispatch',
+  );
 });
 
 test('an owner connects Slack from Communications, answers a member as they write, and writes to someone first', async ({
