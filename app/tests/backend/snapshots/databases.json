@@ -36,7 +36,8 @@
       [30, "demo_requests", "6f4b91d7e19f6b43"],
       [31, "deleted_demo_requests", "code"],
       [32, "demo_messages", "869dc0f0e0ea99fa"],
-      [33, "demo_conversations", "code"]
+      [33, "demo_conversations", "code"],
+      [34, "audit_by_action", "833e73c38b86b616"]
     ],
     "owned": [
       ["slack", 1, "slack_teams", "35ab8bb0ffb56fd6"]
@@ -55,7 +56,8 @@
       [6, "live_reads", "df1f39254c9fffb2"],
       [7, "live_days_stopping", "code"],
       [8, "jobs_completed", "5d59505e155be78c"],
-      [9, "one_active_provider", "0110c9109b27e8df"]
+      [9, "one_active_provider", "0110c9109b27e8df"],
+      [10, "jobs_by_kind", "59a06530ca511802"]
     ]
   },
   {

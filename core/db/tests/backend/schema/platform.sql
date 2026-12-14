@@ -53,6 +53,7 @@ CREATE INDEX account_passkeys_user ON account_passkeys(user_id);
 CREATE INDEX agent_activity_key ON agent_activity(key_id, at);
 CREATE INDEX agent_activity_refused ON agent_activity(at) WHERE outcome<>'ok';
 CREATE INDEX agent_activity_time ON agent_activity(at);
+CREATE INDEX audit_dsp_action ON audit(dsp_id,action,at);
 CREATE INDEX audit_dsp_time ON audit(dsp_id,id DESC);
 CREATE INDEX backup_rules_dsp ON backup_rules(dsp_id, position);
 CREATE INDEX backups_dsp ON backups(dsp_id, created_at DESC);

@@ -4,9 +4,11 @@ CREATE TABLE live_days ( reader TEXT NOT NULL, dsp_id TEXT NOT NULL, day TEXT NO
 CREATE TABLE live_reads ( reader TEXT NOT NULL, dsp_id TEXT NOT NULL, day TEXT NOT NULL, at INTEGER NOT NULL, ms INTEGER NOT NULL CHECK(ms >= 0), outcome TEXT NOT NULL CHECK(outcome IN ('kept','failed')), code TEXT, counts TEXT CHECK(counts IS NULL OR json_valid(counts)), CHECK((outcome = 'kept') = (code IS NULL)) );
 CREATE TABLE owner_migrations (owner TEXT NOT NULL, id INTEGER NOT NULL, name TEXT NOT NULL, applied_at INTEGER NOT NULL, PRIMARY KEY(owner, id));
 CREATE TABLE schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL);
+CREATE INDEX jobs_active ON jobs(dsp_id,kind,created_at DESC) WHERE status IN ('queued','running','waiting_verification');
 CREATE INDEX jobs_claim ON jobs(status,available_at,created_at);
 CREATE INDEX jobs_created ON jobs(created_at DESC);
 CREATE INDEX jobs_dsp ON jobs(dsp_id,created_at DESC);
 CREATE INDEX jobs_dsp_completed ON jobs(dsp_id,completed_at);
+CREATE INDEX jobs_kind ON jobs(dsp_id,kind,created_at DESC);
 CREATE INDEX live_reads_dsp ON live_reads(reader,dsp_id,at);
 CREATE UNIQUE INDEX one_active_provider ON jobs(dsp_id,substr(kind,1,instr(kind,'.')-1)) WHERE status IN ('running','waiting_verification');
