@@ -613,9 +613,11 @@ test('what an integration says of itself loads once, a failure too', async () =>
   assert.equal(integrationWords(listed), integrationWords(integration));
   assert.equal(await integrationWords(listed), said);
   assert.equal(loads, 1);
-  // A render that asks again after a failure is given the failure, not a load to wait for.
+  // A render that asks again after a failure is given the failure, not a load to wait for, and
+  // a failure no render came back for goes unhandled nowhere.
   const offline = { words: () => Promise.reject(new Error('offline')) };
   const failed = integrationWords(offline);
+  await new Promise(setImmediate);
   await assert.rejects(failed, /offline/);
   assert.equal(integrationWords(offline), failed);
 });

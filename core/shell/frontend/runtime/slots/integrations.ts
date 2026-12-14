@@ -94,6 +94,8 @@ export function integrationWords({ words }: Pick<ConnectionIntegration, 'words'>
   if (!load) {
     load = words();
     loading.set(words, load);
+    // A render that left before it failed never comes back for the failure.
+    load.catch(() => {});
   }
   return load;
 }
