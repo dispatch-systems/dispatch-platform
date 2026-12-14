@@ -394,13 +394,14 @@ jobs:
           path: test-results/**/attachments/documents-performance*.json
           if-no-files-found: ignore
           retention-days: 30
-  # The packaged runtime starts, signs in and serves: what a release's smoke test asks of the
-  # same bytes, so a release never finds out first. Beside it, the package's own test checks
-  # its manifest through the host tool, which setup-tools restores, its build paths, caching
-  # and bundle budgets. Both speak HTTP only, so it needs no browser. Last, the host tool
-  # verifies that the package carries the run's own commit and a complete inventory, which
-  # `publish` and the gate rely on. A release's run that names main's runs it too: the package
-  # it publishes is its own.
+  # First the host tool, which setup-tools restores, verifies that the package carries the
+  # run's own commit and a complete inventory, which `publish` and the gate rely on: before
+  # anything of the package runs, so what is verified is what `publish` uploads. Then the
+  # packaged runtime starts, signs in and serves: what a release's smoke test asks of the same
+  # bytes, so a release never finds out first. Beside it, the package's own test checks its
+  # manifest through the host tool, its build paths, caching and bundle budgets. Both speak
+  # HTTP only, so it needs no browser. A release's run that names main's runs it too: the
+  # package it publishes is its own.
   smoke:
     needs: build
     if: ${{ !cancelled() && needs.build.result == 'success' }}
@@ -419,10 +420,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: ${{ needs.build.outputs.candidate }}
-      - run: mkdir .build && tar -xzf dispatch-dev.tar.gz -C .build
-      - run: npm run check:ci -- smoke
       - name: Verify the build's source commit and inventory
         run: python3 tooling/ci/ci-verify.py dispatch-dev.tar.gz
+      - run: mkdir .build && tar -xzf dispatch-dev.tar.gz -C .build
+      - run: npm run check:ci -- smoke
   # Source privacy, types, formatting, the linter and the dashboard logic tests.
   checks:
     if: ${{ !inputs.tested-run }}

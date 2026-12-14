@@ -60,8 +60,8 @@ executables.
 
 The gate passes only when every job passed, the relay apps' builds wherever they ran. `smoke`
 is the one that finds the package to carry the run's own commit and a complete inventory
-(`ci-verify.py`, which runs `dispatch-host ci verify`). Outside a PR, where `build` attests the
-package, `publish` then publishes it, once every suite but the browser one passed, as
+(`ci-verify.py`, which runs `dispatch-host ci verify`), before it runs anything of the
+package. Outside a PR, where `build` attests the package, `publish` then publishes it, once every suite but the browser one passed, as
 `dispatch-main-<sha>` for 90 days: the Dev updater installs `main`'s, which carries Dev's app,
 without waiting for the browser suite, the last to end, so Dev can serve a commit whose browser
 tests then fail. A release takes its own run's only once that whole run passed. A release dispatches its own run on a temporary branch
