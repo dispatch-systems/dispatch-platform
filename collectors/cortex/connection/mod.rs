@@ -556,7 +556,7 @@ impl Drives for Driver {
                 let capture = self.collect_routes(&request, run).await?;
                 let scope = serde_json::to_value(&capture.scope)?;
                 return Ok(Collected {
-                    data: serde_json::to_value(capture)?,
+                    data: capture.carried()?,
                     scope: Some(scope),
                 });
             }
