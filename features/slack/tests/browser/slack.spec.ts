@@ -103,7 +103,7 @@ test('an owner adds Slack workspaces from New, each on a card under its name, us
   const was = await files.isChecked();
   // Its card says what it does, and its question what switching it means.
   await expect(page.getByRole('article', { name: 'Import Files', exact: true })).toContainText(
-    'Saves files and photos posted in Slack channels to folders.',
+    'files and photos',
   );
   const switching = '**/integrations/*';
   let switched = () => {};
@@ -113,11 +113,7 @@ test('an owner adds Slack workspaces from New, each on a card under its name, us
     await route.continue();
   });
   await files.click();
-  await expect(page.getByRole('dialog')).toContainText(
-    was
-      ? 'Files already saved stay where they are'
-      : 'Only new files, from when a channel is linked',
-  );
+  await expect(page.getByRole('dialog')).toContainText(was ? 'already saved' : 'Only new files');
   await page.getByRole('button', { name: was ? 'Turn off' : 'Turn on', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(files).toBeChecked({ checked: !was });

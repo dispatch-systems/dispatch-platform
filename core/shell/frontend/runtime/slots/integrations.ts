@@ -86,14 +86,14 @@ export const connectionIntegrations = (connection: string, view: DspView): Liste
 const loading = new WeakMap<ConnectionIntegration['words'], Promise<IntegrationWords>>();
 /**
  * What an integration says of itself, loaded once however often it's asked for: the same promise
- * each time, as `use` needs. A load that failed is tried again the next time.
+ * each time, as `use` needs. A load that failed stays failed, as a `lazy` page's does, so the
+ * render that asks again reaches the page's boundary, which reloads.
  */
 export function integrationWords({ words }: Pick<ConnectionIntegration, 'words'>) {
   let load = loading.get(words);
   if (!load) {
     load = words();
     loading.set(words, load);
-    load.catch(() => loading.delete(words));
   }
   return load;
 }

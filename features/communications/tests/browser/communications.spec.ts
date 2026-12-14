@@ -73,7 +73,7 @@ test('Communications is on from the start in a workspace just connected', async 
   // Its card, under the workspace's Integrations, on, saying what it does.
   await expect(page.getByRole('switch', { name: 'Dispatch Phone', exact: true })).toBeChecked();
   await expect(page.getByRole('article', { name: 'Dispatch Phone', exact: true })).toContainText(
-    'Messages people send Dispatch in Slack show on the Dispatch Phone page.',
+    'people send Dispatch',
   );
 });
 

@@ -599,20 +599,23 @@ test("what a feature adds to another's page goes with it, and a part's with the 
   assert.deepEqual(connectionIntegrations('chat', view(part.id)), []);
 });
 
-test('what an integration says of itself loads once, and again after a failure', async () => {
+test('what an integration says of itself loads once, a failure too', async () => {
   let loads = 0;
   const said = { description: 'said', steps: [], sees: [], turningOn: [], turningOff: [] };
   const integration = {
     words: async () => {
       loads += 1;
-      if (loads === 1) throw new Error('offline');
       return said;
     },
   };
-  await assert.rejects(integrationWords(integration), /offline/);
   // As the connection's settings list it, a copy of what its feature declared.
   const listed = { ...integration };
   assert.equal(integrationWords(listed), integrationWords(integration));
   assert.equal(await integrationWords(listed), said);
-  assert.equal(loads, 2);
+  assert.equal(loads, 1);
+  // A render that asks again after a failure is given the failure, not a load to wait for.
+  const offline = { words: () => Promise.reject(new Error('offline')) };
+  const failed = integrationWords(offline);
+  await assert.rejects(failed, /offline/);
+  assert.equal(integrationWords(offline), failed);
 });
