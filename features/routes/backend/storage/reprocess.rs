@@ -22,7 +22,9 @@ use rusqlite::params;
 /// Rebuilds every active publication's rows, or one day's, from the responses it
 /// stored: what a release that reads more of them needs, without collecting again. An
 /// itinerary its responses show no work phone for keeps the one its rows rebuilt stored
-/// (`work_phones`). Each day rebuilt is noted, to tell of (`changed`).
+/// (`work_phones`). A day that had let rows go (`old_days`) has them all again, so it stands
+/// as one never checked: its rows go only once they are proven afresh, and its packages are
+/// named from them then. Each day rebuilt is noted, to tell of (`changed`).
 pub(super) fn reprocess_routes(
     store: &Store,
     id: &str,
@@ -61,6 +63,7 @@ pub(super) fn reprocess_routes(
                 "driver_days",
                 "breaks",
                 "unknown_stops",
+                "package_days",
             ] {
                 db.exec(
                     &format!("DELETE FROM {table} WHERE publication_id=?"),
@@ -76,7 +79,7 @@ pub(super) fn reprocess_routes(
             share(&db, &publication, day)?;
             db.exec(
                 "UPDATE route_publications SET route_count=?,itinerary_count=?,stop_count=?,task_count=?,\
-                 adapter_version=? WHERE id=?",
+                 adapter_version=?,tasks_pruned=0 WHERE id=?",
                 params![
                     routes.len() as i64,
                     prepared.len() as i64,
