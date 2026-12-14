@@ -173,18 +173,23 @@ impl Worktree {
         let at = path.to_str().ok_or("Non-UTF8 worktree path")?;
         let clone = &config.checkout;
         // A worktree's branch is made last, once its packages are in, so a folder without it
-        // was never finished: a claim cut off left it. It is neither taken for a made one nor
-        // removed here, where nothing says whose it is; an analysis's cleanup removes its own.
+        // was never finished: a claim cut off left it. It is never taken for a made one. An
+        // analysis's holds no work, and is made afresh once Git removes it, which it refuses
+        // for a folder that isn't this clone's or holds changes. An implementation's stays as
+        // it is.
         let branch = format!("refs/heads/{name}");
         let branched = !command(clone, "git", &["for-each-ref", &branch])
             .await?
             .is_empty();
         let found = path.try_exists()?;
-        require(
-            branched || !found,
-            "A support worktree of this name was left unfinished, without its branch",
-        )?;
-        if !found {
+        if found && !branched {
+            require(
+                source.is_some(),
+                "A support worktree of this name was left unfinished, without its branch",
+            )?;
+            command(clone, "git", &["worktree", "remove", at]).await?;
+        }
+        if !(found && branched) {
             require(
                 free(config)? >= LOW_DISK,
                 "Host disk capacity must be restored before creating an isolated support build",
