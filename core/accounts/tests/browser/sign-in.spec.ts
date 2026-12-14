@@ -1,12 +1,5 @@
 import type { Page } from '@playwright/test';
-import {
-  test,
-  expect,
-  demo,
-  dspAddress,
-  login,
-  signIn,
-} from '../../../shell/tests/support/fixtures.js';
+import { test, expect, demo, dspAddress, signIn } from '../../../shell/tests/support/fixtures.js';
 import { capturedMail } from '../../../shell/tests/support/mail-support.js';
 
 test.use({ launchOptions: { args: ['--enable-unsafe-swiftshader'] } });
@@ -20,7 +13,8 @@ async function signOut(page: Page) {
 for (const preference of ['Light', 'Dark', 'System'] as const) {
   test(`sign-in remembers ${preference} after sign-out and reload`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: preference === 'Dark' ? 'light' : 'dark' });
-    await login(page);
+    await page.goto('/');
+    await signIn(page);
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     await page.getByRole('tab', { name: 'Theme', exact: true }).click();
     await page.getByRole('radio', { name: preference, exact: true }).check();
@@ -47,7 +41,8 @@ for (const preference of ['Light', 'Dark', 'System'] as const) {
 
 test('remembering sign-in appearance keeps different accounts independent', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' });
-  await login(page);
+  await page.goto('/');
+  await signIn(page);
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Theme', exact: true }).click();
   await page.getByRole('radio', { name: 'Dark', exact: true }).check();
