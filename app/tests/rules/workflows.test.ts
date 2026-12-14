@@ -1,4 +1,15 @@
 import test from 'node:test';
+import {
+  isAlias,
+  isMap,
+  isSeq,
+  LineCounter,
+  parseDocument,
+  visit,
+  type Document,
+  type YAMLMap,
+  type YAMLSeq,
+} from 'yaml';
 import { holds } from './support/holds.js';
 import { files, read } from './support/repo.js';
 
@@ -8,70 +19,50 @@ import { files, read } from './support/repo.js';
 // https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
 const workflows = files.filter((file) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(file));
 const actions = files.filter((file) => /^\.github\/actions\/[^/]+\/action\.ya?ml$/.test(file));
+/** The steps that hold a job until background steps end, or end one. */
+const waits = ['wait', 'wait-all', 'cancel'];
 
-/** A step as its file writes it: where it starts, and its own keys with what follows each. */
-interface Step {
-  line: number;
-  keys: Map<string, string>;
-}
-
-/** Each `steps:` list of `source`, a job's or an action's, as its steps in order. */
-function stepLists(source: string): Step[][] {
-  const lists: Step[][] = [];
-  // The list being read: how far its `steps:` and its steps' dashes are indented.
-  let open: { at: number; dash?: number; steps: Step[] } | undefined;
-  for (const [index, text] of source.split('\n').entries()) {
-    if (!text.trim() || text.trimStart().startsWith('#')) continue;
-    const indent = text.length - text.trimStart().length;
-    if (open && indent <= open.at) open = undefined;
-    if (!open) {
-      if (/^\s*steps:\s*(#.*)?$/.test(text)) lists.push((open = { at: indent, steps: [] }).steps);
-      continue;
-    }
-    const item = /^\s*- (.*)$/.exec(text);
-    open.dash ??= item ? indent : undefined;
-    if (item && indent === open.dash) open.steps.push({ line: index + 1, keys: new Map() });
-    // A step's own keys sit on its dash or two past it; anything deeper is a value's.
-    const own = item && indent === open.dash ? item[1] : indent - 2 === open.dash ? text : '';
-    const key = /^\s*([A-Za-z-]+):(.*)$/.exec(own ?? '');
-    if (key) open.steps.at(-1)?.keys.set(key[1]!, key[2]!.replace(/\s+#.*$/, '').trim());
+/** A list's steps in the order they run, those of a `parallel` step among them. */
+function* stepsOf(list: YAMLSeq, document: Document): Generator<YAMLMap> {
+  for (const item of list.items) {
+    const step = isAlias(item) ? item.resolve(document) : item;
+    if (!isMap(step)) continue;
+    const parallel = step.get('parallel', true);
+    if (isSeq(parallel)) yield* stepsOf(parallel, document);
+    else yield step;
   }
-  return lists;
 }
 
-/** The step ids a `wait` or `cancel` names: one, or a list in brackets. */
-const named = (value: string) =>
-  value
-    .replace(/^\[|\]$/g, '')
-    .split(',')
-    .map((id) => id.trim().replace(/^['"]|['"]$/g, ''))
-    .filter(Boolean);
+/** What GitHub would refuse of `file`'s background steps, each with where it is. */
+function refused(file: string): string[] {
+  const lines = new LineCounter();
+  const document = parseDocument(read(file), { lineCounter: lines, merge: true });
+  const problems = document.errors.map(
+    (error) => `${file}:${error.linePos?.[0].line ?? 1} is not YAML: ${error.code}`,
+  );
+  visit(document, {
+    Pair(_, pair) {
+      if (!isSeq(pair.value) || String(pair.key) !== 'steps') return;
+      const background = new Set<unknown>();
+      for (const node of stepsOf(pair.value, document)) {
+        const at = `${file}:${lines.linePos(node.range![0]).line}`;
+        const step = node.toJS(document) as Record<string, unknown>;
+        const wait = waits.find((key) => key in step);
+        if (wait && 'if' in step)
+          problems.push(`${at} a \`${wait}\` step always runs: it takes no \`if\``);
+        for (const id of wait && wait !== 'wait-all' ? [step[wait]].flat() : [])
+          if (!background.has(id))
+            problems.push(`${at} \`${wait}\` names ${String(id)}, no background step before it`);
+        if (step.background !== true) continue;
+        if (actions.includes(file))
+          problems.push(`${at} a composite action's steps can't run in the background`);
+        background.add(step.id);
+      }
+    },
+  });
+  return problems;
+}
 
 test('a step that waits for background steps is one GitHub accepts', () => {
-  holds(
-    'workflows',
-    'background steps',
-    [...workflows, ...actions].flatMap((file) =>
-      stepLists(read(file)).flatMap((steps) => {
-        const background = new Set<string>();
-        return steps.flatMap(({ line, keys }) => {
-          const problems: string[] = [];
-          const at = `${file}:${line}`;
-          const waits = ['wait', 'wait-all', 'cancel'].find((key) => keys.has(key));
-          if (waits && keys.has('if'))
-            problems.push(`${at} a \`${waits}\` step always runs: it takes no \`if\``);
-          for (const id of waits && waits !== 'wait-all' ? named(keys.get(waits)!) : [])
-            if (!background.has(id))
-              problems.push(`${at} \`${waits}\` names ${id}, no background step before it`);
-          if (keys.get('background') === 'true') {
-            if (actions.includes(file))
-              problems.push(`${at} a composite action's steps can't run in the background`);
-            const id = keys.get('id');
-            if (id) background.add(id);
-          }
-          return problems;
-        });
-      }),
-    ),
-  );
+  holds('workflows', 'background steps', [...workflows, ...actions].flatMap(refused));
 });
