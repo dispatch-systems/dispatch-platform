@@ -184,10 +184,15 @@ test(
     // twice.
     const preload = document
       .match(/<link\b[^>]*>/g)
-      ?.find((link) => link.includes(`".${fontPath}"`));
+      ?.find((link) => link.includes(` href=".${fontPath}"`));
     assert(preload, 'the page asks for its font as it opens');
-    for (const attribute of ['rel="preload"', 'as="font"', 'type="font/woff2"', 'crossorigin'])
-      assert(preload.includes(attribute), `the font's preload says ${attribute}`);
+    for (const attribute of [
+      / rel="preload"/,
+      / as="font"/,
+      / type="font\/woff2"/,
+      / crossorigin(?:="(?:anonymous)?")?[ />]/,
+    ])
+      assert.match(preload, attribute);
     // A Conduct notice's fonts, named by their content: kept for good, and sent compressed.
     const faceFile = manifest.files.find((file) =>
       /dashboard\/assets\/LiberationSans-Regular-.*\.ttf$/.test(file.path),
