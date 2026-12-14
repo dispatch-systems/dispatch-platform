@@ -315,12 +315,15 @@ fn refuses_missing_cross_tenant_and_unsafe_storage() {
         .unwrap()
         .exec("UPDATE storage_identity SET dsp_id='another-tenant'", [])
         .unwrap();
+    // Whose it is is asked of each connection as it opens.
+    let config = store.config.clone();
+    let key = store.key.clone();
+    drop(store);
+    let store = Store::open(config.clone(), key.clone()).unwrap();
     assert_eq!(
         store.collector(&id, paycom::PROVIDER).err().unwrap().code,
         "collector_storage_identity_mismatch"
     );
-    let config = store.config.clone();
-    let key = store.key.clone();
     drop(store);
     std::fs::remove_file(data.join("paycom/paycom.sqlite")).unwrap();
     let store = Store::open(config, key).unwrap();
