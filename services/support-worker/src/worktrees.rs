@@ -2,7 +2,7 @@ use crate::{Result, config::Config, process::command, require};
 use dispatch_core::support::api::types::SupportJob;
 use std::{
     collections::BTreeSet,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Mutex,
         atomic::{AtomicU64, Ordering},
@@ -156,6 +156,53 @@ async fn provision(config: &Config, commit: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether `path` holds the worktree of `clone` named `name`, made whole. A worktree's branch
+/// is made last, once its packages are in, so a folder without it was never finished: a claim
+/// that was cut off left it, and no agent was given it. It is never taken for a made one. Git
+/// removes it, which it refuses for a folder that isn't this clone's or that holds changes, and
+/// the answer is then to make it afresh.
+async fn whole(clone: &Path, path: &Path, name: &str) -> Result<bool> {
+    let branch = format!("refs/heads/{name}");
+    let branched = !command(clone, "git", &["for-each-ref", &branch])
+        .await?
+        .is_empty();
+    let found = path.try_exists()?;
+    if found && !branched {
+        let at = path.to_str().ok_or("Non-UTF8 worktree path")?;
+        command(clone, "git", &["worktree", "remove", at]).await?;
+    }
+    require(
+        found || !branched,
+        "A support branch of this name exists without its worktree",
+    )?;
+    Ok(found && branched)
+}
+
+/// A new worktree of `clone` at `path`, of the commit `from`, with its packages and then its
+/// branch `name`.
+async fn add(clone: &Path, path: &Path, name: &str, from: &str) -> Result<()> {
+    let at = path.to_str().ok_or("Non-UTF8 worktree path")?;
+    // Forced, it takes a path Git still lists though its folder is gone, as a removal cut off
+    // leaves it.
+    command(
+        clone,
+        "git",
+        &["worktree", "add", "-q", "--force", "--detach", at, from],
+    )
+    .await?;
+    let made = async {
+        command(path, "npm", &["ci", "--silent"]).await?;
+        command(path, "git", &["switch", "-q", "-c", name]).await
+    };
+    // Until its branch is made, one step removes it, with no branch left behind to refuse the
+    // next claim's.
+    if let Err(error) = made.await {
+        command(clone, "git", &["worktree", "remove", "--force", at]).await?;
+        return Err(error);
+    }
+    Ok(())
+}
+
 impl Worktree {
     pub async fn prepare(config: &Config, job: &SupportJob, source: Option<&str>) -> Result<Self> {
         let identifier = ticket(&job.detail.ticket.id).ok_or("Invalid support ticket id")?;
@@ -170,33 +217,11 @@ impl Worktree {
         if let Some(sha) = source {
             require(is_sha(sha), "Source commit is not an immutable Git SHA")?;
         }
-        let at = path.to_str().ok_or("Non-UTF8 worktree path")?;
         let clone = &config.checkout;
-        // A worktree's branch is made last, once its packages are in, so a folder without it
-        // was never finished: a claim cut off left it. It is never taken for a made one. An
-        // analysis's holds no work, and is made afresh once Git removes it, which it refuses
-        // for a folder that isn't this clone's or holds changes. An implementation's stays as
-        // it is.
-        let branch = format!("refs/heads/{name}");
-        let branched = !command(clone, "git", &["for-each-ref", &branch])
-            .await?
-            .is_empty();
-        let found = path.try_exists()?;
-        if found && !branched {
-            require(
-                source.is_some(),
-                "A support worktree of this name was left unfinished, without its branch",
-            )?;
-            command(clone, "git", &["worktree", "remove", at]).await?;
-        }
-        if !(found && branched) {
+        if !whole(clone, &path, &name).await? {
             require(
                 free(config)? >= LOW_DISK,
                 "Host disk capacity must be restored before creating an isolated support build",
-            )?;
-            require(
-                !branched,
-                "A support branch of this name exists without its worktree",
             )?;
             // A worktree of its own on a new branch, with its packages: from current main, or
             // from the commit an analysis reads.
@@ -210,24 +235,7 @@ impl Worktree {
                     command(clone, "git", &["rev-parse", "origin/main"]).await?
                 }
             };
-            // Forced, it takes a path Git still lists though its folder is gone, as a removal
-            // cut off leaves it.
-            command(
-                clone,
-                "git",
-                &["worktree", "add", "-q", "--force", "--detach", at, &from],
-            )
-            .await?;
-            let made = async {
-                command(&path, "npm", &["ci", "--silent"]).await?;
-                command(&path, "git", &["switch", "-q", "-c", &name]).await
-            };
-            // Until its branch is made, one step removes it, with no branch left behind to
-            // refuse the next claim's.
-            if let Err(error) = made.await {
-                command(clone, "git", &["worktree", "remove", "--force", at]).await?;
-                return Err(error);
-            }
+            add(clone, &path, &name, &from).await?;
         } else if let Some(sha) = source {
             // Analysis never owns implementation edits. A reopened report may pin a later release.
             command(&path, "git", &["fetch", "origin", sha]).await?;
