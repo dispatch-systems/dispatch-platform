@@ -170,31 +170,64 @@ impl Worktree {
         if let Some(sha) = source {
             require(is_sha(sha), "Source commit is not an immutable Git SHA")?;
         }
-        if !path.exists() {
+        let at = path.to_str().ok_or("Non-UTF8 worktree path")?;
+        let clone = &config.checkout;
+        // A worktree's branch is made last, once its packages are in, so a folder without it
+        // was never finished: a claim cut off left it. It is never taken for a made one. An
+        // analysis's holds no work, and is made afresh once Git removes it, which it refuses
+        // for a folder that isn't this clone's or holds changes. An implementation's stays as
+        // it is.
+        let branch = format!("refs/heads/{name}");
+        let branched = !command(clone, "git", &["for-each-ref", &branch])
+            .await?
+            .is_empty();
+        let found = path.try_exists()?;
+        if found && !branched {
+            require(
+                source.is_some(),
+                "A support worktree of this name was left unfinished, without its branch",
+            )?;
+            command(clone, "git", &["worktree", "remove", at]).await?;
+        }
+        if !(found && branched) {
             require(
                 free(config)? >= LOW_DISK,
                 "Host disk capacity must be restored before creating an isolated support build",
             )?;
+            require(
+                !branched,
+                "A support branch of this name exists without its worktree",
+            )?;
             // A worktree of its own on a new branch, with its packages: from current main, or
             // from the commit an analysis reads.
-            let at = path.to_str().ok_or("Non-UTF8 worktree path")?;
             let from = match source {
                 Some(sha) => {
-                    command(&config.checkout, "git", &["fetch", "-q", "origin", sha]).await?;
+                    command(clone, "git", &["fetch", "-q", "origin", sha]).await?;
                     sha.to_owned()
                 }
                 None => {
-                    command(&config.checkout, "git", &["fetch", "-q", "origin", "main"]).await?;
-                    command(&config.checkout, "git", &["rev-parse", "origin/main"]).await?
+                    command(clone, "git", &["fetch", "-q", "origin", "main"]).await?;
+                    command(clone, "git", &["rev-parse", "origin/main"]).await?
                 }
             };
+            // Forced, it takes a path Git still lists though its folder is gone, as a removal
+            // cut off leaves it.
             command(
-                &config.checkout,
+                clone,
                 "git",
-                &["worktree", "add", "-q", "-b", &name, at, &from],
+                &["worktree", "add", "-q", "--force", "--detach", at, &from],
             )
             .await?;
-            command(&path, "npm", &["ci", "--silent"]).await?;
+            let made = async {
+                command(&path, "npm", &["ci", "--silent"]).await?;
+                command(&path, "git", &["switch", "-q", "-c", &name]).await
+            };
+            // Until its branch is made, one step removes it, with no branch left behind to
+            // refuse the next claim's.
+            if let Err(error) = made.await {
+                command(clone, "git", &["worktree", "remove", "--force", at]).await?;
+                return Err(error);
+            }
         } else if let Some(sha) = source {
             // Analysis never owns implementation edits. A reopened report may pin a later release.
             command(&path, "git", &["fetch", "origin", sha]).await?;
