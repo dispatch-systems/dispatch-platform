@@ -2,8 +2,61 @@ use crate::collections::routes::{
     page::patterns,
     protocol::{CaptureBudget, ITINERARY, owned_by},
 };
+use crate::routes::{Capture, Collection, Detail, Mode, Request, fixture};
 use serde_json::json;
 use std::sync::Arc;
+
+#[test]
+fn a_job_carries_a_capture_compressed_and_it_reads_as_it_was() {
+    let request = Request {
+        collection: Collection::Routes,
+        mode: Mode::Final,
+        date: "2026-09-25".into(),
+        station: "TST1".into(),
+        timezone: "America/Los_Angeles".into(),
+        dsp_name: "Fixture Logistics".into(),
+        dsp_abbreviation: "FXTR".into(),
+        service_area_id: None,
+        provider: None,
+    };
+    let capture = fixture(&request).unwrap();
+    let texts = |capture: &Capture| -> Vec<String> {
+        let text = |itinerary: &crate::routes::ItineraryCapture| itinerary.detail.text().unwrap();
+        capture.itineraries.iter().map(text).collect()
+    };
+    let held = texts(&capture);
+    assert!(!held.is_empty());
+    let written = serde_json::to_value(&capture).unwrap();
+    let mut carried = capture.carried().unwrap();
+    // Each response goes compressed as it was held, never as its text.
+    let details = |capture: &serde_json::Value| -> Vec<serde_json::Value> {
+        let itineraries = capture["itineraries"].as_array().unwrap();
+        itineraries
+            .iter()
+            .map(|itinerary| itinerary["detail"].clone())
+            .collect()
+    };
+    for (detail, text) in details(&carried).iter().zip(&held) {
+        let gzip = Detail::of_text(text).unwrap().gzip().len();
+        assert_eq!(detail["bytes"], json!(text.len()));
+        assert_eq!(detail["gzip"].as_str().unwrap().len(), gzip.div_ceil(3) * 4);
+    }
+    // It reads as the capture it was, as a capture written as text still does.
+    let read: Capture = serde_json::from_value(carried.clone()).unwrap();
+    assert_eq!(texts(&read), held);
+    let read: Capture = serde_json::from_value(written.clone()).unwrap();
+    assert_eq!(texts(&read), held);
+    // And everything but the responses goes as it is written.
+    for (itinerary, detail) in carried["itineraries"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip(details(&written))
+    {
+        itinerary["detail"] = detail;
+    }
+    assert_eq!(carried, written);
+}
 
 #[test]
 fn concurrent_lanes_cannot_overbook_the_capture_budget() {
