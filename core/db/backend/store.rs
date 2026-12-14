@@ -1,4 +1,6 @@
-use super::{Db, Kind, identifier, key_file, migrations, private_dir, private_file};
+use super::{
+    Db, Kind, identifier, key_file, migrations, private_dir, private_file, private_file_there,
+};
 use crate::{Result, ensure, foundation::config::Config};
 use std::path::{Path, PathBuf};
 
@@ -18,13 +20,44 @@ impl std::ops::Deref for DspLease<'_> {
     }
 }
 
+/// One of a DSP's databases a store has open.
+struct Open {
+    path: String,
+    db: std::rc::Rc<Db>,
+    /// What it was found to be since it was opened, once it has been.
+    found: Option<String>,
+}
 /// The DSP databases a store has open, each shared by every lease of it.
-struct DspCache(std::cell::RefCell<Vec<(String, std::rc::Rc<Db>)>>);
+struct DspCache(std::cell::RefCell<Vec<Open>>);
 // SAFETY: the counted connections are reached only through the store, which is not `Sync`,
 // and through leases that borrow it and are not `Send`. A store moves to another thread only
 // once no lease borrows it, so every count moves with it and none is ever touched from two
 // threads.
 unsafe impl Send for DspCache {}
+impl DspCache {
+    /// The connection open to `path` and found to be `identity`, now the most recently used.
+    fn found(&self, path: &str, identity: &str) -> Option<std::rc::Rc<Db>> {
+        let mut cache = self.0.borrow_mut();
+        let index = cache
+            .iter()
+            .position(|open| open.path == path && open.found.as_deref() == Some(identity))?;
+        let open = cache.remove(index);
+        let db = open.db.clone();
+        cache.push(open);
+        Some(db)
+    }
+    /// Notes the connection open to `path` as found to be `identity`.
+    fn find(&self, path: &str, identity: &str) {
+        if let Some(open) = self
+            .0
+            .borrow_mut()
+            .iter_mut()
+            .find(|open| open.path == path)
+        {
+            open.found = Some(identity.to_owned());
+        }
+    }
+}
 
 pub struct Store {
     pub config: Config,
@@ -129,9 +162,10 @@ impl Store {
         Ok(self.config.root.join("dsps").join(dsp))
     }
     pub fn dsp(&self, id: &str) -> Result<DspLease<'_>> {
-        let db = self.dsp_unverified(id)?;
-        migrations::verify_dsp_identity(&db, id)?;
-        Ok(db)
+        let file = Path::new("dispatch.sqlite");
+        self.verified_database(id, file, Kind::DSP, "dispatch", |db| {
+            migrations::verify_dsp_identity(db, id)
+        })
     }
     fn dsp_unverified(&self, id: &str) -> Result<DspLease<'_>> {
         let path = self.area(id, "data")?.join("dispatch.sqlite");
@@ -145,20 +179,56 @@ impl Store {
             self.feature_owner(id)?.as_deref(),
         )
     }
-    pub(crate) fn cached_database(&self, path: &Path, kind: Kind) -> Result<DspLease<'_>> {
+    /// The database `file` in the DSP's data, which `belongs` finds to be that DSP's `identity`:
+    /// the provider, and the storage where one has several, that `belongs` asks it for. Its
+    /// folders, the file and what it is are checked as it's opened; a connection already open
+    /// and found to be that identity is leased again while the DSP's folder and the file are
+    /// there as they were, and anything else, another identity asked of it too, is checked in
+    /// full again.
+    pub(crate) fn verified_database(
+        &self,
+        id: &str,
+        file: &Path,
+        kind: Kind,
+        identity: &str,
+        belongs: impl FnOnce(&Db) -> Result<()>,
+    ) -> Result<DspLease<'_>> {
+        let root = self.dsp_folder(id)?;
+        ensure(root.is_dir(), "dsp_not_found", 404)?;
+        let path = root.join("data").join(file);
+        let key = path.to_string_lossy();
+        if let Some(db) = self.dsp_cache.found(&key, identity)
+            && private_file_there(&path)
+        {
+            return Ok(DspLease {
+                db,
+                _store: std::marker::PhantomData,
+            });
+        }
+        let db = self.cached_database(&self.area(id, "data")?.join(file), kind)?;
+        belongs(&db)?;
+        self.dsp_cache.find(&key, identity);
+        Ok(db)
+    }
+    /// The database at `path`, its folders and the file checked, whoever's it is.
+    fn cached_database(&self, path: &Path, kind: Kind) -> Result<DspLease<'_>> {
         private_file(path, false)?;
         ensure(path.is_file(), "storage_file_missing", 503)?;
         let id = path.to_string_lossy();
         let mut cache = self.dsp_cache.0.borrow_mut();
         // The most recently used stay, four at most; one still leased outlives its eviction.
-        let db = match cache.iter().position(|(key, _)| key == &id) {
-            Some(index) => cache.remove(index).1,
+        let db = match cache.iter().position(|open| open.path == id) {
+            Some(index) => cache.remove(index).db,
             None => std::rc::Rc::new(Db::open(path, kind)?),
         };
         if cache.len() >= 4 {
             cache.remove(0);
         }
-        cache.push((id.into_owned(), db.clone()));
+        cache.push(Open {
+            path: id.into_owned(),
+            db: db.clone(),
+            found: None,
+        });
         Ok(DspLease {
             db,
             _store: std::marker::PhantomData,
@@ -171,7 +241,7 @@ impl Store {
         self.dsp_cache
             .0
             .borrow_mut()
-            .retain(|(path, _)| !Path::new(path).starts_with(&folder));
+            .retain(|open| !Path::new(&open.path).starts_with(&folder));
     }
     pub fn initialize_dsp(&self, id: &str) -> Result<Db> {
         private_dir(&self.dsp_folder(id)?)?;
