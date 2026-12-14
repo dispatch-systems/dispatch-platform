@@ -55,7 +55,7 @@ set -a
 set +a
 test "${DISPATCH_ENVIRONMENT:-}" = production
 test "${NODE_ENV:-production}" = production
-test "${DISPATCH_PROVIDER_MODE:-}" = native
+test "${DISPATCH_PROVIDER_MODE-native}" = native
 export DISPATCH_STATE_ROOT=/work/upgrade DISPATCH_ARTIFACT_ROOT=/runtime
 cd /runtime
 exec /runtime/services/rust/dispatch-backend upgrade-check /work/upgrade
