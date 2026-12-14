@@ -287,6 +287,12 @@ pub const FEATURE: Feature = Feature {
                 name: "communications_automated_texts",
                 apply: Code(backend::automated::add_automated),
             },
+            // The videos asked for and those whose bytes came, found by when.
+            Migration {
+                id: 29,
+                name: "phones_files_live",
+                apply: Sql(include_str!("migrations/dsp/0029_phones_files_live.sql")),
+            },
         ],
     }],
     // Its dispatch phones are the DSP's own, managed on DSP Connections.

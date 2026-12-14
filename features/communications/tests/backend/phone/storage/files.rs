@@ -145,6 +145,43 @@ fn a_video_kept_on_its_phone_comes_only_while_someone_plays_it() {
 }
 
 #[test]
+fn videos_asked_for_or_fetched_are_found_by_when_whatever_their_phones_history() {
+    let (_root, db, dsp) = store();
+    let on = On::of(&db, &dsp).unwrap();
+    let db = db.dsp(&dsp).unwrap();
+    let held = fetched();
+    for (plan, found) in [
+        (
+            db.all(&format!("EXPLAIN QUERY PLAN {WANTED}"), params!["phone", 0]),
+            "SEARCH f USING INDEX phones_files_wanted (wanted_at>?)",
+        ),
+        (
+            db.all(
+                &format!("EXPLAIN QUERY PLAN SELECT count(*) FROM phones_files WHERE {held}"),
+                params![0, on.json()],
+            ),
+            "SEARCH phones_files USING INDEX phones_files_fetched (fetched_at<?)",
+        ),
+        (
+            db.all(
+                &format!("EXPLAIN QUERY PLAN UPDATE phones_files SET fetched_at=NULL WHERE {held}"),
+                params![0, on.json()],
+            ),
+            "SEARCH phones_files USING INDEX phones_files_fetched (fetched_at<?)",
+        ),
+    ] {
+        let plan = plan.unwrap();
+        let steps: Vec<_> = plan.iter().map(|step| s(step, "detail")).collect();
+        // Each video's text is read by its ID alone.
+        let texts = steps
+            .iter()
+            .filter(|step| step.split_whitespace().nth(1) == Some("t"))
+            .all(|step| step.starts_with("SEARCH t USING INDEX sqlite_autoindex_phones_texts_1 "));
+        assert!(steps[0] == found && texts, "{steps:?}");
+    }
+}
+
+#[test]
 fn only_its_own_phone_says_of_a_video_it_keeps() {
     let (_root, db, dsp) = store();
     let phone = paired(&db, &dsp, "key", "2065550100");
