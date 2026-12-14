@@ -27,7 +27,11 @@ use dispatch_core::{
 };
 use rusqlite::params;
 use serde_json::json;
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
+};
 
 /// Handing what's due to the phones, every minute.
 pub const MAINTENANCE: Maintenance = Maintenance {
@@ -165,27 +169,30 @@ pub(crate) fn outcomes(
     keys: &[String],
 ) -> Result<Vec<(String, Outcome)>> {
     let db = db.dsp(dsp)?;
-    let mut went = Vec::new();
-    for key in keys {
-        let found = db.one_as::<(Option<String>, Option<String>, Option<String>)>(
-            "SELECT a.failed,t.status,t.error FROM communications_automated_texts a \
-             LEFT JOIN phones_texts t ON t.id=a.text_id WHERE a.automation=? AND a.key=?",
-            params![automation, key],
-        )?;
-        let Some((failed, status, error)) = found else {
-            continue;
-        };
-        let outcome = match (failed, status.as_deref()) {
-            (Some(why), _) => Outcome::Failed(why),
-            (None, None) => Outcome::Waiting,
-            (None, Some("sent")) => Outcome::Sent,
-            (None, Some("delivered")) => Outcome::Delivered,
-            (None, Some("failed")) => Outcome::Failed(error.unwrap_or_default()),
-            (None, Some(_)) => Outcome::Sending,
-        };
-        went.push((key.clone(), outcome));
-    }
-    Ok(went)
+    let found = db.query_as::<(String, Option<String>, Option<String>, Option<String>)>(
+        "SELECT a.key,a.failed,t.status,t.error FROM communications_automated_texts a \
+         LEFT JOIN phones_texts t ON t.id=a.text_id \
+         WHERE a.automation=?1 AND a.key IN (SELECT value FROM json_each(?2))",
+        params![automation, serde_json::to_string(keys)?],
+    )?;
+    let went: BTreeMap<String, Outcome> = found
+        .into_iter()
+        .map(|(key, failed, status, error)| {
+            let outcome = match (failed, status.as_deref()) {
+                (Some(why), _) => Outcome::Failed(why),
+                (None, None) => Outcome::Waiting,
+                (None, Some("sent")) => Outcome::Sent,
+                (None, Some("delivered")) => Outcome::Delivered,
+                (None, Some("failed")) => Outcome::Failed(error.unwrap_or_default()),
+                (None, Some(_)) => Outcome::Sending,
+            };
+            (key, outcome)
+        })
+        .collect();
+    Ok(keys
+        .iter()
+        .filter_map(|key| Some((key.clone(), went.get(key)?.clone())))
+        .collect())
 }
 
 /// How many parts a phone sends `body` in: 160 characters in one, 153 in each of several, or 70
