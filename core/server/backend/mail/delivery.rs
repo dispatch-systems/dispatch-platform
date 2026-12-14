@@ -10,8 +10,9 @@ use std::{sync::Arc, time::Duration};
 /// Messages sent per look at the outbox.
 const BATCH: usize = 5;
 pub async fn mailer(state: Arc<State>, mut stop: tokio::sync::watch::Receiver<bool>) {
-    // The tick brings retries that have come due; a request that queues mail wakes it at once.
-    let mut timer = tokio::time::interval(Duration::from_secs(5));
+    // The tick brings retries that have come due, the soonest a minute after it failed. Mail
+    // queued, retried by hand or freed by its DSP being enabled wakes it at once.
+    let mut timer = tokio::time::interval(Duration::from_secs(60));
     let mut transport = None;
     loop {
         tokio::select! {

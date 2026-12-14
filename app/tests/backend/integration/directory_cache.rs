@@ -611,6 +611,20 @@ async fn acknowledging_a_delivered_note_keeps_people_and_cached_counts() {
     );
 }
 
+// Every dashboard load opens a DSP, and its one write is the visit in the log.
+#[tokio::test]
+async fn opening_a_dsp_keeps_every_dsps_cached_people() {
+    let (server, a, b, who, _read) = ready().await;
+    let state = &server.state;
+    let (here, there) = (everyone(state, &a).await, everyone(state, &b).await);
+    let view = server
+        .send(Call::post("/api/session/dsp", json!({"dspId":a})).who(&who))
+        .await;
+    assert_eq!(view.status, 200, "{}", view.body);
+    assert!(Arc::ptr_eq(&here, &everyone(state, &a).await));
+    assert!(Arc::ptr_eq(&there, &everyone(state, &b).await));
+}
+
 // Cached questions consume complete contributor/matching inputs, beyond Everyone's fields.
 #[tokio::test]
 async fn cached_questions_and_decisions_refresh_while_unchanged_live_inputs_reuse_them() {

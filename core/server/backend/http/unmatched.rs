@@ -57,9 +57,5 @@ async fn refuse(state: Arc<State>, request: Request) -> Result<std::convert::Inf
         }
         Err(Error::new("not_found", 404))
     };
-    if reading {
-        state.read(work).await
-    } else {
-        state.run(work).await
-    }
+    state.read(work).await
 }

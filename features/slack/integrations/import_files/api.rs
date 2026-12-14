@@ -49,14 +49,14 @@ pub fn routes() -> Vec<Route> {
 
 async fn overview(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
-    let c = state.run(move |db| access.authorize(db, &asked)).await?;
+    let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.query, &[])?;
     let team = team(input.param("team"))?;
     Reply::of(&links::overview(&state, &c, &team).await?)
 }
 async fn folders(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
-    let c = state.run(move |db| access.authorize(db, &asked)).await?;
+    let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.query, &["folder"])?;
     let team = team(input.param("team"))?;
     let within = optional(&input.query, "folder", |q, key| {
@@ -66,7 +66,7 @@ async fn folders(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> 
 }
 async fn link(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
-    let c = state.run(move |db| access.authorize(db, &asked)).await?;
+    let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.body, &["channel", "folder"])?;
     let team = team(input.param("team"))?;
     let linked = channel(v::text(&input.body, "channel", 2, 32)?)?;
@@ -78,7 +78,7 @@ async fn link(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
 }
 async fn move_to(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
-    let c = state.run(move |db| access.authorize(db, &asked)).await?;
+    let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.body, &["folder"])?;
     let (team, linked) = (team(input.param("team"))?, channel(input.param("channel"))?);
     let into = folder(v::text(&input.body, "folder", 1, 128)?)?;
@@ -87,7 +87,7 @@ async fn move_to(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> 
 }
 async fn unlink(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
-    let c = state.run(move |db| access.authorize(db, &asked)).await?;
+    let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.body, &[])?;
     let (team, linked) = (team(input.param("team"))?, channel(input.param("channel"))?);
     channel_links::unlink(&state, &LINKING, &c, access, &team, linked).await?;

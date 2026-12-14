@@ -74,14 +74,14 @@ fn canvas(id: &str) -> Result<String> {
 
 async fn canvases(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
-    let c = state.run(move |db| access.authorize(db, &asked)).await?;
+    let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.query, &[])?;
     let team = team(input.param("team"))?;
     Reply::of(&overview(&state, &c, &team).await?)
 }
 async fn folders(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
-    let c = state.run(move |db| access.authorize(db, &asked)).await?;
+    let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.query, &["folder"])?;
     let team = team(input.param("team"))?;
     let within = optional(&input.query, "folder", |q, key| {
@@ -91,14 +91,14 @@ async fn folders(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> 
 }
 async fn of_channel(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
-    let c = state.run(move |db| access.authorize(db, &asked)).await?;
+    let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.query, &[])?;
     let (team, of) = (team(input.param("team"))?, channel(input.param("channel"))?);
     Reply::of(&choices::of_channel(&state, &c, &team, &of).await?)
 }
 async fn link(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
-    let c = state.run(move |db| access.authorize(db, &asked)).await?;
+    let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.body, &["channel", "folder"])?;
     let team = team(input.param("team"))?;
     let linked = channel(v::text(&input.body, "channel", 2, 32)?)?;
@@ -111,7 +111,7 @@ async fn link(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
 }
 async fn move_to(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
-    let c = state.run(move |db| access.authorize(db, &asked)).await?;
+    let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.body, &["folder"])?;
     let (team, linked) = (team(input.param("team"))?, channel(input.param("channel"))?);
     let into = folder(v::text(&input.body, "folder", 1, 128)?)?;
@@ -120,7 +120,7 @@ async fn move_to(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> 
 }
 async fn unlink(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
-    let c = state.run(move |db| access.authorize(db, &asked)).await?;
+    let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.body, &[])?;
     let (team, linked) = (team(input.param("team"))?, channel(input.param("channel"))?);
     channel_links::unlink(&state, &LINKING, &c, access, &team, linked).await?;
@@ -128,7 +128,7 @@ async fn unlink(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
 }
 async fn choose(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
-    let c = state.run(move |db| access.authorize(db, &asked)).await?;
+    let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.body, &["channel", "canvases", "folder"])?;
     let team = team(input.param("team"))?;
     let of = channel(v::text(&input.body, "channel", 2, 32)?)?;
@@ -147,7 +147,7 @@ async fn choose(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
 }
 async fn unchoose(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
-    let c = state.run(move |db| access.authorize(db, &asked)).await?;
+    let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.body, &[])?;
     let (team, chosen) = (team(input.param("team"))?, canvas(input.param("canvas"))?);
     choices::unchoose(&state, &c, access, &team, chosen).await?;
