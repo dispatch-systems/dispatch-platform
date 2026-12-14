@@ -5,7 +5,7 @@ use crate::{
     db::Store,
     job_statuses,
 };
-use rusqlite::params;
+use rusqlite::{params, types::Value};
 use std::collections::HashMap;
 
 // Each query that reads, counts or runs a job takes `JobKind::known()`, so that none
@@ -20,8 +20,8 @@ const DSP_NAMES: &str = "SELECT id,name FROM dsps WHERE id IN (SELECT value FROM
 const METRICS: &str = "SELECT job_id,metrics FROM job_metrics \
     WHERE job_id IN (SELECT value FROM json_each(?)) ORDER BY attempt";
 // A key that begins with `?2`, as a range the index of a DSP's keys answers: from the prefix
-// up to the prefix followed by the last character there is.
-const KEYED: &str = "idempotency_key>=?2 AND idempotency_key<?2||char(1114111)";
+// up to `?3`, where `keys_end` says its keys end.
+const KEYED: &str = "idempotency_key>=?2 AND idempotency_key<?3";
 const JOB: &str = "SELECT * FROM jobs WHERE id=? AND (? IS NULL OR dsp_id=?) \
     AND kind IN (SELECT value FROM json_each(?))";
 const ACTIVE_OF_KIND: &str = concat!(
@@ -29,6 +29,20 @@ const ACTIVE_OF_KIND: &str = concat!(
     job_statuses!(active),
     " ORDER BY created_at DESC LIMIT 1"
 );
+
+/// Where the keys that begin with `prefix` end, in the order SQLite keeps text: the prefix
+/// with its last character stepped to the next one, dropping any that has none. A prefix
+/// nothing follows ends at a blob, which every text sorts before.
+fn keys_end(prefix: &str) -> Value {
+    let mut end: Vec<char> = prefix.chars().collect();
+    while let Some(last) = end.pop() {
+        if let Some(next) = (last..=char::MAX).nth(1) {
+            end.push(next);
+            return Value::Text(end.into_iter().collect());
+        }
+    }
+    Value::Blob(Vec::new())
+}
 
 impl Store {
     pub fn public_job(&self, row: JobRow) -> Result<PublicJob> {
@@ -121,10 +135,10 @@ impl Store {
         self.jobs.query_as(
             &format!(
                 "SELECT * FROM jobs WHERE dsp_id=?1 AND {KEYED} \
-                 AND kind IN (SELECT value FROM json_each(?3)) \
-                 ORDER BY CASE kind WHEN ?4 THEN 0 ELSE 1 END,idempotency_key"
+                 AND kind IN (SELECT value FROM json_each(?4)) \
+                 ORDER BY CASE kind WHEN ?5 THEN 0 ELSE 1 END,idempotency_key"
             ),
-            params![id, prefix, JobKind::known()?, first],
+            params![id, prefix, keys_end(prefix), JobKind::known()?, first],
         )
     }
     /// A DSP's latest job of a kind queued under a key that begins with `prefix` that
@@ -132,11 +146,11 @@ impl Store {
     pub fn stopped_job_keyed(&self, id: &str, kind: &str, prefix: &str) -> Result<Option<JobRow>> {
         self.jobs.one_as(
             &format!(
-                "SELECT * FROM jobs WHERE dsp_id=?1 AND {KEYED} AND kind=?3 \
+                "SELECT * FROM jobs WHERE dsp_id=?1 AND {KEYED} AND kind=?4 \
                  AND status IN ('failed','cancelled') \
                  ORDER BY CASE status WHEN 'failed' THEN 0 ELSE 1 END,created_at DESC LIMIT 1"
             ),
-            params![id, prefix, kind],
+            params![id, prefix, keys_end(prefix), kind],
         )
     }
     /// Jobs as the API answers them, read together: their DSPs' names and their metrics once
