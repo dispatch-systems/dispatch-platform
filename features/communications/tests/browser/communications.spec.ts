@@ -194,6 +194,8 @@ test('an owner connects Slack from Communications, answers a member as they writ
   const doneAtOnce = async (text: string, done: Locator) => {
     expect((await write(text)).status).toBe(200);
     await expect(list.getByRole('heading', { name: /^Waiting/ })).toBeVisible();
+    // The open conversation has read it too: its Done covers what it has read.
+    await expect(conversation.getByText(text, { exact: true })).toBeVisible();
     let marked = () => {};
     const holding = new Promise<void>((resolve) => (marked = resolve));
     await page.route(marking, async (route) => {
