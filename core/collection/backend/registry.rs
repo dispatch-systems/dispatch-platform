@@ -164,7 +164,8 @@ pub fn database_path(dsp_root: &Path, provider: Provider) -> Result<PathBuf> {
 
 impl Store {
     pub fn collector(&self, id: &str, provider: Provider) -> Result<DspLease<'_>> {
-        self.verified_database(id, &provider.relative_path(), provider.database(), |db| {
+        let file = provider.relative_path();
+        self.verified_database(id, &file, provider.database(), provider.id(), |db| {
             identity(db, id, provider)
         })
     }
@@ -189,7 +190,8 @@ impl Store {
         storage: &AddedStorage,
     ) -> Result<DspLease<'_>> {
         let file = Path::new(storage.id).join(format!("{}.sqlite", storage.id));
-        self.verified_database(id, &file, storage.kind, |db| {
+        let identity = format!("{} {}", provider.id(), storage.source);
+        self.verified_database(id, &file, storage.kind, &identity, |db| {
             added_identity(db, id, provider, storage)
         })
     }

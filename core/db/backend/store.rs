@@ -24,8 +24,8 @@ impl std::ops::Deref for DspLease<'_> {
 struct Open {
     path: String,
     db: std::rc::Rc<Db>,
-    /// Found its DSP's since it was opened, by what verifies its kind.
-    verified: bool,
+    /// What it was found to be since it was opened, once it has been.
+    found: Option<String>,
 }
 /// The DSP databases a store has open, each shared by every lease of it.
 struct DspCache(std::cell::RefCell<Vec<Open>>);
@@ -35,26 +35,26 @@ struct DspCache(std::cell::RefCell<Vec<Open>>);
 // threads.
 unsafe impl Send for DspCache {}
 impl DspCache {
-    /// The connection open to `path` and found its DSP's, now the most recently used.
-    fn verified(&self, path: &str) -> Option<std::rc::Rc<Db>> {
+    /// The connection open to `path` and found to be `identity`, now the most recently used.
+    fn found(&self, path: &str, identity: &str) -> Option<std::rc::Rc<Db>> {
         let mut cache = self.0.borrow_mut();
         let index = cache
             .iter()
-            .position(|open| open.verified && open.path == path)?;
+            .position(|open| open.path == path && open.found.as_deref() == Some(identity))?;
         let open = cache.remove(index);
         let db = open.db.clone();
         cache.push(open);
         Some(db)
     }
-    /// Notes the connection open to `path` as found its DSP's.
-    fn verify(&self, path: &str) {
+    /// Notes the connection open to `path` as found to be `identity`.
+    fn find(&self, path: &str, identity: &str) {
         if let Some(open) = self
             .0
             .borrow_mut()
             .iter_mut()
             .find(|open| open.path == path)
         {
-            open.verified = true;
+            open.found = Some(identity.to_owned());
         }
     }
 }
@@ -162,7 +162,8 @@ impl Store {
         Ok(self.config.root.join("dsps").join(dsp))
     }
     pub fn dsp(&self, id: &str) -> Result<DspLease<'_>> {
-        self.verified_database(id, Path::new("dispatch.sqlite"), Kind::DSP, |db| {
+        let file = Path::new("dispatch.sqlite");
+        self.verified_database(id, file, Kind::DSP, "dispatch", |db| {
             migrations::verify_dsp_identity(db, id)
         })
     }
@@ -178,22 +179,25 @@ impl Store {
             self.feature_owner(id)?.as_deref(),
         )
     }
-    /// The database `file` in the DSP's data, which `belongs` finds to be that DSP's. Its
-    /// folders, the file and whose it is are checked as it's opened; a connection already open
-    /// and found the DSP's is leased again while the DSP's folder and the file are there as they
-    /// were, and anything else is checked in full again.
+    /// The database `file` in the DSP's data, which `belongs` finds to be that DSP's `identity`:
+    /// the provider, and the storage where one has several, that `belongs` asks it for. Its
+    /// folders, the file and what it is are checked as it's opened; a connection already open
+    /// and found to be that identity is leased again while the DSP's folder and the file are
+    /// there as they were, and anything else, another identity asked of it too, is checked in
+    /// full again.
     pub(crate) fn verified_database(
         &self,
         id: &str,
         file: &Path,
         kind: Kind,
+        identity: &str,
         belongs: impl FnOnce(&Db) -> Result<()>,
     ) -> Result<DspLease<'_>> {
         let root = self.dsp_folder(id)?;
         ensure(root.is_dir(), "dsp_not_found", 404)?;
         let path = root.join("data").join(file);
         let key = path.to_string_lossy();
-        if let Some(db) = self.dsp_cache.verified(&key)
+        if let Some(db) = self.dsp_cache.found(&key, identity)
             && private_file_there(&path)
         {
             return Ok(DspLease {
@@ -203,7 +207,7 @@ impl Store {
         }
         let db = self.cached_database(&self.area(id, "data")?.join(file), kind)?;
         belongs(&db)?;
-        self.dsp_cache.verify(&key);
+        self.dsp_cache.find(&key, identity);
         Ok(db)
     }
     /// The database at `path`, its folders and the file checked, whoever's it is.
@@ -223,7 +227,7 @@ impl Store {
         cache.push(Open {
             path: id.into_owned(),
             db: db.clone(),
-            verified: false,
+            found: None,
         });
         Ok(DspLease {
             db,

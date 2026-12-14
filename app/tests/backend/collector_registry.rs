@@ -2,7 +2,7 @@
 //! Cortex registered and Timecard's data in their databases.
 use crate::testing;
 use dispatch_core::{
-    collection::registry::{LAYOUT, Provider, database_path},
+    collection::registry::{AddedStorage, LAYOUT, Provider, database_path},
     db::{self, Db, Store},
     foundation::config::Config,
     server::{operations, startup},
@@ -247,7 +247,12 @@ fn cortex_storage_recovers_initialization_and_preserves_provider_identity() {
         .unwrap()
         .exec("UPDATE storage_identity SET dsp_id='another-dsp'", [])
         .unwrap();
-    assert!(store.open_collectors(&id).is_err());
+    // As a server starting finds it: each connection is asked whose it is as it opens.
+    let store = Store::open(store.config.clone(), store.key.clone()).unwrap();
+    assert_eq!(
+        store.open_collectors(&id).err().unwrap().code,
+        "collector_storage_identity_mismatch"
+    );
 }
 #[cfg(feature = "timecard")]
 #[test]
@@ -331,6 +336,39 @@ fn refuses_missing_cross_tenant_and_unsafe_storage() {
     assert!(!data.join("paycom/paycom.sqlite").exists());
     assert!(Provider::from_job_kind("../../unknown.collect").is_err());
     assert!(store.collector("../../escape", paycom::PROVIDER).is_err());
+}
+#[test]
+fn a_database_found_one_storages_is_not_taken_for_another_providers_or_another_storage() {
+    crate::install();
+    let (_root, store, id) = provisioned();
+    let (provider, storage) = Provider::all()
+        .find_map(|provider| Some((provider, provider.added_storages().next()?)))
+        .unwrap();
+    let refused = |provider: Provider, storage: &AddedStorage| {
+        let leased = store.added_storage(&id, provider, storage);
+        leased.err().map(|error| error.code)
+    };
+    assert_eq!(refused(provider, storage), None);
+    // The same file, open and found its own, asked for as another provider's.
+    let other = Provider::all().find(|other| *other != provider).unwrap();
+    assert_eq!(
+        refused(other, storage).as_deref(),
+        Some("collector_storage_identity_mismatch")
+    );
+    assert_eq!(refused(provider, storage), None);
+    // And as another storage kept under its name.
+    let another = AddedStorage {
+        id: storage.id,
+        kind: storage.kind,
+        marker: storage.marker,
+        source: "another-v1",
+        verify: storage.verify,
+    };
+    assert_eq!(
+        refused(provider, &another).as_deref(),
+        Some("collector_storage_identity_mismatch")
+    );
+    assert_eq!(refused(provider, storage), None);
 }
 #[test]
 fn startup_rejects_provider_database_as_core_storage() {
