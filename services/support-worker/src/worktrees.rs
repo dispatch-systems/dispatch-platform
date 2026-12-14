@@ -170,35 +170,39 @@ impl Worktree {
         if let Some(sha) = source {
             require(is_sha(sha), "Source commit is not an immutable Git SHA")?;
         }
+        let at = path.to_str().ok_or("Non-UTF8 worktree path")?;
+        let clone = &config.checkout;
+        // A worktree's branch is made last, once its packages are in. One without it is what a
+        // claim that failed or was cut off left, which no agent was given: it goes in one step,
+        // with no branch left behind, and is made afresh. Left, it would pass for a made one.
+        let branch = format!("refs/heads/{name}");
+        let branched = !command(clone, "git", &["for-each-ref", &branch])
+            .await?
+            .is_empty();
+        if path.exists() && !branched {
+            command(clone, "git", &["worktree", "remove", "--force", at]).await?;
+        }
         if !path.exists() {
             require(
                 free(config)? >= LOW_DISK,
                 "Host disk capacity must be restored before creating an isolated support build",
             )?;
-            // A worktree of its own on a new branch, with its packages: from current main, or
-            // from the commit an analysis reads.
-            let at = path.to_str().ok_or("Non-UTF8 worktree path")?;
-            let clone = &config.checkout;
-            let branch = format!("refs/heads/{name}");
             require(
-                command(clone, "git", &["rev-parse", "--verify", "--quiet", &branch])
-                    .await
-                    .is_err(),
+                !branched,
                 "A support branch of this name exists without its worktree",
             )?;
+            // A worktree of its own on a new branch, with its packages: from current main, or
+            // from the commit an analysis reads.
             let from = match source {
                 Some(sha) => {
-                    command(&config.checkout, "git", &["fetch", "-q", "origin", sha]).await?;
+                    command(clone, "git", &["fetch", "-q", "origin", sha]).await?;
                     sha.to_owned()
                 }
                 None => {
-                    command(&config.checkout, "git", &["fetch", "-q", "origin", "main"]).await?;
-                    command(&config.checkout, "git", &["rev-parse", "origin/main"]).await?
+                    command(clone, "git", &["fetch", "-q", "origin", "main"]).await?;
+                    command(clone, "git", &["rev-parse", "origin/main"]).await?
                 }
             };
-            // Its branch is made only once its packages are in. Until then one step removes
-            // it, with no branch left behind to refuse the next claim's: left without its
-            // packages, it would pass for a made one.
             command(
                 clone,
                 "git",
