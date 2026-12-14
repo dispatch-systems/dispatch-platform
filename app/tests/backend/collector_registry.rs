@@ -1,8 +1,10 @@
 //! The collector registry and the storage it opens for each collector, with Paycom and
 //! Cortex registered and Timecard's data in their databases.
 use crate::testing;
+#[cfg(feature = "routes")]
+use dispatch_core::collection::registry::AddedStorage;
 use dispatch_core::{
-    collection::registry::{AddedStorage, LAYOUT, Provider, database_path},
+    collection::registry::{LAYOUT, Provider, database_path},
     db::{self, Db, Store},
     foundation::config::Config,
     server::{operations, startup},
@@ -337,10 +339,14 @@ fn refuses_missing_cross_tenant_and_unsafe_storage() {
     assert!(Provider::from_job_kind("../../unknown.collect").is_err());
     assert!(store.collector("../../escape", paycom::PROVIDER).is_err());
 }
+// Routes keeps storages of its own beside its provider's.
+#[cfg(feature = "routes")]
 #[test]
 fn a_database_found_one_storages_is_not_taken_for_another_providers_or_another_storage() {
     crate::install();
-    let (_root, store, id) = provisioned();
+    let (_root, store) = platform();
+    let id = pending(&store);
+    store.provision(&id).unwrap();
     let (provider, storage) = Provider::all()
         .find_map(|provider| Some((provider, provider.added_storages().next()?)))
         .unwrap();
