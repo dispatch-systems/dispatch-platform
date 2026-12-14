@@ -17,6 +17,7 @@ import {
   connectionCard,
   connectionCards,
   connectionIntegrations,
+  integrationWords,
   connectionPieces,
   connectionSections,
   errorLabelOf,
@@ -537,11 +538,7 @@ test("what a feature adds to another's page goes with it, and a part's with the 
     id,
     label: id,
     icon: Award,
-    description: id,
-    steps: [],
-    sees: [],
-    turningOn: [],
-    turningOff: [],
+    words: async () => ({ description: id, steps: [], sees: [], turningOn: [], turningOff: [] }),
     order,
     ...extra,
   });
@@ -600,4 +597,22 @@ test("what a feature adds to another's page goes with it, and a part's with the 
   assert.deepEqual(connectionPieces('dsp', view(part.id)), []);
   assert.deepEqual(ids(connectionSections('chat', view(part.id))), ['core']);
   assert.deepEqual(connectionIntegrations('chat', view(part.id)), []);
+});
+
+test('what an integration says of itself loads once, and again after a failure', async () => {
+  let loads = 0;
+  const said = { description: 'said', steps: [], sees: [], turningOn: [], turningOff: [] };
+  const integration = {
+    words: async () => {
+      loads += 1;
+      if (loads === 1) throw new Error('offline');
+      return said;
+    },
+  };
+  await assert.rejects(integrationWords(integration), /offline/);
+  // As the connection's settings list it, a copy of what its feature declared.
+  const listed = { ...integration };
+  assert.equal(integrationWords(listed), integrationWords(integration));
+  assert.equal(await integrationWords(listed), said);
+  assert.equal(loads, 2);
 });

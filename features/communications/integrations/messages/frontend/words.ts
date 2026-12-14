@@ -1,0 +1,22 @@
+import { Clock, Mail, MessagesSquare } from 'lucide-react';
+import type { IntegrationWords } from '../../../../../core/shell/frontend/runtime/slots.js';
+
+// What Communications' integration says of itself, on its card and before it's switched.
+
+export const words: IntegrationWords = {
+  description: 'Messages people send Dispatch in Slack show on the Dispatch Phone page.',
+  steps: ['People message Dispatch in Slack', 'Your team answers on the Dispatch Phone page'],
+  sees: [
+    { icon: MessagesSquare, text: 'Messages people send Dispatch, with their photos and files' },
+    { icon: Mail, text: "Members' email addresses, to answer under your team's Slack photos" },
+  ],
+  turningOn: [
+    { text: 'Messages people send Dispatch show on the Dispatch Phone page' },
+    { text: 'Messages from before it was on are never kept' },
+  ],
+  turningOff: [
+    { text: 'People who message Dispatch are told DSP Messaging is unavailable' },
+    { text: 'Messages already received stay' },
+    { icon: Clock, text: "Messages sent while it's off aren't kept" },
+  ],
+};
