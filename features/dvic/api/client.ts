@@ -50,9 +50,8 @@ export function useWholeDay(date: string, publication: string) {
     },
     [date],
   );
-  // Kept under a name of its own: the day's first page is the page's first hundred.
   return useCachedData<DvicInspectionPage>(
-    date ? dayUrl(date, '', '', 0) + '&whole' : '',
+    date ? dayUrl(date, '', '', 0) : '',
     performancePolicy.recoveryPollMs,
     publication,
     load,
