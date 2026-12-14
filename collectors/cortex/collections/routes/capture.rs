@@ -314,6 +314,14 @@ impl Capture {
         }
         Ok(())
     }
+    /// The capture, once `validate` passes it against `request`, checked away from the threads
+    /// serving requests: the checks inflate and read every itinerary.
+    pub async fn checked(self, request: &Request) -> Result<Self> {
+        let request = request.clone();
+        tokio::task::spawn_blocking(move || self.validate(&request).map(|()| self))
+            .await
+            .map_err(|_| Error::new("routes_capture_invalid", 502))?
+    }
     pub fn validate(&self, request: &Request) -> Result<()> {
         request.validate()?;
         ensure(self.version == 1, "routes_capture_invalid", 502)?;
