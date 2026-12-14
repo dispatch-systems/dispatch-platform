@@ -172,10 +172,7 @@ test('the latest collected day opens first even when nobody was short; Today lea
   await expect(latest).toBeVisible();
 });
 
-test('Latest DVIC fits every size, with drivers short and on a day nobody was', async ({
-  page,
-  dispatch,
-}) => {
+test('Latest DVIC fits every size with drivers short', async ({ page, dispatch }) => {
   const { dsp } = await seedDvic(dispatch);
   await login(page);
   await openDsp(page, dsp.name);
@@ -183,10 +180,18 @@ test('Latest DVIC fits every size, with drivers short and on a day nobody was', 
   await expectEverySize(page, dsp.id, 'dvic.latest', (grid) =>
     expect(grid.locator('.widget:not(:has(.widget-count, .widget-list))')).toHaveCount(0),
   );
+});
+
+// Its own test: the server keeps what it read of a day, and is told of no change written
+// beside it, so the day nobody was short is written before anything reads it.
+test('Latest DVIC fits every size on a day nobody was short', async ({ page, dispatch }) => {
+  const { dsp } = await seedDvic(dispatch);
   dispatch.database(`dsps/${dsp.id}/data/dvic/dvic.sqlite`, (db) => {
     db.prepare('DELETE FROM dvic_inspections WHERE start_date=?').run('2026-09-26');
     db.prepare('UPDATE dvic_reports SET max_date=?').run('2026-09-25');
   });
+  await login(page);
+  await openDsp(page, dsp.name);
   // Each shows the day's 0, with the days before it where it has room for them.
   await expectEverySize(page, dsp.id, 'dvic.latest', async (grid) => {
     await expect(grid.locator('.widget:not(:has(.dvic-latest-quiet))')).toHaveCount(0);
