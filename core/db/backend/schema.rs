@@ -256,6 +256,13 @@ const PLATFORM: &[Migration] = &[
         name: "demo_conversations",
         apply: Code(demo_conversations),
     },
+    Migration {
+        id: 34,
+        name: "audit_by_action",
+        apply: Sql(include_str!(
+            "../../tenancy/migrations/platform/0034_audit_by_action.sql"
+        )),
+    },
 ];
 const JOBS: &[Migration] = &[
     Migration {
@@ -315,6 +322,13 @@ const JOBS: &[Migration] = &[
         name: "one_active_provider",
         apply: Sql(include_str!(
             "../../collection/migrations/jobs/0009_one_active_provider.sql"
+        )),
+    },
+    Migration {
+        id: 10,
+        name: "jobs_by_kind",
+        apply: Sql(include_str!(
+            "../../collection/migrations/jobs/0010_jobs_by_kind.sql"
         )),
     },
 ];
