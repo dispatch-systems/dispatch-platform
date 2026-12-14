@@ -5,7 +5,7 @@ mod backend;
 /// What its API answers with, which the app writes to TypeScript.
 pub use api::types::{
     DvicCell, DvicCoverage, DvicDaySummary, DvicDriverSummary, DvicInspection,
-    DvicInspectionDetail, DvicInspectionPage, DvicReport, DvicStatus, DvicSummary, DvicWeek,
+    DvicInspectionDetail, DvicInspectionPage, DvicStatus, DvicSummary, DvicWeek,
 };
 /// What the app uses: its storage and its database.
 pub use backend::{DATABASE, DvicDriver, DvicStore};
@@ -93,7 +93,6 @@ pub const FEATURE: Feature = Feature {
 pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
     dispatch_core::typescript!(
         cfg,
-        DvicReport,
         DvicWeek,
         DvicCoverage,
         DvicStatus,
