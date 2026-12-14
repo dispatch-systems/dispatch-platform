@@ -170,3 +170,69 @@ fn a_paused_request_is_used_only_as_the_read_asked_for_with_only_its_signature()
         assert!(day.signed(ORIGIN, &request).is_none(), "{case}");
     }
 }
+
+fn throttle(retry: Option<u64>) -> WireError {
+    WireError {
+        refusal: Refusal::Unavailable,
+        status: Some(429),
+        retry_after: retry.map(Duration::from_secs),
+    }
+}
+
+// A signed download waits its place at the account's gate, as every other request for the
+// account's data does: it is sent only once one is free.
+#[tokio::test]
+async fn a_signed_download_is_sent_only_in_its_place_at_the_accounts_gate() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let gate = Arc::<Gate>::default();
+    // Another reader of the account holds every place its gate has.
+    let mut held = Vec::new();
+    for _ in 0..gate.width() {
+        held.push(gate.admit().await);
+    }
+    let sent = AtomicBool::new(false);
+    let download = gated(&gate, || {
+        sent.store(true, Ordering::SeqCst);
+        async { Ok("{}".to_owned()) }
+    });
+    tokio::pin!(download);
+    let waited = tokio::time::timeout(Duration::from_millis(50), &mut download).await;
+    assert!(waited.is_err() && !sent.load(Ordering::SeqCst));
+    held.pop();
+    assert_eq!(download.await.ok().as_deref(), Some("{}"));
+    assert!(sent.load(Ordering::SeqCst));
+}
+
+// A throttle a signed download meets cools the account for every reader, and what would be
+// downloaded next is refused unsent. Any other refusal leaves the gate as it was.
+#[tokio::test]
+async fn a_throttled_signed_download_cools_the_account_and_the_next_is_not_sent() {
+    let gate = Arc::<Gate>::default();
+    let throttled = gated(&gate, || async { Err(throttle(Some(30))) }).await;
+    assert!(matches!(throttled, Err(Refusal::Unavailable)));
+    assert!(gate.cooling());
+    let next = gated(&gate, || async { panic!("sent to a cooling account") }).await;
+    assert!(matches!(next, Err(Refusal::Unavailable)));
+
+    let gate = Arc::<Gate>::default();
+    let failed = gated(&gate, || async { Err(Refusal::Unavailable.into()) }).await;
+    assert!(matches!(failed, Err(Refusal::Unavailable)));
+    assert!(gate.cooldown().is_none());
+}
+
+// Before an attempt a cooldown is waited out, and the attempt asks for fewer at once. One
+// longer than a read waits fails the read as throttled, and stays with the gate.
+#[tokio::test(start_paused = true)]
+async fn an_attempt_waits_a_cooldown_out_and_a_long_one_fails_the_read() {
+    let gate = Gate::default();
+    gate.throttled(Duration::from_secs(10));
+    let started = Instant::now();
+    cooled(&gate).await.unwrap();
+    assert!(started.elapsed() >= Duration::from_secs(10));
+    assert!(gate.cooldown().is_none());
+    assert_eq!(gate.width(), 2);
+
+    gate.throttled(Duration::from_secs(600));
+    assert_eq!(cooled(&gate).await.unwrap_err().code, "cortex_throttled");
+    assert!(gate.cooling());
+}

@@ -1764,7 +1764,7 @@ async fn probe_scheduling_page() -> Result<()> {
                 let outcome = http
                     .json_text(&received.url, &headers, &week, 32 * 1024 * 1024)
                     .await
-                    .map_err(|refusal| match refusal {
+                    .map_err(|error| match error.refusal {
                         dispatch_core::collection::browser::http::Refusal::Unavailable => "unavailable".to_owned(),
                         dispatch_core::collection::browser::http::Refusal::Unreadable(label) => label.to_owned(),
                     });
@@ -1817,7 +1817,7 @@ async fn probe_scheduling_page() -> Result<()> {
                     .collect();
                 base.query_pairs_mut().clear().extend_pairs(pairs);
                 let started = Instant::now();
-                let outcome = http.json_text(base.as_str(), &[], &week, 64 * 1024 * 1024).await;
+                let outcome = http.json_text(base.as_str(), &[], &week, 64 * 1024 * 1024).await.map_err(|error| error.refusal);
                 let summary = match outcome {
                     Ok(text) => {
                         let value: Value = serde_json::from_str(&text).unwrap_or_default();
