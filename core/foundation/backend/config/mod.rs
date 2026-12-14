@@ -117,7 +117,12 @@ impl Config {
                 400,
             )?;
         }
-        let provider = variable("DISPATCH_PROVIDER_MODE", "fixture");
+        // Unset, only a development server runs on fixtures: a host that lost the line reads
+        // its real providers, never fixture data into its real DSPs.
+        let provider = variable(
+            "DISPATCH_PROVIDER_MODE",
+            if development { "fixture" } else { "native" },
+        );
         ensure(
             ["native", "fixture"].contains(&provider.as_str()),
             "invalid_provider_mode",

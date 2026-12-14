@@ -20,6 +20,7 @@ fn dev_checks_refuse_before_capture_or_receipt_and_clean_private_staging() {
         ("noDatabases", "holds no database"),
         ("config", "sandbox failed"),
         ("native", "sandbox failed"),
+        ("emptyMode", "sandbox failed"),
         ("runtimeMode", "sandbox failed"),
         ("fileLimit", "sandbox failed"),
         ("memoryLimit", "sandbox failed"),
@@ -74,6 +75,14 @@ fn dev_checks_refuse_before_capture_or_receipt_and_clean_private_staging() {
                     "DISPATCH_ENVIRONMENT=production\nDISPATCH_PROVIDER_MODE=fixture\n"
                 } else { "DISPATCH_ENVIRONMENT=production\nDISPATCH_PROVIDER_MODE=native\nNODE_ENV=development\n" }).unwrap();
             }
+            // Named and left empty is no mode at all, which the server refuses too.
+            "emptyMode" => {
+                fs::write(
+                    f.system.snapshot.join("config/platform.env"),
+                    "DISPATCH_ENVIRONMENT=production\nDISPATCH_PROVIDER_MODE=\n",
+                )
+                .unwrap();
+            }
             "fileLimit" | "memoryLimit" | "descriptorLimit" => {
                 f.system.copy_control.borrow_mut()[case] = json!(true);
             }
@@ -104,12 +113,21 @@ fn dev_checks_refuse_before_capture_or_receipt_and_clean_private_staging() {
             }
             _ => unreachable!(),
         }
-        let error = if ["config", "native", "runtimeMode", "files", "key"].contains(&case) {
+        let error = if [
+            "config",
+            "native",
+            "emptyMode",
+            "runtimeMode",
+            "files",
+            "key",
+        ]
+        .contains(&case)
+        {
             release
                 .dev_copy(
                     "/srv/dispatch/backups/2026-10-14-091500-before-v1.0.0",
                     &prepared,
-                    if ["config", "native", "runtimeMode"].contains(&case) {
+                    if ["config", "native", "emptyMode", "runtimeMode"].contains(&case) {
                         Check::Upgrade
                     } else {
                         Check::Restore
@@ -191,6 +209,30 @@ fn dev_rehearsal_accepts_files_above_the_previous_limit() {
     let f = Fixture::migrating();
     let prepared = f.prepare();
     f.system.copy_control.borrow_mut()["largeFile"] = json!(true);
+    f.release()
+        .dev_copy(
+            "/srv/dispatch/backups/2026-10-14-091500-before-v1.0.0",
+            &prepared,
+            Check::Upgrade,
+        )
+        .unwrap();
+}
+
+// A Production config that names no provider mode starts on its real providers, so its
+// rehearsal goes on as one that names them does.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "requires Linux Bubblewrap namespaces"
+)]
+fn dev_rehearsal_takes_a_config_that_names_no_provider_mode() {
+    let f = Fixture::migrating();
+    let prepared = f.prepare();
+    fs::write(
+        f.system.snapshot.join("config/platform.env"),
+        "DISPATCH_ENVIRONMENT=production\n",
+    )
+    .unwrap();
     f.release()
         .dev_copy(
             "/srv/dispatch/backups/2026-10-14-091500-before-v1.0.0",
