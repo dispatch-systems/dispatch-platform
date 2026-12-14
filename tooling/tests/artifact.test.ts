@@ -173,6 +173,17 @@ test(
     );
     const font = await fetch(f.env.DISPATCH_ORIGIN + '/assets/inter.woff2');
     assert.equal(font.headers.get('cache-control'), 'public, no-cache');
+    // A Conduct notice's fonts, named by their content: kept for good, and sent compressed.
+    const faceFile = manifest.files.find((file) =>
+      /dashboard\/assets\/LiberationSans-Regular-.*\.ttf$/.test(file.path),
+    );
+    assert(faceFile, 'the notice ships its own faces for computers without them');
+    const face = await fetch(f.env.DISPATCH_ORIGIN + faceFile.path.replace('dashboard', ''), {
+      headers: { 'accept-encoding': 'br' },
+    });
+    assert.equal(face.headers.get('content-type'), 'font/ttf');
+    assert.equal(face.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    assert.equal(face.headers.get('content-encoding'), 'br');
     // The service worker, at the root, so it serves every page; browsers that registered it
     // keep its address.
     const worker = await fetch(f.env.DISPATCH_ORIGIN + '/service-worker.js');
