@@ -19,6 +19,9 @@ const RECENT_IN: &str = "SELECT * FROM jobs WHERE dsp_id=? \
 const DSP_NAMES: &str = "SELECT id,name FROM dsps WHERE id IN (SELECT value FROM json_each(?))";
 const METRICS: &str = "SELECT job_id,metrics FROM job_metrics \
     WHERE job_id IN (SELECT value FROM json_each(?)) ORDER BY attempt";
+// A key that begins with `?2`, as a range the index of a DSP's keys answers: from the prefix
+// up to the prefix followed by the last character there is.
+const KEYED: &str = "idempotency_key>=?2 AND idempotency_key<?2||char(1114111)";
 const JOB: &str = "SELECT * FROM jobs WHERE id=? AND (? IS NULL OR dsp_id=?) \
     AND kind IN (SELECT value FROM json_each(?))";
 const ACTIVE_OF_KIND: &str = concat!(
@@ -116,29 +119,29 @@ impl Store {
     /// batch: those of the `first` kind first, then by key.
     pub fn jobs_keyed(&self, id: &str, prefix: &str, first: &str) -> Result<Vec<JobRow>> {
         self.jobs.query_as(
-            "SELECT * FROM jobs WHERE dsp_id=? AND substr(idempotency_key,1,?)=? \
-            AND kind IN (SELECT value FROM json_each(?)) \
-            ORDER BY CASE kind WHEN ? THEN 0 ELSE 1 END,idempotency_key",
-            params![
-                id,
-                prefix.chars().count() as i64,
-                prefix,
-                JobKind::known()?,
-                first
-            ],
+            &format!(
+                "SELECT * FROM jobs WHERE dsp_id=?1 AND {KEYED} \
+                 AND kind IN (SELECT value FROM json_each(?3)) \
+                 ORDER BY CASE kind WHEN ?4 THEN 0 ELSE 1 END,idempotency_key"
+            ),
+            params![id, prefix, JobKind::known()?, first],
         )
     }
     /// A DSP's latest job of a kind queued under a key that begins with `prefix` that
     /// failed, or else was cancelled.
     pub fn stopped_job_keyed(&self, id: &str, kind: &str, prefix: &str) -> Result<Option<JobRow>> {
         self.jobs.one_as(
-            "SELECT * FROM jobs WHERE dsp_id=? AND kind=? \
-            AND substr(idempotency_key,1,?)=? AND status IN ('failed','cancelled') \
-            ORDER BY CASE status WHEN 'failed' THEN 0 ELSE 1 END,created_at DESC LIMIT 1",
-            params![id, kind, prefix.chars().count() as i64, prefix],
+            &format!(
+                "SELECT * FROM jobs WHERE dsp_id=?1 AND {KEYED} AND kind=?3 \
+                 AND status IN ('failed','cancelled') \
+                 ORDER BY CASE status WHEN 'failed' THEN 0 ELSE 1 END,created_at DESC LIMIT 1"
+            ),
+            params![id, prefix, kind],
         )
     }
-    fn public_jobs(&self, rows: Vec<JobRow>) -> Result<Vec<PublicJob>> {
+    /// Jobs as the API answers them, read together: their DSPs' names and their metrics once
+    /// for them all.
+    pub fn public_jobs(&self, rows: Vec<JobRow>) -> Result<Vec<PublicJob>> {
         if rows.is_empty() {
             return Ok(Vec::new());
         }
