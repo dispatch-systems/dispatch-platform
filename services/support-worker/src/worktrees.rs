@@ -172,17 +172,20 @@ impl Worktree {
         }
         let at = path.to_str().ok_or("Non-UTF8 worktree path")?;
         let clone = &config.checkout;
-        // A worktree's branch is made last, once its packages are in. One without it is what a
-        // claim that failed or was cut off left, which no agent was given: it goes in one step,
-        // with no branch left behind, and is made afresh. Left, it would pass for a made one.
+        // A worktree's branch is made last, once its packages are in. A folder without it is
+        // what a claim that failed or was cut off left, which no agent was given: it goes, and
+        // the worktree is made afresh. Left, it would pass for a made one. The folder is
+        // removed as files, which a removal cut off part-way can finish; Git can't remove what
+        // one of its own left.
         let branch = format!("refs/heads/{name}");
         let branched = !command(clone, "git", &["for-each-ref", &branch])
             .await?
             .is_empty();
-        if path.exists() && !branched {
-            command(clone, "git", &["worktree", "remove", "--force", at]).await?;
+        let found = path.try_exists()?;
+        if found && !branched {
+            tokio::fs::remove_dir_all(&path).await?;
         }
-        if !path.exists() {
+        if !(found && branched) {
             require(
                 free(config)? >= LOW_DISK,
                 "Host disk capacity must be restored before creating an isolated support build",
@@ -203,10 +206,11 @@ impl Worktree {
                     command(clone, "git", &["rev-parse", "origin/main"]).await?
                 }
             };
+            // Forced, it takes a path Git still lists though its folder is gone.
             command(
                 clone,
                 "git",
-                &["worktree", "add", "-q", "--detach", at, &from],
+                &["worktree", "add", "-q", "--force", "--detach", at, &from],
             )
             .await?;
             let made = async {
@@ -214,7 +218,7 @@ impl Worktree {
                 command(&path, "git", &["switch", "-q", "-c", &name]).await
             };
             if let Err(error) = made.await {
-                command(clone, "git", &["worktree", "remove", "--force", at]).await?;
+                tokio::fs::remove_dir_all(&path).await?;
                 return Err(error);
             }
         } else if let Some(sha) = source {
