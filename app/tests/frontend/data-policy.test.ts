@@ -99,8 +99,6 @@ test('answering in Communications reads again how many wait and nothing else; it
     `${base}/conversations/C1/done`,
     `${base}/groups/G1/messages`,
     `${base}/groups/G1/done`,
-    `${base}/uploads?name=van.jpg&type=image%2Fjpeg`,
-    `${base}/texts/uploads?name=van.jpg&type=image%2Fjpeg`,
   ]) {
     assert.equal(mutationAffects(answer, `${base}/waiting`), true, answer);
     for (const read of [...kept, '/api/dsp/timecards?date=2026-09-22'])

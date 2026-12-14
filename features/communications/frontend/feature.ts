@@ -30,10 +30,9 @@ const PhonesCard = lazy(() => loadPhones().then((module) => ({ default: module.P
 
 const addresses = ['/api/dsp/communications', '/api/dsp/dispatch-phone'];
 const here = (path: string) => addresses.some((base) => begins(path, base));
-// A message sent or sent again, a photo added to one being written, and a conversation or group
-// marked done.
-const answering =
-  /\/(?:conversations|groups)\/[^/]+\/(?:messages(?:\/[^/]+\/retry)?|done)$|\/uploads$/;
+// A message sent or sent again, and a conversation or group marked done. A photo added to a
+// message isn't here: an upload reads nothing again, whatever the rule says.
+const answering = /\/(?:conversations|groups)\/[^/]+\/(?:messages(?:\/[^/]+\/retry)?|done)$/;
 
 export const feature: FrontendFeature = {
   name: 'communications',
