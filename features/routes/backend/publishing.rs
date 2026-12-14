@@ -2,6 +2,12 @@
 //! tasks and packages as `rows` flattens them, and every response whole, compressed; then
 //! making it the day's read. A day being staged has its rows added under a publication of its
 //! own; live route data's one day is kept in place, read by read.
+//!
+//! Three quarters of a day's rows would be the tasks its drivers delivered or picked up, which
+//! its responses hold too, compressed. A staged day writes no row for those (`let_go`): it
+//! names the itineraries that hold each package in `package_days`, and its reads take those
+//! tasks from the stored response (`reads::stored_tasks`). Its undelivered and removed tasks
+//! are rows, which what other features read of a day's drivers is made of.
 use super::{
     rows::TaskRow,
     shaping::{PreparedItinerary, flag, integer, list_text, number, stamp, text},
@@ -447,6 +453,7 @@ pub(super) fn write_raw(
 /// One shaped itinerary's rows under `publication`, inside the caller's transaction: what it sends
 /// of the drivers and addresses the days share is written apart (`write_shared`). Answers the rows
 /// written. Its compressed response is stored beside them by staging, and kept by a reprocess.
+/// Staged, a task it lets go has no row: its package is named for the day instead.
 pub(super) fn write_itinerary(
     db: &Db,
     write: Writes,
@@ -465,6 +472,14 @@ pub(super) fn write_itinerary(
     let mut write_day = prepare("INSERT", "driver_days", ITINERARY_KEY, DAY_COLUMNS)?;
     let mut write_break = prepare("INSERT", "breaks", BREAK_KEY, BREAK_COLUMNS)?;
     let mut write_unknown = prepare("INSERT", "unknown_stops", UNKNOWN_KEY, UNKNOWN_COLUMNS)?;
+    // Only a staged day lets rows go: live route data holds no lookup of packages.
+    let mut name_package = match write {
+        Writes::Staged => Some(connection.prepare_cached(
+            "INSERT OR IGNORE INTO package_days(tracking_id,publication_id,itinerary_id) \
+             VALUES (?,?,?)",
+        )?),
+        Writes::InPlace => None,
+    };
     let mut columns = vec!["publication_id", "day", "itinerary_id"];
     columns.extend(itinerary.columns.iter().map(|(c, _)| c.as_str()));
     let mut bound: Vec<Value> = vec![json!(publication), json!(day), json!(itinerary.id)];
@@ -489,6 +504,14 @@ pub(super) fn write_itinerary(
         ])?;
     }
     for (task, active) in tasks(itinerary) {
+        if let Some(name_package) = &mut name_package
+            && let_go(task, active)
+        {
+            if let Some(tracking) = &task.tracking_id {
+                written += name_package.execute(params![tracking, publication, itinerary.id])?;
+            }
+            continue;
+        }
         written += write_task.execute(params![
             publication,
             day,
@@ -632,6 +655,13 @@ pub(super) fn write_shared(
         written += write_driver.execute(shared_row(write, publication, day, driver.sent()))?;
     }
     Ok(written)
+}
+/// Whether a staged day writes no row for a task: one on the route that its driver delivered
+/// or picked up. An undelivered drop-off and a task removed from the route keep theirs.
+fn let_go(task: &TaskRow, active: i64) -> bool {
+    active == 1
+        && (task.task_type.as_deref() == Some("PICK_UP")
+            || task.task_state.as_deref() == Some("DELIVERED"))
 }
 /// An itinerary's tasks with whether each is active: its active ones, then those removed from it
 /// that it doesn't also hold active, since within one itinerary the active row wins.
