@@ -121,9 +121,16 @@ test('a day of routes is collected on request, stored in normalized rows and lis
       .prepare('SELECT provider,source FROM storage_identity')
       .all()
       .map((r) => ({ ...r })),
+    // A delivered task has no row: its package is named for the itinerary instead.
     tasks: db
       .prepare(
         "SELECT tracking_id,task_state FROM tasks WHERE itinerary_id='itinerary-2' AND task_type='DROP_OFF' AND active=1 ORDER BY task_id",
+      )
+      .all()
+      .map((r) => ({ ...r })),
+    named: db
+      .prepare(
+        "SELECT tracking_id FROM package_days WHERE itinerary_id='itinerary-2' ORDER BY tracking_id",
       )
       .all()
       .map((r) => ({ ...r })),
@@ -131,9 +138,10 @@ test('a day of routes is collected on request, stored in normalized rows and lis
     raw: db.prepare('SELECT count(*) n FROM route_raw').get() as { n: number },
   }));
   assert.deepEqual(stored.identity, [{ provider: 'cortex', source: 'routedata-v1' }]);
-  assert.deepEqual(stored.tasks, [
-    { tracking_id: 'TBA000000000001', task_state: 'DELIVERED' },
-    { tracking_id: 'TBA000000000002', task_state: 'UNDELIVERABLE' },
+  assert.deepEqual(stored.tasks, [{ tracking_id: 'TBA000000000002', task_state: 'UNDELIVERABLE' }]);
+  assert.deepEqual(stored.named, [
+    { tracking_id: 'TBA000000000001' },
+    { tracking_id: 'TBA000000000002' },
   ]);
   assert.equal(stored.addresses.n, 2);
   assert.equal(stored.raw.n, 4);

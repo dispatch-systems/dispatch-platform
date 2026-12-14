@@ -1,7 +1,6 @@
 //! Routes storage registration, migrations and capture restoration, with one DSP store facade.
 mod commands;
 mod reads;
-pub(in crate::backend) use reads::stored_tasks;
 mod reprocess;
 
 pub(super) use commands::stage_prepared_routes_start;
@@ -69,11 +68,10 @@ pub(crate) fn add_work_phone(db: &Db) -> Result<()> {
     ))?;
     Ok(())
 }
-/// Migration 13: a day may be marked as one whose delivered and picked-up task rows were let
-/// go once it was old, its itineraries' tasks then read from the responses kept whole in
-/// `route_raw`, which hold every one. No day is so yet; the previous release never reads the
-/// column, and reads every day from its rows. With it, the lookup that finds a package on
-/// such a day, and an index no read used dropped.
+/// Migration 13: a day may be marked as one without its delivered and picked-up task rows,
+/// its itineraries' tasks then read from the responses kept whole in `route_raw`, which hold
+/// every one. A day stored before this stays unmarked, and reads from its rows. With it, the
+/// lookup that finds a package on a marked day, and an index no read used dropped.
 pub(crate) fn add_old_days(db: &Db) -> Result<()> {
     add_column(
         db,

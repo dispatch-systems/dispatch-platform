@@ -98,9 +98,11 @@ test(
         .prepare('SELECT job_id,provider,service_area_id,active FROM route_publications')
         .all()
         .map((r) => ({ ...r })),
-      tasks: db
+      // A delivered task has no row: its package is named for its driver's itinerary.
+      delivered: db
         .prepare(
-          "SELECT tracking_id,task_state,transporter_id FROM tasks WHERE task_type='DROP_OFF' ORDER BY transporter_id",
+          'SELECT p.tracking_id,d.delivered,d.transporter_id FROM package_days p JOIN driver_days d ' +
+            'ON d.publication_id=p.publication_id AND d.itinerary_id=p.itinerary_id ORDER BY d.transporter_id',
         )
         .all()
         .map((r) => ({ ...r })),
@@ -108,9 +110,9 @@ test(
     assert.deepEqual(stored.publication, [
       { job_id: job.id, provider: company, service_area_id: area, active: 1 },
     ]);
-    assert.deepEqual(stored.tasks, [
-      { tracking_id: 'TBA000000000001', task_state: 'DELIVERED', transporter_id: 'driver-1' },
-      { tracking_id: 'TBA000000000002', task_state: 'DELIVERED', transporter_id: 'driver-2' },
+    assert.deepEqual(stored.delivered, [
+      { tracking_id: 'TBA000000000001', delivered: 1, transporter_id: 'driver-1' },
+      { tracking_id: 'TBA000000000002', delivered: 1, transporter_id: 'driver-2' },
     ]);
 
     // A day read with the page's key that fails the collection's checks is read as before:

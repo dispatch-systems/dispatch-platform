@@ -121,16 +121,14 @@ it is live route data, in a database of its own, `routelive`.
   reads fields the earlier one didn't, in the audit log as `routes.reprocessed`, with the day.
   An itinerary's read groups its active tasks by stop once, and keeps the stored task order and
   the history of inactive tasks.
-- **Old days:** hourly upkeep lets the delivered and picked-up task rows of a day older than 30
-  days go (`old_days`), once each itinerary's rows are proven to be what its stored response
-  reads as, a fact at a time; a day with one row that differs, or a response it can't read,
-  keeps every row (`routes.old_day_kept`, logged with why and the name of the fact that differed). The day is then marked
-  (`route_publications.tasks_pruned`) and its packages named in `package_days` in one write, and
-  its rows deleted in small steps; a reprocess of the day rebuilds them all and unmarks it, to be
-  checked again. For such a day an itinerary's tasks are read from its stored response, as its
-  rows had them (`stored_tasks`), and a package is found on such a day through `package_days`,
-  which names the itineraries whose response holds it. Its
-  undelivered and removed tasks stay as rows, so what `driver_routes` reads of it is unchanged.
+- **Delivered tasks:** a day is stored without a task row for what its drivers delivered or
+  picked up, three quarters of its rows, which its responses hold compressed. It is marked
+  (`route_publications.tasks_pruned`) and names in `package_days` the itineraries whose
+  response holds each such package. An itinerary's tasks are read from its stored response, as
+  rows would have them (`stored_tasks`), and a package is found through `package_days`. Its
+  undelivered and removed tasks are rows, so what `driver_routes` reads of it is unchanged. A
+  reprocess rebuilds a day the same way. A day an earlier release stored with every row stays
+  unmarked and reads from its rows, until its retention retires it or a reprocess rebuilds it.
 - **Data:** each itinerary's work phone in its row, in both; in historical route data found by
   the phone too, for whether a number was ever one. Live route data, in `routelive`: today's one
   read, in historical route data's tables
