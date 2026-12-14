@@ -1,6 +1,6 @@
 import { createElement, lazy } from 'react';
 import { MessagesSquare } from 'lucide-react';
-import { begins } from '../../../core/shell/frontend/runtime/data-policy.js';
+import { begins, path } from '../../../core/shell/frontend/runtime/data-policy.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import type { FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
 import { messages } from '../integrations/messages/frontend/integration.js';
@@ -30,6 +30,10 @@ const PhonesCard = lazy(() => loadPhones().then((module) => ({ default: module.P
 
 const addresses = ['/api/dsp/communications', '/api/dsp/dispatch-phone'];
 const here = (path: string) => addresses.some((base) => begins(path, base));
+// A message sent or sent again, a photo added to one being written, and a conversation or group
+// marked done.
+const answering =
+  /\/(?:conversations|groups)\/[^/]+\/(?:messages(?:\/[^/]+\/retry)?|done)$|\/uploads$/;
 
 export const feature: FrontendFeature = {
   name: 'communications',
@@ -102,8 +106,13 @@ export const feature: FrontendFeature = {
   connectionIntegrations: [messages],
   // Its page waits on changes to the DSP's conversations, and who is typing in them.
   longPolls: ['/api/dsp/communications/updates'],
-  // Each of its writes changes its reads, but saying who is typing, which changes none.
+  // Each of its writes changes its reads, but saying who is typing, which changes none, and
+  // answering, which changes how many wait alone: the page's wait brings it all else.
   cache: {
-    write: (write, url) => (here(write) && !write.endsWith('/typing') ? here(url) : undefined),
+    write: (write, url) => {
+      if (!here(write)) return undefined;
+      if (write.endsWith('/typing')) return false;
+      return here(url) && (!answering.test(write) || path(url).endsWith('/waiting'));
+    },
   },
 };
