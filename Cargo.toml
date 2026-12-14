@@ -97,3 +97,7 @@ opt-level = 3
 # optimised, as in release; unoptimised, its error messages name this machine's Cargo folder.
 [profile.dev.package.aws-lc-sys]
 opt-level = 3
+
+# The bundled SQLite is C, built once, and every test's reads and writes run through it.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
