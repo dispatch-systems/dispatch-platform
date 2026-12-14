@@ -97,7 +97,7 @@ export const feature: FrontendFeature = {
       render: ({ view }) => view && createElement(PhonesCard, { view }),
     },
   ],
-  // Its switch's icon on the DSPs page, and how its events read in the audit log.
+  // How its events read in the audit log.
   platformSlots: () => import('./platform-slots.js'),
   connectionIntegrations: [messages],
   // Its page waits on changes to the DSP's conversations, and who is typing in them.

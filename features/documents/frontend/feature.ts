@@ -77,7 +77,7 @@ export const feature: FrontendFeature = {
         view && createElement(GoogleAccountCard, { view, email: session.user.email }),
     },
   ],
-  // Its switch's icon on the DSPs page, and how its events read in the audit log.
+  // How its events read in the audit log.
   platformSlots: () => import('./platform-slots.js'),
   cache: {
     // Making, adding, renaming or trashing a file changes only the folders read.

@@ -36,7 +36,7 @@ export const feature: FrontendFeature = {
       },
     },
   ],
-  // Its switch's icon on the DSPs page.
+  // How its events read in the audit log.
   platformSlots: () => import('./platform-slots.js'),
   // Each of its writes changes its own reads alone.
   cache: {

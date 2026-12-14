@@ -57,6 +57,6 @@ export const feature: FrontendFeature = {
       prefetch: (view) => (offered('files', view) ? [backupUrl] : []),
     },
   ],
-  // Its switch's icon on the DSPs page, and how its events read in the activity log.
+  // How its events read in the activity log.
   platformSlots: () => import('./platform-slots.js'),
 };

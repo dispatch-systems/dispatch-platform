@@ -187,7 +187,7 @@ export async function planAdd(root: string, argv: string[]) {
   // What only the piece writes, as its screen or its people, is new: one there is the
   // feature's own, which the piece won't wire in its place.
   const merges =
-    /\/(feature\.rs|frontend\/feature\.ts|Cargo\.toml|mod\.rs|routes\.txt|README\.md|frontend\/index\.ts|frontend\/platform-slots\.ts|[^/]+\.spec\.ts)$/;
+    /\/(feature\.rs|frontend\/feature\.ts|Cargo\.toml|mod\.rs|routes\.txt|README\.md|frontend\/index\.ts|[^/]+\.spec\.ts)$/;
   const there = wanted
     .map(([file]) => file)
     .filter((file) => !fresh.has(file) && !merges.test(file));
@@ -256,7 +256,6 @@ export async function planAdd(root: string, argv: string[]) {
         .split('\n')
         .filter((line) => line.startsWith('export ') && !current.includes(line))
         .reduce((text, line) => `${text.trimEnd()}\n${line}\n`, current);
-    else if (file.endsWith('/platform-slots.ts')) continue;
     else if (file.endsWith('.spec.ts'))
       merged = `${mergeImports(current, content).trimEnd()}\n${content.slice(content.search(/\ntest\(/)).trimEnd()}\n`;
     else continue;

@@ -61,7 +61,6 @@ import type { Feature, PageFeature } from '../../../tenancy/api/index.js';
 // loader resolves to the module. The pages and switches they declare are the test's own too,
 // whatever features this build has.
 const pageId = (id: string) => id as DspRouteId;
-const switchId = (id: string) => id as PageFeature;
 const loads = (slots: PlatformSlots) => async () => ({ slots });
 
 test('custom platform slots and labels survive DSP boundaries without installing DSP pages', async (t) => {
@@ -114,22 +113,6 @@ test('a late platform slot import cannot replace the next identity’s loaded wo
     auditWording().map((wording) => wording.spoken),
     [['new']],
   );
-});
-
-test("a page's switch shows the icon its feature declares, once loaded", async () => {
-  installFeatures([
-    { name: 'alpha', platformSlots: loads({ switch: { id: switchId('uniforms'), icon: Shirt } }) },
-    { name: 'beta' },
-    {
-      name: 'gamma',
-      platformSlots: loads({ switch: { id: switchId('weekly_scorecard'), icon: Award } }),
-    },
-  ]);
-  assert.equal(switchIcon('uniforms'), undefined);
-  await loadPlatformSlots();
-  assert.equal(switchIcon('uniforms'), Shirt);
-  assert.equal(switchIcon('weekly_scorecard'), Award);
-  assert.equal(switchIcon('timecard'), undefined);
 });
 
 test("the platform owner's slots load once, in the order the owners are listed, and again after a failure", async () => {
@@ -261,6 +244,7 @@ test('an owner says what its error codes, schedule issues and long reads are', (
   assert.equal(isLongPoll('/api/dsp/gamma'), false);
 });
 
+const switchId = (id: string) => id as PageFeature;
 const page = (id: string, remembered?: boolean): DspRoute => ({
   id: pageId(id),
   scope: 'dsp',
@@ -269,6 +253,18 @@ const page = (id: string, remembered?: boolean): DspRoute => ({
   preload: () => Promise.resolve(),
   render: () => null,
   ...(remembered === undefined ? {} : { remembered }),
+});
+
+test("a feature's switch shows its manifest's own icon, else its page's", () => {
+  installFeatures([
+    { name: 'uniforms', routes: [page('quiet'), { ...page('uniforms'), icon: Shirt }] },
+    { name: 'weekly_scorecard', icon: Award, routes: [{ ...page('scores'), icon: Shirt }] },
+    { name: 'timecard', routes: [page('timecard')] },
+  ]);
+  assert.equal(switchIcon('uniforms'), Shirt);
+  assert.equal(switchIcon('weekly_scorecard'), Award);
+  assert.equal(switchIcon('timecard'), undefined);
+  assert.equal(switchIcon('vans'), undefined);
 });
 
 test('opening a DSP again returns to the last page open, unless that page is not remembered', () => {

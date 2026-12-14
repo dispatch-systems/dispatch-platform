@@ -50,10 +50,11 @@ const {{pascal}}Card = lazy(() => loadCard().then((module) => ({ default: module
 
 export const feature: FrontendFeature = {
   name: '{{name}}',
-{{#settingsIcon}}
-  // The icon its page of Settings shows.
+{{#ownIcon}}
+  // Its icon, as none of its pages shows one: its switch's on the DSPs page, and its page of
+  // Settings'.
   icon: {{icon}},
-{{/settingsIcon}}
+{{/ownIcon}}
 {{#page}}
   routes: [
     {
@@ -132,10 +133,6 @@ export const feature: FrontendFeature = {
     },
   ],
 {{/widget}}
-{{#platformSlots}}
-  // Its switch's icon on the DSPs page.
-  platformSlots: () => import('./platform-slots.js'),
-{{/platformSlots}}
 {{#keeps}}
   // What its collection collects, under it on Settings' Collectors page.
   collected: () => import('./collected.js'),
