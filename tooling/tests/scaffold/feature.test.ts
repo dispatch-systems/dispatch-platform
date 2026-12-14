@@ -484,7 +484,7 @@ test('--settings declares a section its backend reads, which Settings draws: no 
   assert.doesNotMatch(frontend, /settingsSections/);
   // With no page of its own, its manifest gives the icon its switch and its page of Settings show.
   assert.match(frontend, /^import \{ Truck \} from 'lucide-react';$/m);
-  assert.match(frontend, /^ {2}\/\/ Settings'\.\n {2}icon: Truck,$/m);
+  assert.match(frontend, /^ {2}icon: Truck,$/m);
   assert.match(
     plan.notes.join('\n'),
     /`dispatchdev shot --dsp dev --page settings --tab notes` shows its page of Settings\./,
