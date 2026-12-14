@@ -1,8 +1,12 @@
 use crate::{Result, config::Config, process::command, require};
 use dispatch_core::support::api::types::SupportJob;
 use std::{
+    collections::BTreeSet,
     path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use tokio::process::Command;
@@ -27,6 +31,9 @@ const COPY: u64 = 1_000_000_000;
 const PROVISIONING: &str = ".provision-";
 const ABANDONED: Duration = Duration::from_secs(60 * 60);
 static COPIES: AtomicU64 = AtomicU64::new(0);
+/// What this worker has provisioned since it started: each toolchain pin and lockfile, as Git
+/// names their contents.
+static PROVISIONED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// A provisioning copy, removed however the provisioning ends, a cancelled job's included: off the
 /// task that polls the job and its lease, as a folder of files takes a moment to remove.
@@ -78,8 +85,24 @@ pub struct Worktree {
 /// whose files could point rustup or Cargo at a program of their choosing. rustup runs nothing the
 /// copy holds. Cargo's fetch asks the compiler about its targets, through the configured wrapper
 /// otherwise, so it runs with none.
+///
+/// A worker installs a pin and lockfile once: a job waiting on its PR's checks is claimed again
+/// every few seconds, on the commit it was claimed on before.
 async fn provision(config: &Config, commit: &str) -> Result<()> {
     require(is_sha(commit), "Provisioning needs an immutable Git SHA")?;
+    let pinned = command(
+        &config.checkout,
+        "git",
+        &["ls-tree", commit, "rust-toolchain.toml", "Cargo.lock"],
+    )
+    .await?;
+    if PROVISIONED
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .contains(&pinned)
+    {
+        return Ok(());
+    }
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME required")?);
     let room = fs2::available_space(&home).map_err(|_| "Couldn't read the free disk space")?;
     require(
@@ -125,7 +148,12 @@ async fn provision(config: &Config, commit: &str) -> Result<()> {
             "cargo fetch failed: {}",
             String::from_utf8_lossy(&fetched.stderr)
         ),
-    )
+    )?;
+    PROVISIONED
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(pinned);
+    Ok(())
 }
 
 impl Worktree {
@@ -139,27 +167,38 @@ impl Worktree {
         let name = format!("support-{}-{identifier}{suffix}", job.environment);
         let path = config.worktrees.join(&name);
         sweep(config).await?;
+        if let Some(sha) = source {
+            require(is_sha(sha), "Source commit is not an immutable Git SHA")?;
+        }
         if !path.exists() {
             require(
                 free(config)? >= LOW_DISK,
                 "Host disk capacity must be restored before creating an isolated support build",
             )?;
-            // A worktree of its own on a new branch from current main, with its packages.
+            // A worktree of its own on a new branch, with its packages: from current main, or
+            // from the commit an analysis reads.
             let at = path.to_str().ok_or("Non-UTF8 worktree path")?;
-            command(&config.checkout, "git", &["fetch", "-q", "origin", "main"]).await?;
-            let main = command(&config.checkout, "git", &["rev-parse", "origin/main"]).await?;
+            let from = match source {
+                Some(sha) => {
+                    command(&config.checkout, "git", &["fetch", "-q", "origin", sha]).await?;
+                    sha.to_owned()
+                }
+                None => {
+                    command(&config.checkout, "git", &["fetch", "-q", "origin", "main"]).await?;
+                    command(&config.checkout, "git", &["rev-parse", "origin/main"]).await?
+                }
+            };
             command(
                 &config.checkout,
                 "git",
-                &["worktree", "add", "-q", "-b", &name, at, &main],
+                &["worktree", "add", "-q", "-b", &name, at, &from],
             )
             .await?;
             command(&path, "npm", &["ci", "--silent"]).await?;
-            if let Some(sha) = source {
-                require(is_sha(sha), "Source commit is not an immutable Git SHA")?;
-                command(&path, "git", &["fetch", "origin", sha]).await?;
-                command(&path, "git", &["switch", "-C", &name, sha]).await?;
-            }
+        } else if let Some(sha) = source {
+            // Analysis never owns implementation edits. A reopened report may pin a later release.
+            command(&path, "git", &["fetch", "origin", sha]).await?;
+            command(&path, "git", &["reset", "--hard", sha]).await?;
         }
         // Offline source checks use the clone's cached secret scanner, which the scan holds to
         // its pinned checksum.
@@ -175,15 +214,9 @@ impl Worktree {
                 }
             }
         }
-        if let Some(sha) = source {
-            require(is_sha(sha), "Source commit is not an immutable Git SHA")?;
-            // Analysis never owns implementation edits. A reopened report may pin a later release.
-            command(&path, "git", &["fetch", "origin", sha]).await?;
-            command(&path, "git", &["reset", "--hard", sha]).await?;
-        }
-        // What the commit it builds on pins for Rust, each time, so a provisioning that failed is
-        // tried again: the release an analysis reads, or the commit of main an implementation
-        // branched from or last merged, which the agent's own commits can't change.
+        // What the commit it builds on pins for Rust, asked each time, so a provisioning that
+        // failed is tried again: the release an analysis reads, or the commit of main an
+        // implementation branched from or last merged, which the agent's own commits can't change.
         let base = match source {
             Some(sha) => sha.to_owned(),
             None => command(&path, "git", &["merge-base", "HEAD", "origin/main"]).await?,
