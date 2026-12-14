@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import {
   test,
   expect,
@@ -188,32 +188,34 @@ test('an owner connects Slack from Communications, answers a member as they writ
   await expect(profile).toHaveCount(0);
 
   // Written to again, it waits, until the check on its row, named for them, marks it done
-  // without a reply.
-  expect((await write('Thanks')).status).toBe(200);
-  await expect(list.getByRole('heading', { name: /^Waiting/ })).toBeVisible();
-  await jordan.getByRole('button', { name: 'Done: Jordan Ellis' }).click();
-  await expect(list.getByRole('heading', { name: /^Waiting/ })).toHaveCount(0);
-  // Written to once more, Done in its header marks it done at once, before the server has.
-  expect((await write('Once more')).status).toBe(200);
-  await expect(list.getByRole('heading', { name: /^Waiting/ })).toBeVisible();
+  // without a reply, at once, before the server has. Written to once more, Done in its header
+  // does the same.
   const marking = '**/conversations/*/done';
-  let marked = () => {};
-  const holding = new Promise<void>((resolve) => (marked = resolve));
-  await page.route(marking, async (route) => {
-    await holding;
-    await route.continue();
-  });
-  await page
-    .getByRole('region', { name: 'Jordan Ellis' })
-    .locator('.thread-head')
-    .getByRole('button', { name: 'Done' })
-    .click();
-  await expect(list.getByRole('heading', { name: /^Waiting/ })).toHaveCount(0);
-  const answered = page.waitForResponse((response) => response.url().endsWith('/done'));
-  marked();
-  await answered;
-  await page.unroute(marking);
-  await expect(list.getByRole('heading', { name: /^Waiting/ })).toHaveCount(0);
+  const doneAtOnce = async (text: string, done: Locator) => {
+    expect((await write(text)).status).toBe(200);
+    await expect(list.getByRole('heading', { name: /^Waiting/ })).toBeVisible();
+    let marked = () => {};
+    const holding = new Promise<void>((resolve) => (marked = resolve));
+    await page.route(marking, async (route) => {
+      await holding;
+      await route.continue();
+    });
+    await done.click();
+    await expect(list.getByRole('heading', { name: /^Waiting/ })).toHaveCount(0);
+    const answered = page.waitForResponse((response) => response.url().endsWith('/done'));
+    marked();
+    await answered;
+    await page.unroute(marking);
+    await expect(list.getByRole('heading', { name: /^Waiting/ })).toHaveCount(0);
+  };
+  await doneAtOnce('Thanks', jordan.getByRole('button', { name: 'Done: Jordan Ellis' }));
+  await doneAtOnce(
+    'Once more',
+    page
+      .getByRole('region', { name: 'Jordan Ellis' })
+      .locator('.thread-head')
+      .getByRole('button', { name: 'Done' }),
+  );
   // Written to again and Done refused, it shows as the server has it, waiting, though the first
   // reading of it again fails too.
   expect((await write('And again')).status).toBe(200);
@@ -242,6 +244,11 @@ test('an owner connects Slack from Communications, answers a member as they writ
     .getByRole('button', { name: 'Done' })
     .click();
   await expect(page.getByText('Not now')).toBeVisible();
+  await expect(list.getByRole('heading', { name: /^Waiting/ })).toBeVisible();
+  // Refused from its row, it waits again once the list is read afresh.
+  const refused = page.waitForResponse((response) => response.url().endsWith('/done'));
+  await jordan.getByRole('button', { name: 'Done: Jordan Ellis' }).click();
+  await refused;
   await expect(list.getByRole('heading', { name: /^Waiting/ })).toBeVisible();
   await page.unroute(marking);
   await page.unroute(reading);

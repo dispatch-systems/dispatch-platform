@@ -229,12 +229,26 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
   // updated.
   const updating =
     manages && model.workspaces ? (inbox?.workspaces.filter((each) => each.needsUpdate) ?? []) : [];
-  const done = useAction(async (conversation: Conversation) =>
+  // Done on a row shows it done at once, as Done in what's open does, and as the server had it
+  // once that's saved. One that fails has the list read afresh, as the server has it.
+  const marking = useAction(async (conversation: Conversation) =>
     show(await line.texting.markDone(conversation.id, conversation.last)),
   );
-  const doneGroup = useAction(async (listed: Group) =>
+  const done = (conversation: Conversation) => {
+    show({ ...conversation, state: 'done', waitingSince: null });
+    void marking.run(conversation).then((saved) => {
+      if (!saved) refresh();
+    });
+  };
+  const markingGroup = useAction(async (listed: Group) =>
     showGroup(await markGroupDone(listed.id, listed.last)),
   );
+  const doneGroup = (listed: Group) => {
+    showGroup({ ...listed, state: 'done', waitingSince: null });
+    void markingGroup.run(listed).then((saved) => {
+      if (!saved) refresh();
+    });
+  };
   // Slack is Dispatch Phone's own line's to connect.
   const connect =
     own(line) && manages && inbox?.workspaces.length === 0 && inbox.phones.length === 0;
@@ -344,8 +358,8 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
                 select={select}
                 warm={warm}
                 openGroup={openGroup}
-                done={(conversation) => void done.run(conversation)}
-                doneGroup={(listed) => void doneGroup.run(listed)}
+                done={done}
+                doneGroup={doneGroup}
               />
               {pane.kind === 'draft' ? (
                 <GroupDraft
