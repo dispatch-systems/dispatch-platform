@@ -914,7 +914,13 @@ impl State {
                 Err(error) if error.is(crate::Code::BrowserRequired) && session.saved() => {
                     self.refused(&session, &authority, retry).await?;
                     session
-                        .request_guarded(command, &["ready", "challenge"], SIGN_IN_SECONDS, self, &authority)
+                        .request_guarded(
+                            command,
+                            &["ready", "challenge"],
+                            SIGN_IN_SECONDS,
+                            self,
+                            &authority,
+                        )
                         .await
                 }
                 started => started,
@@ -1038,7 +1044,13 @@ impl State {
                 .await?;
             let command = self.start_command(&credentials, &session.timezone, false);
             session
-                .request_guarded(command, &["ready", "challenge"], SIGN_IN_SECONDS, self, authority)
+                .request_guarded(
+                    command,
+                    &["ready", "challenge"],
+                    SIGN_IN_SECONDS,
+                    self,
+                    authority,
+                )
                 .await
         }
         .await;
