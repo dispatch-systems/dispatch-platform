@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 
 const NAME: &str = "support-dev-0123456789abcdef0123456789abcdef";
 
-/// Git's answer to `args` in `at`, which must succeed.
+/// Git's answer to `args` in `at`, which must succeed: as an author of the test's own, who signs
+/// nothing, whatever this machine's Git is set to.
 fn git(at: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
         .args([
@@ -11,6 +12,8 @@ fn git(at: &Path, args: &[&str]) -> String {
             "user.name=Test",
             "-c",
             "user.email=test@dispatch.test",
+            "-c",
+            "commit.gpgSign=false",
         ])
         .args(args)
         .current_dir(at)
@@ -21,7 +24,7 @@ fn git(at: &Path, args: &[&str]) -> String {
 }
 
 /// A throwaway clone beside where its worktree goes, and two commits of it: one whose packages
-/// install, as it has none, and one whose lockfile lacks a package it asks for.
+/// install, as it has none, and one that has no lockfile to install from.
 struct Clone {
     _root: tempfile::TempDir,
     at: PathBuf,
@@ -45,8 +48,7 @@ impl Clone {
         git(&at, &["add", "."]);
         git(&at, &["commit", "-q", "-m", "installs"]);
         let installs = git(&at, &["rev-parse", "HEAD"]);
-        let asks = r#"{"name":"clone","version":"1.0.0","dependencies":{"absent":"1.0.0"}}"#;
-        std::fs::write(at.join("package.json"), asks).unwrap();
+        std::fs::remove_file(at.join("package-lock.json")).unwrap();
         git(&at, &["commit", "-q", "-am", "fails"]);
         let fails = git(&at, &["rev-parse", "HEAD"]);
         Self {
