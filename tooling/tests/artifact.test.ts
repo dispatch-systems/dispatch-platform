@@ -180,7 +180,14 @@ test(
     const font = await fetch(f.env.DISPATCH_ORIGIN + fontPath);
     assert.equal(font.headers.get('content-type'), 'font/woff2');
     assert.equal(font.headers.get('cache-control'), 'public, max-age=31536000, immutable');
-    assert(document.includes(`<link rel="preload" href=".${fontPath}" as="font"`));
+    // The stylesheet asks for it without credentials, so the preload must too, or it's fetched
+    // twice.
+    const preload = document
+      .match(/<link\b[^>]*>/g)
+      ?.find((link) => link.includes(`".${fontPath}"`));
+    assert(preload, 'the page asks for its font as it opens');
+    for (const attribute of ['rel="preload"', 'as="font"', 'type="font/woff2"', 'crossorigin'])
+      assert(preload.includes(attribute), `the font's preload says ${attribute}`);
     // A Conduct notice's fonts, named by their content: kept for good, and sent compressed.
     const faceFile = manifest.files.find((file) =>
       /dashboard\/assets\/LiberationSans-Regular-.*\.ttf$/.test(file.path),
