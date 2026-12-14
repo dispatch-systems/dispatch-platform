@@ -369,11 +369,12 @@ impl Store {
             };
             // A member's list never names what is hidden from them, nor what is in beta there
             // unless they test it.
+            let stored = self.stored_features(&dsp)?;
             let features = if platform {
-                self.features(&dsp.id)?
+                stored.features()
             } else {
                 let tester = opened && self.beta_tester(&dsp.id, &a.user.id)?;
-                self.shown_features(&dsp.id, tester)?
+                stored.shown(tester)
             };
             let private: Vec<_> = crate::tenancy::catalog::catalog()
                 .iter()
