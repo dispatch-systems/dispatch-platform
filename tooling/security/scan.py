@@ -140,7 +140,9 @@ def secret_findings(executable, tree, temporary, history=False):
                              f"--gitleaks-ignore-path={temporary}",
                              f"--config={ROOT / 'tooling/security/gitleaks.toml'}",
                              "--report-format=json", f"--report-path={report}"],
-                            capture_output=True, timeout=900 if history else 120,
+                            # The history's 3,000 commits took 16 s in 2026-12: well within the
+                            # audit job's own limit, so a slow scan fails here, as a finding would.
+                            capture_output=True, timeout=300 if history else 120,
                             env={k: v for k, v in os.environ.items() if not k.startswith("GITLEAKS_")})
     if result.returncode not in (0, 1):
         raise ValueError("Secret scanner failed; no result accepted")
@@ -167,7 +169,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="dispatch-privacy-") as directory:
         temporary = Path(directory)
         if history:
-            findings = secret_findings(gitleaks(ROOT, temporary), ROOT, temporary, history=True)
+            try:
+                findings = secret_findings(gitleaks(ROOT, temporary), ROOT, temporary, history=True)
+            except subprocess.TimeoutExpired:
+                raise SystemExit("Secret check of the history timed out; no result accepted.")
             for name, line, rule in sorted(set(findings)):
                 print(f"{name}:{line}: {rule}")
             if findings:

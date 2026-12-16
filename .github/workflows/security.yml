@@ -21,7 +21,7 @@ jobs:
     outputs:
       denied: ${{ steps.denied.outputs.lines }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -54,7 +54,7 @@ jobs:
         run: |
           {
             echo 'lines<<DENIED'
-            grep -E '^((npm|cargo) audit (denies:|gave no report)|- |[0-9a-f]{12}:.*: secret:)' "$RUNNER_TEMP/audit.log" || true
+            grep -E '^((npm|cargo) audit (denies:|gave no report)|- |[0-9a-f]{12}:.*: secret:|Secret check of the history timed out)' "$RUNNER_TEMP/audit.log" || true
             echo DENIED
           } >> "$GITHUB_OUTPUT"
   # A nightly audit that fails opens one issue labelled main-advisory, or comments on the one
