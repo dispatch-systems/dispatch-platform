@@ -259,21 +259,23 @@ export function Editor({
             ) : (
               <span className="automations-choice">Every day</span>
             )}
-            at
-            <label className="automations-choice">
-              <Clock size={16} />
-              <select
-                aria-label="Time"
-                value={sendAt}
-                onChange={(event) => setSendAt(event.target.value)}
-              >
-                {sendTimes(start.sendAt).map((time) => (
-                  <option key={time} value={time}>
-                    {clockTime(time)}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <span className="automations-at">
+              at
+              <label className="automations-choice">
+                <Clock size={16} />
+                <select
+                  aria-label="Time"
+                  value={sendAt}
+                  onChange={(event) => setSendAt(event.target.value)}
+                >
+                  {sendTimes(start.sendAt).map((time) => (
+                    <option key={time} value={time}>
+                      {clockTime(time)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </span>
           </div>
           <div className="automations-default">
             <h2>Default delivery</h2>

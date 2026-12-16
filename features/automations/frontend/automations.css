@@ -204,6 +204,11 @@ button.automations-new {
   width: 52px;
   font-size: 15px;
 }
+.automations-at {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
 .automations-choice {
   height: 36px;
   padding: 0 14px;

@@ -30,6 +30,7 @@ export function available(d: Destination, overview: AutomationsOverview) {
 }
 
 function result(d: Destination, p: PreviewPerson, overview: AutomationsOverview) {
+  if (Array.from(p.text).length > 1000) return 'Too long';
   if (d.method !== 'sms') {
     if (!d.sender.trim()) return 'No sender';
     if (!overview.workspaces.some((t) => t.id === d.team)) return 'No workspace';
@@ -42,7 +43,6 @@ function result(d: Destination, p: PreviewPerson, overview: AutomationsOverview)
   }
   if (!overview.phones.some((t) => t.id === d.phone)) return 'No sender';
   if (!p.numbers.some((n) => !d.number || d.number === n.id)) return 'No number';
-  if (Array.from(p.text).length > 1000) return 'Too long';
   return d.method === 'fallback' ? 'SMS fallback' : 'SMS';
 }
 const ready = (status: string) => ['Slack', 'SMS', 'SMS fallback'].includes(status);
