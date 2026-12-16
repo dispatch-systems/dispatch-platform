@@ -59,6 +59,8 @@ fn new_passwords_are_long_and_not_common() {
         "short-password",
         "passwordpassword",
         " CorrectHorseBatteryStaple ",
+        // Long enough only with the spaces around it.
+        " password123456",
         // From the bundled list, whatever its case.
         "1QAZ2wsx3EDC4rfv",
         "iLoveYouForever",
