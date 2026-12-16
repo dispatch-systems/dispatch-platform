@@ -240,9 +240,8 @@ impl KeyStore for Store {
         // An expiry left as it was stays, even one that is close or already past, unless a key
         // is given its first tool that changes something: then it needs one within 90 days.
         // An app never expires, and is ended with its owner's password instead.
-        let gains = before.kind == AgentKeyKind::Key
-            && changing(&input.tools)
-            && !changing(&before.tools);
+        let gains =
+            before.kind == AgentKeyKind::Key && changing(&input.tools) && !changing(&before.tools);
         let expires = if input.expires_at == before.expires_at && !gains {
             before.expires_at.clone()
         } else {
