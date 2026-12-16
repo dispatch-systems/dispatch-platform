@@ -16,10 +16,17 @@ test('session revocation is account-scoped and cannot revoke another account', a
   assert.equal(sessions.length, 2);
   const other = sessions.find((s: { current: boolean }) => !s.current);
   assert.equal((await member.post(`/api/auth/security/sessions/${other.id}/revoke`)).status, 404);
-  // Long after signing in, a session is still signed out without a password.
+  // Long after signing in, signing a session out asks for the password again first.
   f.database('data/platform/accounts.sqlite', (db) =>
     db.prepare('UPDATE sessions SET created_at=0 WHERE user_id=?').run(first.session.user.id),
   );
+  for (const path of [`${other.id}/revoke`, 'revoke-others', 'revoke-all']) {
+    const refused = await first.post(`/api/auth/security/sessions/${path}`);
+    assert.deepEqual([refused.status, refused.value.error], [403, 'sign_in_again'], path);
+  }
+  assert.equal((await second.get('/api/session')).status, 200);
+  const password = { password: demo.password };
+  assert.equal((await first.post('/api/auth/security/reauthenticate', password)).status, 200);
   assert.equal((await first.post(`/api/auth/security/sessions/${other.id}/revoke`)).status, 200);
   assert.equal((await second.get('/api/session')).status, 401);
   assert.equal((await first.get('/api/session')).status, 200);
