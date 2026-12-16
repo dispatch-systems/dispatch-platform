@@ -195,7 +195,8 @@ test('parallel worktree previews isolate ports, files, fixtures and browser sess
     ).status,
     200,
   );
-  assert.equal(jar.size, 3);
+  // Beside the sessions, the browser's mark of the accounts it signed in to.
+  assert.equal([...jar.keys()].filter((name) => !name.endsWith('dispatch_browser')).length, 3);
   const member = await request(memberOrigin, '/api/session');
   assert.equal(member.value.user.platformOwner, false);
   const cookie = [...jar].map(([name, value]) => `${name}=${value}`).join('; ');
