@@ -360,7 +360,7 @@
         {
           "name": "automated_texts",
           "contract": "dispatch_communications_contract::AutomatedTexts",
-          "about": "Sends a text for an automation from the DSP's dispatch phones, once however often it's asked for and no faster than a phone sends, and says how each went."
+          "about": "Queues automated texts and private Slack messages once per key, paces delivery and reports each outcome."
         }
       ],
       "env": [
@@ -383,6 +383,7 @@
     "mandatory": false,
     "tables": {
       "dsp": [
+        "communications_automated_chat",
         "communications_automated_texts",
         "communications_blocked",
         "communications_changes",
