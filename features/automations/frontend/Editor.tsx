@@ -20,7 +20,6 @@ import type {
   Workspace,
   Template,
 } from '../api/index.js';
-import { audience } from './AutomationList.js';
 import { MessageBox } from './MessageBox.js';
 import { clockTime, sendTimes } from './format.js';
 
@@ -190,6 +189,7 @@ export function Editor({
     onDone();
   });
   const people = preview?.people ?? [];
+  const audience = weekly ? 'Scheduled next week' : 'Scheduled tomorrow';
 
   return (
     <>
@@ -225,7 +225,7 @@ export function Editor({
       )}
       <div className="automations-editor">
         <div className="automations-panel automations-write">
-          <div className="automations-row">
+          <div className="automations-row automations-to">
             <span>To</span>
             <label className="automations-choice">
               <CalendarClock size={16} />
@@ -234,11 +234,15 @@ export function Editor({
                 value={backups ? 'backups' : 'working'}
                 onChange={(event) => setBackups(event.target.value === 'backups')}
               >
-                <option value="working">{audience(false, weekly)}</option>
-                <option value="backups">{audience(true, weekly)}</option>
+                <option value="working">{audience}</option>
+                <option value="backups">{audience} + backups</option>
               </select>
             </label>
-            {preview?.read && <span className="automations-pill blue">{people.length} people</span>}
+            {preview?.read && (
+              <span className="automations-pill blue">
+                {people.length} {people.length === 1 ? 'person' : 'people'}
+              </span>
+            )}
           </div>
           <div className="automations-row">
             <span>Send</span>

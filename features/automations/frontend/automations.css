@@ -493,6 +493,17 @@ button.automations-chip {
   .automations-row {
     padding: 14px;
   }
+  .automations-to .automations-choice {
+    order: 1;
+    width: 100%;
+    font-size: 14px;
+  }
+  .automations-to .automations-pill {
+    margin-left: auto;
+  }
+  .automations-at {
+    margin-left: 64px;
+  }
   .automations-compose {
     margin: 14px;
   }

@@ -15,8 +15,8 @@ const call = wordedApi({
   automations_phone_off: 'Dispatch Phone is off for this DSP.',
   automations_no_workspace: 'Choose a connected Slack workspace and sender.',
   automations_no_phone: 'Choose a phone to send from.',
-  automations_test_refused: 'You can’t text from this phone.',
-  invalid_input: 'Check the message, the time and the phone number.',
+  automations_test_refused: 'You can’t send a test from this sender.',
+  invalid_input: 'Check the message, time and delivery settings.',
 });
 
 export const automationsUrl = '/api/dsp/automations';
