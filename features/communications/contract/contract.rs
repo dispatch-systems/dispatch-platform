@@ -1,4 +1,4 @@
-//! Automated texts, as any feature or agent tool uses it without depending on Dispatch Phone:
+//! Automated texts and private Slack messages, as any feature or agent tool uses it without depending on Dispatch Phone:
 //! a text an automation sends from the one of the DSP's connected phones it names, once however
 //! often it's asked for, handed to that phone no faster than it sends, and how each went. Dispatch Phone exposes it
 //! as `automated_texts`.
@@ -12,8 +12,55 @@ pub const MOST_NAME: usize = 80;
 /// long after it's asked for.
 pub const LONGEST_WAIT_MS: i64 = 24 * 60 * 60 * 1000;
 
-/// Sends a DSP's automated texts from its connected phones, and says how each went.
+/// A workspace where Dispatch can send private messages.
+#[derive(Clone, Debug)]
+pub struct ChatWorkspace {
+    pub id: String,
+    pub name: String,
+    pub members: Vec<ChatMember>,
+}
+
+/// An active member, by Slack user ID within this workspace.
+#[derive(Clone, Debug)]
+pub struct ChatMember {
+    pub id: String,
+    pub name: String,
+}
+
+/// One private message, with the same key, sender, body and deadline limits as `Asked`.
+#[derive(Clone, Copy, Debug)]
+pub struct ChatAsked<'a> {
+    pub key: &'a str,
+    pub automation: &'a str,
+    pub name: &'a str,
+    pub team: &'a str,
+    pub user: &'a str,
+    pub body: &'a str,
+    pub until: i64,
+}
+
+/// Sends a DSP's automated texts and private messages, and says how each went.
 pub trait AutomatedTexts: Send + Sync {
+    /// Usable Slack workspaces with their active members. Phone-only providers offer none.
+    fn workspaces(&self, _db: &Store, _dsp: &str) -> Result<Vec<ChatWorkspace>> {
+        Ok(Vec::new())
+    }
+    /// Queue once per automation and key in the caller's write. Only the named account may
+    /// receive it. A provider without chat support refuses the request.
+    fn ask_chat(&self, _db: &Store, _dsp: &str, _text: &ChatAsked<'_>) -> Result<()> {
+        Err(dispatch_core::Error::new("communications_off", 409))
+    }
+    /// As `outcomes`, for private messages. Slack accepting the post means `Sent`.
+    fn chat_outcomes(
+        &self,
+        _db: &Store,
+        _dsp: &str,
+        _automation: &str,
+        _keys: &[String],
+    ) -> Result<Vec<(String, Outcome)>> {
+        Ok(Vec::new())
+    }
+
     /// The phones a text may be sent from: every one the DSP has connected, of each line that
     /// is on, the earliest paired first.
     fn phones(&self, db: &Store, dsp: &str) -> Result<Vec<Phone>>;

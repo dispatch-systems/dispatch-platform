@@ -1,7 +1,9 @@
 //! What Dispatch Phone exposes to every other feature and agent tool: `automated_texts`, through its
 //! contract (`dispatch_communications_contract`).
-use super::automated;
-use dispatch_communications_contract::{Asked, AutomatedTexts, Outcome, Phone, Unready};
+use super::{automated, automated_chat};
+use dispatch_communications_contract::{
+    Asked, AutomatedTexts, ChatAsked, ChatWorkspace, Outcome, Phone, Unready,
+};
 use dispatch_core::{Result, accounts::Context, db::Store};
 
 /// Dispatch Phone's automated texts, as its contract says.
@@ -9,6 +11,22 @@ pub(crate) struct Exposed;
 pub(crate) static EXPOSED: Exposed = Exposed;
 
 impl AutomatedTexts for Exposed {
+    fn workspaces(&self, db: &Store, dsp: &str) -> Result<Vec<ChatWorkspace>> {
+        automated_chat::workspaces(db, dsp)
+    }
+    fn ask_chat(&self, db: &Store, dsp: &str, text: &ChatAsked<'_>) -> Result<()> {
+        automated_chat::ask(db, dsp, text)
+    }
+    fn chat_outcomes(
+        &self,
+        db: &Store,
+        dsp: &str,
+        automation: &str,
+        keys: &[String],
+    ) -> Result<Vec<(String, Outcome)>> {
+        automated_chat::outcomes(db, dsp, automation, keys)
+    }
+
     fn phones(&self, db: &Store, dsp: &str) -> Result<Vec<Phone>> {
         automated::phones(db, dsp, dispatch_core::db::now())
     }

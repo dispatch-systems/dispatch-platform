@@ -1246,6 +1246,16 @@ server, at a DSP's own address, by a phone's key, the phones' own:
   their own from a phone, by what its line's page takes, for a caller that sends one by hand. Whom an automation texts, from which phone, when and
   what it says are its feature's; pacing and the conversation are Dispatch Phone's.
 
+  The same contract offers private Slack DMs. `workspaces` gives the active members of each
+  connected workspace with Dispatch Phone enabled and its scopes approved. `ask_chat` queues
+  personalized text for exactly one workspace and Slack user, once per automation and key.
+  Migration 30 keeps those requests in `communications_automated_chat`. The group sender
+  shares its pacing and retries with them, checks the account again before posting, and uses
+  a random message ID in Slack metadata to find interrupted posts even after expiry. No new
+  post starts after the deadline. The automation name appears on the app's post and in the
+  conversation (`communications_messages.automation` identifies the sender). It answers no
+  waiting message. `chat_outcomes` reports waiting, sending, sent or failed for requested keys.
+
 ## Conversation window protocol
 
 `GET /api/dsp/dispatch-phone/conversations/{id}/window`, under `communications.use`, answers with

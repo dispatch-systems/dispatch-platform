@@ -100,8 +100,18 @@ impl People {
     }
     /// Who at the DSP sent `message`, as the person their email address is, if any.
     pub fn sender(&self, message: &Message) -> Option<Sender> {
-        let user = message.sent_by.as_ref()?;
-        Some(self.sent_by(user, message.sender_name.as_deref().unwrap_or_default()))
+        let name = message.sender_name.as_deref().unwrap_or_default();
+        if let Some(user) = &message.sent_by {
+            return Some(self.sent_by(user, name));
+        }
+        Some(Sender {
+            user_id: None,
+            phone_id: None,
+            automation_id: Some(message.automation.clone()?),
+            name: name.to_owned(),
+            code: None,
+            photo: None,
+        })
     }
     /// The DSP's member `user`, who sent a message under the name `name`, as the person their
     /// email address is, if any.

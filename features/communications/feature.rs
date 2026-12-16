@@ -88,6 +88,7 @@ pub const FEATURE: Feature = Feature {
             "phones_change",
             "phones_contacts",
             "communications_automated_texts",
+            "communications_automated_chat",
             "communications_push",
             "communications_line_push",
             "communications_origin_state",
@@ -293,6 +294,11 @@ pub const FEATURE: Feature = Feature {
                 name: "phones_files_live",
                 apply: Sql(include_str!("migrations/dsp/0029_phones_files_live.sql")),
             },
+            Migration {
+                id: 30,
+                name: "communications_automated_chat",
+                apply: Code(backend::automated_chat::migrate),
+            },
         ],
     }],
     // Its dispatch phones are the DSP's own, managed on DSP Connections.
@@ -374,7 +380,7 @@ pub const FEATURE: Feature = Feature {
         dyn dispatch_communications_contract::AutomatedTexts,
         &backend::exposed::EXPOSED,
         "automated_texts",
-        "Sends a text for an automation from the DSP's dispatch phones, once however often it's asked for and no faster than a phone sends, and says how each went.",
+        "Queues automated texts and private Slack messages once per key, paces delivery and reports each outcome.",
     )],
     ..feature("communications")
 };

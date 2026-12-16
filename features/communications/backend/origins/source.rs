@@ -64,7 +64,7 @@ impl Transport {
         match self {
             Self::Slack => {
                 "m.id,m.conversation_id,m.ts,m.at,m.direction,m.sent_by, \
-                NULL AS phone_id,NULL AS automation, \
+                NULL AS phone_id,m.automation, \
                 CASE WHEN m.direction='out' THEN g.id END AS group_id,NULL AS number"
             }
             Self::Text => {
