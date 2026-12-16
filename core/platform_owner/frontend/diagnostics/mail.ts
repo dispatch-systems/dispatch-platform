@@ -29,4 +29,6 @@ export const kindLabel = (message: MailMessage) =>
       : `Team invitation${message.role ? ` · ${message.role}` : ''}`
     : message.kind === 'reset'
       ? 'Password reset'
-      : ((message.kind && mailKindLabel(message.kind)) ?? 'Email');
+      : message.kind === 'security'
+        ? 'Security notice'
+        : ((message.kind && mailKindLabel(message.kind)) ?? 'Email');

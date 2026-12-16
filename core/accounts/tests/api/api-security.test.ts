@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { fixture } from '../../../shell/tests/support/support.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { demo, fixture, until } from '../../../shell/tests/support/support.js';
+import { capturedMail } from '../../../shell/tests/support/mail-support.js';
 
 test('session revocation is account-scoped and cannot revoke another account', async (t) => {
   const f = await fixture();
@@ -152,7 +155,123 @@ test('authenticator MFA gates new sessions, resists replay, and recovery can dis
     ),
     ['authenticator', 'recovery code'],
   );
+  // Each change to the account's second factors is emailed to its owner, with the way back in.
+  for (const subject of [
+    'An authenticator app was added to your Dispatch account',
+    'A recovery code was used on your Dispatch account',
+    'An authenticator app was removed from your Dispatch account',
+  ]) {
+    const told = await capturedMail(f.root, demo.email, undefined, {
+      subject: `[Dispatch Dev] ${subject}`,
+    });
+    assert.match(told.html, /href="[^"]+\/#forgot"[^>]*>Reset password<\/a>/);
+  }
 });
+
+test('an account hears of a sign-in from a browser it has not signed in from, and of a new password', async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const signIn = async (browser?: string) => {
+    const answer = await f.request(
+      '/api/auth/login',
+      { email: demo.email, password: demo.password },
+      browser ? { cookie: browser } : {},
+    );
+    assert.equal(answer.status, 200, answer.body);
+    const kept = answer.headers.getSetCookie().find((c) => c.startsWith('dispatch_browser='));
+    return kept!.split(';')[0]!;
+  };
+  // Its first sign-in since there were notices is no news; the browser it used is then known.
+  const known = await signIn();
+  await signIn(known);
+  await signIn();
+  const notice = await capturedMail(f.root, demo.email, undefined, {
+    subject: '[Dispatch Dev] New sign-in to your Dispatch account',
+  });
+  assert.match(notice.text, /If it wasn't, reset your password now\./);
+
+  const owner = await f.client();
+  const changed = await owner.post('/api/auth/password', {
+    currentPassword: demo.password,
+    password: 'Replacement-password!',
+  });
+  assert.equal(changed.status, 200);
+  await capturedMail(f.root, demo.email, undefined, {
+    subject: '[Dispatch Dev] Your Dispatch password was changed',
+  });
+  // Told of the two browsers it hadn't signed in from, and of no other.
+  const told = () => subjects(f.root, '[Dispatch Dev] New sign-in to your Dispatch account');
+  await until(async () => told() >= 2);
+  assert.equal(told(), 2);
+});
+
+test('twenty wrong second-factor codes in a day lock the account until its password is reset', async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const owner = await f.client();
+  const setup = (await owner.post('/api/auth/security/authenticator/register/start')).value;
+  const finished = await owner.post('/api/auth/security/authenticator/register/finish', {
+    code: authenticatorCode(setup.secret),
+  });
+  assert.equal(finished.status, 200);
+  const gated = await f.client();
+  const now = Math.floor(Date.now() / 30_000);
+  const wrong = (tried: number) => authenticatorCode(setup.secret, now + 100 + tried);
+  for (let tried = 0; tried < 20; tried += 1) {
+    // A right code in another session leaves the day's count of wrong ones as it was.
+    if (tried === 10)
+      assert.equal(
+        (
+          await owner.post('/api/auth/security/authenticator/verify', {
+            code: authenticatorCode(setup.secret, now + 1),
+          })
+        ).status,
+        200,
+      );
+    // Past the per-minute limit on codes, the day's count of wrong ones is what stops a guess.
+    f.database('data/platform/accounts.sqlite', (db) =>
+      db.prepare("DELETE FROM throttle WHERE namespace='totp'").run(),
+    );
+    const answer = await gated.post('/api/auth/security/authenticator/verify', {
+      code: wrong(tried),
+    });
+    if (tried < 19) assert.equal(answer.status, 403, `wrong code ${tried + 1}`);
+    else assert.deepEqual([answer.status, answer.value.error], [401, 'sign_in_locked']);
+  }
+  assert.equal((await owner.get('/api/session')).status, 401);
+  const refused = await f.request('/api/auth/login', {
+    email: demo.email,
+    password: demo.password,
+  });
+  assert.equal(refused.status, 401);
+  const locked = await capturedMail(f.root, demo.email, undefined, {
+    subject: '[Dispatch Dev] Your Dispatch account is locked',
+  });
+  assert.match(locked.text, /Reset your password to sign in again\./);
+
+  assert.equal((await f.request('/api/auth/forgot-password', { email: demo.email })).status, 202);
+  const reset = await capturedMail(f.root, demo.email, undefined, {
+    subject: '[Dispatch Dev] Reset your Dispatch password',
+  });
+  const token = /token=([A-Za-z0-9_-]{43})/.exec(reset.text)![1];
+  assert.equal(
+    (await f.request('/api/auth/reset-password', { token, password: 'Replacement-password!' }))
+      .status,
+    200,
+  );
+  await f.client(demo.email, 'Replacement-password!');
+});
+
+/** How many captured emails have `subject`. */
+function subjects(root: string, subject: string) {
+  const directory = path.join(root, 'data/platform/development-mail');
+  return fs
+    .readdirSync(directory)
+    .filter((name) => name.endsWith('.json'))
+    .filter(
+      (name) => JSON.parse(fs.readFileSync(path.join(directory, name), 'utf8')).subject === subject,
+    ).length;
+}
 
 function authenticatorCode(secret: string, counter = Math.floor(Date.now() / 30_000)) {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';

@@ -116,7 +116,9 @@ test('mobile loads only the form; reset and password reveal still work', async (
   await expect(page.getByRole('checkbox')).toHaveCount(0);
   await page.getByRole('button', { name: 'Send reset link' }).click();
   await expect(page.getByRole('status')).toContainText('reset link has been requested');
-  const mail = await capturedMail(dispatch.root, demo.email);
+  const mail = await capturedMail(dispatch.root, demo.email, undefined, {
+    subject: '[Dispatch Dev] Reset your Dispatch password',
+  });
   const token = /token=([A-Za-z0-9_-]{43})/.exec(mail.text)![1];
   await page.goto(`/#reset?token=${token}`);
   await expect(page).toHaveURL(/#reset$/);
@@ -148,4 +150,19 @@ test.describe('desktop animation lifecycle', () => {
     await signIn(page);
     await expect(page.getByRole('heading', { name: 'DSPs', exact: true })).toBeVisible();
   });
+});
+
+test('a security email’s reset link asks for a reset link, signed in or not', async ({ page }) => {
+  for (const signedIn of [false, true]) {
+    await page.goto('/');
+    if (signedIn) {
+      await signIn(page);
+      await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
+    }
+    // Followed in the open tab, or opened from the email in a new one.
+    await page.goto('/#forgot');
+    await expect(page.getByRole('button', { name: 'Send reset link' })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Send reset link' })).toBeVisible();
+  }
 });

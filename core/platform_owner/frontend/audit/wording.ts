@@ -180,6 +180,9 @@ const phrases: AuditPhrases = {
   'account.signed_in': () => ['signed in'],
   'account.sign_in_failed': () => ['entered a wrong password'],
   'account.locked_out': () => ['was locked out after too many sign-in attempts'],
+  'account.second_factor_locked': () => [
+    'was locked until a password reset, after too many wrong codes',
+  ],
   'account.password_reset_requested': () => ['asked for a password reset link'],
   'account.password_changed': () => ['changed their password'],
   'account.password_reset': () => ['reset their password'],

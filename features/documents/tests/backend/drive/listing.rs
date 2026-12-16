@@ -96,15 +96,17 @@ async fn every_listing_and_change_page_rechecks_the_captured_member_and_connecti
             let site = dispatch_core::foundation::config::Site::Dsp("adm".into());
             let raw = state
                 .login(
-                    "reader@example.test".into(),
-                    "test-password-long".into(),
-                    "127.0.0.1".into(),
-                    "test".into(),
+                    dispatch_core::accounts::SignIn {
+                        email: "reader@example.test".into(),
+                        password: "test-password-long".into(),
+                        ..Default::default()
+                    },
                     dispatch_core::accounts::SessionLifetime::Standard,
                     site.clone(),
                 )
                 .await
-                .unwrap();
+                .unwrap()
+                .session;
             let at = dsp.clone();
             let c = state
                 .read(move |db| {

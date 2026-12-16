@@ -491,17 +491,18 @@ async fn a_dsps_people_move_into_its_own_directory_once_and_sign_in_there_as_bef
     let state = State::new(config).unwrap();
     let sign_in = |site: Site| {
         state.login(
-            "driver@example.test".into(),
-            "the-same-old-password".into(),
-            "127.0.0.1".into(),
-            String::new(),
+            dispatch_core::accounts::SignIn {
+                email: "driver@example.test".into(),
+                password: "the-same-old-password".into(),
+                ..Default::default()
+            },
             SessionLifetime::Standard,
             site,
         )
     };
     assert!(sign_in(Site::Dsp("lgcy".into())).await.is_ok());
     assert_eq!(
-        sign_in(Site::Admin).await.unwrap_err().code,
+        sign_in(Site::Admin).await.err().unwrap().code,
         "invalid_login"
     );
 }

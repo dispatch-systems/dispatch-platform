@@ -263,6 +263,11 @@ const PLATFORM: &[Migration] = &[
             "../../tenancy/migrations/platform/0034_audit_by_action.sql"
         )),
     },
+    Migration {
+        id: 35,
+        name: "browser_notices",
+        apply: Code(browser_notices),
+    },
 ];
 const JOBS: &[Migration] = &[
     Migration {
@@ -401,6 +406,11 @@ const DSP: &[Migration] = &[
             "../../accounts/migrations/dsp/0015_member_preferences.sql"
         )),
     },
+    Migration {
+        id: 16,
+        name: "browser_notices",
+        apply: Code(browser_notices),
+    },
 ];
 // When each live day's stop began: once it has, the day reads no more and its stop is
 // finished first, after a restart too (`collection/backend/readers`).
@@ -466,6 +476,11 @@ fn dsp_directories(db: &Db) -> Result<()> {
          dsp_id TEXT NOT NULL REFERENCES dsps(id))",
     )?;
     Ok(())
+}
+// When an account began being told of sign-ins from browsers it hadn't signed in from: its
+// first sign-in since. Nobody hears of a browser they used before then.
+fn browser_notices(db: &Db) -> Result<()> {
+    add_column(db, "users", "browser_notices_at", "INTEGER")
 }
 fn audit_actor_name(db: &Db) -> Result<()> {
     add_column(db, "audit", "actor_name", "TEXT")

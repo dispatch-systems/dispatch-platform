@@ -665,17 +665,17 @@ async fn a_new_password_ends_its_owners_keys() {
                 .unwrap();
         } else {
             let lifetime = dispatch_core::accounts::SessionLifetime::Standard;
+            let sign_in = dispatch_core::accounts::SignIn {
+                email: "owner@example.test".into(),
+                password: "test-password-long".into(),
+                ip: "127.0.0.1".into(),
+                ..Default::default()
+            };
             let raw = state
-                .login(
-                    "owner@example.test".into(),
-                    "test-password-long".into(),
-                    "127.0.0.1".into(),
-                    String::new(),
-                    lifetime,
-                    Site::Admin,
-                )
+                .login(sign_in, lifetime, Site::Admin)
                 .await
-                .unwrap();
+                .unwrap()
+                .session;
             let auth = state
                 .read(move |db| db.authenticate(&raw, &Site::Admin))
                 .await

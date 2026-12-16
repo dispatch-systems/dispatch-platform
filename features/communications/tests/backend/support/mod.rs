@@ -297,15 +297,17 @@ pub async fn member(
 ) -> Context {
     let raw = state
         .login(
-            "owner@example.test".into(),
-            "test-password-long".into(),
-            "127.0.0.1".into(),
-            "test".into(),
+            dispatch_core::accounts::SignIn {
+                email: "owner@example.test".into(),
+                password: "test-password-long".into(),
+                ..Default::default()
+            },
             SessionLifetime::Standard,
             Site::Admin,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .session;
     let (dsp, first, last, email) = (
         dsp.to_owned(),
         first.to_owned(),
