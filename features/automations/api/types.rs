@@ -158,6 +158,7 @@ pub struct History {
 #[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
+    pub manual_by: Option<String>,
     pub id: String,
     pub day: String,
     pub status: RunStatus,
@@ -260,4 +261,32 @@ pub struct Contact {
     pub id: String,
     pub label: String,
     pub team: String,
+}
+
+/// A freshly read schedule. Only the listed employee codes may be confirmed.
+#[derive(Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+pub struct RunReview {
+    pub revision: String,
+    pub day: String,
+    pub end: String,
+    pub people: Vec<RunRecipient>,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+pub struct RunRecipient {
+    pub code: Option<String>,
+    pub name: String,
+    pub body: String,
+    pub channel: String,
+    pub sender: String,
+    pub destination: String,
+    pub offline: bool,
+    pub skipped: Option<String>,
+    // The exact address matters even when two numbers have the same last four digits.
+    #[serde(skip)]
+    pub address: String,
 }

@@ -4,7 +4,7 @@ use super::{
     audience::Recipient,
     storage::{Automation, Text},
 };
-use crate::api::types::{Method, Options};
+use crate::api::types::{Contact, Destination, Method, Options};
 use dispatch_communications_contract::{
     self as texts, Asked, AutomatedTexts, ChatAsked, ChatWorkspace,
 };
@@ -72,19 +72,37 @@ pub struct Delivery<'a> {
     pub until: i64,
     pub teams: Vec<ChatWorkspace>,
 }
+
+pub(super) enum Target<'a> {
+    Slack(&'a ChatWorkspace, &'a Contact),
+    Sms(&'a Contact, &'a str),
+}
+
 impl Delivery<'_> {
-    pub fn ask(&self, person: &Recipient, text: &mut Text) -> Option<String> {
-        let a = self.automation;
-        let custom = a
-            .options
+    pub(super) fn settings(&self, person: &Recipient) -> &Destination {
+        let options = &self.automation.options;
+        options
             .overrides
             .iter()
-            .find(|o| Some(&o.code) == person.code.as_ref());
-        let d = custom.map_or(&a.options.delivery, |o| &o.delivery);
+            .find(|o| Some(&o.code) == person.code.as_ref())
+            .map_or(&options.delivery, |o| &o.delivery)
+    }
+
+    pub(super) fn resolve<'a>(
+        &'a self,
+        person: &'a Recipient,
+        channel: &mut String,
+    ) -> std::result::Result<Target<'a>, &'static str> {
+        let d = self.settings(person);
         if d.method != Method::Sms {
-            text.channel = "slack".into();
-            if !self.teams.iter().any(|t| t.id == d.team) {
-                return Some("workspace_off".into());
+            *channel = "slack".into();
+            let team = self
+                .teams
+                .iter()
+                .find(|t| t.id == d.team)
+                .ok_or("workspace_off")?;
+            if d.sender.trim().is_empty() {
+                return Err("no_sender");
             }
             let mut matches = person
                 .accounts
@@ -92,48 +110,55 @@ impl Delivery<'_> {
                 .filter(|c| c.team == d.team && (d.account.is_empty() || c.id == d.account));
             if let Some(account) = matches.next() {
                 if matches.next().is_some() {
-                    return Some("ambiguous_account".into());
+                    return Err("ambiguous_account");
                 }
-                let ask = ChatAsked {
-                    key: &text.key,
-                    automation: &a.id,
-                    name: d.sender.trim(),
-                    team: &d.team,
-                    user: &account.id,
-                    body: &text.body,
-                    until: self.until,
-                };
-                return self
-                    .sender
-                    .ask_chat(self.db, self.dsp, &ask)
-                    .err()
-                    .map(|e| e.code.to_string());
+                return Ok(Target::Slack(team, account));
             }
             if d.method != Method::Fallback || !d.account.is_empty() {
-                return Some("no_account".into());
+                return Err("no_account");
             }
-            text.channel = "fallback".into();
+            *channel = "fallback".into();
         }
-        let Some((_, number)) = person
+        let (contact, number) = person
             .numbers
             .iter()
             .find(|(c, _)| d.number.is_empty() || d.number == c.id)
-        else {
-            return Some("no_number".into());
+            .ok_or("no_number")?;
+        Ok(Target::Sms(contact, number))
+    }
+
+    pub fn ask(&self, person: &Recipient, text: &mut Text) -> Option<String> {
+        let d = self.settings(person);
+        let a = self.automation;
+        let queued = match self.resolve(person, &mut text.channel) {
+            Err(why) => return Some(why.into()),
+            Ok(Target::Slack(team, account)) => self.sender.ask_chat(
+                self.db,
+                self.dsp,
+                &ChatAsked {
+                    key: &text.key,
+                    automation: &a.id,
+                    name: d.sender.trim(),
+                    team: &team.id,
+                    user: &account.id,
+                    body: &text.body,
+                    until: self.until,
+                },
+            ),
+            Ok(Target::Sms(_, number)) => self.sender.ask(
+                self.db,
+                self.dsp,
+                &Asked {
+                    key: &text.key,
+                    automation: &a.id,
+                    name: &a.name,
+                    from: &d.phone,
+                    to: number,
+                    body: &text.body,
+                    until: self.until,
+                },
+            ),
         };
-        let from = if custom.is_none() { &a.phone } else { &d.phone };
-        let ask = Asked {
-            key: &text.key,
-            automation: &a.id,
-            name: &a.name,
-            from,
-            to: number,
-            body: &text.body,
-            until: self.until,
-        };
-        self.sender
-            .ask(self.db, self.dsp, &ask)
-            .err()
-            .map(|e| e.code.to_string())
+        queued.err().map(|e| e.code.to_string())
     }
 }

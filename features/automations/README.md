@@ -5,6 +5,15 @@ daily for tomorrow. **Weekly schedule** runs on a chosen weekday for the followi
 Sunday through Saturday. Both use the DSP's timezone. Each automation has its own
 message, delivery settings and History, with one row per person.
 
+**Manual only** saves either template without a schedule (empty `sendAt`, disabled).
+Managers can also run a saved scheduled automation early. POST `/{id}/prepare`
+requests a fresh read. GET `/{id}/review?ticket=…` returns the checklist when ready.
+Migration 3 adds a 15-minute review per manager and automation and records who ran it.
+POST `/{id}/run` verifies the review revision and selected employee codes against
+the current audience and destinations. Only the checked messages are queued.
+This claims the same daily or weekly slot as a scheduled run, so unchecked people
+stay out of this run without changing future schedules.
+
 - Optional switch `automations`. Owners can grant `automations.view` for the list,
   preview and last 30 runs, or `automations.manage` for setup, switching, deletion
   and test sends. A test uses sample words and also needs the chosen phone's

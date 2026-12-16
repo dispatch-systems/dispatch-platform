@@ -36,7 +36,7 @@ const LATEST_START_MS: i64 = 30 * 60 * 1000;
 /// How long a run waits for Schedules to read the schedule again, in milliseconds.
 const READ_WAIT_MS: i64 = 15 * 60 * 1000;
 /// How long Dispatch Phone has to hand a run's texts to a phone, in milliseconds.
-const SEND_WITHIN_MS: i64 = 2 * 60 * 60 * 1000;
+pub(super) const SEND_WITHIN_MS: i64 = 2 * 60 * 60 * 1000;
 /// How long it has for a test's.
 const TEST_WITHIN_MS: i64 = 10 * 60 * 1000;
 
@@ -77,7 +77,9 @@ pub fn already_sent(db: &Store, dsp: &str, a: &Automation, day: Date) -> Result<
     }
     let start = day - i64::from(day.weekday().to_sunday_zero_offset()).days();
     Ok(db.automation_runs(dsp, &a.id, 7)?.iter().any(|run| {
-        run.status == SENT && run.day >= start.to_string() && run.day <= day.to_string()
+        matches!(run.status.as_str(), SENT | super::storage::READING)
+            && run.day >= start.to_string()
+            && run.day <= day.to_string()
     }))
 }
 /// What's owed of a DSP's at some moment.

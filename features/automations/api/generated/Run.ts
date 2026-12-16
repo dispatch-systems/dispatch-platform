@@ -2,4 +2,4 @@
 import type { RunStatus } from "./RunStatus";
 import type { SentText } from "./SentText";
 
-export type Run = { id: string, day: string, status: RunStatus, reason: string | null, texts: Array<SentText>, };
+export type Run = { manualBy: string | null, id: string, day: string, status: RunStatus, reason: string | null, texts: Array<SentText>, };

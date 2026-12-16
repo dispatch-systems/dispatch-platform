@@ -22,7 +22,12 @@ pub const FEATURE: Feature = Feature {
     domains: &[backend::DOMAIN],
     tables: &[(
         "dsp",
-        &["automations", "automations_runs", "automations_texts"],
+        &[
+            "automations",
+            "automations_runs",
+            "automations_texts",
+            "automations_reviews",
+        ],
     )],
     own_migrations: &[OwnMigrations {
         kind: Kind::DSP,
@@ -36,6 +41,11 @@ pub const FEATURE: Feature = Feature {
                 id: 2,
                 name: "delivery",
                 apply: Code(backend::storage::add_delivery),
+            },
+            Migration {
+                id: 3,
+                name: "manual_runs",
+                apply: Code(backend::manual::migrate),
             },
         ],
     }],
@@ -69,6 +79,8 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         Word,
         Preview,
         PreviewPerson,
+        RunReview,
+        RunRecipient,
         History,
         Run,
         SentText,

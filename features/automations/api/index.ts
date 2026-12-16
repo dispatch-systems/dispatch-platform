@@ -15,6 +15,8 @@ export type { Word } from './generated/Word';
 export type { Preview } from './generated/Preview';
 export type { PreviewPerson } from './generated/PreviewPerson';
 export type { History } from './generated/History';
+export type { RunReview } from './generated/RunReview';
+export type { RunRecipient } from './generated/RunRecipient';
 export type { Run } from './generated/Run';
 export type { SentText } from './generated/SentText';
 export type { TextOutcome } from './generated/TextOutcome';

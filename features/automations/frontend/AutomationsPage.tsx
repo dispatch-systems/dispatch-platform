@@ -55,6 +55,10 @@ export function AutomationsPage({ view }: { view: DspView }) {
     show(next);
     setAt(next);
   };
+  const ran = (id: string) => {
+    refresh();
+    move({ view: 'history', id });
+  };
   const go = (next: Showing) => leaving(guards, () => move(next));
   const back = () => go({ view: 'list' });
   const toggle = useAction(async (automation: Automation, enabled: boolean) => {
@@ -101,6 +105,7 @@ export function AutomationsPage({ view }: { view: DspView }) {
                   </Heading>
                 )}
                 refreshOverview={refresh}
+                onRun={ran}
                 onDone={() => move({ view: 'list' })}
               />
             );
@@ -139,6 +144,7 @@ export function AutomationsPage({ view }: { view: DspView }) {
                   </>
                 )}
                 refreshOverview={refresh}
+                onRun={ran}
                 onDone={() => move({ view: 'list' })}
               />
             ) : (
@@ -172,6 +178,7 @@ export function AutomationsPage({ view }: { view: DspView }) {
                   manages={manages}
                   onToggle={(automation, enabled) => void toggle.run(automation, enabled)}
                   onOpen={go}
+                  onRun={ran}
                 />
               )}
             </>

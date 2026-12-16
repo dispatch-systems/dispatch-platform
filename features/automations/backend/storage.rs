@@ -96,6 +96,7 @@ pub const SKIPPED: &str = "skipped";
 /// One day's run of an automation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
+    pub manual_by: Option<String>,
     pub id: String,
     pub automation_id: String,
     /// The day it ran, YYYY-MM-DD in the DSP's own time.
@@ -110,6 +111,7 @@ impl FromRow for Run {
     fn from_row(row: &Row<'_>) -> Result<Self> {
         Ok(Self {
             id: row.get("id")?,
+            manual_by: row.get("manual_by")?,
             automation_id: row.get("automation_id")?,
             day: row.get("day")?,
             status: row.get("status")?,
@@ -301,6 +303,7 @@ impl AutomationsStore for Store {
         let run = Run {
             id: crypto::id("run")?,
             automation_id: automation.to_owned(),
+            manual_by: None,
             day: day.to_owned(),
             status: READING.to_owned(),
             reason: None,

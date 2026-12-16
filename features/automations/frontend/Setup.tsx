@@ -60,11 +60,9 @@ export function Summary({
       label: 'Schedule',
       icon: CalendarClock,
       detail:
-        'Every ' +
-        (weekly ? weekdays[options.weekday] : 'day') +
-        ' at ' +
-        clockTime(sendAt) +
-        (backups ? ' · Includes backups' : ''),
+        (sendAt
+          ? 'Every ' + (weekly ? weekdays[options.weekday] : 'day') + ' at ' + clockTime(sendAt)
+          : 'Manual only') + (backups ? ' · Includes backups' : ''),
     },
     { label: 'Delivery', icon: Send, detail: delivery },
     {
@@ -114,30 +112,47 @@ export function Schedule({
 }: ScheduleProps) {
   return (
     <>
-      <div className="automations-time">
-        {weekly ? (
+      <div className="automations-method">
+        <button aria-pressed={!!value.sendAt} onClick={() => setTime(initial)}>
+          Scheduled
+        </button>
+        <button aria-pressed={!value.sendAt} onClick={() => setTime('')}>
+          Manual only
+        </button>
+      </div>
+      {value.sendAt && (
+        <div className="automations-time">
+          {weekly ? (
+            <label>
+              Send every
+              <select
+                value={value.options.weekday}
+                onChange={(e) => setDay(Number(e.target.value))}
+              >
+                {weekdays.map((day, i) => (
+                  <option key={day} value={i}>
+                    {day}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <label>
-            Send every
-            <select value={value.options.weekday} onChange={(e) => setDay(Number(e.target.value))}>
-              {weekdays.map((day, i) => (
-                <option key={day} value={i}>
-                  {day}
+            {weekly ? 'At' : 'Send every day at'}
+            <select
+              aria-label="Time"
+              value={value.sendAt}
+              onChange={(e) => setTime(e.target.value)}
+            >
+              {sendTimes(initial).map((time) => (
+                <option key={time} value={time}>
+                  {clockTime(time)}
                 </option>
               ))}
             </select>
           </label>
-        ) : null}
-        <label>
-          {weekly ? 'At' : 'Send every day at'}
-          <select aria-label="Time" value={value.sendAt} onChange={(e) => setTime(e.target.value)}>
-            {sendTimes(initial).map((time) => (
-              <option key={time} value={time}>
-                {clockTime(time)}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+        </div>
+      )}
       <div className="automations-audience">
         <h2>Recipients</h2>
         <div className="automations-between">

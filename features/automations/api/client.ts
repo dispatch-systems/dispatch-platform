@@ -6,6 +6,7 @@ import type {
   AutomationsOverview,
   History,
   Preview,
+  RunReview,
 } from './index.js';
 
 // Automations's endpoints, as its screens call them.
@@ -16,6 +17,12 @@ const call = wordedApi({
   automations_no_workspace: 'Choose a connected Slack workspace and sender.',
   automations_no_phone: 'Choose a phone to send from.',
   automations_test_refused: 'You can’t send a test from this sender.',
+  automations_already_run: 'Already run for this schedule.',
+  automations_review_changed: 'Review expired or schedule changed. Review again.',
+  automations_queue_failed: 'Couldn’t queue messages. Review again.',
+  automations_incomplete: 'Next week’s schedule is unpublished or empty.',
+  connection_required: 'Amazon is not connected.',
+  schedules_off: 'Schedules is off for this DSP.',
   invalid_input: 'Check the message, time and delivery settings.',
 });
 
@@ -51,3 +58,15 @@ export const sendTest = (
   to: string,
   chat?: { team: string; sender: string },
 ) => call(`${automationsUrl}/test`, { template, message, phone, to, ...chat });
+
+const runUrl = (id: string) => `${automationsUrl}/${encodeURIComponent(id)}`;
+export const prepareRun = (id: string, signal: AbortSignal) =>
+  call<{ ticket: string }>(`${runUrl(id)}/prepare`, {}, signal);
+export const readRunReview = (id: string, ticket: string, signal: AbortSignal) =>
+  call<RunReview | null>(
+    `${runUrl(id)}/review?${new URLSearchParams({ ticket })}`,
+    undefined,
+    signal,
+  );
+export const confirmRun = (id: string, ticket: string, revision: string, selected: string[]) =>
+  call<{ run: string }>(`${runUrl(id)}/run`, { ticket, revision, selected });

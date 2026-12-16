@@ -123,6 +123,7 @@
       ["communications", 30, "communications_automated_chat", "code"],
       ["automations", 1, "automations", "3c0191c6ef0448ed"],
       ["automations", 2, "delivery", "code"],
+      ["automations", 3, "manual_runs", "code"],
       ["slack", 1, "slack", "8ca8fd50f814a724"],
       ["slack", 2, "slack_new_connections", "code"],
       ["slack", 3, "slack_members", "a3cacf7486f2ded9"],

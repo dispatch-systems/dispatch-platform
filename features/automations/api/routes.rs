@@ -1,7 +1,7 @@
 //! Automations's endpoints, each registered with its path and access. The server checks the
 //! session and the permission before a handler runs.
 use crate::backend::{
-    DOMAIN, reading, runs,
+    DOMAIN, manual, reading, runs,
     storage::{AutomationsStore, Written},
     templates::{MOST_MESSAGE, minutes, template},
 };
@@ -27,6 +27,9 @@ pub fn routes() -> Vec<Route> {
         read("/api/dsp/automations/{id}/runs", VIEW, history),
         write("/api/dsp/automations", MANAGE, add).changes(DOMAIN),
         write("/api/dsp/automations/test", MANAGE, test).changes(DOMAIN),
+        write("/api/dsp/automations/{id}/prepare", MANAGE, manual::prepare).changes(DOMAIN),
+        read("/api/dsp/automations/{id}/review", MANAGE, manual::review),
+        write("/api/dsp/automations/{id}/run", MANAGE, manual::confirm).changes(DOMAIN),
         write("/api/dsp/automations/{id}/save", MANAGE, save).changes(DOMAIN),
         write("/api/dsp/automations/{id}/delete", MANAGE, delete).changes(DOMAIN),
     ]
@@ -42,16 +45,19 @@ fn message(body: &Value) -> Result<String> {
 /// connected phones, refused as `automations_no_phone` otherwise. One off may name none yet, or
 /// one removed since.
 fn written(db: &Store, c: &Member, body: &Value, name: &str) -> Result<Written> {
-    let send_at = v::text(body, "sendAt", 5, 5)?.to_owned();
-    minutes(&send_at)?;
+    let send_at = v::text(body, "sendAt", 0, 5)?.to_owned();
+    if !send_at.is_empty() {
+        minutes(&send_at)?;
+    }
     let (enabled, phone) = (v::boolean(body, "enabled")?, v::text(body, "phone", 0, 64)?);
+    ensure(!enabled || !send_at.is_empty(), "invalid_input", 400)?;
     let mut options: super::types::Options = match body.get("options") {
         Some(value) => serde_json::from_value(value.clone())
             .map_err(|_| dispatch_core::Error::new("invalid_input", 400))?,
         None => Default::default(),
     };
     options.delivery.phone = phone.to_owned();
-    crate::backend::delivery::validate(db, c.dsp_id(), &options, enabled)?;
+    crate::backend::delivery::validate(db, c.dsp_id(), &options, enabled || send_at.is_empty())?;
     Ok(Written {
         options,
         name: name.to_owned(),

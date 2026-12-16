@@ -49,7 +49,10 @@ export function History({ id, zone }: { id: string; zone: string }) {
             </div>
             <div className="automations-panel">
               <div className="automations-run-head">
-                <h2>{fullDay(run.day)}</h2>
+                <div>
+                  <h2>{fullDay(run.day)}</h2>
+                  {run.manualBy && <span className="muted">Run by {run.manualBy}</span>}
+                </div>
                 <span className={`automations-pill ${amiss(summary(run)) ? 'bad' : 'ok'}`}>
                   {went(summary(run))}
                 </span>

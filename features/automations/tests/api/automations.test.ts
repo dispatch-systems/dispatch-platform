@@ -35,6 +35,7 @@ test('an automation is made from a template, changed, tested, switched and delet
   };
   for (const refused of [
     { ...input, sendAt: '6pm' },
+    { ...input, sendAt: '' },
     { ...input, message: ' ' },
     { ...input, template: 'nothing' },
   ]) {
@@ -73,6 +74,9 @@ test('an automation is made from a template, changed, tested, switched and delet
   const member = await f.client(demo.member);
   await member.select(north.id);
   assert.equal((await member.get(route)).status, 403);
+  assert.equal((await member.post(`${route}/${added.value.id}/prepare`, {})).status, 403);
+  assert.equal((await member.get(`${route}/${added.value.id}/review?ticket=missing`)).status, 403);
+  assert.equal((await member.post(`${route}/${added.value.id}/run`, {})).status, 403);
   assert.equal((await member.post(`${route}/${added.value.id}/delete`, {})).status, 403);
 
   // A test goes from a connected phone to the number given, for one who may text from that

@@ -288,6 +288,7 @@ pub fn history(db: &Store, dsp: &str, automation: &str) -> Result<History> {
             })
             .collect();
         runs.push(Run {
+            manual_by: run.manual_by,
             id: run.id,
             day: run.day,
             status: status(&run.status),

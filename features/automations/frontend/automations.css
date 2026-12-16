@@ -575,3 +575,52 @@ button.automations-chip {
 .automations-card-foot {
   overflow-wrap: anywhere;
 }
+
+.automations-checklist {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.automations-checklist .form-actions {
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+.automations-choices {
+  max-height: min(40dvh, 400px);
+  overflow-y: auto;
+  border-block: 1px solid var(--border);
+}
+.automations-choices > div {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 3px;
+}
+.automations-choices > div + div {
+  border-top: 1px solid var(--border);
+}
+.automations-choices input {
+  margin: 3px 0;
+  flex: none;
+  width: auto;
+}
+.automations-choices details {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.automations-checklist summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.automations-choices small {
+  display: block;
+  color: var(--muted-foreground);
+  font-weight: 400;
+  margin-top: 3px;
+}
+.automations-choices .automations-thread {
+  white-space: pre-wrap;
+  margin-top: 10px;
+  font-size: 14px;
+}

@@ -1,6 +1,7 @@
 import { CalendarClock, Clock, Plus, Smartphone, Users } from 'lucide-react';
 import type { Automation, AutomationsOverview } from '../api/index.js';
 import { weekdays } from './Delivery.js';
+import { RunNow } from './RunNow.js';
 import { Message } from './MessageBox.js';
 import { amiss, clockTime, dayName, went, when } from './format.js';
 import type { Showing } from './address.js';
@@ -15,11 +16,13 @@ export function AutomationList({
   zone,
   manages,
   onToggle,
+  onRun,
   onOpen,
 }: {
   overview: AutomationsOverview;
   zone: string;
   manages: boolean;
+  onRun: (id: string) => void;
   onToggle: (automation: Automation, enabled: boolean) => void;
   onOpen: (next: Showing) => void;
 }) {
@@ -46,19 +49,28 @@ export function AutomationList({
               >
                 {automation.name}
               </button>
-              <input
-                type="checkbox"
-                role="switch"
-                aria-label={`${automation.name} on`}
-                checked={automation.enabled}
-                disabled={!manages}
-                onChange={(event) => onToggle(automation, event.target.checked)}
-              />
+              {automation.sendAt && (
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label={`${automation.name} on`}
+                  checked={automation.enabled}
+                  disabled={!manages}
+                  onChange={(event) => onToggle(automation, event.target.checked)}
+                />
+              )}
             </div>
             <div className="automations-facts">
               <span>
                 <Clock size={16} />
-                Every {weekly ? weekdays[options.weekday] : 'day'} at {clockTime(automation.sendAt)}
+                {automation.sendAt ? (
+                  <>
+                    Every {weekly ? weekdays[options.weekday] : 'day'} at{' '}
+                    {clockTime(automation.sendAt)}
+                  </>
+                ) : (
+                  'Manual only'
+                )}
               </span>
               <span>
                 <Users size={16} />
@@ -76,7 +88,9 @@ export function AutomationList({
               <Message value={automation.message} words={words} />
             </div>
             <div className="automations-card-foot">
-              <span>{automation.nextAt ? `Next: ${when(automation.nextAt, zone)}` : 'Off'}</span>
+              {automation.sendAt && (
+                <span>{automation.nextAt ? `Next: ${when(automation.nextAt, zone)}` : 'Off'}</span>
+              )}
               {last && (
                 <button
                   type="button"
@@ -86,6 +100,7 @@ export function AutomationList({
                   {dayName(last.day, zone)} · {went(last)}
                 </button>
               )}
+              {manages && <RunNow automation={automation} onRun={onRun} />}
             </div>
           </article>
         );

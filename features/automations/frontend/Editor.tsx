@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { RunNow } from './RunNow.js';
 import { Send } from 'lucide-react';
 import { Progress, Schedule, Summary, steps, type Page } from './Setup.js';
 import { Drivers, Issues, Review, ScheduleState, recipients } from './Review.js';
@@ -84,6 +85,7 @@ export function Editor({
   heading,
   refreshOverview,
   onDone,
+  onRun,
 }: {
   template: Template;
   automation?: Automation;
@@ -91,6 +93,7 @@ export function Editor({
   heading: (actions: ReactNode) => ReactNode;
   refreshOverview: () => void;
   onDone: () => void;
+  onRun: (id: string) => void;
 }) {
   const { phones, workspaces } = overview;
   const weekly = template.id === 'weekly_schedule';
@@ -126,7 +129,9 @@ export function Editor({
   const mayTest =
     d.method === 'sms' ? chosen?.mayText : workspace && overview.mayChat && d.sender.trim();
   const [enabled, setEnabled] = useState(start.enabled);
-  const [sendAt, setSendAt] = useState(start.sendAt);
+  const [time, setTime] = useState(start.sendAt || template.sendAt);
+  const [manual, setManual] = useState(!start.sendAt);
+  const sendAt = manual ? '' : time;
   const [backups, setBackups] = useState(start.backups);
   const [message, setMessage] = useState(start.message);
   const [asking, setAsking] = useState<'test' | 'delete'>();
@@ -143,8 +148,15 @@ export function Editor({
   // One that is off may be saved with no phone yet.
   const invalid =
     !available(d, overview) || options.overrides.some((o) => !available(o.delivery, overview));
-  const value = { enabled, sendAt, backups, phone: d.phone, options, message: written };
-  const saveable = Boolean(written) && (!enabled || !invalid);
+  const value = {
+    enabled: !manual && enabled,
+    sendAt,
+    backups,
+    phone: d.phone,
+    options,
+    message: written,
+  };
+  const saveable = Boolean(written) && (!(enabled || manual) || !invalid);
   // Once saved or discarded, nothing is left to ask about, however the page then moves.
   const released = useRef(false);
   // A move asked for while a save is on its way waits for it, and goes on in place of the list.
@@ -162,7 +174,7 @@ export function Editor({
   });
   // Changes leave only through Save or Discard; closing the tab drops them silently.
   const dirty =
-    enabled !== start.enabled ||
+    value.enabled !== start.enabled ||
     sendAt !== start.sendAt ||
     backups !== start.backups ||
     JSON.stringify(options) !== JSON.stringify(start.options) ||
@@ -216,9 +228,14 @@ export function Editor({
   return (
     <div className="automations-editor" ref={root} tabIndex={-1}>
       {heading(
-        <span className={'automations-pill' + (enabled ? ' blue' : '')}>
-          {enabled ? 'On' : 'Off'}
-        </span>,
+        <>
+          <span className={'automations-pill' + (value.enabled ? ' blue' : '')}>
+            {manual ? 'Manual only' : enabled ? 'On' : 'Off'}
+          </span>
+          {automation && summary && (
+            <RunNow automation={automation} disabled={dirty} onRun={onRun} />
+          )}
+        </>,
       )}
       {!automation && page !== 'Drivers' && <Progress step={page} go={go} />}
       <div className="automations-stage">
@@ -235,9 +252,12 @@ export function Editor({
             <Schedule
               value={value}
               weekly={weekly}
-              initial={start.sendAt}
+              initial={time}
               count={preview?.read ? rows.length : undefined}
-              setTime={setSendAt}
+              setTime={(next) => {
+                setManual(!next);
+                if (next) setTime(next);
+              }}
               setBackups={setBackups}
               setDay={(weekday) => setOptions({ ...options, weekday })}
             />
@@ -309,7 +329,7 @@ export function Editor({
                 Write a message
               </button>
             )}
-            {enabled && invalid && (
+            {(enabled || manual) && invalid && (
               <button
                 className="text-button"
                 onClick={() => go(available(d, overview) ? 'Drivers' : 'Delivery')}
@@ -318,15 +338,17 @@ export function Editor({
               </button>
             )}
             <div className="automations-between">
-              <label className="automations-on">
-                <input
-                  type="checkbox"
-                  role="switch"
-                  checked={enabled}
-                  onChange={(event) => setEnabled(event.target.checked)}
-                />
-                Enable automation
-              </label>
+              {!manual && (
+                <label className="automations-on">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    checked={enabled}
+                    onChange={(event) => setEnabled(event.target.checked)}
+                  />
+                  Enable automation
+                </label>
+              )}
               <button disabled={!written || !mayTest} onClick={() => setAsking('test')}>
                 <Send size={16} />
                 Send test
