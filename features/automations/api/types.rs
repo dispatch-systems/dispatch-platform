@@ -108,14 +108,14 @@ pub struct Word {
     pub label: String,
 }
 
-/// `GET /api/dsp/automations/preview`: whom a message would go to tomorrow, and how it would
+/// `GET /api/dsp/automations/preview`: whom a message would go to for the selected schedule, and how it would
 /// read to each.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
-    /// Tomorrow, YYYY-MM-DD in the DSP's own time.
+    /// First day of the selected schedule, YYYY-MM-DD in the DSP's own time.
     pub day: String,
     /// Whether Schedules has read a schedule holding it: `people` is empty while it hasn't.
     pub read: bool,

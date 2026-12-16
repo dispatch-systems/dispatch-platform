@@ -2,12 +2,12 @@
 import type { PreviewPerson } from "./PreviewPerson";
 
 /**
- * `GET /api/dsp/automations/preview`: whom a message would go to tomorrow, and how it would
+ * `GET /api/dsp/automations/preview`: whom a message would go to for the selected schedule, and how it would
  * read to each.
  */
 export type Preview = {
 /**
- * Tomorrow, YYYY-MM-DD in the DSP's own time.
+ * First day of the selected schedule, YYYY-MM-DD in the DSP's own time.
  */
 day: string,
 /**

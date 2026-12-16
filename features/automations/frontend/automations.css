@@ -103,7 +103,10 @@
   font-size: 13px;
   display: flex;
 }
-.automations-card-foot > button:not(.automations-last) {
+.automations-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-left: auto;
 }
 .automations-last {
@@ -232,26 +235,13 @@ button.automations-new {
   background: var(--primary);
   color: var(--primary-foreground);
 }
-.automations-stage,
-.automations-stage details[open],
-.automations-audience {
+.automations-stage {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 20px;
 }
 .automations-stage {
   margin: 26px 0;
-}
-.automations-stage details > :not(summary) {
-  margin-top: 16px;
-}
-.automations-stage summary {
-  cursor: pointer;
-  color: var(--primary);
-  font-weight: 550;
-}
-.automations-audience {
-  gap: 12px;
 }
 .automations-footer {
   border-top: 1px solid var(--border);
@@ -627,4 +617,102 @@ button.automations-chip {
   white-space: pre-wrap;
   margin-top: 10px;
   font-size: 14px;
+}
+
+.automations-recipients {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.automations-recipients .automations-between {
+  gap: 6px 10px;
+}
+.automations-recipients .automations-expand {
+  padding: 0;
+  min-height: 32px;
+  font-size: 16px;
+  font-weight: 650;
+  border: 0;
+  gap: 8px;
+  background: transparent;
+}
+.automations-roster {
+  max-height: min(42dvh, 380px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+.automations-roster h3,
+.automations-roster > p {
+  font-size: 14px;
+  padding: 12px 16px;
+  background: var(--surface);
+}
+.automations-recipient + .automations-recipient,
+.automations-roster > h3 {
+  border-top: 1px solid var(--border);
+}
+.automations-recipient > button {
+  width: 100%;
+  padding: 12px 14px;
+  gap: 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+}
+.automations-recipient > button:hover,
+.automations-recipient > button[aria-expanded='true'] {
+  background: var(--surface);
+}
+.automations-recipient > button > span:not(.automations-pill, .automations-face) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-weight: 600;
+}
+.automations-recipient small {
+  display: block;
+  margin-top: 3px;
+}
+.automations-recipient > button > svg {
+  color: var(--muted-foreground);
+  flex: none;
+}
+.automations-recipient .automations-thread {
+  border-radius: 0;
+  padding-top: 4px;
+  overflow-wrap: anywhere;
+}
+.automations-pill.offline {
+  background: var(--warning-surface);
+  color: var(--warning);
+}
+.automations-test-from {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.automations-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.5;
+}
+@media (max-width: 560px) {
+  .automations-recipient > button {
+    gap: 8px;
+    padding: 12px 10px;
+  }
+  .automations-recipient .automations-face {
+    display: none;
+  }
+  .automations-actions button {
+    padding-inline: 10px;
+  }
 }

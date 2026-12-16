@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { AlertTriangle, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import { phoneText } from '../../../core/shell/frontend/lib/format.js';
 import { PersonAvatar } from '../../../core/shell/frontend/runtime/PersonAvatar.js';
 import { Modal } from '../../../core/shell/frontend/ui/index.js';
 import type {
@@ -30,8 +31,16 @@ export function recipients(
     const status = result(d, person, overview);
     const phone = overview.phones.find((p) => p.id === d.phone);
     const offline = status.startsWith('SMS') && phone?.online === false;
-    const reply =
-      status === 'Slack' ? overview.workspaces.find((t) => t.id === d.team)?.name : phone?.name;
+    const team = overview.workspaces.find((t) => t.id === d.team);
+    const slack = status === 'Slack';
+    const account = person.accounts.find(
+      (a) => a.team === d.team && (!d.account || d.account === a.id),
+    );
+    const number = person.numbers.find((n) => !d.number || d.number === n.id);
+    const destination = slack ? account?.label : number?.label;
+    const sender = slack
+      ? d.sender.trim() + ' · ' + team?.name
+      : phone && phone.name + ' · ' + phoneText(phone.number);
     return {
       person,
       id: person.code ?? String(index),
@@ -39,36 +48,12 @@ export function recipients(
       d,
       status,
       offline,
-      reply,
+      destination,
+      sender,
     };
   });
 }
 type Rows = ReturnType<typeof recipients>;
-
-export function Issues({ rows, show }: { rows: Rows; show?: () => void }) {
-  const offline = rows.filter((r) => r.offline);
-  const skipped = rows.filter((r) => !ready(r.status)).length;
-  if (!offline.length && !skipped) return null;
-  const phones = [...new Set(offline.map((r) => r.reply))].join(', ');
-  return (
-    <div role="status" className="automations-warning">
-      <AlertTriangle size={17} />
-      <span>
-        {[
-          offline.length ? phones + ' offline · ' + offline.length + ' SMS affected' : '',
-          skipped ? skipped + ' skipped' : '',
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-      </span>
-      {show && (
-        <button className="text-button" onClick={show}>
-          Review drivers
-        </button>
-      )}
-    </div>
-  );
-}
 
 export function ScheduleState({
   preview,
@@ -94,80 +79,156 @@ export function ScheduleState({
   return null;
 }
 
-export function Review({
+function MessagePreview({ text, slack, sender }: { text: string; slack: boolean; sender: string }) {
+  return slack ? (
+    <div className="automations-slack">
+      <strong>{sender}</strong> <small>APP</small>
+      <div>{text}</div>
+    </div>
+  ) : (
+    <div className="automations-got">
+      <div className="automations-bubble">{text}</div>
+      <small>
+        {parts(text)} SMS {parts(text) === 1 ? 'part' : 'parts'}
+      </small>
+    </div>
+  );
+}
+
+export function Review({ options, text }: { options: Options; text: string }) {
+  return (
+    <div className="automations-thread">
+      <p>Example</p>
+      <MessagePreview
+        text={text}
+        slack={options.delivery.method !== 'sms'}
+        sender={options.delivery.sender}
+      />
+    </div>
+  );
+}
+
+function Recipient({ row }: { row: Rows[number] }) {
+  const { person, status, sender, destination, offline, d } = row;
+  const included = ready(status);
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="automations-recipient">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <PersonAvatar
+          name={person.name}
+          code={person.code}
+          photo={person.photo}
+          className="automations-face"
+        />
+        <span>
+          {person.name}
+          <small>{included ? status + ' · ' + destination : status}</small>
+        </span>
+        {included && (
+          <span className={'automations-pill ' + (offline ? 'offline' : 'ok')}>
+            {offline ? 'Phone offline' : 'Ready'}
+          </span>
+        )}
+        {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+      </button>
+      {open && (
+        <div className="automations-thread">
+          {included ? (
+            <>
+              <p>From {sender}</p>
+              <MessagePreview
+                text={person.text}
+                slack={status === 'Slack'}
+                sender={d.sender.trim()}
+              />
+            </>
+          ) : (
+            <div className="automations-body">{person.text}</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function RecipientList({
   rows,
   preview,
-  options,
+  expanded,
   show,
 }: {
   rows: Rows;
   preview: Preview;
-  options: Options;
+  expanded: boolean;
   show?: () => void;
 }) {
-  const [picked, setPicked] = useState('');
-  const current = rows.find((r) => r.id === picked) ?? rows[0];
-  const text = current?.person.text ?? preview.example;
-  const d = current?.d ?? options.delivery;
-  const slack = current && ready(current.status) ? current.status === 'Slack' : d.method !== 'sms';
-  const counts = [
-    rows.filter((r) => r.status === 'Slack').length + ' Slack',
-    rows.filter((r) => r.status.startsWith('SMS')).length + ' SMS',
-  ];
+  const [open, setOpen] = useState(expanded);
+  const [search, setSearch] = useState('');
+  const included = rows.filter((r) => ready(r.status));
+  const skipped = rows.filter((r) => !ready(r.status));
+  const slack = included.filter((r) => r.status === 'Slack').length;
+  const offline = included.filter((r) => r.offline).length;
+  const matches = (r: Rows[number]) =>
+    r.person.name.toLowerCase().includes(search.trim().toLowerCase());
+  const matchesReady = included.filter(matches);
+  const matchesSkipped = skipped.filter(matches);
   const day =
-    fullDay(preview.day) + (preview.end === preview.day ? '' : ' – ' + fullDay(preview.end));
+    fullDay(preview.day) + (preview.day === preview.end ? '' : ' – ' + fullDay(preview.end));
+  const counts = [
+    slack && slack + ' Slack',
+    included.length - slack && included.length - slack + ' SMS',
+    offline && offline + ' offline',
+    skipped.length && skipped.length + ' skipped',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
-    <>
-      {show && (
-        <div className="automations-between">
-          <div>
-            <h2>{day}</h2>
-            {rows.length > 0 && !preview.incomplete && <small>{counts.join(' · ')}</small>}
-          </div>
+    <section className="automations-recipients" aria-label="Recipients">
+      <div className="automations-between">
+        <button
+          type="button"
+          className="automations-expand"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          Recipients <span className="automations-pill blue">{included.length}</span>
+          {open ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
+        </button>
+        {show && (
           <button className="text-button" onClick={show}>
             Review drivers
           </button>
-        </div>
-      )}
-      {show && !preview.incomplete && <Issues rows={rows} />}
-      {current && (
-        <label>
-          Preview for
-          <select value={current.id} onChange={(e) => setPicked(e.target.value)}>
-            {rows.map((r) => (
-              <option value={r.id} key={r.id}>
-                {r.person.name} · {r.status}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <div className="automations-thread">
-        <p>
-          {!current
-            ? 'Example'
-            : !ready(current.status)
-              ? 'Skipped · ' + current.status
-              : 'Replies to ' +
-                (slack ? 'Dispatch · ' : '') +
-                current.reply +
-                (current.offline ? ' · Offline' : '')}
-        </p>
-        {slack ? (
-          <div className="automations-slack">
-            <strong>{d.sender}</strong> <small>APP</small>
-            <div>{text}</div>
-          </div>
-        ) : (
-          <div className="automations-got">
-            <div className="automations-bubble">{text}</div>
-            <small>
-              {parts(text)} SMS {parts(text) === 1 ? 'part' : 'parts'}
-            </small>
-          </div>
         )}
       </div>
-    </>
+      <div className="automations-between">
+        <small>{day}</small>
+        <small>{counts}</small>
+      </div>
+      {open && (
+        <>
+          <input
+            type="search"
+            placeholder="Search employees"
+            aria-label="Search employees"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <div className="automations-roster">
+            {!matchesReady.length && !matchesSkipped.length && (
+              <p className="muted">No matching employees</p>
+            )}
+            {matchesReady.map((row) => (
+              <Recipient key={row.id} row={row} />
+            ))}
+            {matchesSkipped.length > 0 && <h3>Skipped · {matchesSkipped.length}</h3>}
+            {matchesSkipped.map((row) => (
+              <Recipient key={row.id} row={row} />
+            ))}
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 

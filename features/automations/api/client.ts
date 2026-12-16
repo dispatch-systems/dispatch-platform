@@ -37,10 +37,16 @@ export const usePreview = (
   template: string,
   names: boolean,
   daysOff: boolean,
+  sendAt: string,
+  weekday: number,
+  id = '',
 ) =>
   useData<Preview>(
-    `${previewUrl}?${new URLSearchParams({ message, template, names: names ? '1' : '0', daysOff: daysOff ? '1' : '0', backups: backups ? '1' : '0' })}`,
+    `${previewUrl}?${new URLSearchParams({ message, template, sendAt, weekday: String(weekday), id, names: names ? '1' : '0', daysOff: daysOff ? '1' : '0', backups: backups ? '1' : '0' })}`,
   );
+export const useSample = (message: string) =>
+  useData<{ example: string }>(`${previewUrl}?${new URLSearchParams({ message, sample: '1' })}`);
+
 /** The automation's latest runs. */
 export const useHistory = (id: string) =>
   useData<History>(`${automationsUrl}/${encodeURIComponent(id)}/runs`);

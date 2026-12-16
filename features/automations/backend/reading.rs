@@ -1,10 +1,10 @@
 //! What Automations's pages read: the DSP's automations with each one's latest run, the
-//! templates, whom a message would go to tomorrow, and how each run's texts went.
+//! templates, whom a message would go to, and how each run's texts went.
 use super::{
     audience,
-    runs::{day_after, sends_at, zone},
+    runs::{sends_at, weekly_claimed, zone},
     storage::{self, AutomationsStore, READING, SENT},
-    templates::{TEMPLATES, Template, Words, written},
+    templates::{TEMPLATES, Template, WEEKLY, Words, written},
 };
 use crate::api::types::{
     Automation, AutomationsOverview, History, LastRun, Phone, Preview, PreviewPerson, Run,
@@ -18,6 +18,7 @@ use dispatch_core::{
     foundation::clock,
 };
 
+use jiff::{ToSpan, civil::Date};
 use std::collections::HashMap;
 
 /// The most runs an automation's history lists.
@@ -60,6 +61,47 @@ fn template(template: &Template) -> crate::api::types::Template {
     }
 }
 
+/// The saved card and a draft preview use the same next send, including a slot
+/// already claimed by Run now. An empty time previews a run today.
+pub struct Timing<'a> {
+    pub id: &'a str,
+    pub template: &'a str,
+    pub send_at: &'a str,
+    pub weekday: u8,
+}
+impl Timing<'_> {
+    fn next(&self, db: &Store, dsp: &str, at: i64) -> Result<(Date, i64)> {
+        let zone = zone(db, dsp)?;
+        let today = clock::day(&zone, at);
+        if self.send_at.is_empty() {
+            return Ok((today, at));
+        }
+        let weekly = self.template == WEEKLY.id;
+        let offset = if weekly {
+            (i64::from(self.weekday) - i64::from(today.weekday().to_sunday_zero_offset()))
+                .rem_euclid(7)
+        } else {
+            0
+        };
+        let due = today + offset.days();
+        let time = sends_at(&zone, due, self.send_at)?;
+        let claimed = !self.id.is_empty()
+            && (db
+                .automation_run_on(dsp, self.id, &due.to_string())?
+                .is_some()
+                || (weekly && weekly_claimed(db, dsp, self.id, due)?));
+        if time > at && !claimed {
+            return Ok((due, time));
+        }
+        let next = if weekly {
+            due + 7.days()
+        } else {
+            super::runs::day_after(due)?
+        };
+        Ok((next, sends_at(&zone, next, self.send_at)?))
+    }
+}
+
 /// The automation `kept` as its card shows it, with its latest run, `last`.
 pub fn shown(
     db: &Store,
@@ -67,28 +109,14 @@ pub fn shown(
     kept: storage::Automation,
     last: Option<&storage::Run>,
 ) -> Result<Automation> {
-    let zone = zone(db, dsp)?;
-    let at = now();
-    let today = clock::day(&zone, at);
     let next_at = if kept.enabled {
-        let mut due = super::runs::next_day(&kept, today);
-        if super::runs::already_sent(db, dsp, &kept, due)?
-            || db
-                .automation_run_on(dsp, &kept.id, &due.to_string())?
-                .is_some()
-        {
-            due = super::runs::next_day(&kept, day_after(due)?);
-        }
-        let time = sends_at(&zone, due, &kept.send_at)?;
-        Some(if time > at {
-            time
-        } else {
-            sends_at(
-                &zone,
-                super::runs::next_day(&kept, day_after(today)?),
-                &kept.send_at,
-            )?
-        })
+        let timing = Timing {
+            id: &kept.id,
+            template: &kept.template,
+            send_at: &kept.send_at,
+            weekday: kept.options.weekday,
+        };
+        Some(timing.next(db, dsp, now())?.1)
     } else {
         None
     };
@@ -201,11 +229,11 @@ pub fn preview(
     dsp: &str,
     message: &str,
     backups: bool,
-    template: &str,
+    timing: Timing,
     options: &crate::api::types::Options,
 ) -> Result<Preview> {
-    let today = clock::day(&zone(db, dsp)?, now());
-    let period = audience::Period::after(today, template == super::templates::WEEKLY.id);
+    let (due, _) = timing.next(db, dsp, now())?;
+    let period = audience::Period::after(due, timing.template == WEEKLY.id);
     let audience = audience::scheduled(db, state, dsp, period, backups, options)?;
     Ok(Preview {
         day: period.first.to_string(),

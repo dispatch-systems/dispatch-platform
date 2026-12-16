@@ -96,20 +96,11 @@ interface ScheduleProps {
   weekly: boolean;
   initial: string;
   value: AutomationInput;
-  count?: number;
   setTime: (time: string) => void;
   setDay: (day: number) => void;
   setBackups: (on: boolean) => void;
 }
-export function Schedule({
-  weekly,
-  initial,
-  value,
-  count,
-  setTime,
-  setDay,
-  setBackups,
-}: ScheduleProps) {
+export function Schedule({ weekly, initial, value, setTime, setDay, setBackups }: ScheduleProps) {
   return (
     <>
       <div className="automations-method">
@@ -153,25 +144,14 @@ export function Schedule({
           </label>
         </div>
       )}
-      <div className="automations-audience">
-        <h2>Recipients</h2>
-        <div className="automations-between">
-          Drivers scheduled {weekly ? 'next week' : 'tomorrow'}
-          {count !== undefined && (
-            <span className="automations-pill">
-              {count} {count === 1 ? 'driver' : 'drivers'}
-            </span>
-          )}
-        </div>
-        <label className="automations-check">
-          <input
-            type="checkbox"
-            checked={value.backups}
-            onChange={(e) => setBackups(e.target.checked)}
-          />
-          Include backups
-        </label>
-      </div>
+      <label className="automations-check">
+        <input
+          type="checkbox"
+          checked={value.backups}
+          onChange={(e) => setBackups(e.target.checked)}
+        />
+        Include backups
+      </label>
     </>
   );
 }

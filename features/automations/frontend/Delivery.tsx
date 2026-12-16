@@ -21,6 +21,7 @@ export function available(d: Destination, overview: AutomationsOverview) {
 }
 
 export function result(d: Destination, p: PreviewPerson, overview: AutomationsOverview) {
+  if (!p.text.trim()) return 'Empty message';
   if (Array.from(p.text).length > 1000) return 'Too long';
   if (d.method !== 'sms') {
     if (!d.sender.trim()) return 'No sender';

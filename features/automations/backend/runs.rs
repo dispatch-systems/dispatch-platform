@@ -61,22 +61,10 @@ pub fn zone(db: &Store, dsp: &str) -> Result<TimeZone> {
 pub fn on_day(a: &Automation, day: Date) -> bool {
     a.template != WEEKLY.id || day.weekday().to_sunday_zero_offset() == a.options.weekday as i8
 }
-pub fn next_day(a: &Automation, today: Date) -> Date {
-    if a.template != WEEKLY.id {
-        return today;
-    }
-    let offset = (i64::from(a.options.weekday)
-        - i64::from(today.weekday().to_sunday_zero_offset()))
-    .rem_euclid(7);
-    today + offset.days()
-}
 /// A change of weekday must not send a second copy for this same Sunday–Saturday week.
-pub fn already_sent(db: &Store, dsp: &str, a: &Automation, day: Date) -> Result<bool> {
-    if a.template != WEEKLY.id {
-        return Ok(false);
-    }
+pub fn weekly_claimed(db: &Store, dsp: &str, id: &str, day: Date) -> Result<bool> {
     let start = day - i64::from(day.weekday().to_sunday_zero_offset()).days();
-    Ok(db.automation_runs(dsp, &a.id, 7)?.iter().any(|run| {
+    Ok(db.automation_runs(dsp, id, 7)?.iter().any(|run| {
         matches!(run.status.as_str(), SENT | super::storage::READING)
             && run.day >= start.to_string()
             && run.day <= day.to_string()
@@ -105,7 +93,8 @@ fn owed(db: &Store, dsp: &str, at: i64) -> Result<Owed> {
         let ran = || db.automation_run_on(dsp, &automation.id, &today.to_string());
         if (automation.since..=at).contains(&time)
             && ran()?.is_none()
-            && !already_sent(db, dsp, &automation, today)?
+            && (automation.template != WEEKLY.id
+                || !weekly_claimed(db, dsp, &automation.id, today)?)
         {
             due.push((automation, time));
         }

@@ -1,6 +1,7 @@
 import { CalendarClock, Clock, Plus, Smartphone, Users } from 'lucide-react';
 import type { Automation, AutomationsOverview } from '../api/index.js';
 import { weekdays } from './Delivery.js';
+import { SendTest } from './SendTest.js';
 import { RunNow } from './RunNow.js';
 import { Message } from './MessageBox.js';
 import { amiss, clockTime, dayName, went, when } from './format.js';
@@ -100,7 +101,17 @@ export function AutomationList({
                   {dayName(last.day, zone)} · {went(last)}
                 </button>
               )}
-              {manages && <RunNow automation={automation} onRun={onRun} />}
+              {manages && (
+                <div className="automations-actions">
+                  <SendTest
+                    overview={overview}
+                    delivery={d}
+                    message={automation.message}
+                    template={automation.template}
+                  />
+                  <RunNow automation={automation} onRun={onRun} />
+                </div>
+              )}
             </div>
           </article>
         );

@@ -22,6 +22,13 @@ test('an automation is made from a template, changed, tested, switched and delet
   assert.equal(template.id, 'shift_reminder');
   assert.match(template.sample, /^Hi Aisha, you're scheduled tomorrow, Thursday\./);
 
+  const sample = await owner.read(
+    `${route}/preview?sample=1&message=${encodeURIComponent(template.message)}`,
+  );
+  assert.deepEqual(sample, { example: template.sample });
+  assert.equal((await owner.get(`${route}/preview?weekday=7`)).status, 400);
+  assert.equal((await owner.get(`${route}/preview?sendAt=25:00`)).status, 400);
+
   // The demo DSP's one connected phone, which the demo's reminder sends from.
   const [phone] = overview.value.phones;
   assert.equal(typeof phone.name, 'string');

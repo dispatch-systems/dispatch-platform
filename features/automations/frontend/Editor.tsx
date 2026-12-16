@@ -1,81 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { RunNow } from './RunNow.js';
-import { Send } from 'lucide-react';
+import { SendTest } from './SendTest.js';
 import { Progress, Schedule, Summary, steps, type Page } from './Setup.js';
-import { Drivers, Issues, Review, ScheduleState, recipients } from './Review.js';
+import { Drivers, RecipientList, Review, ScheduleState, recipients } from './Review.js';
 import { Delivery, available } from './Delivery.js';
 
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
 import { useLeaveGuard, type Leave } from '../../../core/shell/frontend/runtime/leave.js';
 import { useSettled } from '../../../core/shell/frontend/runtime/useSettled.js';
-import { ConfirmDialog, Modal, SaveChangesDialog } from '../../../core/shell/frontend/ui/index.js';
-import {
-  addAutomation,
-  deleteAutomation,
-  saveAutomation,
-  sendTest,
-  usePreview,
-} from '../api/client.js';
-import type {
-  Automation,
-  AutomationsOverview,
-  Options,
-  Workspace,
-  Template,
-} from '../api/index.js';
+import { ConfirmDialog, SaveChangesDialog } from '../../../core/shell/frontend/ui/index.js';
+import { addAutomation, deleteAutomation, saveAutomation, usePreview } from '../api/client.js';
+import type { Automation, AutomationsOverview, Options, Template } from '../api/index.js';
 import { MessageBox } from './MessageBox.js';
-
-/** Asks for the number a test goes to, and sends it. */
-function TestDialog({
-  send,
-  workspace,
-  onClose,
-}: {
-  workspace: Workspace | undefined;
-  send: (to: string) => Promise<unknown>;
-  onClose: () => void;
-}) {
-  const [to, setTo] = useState('');
-  const { run, busy, error } = useAction(send, { success: 'Test queued', inline: true });
-  return (
-    <Modal title="Send test" onClose={onClose}>
-      <form
-        onSubmit={async (event) => {
-          event.preventDefault();
-          if (await run(to)) onClose();
-        }}
-      >
-        {workspace ? (
-          <label>
-            Slack recipient
-            <select required value={to} onChange={(e) => setTo(e.target.value)}>
-              <option value="">Choose a member</option>
-              {workspace.members.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label} · {m.id}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : (
-          <label>
-            Phone number
-            <input type="tel" value={to} onChange={(event) => setTo(event.target.value)} required />
-          </label>
-        )}
-        {error && <p className="form-error">{error}</p>}
-        <div className="form-actions">
-          <button type="button" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="primary" disabled={busy || !to.trim()}>
-            Send
-          </button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
 
 /** Creation and quick edits share a draft. Moving between sections never saves it. */
 export function Editor({
@@ -124,17 +60,13 @@ export function Editor({
   });
   const [options, setOptions] = useState(start.options);
   const d = options.delivery;
-  const workspace = d.method === 'sms' ? undefined : workspaces.find((t) => t.id === d.team);
-  const chosen = phones.find((p) => p.id === d.phone);
-  const mayTest =
-    d.method === 'sms' ? chosen?.mayText : workspace && overview.mayChat && d.sender.trim();
   const [enabled, setEnabled] = useState(start.enabled);
   const [time, setTime] = useState(start.sendAt || template.sendAt);
   const [manual, setManual] = useState(!start.sendAt);
   const sendAt = manual ? '' : time;
   const [backups, setBackups] = useState(start.backups);
   const [message, setMessage] = useState(start.message);
-  const [asking, setAsking] = useState<'test' | 'delete'>();
+  const [deleting, setDeleting] = useState(false);
   const written = message.trim();
   const settled = useSettled(written, 300);
   const { data, error, refresh } = usePreview(
@@ -143,6 +75,9 @@ export function Editor({
     template.id,
     options.names,
     options.daysOff,
+    enabled ? sendAt : '',
+    options.weekday,
+    automation?.id,
   );
   const preview = !error && settled === written ? data : undefined;
   // One that is off may be saved with no phone yet.
@@ -223,6 +158,9 @@ export function Editor({
   const previous = steps[index - 1];
   const review = page === 'Review';
   const summary = page === 'Summary';
+  const test = (
+    <SendTest template={template.id} overview={overview} delivery={d} message={written} />
+  );
   const editing = !!automation && !summary && !review && page !== 'Drivers';
 
   return (
@@ -233,7 +171,10 @@ export function Editor({
             {manual ? 'Manual only' : enabled ? 'On' : 'Off'}
           </span>
           {automation && summary && (
-            <RunNow automation={automation} disabled={dirty} onRun={onRun} />
+            <>
+              {test}
+              <RunNow automation={automation} disabled={dirty} onRun={onRun} />
+            </>
           )}
         </>,
       )}
@@ -241,28 +182,20 @@ export function Editor({
       <div className="automations-stage">
         {(editing || page === 'Drivers') && <h2>{page}</h2>}
         {summary && (
-          <>
-            <Summary value={value} overview={overview} weekly={weekly} preview={preview} go={go} />
-            {loaded}
-            {preview && !preview.incomplete && <Issues rows={rows} show={drivers} />}
-          </>
+          <Summary value={value} overview={overview} weekly={weekly} preview={preview} go={go} />
         )}
         {page === 'Schedule' && (
-          <>
-            <Schedule
-              value={value}
-              weekly={weekly}
-              initial={time}
-              count={preview?.read ? rows.length : undefined}
-              setTime={(next) => {
-                setManual(!next);
-                if (next) setTime(next);
-              }}
-              setBackups={setBackups}
-              setDay={(weekday) => setOptions({ ...options, weekday })}
-            />
-            {loaded}
-          </>
+          <Schedule
+            value={value}
+            weekly={weekly}
+            initial={time}
+            setTime={(next) => {
+              setManual(!next);
+              if (next) setTime(next);
+            }}
+            setBackups={setBackups}
+            setDay={(weekday) => setOptions({ ...options, weekday })}
+          />
         )}
         {page === 'Delivery' && (
           <Delivery
@@ -299,11 +232,6 @@ export function Editor({
                 </label>
               </div>
             )}
-            <details>
-              <summary>Preview message</summary>
-              {loaded}
-              {preview && <Review rows={rows} preview={preview} options={options} />}
-            </details>
           </>
         )}
         {page === 'Drivers' && (
@@ -320,10 +248,25 @@ export function Editor({
             )}
           </>
         )}
-        {review && (
+        {page !== 'Drivers' && (
           <>
             {loaded}
-            {preview && <Review rows={rows} preview={preview} options={options} show={drivers} />}
+            {preview?.read && !preview.incomplete && rows.length > 0 && (
+              <RecipientList
+                key={page}
+                rows={rows}
+                preview={preview}
+                expanded={review || summary || page === 'Schedule'}
+                show={review ? drivers : undefined}
+              />
+            )}
+            {(review || page === 'Message') && preview && (preview.incomplete || !rows.length) && (
+              <Review options={options} text={preview.example} />
+            )}
+          </>
+        )}
+        {review && (
+          <>
             {!written && (
               <button className="text-button" onClick={() => go('Message')}>
                 Write a message
@@ -349,17 +292,14 @@ export function Editor({
                   Enable automation
                 </label>
               )}
-              <button disabled={!written || !mayTest} onClick={() => setAsking('test')}>
-                <Send size={16} />
-                Send test
-              </button>
+              {test}
             </div>
           </>
         )}
       </div>
       <div className="automations-footer">
         {summary && (
-          <button className="danger" onClick={() => setAsking('delete')}>
+          <button className="danger" onClick={() => setDeleting(true)}>
             Delete
           </button>
         )}
@@ -386,21 +326,6 @@ export function Editor({
           </button>
         )}
       </div>
-      {asking === 'test' && (
-        <TestDialog
-          workspace={workspace}
-          send={(to) =>
-            sendTest(
-              template.id,
-              written,
-              d.phone,
-              to,
-              workspace ? { team: workspace.id, sender: d.sender } : undefined,
-            )
-          }
-          onClose={() => setAsking(undefined)}
-        />
-      )}
       {leaving && (
         <SaveChangesDialog
           saveable={saveable && !save.busy}
@@ -415,14 +340,14 @@ export function Editor({
           This automation has unsaved changes.
         </SaveChangesDialog>
       )}
-      {asking === 'delete' && automation && (
+      {deleting && automation && (
         <ConfirmDialog
           title={`Delete ${automation.name}?`}
           confirm="Delete"
           tone="danger"
           busy={remove.busy}
           onConfirm={() => void remove.run()}
-          onCancel={() => setAsking(undefined)}
+          onCancel={() => setDeleting(false)}
         >
           It stops sending, and its history goes with it.
         </ConfirmDialog>

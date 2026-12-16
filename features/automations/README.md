@@ -5,6 +5,17 @@ daily for tomorrow. **Weekly schedule** runs on a chosen weekday for the followi
 Sunday through Saturday. Both use the DSP's timezone. Each automation has its own
 message, delivery settings and History, with one row per person.
 
+Setup and Quick edit show searchable recipients for the latest published schedule
+on file, with the resolved destination, sender and personalized message. Skips are
+listed separately. Enabled automations preview the next available send, accounting
+for the DSP clock and claimed runs. Paused and manual ones preview a run today.
+Run now refreshes the schedule before confirmation.
+
+**Send test** uses a sample from GET `/preview?sample=1` with the draft message.
+This read does not load employee data. Choose a member of the selected workspace
+or type a phone number for SMS. Slack with SMS fallback offers both channels,
+subject to sender access. A test goes to one destination and never claims a run.
+
 **Manual only** saves either template without a schedule (empty `sendAt`, disabled).
 Managers can also run a saved scheduled automation early. POST `/{id}/prepare`
 requests a fresh read. GET `/{id}/review?ticket=…` returns the checklist when ready.

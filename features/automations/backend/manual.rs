@@ -43,7 +43,7 @@ fn available(db: &Store, dsp: &str, a: &Automation, at: i64) -> Result<jiff::civ
     ensure(
         db.automation_run_on(dsp, &a.id, &day.to_string())?
             .is_none()
-            && !runs::already_sent(db, dsp, a, day)?,
+            && (a.template != WEEKLY.id || !runs::weekly_claimed(db, dsp, &a.id, day)?),
         "automations_already_run",
         409,
     )?;

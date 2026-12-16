@@ -62,6 +62,42 @@ async fn ran(state: &Arc<State>, dsp: &str, automation: &str) -> Option<(Run, Ve
 }
 
 #[tokio::test]
+async fn recipients_follow_the_next_send_when_todays_time_has_passed() {
+    use crate::api::types::Options;
+    use crate::backend::reading::{Timing, preview};
+    let (_root, state, dsp) = started();
+    let shared = state.clone();
+    state
+        .read(move |db| {
+            let read = |send_at: &str| {
+                preview(
+                    db,
+                    &shared,
+                    &dsp,
+                    "Hi",
+                    false,
+                    Timing {
+                        id: "",
+                        template: SHIFT_REMINDER.id,
+                        send_at,
+                        weekday: 5,
+                    },
+                    &Options::default(),
+                )
+            };
+            let manual = read("")?;
+            let scheduled = read("00:00")?;
+            assert_eq!(
+                scheduled.day,
+                day_after(clock::date(&manual.day)?)?.to_string()
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn at_its_time_the_schedule_is_read_again_then_everyone_on_tomorrow_is_asked_a_text_once() {
     let (_root, state, dsp) = started();
     let (time, tomorrow) = six(&state, &dsp).await;
@@ -360,7 +396,12 @@ async fn slack_first_only_falls_back_for_an_unmatched_driver_and_respects_a_pinn
                 &of,
                 "",
                 false,
-                SHIFT_REMINDER.id,
+                crate::backend::reading::Timing {
+                    template: SHIFT_REMINDER.id,
+                    id: "",
+                    send_at: "",
+                    weekday: 5,
+                },
                 &Options::default(),
             )?;
             Ok(preview.people[2].numbers.len())

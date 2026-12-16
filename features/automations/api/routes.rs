@@ -80,14 +80,30 @@ fn preview(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
         "invalid_input",
         400,
     )?;
+    if input.query["sample"].as_str() == Some("1") {
+        return Reply::of(
+            &serde_json::json!({"example":crate::backend::templates::written(message,&reading::sample())}),
+        );
+    }
     let backups = input.query["backups"].as_str() == Some("1");
+    let weekday = input.query["weekday"]
+        .as_str()
+        .unwrap_or("5")
+        .parse::<u8>()
+        .map_err(|_| dispatch_core::Error::new("invalid_input", 400))?;
+    ensure(weekday < 7, "invalid_input", 400)?;
     Reply::of(&reading::preview(
         db,
         c.state,
         c.dsp_id(),
         message,
         backups,
-        input.query["template"].as_str().unwrap_or_default(),
+        reading::Timing {
+            template: input.query["template"].as_str().unwrap_or_default(),
+            id: input.query["id"].as_str().unwrap_or_default(),
+            send_at: input.query["sendAt"].as_str().unwrap_or_default(),
+            weekday,
+        },
         &super::types::Options {
             names: input.query["names"].as_str() == Some("1"),
             days_off: input.query["daysOff"].as_str() == Some("1"),
