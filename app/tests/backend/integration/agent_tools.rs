@@ -630,49 +630,72 @@ fn last_use_is_written_down_and_never_goes_back() {
 }
 
 #[tokio::test]
-async fn a_password_reset_ends_its_owners_keys() {
+async fn a_new_password_ends_its_owners_keys() {
     dispatch_backend::install();
-    use dispatch_core::State;
-    let (_root, db, dsp) = bootstrapped();
-    let user = owner(&db);
-    let made = db
-        .create_agent_key(&user, &request(reach(&[&dsp])))
-        .unwrap();
-    let version = db::n(
-        &db.platform
-            .one("SELECT version FROM users WHERE id=?", [&user])
-            .unwrap()
-            .unwrap(),
-        "version",
-    );
-    let token = crypto::token().unwrap();
-    db.platform
-        .exec(
-            "INSERT INTO resets(hash,user_id,user_version,expires_at) VALUES (?,?,?,?)",
-            rusqlite::params![crypto::sha(&token), user, version, db::now() + 60000],
-        )
-        .unwrap();
-    let config = db.config.clone();
-    drop(db);
-    let state = State::new(config).unwrap();
-    state
-        .reset_password(
-            token,
-            "replacement-password-long".into(),
-            dispatch_core::foundation::config::Site::Admin,
-        )
-        .await
-        .unwrap();
-    let code = state
-        .read(move |db| {
-            Ok(db
-                .authenticate_agent(&made.token, "curl 8.5")
-                .unwrap_err()
-                .code)
-        })
-        .await
-        .unwrap();
-    assert_eq!(code, "agent_key_revoked");
+    use dispatch_core::{State, foundation::config::Site};
+    // Reset from a link, or changed from a session that may be a stolen one.
+    for reset in [true, false] {
+        let (_root, db, dsp) = bootstrapped();
+        let user = owner(&db);
+        let made = db
+            .create_agent_key(&user, &request(reach(&[&dsp])))
+            .unwrap();
+        let version = db::n(
+            &db.platform
+                .one("SELECT version FROM users WHERE id=?", [&user])
+                .unwrap()
+                .unwrap(),
+            "version",
+        );
+        let token = crypto::token().unwrap();
+        db.platform
+            .exec(
+                "INSERT INTO resets(hash,user_id,user_version,expires_at) VALUES (?,?,?,?)",
+                rusqlite::params![crypto::sha(&token), user, version, db::now() + 60000],
+            )
+            .unwrap();
+        let config = db.config.clone();
+        drop(db);
+        let state = State::new(config).unwrap();
+        let replacement = "replacement-password-long".to_owned();
+        if reset {
+            state
+                .reset_password(token, replacement, Site::Admin)
+                .await
+                .unwrap();
+        } else {
+            let lifetime = dispatch_core::accounts::SessionLifetime::Standard;
+            let raw = state
+                .login(
+                    "owner@example.test".into(),
+                    "test-password-long".into(),
+                    "127.0.0.1".into(),
+                    String::new(),
+                    lifetime,
+                    Site::Admin,
+                )
+                .await
+                .unwrap();
+            let auth = state
+                .read(move |db| db.authenticate(&raw, &Site::Admin))
+                .await
+                .unwrap();
+            state
+                .change_password(
+                    auth,
+                    "test-password-long".into(),
+                    replacement,
+                    "127.0.0.1".into(),
+                )
+                .await
+                .unwrap();
+        }
+        let code = state
+            .read(move |db| Ok(refused(db, &made.token)))
+            .await
+            .unwrap();
+        assert_eq!(code, "agent_key_revoked", "reset: {reset}");
+    }
 }
 
 #[test]

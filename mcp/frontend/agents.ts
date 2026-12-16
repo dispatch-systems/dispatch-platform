@@ -64,6 +64,20 @@ export const expiryChoices: [ExpiryChoice, string][] = [
   ['never', 'Never'],
   ['date', 'Pick a date'],
 ];
+/** Whether a key with `tools` may change something: such a key ends within 90 days, as the
+ * server holds it to. */
+export const changes = (tools: Partial<Record<string, ToolLevel>>) =>
+  Object.values(tools).includes('change');
+/** The choices a key's expiry has: none past 90 days for one that may change something. */
+export const expiryChoicesFor = (changing: boolean) =>
+  changing ? expiryChoices.filter(([choice]) => !['365', 'never'].includes(choice)) : expiryChoices;
+/** The last day a key that may change something can be picked to expire, `YYYY-MM-DD` where
+ * the viewer is: a picked day lasts through its end, which must fall within 90 days. */
+export function lastChangingDay(now = Date.now()) {
+  const last = new Date(now + 89 * DAY);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${last.getFullYear()}-${two(last.getMonth() + 1)}-${two(last.getDate())}`;
+}
 /** The expiry a choice means: an RFC 3339 time, or null for never. A picked date lasts
  * through that day where the viewer is. */
 export function expiryOf(choice: ExpiryChoice, date: string, now = Date.now()): string | null {

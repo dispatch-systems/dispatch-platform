@@ -12,8 +12,10 @@ import { useAction } from '../../core/shell/frontend/runtime/useAction.js';
 import { createAgentKey, updateAgentKey } from '../api/client.js';
 import {
   blankKey,
-  expiryChoices,
+  changes,
+  expiryChoicesFor,
   expiryOf,
+  lastChangingDay,
   knownApp,
   lastUsedText,
   requestOf,
@@ -55,12 +57,19 @@ export function KeySheet({
   const noun = existing?.kind === 'app' ? 'app' : 'key';
   const start = existing ? requestOf(existing) : blankKey(tools);
   const [form, setForm] = useState<AgentKeyRequest>(start);
-  const [expiry, setExpiry] = useState<ExpiryChoice | 'keep'>(existing ? 'keep' : '90');
+  const [chosen, setExpiry] = useState<ExpiryChoice | 'keep'>(existing ? 'keep' : '90');
   const [date, setDate] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [revoking, setRevoking] = useState(false);
   const set = (change: Partial<AgentKeyRequest>) =>
     setForm((current) => ({ ...current, ...change }));
+  // A key that may change something ends within 90 days. One that already could keeps the
+  // expiry it has; one given its first such tool takes a new one.
+  const changing = existing?.kind !== 'app' && changes(form.tools);
+  const keeps = !changing || (existing !== undefined && changes(existing.tools));
+  const choices = expiryChoicesFor(changing);
+  const expiry =
+    (chosen === 'keep' && keeps) || choices.some(([choice]) => choice === chosen) ? chosen : '90';
   const expiresAt = expiry === 'keep' ? (existing?.expiresAt ?? null) : expiryOf(expiry, date);
   const request = { ...form, name: form.name.trim(), expiresAt };
   const dirty =
@@ -148,8 +157,10 @@ export function KeySheet({
                 value={expiry}
                 onChange={(event) => setExpiry(event.target.value as ExpiryChoice | 'keep')}
               >
-                {existing && <option value="keep">No change · {day(existing.expiresAt)}</option>}
-                {expiryChoices.map(([choice, label]) => (
+                {existing && keeps && (
+                  <option value="keep">No change · {day(existing.expiresAt)}</option>
+                )}
+                {choices.map(([choice, label]) => (
                   <option key={choice} value={choice}>
                     {label}
                     {days(choice)}
@@ -162,6 +173,7 @@ export function KeySheet({
                 type="date"
                 aria-label="Expiry date"
                 required
+                max={changing ? lastChangingDay() : undefined}
                 value={date}
                 onChange={(event) => setDate(event.target.value)}
               />

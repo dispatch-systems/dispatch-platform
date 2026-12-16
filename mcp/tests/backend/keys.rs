@@ -21,13 +21,20 @@ fn clients_are_named_without_their_whole_user_agent() {
     assert_eq!(client_label(""), "Unknown");
 }
 #[test]
-fn expiries_are_a_minute_to_five_years_away() {
-    assert_eq!(expiry(None).unwrap(), None);
+fn expiries_are_a_minute_to_five_years_away_or_90_days_for_a_key_that_changes() {
+    assert_eq!(expiry(None, false).unwrap(), None);
     // A time days from now, written with its offset as a client may.
     let after = |days: i64| at(now() + days * 86_400_000).replace('Z', "+00:00");
-    let kept = expiry(Some(&after(30))).unwrap().unwrap();
+    let kept = expiry(Some(&after(30)), false).unwrap().unwrap();
     assert!(kept.ends_with('Z') && kept > iso());
-    assert!(expiry(Some(&after(-1))).is_err());
-    assert!(expiry(Some(&after(6 * 366))).is_err());
-    assert!(expiry(Some("next tuesday")).is_err());
+    assert!(expiry(Some(&after(-1)), false).is_err());
+    assert!(expiry(Some(&after(6 * 366)), false).is_err());
+    assert!(expiry(Some("next tuesday"), false).is_err());
+    // A key that may change something always ends, within 90 days.
+    assert!(expiry(Some(&after(89)), true).unwrap().is_some());
+    assert_eq!(expiry(None, true).unwrap_err().code, "invalid_expiry");
+    assert_eq!(
+        expiry(Some(&after(91)), true).unwrap_err().code,
+        "invalid_expiry"
+    );
 }

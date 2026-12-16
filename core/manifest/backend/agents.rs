@@ -44,9 +44,9 @@ pub struct Agents {
     /// What an agent's request noted in its trace (`RequestContext::agent`), once its route
     /// answered.
     pub answered: fn(&State, Option<Box<dyn Any + Send>>, Answered<'_>),
-    /// Ends what a person's credentials made, inside the transaction of a reset of their
-    /// password, as their sessions end.
-    pub password_reset: fn(&Store, &str) -> Result<()>,
+    /// Ends what a person's credentials made, inside the transaction of a change or reset of
+    /// their password, as their sessions end.
+    pub password_replaced: fn(&Store, &str) -> Result<()>,
     /// Ends, in a restored backup's platform database, what its credentials made, as its
     /// sessions end.
     pub restored: fn(&rusqlite::Connection) -> Result<()>,
