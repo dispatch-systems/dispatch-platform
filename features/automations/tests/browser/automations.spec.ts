@@ -22,14 +22,25 @@ test('an automation is made from a template, and the list shows it switched on',
     .getByRole('button', { name: 'Use' })
     .click();
   await expect(page.getByRole('heading', { name: 'Shift reminder', level: 1 })).toBeVisible();
+  await page.getByRole('checkbox', { name: 'Include backups' }).check();
+  // Its time is picked from a menu of quarter hours.
+  await page.getByRole('combobox', { name: 'Time' }).selectOption({ label: '7:15 PM' });
+  await expect(page.getByRole('button', { name: 'Slack DM' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Continue to delivery' }).click();
+  await expect(page.getByRole('button', { name: 'Text (SMS)' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.getByRole('button', { name: 'Continue to message' }).click();
+  await page.getByRole('button', { name: 'Continue to review' }).click();
   // With nobody scheduled tomorrow, the message reads as one example text.
   await expect(
     page.getByText("Hi Aisha, you're scheduled tomorrow, Thursday. Your shift starts at 10:20 AM."),
   ).toBeVisible();
-  await page.getByRole('combobox', { name: 'To' }).selectOption('backups');
-  // Its time is picked from a menu of quarter hours.
-  await page.getByRole('combobox', { name: 'Time' }).selectOption({ label: '7:15 PM' });
-  await page.getByRole('button', { name: 'Save' }).click();
+  const enable = page.getByRole('switch', { name: 'Enable automation' });
+  await expect(enable).not.toBeChecked();
+  await enable.check();
+  await page.getByRole('button', { name: 'Save automation' }).click();
 
   await expect(page.getByRole('heading', { name: 'Automations', level: 1 })).toBeVisible();
   await expect(switches).toHaveCount(2);
@@ -69,7 +80,7 @@ test('an editor with changes asks before it is left, by its own Back or the brow
     .filter({ hasText: 'Shift reminder' })
     .getByRole('button', { name: 'Use' })
     .click();
-  await page.getByRole('combobox', { name: 'To' }).selectOption('backups');
+  await page.getByRole('checkbox', { name: 'Include backups' }).check();
   await page.getByRole('button', { name: 'Back' }).click();
   await expect(asks).toBeVisible();
   await asks.getByRole('button', { name: 'Discard changes' }).click();
@@ -81,7 +92,7 @@ test('an editor with changes asks before it is left, by its own Back or the brow
     .filter({ hasText: 'Shift reminder' })
     .getByRole('button', { name: 'Use' })
     .click();
-  await page.getByRole('combobox', { name: 'To' }).selectOption('backups');
+  await page.getByRole('checkbox', { name: 'Include backups' }).check();
   await page.goBack();
   await expect(asks).toBeVisible();
   await expect(editor).toBeVisible();

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CalendarClock, Clock, Send } from 'lucide-react';
-import { Delivery, Recipients, available, weekdays } from './Delivery.js';
+import { Send } from 'lucide-react';
+import { Progress, Schedule, Summary, steps, type Page } from './Setup.js';
+import { Drivers, Issues, Review, ScheduleState, recipients } from './Review.js';
+import { Delivery, available } from './Delivery.js';
 
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
 import { useLeaveGuard, type Leave } from '../../../core/shell/frontend/runtime/leave.js';
@@ -21,7 +23,6 @@ import type {
   Template,
 } from '../api/index.js';
 import { MessageBox } from './MessageBox.js';
-import { clockTime, sendTimes } from './format.js';
 
 /** Asks for the number a test goes to, and sends it. */
 function TestDialog({
@@ -118,7 +119,7 @@ export function Editor({
     };
     return {
       options,
-      enabled: automation?.enabled ?? true,
+      enabled: automation?.enabled ?? false,
       sendAt: automation?.sendAt ?? template.sendAt,
       backups: automation?.backups ?? false,
       message: automation?.message ?? template.message,
@@ -136,18 +137,19 @@ export function Editor({
   const [message, setMessage] = useState(start.message);
   const [asking, setAsking] = useState<'test' | 'delete'>();
   const written = message.trim();
-  const { data: preview, error } = usePreview(
-    useSettled(written, 300),
+  const settled = useSettled(written, 300);
+  const { data, error, refresh } = usePreview(
+    settled,
     backups,
     template.id,
     options.names,
     options.daysOff,
   );
+  const preview = !error && settled === written ? data : undefined;
   // One that is off may be saved with no phone yet.
-  const saveable =
-    Boolean(written) &&
-    (!enabled ||
-      (available(d, overview) && options.overrides.every((o) => available(o.delivery, overview))));
+  const invalid =
+    !available(d, overview) || options.overrides.some((o) => !available(o.delivery, overview));
+  const saveable = Boolean(written) && (!enabled || !invalid);
   // Once saved or discarded, nothing is left to ask about, however the page then moves.
   const released = useRef(false);
   // A move asked for while a save is on its way waits for it, and goes on in place of the list.
@@ -188,146 +190,184 @@ export function Editor({
     onSaved();
     onDone();
   });
-  const people = preview?.people ?? [];
-  const audience = weekly ? 'Scheduled next week' : 'Scheduled tomorrow';
+  const [page, setPage] = useState<Page>(automation ? 'Summary' : 'Schedule');
+  const [returnTo, setReturnTo] = useState<Page>('Summary');
+  const root = useRef<HTMLDivElement>(null);
+  const go = (next: Page) => {
+    if (next === 'Drivers') setReturnTo(page);
+    setPage(next);
+    root.current?.focus();
+  };
+  const value = { enabled, sendAt, backups, phone: d.phone, options, message: written };
+  const rows = recipients(preview?.people ?? [], options, overview);
+  const drivers = () => go('Drivers');
+  const loaded = <ScheduleState preview={preview} error={error} retry={refresh} />;
+  const index = steps.findIndex((s) => s === page);
+  const next = steps[index + 1];
+  const previous = steps[index - 1];
+  const review = page === 'Review';
+  const summary = page === 'Summary';
+  const editing = !!automation && !summary && !review && page !== 'Drivers';
 
   return (
-    <>
+    <div className="automations-editor" ref={root} tabIndex={-1}>
       {heading(
-        <>
-          {automation && (
-            <button type="button" className="danger" onClick={() => setAsking('delete')}>
-              Delete
-            </button>
-          )}
-          <label className="automations-on">
-            On
-            <input
-              type="checkbox"
-              role="switch"
-              checked={enabled}
-              onChange={(event) => setEnabled(event.target.checked)}
+        <span className={'automations-pill' + (enabled ? ' blue' : '')}>
+          {enabled ? 'On' : 'Off'}
+        </span>,
+      )}
+      {!automation && page !== 'Drivers' && <Progress step={page} go={go} />}
+      <div className="automations-stage">
+        {(editing || page === 'Drivers') && <h2>{page}</h2>}
+        {summary && (
+          <>
+            <Summary value={value} overview={overview} weekly={weekly} preview={preview} go={go} />
+            {loaded}
+            {preview && !preview.incomplete && <Issues rows={rows} show={drivers} />}
+          </>
+        )}
+        {page === 'Schedule' && (
+          <>
+            <Schedule
+              value={value}
+              weekly={weekly}
+              initial={start.sendAt}
+              count={preview?.read ? rows.length : undefined}
+              setTime={setSendAt}
+              setBackups={setBackups}
+              setDay={(weekday) => setOptions({ ...options, weekday })}
             />
-          </label>
-          <button type="button" disabled={!written || !mayTest} onClick={() => setAsking('test')}>
-            <Send size={16} />
-            Send test
+            {loaded}
+          </>
+        )}
+        {page === 'Delivery' && (
+          <Delivery
+            overview={overview}
+            value={d}
+            onChange={(delivery) => setOptions({ ...options, delivery })}
+          />
+        )}
+        {page === 'Message' && (
+          <>
+            <MessageBox
+              value={message}
+              words={template.words}
+              disabled={false}
+              onChange={setMessage}
+            />
+            {weekly && (
+              <div className="automations-format">
+                <label className="automations-check">
+                  <input
+                    type="checkbox"
+                    checked={options.names}
+                    onChange={(e) => setOptions({ ...options, names: e.target.checked })}
+                  />
+                  Shift names
+                </label>
+                <label className="automations-check">
+                  <input
+                    type="checkbox"
+                    checked={options.daysOff}
+                    onChange={(e) => setOptions({ ...options, daysOff: e.target.checked })}
+                  />
+                  Days off
+                </label>
+              </div>
+            )}
+            <details>
+              <summary>Preview message</summary>
+              {loaded}
+              {preview && <Review rows={rows} preview={preview} options={options} />}
+            </details>
+          </>
+        )}
+        {page === 'Drivers' && (
+          <>
+            {loaded}
+            {preview && (
+              <Drivers
+                rows={rows}
+                overview={overview}
+                options={options}
+                update={setOptions}
+                weekly={weekly}
+              />
+            )}
+          </>
+        )}
+        {review && (
+          <>
+            {loaded}
+            {preview && <Review rows={rows} preview={preview} options={options} show={drivers} />}
+            {!written && (
+              <button className="text-button" onClick={() => go('Message')}>
+                Write a message
+              </button>
+            )}
+            {enabled && invalid && (
+              <button
+                className="text-button"
+                onClick={() => go(available(d, overview) ? 'Drivers' : 'Delivery')}
+              >
+                Choose a sender
+              </button>
+            )}
+            <div className="automations-between">
+              <label className="automations-on">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={enabled}
+                  onChange={(event) => setEnabled(event.target.checked)}
+                />
+                Enable automation
+              </label>
+              <button disabled={!written || !mayTest} onClick={() => setAsking('test')}>
+                <Send size={16} />
+                Send test
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+      <div className="automations-footer">
+        {summary && (
+          <button className="danger" onClick={() => setAsking('delete')}>
+            Delete
           </button>
+        )}
+        {review && automation ? (
+          <button onClick={() => go('Summary')}>Back to setup</button>
+        ) : (
+          !automation && previous && <button onClick={() => go(previous)}>Previous</button>
+        )}
+        {review ? (
           <button
-            type="button"
             className="primary"
-            disabled={save.busy || !saveable}
+            disabled={save.busy || !saveable || !preview || !!error}
             onClick={() => void save.run()}
           >
-            Save
+            {automation ? 'Save changes' : 'Save automation'}
           </button>
-        </>,
-      )}
-      <div className="automations-editor">
-        <div className="automations-panel automations-write">
-          <div className="automations-row automations-to">
-            <span>To</span>
-            <label className="automations-choice">
-              <CalendarClock size={16} />
-              <select
-                aria-label="To"
-                value={backups ? 'backups' : 'working'}
-                onChange={(event) => setBackups(event.target.value === 'backups')}
-              >
-                <option value="working">{audience}</option>
-                <option value="backups">{audience} + backups</option>
-              </select>
-            </label>
-            {preview?.read && (
-              <span className="automations-pill blue">
-                {people.length} {people.length === 1 ? 'person' : 'people'}
-              </span>
-            )}
-          </div>
-          <div className="automations-row">
-            <span>Send</span>
-            {weekly ? (
-              <label className="automations-choice">
-                <select
-                  aria-label="Weekday"
-                  value={options.weekday}
-                  onChange={(e) => setOptions({ ...options, weekday: Number(e.target.value) })}
-                >
-                  {weekdays.map((day, i) => (
-                    <option key={day} value={i}>
-                      Every {day}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : (
-              <span className="automations-choice">Every day</span>
-            )}
-            <span className="automations-at">
-              at
-              <label className="automations-choice">
-                <Clock size={16} />
-                <select
-                  aria-label="Time"
-                  value={sendAt}
-                  onChange={(event) => setSendAt(event.target.value)}
-                >
-                  {sendTimes(start.sendAt).map((time) => (
-                    <option key={time} value={time}>
-                      {clockTime(time)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </span>
-          </div>
-          <div className="automations-default">
-            <h2>Default delivery</h2>
-            <Delivery
-              overview={overview}
-              value={d}
-              onChange={(delivery) => setOptions({ ...options, delivery })}
-            />
-          </div>
-          {weekly && (
-            <div className="automations-row">
-              <label className="automations-check">
-                <input
-                  type="checkbox"
-                  checked={options.names}
-                  onChange={(e) => setOptions({ ...options, names: e.target.checked })}
-                />
-                Shift names
-              </label>
-              <label className="automations-check">
-                <input
-                  type="checkbox"
-                  checked={options.daysOff}
-                  onChange={(e) => setOptions({ ...options, daysOff: e.target.checked })}
-                />
-                Days off
-              </label>
-            </div>
-          )}
-          <MessageBox
-            value={message}
-            words={template.words}
-            disabled={false}
-            onChange={setMessage}
-          />
-        </div>
-        {error ? (
-          <p className="form-error">Could not load the schedule</p>
-        ) : preview ? (
-          <Recipients
-            preview={preview}
-            overview={overview}
-            options={options}
-            update={setOptions}
-            weekly={weekly}
-          />
+        ) : page === 'Drivers' ? (
+          <button className="primary" onClick={() => go(returnTo)}>
+            Done
+          </button>
+        ) : summary ? (
+          <button className="primary" onClick={() => go('Review')}>
+            Review
+          </button>
+        ) : editing ? (
+          <button className="primary" onClick={() => go('Summary')}>
+            Done
+          </button>
         ) : (
-          <p>Loading schedule…</p>
+          next && (
+            <button className="primary" onClick={() => go(next)}>
+              Continue to {next.toLowerCase()}
+            </button>
+          )
         )}
       </div>
       {asking === 'test' && (
@@ -371,6 +411,6 @@ export function Editor({
           It stops sending, and its history goes with it.
         </ConfirmDialog>
       )}
-    </>
+    </div>
   );
 }

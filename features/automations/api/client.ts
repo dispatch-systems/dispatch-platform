@@ -23,8 +23,7 @@ export const automationsUrl = '/api/dsp/automations';
 /** The DSP's automations, and the templates one is made from. */
 export const useAutomations = () => useData<AutomationsOverview>(automationsUrl);
 const previewUrl = `${automationsUrl}/preview`;
-/** Whom `message` would go to tomorrow, and how it would read to each: the last one read stays
- * until the next is. */
+/** Only show recipients and wording for the current schedule choices. */
 export const usePreview = (
   message: string,
   backups: boolean,
@@ -34,9 +33,6 @@ export const usePreview = (
 ) =>
   useData<Preview>(
     `${previewUrl}?${new URLSearchParams({ message, template, names: names ? '1' : '0', daysOff: daysOff ? '1' : '0', backups: backups ? '1' : '0' })}`,
-    0,
-    undefined,
-    previewUrl,
   );
 /** The automation's latest runs. */
 export const useHistory = (id: string) =>

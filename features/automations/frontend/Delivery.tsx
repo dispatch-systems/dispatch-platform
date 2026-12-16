@@ -1,15 +1,6 @@
-import { useState } from 'react';
 import { MessageSquare, Smartphone } from 'lucide-react';
 import { phoneText } from '../../../core/shell/frontend/lib/format.js';
-import { PersonAvatar } from '../../../core/shell/frontend/runtime/PersonAvatar.js';
-import type {
-  AutomationsOverview,
-  Destination,
-  Options,
-  Preview,
-  PreviewPerson,
-} from '../api/index.js';
-import { fullDay } from './format.js';
+import type { AutomationsOverview, Destination, PreviewPerson } from '../api/index.js';
 
 export const weekdays = [
   'Sunday',
@@ -29,7 +20,7 @@ export function available(d: Destination, overview: AutomationsOverview) {
   );
 }
 
-function result(d: Destination, p: PreviewPerson, overview: AutomationsOverview) {
+export function result(d: Destination, p: PreviewPerson, overview: AutomationsOverview) {
   if (Array.from(p.text).length > 1000) return 'Too long';
   if (d.method !== 'sms') {
     if (!d.sender.trim()) return 'No sender';
@@ -45,7 +36,7 @@ function result(d: Destination, p: PreviewPerson, overview: AutomationsOverview)
   if (!p.numbers.some((n) => !d.number || d.number === n.id)) return 'No number';
   return d.method === 'fallback' ? 'SMS fallback' : 'SMS';
 }
-const ready = (status: string) => ['Slack', 'SMS', 'SMS fallback'].includes(status);
+export const ready = (status: string) => ['Slack', 'SMS', 'SMS fallback'].includes(status);
 
 interface Props {
   overview: AutomationsOverview;
@@ -119,7 +110,7 @@ export function Delivery({ overview, value: d, onChange, person }: Props) {
             </label>
           )}
           <label>
-            From
+            Send as
             <input
               maxLength={64}
               value={d.sender}
@@ -132,7 +123,7 @@ export function Delivery({ overview, value: d, onChange, person }: Props) {
               checked={d.method === 'fallback'}
               onChange={(e) => change({ method: e.target.checked ? 'fallback' : 'slack' })}
             />
-            Text if no Slack match
+            Text drivers without a Slack match
           </label>
         </>
       )}
@@ -171,169 +162,5 @@ export function Delivery({ overview, value: d, onChange, person }: Props) {
         </>
       )}
     </div>
-  );
-}
-
-function parts(body: string) {
-  const count = Array.from(body).length;
-  const ascii = Array.from(body).every((c) => c.charCodeAt(0) < 128);
-  return count <= (ascii ? 160 : 70) ? 1 : Math.ceil(count / (ascii ? 153 : 67));
-}
-
-export function Recipients({
-  preview,
-  options,
-  overview,
-  update,
-  weekly,
-}: {
-  preview: Preview;
-  options: Options;
-  overview: AutomationsOverview;
-  update: (o: Options) => void;
-  weekly: boolean;
-}) {
-  const [picked, setPicked] = useState<string>();
-  const [search, setSearch] = useState('');
-  const rows = preview.people.map((person, i) => {
-    const custom = options.overrides.find((o) => o.code === person.code);
-    const d = custom?.delivery ?? options.delivery;
-    return { person, custom, d, status: result(d, person, overview), id: person.code ?? String(i) };
-  });
-  const visible = rows.filter((r) =>
-    r.person.name.toLowerCase().includes(search.trim().toLowerCase()),
-  );
-  const selected = visible.find((r) => r.id === picked) ?? visible[0];
-  const text = selected?.person.text ?? preview.example;
-  const d = selected?.d ?? options.delivery;
-  const slack = selected
-    ? selected.status === 'Slack' || (!ready(selected.status) && d.method !== 'sms')
-    : d.method !== 'sms';
-  const reset = (delivery?: Destination) => {
-    const code = selected?.person.code;
-    if (!code) return;
-    const overrides = options.overrides.filter((o) => o.code !== code);
-    if (delivery) overrides.push({ code, delivery });
-    update({ ...options, overrides });
-  };
-  const reply = slack
-    ? overview.workspaces.find((t) => t.id === d.team)?.name
-    : overview.phones.find((t) => t.id === d.phone)?.name;
-  const missing = options.overrides.filter((o) => !rows.some((r) => r.person.code === o.code));
-  return (
-    <aside className="automations-panel">
-      <div className="automations-recipients">
-        <div className="automations-between">
-          <h2>
-            {weekly ? fullDay(preview.day) + ' – ' + fullDay(preview.end) : fullDay(preview.day)}
-          </h2>
-          {preview.read && !preview.incomplete && (
-            <span className="automations-pill blue">
-              {rows.filter((r) => ready(r.status)).length} of {rows.length} ready
-            </span>
-          )}
-        </div>
-        {!preview.read ? (
-          <p>No schedule yet</p>
-        ) : preview.incomplete ? (
-          <p className="form-error">Not sending · Week unpublished or empty</p>
-        ) : !rows.length ? (
-          <p>Nobody scheduled</p>
-        ) : null}
-        {(rows.length > 8 || search) && (
-          <input
-            type="search"
-            aria-label="Find driver"
-            placeholder="Find driver"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        )}
-        <div className="automations-driver-list">
-          {visible.map(({ person, id, status, custom }) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={selected?.id === id}
-              onClick={() => setPicked(id)}
-            >
-              <PersonAvatar
-                name={person.name}
-                code={person.code}
-                photo={person.photo}
-                className="automations-face"
-              />
-              <span>
-                {person.name}
-                <small>
-                  {weekly
-                    ? person.shifts + (person.shifts === 1 ? ' shift' : ' shifts')
-                    : person.start}
-                  {custom ? ' · Custom' : ''}
-                </small>
-              </span>
-              <small className={ready(status) ? '' : 'amiss'}>{status}</small>
-            </button>
-          ))}
-        </div>
-        {missing.map((o) => (
-          <div key={o.code} className="automations-between">
-            <small>Outside preview · {o.code}</small>
-            <button
-              className="text-button"
-              onClick={() =>
-                update({ ...options, overrides: options.overrides.filter((v) => v !== o) })
-              }
-            >
-              Use default
-            </button>
-          </div>
-        ))}
-      </div>
-      {selected?.person.code && (
-        <div className="automations-person">
-          <div className="automations-between">
-            <h2>{selected.person.name}</h2>
-            {selected.custom ? (
-              <button className="text-button" onClick={() => reset()}>
-                Use default
-              </button>
-            ) : (
-              <button className="text-button" onClick={() => reset({ ...d })}>
-                Customize
-              </button>
-            )}
-          </div>
-          {selected.custom && (
-            <Delivery overview={overview} person={selected.person} value={d} onChange={reset} />
-          )}
-        </div>
-      )}
-      <div className="automations-thread">
-        <p>
-          {!selected ? 'Example · ' : ''}
-          {selected && !ready(selected.status)
-            ? 'Skipped · ' + selected.status
-            : reply
-              ? 'Replies to ' + (slack ? 'Dispatch · ' : '') + reply
-              : slack
-                ? 'Slack'
-                : 'SMS'}
-        </p>
-        {slack ? (
-          <div className="automations-slack">
-            <strong>{d.sender}</strong> <small>APP</small>
-            <div>{text}</div>
-          </div>
-        ) : (
-          <div className="automations-got">
-            <div className="automations-bubble">{text}</div>
-            <small>
-              {parts(text)} SMS {parts(text) === 1 ? 'part' : 'parts'}
-            </small>
-          </div>
-        )}
-      </div>
-    </aside>
   );
 }
