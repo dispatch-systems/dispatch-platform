@@ -95,12 +95,16 @@
   line-height: 1.45;
 }
 .automations-card-foot {
+  margin-top: auto;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
   color: var(--muted-foreground);
   font-size: 13px;
   display: flex;
+}
+.automations-card-foot > button:not(.automations-last) {
+  margin-left: auto;
 }
 .automations-last {
   min-height: 0;
