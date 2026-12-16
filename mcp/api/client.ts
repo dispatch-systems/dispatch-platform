@@ -27,6 +27,7 @@ export const errors: Readonly<Record<string, string>> = {
   agent_key_revoked: 'This key was revoked. Make a new one instead.',
   agent_key_not_found: 'This key no longer exists. Refresh the page.',
   invalid_expiry: 'Choose an expiry between tomorrow and five years from now.',
+  changing_key_expiry: 'A key that can change something must expire within 90 days.',
 };
 const api = wordedApi(errors);
 

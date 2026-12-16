@@ -105,14 +105,18 @@ pub fn client_label(user_agent: &str) -> String {
 /// 90 days for a key that may change something (`changing`), which never goes without one.
 fn expiry(value: Option<&str>, changing: bool) -> Result<Option<String>> {
     let Some(value) = value else {
-        ensure(!changing, "invalid_expiry", 400)?;
+        ensure(!changing, "changing_key_expiry", 400)?;
         return Ok(None);
     };
     let when = dispatch_core::db::millis(value).ok_or_else(|| Error::new("invalid_expiry", 400))?;
-    let longest = if changing { LONGEST_CHANGING } else { LONGEST };
     ensure(
-        when > now() + 60_000 && when <= now() + longest,
+        when > now() + 60_000 && when <= now() + LONGEST,
         "invalid_expiry",
+        400,
+    )?;
+    ensure(
+        !changing || when <= now() + LONGEST_CHANGING,
+        "changing_key_expiry",
         400,
     )?;
     Ok(Some(at(when)))
@@ -121,6 +125,13 @@ fn expiry(value: Option<&str>, changing: bool) -> Result<Option<String>> {
 /// Whether a key with `tools` may change something.
 fn changing(tools: &BTreeMap<String, ToolLevel>) -> bool {
     tools.values().any(|level| *level == ToolLevel::Change)
+}
+
+/// Whether `after` lets a key change with a tool `before` didn't let it change with.
+fn gains_change(before: &BTreeMap<String, ToolLevel>, after: &BTreeMap<String, ToolLevel>) -> bool {
+    after
+        .iter()
+        .any(|(tool, level)| *level == ToolLevel::Change && before.get(tool) != Some(level))
 }
 
 pub trait KeyStore {
@@ -238,10 +249,9 @@ impl KeyStore for Store {
         }
         check_agent_key(self, Some(&before), input, &[])?;
         // An expiry left as it was stays, even one that is close or already past, unless a key
-        // is given its first tool that changes something: then it needs one within 90 days.
-        // An app never expires, and is ended with its owner's password instead.
-        let gains =
-            before.kind == AgentKeyKind::Key && changing(&input.tools) && !changing(&before.tools);
+        // may change with a tool it couldn't before: then it needs one within 90 days. An app
+        // never expires, and is ended with its owner's password instead.
+        let gains = before.kind == AgentKeyKind::Key && gains_change(&before.tools, &input.tools);
         let expires = if input.expires_at == before.expires_at && !gains {
             before.expires_at.clone()
         } else {

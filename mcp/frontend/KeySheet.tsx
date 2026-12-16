@@ -13,6 +13,7 @@ import { createAgentKey, updateAgentKey } from '../api/client.js';
 import {
   blankKey,
   changes,
+  gainsChange,
   expiryChoicesFor,
   expiryOf,
   lastChangingDay,
@@ -64,9 +65,9 @@ export function KeySheet({
   const set = (change: Partial<AgentKeyRequest>) =>
     setForm((current) => ({ ...current, ...change }));
   // A key that may change something ends within 90 days. One that already could keeps the
-  // expiry it has; one given its first such tool takes a new one.
+  // expiry it has, until it may change with another tool.
   const changing = existing?.kind !== 'app' && changes(form.tools);
-  const keeps = !changing || (existing !== undefined && changes(existing.tools));
+  const keeps = !changing || (existing !== undefined && !gainsChange(existing.tools, form.tools));
   const choices = expiryChoicesFor(changing);
   const expiry =
     (chosen === 'keep' && keeps) || choices.some(([choice]) => choice === chosen) ? chosen : '90';
@@ -78,7 +79,7 @@ export function KeySheet({
   const ready =
     request.name.length > 0 &&
     (request.allDsps || request.dsps.length > 0) &&
-    (expiry !== 'date' || Boolean(date));
+    (expiry !== 'date' || (Boolean(date) && (!changing || date <= lastChangingDay())));
   const leave = () => (dirty ? setConfirming(true) : close());
   const save = useAction(
     async () => {

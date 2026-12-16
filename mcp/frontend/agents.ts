@@ -68,6 +68,11 @@ export const expiryChoices: [ExpiryChoice, string][] = [
  * server holds it to. */
 export const changes = (tools: Partial<Record<string, ToolLevel>>) =>
   Object.values(tools).includes('change');
+/** Whether `after` lets a key change with a tool `before` didn't: it then takes a new expiry. */
+export const gainsChange = (
+  before: Partial<Record<string, ToolLevel>>,
+  after: Partial<Record<string, ToolLevel>>,
+) => Object.entries(after).some(([tool, level]) => level === 'change' && before[tool] !== 'change');
 /** The choices a key's expiry has: none past 90 days for one that may change something. */
 export const expiryChoicesFor = (changing: boolean) =>
   changing ? expiryChoices.filter(([choice]) => !['365', 'never'].includes(choice)) : expiryChoices;
