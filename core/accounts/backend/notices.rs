@@ -106,7 +106,10 @@ impl Store {
             footer: "",
         });
         let context = MailContext::Security { user: &user.id };
-        if let Err(error) = self.queue_mail(dsp, &user.email, &mail, context) {
+        let queued = self
+            .room_for_notice(&user.id, dsp)
+            .and_then(|()| self.queue_mail(dsp, &user.email, &mail, context));
+        if let Err(error) = queued {
             crate::foundation::observability::event(
                 "warn",
                 "account.notice_skipped",
@@ -114,4 +117,36 @@ impl Store {
             );
         }
     }
+
+    /// Refuses another notice while `user` has `NOTICES_PENDING` waiting to be sent, or `dsp`
+    /// its share of every account's: one account changing its factors over and over, or one
+    /// DSP's many, can't fill the queue every other account's notices wait in.
+    fn room_for_notice(&self, user: &str, dsp: Option<&str>) -> Result<()> {
+        let pending = "SELECT count(*) FROM outbox WHERE status='pending' AND kind='security'";
+        ensure(
+            self.platform
+                .count(&format!("{pending} AND user_id=?"), [user])?
+                < NOTICES_PENDING,
+            "email_queue_full",
+            429,
+        )?;
+        if let Some(dsp) = dsp {
+            ensure(
+                self.platform
+                    .count(&format!("{pending} AND dsp_id=?"), [dsp])?
+                    < self.config.security.mail_tenant_pending,
+                "email_queue_full",
+                429,
+            )?;
+        }
+        Ok(())
+    }
 }
+
+/// The most notices one account has waiting to be sent: those already waiting tell it to
+/// look, so another adds nothing.
+const NOTICES_PENDING: i64 = 5;
+
+#[cfg(test)]
+#[path = "../tests/backend/notices.rs"]
+mod tests;
