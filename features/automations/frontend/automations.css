@@ -691,6 +691,14 @@ button.automations-chip {
   background: var(--warning-surface);
   color: var(--warning);
 }
+.automations-test {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.automations-test .form-actions {
+  margin-top: 4px;
+}
 .automations-test-from {
   display: flex;
   align-items: center;
@@ -705,9 +713,16 @@ button.automations-chip {
   line-height: 1.5;
 }
 @media (max-width: 560px) {
+  .automations-stage {
+    margin: 18px 0;
+    gap: 16px;
+  }
+  .automations-recipients {
+    gap: 8px;
+  }
   .automations-recipient > button {
     gap: 8px;
-    padding: 12px 10px;
+    padding: 10px;
   }
   .automations-recipient .automations-face {
     display: none;

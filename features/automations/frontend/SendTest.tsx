@@ -70,6 +70,7 @@ function TestDialog(props: Props & { close: () => void }) {
   return (
     <Modal title="Send test" onClose={close} dismissible={!send.busy}>
       <form
+        className="automations-test"
         onSubmit={async (e) => {
           e.preventDefault();
           if (ready && (await send.run())) close();
@@ -107,7 +108,9 @@ function TestDialog(props: Props & { close: () => void }) {
         )}
         <div className="automations-test-from">
           <b>From</b> {from ?? 'Unavailable'}
-          {!slack && phone && !phone.online && <span className="automations-pill">Offline</span>}
+          {!slack && phone && !phone.online && (
+            <span className="automations-pill offline">Offline</span>
+          )}
         </div>
         {slack ? (
           <label>
@@ -118,7 +121,9 @@ function TestDialog(props: Props & { close: () => void }) {
               value={to}
               onChange={(e) => setTo(e.target.value)}
             >
-              <option value="">Choose a member</option>
+              <option value="">
+                {workspace?.members.length ? 'Choose a member' : 'No members available'}
+              </option>
               {workspace?.members.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.label} · {m.id}
