@@ -76,6 +76,9 @@ export const gainsChange = (
 /** The choices a key's expiry has: none past 90 days for one that may change something. */
 export const expiryChoicesFor = (changing: boolean) =>
   changing ? expiryChoices.filter(([choice]) => !['365', 'never'].includes(choice)) : expiryChoices;
+/** Whether `expiresAt` already ends within the 90 days a key that may change something has. */
+export const withinChangingLimit = (expiresAt: string | null, now = Date.now()) =>
+  expiresAt !== null && Date.parse(expiresAt) > now && Date.parse(expiresAt) <= now + 90 * DAY;
 /** The last day a key that may change something can be picked to expire, `YYYY-MM-DD` where
  * the viewer is: a picked day lasts through its end, which must fall within 90 days. */
 export function lastChangingDay(now = Date.now()) {

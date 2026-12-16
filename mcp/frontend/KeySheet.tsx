@@ -14,6 +14,7 @@ import {
   blankKey,
   changes,
   gainsChange,
+  withinChangingLimit,
   expiryChoicesFor,
   expiryOf,
   lastChangingDay,
@@ -65,9 +66,12 @@ export function KeySheet({
   const set = (change: Partial<AgentKeyRequest>) =>
     setForm((current) => ({ ...current, ...change }));
   // A key that may change something ends within 90 days. One that already could keeps the
-  // expiry it has, until it may change with another tool.
+  // expiry it has, and so does one given another such tool whose expiry is already within them.
   const changing = existing?.kind !== 'app' && changes(form.tools);
-  const keeps = !changing || (existing !== undefined && !gainsChange(existing.tools, form.tools));
+  const keeps =
+    !changing ||
+    (existing !== undefined &&
+      (!gainsChange(existing.tools, form.tools) || withinChangingLimit(existing.expiresAt)));
   const choices = expiryChoicesFor(changing);
   const expiry =
     (chosen === 'keep' && keeps) || choices.some(([choice]) => choice === chosen) ? chosen : '90';
