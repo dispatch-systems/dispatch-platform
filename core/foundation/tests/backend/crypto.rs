@@ -59,10 +59,22 @@ fn new_passwords_are_long_and_not_common() {
         "short-password",
         "passwordpassword",
         " CorrectHorseBatteryStaple ",
+        // From the bundled list, whatever its case.
+        "1QAZ2wsx3EDC4rfv",
+        "iLoveYouForever",
+        // One short run over and over, even cut off.
+        "zzzzzzzzzzzzzzzz",
+        "AbcAbcAbcAbcAbcAb",
     ] {
-        assert_eq!(hash_password(value).unwrap_err().code, "invalid_password");
+        assert_eq!(
+            hash_password(value).unwrap_err().code,
+            "invalid_password",
+            "{value}"
+        );
     }
-    assert!(hash_password("a unique dispatch password").is_ok());
+    for value in ["a unique dispatch password", "abcabcabcabcabcx"] {
+        assert!(hash_password(value).is_ok(), "{value}");
+    }
 }
 
 #[test]
