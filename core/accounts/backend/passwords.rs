@@ -16,14 +16,13 @@ impl Store {
             )?;
             people.exec("DELETE FROM sessions WHERE user_id=?", [id])?;
             people.exec("DELETE FROM resets WHERE user_id=?", [id])?;
-            // A reset can follow a stolen password, so whatever it may have made stops too,
-            // in the same step as the password itself: agents' credentials are platform
-            // owners'.
-            if action == "account.password_reset"
-                && dsp.is_none()
+            // A new password follows a stolen one or a stolen session, so whatever either may
+            // have made stops too, in the same step as the password itself: agents'
+            // credentials are platform owners'.
+            if dsp.is_none()
                 && let Some(agents) = crate::manifest::registry().agents
             {
-                (agents.password_reset)(self, id)?;
+                (agents.password_replaced)(self, id)?;
             }
             self.audit_account(user, dsp, action, "")
         })
