@@ -248,7 +248,7 @@ export function Editor({
             )}
           </>
         )}
-        {page !== 'Drivers' && (
+        {page !== 'Drivers' && page !== 'Schedule' && (
           <>
             {loaded}
             {preview?.read && !preview.incomplete && rows.length > 0 && (
@@ -256,7 +256,7 @@ export function Editor({
                 key={page}
                 rows={rows}
                 preview={preview}
-                expanded={review || summary || page === 'Schedule'}
+                expanded={review || summary}
                 show={review ? drivers : undefined}
               />
             )}
