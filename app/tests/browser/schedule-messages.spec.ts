@@ -1,3 +1,4 @@
+import type { RunReview } from '../../../features/automations/api/index.js';
 import { collectNow } from '../../../core/collection/tests/support/collect.js';
 import { collectRoster } from '../../../features/driver_profiles/tests/support/roster.js';
 import { connect } from '../../../features/slack/tests/support/slack.js';
@@ -172,11 +173,16 @@ test('a large manual roster keeps hidden selections and excludes skipped employe
     skipped: i === 79 ? 'no_number' : null,
   }));
   await page.route('**/api/dsp/automations/*/prepare', (route) =>
-    route.fulfill({ json: { ticket: 'preview' } }),
+    route.fulfill({ json: { ticket: 'preview' } satisfies { ticket: string } }),
   );
   await page.route('**/api/dsp/automations/*/review?**', (route) =>
     route.fulfill({
-      json: { people, day: '2026-12-20', end: '2026-12-26', revision: 'preview' },
+      json: {
+        people,
+        day: '2026-12-20',
+        end: '2026-12-26',
+        revision: 'preview',
+      } satisfies RunReview,
     }),
   );
   await login(page);
