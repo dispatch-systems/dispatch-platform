@@ -158,7 +158,7 @@ test('authenticator MFA gates new sessions, resists replay, and recovery can dis
     const told = await capturedMail(f.root, demo.email, undefined, {
       subject: `[Dispatch Dev] ${subject}`,
     });
-    assert.match(told.html, /#forgot">Reset password<\/a>/);
+    assert.match(told.html, /href="[^"]+\/#forgot"[^>]*>Reset password<\/a>/);
   }
 });
 
