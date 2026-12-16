@@ -102,6 +102,12 @@ test('authenticator MFA gates new sessions, resists replay, and recovery can dis
   assert.equal(gated.session.security.verified, false);
   assert.deepEqual(gated.session.dsps, []);
   assert.equal((await gated.get('/api/platform/dsps')).status, 403);
+  // Holding only the password, it can't sign the account out anywhere else either.
+  for (const path of ['revoke-others', 'revoke-all']) {
+    const refused = await gated.post(`/api/auth/security/sessions/${path}`);
+    assert.deepEqual([refused.status, refused.value.error], [403, 'mfa_required'], path);
+  }
+  assert.equal((await owner.get('/api/session')).status, 200);
   // A code can be accepted one window ahead for clock skew. Once used, its counter is rejected.
   const code = authenticatorCode(setup.secret, Math.floor(Date.now() / 30_000) + 1);
   assert.equal((await gated.post('/api/auth/security/authenticator/verify', { code })).status, 200);

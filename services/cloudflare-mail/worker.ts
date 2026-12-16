@@ -125,12 +125,12 @@ async function passed(message: ForwardableEmailMessage, token: string, secret: s
     );
     // An answer says something, or came with a file.
     if (!text && !attachments) return false;
-    const from = email.from && 'address' in email.from ? email.from.address : undefined;
     const hex = (bytes: ArrayBuffer) =>
       [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
     const body = JSON.stringify({
       token,
-      from: from || message.from,
+      // Who the mail service took it from, never the From line, which anyone may write.
+      from: message.from,
       text,
       // What the platform keeps it once by, however often it is offered: its own ID, or for an
       // email without one, a digest of the email.

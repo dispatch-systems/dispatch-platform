@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check publishable source for private data; print locations, never matching values."""
+"""Check publishable source for private data; print locations, never matching values. With
+--history, check every commit's changes for secrets instead."""
 import hashlib
 import ipaddress
 import json
@@ -10,6 +11,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.request
@@ -129,13 +131,18 @@ def gitleaks(root, temporary):
     return executable
 
 
-def secret_findings(executable, tree, temporary):
+def secret_findings(executable, tree, temporary, history=False):
+    """Gitleaks' findings in `tree`, or with `history` in every commit of the repository there,
+    each file named by the commit that changed it."""
     report = temporary / "secrets.json"
-    result = subprocess.run([str(executable), "dir", str(tree), "--no-banner", "--redact=100",
-                             "--ignore-gitleaks-allow", f"--gitleaks-ignore-path={temporary}",
+    result = subprocess.run([str(executable), "git" if history else "dir", str(tree), "--no-banner",
+                             "--redact=100", "--ignore-gitleaks-allow",
+                             f"--gitleaks-ignore-path={temporary}",
                              f"--config={ROOT / 'tooling/security/gitleaks.toml'}",
                              "--report-format=json", f"--report-path={report}"],
-                            capture_output=True, timeout=120,
+                            # The history's 3,000 commits took 16 s in 2026-12: well within the
+                            # audit job's own limit, so a slow scan fails here, as a finding would.
+                            capture_output=True, timeout=300 if history else 120,
                             env={k: v for k, v in os.environ.items() if not k.startswith("GITLEAKS_")})
     if result.returncode not in (0, 1):
         raise ValueError("Secret scanner failed; no result accepted")
@@ -147,15 +154,31 @@ def secret_findings(executable, tree, temporary):
         name = Path(secret["File"])
         if name.is_absolute():
             name = name.relative_to(tree)
+        if history:
+            name = f"{secret['Commit'][:12]}:{name}"
         findings.append((str(name), secret["StartLine"], "secret:" + secret["RuleID"]))
     return findings
 
 
 def main():
     os.umask(0o077)
+    history = sys.argv[1:] == ["--history"]
+    if sys.argv[1:] and not history:
+        raise SystemExit("Usage: scan.py [--history]")
     policy = json.loads((ROOT / "tooling/security/privacy-policy.json").read_text())
     with tempfile.TemporaryDirectory(prefix="dispatch-privacy-") as directory:
         temporary = Path(directory)
+        if history:
+            try:
+                findings = secret_findings(gitleaks(ROOT, temporary), ROOT, temporary, history=True)
+            except subprocess.TimeoutExpired:
+                raise SystemExit("Secret check of the history timed out; no result accepted.")
+            for name, line, rule in sorted(set(findings)):
+                print(f"{name}:{line}: {rule}")
+            if findings:
+                raise SystemExit("Secret check of the history failed; matching values are withheld.")
+            print("Secret check passed for every commit.")
+            return
         tree = temporary / "source"
         tree.mkdir()
         count, findings = snapshot(ROOT, tree, policy)

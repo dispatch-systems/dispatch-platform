@@ -58,7 +58,7 @@ pub const fn piece(own: &'static Own) -> Agents {
         challenge,
         called,
         answered,
-        password_reset,
+        password_replaced,
         restored,
         forget_dsp,
         forgotten,
@@ -312,8 +312,8 @@ fn answered(state: &State, noted: Option<Box<dyn Any + Send>>, answered: Answere
     Kept::of(state).activity.finish(noted, answered);
 }
 
-/// A reset can follow a stolen password, so the keys and apps of its owner end with it.
-fn password_reset(db: &Store, user: &str) -> Result<()> {
+/// A new password can follow a stolen one, so the keys and apps of its owner end with it.
+fn password_replaced(db: &Store, user: &str) -> Result<()> {
     keys::revoke_agent_keys_within(db, Some(user), Some(user)).map(|_| ())
 }
 

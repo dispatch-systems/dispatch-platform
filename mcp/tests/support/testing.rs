@@ -60,6 +60,11 @@ pub fn agent(db: &Store, dsps: &[&str], tools: &[(&str, ToolLevel)]) -> Caller {
     static MADE: AtomicU32 = AtomicU32::new(0);
     let made = MADE.fetch_add(1, Ordering::Relaxed);
     let tools: BTreeMap<&str, ToolLevel> = tools.iter().copied().collect();
+    // A key that may change something ends within 90 days.
+    let expires = tools
+        .values()
+        .any(|level| *level == ToolLevel::Change)
+        .then(|| dispatch_core::db::at(dispatch_core::db::now() + 30 * 86_400_000));
     let request = AgentKeyRequest::parse(&json!({
         "name": format!("Test agent {made}"),
         "allDsps": dsps.is_empty(),
@@ -67,7 +72,7 @@ pub fn agent(db: &Store, dsps: &[&str], tools: &[(&str, ToolLevel)]) -> Caller {
         "access": AgentAccess::Read,
         "allTools": true,
         "tools": tools,
-        "expiresAt": null,
+        "expiresAt": expires,
     }))
     .unwrap();
     let key = db.create_agent_key(&platform_owner(db), &request).unwrap();

@@ -317,11 +317,13 @@ async fn a_key_reads_or_changes_with_each_tool_as_the_owner_chose() {
             .collect::<Vec<_>>(),
         [false, true, true, false]
     );
+    // One expiry for every edit, as a key that may change something needs one.
+    let until = dispatch_core::db::at(dispatch_core::db::now() + 30 * 86_400_000);
     let request = |tools: &[(&str, &str)], all: bool| {
         let tools: BTreeMap<&str, &str> = tools.iter().copied().collect();
         AgentKeyRequest::parse(
             &json!({"name": reader.name, "allDsps": false, "dsps": [north],
-            "access": "read", "allTools": all, "tools": tools, "expiresAt": null}),
+            "access": "read", "allTools": all, "tools": tools, "expiresAt": until}),
         )
         .unwrap()
     };

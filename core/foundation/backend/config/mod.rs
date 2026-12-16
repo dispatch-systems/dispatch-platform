@@ -200,9 +200,10 @@ impl Config {
             "canonical_origin_required",
             400,
         )?;
+        // Fixture providers sign with secrets anyone can read in the source, Slack's and the
+        // demo requests', so only a development server runs on them, never Dev or Production.
         ensure(
-            development
-                || (origin.scheme() == "https" && (!c.fixture || c.environment.is_preview())),
+            development || (origin.scheme() == "https" && !c.fixture),
             "production_configuration_required",
             400,
         )?;
