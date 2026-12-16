@@ -407,7 +407,7 @@ const DSP: &[Migration] = &[
         )),
     },
     Migration {
-        id: 30,
+        id: 16,
         name: "browser_notices",
         apply: Code(browser_notices),
     },
