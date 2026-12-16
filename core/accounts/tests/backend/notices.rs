@@ -38,13 +38,13 @@ fn an_account_or_dsp_with_notices_waiting_cannot_fill_the_queue_every_account_sh
             .unwrap()
     };
     // One account changing its factors over and over has at most five notices waiting.
-    for _ in 0..NOTICES_PENDING + 3 {
+    for _ in 0..8 {
         db.tell(&member, Some(&north), &site, Change::PasswordChanged);
     }
-    assert_eq!(waiting(&member), NOTICES_PENDING);
+    assert_eq!(waiting(&member), 5);
     // Its DSP's accounts together have at most the DSP's share.
-    for _ in 0..NOTICES_PENDING {
+    for _ in 0..5 {
         db.tell(&second, Some(&north), &site, Change::PasswordChanged);
     }
-    assert_eq!(waiting(&second), 7 - NOTICES_PENDING);
+    assert_eq!(waiting(&second), 2);
 }
