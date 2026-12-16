@@ -13,7 +13,7 @@ day: string,
 /**
  * Whether Schedules has read a schedule holding it: `people` is empty while it hasn't.
  */
-read: boolean, people: Array<PreviewPerson>,
+read: boolean, incomplete: boolean, end: string, people: Array<PreviewPerson>,
 /**
  * How the message reads with the sample's words, shown while `people` is empty.
  */

@@ -32,6 +32,7 @@ async fn reminder(state: &Arc<State>, dsp: &str, since: i64) -> Automation {
 /// One from the phone `phone`.
 async fn reminder_from(state: &Arc<State>, dsp: &str, phone: &str, since: i64) -> Automation {
     let written = Written {
+        options: Default::default(),
         name: SHIFT_REMINDER.name.into(),
         enabled: true,
         send_at: "18:00".into(),
@@ -167,6 +168,7 @@ async fn a_run_switched_off_while_the_schedule_is_read_is_skipped_and_writes_to_
 
     let (of, id) = (dsp.clone(), automation.id.clone());
     let off = Written {
+        options: Default::default(),
         name: automation.name.clone(),
         enabled: false,
         send_at: automation.send_at.clone(),
@@ -217,4 +219,146 @@ async fn a_time_found_too_late_is_skipped_as_missed_and_one_passed_before_it_was
     );
     assert_eq!(ran(&state, &dsp, &after.id).await, None);
     assert!(reads(&dsp).is_empty());
+}
+
+#[tokio::test]
+async fn weekly_waits_for_seven_fresh_days_and_sends_one_personal_schedule() {
+    use crate::api::types::Options;
+    let (_root, state, dsp) = started();
+    let (time, tomorrow) = six(&state, &dsp).await;
+    let today = tomorrow - 1.day();
+    let first = Period::after(today, true).first;
+    assert_eq!(first.weekday(), jiff::civil::Weekday::Sunday);
+    assert!(first > today && first <= today + 7.days());
+    know(
+        &state,
+        &dsp,
+        vec![driver("AB", "Aisha Bello", "A1", Some("(206) 555-0111"))],
+    );
+    let options = Options {
+        weekday: today.weekday().to_sunday_zero_offset() as u8,
+        names: true,
+        days_off: true,
+        ..Default::default()
+    };
+    let written = Written {
+        name: WEEKLY.name.into(),
+        enabled: true,
+        send_at: "18:00".into(),
+        backups: true,
+        phone: DESK.into(),
+        message: WEEKLY.message.into(),
+        options,
+    };
+    let of = dsp.clone();
+    let automation = state
+        .run(move |db| db.add_automation(&of, WEEKLY.id, &written, "owner", time - MINUTE))
+        .await
+        .unwrap();
+    running(&state, &dsp, time).await.unwrap();
+    for n in 0..6 {
+        let shifts = if n == 0 {
+            vec![
+                shift("A1", "Aisha", Kind::Working, 620, true),
+                shift("A1", "Aisha", Kind::Working, 720, true),
+            ]
+        } else {
+            vec![]
+        };
+        schedule(&dsp, &(first + n.days()).to_string(), time + MINUTE, shifts);
+    }
+    running(&state, &dsp, time + MINUTE).await.unwrap();
+    assert!(texts(&dsp).is_empty());
+    schedule(
+        &dsp,
+        &(first + 6.days()).to_string(),
+        time + MINUTE,
+        vec![shift("A1", "Aisha", Kind::Backup, 600, true)],
+    );
+    running(&state, &dsp, time + 2 * MINUTE).await.unwrap();
+    running(&state, &dsp, time + 3 * MINUTE).await.unwrap();
+    assert_eq!(texts(&dsp).len(), 1);
+    let body = &texts(&dsp)[0].3;
+    assert!(body.contains("10:20 AM - Morning") && body.contains("12:00 PM - Morning"));
+    assert!(body.contains("10:00 AM - Morning (Backup)"));
+    assert_eq!(body.matches(" - Off").count(), 5);
+    assert!(!on_day(&automation, tomorrow));
+}
+
+#[tokio::test]
+async fn slack_first_only_falls_back_for_an_unmatched_driver_and_respects_a_pinned_number() {
+    use crate::api::types::{Destination, Method, Options, Override};
+    let (_root, state, dsp) = started();
+    let (time, tomorrow) = six(&state, &dsp).await;
+    let mut matched = driver("AB", "Aisha Bello", "A1", Some("(206) 555-0111"));
+    matched
+        .ids
+        .insert(crate::backend::support::CHAT, vec!["T1:U1".into()]);
+    let mut other = driver("CD", "Casey Doe", "C3", Some("(206) 555-0113"));
+    other.phones.push("(206) 555-0114".into());
+    know(
+        &state,
+        &dsp,
+        vec![
+            matched,
+            driver("BC", "Ben Cole", "B2", Some("(206) 555-0112")),
+            other,
+        ],
+    );
+    let delivery = Destination {
+        method: Method::Fallback,
+        team: "T1".into(),
+        sender: "Scheduling".into(),
+        phone: DESK.into(),
+        ..Default::default()
+    };
+    let custom = Destination {
+        number: crypto::sha(format!("{dsp}:2065550114")),
+        phone: DESK.into(),
+        ..Default::default()
+    };
+    let options = Options {
+        delivery,
+        overrides: vec![Override {
+            code: "CD".into(),
+            delivery: custom,
+        }],
+        ..Default::default()
+    };
+    let written = Written {
+        name: SHIFT_REMINDER.name.into(),
+        enabled: true,
+        send_at: "18:00".into(),
+        backups: false,
+        phone: DESK.into(),
+        message: "Hi {first_name}".into(),
+        options,
+    };
+    let of = dsp.clone();
+    let automation = state
+        .run(move |db| db.add_automation(&of, SHIFT_REMINDER.id, &written, "owner", time - MINUTE))
+        .await
+        .unwrap();
+    running(&state, &dsp, time).await.unwrap();
+    schedule(
+        &dsp,
+        &tomorrow.to_string(),
+        time + MINUTE,
+        ["A1", "B2", "C3"]
+            .into_iter()
+            .map(|id| shift(id, id, Kind::Working, 620, true))
+            .collect(),
+    );
+    running(&state, &dsp, time + MINUTE).await.unwrap();
+    let (_, kept) = ran(&state, &dsp, &automation.id).await.unwrap();
+    assert_eq!(
+        kept.iter().map(|t| t.channel.as_str()).collect::<Vec<_>>(),
+        ["slack", "fallback", "sms"]
+    );
+    let got = texts(&dsp);
+    assert_eq!(got[0].1, "Scheduling");
+    assert_eq!(
+        got.iter().map(|t| t.2.as_str()).collect::<Vec<_>>(),
+        ["T1:U1", "(206) 555-0112", "(206) 555-0114"]
+    );
 }

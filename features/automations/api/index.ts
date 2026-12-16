@@ -1,3 +1,10 @@
+import type { Options } from './generated/Options';
+export type { Options };
+export type { Destination } from './generated/Destination';
+export type { Workspace } from './generated/Workspace';
+export type { Contact } from './generated/Contact';
+export type { Method } from './generated/Method';
+export type { Override } from './generated/Override';
 export type { AutomationsOverview } from './generated/AutomationsOverview';
 export type { Automation } from './generated/Automation';
 export type { Phone } from './generated/Phone';
@@ -14,6 +21,7 @@ export type { TextOutcome } from './generated/TextOutcome';
 
 /** What someone sets of an automation, as they make or change it. */
 export interface AutomationInput {
+  options: Options;
   enabled: boolean;
   sendAt: string;
   backups: boolean;

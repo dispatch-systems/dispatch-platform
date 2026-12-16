@@ -33,7 +33,19 @@ pub const SHIFT_REMINDER: Template = Template {
         ("shift_name", "Shift name"),
     ],
 };
-pub const TEMPLATES: &[&Template] = &[&SHIFT_REMINDER];
+pub const WEEKLY: Template = Template {
+    id: "weekly_schedule",
+    name: "Weekly schedule",
+    group: "Schedule",
+    send_at: "18:00",
+    message: "Hi {first_name}! Your shifts for {week_dates}\n\n{weekly_schedule}",
+    words: &[
+        ("first_name", "First name"),
+        ("week_dates", "Week dates"),
+        ("weekly_schedule", "Weekly schedule"),
+    ],
+};
+pub const TEMPLATES: &[&Template] = &[&SHIFT_REMINDER, &WEEKLY];
 
 /// The template `id` names: refused as `invalid_input` for none.
 pub fn template(id: &str) -> Result<&'static Template> {
@@ -51,10 +63,14 @@ pub struct Words {
     pub day: String,
     pub shift_start: String,
     pub shift_name: String,
+    pub week_dates: String,
+    pub weekly_schedule: String,
 }
 impl Words {
     fn of(&self, word: &str) -> Option<&str> {
         Some(match word {
+            "week_dates" => &self.week_dates,
+            "weekly_schedule" => &self.weekly_schedule,
             "first_name" => &self.first_name,
             "day" => &self.day,
             "shift_start" => &self.shift_start,

@@ -45,9 +45,15 @@ fn written(db: &Store, c: &Member, body: &Value, name: &str) -> Result<Written> 
     let send_at = v::text(body, "sendAt", 5, 5)?.to_owned();
     minutes(&send_at)?;
     let (enabled, phone) = (v::boolean(body, "enabled")?, v::text(body, "phone", 0, 64)?);
-    let connected = enabled && reading::phones(db, c)?.iter().any(|each| each.id == phone);
-    ensure(!enabled || connected, "automations_no_phone", 409)?;
+    let mut options: super::types::Options = match body.get("options") {
+        Some(value) => serde_json::from_value(value.clone())
+            .map_err(|_| dispatch_core::Error::new("invalid_input", 400))?,
+        None => Default::default(),
+    };
+    options.delivery.phone = phone.to_owned();
+    crate::backend::delivery::validate(db, c.dsp_id(), &options, enabled)?;
     Ok(Written {
+        options,
         name: name.to_owned(),
         enabled,
         send_at,
@@ -75,6 +81,12 @@ fn preview(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
         c.dsp_id(),
         message,
         backups,
+        input.query["template"].as_str().unwrap_or_default(),
+        &super::types::Options {
+            names: input.query["names"].as_str() == Some("1"),
+            days_off: input.query["daysOff"].as_str() == Some("1"),
+            ..Default::default()
+        },
     )?)
 }
 
@@ -86,7 +98,7 @@ fn add(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     v::fields(
         &input.body,
         &[
-            "template", "enabled", "sendAt", "backups", "phone", "message",
+            "template", "enabled", "sendAt", "backups", "phone", "message", "options",
         ],
     )?;
     let template = template(v::text(&input.body, "template", 1, 40)?)?;
@@ -100,10 +112,21 @@ fn add(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
 fn save(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     v::fields(
         &input.body,
-        &["enabled", "sendAt", "backups", "phone", "message"],
+        &[
+            "enabled", "sendAt", "backups", "phone", "message", "options",
+        ],
     )?;
     let (dsp, id) = (c.dsp_id(), input.param("id"));
     let before = db.automation(dsp, id)?;
+    // An editor loaded before this version cannot safely overwrite delivery settings.
+    ensure(
+        input.body.get("options").is_some()
+            || (before.template != crate::backend::templates::WEEKLY.id
+                && before.options.overrides.is_empty()
+                && before.options.delivery.method == super::types::Method::Sms),
+        "invalid_input",
+        400,
+    )?;
     let written = written(db, c, &input.body, &before.name)?;
     let kept = db.change_automation(dsp, id, &written, now())?;
     let stands = |each: &crate::backend::storage::Automation| {
@@ -112,6 +135,7 @@ fn save(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
             each.backups,
             each.phone.clone(),
             each.message.clone(),
+            each.options.clone(),
         )
     };
     let changed = stands(&before) != stands(&kept);
@@ -138,19 +162,52 @@ fn delete(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
 /// Sends the message from the phone chosen to one number now, written with the sample's words,
 /// for a member who may text from that phone themselves; the log keeps the number and the phone.
 fn test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
-    v::fields(&input.body, &["template", "message", "phone", "to"])?;
+    v::fields(
+        &input.body,
+        &["template", "message", "phone", "to", "team", "sender"],
+    )?;
     let template = template(v::text(&input.body, "template", 1, 40)?)?;
     let (message, to) = (message(&input.body)?, v::text(&input.body, "to", 1, 40)?);
-    let from = v::text(&input.body, "phone", 1, 64)?;
     let words = reading::sample();
-    let phone = runs::test(db, c, template.name, &message, &words, (from, to))?;
+    let source = if input.body.get("team").is_some() {
+        ensure(c.can("communications.use"), "automations_test_refused", 403)?;
+        let team = v::text(&input.body, "team", 1, 64)?;
+        let name = v::text(&input.body, "sender", 1, 64)?.trim();
+        ensure(
+            !name.is_empty() && !name.chars().any(char::is_control),
+            "invalid_input",
+            400,
+        )?;
+        let sender = dispatch_communications_contract::for_dsp(db, c.dsp_id())?
+            .ok_or_else(|| dispatch_core::Error::new("automations_phone_off", 409))?;
+        let workspace = sender
+            .workspaces(db, c.dsp_id())?
+            .into_iter()
+            .find(|w| w.id == team && w.members.iter().any(|m| m.id == to))
+            .ok_or_else(|| dispatch_core::Error::new("automations_no_workspace", 409))?;
+        sender.ask_chat(
+            db,
+            c.dsp_id(),
+            &dispatch_communications_contract::ChatAsked {
+                key: &dispatch_core::foundation::crypto::id("test")?,
+                automation: "test",
+                name,
+                team,
+                user: to,
+                body: &crate::backend::templates::written(&message, &words),
+                until: now() + 600_000,
+            },
+        )?;
+        format!("{name} ({})", workspace.name)
+    } else {
+        let from = v::text(&input.body, "phone", 1, 64)?;
+
+        let phone = runs::test(db, c, template.name, &message, &words, (from, to))?;
+        format!("{} ({})", phone.name, phone.number)
+    };
     let sent = [
         ("to", None, Some(to.to_owned())),
-        (
-            "from",
-            None,
-            Some(format!("{} ({})", phone.name, phone.number)),
-        ),
+        ("from", None, Some(source)),
     ];
     db.audit_with(
         Some(c.actor()),

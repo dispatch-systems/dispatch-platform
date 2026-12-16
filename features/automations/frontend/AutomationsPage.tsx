@@ -60,8 +60,8 @@ export function AutomationsPage({ view }: { view: DspView }) {
   const toggle = useAction(async (automation: Automation, enabled: boolean) => {
     setSwitched((before) => ({ ...before, [automation.id]: enabled }));
     try {
-      const { sendAt, backups, phone, message } = automation;
-      await saveAutomation(automation.id, { enabled, sendAt, backups, phone, message });
+      const { sendAt, backups, phone, message, options } = automation;
+      await saveAutomation(automation.id, { enabled, sendAt, backups, phone, message, options });
       refresh();
     } catch (failure) {
       setSwitched(({ [automation.id]: _, ...rest }) => rest);
@@ -94,7 +94,7 @@ export function AutomationsPage({ view }: { view: DspView }) {
               <Editor
                 key={made.id}
                 template={made}
-                phones={overview.phones}
+                overview={overview}
                 heading={(actions) => (
                   <Heading title={made.name} onBack={() => go({ view: 'templates' })}>
                     {actions}
@@ -128,7 +128,7 @@ export function AutomationsPage({ view }: { view: DspView }) {
               <Editor
                 key={open.id}
                 template={from}
-                phones={overview.phones}
+                overview={overview}
                 automation={open}
                 heading={(actions) => (
                   <>

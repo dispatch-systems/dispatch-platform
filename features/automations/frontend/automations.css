@@ -18,7 +18,7 @@
   margin-bottom: 24px;
 }
 .automations-grid {
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
   gap: 20px;
   display: grid;
 }
@@ -179,13 +179,13 @@ button.automations-new {
 
 /* The editor: who and when in rows, how it reads, where it's written; tomorrow's people beside. */
 .automations-editor {
-  grid-template-columns: minmax(0, 1fr) 440px;
+  grid-template-columns: minmax(0, 1fr) minmax(380px, 0.9fr);
   align-items: start;
-  gap: 32px;
+  gap: 22px;
   display: grid;
 }
 .automations-write {
-  min-height: calc(100dvh - 240px);
+  min-height: 0;
   flex-direction: column;
   overflow: hidden;
   display: flex;
@@ -243,10 +243,7 @@ button.automations-new {
   font-size: 12.5px;
   text-align: center;
 }
-.automations-thread p.more {
-  font-size: 13px;
-  text-align: right;
-}
+
 .automations-got {
   flex-direction: column;
   align-items: flex-end;
@@ -276,11 +273,7 @@ button.automations-new {
   font-size: 10.5px;
   flex: none;
 }
-.automations-face.small {
-  width: 22px;
-  height: 22px;
-  font-size: 9.5px;
-}
+
 .automations-compose {
   margin: 18px 22px 22px;
   padding: 14px 16px 12px;
@@ -311,43 +304,9 @@ button.automations-chip {
   font-weight: 500;
   gap: 6px;
 }
-.automations-tomorrow {
-  padding: 14px 10px;
-}
-.automations-tomorrow-head {
-  padding: 4px 10px 10px;
-  align-items: center;
-  gap: 12px;
-  display: flex;
-}
-.automations-tomorrow-head h2,
 .automations-run-head h2 {
   font-size: 16px;
   font-weight: 650;
-}
-.automations-tomorrow-head > span:last-child {
-  margin-left: auto;
-  color: var(--muted-foreground);
-  font-size: 13px;
-}
-.automations-tomorrow ul {
-  list-style: none;
-}
-.automations-tomorrow li {
-  padding: 9px 10px;
-  align-items: center;
-  gap: 10px;
-  display: flex;
-}
-.automations-tomorrow li b {
-  flex: 1;
-  font-weight: 500;
-}
-.automations-tomorrow li > span:last-child:not(.automations-pill) {
-  color: var(--muted-foreground);
-}
-.automations-tomorrow > .text-button {
-  margin: 6px 0 0 10px;
 }
 
 /* History: each run, and how the one picked went for each person. */
@@ -410,11 +369,162 @@ button.automations-chip {
 }
 
 @media (max-width: 1100px) {
-  .automations-editor,
   .automations-history {
     grid-template-columns: minmax(0, 1fr);
   }
-  .automations-write {
-    min-height: 0;
+}
+.automations-default,
+.automations-recipients,
+.automations-person {
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--border);
+}
+.automations-editor h2 {
+  font-size: 16px;
+  font-weight: 650;
+}
+.automations-delivery,
+.automations-recipients {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.automations-delivery {
+  margin-top: 14px;
+}
+.automations-delivery label:not(.automations-check) {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  align-items: center;
+  font-weight: 500;
+}
+.automations-delivery select,
+.automations-delivery input {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.automations-check,
+.automations-method,
+.automations-between {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  width: auto;
+}
+.automations-check input {
+  width: auto;
+}
+.automations-between {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.automations-method button {
+  flex: 1;
+  gap: 7px;
+}
+.automations-method button[aria-pressed='true'],
+.automations-driver-list button[aria-pressed='true'] {
+  background: var(--selection);
+  color: var(--primary);
+  border-color: var(--primary);
+}
+.automations-driver-list {
+  max-height: 248px;
+  overflow: auto;
+}
+.automations-driver-list button {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 9px;
+  gap: 10px;
+}
+.automations-driver-list button:hover {
+  background: var(--accent);
+}
+.automations-editor small {
+  font-size: 12px;
+  font-weight: 450;
+  color: var(--muted-foreground);
+  display: block;
+}
+.automations-driver-list small:last-child {
+  margin-left: auto;
+}
+.automations-driver-list .amiss {
+  color: var(--destructive);
+}
+.automations-slack {
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: 10px;
+  padding: 15px;
+}
+.automations-slack small {
+  display: inline-block;
+  font-size: 11px;
+}
+.automations-bubble,
+.automations-slack,
+.automations-texts td,
+.automations-sample,
+.automations-says {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 980px) {
+  .automations-editor {
+    grid-template-columns: minmax(0, 1fr);
   }
+}
+@media (max-width: 560px) {
+  .automations-default,
+  .automations-person,
+  .automations-recipients,
+  .automations-thread,
+  .automations-row {
+    padding: 14px;
+  }
+  .automations-compose {
+    margin: 14px;
+  }
+  .automations-delivery label:not(.automations-check) {
+    grid-template-columns: 85px minmax(0, 1fr);
+  }
+  .automations-method button {
+    padding: 5px;
+  }
+  .automations-texts tr {
+    display: grid;
+    padding: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .automations-texts tr > * {
+    padding: 4px;
+    border: 0;
+    width: auto;
+  }
+}
+
+.automations-issues {
+  margin: 8px 16px;
+}
+.automations-run-head,
+.automations-runs button,
+.automations-card-foot {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.automations-history .automations-pill {
+  height: auto;
+  min-height: 24px;
+  white-space: normal;
+}
+.automations-message,
+.automations-facts span,
+.automations-card-foot {
+  overflow-wrap: anywhere;
 }

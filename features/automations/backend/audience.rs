@@ -1,84 +1,231 @@
-//! Whom an automation writes to: everyone Schedules has on a shift on a day, each once, by
-//! their earliest shift, with the phone number the DSP knows them by.
-use super::templates::{Words, day_name, first_name, time_of_day};
-use dispatch_core::{Result, State, db::Store, manifest::people};
-use dispatch_shifts_contract::{self as shifts, Kind};
-use jiff::civil::Date;
-use std::collections::BTreeSet;
+//! One message per person, from one complete schedule read. The preview and run use the
+//! same calendar and formatting, even when a send waits across midnight.
+use super::templates::{Words, day_name, first_name, time_of_day, written};
+use crate::api::types::{Contact, Options};
+use dispatch_communications_contract::ChatWorkspace;
+use dispatch_core::{Result, State, db::Store, foundation::crypto, manifest::people};
+use dispatch_shifts_contract::{self as shifts, Kind, Shift};
+use jiff::{ToSpan, civil::Date};
+use std::collections::HashMap;
 
-/// Everyone scheduled on a day, as Schedules last read it.
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Audience {
-    /// When Schedules finished the read holding the day, in milliseconds.
     pub read_at: i64,
-    /// Each person once, the earliest start first.
+    pub incomplete: bool,
     pub people: Vec<Recipient>,
 }
 
-/// Someone scheduled, as an automation writes to them.
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recipient {
-    /// Their name as the DSP's people have it, else as the schedule gives it.
     pub name: String,
-    /// Who they are among the DSP's people, by their code, and their photo, once matched.
     pub code: Option<String>,
     pub photo: Option<String>,
-    /// The number they're texted at: none for someone unmatched, or with no number.
-    pub number: Option<String>,
-    /// When their shift starts, in minutes after midnight.
-    pub start_minute: i64,
+    pub numbers: Vec<(Contact, String)>,
+    pub accounts: Vec<Contact>,
+    pub shifts: usize,
     pub words: Words,
+    backup: bool,
 }
 
-/// Everyone on a published shift on `day`, backups too with `backups`: none while Schedules is
-/// off for the DSP or has read no schedule holding the day.
+impl Recipient {
+    pub fn body(&self, message: &str) -> String {
+        let body = written(message, &self.words);
+        if self.backup {
+            if message == super::templates::SHIFT_REMINDER.message {
+                format!(
+                    "Hi {}, you're a backup tomorrow, {} at {}.",
+                    self.words.first_name, self.words.day, self.words.shift_start
+                )
+            } else {
+                format!("Backup: {body}")
+            }
+        } else {
+            body
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Period {
+    pub first: Date,
+    pub last: Date,
+}
+impl Period {
+    pub fn after(day: Date, weekly: bool) -> Self {
+        if weekly {
+            let first = day + (7 - i64::from(day.weekday().to_sunday_zero_offset())).days();
+            Self {
+                first,
+                last: first + 6.days(),
+            }
+        } else {
+            let first = day + 1.day();
+            Self { first, last: first }
+        }
+    }
+}
+
+fn lines(period: Period, shifts: &[(Date, Shift)], options: &Options) -> String {
+    let mut rows = Vec::new();
+    for offset in 0..7 {
+        let date = period.first + offset.days();
+        let label = date.strftime("%a %-d");
+        let mut found = false;
+        for (_, shift) in shifts.iter().filter(|(day, _)| *day == date) {
+            found = true;
+            let mut row = format!("{label} - {}", time_of_day(shift.start_minute));
+            if options.names && !shift.shift_name.is_empty() {
+                row.push_str(" - ");
+                row.push_str(&shift.shift_name);
+            }
+            if shift.kind == Kind::Backup {
+                row.push_str(" (Backup)");
+            }
+            rows.push(row);
+        }
+        if !found && options.days_off {
+            rows.push(format!("{label} - Off"));
+        }
+    }
+    rows.join("\n")
+}
+
 pub fn scheduled(
     db: &Store,
     state: &State,
     dsp: &str,
-    day: Date,
+    period: Period,
     backups: bool,
+    options: &Options,
 ) -> Result<Option<Audience>> {
     let Some(reader) = shifts::for_dsp(db, dsp)? else {
         return Ok(None);
     };
-    let Some(read) = reader.day(db, dsp, &day.to_string())? else {
-        return Ok(None);
-    };
+    let weekly = period.first != period.last;
     let everyone = people::everyone(db, state, dsp)?;
-    let mut seen = BTreeSet::new();
-    let people = read
-        .shifts
+    let mut groups: Vec<Vec<(Date, Shift)>> = Vec::new();
+    let mut index = HashMap::new();
+    let mut read_at = None;
+    let mut incomplete = false;
+    for offset in 0..if weekly { 7 } else { 1 } {
+        let day = period.first + offset.days();
+        let Some(read) = reader.day(db, dsp, &day.to_string())? else {
+            return Ok(None);
+        };
+        if read_at
+            .replace(read.read_at)
+            .is_some_and(|at| at != read.read_at)
+        {
+            return Ok(None);
+        }
+        for shift in read.shifts {
+            if shift.kind == Kind::Off {
+                continue;
+            }
+            if !shift.published {
+                incomplete |= weekly;
+                continue;
+            }
+            if !backups && shift.kind == Kind::Backup {
+                continue;
+            }
+            let code = everyone
+                .holding(reader.source(), &shift.driver_id)
+                .map(|p| &p.code);
+            let key = (code.is_some(), code.unwrap_or(&shift.driver_id).clone());
+            let at = *index.entry(key).or_insert_with(|| {
+                groups.push(Vec::new());
+                groups.len() - 1
+            });
+            groups[at].push((day, shift));
+        }
+    }
+    let workspaces = super::delivery::workspaces(db, dsp)?;
+    let people = groups
         .into_iter()
-        .filter(|shift| {
-            shift.published
-                && (shift.kind == Kind::Working || (backups && shift.kind == Kind::Backup))
-        })
-        // The earliest of a driver's shifts, as they come in that order.
-        .filter(|shift| seen.insert(shift.driver_id.clone()))
-        .map(|shift| {
+        .map(|group| {
+            let (date, shift) = group
+                .iter()
+                .find(|(_, s)| s.kind == Kind::Working)
+                .unwrap_or(&group[0]);
             let person = everyone.holding(reader.source(), &shift.driver_id);
             let name = person
-                .map(|person| person.name.clone())
-                .or(shift.driver_name)
-                .unwrap_or_else(|| "Unknown driver".to_owned());
-            Recipient {
-                code: person.map(|person| person.code.clone()),
-                photo: person.and_then(|person| person.photo.clone()),
-                number: person.and_then(|person| person.phones.first().cloned()),
-                start_minute: shift.start_minute,
-                words: Words {
-                    first_name: first_name(&name),
-                    day: day_name(day),
-                    shift_start: time_of_day(shift.start_minute),
-                    shift_name: shift.shift_name,
+                .map(|p| p.name.clone())
+                .or_else(|| shift.driver_name.clone())
+                .unwrap_or_else(|| "Unknown driver".into());
+            let numbers = person
+                .into_iter()
+                .flat_map(|p| &p.phones)
+                .filter(|n| everyone.by_phone(n).len() == 1)
+                .map(|n| {
+                    let digits: String = n.chars().filter(char::is_ascii_digit).collect();
+                    let label = format!("••• {}", &digits[digits.len().saturating_sub(4)..]);
+                    (
+                        Contact {
+                            id: crypto::sha(format!("{dsp}:{digits}")),
+                            label,
+                            team: String::new(),
+                        },
+                        n.clone(),
+                    )
+                })
+                .collect();
+            let accounts = person.map(|p| accounts(p, &workspaces)).unwrap_or_default();
+            let words = Words {
+                first_name: first_name(&name),
+                day: day_name(*date),
+                shift_start: time_of_day(shift.start_minute),
+                shift_name: shift.shift_name.clone(),
+                week_dates: format!(
+                    "{} - {}",
+                    period.first.strftime("%b %-d"),
+                    period.last.strftime("%b %-d")
+                ),
+                weekly_schedule: if weekly {
+                    lines(period, &group, options)
+                } else {
+                    String::new()
                 },
+            };
+            Recipient {
                 name,
+                code: person.map(|p| p.code.clone()),
+                photo: person.and_then(|p| p.photo.clone()),
+                numbers,
+                accounts,
+                shifts: group.len(),
+                words,
+                backup: !weekly && shift.kind == Kind::Backup,
             }
         })
-        .collect();
+        .collect::<Vec<_>>();
     Ok(Some(Audience {
-        read_at: read.read_at,
+        read_at: read_at.unwrap_or_default(),
+        incomplete: incomplete || weekly && people.is_empty(),
         people,
     }))
+}
+
+fn accounts(person: &people::Person, teams: &[ChatWorkspace]) -> Vec<Contact> {
+    let mut found = Vec::new();
+    for id in person
+        .ids
+        .iter()
+        .filter(|(source, _)| source.as_str() == "slack")
+        .flat_map(|(_, ids)| ids)
+    {
+        let Some((team, user)) = id.split_once(':') else {
+            continue;
+        };
+        if let Some(member) = teams
+            .iter()
+            .find(|t| t.id == team)
+            .and_then(|t| t.members.iter().find(|m| m.id == user))
+        {
+            found.push(Contact {
+                id: user.into(),
+                team: team.into(),
+                label: member.name.clone(),
+            });
+        }
+    }
+    found
 }

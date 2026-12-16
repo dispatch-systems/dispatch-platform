@@ -1,3 +1,6 @@
+import { collectNow } from '../../../../core/collection/tests/support/collect.js';
+import { collectRoster } from '../../../driver_profiles/tests/support/roster.js';
+import { connect } from '../../../slack/tests/support/slack.js';
 import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
 
 // The seeded DSP has every feature switched on, its owner holds every permission, and it starts
@@ -16,7 +19,11 @@ test('an automation is made from a template, and the list shows it switched on',
 
   await page.getByRole('button', { name: 'New automation' }).first().click();
   await expect(page.getByRole('heading', { name: 'New automation', level: 1 })).toBeVisible();
-  await page.getByRole('button', { name: 'Use' }).click();
+  await page
+    .getByRole('article')
+    .filter({ hasText: 'Shift reminder' })
+    .getByRole('button', { name: 'Use' })
+    .click();
   await expect(page.getByRole('heading', { name: 'Shift reminder', level: 1 })).toBeVisible();
   // With nobody scheduled tomorrow, the message reads as one example text.
   await expect(
@@ -48,7 +55,11 @@ test('an editor with changes asks before it is left, by its own Back or the brow
   await openDsp(page, 'Northline Logistics');
   await page.getByRole('link', { name: 'Automations', exact: true }).click();
   await page.getByRole('button', { name: 'New automation' }).first().click();
-  await page.getByRole('button', { name: 'Use' }).click();
+  await page
+    .getByRole('article')
+    .filter({ hasText: 'Shift reminder' })
+    .getByRole('button', { name: 'Use' })
+    .click();
   const editor = page.getByRole('heading', { name: 'Shift reminder', level: 1 });
   await expect(editor).toBeVisible();
   const asks = page.getByRole('dialog', { name: 'Save changes?' });
@@ -56,7 +67,11 @@ test('an editor with changes asks before it is left, by its own Back or the brow
   // Unchanged, Back just goes; changed, it asks, and Discard goes on.
   await page.getByRole('button', { name: 'Back' }).click();
   await expect(page.getByRole('heading', { name: 'New automation', level: 1 })).toBeVisible();
-  await page.getByRole('button', { name: 'Use' }).click();
+  await page
+    .getByRole('article')
+    .filter({ hasText: 'Shift reminder' })
+    .getByRole('button', { name: 'Use' })
+    .click();
   await page.getByRole('combobox', { name: 'To' }).selectOption('backups');
   await page.getByRole('button', { name: 'Back' }).click();
   await expect(asks).toBeVisible();
@@ -64,7 +79,11 @@ test('an editor with changes asks before it is left, by its own Back or the brow
   await expect(page.getByRole('heading', { name: 'New automation', level: 1 })).toBeVisible();
 
   // The browser's Back asks too, and Save keeps what was written.
-  await page.getByRole('button', { name: 'Use' }).click();
+  await page
+    .getByRole('article')
+    .filter({ hasText: 'Shift reminder' })
+    .getByRole('button', { name: 'Use' })
+    .click();
   await page.getByRole('combobox', { name: 'To' }).selectOption('backups');
   await page.goBack();
   await expect(asks).toBeVisible();
@@ -73,4 +92,37 @@ test('an editor with changes asks before it is left, by its own Back or the brow
   await expect(asks).toBeHidden();
   await page.getByRole('link', { name: 'Automations', exact: true }).click();
   await expect(page.getByText('Everyone scheduled tomorrow and backups')).toBeVisible();
+});
+
+test('a weekly schedule routes one driver by SMS without changing the Slack default', async ({
+  page,
+  dispatch,
+}) => {
+  const owner = await dispatch.client();
+  await collectRoster(owner);
+  await collectNow(owner, 'shifts', 'week');
+  await connect(owner);
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Automations', exact: true }).click();
+  await page.getByRole('button', { name: 'New automation' }).first().click();
+  await page
+    .getByRole('article')
+    .filter({ hasText: 'Weekly schedule' })
+    .getByRole('button', { name: 'Use' })
+    .click();
+  await page.getByRole('button', { name: 'Slack DM' }).click();
+  const driver = page.getByRole('button', { name: /Jordan Ellis/ });
+  await expect(driver).toContainText('Slack');
+  await driver.click();
+  const sidebar = page.getByRole('complementary').filter({ has: driver });
+  await sidebar.getByRole('button', { name: 'Customize' }).click();
+  await sidebar.getByRole('button', { name: 'Text (SMS)' }).click();
+  await expect(driver).toContainText('SMS');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Weekly schedule', exact: true }).click();
+  await expect(driver).toContainText('SMS');
+  await driver.click();
+  await sidebar.getByRole('button', { name: 'Use default' }).click();
+  await expect(driver).toContainText('Slack');
 });

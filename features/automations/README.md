@@ -1,71 +1,54 @@
 # Automations
 
-Texts a DSP sets up once and Dispatch then sends by itself. Each automation is made from a
-template, which says whom it goes to and which words its message can carry; the DSP writes the
-message, picks the time and which of its connected phones sends it, and switches it on. The first template is the **Shift reminder**: every
-day, at the time set, it texts everyone scheduled tomorrow.
+A DSP sets up private schedule messages once in Automations. **Shift reminder** runs
+daily for tomorrow. **Weekly schedule** runs on a chosen weekday for the following
+Sunday through Saturday. Both use the DSP's timezone. Each automation has its own
+message, delivery settings and History, with one row per person.
 
-- **Switch:** `automations`, off for every DSP until the platform owner switches it on. It
-  depends on no feature: without Schedules or Dispatch Phone on, a run is skipped and says why.
-- **Permissions:** `automations.view`, to see the automations and how each run went, and
-  `automations.manage`, which implies it, to make, change, switch and delete them. Only
-  owners hold them until a role grants them. A test is a text the member writes to a number
-  they choose, so it also takes what texting from that phone by hand takes, as Dispatch Phone
-  says (`may_text`): refused as `automations_test_refused` otherwise.
-- **API:** `GET /api/dsp/automations` (the automations with each one's latest run, the
-  templates, and the DSP's connected phones), `GET /api/dsp/automations/preview` (whom a message would go to tomorrow and how it
-  reads to each), `GET /api/dsp/automations/{id}/runs` (its latest 30 runs, text by text), and,
-  behind `automations.manage`, `POST /api/dsp/automations`, `/test` (the message to one number,
-  from a connected phone the member may text from, written with the sample's words), `/{id}/save`
-  and `/{id}/delete`.
-- **Reads:** who is scheduled on a day from Schedules' `ScheduledShifts` contract, each driver's
-  name, picture and phone number from the people directory, and the DSP's connected phones and how each text went from
-  Dispatch Phone's `AutomatedTexts` contract, which is also what sends them. It names neither feature.
-- **Data:** in each DSP's own database:
-  - `automations`, each one's template, name, whether it's on, its time of day, whether backups
-    get it, the phone it sends from (`phone`, Dispatch Phone's ID for it, empty until one is
-    chosen), its message, and `since`, the moment it was last switched on or its time changed.
-  - `automations_runs`, one per automation and day it was due: `reading`, `sent` or `skipped`
-    with the reason.
-  - `automations_texts`, each person a run wrote to, with the text as it read to them, or why
-    they were left out (`no_number`, `refused`). Its key is the one Dispatch Phone knows the
-    text by.
-- **Page:** Automations, in a DSP's sidebar: the list, the templates, an automation's Setup and
-  its History.
-- **Audit:** every add, change, switch, delete and test, and every run sent or skipped, under
-  `automations.`. A test's keeps the number it went to and the phone it went from.
+- Optional switch `automations`. Owners can grant `automations.view` for the list,
+  preview and last 30 runs, or `automations.manage` for setup, switching, deletion
+  and test sends. A test uses sample words and also needs the chosen phone's
+  `may_text` permission or `communications.use` for an active Slack member.
+- `GET /api/dsp/automations` returns templates, automations, connected phones and
+  workspaces. Under it, GET `/preview` reads the schedule, GET `/{id}/runs` reads
+  history. POST to the base creates, `/{id}/save` edits, `/{id}/delete` removes and
+  `/test` queues a single test. Setup, tests and run results are audited.
+- In each DSP database, `automations` keeps the template, settings, time, message
+  and when it became due. Migration 2 adds `options` for the weekday, formatting,
+  default delivery and per-person overrides. Existing reminders keep their phone.
+  `automations_runs` keeps the run's day and status. `automations_texts` keeps each
+  message, channel, unique request key and any reason for skipping a recipient.
+  Communications owns delivery and provides the current outcome.
 
-## A run
+## Delivery
 
-A pass every minute looks at each switched-on automation of each DSP that has the feature.
+The default can be SMS from a specific connected phone, a Slack DM in one workspace
+under the chosen app display name, or Slack with SMS fallback. Customize replaces
+the default for that driver on this automation until Use default restores it.
+Selections use the directory person's code. Personal numbers in the preview show
+only the last four digits. A selected number must still belong to the same person
+at send time. Shared numbers are excluded. A Slack destination must be an active
+account matched to the driver in the selected workspace. Fallback applies only
+when no account matches. An ambiguous account, removed pinned account, unavailable
+workspace or uncertain Slack delivery never triggers a second message.
 
-- An automation is due on a day once its time has come where the DSP is (its timezone), and it
-  has run at most once for that day (`UNIQUE(automation_id, day)`). A time that came before
-  `since` is not owed, so switching one on at 7 PM doesn't send 6 PM's texts.
-- A run that could not start within 30 minutes of its time is skipped as `missed`: a reminder
-  sent hours late, after the server was down, is worse than none.
-- Before anything is sent, Schedules is asked to read the schedule again, and the run waits as
-  `reading` until Schedules holds a read newer than the run's start. After 15 minutes without
-  one it is skipped (`schedule_not_read`): it never sends from a schedule it couldn't refresh.
-  Switched off while it waits, it is skipped (`turned_off`) and writes to nobody.
-- A run's texts are asked for and kept in one transaction with its end, so one cut short, as by
-  a restart, is sent whole on the next pass and nobody is written to twice or left out. A run
-  that can't carry on holds no other back.
-- It is skipped before reading when Schedules is off (`schedules_off`), Dispatch Phone is off
-  (`phone_off`) or its phone is one the DSP has connected no more (`no_phone`), or the read can't be asked for (the
-  reason is Schedules' own error code, such as `connection_required`).
-- It goes to drivers on a published shift tomorrow, and to backups when the automation says so,
-  once each, by their earliest shift. Someone with no phone number is kept in the run as left
-  out, so History shows them.
-- Every text of a run goes from the automation's phone, and never from another: drivers get it
-  from the number the DSP chose, and their replies go to that phone's conversations. A phone
-  only offline is waited for: Dispatch Phone is given two hours to hand it each text, after
-  which the text fails there, as offline or too late.
-- One switched on names a connected phone (`automations_no_phone` otherwise); one off may name
-  none yet, or one removed since, so it can still be changed and switched off.
+## Scheduled runs
 
-## Words
+Every minute, a pass checks enabled automations. Times before enabling or rescheduling
+are ignored. A run starts at most once per local day and skips if over 30 minutes late.
+A weekly run already sent for that week is not repeated after changing weekdays.
+The run asks `scheduled_shifts` for a fresh read, waiting up to 15 minutes. A weekly
+send needs all seven days from one read, no unpublished work or backup assignments,
+and at least one included shift. A read cannot detect assignments absent from the
+source. Turning off an automation while it waits cancels that run.
 
-A message carries words in braces, `{first_name}`, `{day}`, `{shift_start}`, `{shift_name}`,
-which each person's text fills in. The editor shows them as chips; a template lists the ones it
-offers. A message is at most 600 characters as written.
+Only published working shifts and opted-in backups count. A daily reminder uses the
+first regular shift, otherwise the first backup, identified as a backup. A weekly
+message lists all included shifts by date and time, optionally with names and days
+off. The message can contain up to 600 characters before substitution. Both offer
+`{first_name}`. Daily adds `{day}`, `{shift_start}`, `{shift_name}`. Weekly adds
+`{week_dates}` and `{weekly_schedule}`.
+
+Requests through `automated_texts` and run completion share a transaction. The
+delivery deadline is two hours after queueing. History distinguishes SMS, Slack
+and SMS fallback, including skipped and failed recipients. Slack acceptance is Sent.

@@ -3,7 +3,10 @@
 mod api;
 mod backend;
 
-use dispatch_core::db::{Kind, Migration, OwnMigrations, migrations::Apply::Sql};
+use dispatch_core::db::{
+    Kind, Migration, OwnMigrations,
+    migrations::Apply::{Code, Sql},
+};
 use dispatch_core::manifest::{Audit, Feature, feature, optional, perm};
 use dispatch_core::tenancy::api::audit::AuditArea::Schedules;
 
@@ -23,11 +26,18 @@ pub const FEATURE: Feature = Feature {
     )],
     own_migrations: &[OwnMigrations {
         kind: Kind::DSP,
-        list: &[Migration {
-            id: 1,
-            name: "automations",
-            apply: Sql(include_str!("migrations/dsp/0001_automations.sql")),
-        }],
+        list: &[
+            Migration {
+                id: 1,
+                name: "automations",
+                apply: Sql(include_str!("migrations/dsp/0001_automations.sql")),
+            },
+            Migration {
+                id: 2,
+                name: "delivery",
+                apply: Code(backend::storage::add_delivery),
+            },
+        ],
     }],
     maintenance: &[backend::runs::MAINTENANCE],
     demo: Some(backend::demo),
@@ -45,6 +55,12 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
     dispatch_core::typescript!(
         cfg,
         AutomationsOverview,
+        Options,
+        Destination,
+        Override,
+        Method,
+        Workspace,
+        Contact,
         Automation,
         LastRun,
         Phone,

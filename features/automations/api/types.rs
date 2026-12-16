@@ -12,6 +12,8 @@ pub struct AutomationsOverview {
     pub templates: Vec<Template>,
     /// The DSP's connected phones, one of which an automation sends from.
     pub phones: Vec<Phone>,
+    pub workspaces: Vec<Workspace>,
+    pub may_chat: bool,
 }
 
 /// One of the DSP's connected phones.
@@ -43,6 +45,7 @@ pub struct Automation {
     pub backups: bool,
     /// The connected phone it sends from, by its ID: empty with none chosen.
     pub phone: String,
+    pub options: Options,
     pub message: String,
     /// When it sends next, in milliseconds: none while it's off.
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
@@ -64,6 +67,9 @@ pub struct LastRun {
     /// How many it asked Dispatch Phone to text, of how many were scheduled.
     pub asked: usize,
     pub total: usize,
+    pub delivered: usize,
+    pub failed: usize,
+    pub sent: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -113,6 +119,8 @@ pub struct Preview {
     pub day: String,
     /// Whether Schedules has read a schedule holding it: `people` is empty while it hasn't.
     pub read: bool,
+    pub incomplete: bool,
+    pub end: String,
     pub people: Vec<PreviewPerson>,
     /// How the message reads with the sample's words, shown while `people` is empty.
     pub example: String,
@@ -130,6 +138,9 @@ pub struct PreviewPerson {
     pub start: String,
     /// Whether the DSP has a number to text them at.
     pub has_number: bool,
+    pub numbers: Vec<Contact>,
+    pub accounts: Vec<Contact>,
+    pub shifts: usize,
     pub text: String,
 }
 
@@ -163,6 +174,7 @@ pub struct SentText {
     pub name: String,
     pub body: String,
     pub outcome: TextOutcome,
+    pub channel: String,
     /// Why it failed, as Dispatch Phone says.
     pub reason: Option<String>,
 }
@@ -183,4 +195,69 @@ pub enum TextOutcome {
     Refused,
     /// Dispatch Phone is off, so how it went can't be read.
     Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct Options {
+    pub weekday: u8,
+    pub names: bool,
+    pub days_off: bool,
+    pub delivery: Destination,
+    pub overrides: Vec<Override>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Destination {
+    pub method: Method,
+    pub team: String,
+    pub sender: String,
+    pub phone: String,
+    pub number: String,
+    pub account: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Override {
+    pub code: String,
+    pub delivery: Destination,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum Method {
+    #[default]
+    Sms,
+    Slack,
+    Fallback,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Workspace {
+    pub id: String,
+    pub name: String,
+    pub members: Vec<Contact>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Contact {
+    pub id: String,
+    pub label: String,
+    pub team: String,
 }

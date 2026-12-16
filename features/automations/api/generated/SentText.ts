@@ -4,7 +4,7 @@ import type { TextOutcome } from "./TextOutcome";
 /**
  * Someone a run wrote to, and how their text went.
  */
-export type SentText = { name: string, body: string, outcome: TextOutcome,
+export type SentText = { name: string, body: string, outcome: TextOutcome, channel: string,
 /**
  * Why it failed, as Dispatch Phone says.
  */

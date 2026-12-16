@@ -17,7 +17,7 @@ use dispatch_core::{
     db::{Store, now},
     foundation::clock,
 };
-use jiff::civil::Date;
+
 use std::collections::HashMap;
 
 /// The most runs an automation's history lists.
@@ -27,6 +27,8 @@ const MOST_RUNS: usize = 30;
 pub fn sample() -> Words {
     Words {
         first_name: "Aisha".into(),
+        week_dates: "Dec 20-26".into(),
+        weekly_schedule: "Sun 20 - 10:30 AM\nMon 21 - 10:30 AM\nWed 23 - 10:30 AM".into(),
         day: "Thursday".into(),
         shift_start: "10:20 AM".into(),
         shift_name: "Morning".into(),
@@ -69,11 +71,23 @@ pub fn shown(
     let at = now();
     let today = clock::day(&zone, at);
     let next_at = if kept.enabled {
-        let time = sends_at(&zone, today, &kept.send_at)?;
+        let mut due = super::runs::next_day(&kept, today);
+        if super::runs::already_sent(db, dsp, &kept, due)?
+            || db
+                .automation_run_on(dsp, &kept.id, &due.to_string())?
+                .is_some()
+        {
+            due = super::runs::next_day(&kept, day_after(due)?);
+        }
+        let time = sends_at(&zone, due, &kept.send_at)?;
         Some(if time > at {
             time
         } else {
-            sends_at(&zone, day_after(today)?, &kept.send_at)?
+            sends_at(
+                &zone,
+                super::runs::next_day(&kept, day_after(today)?),
+                &kept.send_at,
+            )?
         })
     } else {
         None
@@ -82,12 +96,25 @@ pub fn shown(
         None => None,
         Some(run) => {
             let texts = db.automation_texts(dsp, &run.id)?;
+            let outcomes = results(db, dsp, &kept.id, &texts)?;
             Some(LastRun {
                 day: run.day.clone(),
                 status: status(&run.status),
                 reason: run.reason.clone(),
                 asked: texts.iter().filter(|text| text.left_out.is_none()).count(),
                 total: texts.len(),
+                delivered: outcomes
+                    .values()
+                    .filter(|o| matches!(o, Outcome::Delivered))
+                    .count(),
+                sent: outcomes
+                    .values()
+                    .filter(|o| matches!(o, Outcome::Sent))
+                    .count(),
+                failed: outcomes
+                    .values()
+                    .filter(|o| matches!(o, Outcome::Failed(_)))
+                    .count(),
             })
         }
     };
@@ -99,6 +126,7 @@ pub fn shown(
         send_at: kept.send_at,
         backups: kept.backups,
         phone: kept.phone,
+        options: kept.options,
         message: kept.message,
         next_at,
         last,
@@ -124,6 +152,26 @@ pub fn overview(db: &Store, c: &Context) -> Result<AutomationsOverview> {
         automations,
         templates: TEMPLATES.iter().map(|each| template(each)).collect(),
         phones: phones(db, c)?,
+        may_chat: c.can("communications.use"),
+        workspaces: super::delivery::workspaces(db, dsp)?
+            .into_iter()
+            .map(|t| crate::api::types::Workspace {
+                id: t.id,
+                name: t.name,
+                members: if c.can("communications.use") && c.can("automations.manage") {
+                    t.members
+                        .into_iter()
+                        .map(|m| crate::api::types::Contact {
+                            id: m.id,
+                            label: m.name,
+                            team: String::new(),
+                        })
+                        .collect()
+                } else {
+                    vec![]
+                },
+            })
+            .collect(),
     })
 }
 
@@ -146,66 +194,82 @@ pub fn phones(db: &Store, c: &Context) -> Result<Vec<Phone>> {
     sender.phones(db, dsp)?.into_iter().map(shown).collect()
 }
 
-/// Tomorrow where the DSP is.
-pub fn tomorrow(db: &Store, dsp: &str) -> Result<Date> {
-    day_after(clock::day(&zone(db, dsp)?, now()))
-}
-
-/// Whom `message` would go to tomorrow, and how it would read to each.
 pub fn preview(
     db: &Store,
     state: &State,
     dsp: &str,
     message: &str,
     backups: bool,
+    template: &str,
+    options: &crate::api::types::Options,
 ) -> Result<Preview> {
-    let day = tomorrow(db, dsp)?;
-    let audience = audience::scheduled(db, state, dsp, day, backups)?;
+    let today = clock::day(&zone(db, dsp)?, now());
+    let period = audience::Period::after(today, template == super::templates::WEEKLY.id);
+    let audience = audience::scheduled(db, state, dsp, period, backups, options)?;
     Ok(Preview {
-        day: day.to_string(),
+        day: period.first.to_string(),
+        end: period.last.to_string(),
+        incomplete: audience.as_ref().is_some_and(|a| a.incomplete),
         read: audience.is_some(),
         people: audience
-            .map(|audience| audience.people)
+            .map(|a| a.people)
             .unwrap_or_default()
             .into_iter()
-            .map(|person| PreviewPerson {
-                text: written(message, &person.words),
-                start: person.words.shift_start,
-                has_number: person.number.is_some(),
-                name: person.name,
-                code: person.code,
-                photo: person.photo,
+            .map(|p| PreviewPerson {
+                text: p.body(message),
+                start: p.words.shift_start,
+                has_number: !p.numbers.is_empty(),
+                numbers: p.numbers.into_iter().map(|(c, _)| c).collect(),
+                accounts: p.accounts,
+                shifts: p.shifts,
+                name: p.name,
+                code: p.code,
+                photo: p.photo,
             })
             .collect(),
         example: written(message, &sample()),
     })
 }
 
+fn results(
+    db: &Store,
+    dsp: &str,
+    automation: &str,
+    kept: &[storage::Text],
+) -> Result<HashMap<String, Outcome>> {
+    let Some(sender) = texts::for_dsp(db, dsp)? else {
+        return Ok(HashMap::new());
+    };
+    let (chat, sms): (Vec<_>, Vec<_>) = kept
+        .iter()
+        .filter(|t| t.left_out.is_none())
+        .partition(|t| t.channel == "slack");
+    let keys =
+        |rows: Vec<&storage::Text>| rows.into_iter().map(|t| t.key.clone()).collect::<Vec<_>>();
+    let mut outcomes = HashMap::new();
+    if !sms.is_empty() {
+        outcomes.extend(sender.outcomes(db, dsp, automation, &keys(sms))?);
+    }
+    if !chat.is_empty() {
+        outcomes.extend(sender.chat_outcomes(db, dsp, automation, &keys(chat))?);
+    }
+    Ok(outcomes)
+}
+
 /// The automation's latest runs, with how each one's texts went, as Dispatch Phone says now.
 pub fn history(db: &Store, dsp: &str, automation: &str) -> Result<History> {
     db.automation(dsp, automation)?;
-    let sender = texts::for_dsp(db, dsp)?;
+
     let mut runs = Vec::new();
     for run in db.automation_runs(dsp, automation, MOST_RUNS)? {
         let kept = db.automation_texts(dsp, &run.id)?;
-        let keys: Vec<String> = kept
-            .iter()
-            .filter(|text| text.left_out.is_none())
-            .map(|text| text.key.clone())
-            .collect();
-        let mut went: HashMap<String, Outcome> = match sender {
-            Some(sender) => sender
-                .outcomes(db, dsp, automation, &keys)?
-                .into_iter()
-                .collect(),
-            None => HashMap::new(),
-        };
+        let mut went = results(db, dsp, automation, &kept)?;
         let texts = kept
             .into_iter()
             .map(|text| {
                 let (outcome, reason) = match (text.left_out.as_deref(), went.remove(&text.key)) {
                     (Some("no_number"), _) => (TextOutcome::NoNumber, None),
-                    (Some(_), _) => (TextOutcome::Refused, None),
+                    (Some(why), _) => (TextOutcome::Refused, Some(why.to_owned())),
                     (None, None) => (TextOutcome::Unknown, None),
                     (None, Some(Outcome::Waiting)) => (TextOutcome::Waiting, None),
                     (None, Some(Outcome::Sending)) => (TextOutcome::Sending, None),
@@ -216,6 +280,7 @@ pub fn history(db: &Store, dsp: &str, automation: &str) -> Result<History> {
                 SentText {
                     name: text.name,
                     body: text.body,
+                    channel: text.channel,
                     outcome,
                     reason,
                 }

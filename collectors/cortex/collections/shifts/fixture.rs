@@ -10,8 +10,8 @@ use serde_json::json;
 type Day = Option<(&'static str, i64, &'static str)>;
 const ROSTER: [(&str, &str, [Day; 7]); 4] = [
     (
-        "A1FIXTURE00001",
-        "Avery Example",
+        "driver-1",
+        "Jordan Ellis",
         [
             None,
             Some(("Standard Parcel", 600, "PRIMARY")),
@@ -23,8 +23,8 @@ const ROSTER: [(&str, &str, [Day; 7]); 4] = [
         ],
     ),
     (
-        "A1FIXTURE00002",
-        "Blake Example",
+        "driver-4",
+        "Cam Hayes",
         [
             Some(("Standard Parcel", 630, "PRIMARY")),
             Some(("Standard Parcel", 630, "PRIMARY")),
@@ -36,8 +36,8 @@ const ROSTER: [(&str, &str, [Day; 7]); 4] = [
         ],
     ),
     (
-        "A1FIXTURE00003",
-        "Casey Example",
+        "driver-5",
+        "Casey Rivera",
         [
             Some(("Nursery Route", 660, "PRIMARY")),
             None,
@@ -49,8 +49,8 @@ const ROSTER: [(&str, &str, [Day; 7]); 4] = [
         ],
     ),
     (
-        "A1FIXTURE00004",
-        "Drew Example",
+        "driver-2",
+        "Morgan Reed",
         [
             None,
             Some(("Dispatcher AM", 420, "PRIMARY")),

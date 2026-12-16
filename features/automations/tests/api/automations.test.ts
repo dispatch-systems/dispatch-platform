@@ -107,3 +107,52 @@ test('an automation is made from a template, changed, tested, switched and delet
   assert.deepEqual((await owner.get(route)).value.automations, kept);
   assert.equal((await owner.get(`${route}/${added.value.id}/runs`)).status, 404);
 });
+
+test('weekly delivery preserves overrides on edit and refuses unknown Slack workspaces', async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const owner = await f.client();
+  const north = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
+  await owner.select(north.id);
+  const { phones, templates } = await owner.read(route);
+  const weekly = templates.find((t: { id: string }) => t.id === 'weekly_schedule');
+  const delivery = {
+    method: 'sms',
+    team: '',
+    phone: phones[0].id,
+    sender: 'Scheduling',
+    account: '',
+    number: '',
+  };
+  const options = {
+    weekday: 5,
+    names: true,
+    daysOff: false,
+    delivery,
+    overrides: [{ code: 'AB', delivery: { ...delivery, number: 'unavailable' } }],
+  };
+  const input = {
+    options,
+    enabled: true,
+    sendAt: '18:00',
+    backups: true,
+    phone: delivery.phone,
+    message: weekly.message,
+  };
+  const create = (value: typeof options) =>
+    owner.post(route, { ...input, options: value, template: weekly.id });
+  assert.equal((await create({ ...options, weekday: 7 })).status, 400);
+  assert.equal(
+    (await create({ ...options, delivery: { ...delivery, method: 'slack', team: 'Tmissing' } }))
+      .status,
+    409,
+  );
+  const saved = await create(options);
+  assert.equal(saved.status, 201, saved.body);
+  assert.deepEqual(saved.value.options, options);
+  const edit = await owner.post(route + '/' + saved.value.id + '/save', {
+    ...input,
+    enabled: false,
+  });
+  assert.deepEqual(edit.value.options, options);
+});

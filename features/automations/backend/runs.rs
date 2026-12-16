@@ -4,8 +4,11 @@
 //! can't is skipped, and says why.
 use super::{
     DOMAIN,
+    audience::Period,
     audience::{self, Audience},
+    delivery::Delivery,
     storage::{Automation, AutomationsStore, Run, SENT, SKIPPED, Text},
+    templates::WEEKLY,
     templates::{Words, minutes, written},
 };
 use dispatch_communications_contract::{self as texts, Asked, Phone, Unready};
@@ -55,6 +58,28 @@ pub fn zone(db: &Store, dsp: &str) -> Result<TimeZone> {
     clock::zone(&db.find_dsp(dsp)?.timezone)
 }
 
+pub fn on_day(a: &Automation, day: Date) -> bool {
+    a.template != WEEKLY.id || day.weekday().to_sunday_zero_offset() == a.options.weekday as i8
+}
+pub fn next_day(a: &Automation, today: Date) -> Date {
+    if a.template != WEEKLY.id {
+        return today;
+    }
+    let offset = (i64::from(a.options.weekday)
+        - i64::from(today.weekday().to_sunday_zero_offset()))
+    .rem_euclid(7);
+    today + offset.days()
+}
+/// A change of weekday must not send a second copy for this same Sunday–Saturday week.
+pub fn already_sent(db: &Store, dsp: &str, a: &Automation, day: Date) -> Result<bool> {
+    if a.template != WEEKLY.id {
+        return Ok(false);
+    }
+    let start = day - i64::from(day.weekday().to_sunday_zero_offset()).days();
+    Ok(db.automation_runs(dsp, &a.id, 7)?.iter().any(|run| {
+        run.status == SENT && run.day >= start.to_string() && run.day <= day.to_string()
+    }))
+}
 /// What's owed of a DSP's at some moment.
 struct Owed {
     /// The day it is there.
@@ -71,12 +96,15 @@ fn owed(db: &Store, dsp: &str, at: i64) -> Result<Owed> {
     let today = clock::day(&zone, at);
     let mut due = Vec::new();
     for automation in db.automations(dsp)? {
-        if !automation.enabled {
+        if !automation.enabled || !on_day(&automation, today) {
             continue;
         }
         let time = sends_at(&zone, today, &automation.send_at)?;
         let ran = || db.automation_run_on(dsp, &automation.id, &today.to_string());
-        if (automation.since..=at).contains(&time) && ran()?.is_none() {
+        if (automation.since..=at).contains(&time)
+            && ran()?.is_none()
+            && !already_sent(db, dsp, &automation, today)?
+        {
             due.push((automation, time));
         }
     }
@@ -120,7 +148,10 @@ fn start(
             (_, None) => Some("phone_off".to_owned()),
             (Some(reader), Some(sender)) => {
                 // A phone only offline is waited for: its texts have `SEND_WITHIN_MS` to go.
-                if sender.unready(db, dsp, &automation.phone)? == Some(Unready::NoPhone) {
+                if automation.options.delivery.method == crate::api::types::Method::Sms
+                    && automation.options.overrides.is_empty()
+                    && sender.unready(db, dsp, &automation.phone)? == Some(Unready::NoPhone)
+                {
                     Some("no_phone".to_owned())
                 } else {
                     let asked = reader.read_again(db, dsp, &run.id);
@@ -143,10 +174,22 @@ fn carry_on(db: &Store, state: &State, dsp: &str, run: &Run, at: i64) -> Result<
     if !automation.enabled {
         return skip(db, dsp, &automation, run, "turned_off");
     }
-    let tomorrow = day_after(clock::date(&run.day)?)?;
-    let read = audience::scheduled(db, state, dsp, tomorrow, automation.backups)?
-        .filter(|audience| audience.read_at >= run.started_at);
+    let day = clock::date(&run.day)?;
+    if automation.since > run.started_at || !on_day(&automation, day) {
+        return skip(db, dsp, &automation, run, "rescheduled");
+    }
+    let period = Period::after(day, automation.template == WEEKLY.id);
+    let read = audience::scheduled(
+        db,
+        state,
+        dsp,
+        period,
+        automation.backups,
+        &automation.options,
+    )?
+    .filter(|audience| audience.read_at >= run.started_at);
     match read {
+        Some(audience) if audience.incomplete => skip(db, dsp, &automation, run, "incomplete"),
         Some(audience) => send(db, dsp, &automation, run, audience, at),
         None if at - run.started_at > READ_WAIT_MS => {
             skip(db, dsp, &automation, run, "schedule_not_read")
@@ -170,6 +213,14 @@ fn send(
     };
     // All of it or none: a run cut short is sent whole on the next pass, to whoever is scheduled
     // then, with no text of the first try kept or asked for.
+    let delivery = Delivery {
+        db,
+        dsp,
+        sender,
+        automation,
+        until: at + SEND_WITHIN_MS,
+        teams: sender.workspaces(db, dsp)?,
+    };
     let asked = db.dsp(dsp)?.transaction(|| {
         let mut asked = 0;
         for (index, person) in audience.people.iter().enumerate() {
@@ -177,27 +228,11 @@ fn send(
                 key: format!("{}_{index}", run.id),
                 run_id: run.id.clone(),
                 name: person.name.clone(),
-                body: written(&automation.message, &person.words),
+                body: person.body(&automation.message),
+                channel: "sms".into(),
                 left_out: None,
             };
-            text.left_out = match &person.number {
-                None => Some("no_number".to_owned()),
-                Some(number) => {
-                    let ask = Asked {
-                        key: &text.key,
-                        automation: &automation.id,
-                        name: &automation.name,
-                        from: &automation.phone,
-                        to: number,
-                        body: &text.body,
-                        until: at + SEND_WITHIN_MS,
-                    };
-                    sender
-                        .ask(db, dsp, &ask)
-                        .err()
-                        .map(|_| "refused".to_owned())
-                }
-            };
+            text.left_out = delivery.ask(person, &mut text);
             asked += usize::from(text.left_out.is_none());
             db.add_automation_text(dsp, &text)?;
         }
