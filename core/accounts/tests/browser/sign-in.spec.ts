@@ -155,8 +155,14 @@ test.describe('desktop animation lifecycle', () => {
 test('a security email’s reset link asks for a reset link, signed in or not', async ({ page }) => {
   for (const signedIn of [false, true]) {
     await page.goto('/');
-    if (signedIn) await signIn(page);
+    if (signedIn) {
+      await signIn(page);
+      await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
+    }
+    // Followed in the open tab, or opened from the email in a new one.
     await page.goto('/#forgot');
+    await expect(page.getByRole('button', { name: 'Send reset link' })).toBeVisible();
+    await page.reload();
     await expect(page.getByRole('button', { name: 'Send reset link' })).toBeVisible();
   }
 });
