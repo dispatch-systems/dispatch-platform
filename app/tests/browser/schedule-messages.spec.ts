@@ -133,7 +133,10 @@ test('reviewing employees and switching the test channel never submits a message
   await search.fill('Jordan');
   await expect(list).not.toContainText('Cam Hayes');
   await list.getByRole('button', { name: /Jordan Ellis/ }).click();
-  await expect(list).toContainText('Hi Jordan!');
+  const detail = page.getByRole('dialog', { name: 'Jordan Ellis' });
+  await expect(detail).toContainText('Hi Jordan!');
+  await detail.getByRole('button', { name: 'Close dialog' }).click();
+  await expect(search).toHaveValue('Jordan');
   await click('Send test');
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Hi Aisha!');
@@ -153,4 +156,50 @@ test('reviewing employees and switching the test channel never submits a message
   await click('Cancel');
   await expect(dialog).toHaveCount(0);
   expect(requests).toEqual([]);
+});
+
+test('a large manual roster keeps hidden selections and excludes skipped employees', async ({
+  page,
+}) => {
+  const people = Array.from({ length: 80 }, (_, i) => ({
+    name: 'Driver ' + (i + 1),
+    code: 'person-' + i,
+    body: 'Sample for ' + (i + 1),
+    channel: i < 40 ? 'slack' : 'sms',
+    sender: 'Scheduling',
+    destination: 'Demo',
+    offline: i === 40,
+    skipped: i === 79 ? 'no_number' : null,
+  }));
+  await page.route('**/api/dsp/automations/*/prepare', (route) =>
+    route.fulfill({ json: { ticket: 'preview' } }),
+  );
+  await page.route('**/api/dsp/automations/*/review?**', (route) =>
+    route.fulfill({
+      json: { people, day: '2026-12-20', end: '2026-12-26', revision: 'preview' },
+    }),
+  );
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Automations', exact: true }).click();
+  await page.getByRole('button', { name: 'Run now' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Shift reminder' });
+  const click = (name: string) => dialog.getByRole('button', { name, exact: true }).click();
+  await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(79);
+  await click('Slack 40');
+  await click('Clear visible');
+  await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Send to 39 employees' })).toBeVisible();
+  await click('Offline 1');
+  await expect(dialog.getByRole('checkbox', { name: 'Driver 41' })).toBeChecked();
+  await click('Skipped 1');
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await dialog.getByRole('button', { name: /Driver 80/ }).click();
+  const detail = page.getByRole('dialog', { name: 'Driver 80' });
+  await expect(detail).toContainText('No phone number');
+  await page.keyboard.press('Escape');
+  await expect(detail).toHaveCount(0);
+  await click('All 80');
+  await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(39);
+  await click('Cancel');
 });

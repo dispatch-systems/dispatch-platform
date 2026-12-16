@@ -9,7 +9,10 @@ Setup and Quick edit show searchable recipients for the latest published schedul
 on file, with the resolved destination, sender and personalized message. Skips are
 listed separately. Enabled automations preview the next available send, accounting
 for the DSP clock and claimed runs. Paused and manual ones preview a run today.
-Run now refreshes the schedule before confirmation.
+Run now refreshes the schedule before confirmation. Review and Run now share
+an alphabetical roster with up to four columns. Offline phones still count under
+SMS. Skipped employees cannot be selected. With a search or filter active, bulk
+selection changes only matching employees, and the send count covers all selections.
 
 **Send test** uses a sample from GET `/preview?sample=1` with the draft message.
 This read does not load employee data. Choose a member of the selected workspace

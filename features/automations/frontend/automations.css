@@ -570,65 +570,35 @@ button.automations-chip {
   overflow-wrap: anywhere;
 }
 
-.automations-checklist {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
+/* Review uses the available page width. Run now shares the roster, with the
+   confirmation outside its scroll area. */
+.automations-editor.automations-wide {
+  max-width: 1360px;
 }
-.automations-checklist .form-actions {
-  margin-top: 4px;
-  flex-wrap: wrap;
+.modal:has(> .automations-checklist) {
+  width: 1360px;
 }
-.automations-choices {
-  max-height: min(40dvh, 400px);
-  overflow-y: auto;
-  border-block: 1px solid var(--border);
-}
-.automations-choices > div {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 12px 3px;
-}
-.automations-choices > div + div {
-  border-top: 1px solid var(--border);
-}
-.automations-choices input {
-  margin: 3px 0;
-  flex: none;
-  width: auto;
-}
-.automations-choices details {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.automations-checklist summary {
-  cursor: pointer;
-  font-weight: 600;
-}
-.automations-choices small {
-  display: block;
-  color: var(--muted-foreground);
-  font-weight: 400;
-  margin-top: 3px;
-}
-.automations-choices .automations-thread {
-  white-space: pre-wrap;
-  margin-top: 10px;
-  font-size: 14px;
-}
-
+.automations-checklist,
 .automations-recipients {
   min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
+.automations-checklist .form-actions {
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+.automations-recipients {
+  container: roster / inline-size;
+}
 .automations-recipients .automations-between {
   gap: 6px 10px;
 }
-.automations-recipients .automations-expand {
+.automations-recipients .automations-expand,
+.automations-recipients h2 {
+  display: flex;
+  align-items: center;
   padding: 0;
   min-height: 32px;
   font-size: 16px;
@@ -637,55 +607,193 @@ button.automations-chip {
   gap: 8px;
   background: transparent;
 }
-.automations-roster {
-  max-height: min(42dvh, 380px);
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--card);
+.automations-recipients > small {
+  font-size: 13px;
+  color: var(--muted-foreground);
+  margin-top: -8px;
 }
-.automations-roster h3,
-.automations-roster > p {
-  font-size: 14px;
-  padding: 12px 16px;
-  background: var(--surface);
+.automations-tools,
+.automations-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
-.automations-recipient + .automations-recipient,
-.automations-roster > h3 {
-  border-top: 1px solid var(--border);
-}
-.automations-recipient > button {
-  width: 100%;
-  padding: 12px 14px;
-  gap: 12px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  text-align: left;
-}
-.automations-recipient > button:hover,
-.automations-recipient > button[aria-expanded='true'] {
-  background: var(--surface);
-}
-.automations-recipient > button > span:not(.automations-pill, .automations-face) {
+.automations-search {
   flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
-  white-space: normal;
-  font-weight: 600;
+  position: relative;
 }
-.automations-recipient small {
-  display: block;
-  margin-top: 3px;
-}
-.automations-recipient > button > svg {
+.automations-search svg {
+  position: absolute;
+  left: 12px;
+  top: 12px;
   color: var(--muted-foreground);
+  pointer-events: none;
+}
+.automations-search input {
+  padding-left: 36px;
+}
+.automations-filters {
+  gap: 4px;
+  margin-left: auto;
+}
+.automations-filters button {
+  font-weight: 550;
+  padding: 5px 10px;
+  min-height: 34px;
+  border: 0;
+  gap: 6px;
+  font-size: 13px;
+}
+.automations-filters button span {
+  font-weight: 450;
+  opacity: 0.85;
+}
+.automations-filters button[aria-pressed='true'] {
+  background: var(--selection);
+  color: var(--primary);
+}
+.automations-roster-scroll {
+  overflow-y: auto;
+  border-block: 1px solid var(--border);
+  padding-block: 6px;
+}
+.automations-editor:not(.automations-wide) .automations-roster-scroll {
+  max-height: min(50dvh, 480px);
+}
+.automations-checklist .automations-roster-scroll {
+  max-height: max(160px, calc(100dvh - 418px));
+}
+.automations-roster {
+  column-count: 1;
+  column-gap: 18px;
+  column-rule: 1px solid var(--border);
+}
+.automations-recipient {
+  break-inside: avoid;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+}
+.automations-recipient:nth-child(even) {
+  background: var(--surface);
+}
+.automations-recipient:hover {
+  background: var(--accent);
+}
+.automations-recipient input {
+  margin-left: 8px;
   flex: none;
 }
-.automations-recipient .automations-thread {
-  border-radius: 0;
-  padding-top: 4px;
+.automations-recipient button {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  justify-content: space-between;
+  text-align: left;
+  outline-offset: -2px;
+}
+.automations-recipient button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.automations-recipient button small {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 450;
+  white-space: nowrap;
+}
+.automations-recipient button .offline,
+.automations-filters button.offline:not([aria-pressed='true']) {
+  color: var(--warning);
+}
+.automations-recipient button .skipped,
+.automations-filters button.skipped:not([aria-pressed='true']) {
+  color: var(--destructive);
+}
+.automations-recipient .skipped::before,
+.automations-recipient .offline::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: middle;
+  margin-right: 5px;
+}
+.automations-detail {
+  display: grid;
+  gap: 16px;
   overflow-wrap: anywhere;
+}
+.automations-detail dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 16px;
+}
+.automations-detail dt {
+  color: var(--muted-foreground);
+}
+@container roster (min-width: 540px) {
+  .automations-roster {
+    column-count: 2;
+  }
+}
+@container roster (min-width: 820px) {
+  .automations-roster {
+    column-count: 3;
+  }
+}
+@container roster (min-width: 1100px) {
+  .automations-roster {
+    column-count: 4;
+  }
+}
+@container roster (max-width: 850px) {
+  .automations-filters {
+    flex-basis: 100%;
+  }
+}
+@container roster (max-width: 539px) {
+  .automations-editor .automations-roster-scroll {
+    max-height: min(58dvh, 620px);
+  }
+  .automations-recipient button {
+    min-height: 44px;
+    font-size: 14px;
+  }
+  .automations-tools > button {
+    padding-inline: 8px;
+  }
+  .automations-filters {
+    gap: 2px;
+  }
+  .automations-filters button {
+    padding-inline: 5px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .automations-search input {
+    padding-left: 30px;
+  }
+  .automations-search svg {
+    left: 8px;
+  }
+}
+@media (max-width: 760px) {
+  .modal:has(> .automations-checklist) {
+    padding: 16px;
+  }
+  .automations-checklist .automations-roster-scroll {
+    max-height: max(150px, calc(100dvh - 450px));
+  }
 }
 .automations-pill.offline {
   background: var(--warning-surface);
@@ -719,13 +827,6 @@ button.automations-chip {
   }
   .automations-recipients {
     gap: 8px;
-  }
-  .automations-recipient > button {
-    gap: 8px;
-    padding: 10px;
-  }
-  .automations-recipient .automations-face {
-    display: none;
   }
   .automations-actions button {
     padding-inline: 10px;

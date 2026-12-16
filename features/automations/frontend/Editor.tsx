@@ -164,7 +164,11 @@ export function Editor({
   const editing = !!automation && !summary && !review && page !== 'Drivers';
 
   return (
-    <div className="automations-editor" ref={root} tabIndex={-1}>
+    <div
+      className={'automations-editor' + (review ? ' automations-wide' : '')}
+      ref={root}
+      tabIndex={-1}
+    >
       {heading(
         <>
           <span className={'automations-pill' + (value.enabled ? ' blue' : '')}>

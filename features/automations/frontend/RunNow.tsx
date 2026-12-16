@@ -5,7 +5,7 @@ import { messageOf } from '../../../core/shell/frontend/lib/errors.js';
 import { Modal } from '../../../core/shell/frontend/ui/index.js';
 import { prepareRun, readRunReview, confirmRun } from '../api/client.js';
 import type { Automation, RunReview } from '../api/index.js';
-import { fullDay, reasons } from './format.js';
+import { Roster } from './Roster.js';
 
 type Ready = { ticket: string; review: RunReview };
 
@@ -131,92 +131,22 @@ function Checklist({
   const eligible = review.people.flatMap((p) =>
     p.code && !p.skipped ? [{ ...p, code: p.code }] : [],
   );
-  const skipped = review.people.filter((p) => p.skipped);
   const [selected, setSelected] = useState(
     () => new Set(eligible.filter((p) => !previous || previous.has(p.code)).map((p) => p.code)),
   );
-  const [query, setQuery] = useState('');
-  const visible = eligible.filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()));
   const offline = eligible.filter((p) => p.offline && selected.has(p.code)).length;
   const count = selected.size;
-  const all = count === eligible.length;
   return (
     <div className="automations-checklist">
-      <strong>
-        {fullDay(review.day)}
-        {review.end !== review.day && ' – ' + fullDay(review.end)}
-      </strong>
-      {eligible.length > 0 && (
-        <>
-          <input
-            type="search"
-            placeholder="Search employees"
-            aria-label="Search employees"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <div className="automations-between">
-            <b>
-              {count} of {eligible.length} selected
-            </b>
-            <button
-              className="text-button"
-              disabled={busy}
-              onClick={() => setSelected(new Set(all ? [] : eligible.map((p) => p.code)))}
-            >
-              {all ? 'Clear all' : 'Select all'}
-            </button>
-          </div>
-          <div className="automations-choices">
-            {!visible.length && <p className="muted">No matches</p>}
-            {visible.map((p) => (
-              <div key={p.code}>
-                <input
-                  type="checkbox"
-                  aria-label={p.name}
-                  disabled={busy}
-                  checked={selected.has(p.code)}
-                  onChange={(e) => {
-                    const next = new Set(selected);
-                    if (e.target.checked) next.add(p.code);
-                    else next.delete(p.code);
-                    setSelected(next);
-                  }}
-                />
-                <details>
-                  <summary>
-                    {p.name}
-                    <small>
-                      {p.channel === 'slack'
-                        ? 'Slack DM'
-                        : p.channel === 'fallback'
-                          ? 'SMS fallback'
-                          : 'SMS'}{' '}
-                      · {p.destination}
-                      {p.offline ? ' · Offline' : ''}
-                    </small>
-                  </summary>
-                  <div className="automations-thread">
-                    <b>From {p.sender}</b>
-                    <span>{p.body}</span>
-                  </div>
-                </details>
-              </div>
-            ))}
-          </div>
-        </>
+      {!!review.people.length && (
+        <Roster
+          people={review.people}
+          day={review.day}
+          end={review.end}
+          selection={{ codes: selected, change: setSelected, busy }}
+        />
       )}
       {!review.people.length && <p className="muted">Nobody scheduled</p>}
-      {skipped.length > 0 && (
-        <details>
-          <summary>Skipped · {skipped.length}</summary>
-          {skipped.map((p, i) => (
-            <p key={p.code ?? i}>
-              {p.name} · {reasons[p.skipped ?? ''] ?? 'Unavailable'}
-            </p>
-          ))}
-        </details>
-      )}
       {offline > 0 && (
         <div className="automations-warning">Phone offline · {offline} SMS affected</div>
       )}
