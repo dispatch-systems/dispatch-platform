@@ -147,4 +147,16 @@ test('production rejects conflicting modes and unsafe defaults before opening st
   // starts as one that names them does, where fixtures would be refused.
   const unnamed = { ...production, DISPATCH_PROVIDER_MODE: undefined };
   assert.equal(status(unnamed).status, 0, status(unnamed).stderr);
+  // Dev runs on its real providers as Production does: fixtures sign with public secrets.
+  const dev = {
+    ...production,
+    NODE_ENV: 'production',
+    DISPATCH_ENVIRONMENT: 'preview',
+    DISPATCH_DEV_MAIL_MODE: 'disabled',
+  };
+  assert.equal(status(dev).status, 0, status(dev).stderr);
+  assert.match(
+    status({ ...dev, DISPATCH_PROVIDER_MODE: 'fixture' }).stderr,
+    /production_configuration_required/,
+  );
 });
