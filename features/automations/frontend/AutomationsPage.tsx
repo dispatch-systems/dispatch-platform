@@ -100,7 +100,7 @@ export function AutomationsPage({ view }: { view: DspView }) {
                     {actions}
                   </Heading>
                 )}
-                onSaved={refresh}
+                refreshOverview={refresh}
                 onDone={() => move({ view: 'list' })}
               />
             );
@@ -138,7 +138,7 @@ export function AutomationsPage({ view }: { view: DspView }) {
                     {tabs}
                   </>
                 )}
-                onSaved={refresh}
+                refreshOverview={refresh}
                 onDone={() => move({ view: 'list' })}
               />
             ) : (

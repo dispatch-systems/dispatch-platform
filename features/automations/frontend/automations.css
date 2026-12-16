@@ -301,11 +301,13 @@ button.automations-new {
   min-width: 0;
 }
 .automations-list button span small {
-  display: block;
-  margin-top: 3px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .automations-drivers {
   max-height: 440px;
@@ -534,9 +536,6 @@ button.automations-chip {
     font-size: 23px;
   }
   .automations-warning {
-    flex-wrap: wrap;
-  }
-  .automations-editor .automations-between {
     flex-wrap: wrap;
   }
   .automations-drivers button > small {

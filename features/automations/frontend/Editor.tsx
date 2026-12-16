@@ -76,26 +76,20 @@ function TestDialog({
   );
 }
 
-/**
- * An automation being made from `template` or, with `automation`, changed: whom it goes to,
- * which of the DSP's `phones` sends it and when, how it reads to tomorrow's first people, and where its message is written. `heading`
- * draws the page's heading around its actions. Saved, `onSaved` reads the list again and the
- * page goes back to it (`onDone`); left with changes unsaved, it asks first, and goes on where it
- * was going.
- */
+/** Creation and quick edits share a draft. Moving between sections never saves it. */
 export function Editor({
   template,
   automation,
   overview,
   heading,
-  onSaved,
+  refreshOverview,
   onDone,
 }: {
   template: Template;
   automation?: Automation;
   overview: AutomationsOverview;
   heading: (actions: ReactNode) => ReactNode;
-  onSaved: () => void;
+  refreshOverview: () => void;
   onDone: () => void;
 }) {
   const { phones, workspaces } = overview;
@@ -149,21 +143,21 @@ export function Editor({
   // One that is off may be saved with no phone yet.
   const invalid =
     !available(d, overview) || options.overrides.some((o) => !available(o.delivery, overview));
+  const value = { enabled, sendAt, backups, phone: d.phone, options, message: written };
   const saveable = Boolean(written) && (!enabled || !invalid);
   // Once saved or discarded, nothing is left to ask about, however the page then moves.
   const released = useRef(false);
   // A move asked for while a save is on its way waits for it, and goes on in place of the list.
   const held = useRef<(() => void) | null>(null);
   const save = useAction(async (then: () => void = onDone) => {
-    const input = { enabled, sendAt, backups, phone: d.phone, options, message: written };
     try {
-      await (automation ? saveAutomation(automation.id, input) : addAutomation(template.id, input));
+      await (automation ? saveAutomation(automation.id, value) : addAutomation(template.id, value));
     } catch (failure) {
       held.current = null;
       throw failure;
     }
     released.current = true;
-    onSaved();
+    refreshOverview();
     (held.current ?? then)();
   });
   // Changes leave only through Save or Discard; closing the tab drops them silently.
@@ -187,7 +181,7 @@ export function Editor({
   const remove = useAction(async () => {
     if (automation) await deleteAutomation(automation.id);
     released.current = true;
-    onSaved();
+    refreshOverview();
     onDone();
   });
   const [page, setPage] = useState<Page>(automation ? 'Summary' : 'Schedule');
@@ -195,15 +189,25 @@ export function Editor({
   const root = useRef<HTMLDivElement>(null);
   const go = (next: Page) => {
     if (next === 'Drivers') setReturnTo(page);
+    // A phone may have gone offline since setup started.
+    if (next === 'Review') {
+      refreshOverview();
+      refresh();
+    }
     setPage(next);
     root.current?.focus();
   };
-  const value = { enabled, sendAt, backups, phone: d.phone, options, message: written };
   const rows = recipients(preview?.people ?? [], options, overview);
   const drivers = () => go('Drivers');
   const loaded = <ScheduleState preview={preview} error={error} retry={refresh} />;
   const index = steps.findIndex((s) => s === page);
   const next = steps[index + 1];
+  function advance() {
+    if (page === 'Drivers') go(returnTo);
+    else if (page === 'Summary') go('Review');
+    else if (automation) go('Summary');
+    else if (next) go(next);
+  }
   const previous = steps[index - 1];
   const review = page === 'Review';
   const summary = page === 'Summary';
@@ -350,24 +354,14 @@ export function Editor({
           >
             {automation ? 'Save changes' : 'Save automation'}
           </button>
-        ) : page === 'Drivers' ? (
-          <button className="primary" onClick={() => go(returnTo)}>
-            Done
-          </button>
-        ) : summary ? (
-          <button className="primary" onClick={() => go('Review')}>
-            Review
-          </button>
-        ) : editing ? (
-          <button className="primary" onClick={() => go('Summary')}>
-            Done
-          </button>
         ) : (
-          next && (
-            <button className="primary" onClick={() => go(next)}>
-              Continue to {next.toLowerCase()}
-            </button>
-          )
+          <button className="primary" onClick={advance}>
+            {summary
+              ? 'Review'
+              : editing || page === 'Drivers'
+                ? 'Done'
+                : 'Continue to ' + next?.toLowerCase()}
+          </button>
         )}
       </div>
       {asking === 'test' && (
