@@ -518,11 +518,6 @@ impl Store {
     }
 
     fn verify_session(&self, a: &Auth) -> Result<()> {
-        // A right code starts the count of wrong ones again.
-        self.platform.exec(
-            "DELETE FROM throttle WHERE key=?",
-            [crypto::sha(second_factor_failures(a))],
-        )?;
         self.people(a)?.exec(
             "INSERT INTO session_security(session_hash,verified_at) VALUES (?,?) \
              ON CONFLICT(session_hash) DO UPDATE SET verified_at=excluded.verified_at",

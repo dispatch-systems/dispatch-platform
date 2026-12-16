@@ -212,6 +212,16 @@ test('twenty wrong second-factor codes in a day lock the account until its passw
   const now = Math.floor(Date.now() / 30_000);
   const wrong = (tried: number) => authenticatorCode(setup.secret, now + 100 + tried);
   for (let tried = 0; tried < 20; tried += 1) {
+    // A right code in another session leaves the day's count of wrong ones as it was.
+    if (tried === 10)
+      assert.equal(
+        (
+          await owner.post('/api/auth/security/authenticator/verify', {
+            code: authenticatorCode(setup.secret, now + 1),
+          })
+        ).status,
+        200,
+      );
     // Past the per-minute limit on codes, the day's count of wrong ones is what stops a guess.
     f.database('data/platform/accounts.sqlite', (db) =>
       db.prepare("DELETE FROM throttle WHERE namespace='totp'").run(),

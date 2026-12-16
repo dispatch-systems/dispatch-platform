@@ -59,6 +59,7 @@ export function useAppAdmission(
   const showAuth =
     session === null ||
     address.route === 'signin' ||
+    address.route === 'forgot' ||
     address.route.startsWith('invite?') ||
     address.route.startsWith('reset?');
   const navigationState = useRef({ address, session, view, showAuth, securityRequired });
@@ -101,7 +102,7 @@ export function useAppAdmission(
         setSession(next);
         if (
           !next.user.platformOwner &&
-          (afterLogin || !/^#(?:invite\?|reset\?|signin)/.test(window.location.hash)) &&
+          (afterLogin || !/^#(?:invite\?|reset\?|signin|forgot)/.test(window.location.hash)) &&
           !parseHash(window.location.hash).dspId &&
           next.dsps.length === 1
         )
@@ -138,7 +139,7 @@ export function useAppAdmission(
       followMoved();
       const next = parseHash(window.location.hash);
       const current = navigationState.current;
-      const auth = /^(?:signin$|invite\?|reset\?)/.test(next.route);
+      const auth = /^(?:signin$|forgot$|invite\?|reset\?)/.test(next.route);
       const sameWorkspace =
         Boolean(current.session) &&
         !current.showAuth &&

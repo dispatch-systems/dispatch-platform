@@ -151,3 +151,12 @@ test.describe('desktop animation lifecycle', () => {
     await expect(page.getByRole('heading', { name: 'DSPs', exact: true })).toBeVisible();
   });
 });
+
+test('a security email’s reset link asks for a reset link, signed in or not', async ({ page }) => {
+  for (const signedIn of [false, true]) {
+    await page.goto('/');
+    if (signedIn) await signIn(page);
+    await page.goto('/#forgot');
+    await expect(page.getByRole('button', { name: 'Send reset link' })).toBeVisible();
+  }
+});
