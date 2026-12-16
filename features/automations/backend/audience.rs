@@ -152,22 +152,8 @@ pub fn scheduled(
                 .or_else(|| shift.driver_name.clone())
                 .unwrap_or_else(|| "Unknown driver".into());
             let numbers = person
-                .into_iter()
-                .flat_map(|p| &p.phones)
-                .filter(|n| everyone.by_phone(n).len() == 1)
-                .map(|n| {
-                    let digits: String = n.chars().filter(char::is_ascii_digit).collect();
-                    let label = format!("••• {}", &digits[digits.len().saturating_sub(4)..]);
-                    (
-                        Contact {
-                            id: crypto::sha(format!("{dsp}:{digits}")),
-                            label,
-                            team: String::new(),
-                        },
-                        n.clone(),
-                    )
-                })
-                .collect();
+                .map(|p| numbers(dsp, &everyone, p))
+                .unwrap_or_default();
             let accounts = person.map(|p| accounts(p, &workspaces)).unwrap_or_default();
             let words = Words {
                 first_name: first_name(&name),
@@ -202,6 +188,40 @@ pub fn scheduled(
         incomplete: incomplete || weekly && people.is_empty(),
         people,
     }))
+}
+
+// A directory can list the same phone from several sources. Keep the preferred
+// spelling, and keep a pinned US number stable across changes in country-code formatting.
+fn numbers(
+    dsp: &str,
+    everyone: &people::Everyone,
+    person: &people::Person,
+) -> Vec<(Contact, String)> {
+    let mut found = Vec::new();
+    for (index, number) in person.phones.iter().enumerate() {
+        if everyone.by_phone(number).len() != 1
+            || person.phones[..index]
+                .iter()
+                .any(|other| people::same_phone(number, other))
+        {
+            continue;
+        }
+        let digits: String = number.chars().filter(char::is_ascii_digit).collect();
+        let digits = if digits.len() == 11 && digits.starts_with('1') {
+            &digits[1..]
+        } else {
+            &digits
+        };
+        found.push((
+            Contact {
+                id: crypto::sha(format!("{dsp}:{digits}")),
+                label: format!("••• {}", &digits[digits.len().saturating_sub(4)..]),
+                team: String::new(),
+            },
+            number.clone(),
+        ));
+    }
+    found
 }
 
 fn accounts(person: &people::Person, teams: &[ChatWorkspace]) -> Vec<Contact> {

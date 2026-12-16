@@ -295,6 +295,7 @@ async fn slack_first_only_falls_back_for_an_unmatched_driver_and_respects_a_pinn
         .ids
         .insert(crate::backend::support::CHAT, vec!["T1:U1".into()]);
     let mut other = driver("CD", "Casey Doe", "C3", Some("(206) 555-0113"));
+    other.phones.push("+12065550114".into());
     other.phones.push("(206) 555-0114".into());
     know(
         &state,
@@ -350,6 +351,23 @@ async fn slack_first_only_falls_back_for_an_unmatched_driver_and_respects_a_pinn
             .collect(),
     );
     running(&state, &dsp, time + MINUTE).await.unwrap();
+    let (shared, of) = (state.clone(), dsp.clone());
+    let contacts = state
+        .read(move |db| {
+            let preview = crate::backend::reading::preview(
+                db,
+                &shared,
+                &of,
+                "",
+                false,
+                SHIFT_REMINDER.id,
+                &Options::default(),
+            )?;
+            Ok(preview.people[2].numbers.len())
+        })
+        .await
+        .unwrap();
+    assert_eq!(contacts, 2);
     let (_, kept) = ran(&state, &dsp, &automation.id).await.unwrap();
     assert_eq!(
         kept.iter().map(|t| t.channel.as_str()).collect::<Vec<_>>(),
@@ -359,6 +377,6 @@ async fn slack_first_only_falls_back_for_an_unmatched_driver_and_respects_a_pinn
     assert_eq!(got[0].1, "Scheduling");
     assert_eq!(
         got.iter().map(|t| t.2.as_str()).collect::<Vec<_>>(),
-        ["T1:U1", "(206) 555-0112", "(206) 555-0114"]
+        ["T1:U1", "(206) 555-0112", "+12065550114"]
     );
 }
