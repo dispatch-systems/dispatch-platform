@@ -41,6 +41,8 @@ export function RunNow({
     const deadline = Date.now() + 90000;
     try {
       const { ticket } = await prepareRun(automation.id, signal);
+      let timer: number | undefined;
+      signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
       async function read() {
         if (signal.aborted) return;
         try {
@@ -48,7 +50,7 @@ export function RunNow({
           if (signal.aborted) return;
           if (review) setReady({ ticket, review });
           else if (Date.now() >= deadline) setError('Schedule refresh timed out.');
-          else window.setTimeout(read, 1500);
+          else timer = window.setTimeout(() => void read(), 1500);
         } catch (e) {
           if (!signal.aborted) setError(messageOf(e));
         }
