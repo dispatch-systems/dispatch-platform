@@ -182,6 +182,7 @@ them without executing them.
 pushes and the required `checks` job. It downloads the checksum-pinned Gitleaks release in
 `tooling/security/gitleaks.json`, checks for private paths, emails and known identifiers,
 and requires exact hashes for reviewed binary assets. Findings show locations and rules,
-never matched values. The scan excludes private ignored state and does not cover Git history
-or external exports; review prose and images manually. Do not broaden policy exceptions to
-silence a finding.
+never matched values. The scan excludes private ignored state and external exports; review
+prose and images manually. Git history gets the secret scan alone, nightly in
+`security.yml`'s audit (`scan.py --history`), whose findings name the commit. Do not broaden
+policy exceptions to silence a finding.
