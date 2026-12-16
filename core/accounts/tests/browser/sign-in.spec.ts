@@ -116,7 +116,9 @@ test('mobile loads only the form; reset and password reveal still work', async (
   await expect(page.getByRole('checkbox')).toHaveCount(0);
   await page.getByRole('button', { name: 'Send reset link' }).click();
   await expect(page.getByRole('status')).toContainText('reset link has been requested');
-  const mail = await capturedMail(dispatch.root, demo.email);
+  const mail = await capturedMail(dispatch.root, demo.email, undefined, {
+    subject: '[Dispatch Dev] Reset your Dispatch password',
+  });
   const token = /token=([A-Za-z0-9_-]{43})/.exec(mail.text)![1];
   await page.goto(`/#reset?token=${token}`);
   await expect(page).toHaveURL(/#reset$/);

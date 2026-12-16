@@ -1,11 +1,16 @@
+use super::notices::Change;
 use super::*;
 impl Store {
-    fn replace_password(
+    /// Replaces `user`'s password with `encoded`, ending everything signed in with the old one,
+    /// and tells them, with the way back in at `site`.
+    pub(super) fn replace_password(
         &self,
         dsp: Option<&str>,
         user: &PublicUser,
         encoded: &str,
         action: &str,
+        site: &Site,
+        change: Change,
     ) -> Result<()> {
         let id = user.id.as_str();
         let people = self.directory(dsp)?;
@@ -25,7 +30,9 @@ impl Store {
             {
                 (agents.password_reset)(self, id)?;
             }
-            self.audit_account(user, dsp, action, "")
+            self.audit_account(user, dsp, action, "")?;
+            self.tell(user, dsp, site, change);
+            Ok(())
         })
     }
     /// Mails a link to reset the password of the account `email` names in the directory of
@@ -192,6 +199,8 @@ impl crate::State {
                 &row.user,
                 &encoded,
                 "account.password_changed",
+                &a.site,
+                Change::PasswordChanged,
             )
         })
         .await
@@ -215,6 +224,8 @@ impl crate::State {
                 &row.user,
                 &encoded,
                 "account.password_reset",
+                &site,
+                Change::PasswordReset,
             )
         })
         .await

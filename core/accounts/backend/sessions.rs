@@ -1,4 +1,5 @@
 use super::*;
+use super::{known_browsers, notices::Change};
 impl Store {
     /// Counts a password tried for `email` in `dsp`'s directory, or the platform's: an
     /// account's attempts are its directory's, so the same address elsewhere is untouched. A
@@ -354,21 +355,18 @@ fn quota_ip(value: &str) -> String {
     }
 }
 impl crate::State {
-    /// Signs in with `email` and `password` at `site`: the session's token. A refusal answers no
-    /// sooner than a refusal of an address with no account does, its audit event written by then.
+    /// Signs in with `email` and `password` at `site`, from the browser whose cookie of the
+    /// accounts it knows is `browser`: the session's token, and that cookie as it is now. A
+    /// refusal answers no sooner than a refusal of an address with no account does, its audit
+    /// event written by then.
     pub async fn login(
         self: &std::sync::Arc<Self>,
-        email: String,
-        password: String,
-        ip: String,
-        user_agent: String,
+        sign_in: SignIn,
         lifetime: SessionLifetime,
         site: Site,
-    ) -> Result<String> {
+    ) -> Result<SignedIn> {
         let started = std::time::Instant::now();
-        let signed = self
-            .sign_in(email, password, ip, user_agent, lifetime, site)
-            .await;
+        let signed = self.sign_in(sign_in, lifetime, site).await;
         if signed.is_err() {
             super::refused_after(started).await?;
         }
@@ -376,13 +374,17 @@ impl crate::State {
     }
     async fn sign_in(
         self: &std::sync::Arc<Self>,
-        email: String,
-        password: String,
-        ip: String,
-        user_agent: String,
+        sign_in: SignIn,
         lifetime: SessionLifetime,
         site: Site,
-    ) -> Result<String> {
+    ) -> Result<SignedIn> {
+        let SignIn {
+            email,
+            password,
+            ip,
+            user_agent,
+            browser,
+        } = sign_in;
         let permit = self
             .password_slots
             .clone()
@@ -478,12 +480,43 @@ impl crate::State {
                     params![hash, device],
                 )
             })?;
+            let browser =
+                known_browsers::recognize(&db.key, scope.as_deref(), &row.user.id, &browser)?;
+            // Told of new browsers from the first sign-in since telling began, and of none
+            // before it: every browser was new then.
+            let told = directory.exec(
+                "UPDATE users SET browser_notices_at=? WHERE id=? AND browser_notices_at IS NULL",
+                params![created_at, row.user.id],
+            )? == 0;
             drop(directory);
             db.audit_account(&row.user, scope.as_deref(), "account.signed_in", "")?;
-            Ok(raw)
+            if told && !browser.known {
+                let change = Change::NewBrowser { device: &device };
+                db.tell(&row.user, scope.as_deref(), &site, change);
+            }
+            Ok(SignedIn {
+                session: raw,
+                browser: browser.cookie,
+            })
         })
         .await
     }
+}
+
+/// What signing in is given: the address and password, and of the browser they came from, its
+/// address, its `User-Agent` and its cookie of the accounts it knows (`known_browsers`).
+#[derive(Default)]
+pub struct SignIn {
+    pub email: String,
+    pub password: String,
+    pub ip: String,
+    pub user_agent: String,
+    pub browser: String,
+}
+/// A session's token, and the cookie of the accounts the browser knows, as it is now.
+pub struct SignedIn {
+    pub session: String,
+    pub browser: String,
 }
 
 /// Reports a refused sign-in's audit note that couldn't be written: the refusal answers as it

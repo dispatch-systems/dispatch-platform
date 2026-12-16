@@ -4,11 +4,15 @@ pub mod api;
 pub mod browser;
 pub mod directories;
 mod invitations;
+mod known_browsers;
+mod notices;
 mod passwords;
 pub mod preferences;
 mod security;
 mod sessions;
 pub mod settings;
+
+pub use sessions::{SignIn, SignedIn};
 
 use crate::{
     Code, Error, Result,
@@ -88,6 +92,10 @@ enum MailContext<'a> {
     /// What a feature writes to a member, of the feature's own kind.
     Feature {
         kind: &'a str,
+        user: &'a str,
+    },
+    /// A change to the security of a person's own account (`notices`).
+    Security {
         user: &'a str,
     },
 }
@@ -332,6 +340,7 @@ impl Store {
             MailContext::Reset { user } => ("reset", None, Some(user)),
             MailContext::PlatformNotice { kind, user } => (kind, None, Some(user)),
             MailContext::Feature { kind, user } => (kind, None, Some(user)),
+            MailContext::Security { user } => ("security", None, Some(user)),
         };
         let content = json!({"text":mail.text,"html":mail.html});
         let filed = Filed {

@@ -736,8 +736,9 @@ test('the platform owner is emailed when an app connects and when Dispatch disco
     allTools: true,
     tools: {},
   });
-  const connected = await capturedMail(f.root, owner);
-  assert.equal(connected.subject, '[Dispatch Dev] Claude Code connected to Dispatch');
+  const connected = await capturedMail(f.root, owner, undefined, {
+    subject: '[Dispatch Dev] Claude Code connected to Dispatch',
+  });
   // Choosing no tool but those added later: none of those there are, if any.
   const { tools }: AgentKeys = (await c.owner.get('/api/platform/agents')).value;
   const toolsLine = tools.length
