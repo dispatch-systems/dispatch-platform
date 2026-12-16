@@ -170,7 +170,6 @@ fn test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     let (message, to) = (message(&input.body)?, v::text(&input.body, "to", 1, 40)?);
     let words = reading::sample();
     let source = if input.body.get("team").is_some() {
-        ensure(c.can("communications.use"), "automations_test_refused", 403)?;
         let team = v::text(&input.body, "team", 1, 64)?;
         let name = v::text(&input.body, "sender", 1, 64)?.trim();
         ensure(
@@ -180,6 +179,7 @@ fn test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
         )?;
         let sender = dispatch_communications_contract::for_dsp(db, c.dsp_id())?
             .ok_or_else(|| dispatch_core::Error::new("automations_phone_off", 409))?;
+        ensure(sender.may_chat(c), "automations_test_refused", 403)?;
         let workspace = sender
             .workspaces(db, c.dsp_id())?
             .into_iter()

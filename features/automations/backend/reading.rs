@@ -148,17 +148,18 @@ pub fn overview(db: &Store, c: &Context) -> Result<AutomationsOverview> {
             shown(db, dsp, kept, last)
         })
         .collect::<Result<_>>()?;
+    let may_chat = texts::for_dsp(db, dsp)?.is_some_and(|sender| sender.may_chat(c));
     Ok(AutomationsOverview {
         automations,
         templates: TEMPLATES.iter().map(|each| template(each)).collect(),
         phones: phones(db, c)?,
-        may_chat: c.can("communications.use"),
+        may_chat,
         workspaces: super::delivery::workspaces(db, dsp)?
             .into_iter()
             .map(|t| crate::api::types::Workspace {
                 id: t.id,
                 name: t.name,
-                members: if c.can("communications.use") && c.can("automations.manage") {
+                members: if may_chat && c.can("automations.manage") {
                     t.members
                         .into_iter()
                         .map(|m| crate::api::types::Contact {

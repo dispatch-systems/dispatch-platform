@@ -41,6 +41,10 @@ pub struct ChatAsked<'a> {
 
 /// Sends a DSP's automated texts and private messages, and says how each went.
 pub trait AutomatedTexts: Send + Sync {
+    /// Whether the member can send a test DM to a workspace member they choose.
+    fn may_chat(&self, _c: &Context) -> bool {
+        false
+    }
     /// Usable Slack workspaces with their active members. Phone-only providers offer none.
     fn workspaces(&self, _db: &Store, _dsp: &str) -> Result<Vec<ChatWorkspace>> {
         Ok(Vec::new())

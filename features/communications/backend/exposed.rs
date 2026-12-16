@@ -11,6 +11,9 @@ pub(crate) struct Exposed;
 pub(crate) static EXPOSED: Exposed = Exposed;
 
 impl AutomatedTexts for Exposed {
+    fn may_chat(&self, c: &Context) -> bool {
+        c.can("communications.use")
+    }
     fn workspaces(&self, db: &Store, dsp: &str) -> Result<Vec<ChatWorkspace>> {
         automated_chat::workspaces(db, dsp)
     }
