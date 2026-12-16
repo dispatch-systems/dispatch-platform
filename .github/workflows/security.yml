@@ -1,8 +1,9 @@
 name: Dependency security
 # Nightly, so new advisories against unchanged dependencies surface; every checks run audits
-# too. CodeQL analyses each push to main as well. Its alerts go to code scanning and gate no
-# merge, so it runs after the merge instead of holding up a PR; a newer push to main replaces
-# an analysis still running.
+# too. The nightly audit also scans every commit for secrets, which each PR's scan of its files
+# can't see once a later commit removed them. CodeQL analyses each push to main as well. Its
+# alerts go to code scanning and gate no merge, so it runs after the merge instead of holding
+# up a PR; a newer push to main replaces an analysis still running.
 on:
   push:
     branches: [main]
@@ -20,11 +21,12 @@ jobs:
     outputs:
       denied: ${{ steps.denied.outputs.lines }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: ./.github/actions/setup-packages
         with:
           install: 'false'
@@ -42,13 +44,17 @@ jobs:
         run: cargo install cargo-audit --version 0.22.2 --locked
       - run: python3 tooling/ci/cargo-audit.py 2>&1 | tee -a "$RUNNER_TEMP/audit.log"
         shell: bash
-      # What the audit denied, for the issue job to name.
+      # Its own finding, whatever the dependency audits found before it.
+      - if: ${{ !cancelled() }}
+        run: python3 tooling/security/scan.py --history 2>&1 | tee -a "$RUNNER_TEMP/audit.log"
+        shell: bash
+      # What the audit denied, and where a secret was found, for the issue job to name.
       - id: denied
         if: failure()
         run: |
           {
             echo 'lines<<DENIED'
-            grep -E '^((npm|cargo) audit (denies:|gave no report)|- )' "$RUNNER_TEMP/audit.log" || true
+            grep -E '^((npm|cargo) audit (denies:|gave no report)|- |[0-9a-f]{12}:.*: secret:|Secret check of the history timed out)' "$RUNNER_TEMP/audit.log" || true
             echo DENIED
           } >> "$GITHUB_OUTPUT"
   # A nightly audit that fails opens one issue labelled main-advisory, or comments on the one
