@@ -421,6 +421,9 @@
         "phones_files",
         "phones_pairings",
         "phones_texts"
+      ],
+      "platform": [
+        "communications_audit_receipts"
       ]
     },
     "subfeatures": [

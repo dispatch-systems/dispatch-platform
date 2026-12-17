@@ -134,15 +134,8 @@ pub(crate) fn send(
         &db.key,
         &serde_json::to_string(&("employee-test", dsp, c.actor(), request, revision, d))?,
     ));
-    // Schedule lookups can evict the DSP connection. Start the transaction here so
-    // the queue uses this connection and stays invisible until the audit succeeds.
-    db.dsp(dsp)?.transaction(|| {
-        let inserted = delivery
-            .queue(target, d, &key, &text)
-            .map_err(|_| Error::new("automations_queue_failed", 409))?;
-        if inserted {
-            record_test(db, c, template.name, label)?;
-        }
-        Ok(())
+    let request = delivery.request(target, d, &key, &text);
+    sender.ask_audited(db, dsp, request, &|| {
+        record_test(db, c, template.name, label)
     })
 }

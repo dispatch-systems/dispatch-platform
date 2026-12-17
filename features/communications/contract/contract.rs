@@ -39,8 +39,24 @@ pub struct ChatAsked<'a> {
     pub until: i64,
 }
 
+/// A message ready for the selected queue.
+pub enum Request<'a> {
+    Sms(Asked<'a>),
+    Slack(ChatAsked<'a>),
+}
+
 /// Sends a DSP's automated texts and private messages, and says how each went.
 pub trait AutomatedTexts: Send + Sync {
+    /// Queue once, holding delivery until the platform audit commits. Call outside a
+    /// transaction. Only a new request invokes the caller's platform audit write.
+    fn ask_audited(
+        &self,
+        db: &Store,
+        dsp: &str,
+        request: Request<'_>,
+        audit: &dyn Fn() -> Result<()>,
+    ) -> Result<()>;
+
     /// The exact destination the SMS queue would use, or none for an invalid number.
     fn sms_destination(&self, number: &str) -> Option<String>;
 

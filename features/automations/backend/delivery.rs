@@ -6,7 +6,7 @@ use super::{
 };
 use crate::api::types::{Contact, Destination, Method, Options};
 use dispatch_communications_contract::{
-    self as texts, Asked, AutomatedTexts, ChatAsked, ChatWorkspace,
+    self as texts, Asked, AutomatedTexts, ChatAsked, ChatWorkspace, Request,
 };
 use dispatch_core::{Result, db::Store, ensure};
 use std::collections::HashSet;
@@ -128,46 +128,42 @@ impl Delivery<'_> {
             Err(why) => return Some(why.into()),
             Ok(target) => target,
         };
-        self.queue(target, self.settings(person), &text.key, &text.body)
-            .err()
-            .map(|e| e.code.to_string())
+        let request = self.request(target, self.settings(person), &text.key, &text.body);
+        match request {
+            Request::Slack(chat) => self.sender.ask_chat(self.db, self.dsp, &chat),
+            Request::Sms(sms) => self.sender.ask(self.db, self.dsp, &sms),
+        }
+        .err()
+        .map(|e| e.code.to_string())
     }
 
-    pub(super) fn queue(
-        &self,
-        target: Target<'_>,
-        d: &Destination,
-        key: &str,
-        body: &str,
-    ) -> Result<bool> {
+    pub(super) fn request<'a>(
+        &'a self,
+        target: Target<'a>,
+        d: &'a Destination,
+        key: &'a str,
+        body: &'a str,
+    ) -> Request<'a> {
         let a = self.automation;
         match target {
-            Target::Slack(team, account) => self.sender.ask_chat(
-                self.db,
-                self.dsp,
-                &ChatAsked {
-                    key,
-                    automation: &a.id,
-                    name: d.sender.trim(),
-                    team: &team.id,
-                    user: &account.id,
-                    body,
-                    until: self.until,
-                },
-            ),
-            Target::Sms(_, number) => self.sender.ask(
-                self.db,
-                self.dsp,
-                &Asked {
-                    key,
-                    automation: &a.id,
-                    name: &a.name,
-                    from: &d.phone,
-                    to: number,
-                    body,
-                    until: self.until,
-                },
-            ),
+            Target::Slack(team, account) => Request::Slack(ChatAsked {
+                key,
+                automation: &a.id,
+                name: d.sender.trim(),
+                team: &team.id,
+                user: &account.id,
+                body,
+                until: self.until,
+            }),
+            Target::Sms(_, number) => Request::Sms(Asked {
+                key,
+                automation: &a.id,
+                name: &a.name,
+                from: &d.phone,
+                to: number,
+                body,
+                until: self.until,
+            }),
         }
     }
 }

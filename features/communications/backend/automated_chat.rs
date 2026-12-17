@@ -76,7 +76,16 @@ pub(crate) fn workspaces(db: &Store, dsp: &str) -> Result<Vec<ChatWorkspace>> {
 /// As with phone texts, address resolution belongs to the caller. The worker checks this
 /// precise account again when it can actually post.
 pub(crate) fn ask(db: &Store, dsp: &str, text: &ChatAsked<'_>) -> Result<bool> {
-    let at = now();
+    insert(db, dsp, text, now(), None)
+}
+
+pub(super) fn insert(
+    db: &Store,
+    dsp: &str,
+    text: &ChatAsked<'_>,
+    at: i64,
+    pending: Option<&str>,
+) -> Result<bool> {
     let name = text.name.trim();
     ensure(
         identifier(text.key)
@@ -92,8 +101,8 @@ pub(crate) fn ask(db: &Store, dsp: &str, text: &ChatAsked<'_>) -> Result<bool> {
     )?;
     let inserted = db.dsp(dsp)?.exec(
         "INSERT INTO communications_automated_chat \
-         (message_id,automation,key,name,team_id,user_id,body,at,until,due_at) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?8) ON CONFLICT(automation,key) DO NOTHING",
+         (message_id,automation,key,name,team_id,user_id,body,at,until,due_at,pending_audit) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?8,?10) ON CONFLICT(automation,key) DO NOTHING",
         params![
             crypto::id("chat")?,
             text.automation,
@@ -103,7 +112,8 @@ pub(crate) fn ask(db: &Store, dsp: &str, text: &ChatAsked<'_>) -> Result<bool> {
             text.user,
             text.body,
             at,
-            text.until
+            text.until,
+            pending
         ],
     )?;
     Ok(inserted == 1)
@@ -147,7 +157,7 @@ pub(crate) struct Chat {
 pub(crate) fn due(db: &Store, dsp: &str, at: i64) -> Result<Option<Due>> {
     db.dsp(dsp)?.one_as(
         "SELECT * FROM communications_automated_chat WHERE delivered_id IS NULL AND failed IS NULL \
-         AND due_at<=?1 AND coalesce(claimed_until,0)<=?1 ORDER BY due_at,at,message_id LIMIT 1",
+         AND pending_audit IS NULL AND due_at<=?1 AND coalesce(claimed_until,0)<=?1 ORDER BY due_at,at,message_id LIMIT 1",
         [at],
     )
 }
@@ -164,7 +174,7 @@ pub(crate) fn claim(
     db.transaction(|| {
         let Some((since,)) = db.one_as::<(Option<i64>,)>(
             "SELECT posting_since FROM communications_automated_chat WHERE message_id=?1 \
-             AND delivered_id IS NULL AND failed IS NULL AND due_at<=?2 AND coalesce(claimed_until,0)<=?2",
+             AND delivered_id IS NULL AND failed IS NULL AND pending_audit IS NULL AND due_at<=?2 AND coalesce(claimed_until,0)<=?2",
             params![id, at],
         )? else { return Ok(None) };
         db.exec(

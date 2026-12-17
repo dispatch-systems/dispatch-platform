@@ -273,3 +273,61 @@ async fn a_member_may_text_from_a_phone_only_with_what_its_lines_page_takes() {
         .unwrap();
     assert_eq!(may, [true, false, false, false]);
 }
+
+#[tokio::test]
+async fn held_messages_wait_for_their_own_receipt_without_blocking_other_texts() {
+    use crate::backend::automated_chat;
+    use dispatch_communications_contract::ChatAsked;
+
+    let (_root, state, dsp) = started();
+    let at = now();
+    asked(&state, &dsp, "regular", "Regular reminder", at, 60_000).await;
+    let of = dsp.clone();
+    state.run(move |db| {
+        let phone = support::paired_phone(db, &of)?;
+        for key in ["confirmed", "abandoned"] {
+            let text = Asked {
+                key, automation: "test", name: "Test", from: &phone, to: DRIVER, body: key, until: at + 60_000,
+            };
+            insert(db, &of, &text, at, Some(key))?;
+        }
+        let chat = ChatAsked {
+            key: "chat", automation: "test", name: "Test", team: "T1", user: "U1", body: "Held", until: at + 60_000,
+        };
+        automated_chat::insert(db, &of, &chat, at, Some("unconfirmed"))?;
+        assert!(automated_chat::due(db, &of, at)?.is_none());
+        db.platform.exec(
+            "INSERT INTO communications_audit_receipts(dsp_id, receipt) VALUES (?, 'confirmed')", [&of],
+        )?;
+        db.platform.exec("CREATE TRIGGER interrupt_release BEFORE DELETE ON communications_audit_receipts \
+            BEGIN SELECT RAISE(ABORT, 'release unavailable'); END", [])?;
+        Ok(())
+    }).await.unwrap();
+
+    // Even if recovery is unavailable, the normal run can proceed on the same phone.
+    assert!(handing(&state, &dsp, at).await.is_err());
+    let first = support::sent(&state, &dsp).await;
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].1, "Regular reminder");
+
+    state
+        .run(|db| {
+            db.platform.exec("DROP TRIGGER interrupt_release", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    handing(&state, &dsp, at).await.unwrap();
+    handing(&state, &dsp, at).await.unwrap();
+    let sent = support::sent(&state, &dsp).await;
+    assert_eq!(sent.len(), 2);
+    assert!(sent.iter().any(|(_, body, _)| body == "confirmed"));
+    state
+        .read(move |db| {
+            assert!(!audited::pending(db, &dsp)?);
+            assert!(automated_chat::due(db, &dsp, at)?.is_none());
+            Ok(())
+        })
+        .await
+        .unwrap();
+}

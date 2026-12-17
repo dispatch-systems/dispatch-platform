@@ -3,6 +3,7 @@
 //! app's and declared dependants' entry points.
 pub(crate) mod access;
 pub(crate) mod attachments;
+pub(crate) mod audited;
 pub(crate) mod automated;
 pub(crate) mod automated_chat;
 pub(crate) mod bytes;
