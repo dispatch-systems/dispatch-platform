@@ -340,22 +340,26 @@ pub(crate) async fn handing(state: &Arc<State>, dsp: &str, at: i64) -> Result<()
     let (ready, held) = state
         .read(move |db| Ok((waiting(db, &of)?, audited::pending(db, &of)?)))
         .await?;
-    if held {
+    let recovery = if held {
         let of = dsp.to_owned();
         state
             .run_serving(dsp, super::storage::DOMAIN, move |db| {
                 audited::recover(db, &of)
             })
-            .await?;
-    } else if !ready {
-        return Ok(());
+            .await
+    } else {
+        Ok(())
+    };
+    // Recovery errors are reported after handing unrelated ready messages.
+    if !ready && (!held || recovery.is_err()) {
+        return recovery;
     }
     let of = dsp.to_owned();
     let phones = filing::changing(state, dsp, move |db| hand(db, &of, at)).await?;
     for phone in &phones {
         phone::live::queued_for(state, dsp, Some(phone));
     }
-    Ok(())
+    recovery
 }
 
 #[cfg(test)]

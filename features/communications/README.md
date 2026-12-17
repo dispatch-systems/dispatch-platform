@@ -1256,6 +1256,16 @@ server, at a DSP's own address, by a phone's key, the phones' own:
   conversation (`communications_messages.automation` identifies the sender). It answers no
   waiting message. `chat_outcomes` reports waiting, sending, sent or failed for requested keys.
 
+  For an audited request, DSP migration 31 adds a nullable `pending_audit` receipt to
+  each queue. Workers skip held messages. The queue commits first, while the platform
+  transaction keeps the audit event and a matching temporary receipt together.
+  Platform migration 1 stores only the DSP ID and random receipt in
+  `communications_audit_receipts`. A failed DSP commit rolls back the event.
+  After both commits the queue releases the message and consumes the receipt.
+  On an interruption, the next audited request or minute of upkeep releases
+  confirmed messages and drops unconfirmed ones. Recovery preserves keys and expiry.
+  Resolve outstanding holds before reverting to a build that ignores them.
+
 ## Conversation window protocol
 
 `GET /api/dsp/dispatch-phone/conversations/{id}/window`, under `communications.use`, answers with
