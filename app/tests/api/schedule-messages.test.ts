@@ -127,9 +127,6 @@ test('an employee test queues only the reviewed schedule and contact, without cl
   const member = await f.client('member@dispatch.test');
   await member.select(north.id);
   assert.equal((await member.post(route + '/test/employee', sms)).status, 403);
-  const sent = await send(sms);
-  assert.equal(sent.status, 200, sent.body);
-  assert.equal((await send(sms)).status, 200);
   const chat = {
     ...sms,
     request: 'b'.repeat(32),
@@ -137,25 +134,41 @@ test('an employee test queues only the reviewed schedule and contact, without cl
     source: team.name,
     options: { delivery: { ...delivery, method: 'slack' } },
   };
-  const slack = await send(chat);
-  assert.equal(slack.status, 200, slack.body);
-  assert.equal((await send(chat)).status, 200);
-  const [texts, chats] = f.people(
-    north.id,
-    (db) =>
-      [
-        db
-          .prepare(
-            "SELECT device,number,body FROM communications_automated_texts WHERE automation='test'",
-          )
-          .all(),
-        db
-          .prepare(
-            "SELECT team_id,user_id,body FROM communications_automated_chat WHERE automation='test'",
-          )
-          .all(),
-      ] as const,
+  const queued = () =>
+    f.people(
+      north.id,
+      (db) =>
+        [
+          db
+            .prepare(
+              "SELECT device,number,body FROM communications_automated_texts WHERE automation='test'",
+            )
+            .all(),
+          db
+            .prepare(
+              "SELECT team_id,user_id,body FROM communications_automated_chat WHERE automation='test'",
+            )
+            .all(),
+        ] as const,
+    );
+  // A failure in the platform audit log must leave neither queue ready to deliver.
+  const platform = 'data/platform/accounts.sqlite';
+  f.database(platform, (db) =>
+    db.exec(`CREATE TRIGGER refuse_test BEFORE INSERT ON audit
+      WHEN NEW.action = 'automations.test_sent' BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END`),
   );
+  try {
+    for (const request of [sms, chat]) assert.equal((await send(request)).status, 500);
+    assert.deepEqual(queued(), [[], []]);
+  } finally {
+    f.database(platform, (db) => db.exec('DROP TRIGGER refuse_test'));
+  }
+  for (const request of [sms, chat]) {
+    const sent = await send(request);
+    assert.equal(sent.status, 200, sent.body);
+    assert.equal((await send(request)).status, 200);
+  }
+  const [texts, chats] = queued();
   assert.equal(texts.length, 1);
   assert.equal(texts[0]!.device, phone.id);
   const person = await owner.read('/api/dsp/people/' + jordan.code);
