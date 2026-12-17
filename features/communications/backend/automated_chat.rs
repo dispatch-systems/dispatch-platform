@@ -75,7 +75,7 @@ pub(crate) fn workspaces(db: &Store, dsp: &str) -> Result<Vec<ChatWorkspace>> {
 
 /// As with phone texts, address resolution belongs to the caller. The worker checks this
 /// precise account again when it can actually post.
-pub(crate) fn ask(db: &Store, dsp: &str, text: &ChatAsked<'_>) -> Result<()> {
+pub(crate) fn ask(db: &Store, dsp: &str, text: &ChatAsked<'_>) -> Result<bool> {
     let at = now();
     let name = text.name.trim();
     ensure(
@@ -90,7 +90,7 @@ pub(crate) fn ask(db: &Store, dsp: &str, text: &ChatAsked<'_>) -> Result<()> {
         "invalid_input",
         400,
     )?;
-    db.dsp(dsp)?.exec(
+    let inserted = db.dsp(dsp)?.exec(
         "INSERT INTO communications_automated_chat \
          (message_id,automation,key,name,team_id,user_id,body,at,until,due_at) \
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?8) ON CONFLICT(automation,key) DO NOTHING",
@@ -106,7 +106,7 @@ pub(crate) fn ask(db: &Store, dsp: &str, text: &ChatAsked<'_>) -> Result<()> {
             text.until
         ],
     )?;
-    Ok(())
+    Ok(inserted == 1)
 }
 
 pub(crate) fn outcomes(

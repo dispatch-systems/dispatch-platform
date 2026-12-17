@@ -124,37 +124,50 @@ impl Delivery<'_> {
     }
 
     pub fn ask(&self, person: &Recipient, text: &mut Text) -> Option<String> {
-        let d = self.settings(person);
-        let a = self.automation;
-        let queued = match self.resolve(person, &mut text.channel) {
+        let target = match self.resolve(person, &mut text.channel) {
             Err(why) => return Some(why.into()),
-            Ok(Target::Slack(team, account)) => self.sender.ask_chat(
+            Ok(target) => target,
+        };
+        self.queue(target, self.settings(person), &text.key, &text.body)
+            .err()
+            .map(|e| e.code.to_string())
+    }
+
+    pub(super) fn queue(
+        &self,
+        target: Target<'_>,
+        d: &Destination,
+        key: &str,
+        body: &str,
+    ) -> Result<bool> {
+        let a = self.automation;
+        match target {
+            Target::Slack(team, account) => self.sender.ask_chat(
                 self.db,
                 self.dsp,
                 &ChatAsked {
-                    key: &text.key,
+                    key,
                     automation: &a.id,
                     name: d.sender.trim(),
                     team: &team.id,
                     user: &account.id,
-                    body: &text.body,
+                    body,
                     until: self.until,
                 },
             ),
-            Ok(Target::Sms(_, number)) => self.sender.ask(
+            Target::Sms(_, number) => self.sender.ask(
                 self.db,
                 self.dsp,
                 &Asked {
-                    key: &text.key,
+                    key,
                     automation: &a.id,
                     name: &a.name,
                     from: &d.phone,
                     to: number,
-                    body: &text.body,
+                    body,
                     until: self.until,
                 },
             ),
-        };
-        queued.err().map(|e| e.code.to_string())
+        }
     }
 }

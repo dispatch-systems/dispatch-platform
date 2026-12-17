@@ -243,7 +243,10 @@ fn employee_test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
         ],
     )?;
     let template = template(v::text(body, "template", 1, 40)?)?;
-    let channel = crate::backend::employee::send(db, c, body, template, message(body)?)?;
+    let Some(channel) = crate::backend::employee::send(db, c, body, template, message(body)?)?
+    else {
+        return Ok(Reply::ok());
+    };
     record_test(db, c, template.name, channel)
 }
 

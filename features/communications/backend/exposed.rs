@@ -20,7 +20,7 @@ impl AutomatedTexts for Exposed {
     fn workspaces(&self, db: &Store, dsp: &str) -> Result<Vec<ChatWorkspace>> {
         automated_chat::workspaces(db, dsp)
     }
-    fn ask_chat(&self, db: &Store, dsp: &str, text: &ChatAsked<'_>) -> Result<()> {
+    fn ask_chat(&self, db: &Store, dsp: &str, text: &ChatAsked<'_>) -> Result<bool> {
         automated_chat::ask(db, dsp, text)
     }
     fn chat_outcomes(
@@ -42,7 +42,7 @@ impl AutomatedTexts for Exposed {
     fn may_text(&self, db: &Store, c: &Context, from: &str) -> Result<bool> {
         automated::may_text(db, c, from)
     }
-    fn ask(&self, db: &Store, dsp: &str, text: &Asked<'_>) -> Result<()> {
+    fn ask(&self, db: &Store, dsp: &str, text: &Asked<'_>) -> Result<bool> {
         automated::ask(db, dsp, text, dispatch_core::db::now())
     }
     fn outcomes(

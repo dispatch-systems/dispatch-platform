@@ -129,7 +129,7 @@ pub(crate) fn may_text(db: &Store, c: &Context, from: &str) -> Result<bool> {
 }
 
 /// Keeps `text` to be sent, asked for at `at`, unless its key was asked before.
-pub(crate) fn ask(db: &Store, dsp: &str, text: &Asked<'_>, at: i64) -> Result<()> {
+pub(crate) fn ask(db: &Store, dsp: &str, text: &Asked<'_>, at: i64) -> Result<bool> {
     let name = text.name.trim();
     ensure(
         identifier(text.key)
@@ -143,7 +143,7 @@ pub(crate) fn ask(db: &Store, dsp: &str, text: &Asked<'_>, at: i64) -> Result<()
         400,
     )?;
     let number = normal(text.to).ok_or_else(|| Error::new("invalid_input", 400))?;
-    db.dsp(dsp)?.exec(
+    let inserted = db.dsp(dsp)?.exec(
         "INSERT INTO communications_automated_texts \
          (key,automation,name,device,number,body,asked_at,until) VALUES (?,?,?,?,?,?,?,?) \
          ON CONFLICT(automation,key) DO NOTHING",
@@ -158,7 +158,7 @@ pub(crate) fn ask(db: &Store, dsp: &str, text: &Asked<'_>, at: i64) -> Result<()
             text.until
         ],
     )?;
-    Ok(())
+    Ok(inserted == 1)
 }
 
 /// How each of `keys` the automation `automation` asked for went, in their order.

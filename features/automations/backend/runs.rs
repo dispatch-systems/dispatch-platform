@@ -343,7 +343,7 @@ pub fn test(
         body: &written(message, words),
         until: at + TEST_WITHIN_MS,
     };
-    sender.ask(db, dsp, &ask)
+    sender.ask(db, dsp, &ask).map(|_| ())
 }
 
 #[cfg(test)]

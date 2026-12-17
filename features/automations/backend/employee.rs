@@ -6,7 +6,7 @@ use super::{
     delivery::{self, Delivery, Target},
     reading::Timing,
     runs::TEST_WITHIN_MS,
-    storage::{Automation, Text},
+    storage::Automation,
     templates::{Template, WEEKLY},
 };
 use crate::api::types::Options;
@@ -32,7 +32,7 @@ pub(crate) fn send(
     body: &Value,
     template: &Template,
     message: String,
-) -> Result<&'static str> {
+) -> Result<Option<&'static str>> {
     let dsp = c.dsp_id();
     let at = now();
     let code = v::text(body, "code", 1, 128)?;
@@ -98,10 +98,10 @@ pub(crate) fn send(
     };
     let mut channel = String::from("sms");
     let d = &test.options.delivery;
-    let label = match delivery
+    let target = delivery
         .resolve(&person, &mut channel)
-        .map_err(|_| changed())?
-    {
+        .map_err(|_| changed())?;
+    let label = match &target {
         Target::Slack(team, _) => {
             ensure(team.name == source, CHANGED, 409)?;
             ensure(sender.may_chat(c), "automations_test_refused", 403)?;
@@ -134,18 +134,8 @@ pub(crate) fn send(
         &db.key,
         &serde_json::to_string(&("employee-test", dsp, c.actor(), request, revision, d))?,
     ));
-    let mut outgoing = Text {
-        key,
-        run_id: String::new(),
-        name: person.name.clone(),
-        body: text,
-        channel,
-        left_out: None,
-    };
-    ensure(
-        delivery.ask(&person, &mut outgoing).is_none(),
-        "automations_queue_failed",
-        409,
-    )?;
-    Ok(label)
+    let inserted = delivery
+        .queue(target, d, &key, &text)
+        .map_err(|_| Error::new("automations_queue_failed", 409))?;
+    Ok(inserted.then_some(label))
 }
