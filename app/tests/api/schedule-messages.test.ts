@@ -163,6 +163,31 @@ test('an employee test queues only the reviewed schedule and contact, without cl
   } finally {
     f.database(platform, (db) => db.exec('DROP TRIGGER refuse_test'));
   }
+  // Both inserts succeed. Only the final DSP commit sees the deferred violation.
+  f.people(north.id, (db) =>
+    db.exec(`CREATE TABLE missing_parent (id INTEGER PRIMARY KEY);
+      CREATE TABLE reject_commit (id INTEGER REFERENCES missing_parent(id) DEFERRABLE INITIALLY DEFERRED);
+      CREATE TRIGGER reject_sms AFTER INSERT ON communications_automated_texts
+        BEGIN INSERT INTO reject_commit VALUES (1); END;
+      CREATE TRIGGER reject_chat AFTER INSERT ON communications_automated_chat
+        BEGIN INSERT INTO reject_commit VALUES (1); END;`),
+  );
+  try {
+    for (const request of [sms, chat]) assert.equal((await send(request)).status, 500);
+    assert.deepEqual(queued(), [[], []]);
+    const audit = await owner.read('/api/platform/audit');
+    assert.equal(
+      audit.events.filter((event: { action: string }) => event.action === 'automations.test_sent')
+        .length,
+      0,
+    );
+  } finally {
+    f.people(north.id, (db) =>
+      db.exec(
+        'DROP TRIGGER reject_sms; DROP TRIGGER reject_chat; DROP TABLE reject_commit; DROP TABLE missing_parent',
+      ),
+    );
+  }
   for (const request of [sms, chat]) {
     const sent = await send(request);
     assert.equal(sent.status, 200, sent.body);
