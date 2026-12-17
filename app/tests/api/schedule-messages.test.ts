@@ -80,9 +80,16 @@ test('an employee test queues only the reviewed schedule and contact, without cl
   const [phone] = phones;
   const [team] = workspaces;
   const message = 'Hi {first_name}!\n{weekly_schedule}';
-  const preview: Preview = await owner.read(
-    route + '/preview?template=weekly_schedule&message=' + encodeURIComponent(message),
-  );
+  // Connecting Slack starts member matching. Wait for the contact to settle before
+  // reviewing the destination so the sync cannot invalidate a pending test.
+  const weekly = route + '/preview?template=weekly_schedule&message=' + encodeURIComponent(message);
+  await until(async () => {
+    const result: Preview = await owner.read(weekly);
+    return result.people.some(
+      (p) => p.name === 'Jordan Ellis' && p.accounts.some((a) => a.team === team.id),
+    );
+  });
+  const preview: Preview = await owner.read(weekly);
   const jordan = preview.people.find((p) => p.name === 'Jordan Ellis')!;
   const account = jordan.accounts.find((a) => a.team === team.id)!;
   const delivery = {
