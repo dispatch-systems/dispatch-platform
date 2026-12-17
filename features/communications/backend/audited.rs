@@ -10,6 +10,10 @@ use dispatch_core::{
 };
 use serde_json::json;
 
+/// Earlier workers skip any request with a failure reason. Until the receipt
+/// is confirmed, this is the reason they must refuse delivery on rollback.
+pub(super) const UNCONFIRMED: &str = "audit_unconfirmed";
+
 const QUEUES: [&str; 2] = [
     "communications_automated_texts",
     "communications_automated_chat",
@@ -103,7 +107,7 @@ pub(super) fn recover(db: &Store, dsp: &str) -> Result<()> {
             for table in QUEUES {
                 queue.exec(
                     &format!(
-                        "UPDATE {table} SET pending_audit=NULL \
+                        "UPDATE {table} SET pending_audit=NULL, failed=NULL \
                     WHERE pending_audit IN (SELECT value FROM json_each(?))"
                     ),
                     [&confirmed],

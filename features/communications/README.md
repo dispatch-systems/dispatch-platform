@@ -1264,7 +1264,9 @@ server, at a DSP's own address, by a phone's key, the phones' own:
   After both commits the queue releases the message and consumes the receipt.
   On an interruption, the next audited request or minute of upkeep releases
   confirmed messages and drops unconfirmed ones. Recovery preserves keys and expiry.
-  Resolve outstanding holds before reverting to a build that ignores them.
+  Held rows also carry the delivery block `audit_unconfirmed` in the existing
+  `failed` column so earlier workers skip them on rollback. The current worker
+  reports them as waiting and clears the block when it confirms the receipt.
 
 ## Conversation window protocol
 

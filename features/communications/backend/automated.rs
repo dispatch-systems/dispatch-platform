@@ -155,7 +155,7 @@ pub(super) fn insert(
     let number = normal(text.to).ok_or_else(|| Error::new("invalid_input", 400))?;
     let inserted = db.dsp(dsp)?.exec(
         "INSERT INTO communications_automated_texts \
-         (key,automation,name,device,number,body,asked_at,until,pending_audit) VALUES (?,?,?,?,?,?,?,?,?) \
+         (key,automation,name,device,number,body,asked_at,until,pending_audit,failed) VALUES (?,?,?,?,?,?,?,?,?,?) \
          ON CONFLICT(automation,key) DO NOTHING",
         params![
             text.key,
@@ -166,7 +166,8 @@ pub(super) fn insert(
             text.body,
             at,
             text.until,
-            pending
+            pending,
+            pending.map(|_| audited::UNCONFIRMED)
         ],
     )?;
     Ok(inserted == 1)
@@ -181,7 +182,7 @@ pub(crate) fn outcomes(
 ) -> Result<Vec<(String, Outcome)>> {
     let db = db.dsp(dsp)?;
     let found = db.query_as::<(String, Option<String>, Option<String>, Option<String>)>(
-        "SELECT a.key,a.failed,t.status,t.error FROM communications_automated_texts a \
+        "SELECT a.key,CASE WHEN a.pending_audit IS NULL THEN a.failed END,t.status,t.error FROM communications_automated_texts a \
          LEFT JOIN phones_texts t ON t.id=a.text_id \
          WHERE a.automation=?1 AND a.key IN (SELECT value FROM json_each(?2))",
         params![automation, serde_json::to_string(keys)?],
