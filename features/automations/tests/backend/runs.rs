@@ -344,10 +344,12 @@ async fn a_pinned_number_tracks_the_sms_address_across_format_changes() {
         at,
         vec![shift("A1", "Aisha", Kind::Working, 620, true)],
     );
-    let contacts = async |phones: &[&str]| {
+    let contacts = async |phones: &[&str], former: Option<&str>| {
         let mut person = driver("AB", "Aisha Bello", "A1", None);
         person.phones = phones.iter().map(|number| number.to_string()).collect();
-        know(&state, &dsp, vec![person]);
+        let mut old = driver("OLD", "Aisha Bello", "A0", former);
+        old.role = dispatch_core::manifest::people::PersonRole::Offboarded;
+        know(&state, &dsp, vec![person, old]);
         let (shared, of) = (state.clone(), dsp.clone());
         state
             .read(move |db| {
@@ -358,19 +360,31 @@ async fn a_pinned_number_tracks_the_sms_address_across_format_changes() {
                 let audience =
                     audience::scheduled(db, &shared, &of, period, false, &Default::default())?
                         .unwrap();
-                Ok(audience.people.into_iter().next().unwrap().numbers)
+                Ok(audience.people.into_iter().next().unwrap().sms)
             })
             .await
             .unwrap()
     };
-    let original = contacts(&["(452) 555-0111"]).await;
+    let original = contacts(&["(452) 555-0111"], None).await.available;
     assert_eq!(original[0].0.label, "••• 0111");
-    let choices = contacts(&["+14525550111", "+4525550111", "(206) 555-0111"]).await;
+    let choices = contacts(&["+14525550111", "+4525550111", "(206) 555-0111"], None)
+        .await
+        .available;
     assert_eq!(original[0].0.id, choices[0].0.id);
     assert_ne!(original[0].0.id, choices[1].0.id);
     assert_eq!(choices[0].0.label, "+1 ••• 0111 · Phone 1");
     assert_eq!(choices[1].0.label, "International ••• 0111 · Phone 2");
     assert_eq!(choices[2].0.label, "+1 ••• 0111 · Phone 3");
+
+    let pinned = &original[0].0.id;
+    let other = "(206) 555-0111";
+    let shared = contacts(&["+14525550111", other], Some("4525550111")).await;
+    assert_eq!(shared.available.len(), 1);
+    assert_eq!(shared.selected("").unwrap().1, other);
+    assert_eq!(shared.selected(pinned).unwrap_err(), "offboarded_number");
+    let removed = contacts(&[other], Some(other)).await;
+    assert_eq!(removed.selected("").unwrap_err(), "offboarded_number");
+    assert_eq!(removed.selected(pinned).unwrap_err(), "number_changed");
 }
 
 #[tokio::test]

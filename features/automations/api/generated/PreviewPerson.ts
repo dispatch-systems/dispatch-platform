@@ -13,4 +13,8 @@ hasNumber: boolean,
 /**
  * Why no SMS destination can be offered, without revealing any other person's details.
  */
-numberIssue: string | null, numbers: Array<Contact>, accounts: Array<Contact>, shifts: number, text: string, };
+numberIssue: string | null,
+/**
+ * Conflicts by signed selector, never offered as selectable numbers.
+ */
+blockedNumbers: { [key in string]: string }, numbers: Array<Contact>, accounts: Array<Contact>, shifts: number, text: string, };
