@@ -124,6 +124,9 @@ pub const CHAT: Source = Source::new(&SourceInfo {
     order: 80,
 });
 impl AutomatedTexts for Phone {
+    fn valid_number(&self, number: &str) -> bool {
+        number.chars().filter(char::is_ascii_digit).count() >= 10
+    }
     fn workspaces(&self, _: &Store, _: &str) -> Result<Vec<ChatWorkspace>> {
         Ok(vec![ChatWorkspace {
             id: "T1".into(),

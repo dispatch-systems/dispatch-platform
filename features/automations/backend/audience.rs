@@ -2,7 +2,7 @@
 //! same calendar and formatting, even when a send waits across midnight.
 use super::templates::{Words, day_name, first_name, time_of_day, written};
 use crate::api::types::{Contact, Options};
-use dispatch_communications_contract::ChatWorkspace;
+use dispatch_communications_contract::{self as texts, AutomatedTexts, ChatWorkspace};
 use dispatch_core::{Result, State, db::Store, foundation::crypto, manifest::people};
 use dispatch_shifts_contract::{self as shifts, Kind, Shift};
 use jiff::{ToSpan, civil::Date};
@@ -63,7 +63,7 @@ impl Period {
     }
 }
 
-fn lines(period: Period, shifts: &[(Date, Shift)], options: &Options) -> String {
+fn lines(period: Period, shifts: &[(Date, Shift)], backups: bool, options: &Options) -> String {
     let mut rows = Vec::new();
     for offset in 0..7 {
         let date = period.first + offset.days();
@@ -71,6 +71,10 @@ fn lines(period: Period, shifts: &[(Date, Shift)], options: &Options) -> String 
         let mut found = false;
         for (_, shift) in shifts.iter().filter(|(day, _)| *day == date) {
             found = true;
+            // An omitted backup still occupies this day.
+            if !backups && shift.kind == Kind::Backup {
+                continue;
+            }
             let mut row = format!("{label} - {}", time_of_day(shift.start_minute));
             if options.names && !shift.shift_name.is_empty() {
                 row.push_str(" - ");
@@ -124,9 +128,6 @@ pub fn scheduled(
                 incomplete |= weekly;
                 continue;
             }
-            if !backups && shift.kind == Kind::Backup {
-                continue;
-            }
             let code = everyone
                 .holding(reader.source(), &shift.driver_id)
                 .map(|p| &p.code);
@@ -138,21 +139,28 @@ pub fn scheduled(
             groups[at].push((day, shift));
         }
     }
-    let workspaces = super::delivery::workspaces(db, dsp)?;
+    let sender = texts::for_dsp(db, dsp)?;
+    let workspaces = match sender {
+        Some(sender) => sender.workspaces(db, dsp)?,
+        None => Vec::new(),
+    };
     let people = groups
         .into_iter()
-        .map(|group| {
-            let (date, shift) = group
-                .iter()
-                .find(|(_, s)| s.kind == Kind::Working)
-                .unwrap_or(&group[0]);
+        .filter_map(|group| {
+            let working = group.iter().filter(|(_, s)| s.kind == Kind::Working);
+            let (date, shift) = match working.clone().next() {
+                Some(primary) => primary,
+                None if backups => group.first()?,
+                None => return None,
+            };
             let person = everyone.holding(reader.source(), &shift.driver_id);
             let name = person
                 .map(|p| p.name.clone())
                 .or_else(|| shift.driver_name.clone())
                 .unwrap_or_else(|| "Unknown driver".into());
             let numbers = person
-                .map(|p| numbers(dsp, &everyone, p))
+                .zip(sender)
+                .map(|(p, sender)| numbers(dsp, &everyone, p, sender))
                 .unwrap_or_default();
             let accounts = person.map(|p| accounts(p, &workspaces)).unwrap_or_default();
             let words = Words {
@@ -166,21 +174,25 @@ pub fn scheduled(
                     period.last.strftime("%b %-d")
                 ),
                 weekly_schedule: if weekly {
-                    lines(period, &group, options)
+                    lines(period, &group, backups, options)
                 } else {
                     String::new()
                 },
             };
-            Recipient {
+            Some(Recipient {
                 name,
                 code: person.map(|p| p.code.clone()),
                 photo: person.and_then(|p| p.photo.clone()),
                 numbers,
                 accounts,
-                shifts: group.len(),
+                shifts: if backups {
+                    group.len()
+                } else {
+                    working.count()
+                },
                 words,
                 backup: !weekly && shift.kind == Kind::Backup,
-            }
+            })
         })
         .collect::<Vec<_>>();
     Ok(Some(Audience {
@@ -196,13 +208,15 @@ fn numbers(
     dsp: &str,
     everyone: &people::Everyone,
     person: &people::Person,
+    sender: &dyn AutomatedTexts,
 ) -> Vec<(Contact, String)> {
-    let mut found = Vec::new();
-    for (index, number) in person.phones.iter().enumerate() {
-        if everyone.by_phone(number).len() != 1
-            || person.phones[..index]
+    let mut found: Vec<(Contact, String)> = Vec::new();
+    for number in &person.phones {
+        if !sender.valid_number(number)
+            || everyone.by_phone(number).len() != 1
+            || found
                 .iter()
-                .any(|other| people::same_phone(number, other))
+                .any(|(_, other)| people::same_phone(number, other))
         {
             continue;
         }

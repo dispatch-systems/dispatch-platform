@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDownAZ, ChevronDown, ChevronRight, Search } from 'lucide-react';
-import { Modal } from '../../../core/shell/frontend/ui/index.js';
+import { ArrowDownAZ, ChevronDown, ChevronRight } from 'lucide-react';
+import { Modal, SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type { RunRecipient } from '../api/index.js';
 import { fullDay, reasons } from './format.js';
 
@@ -184,16 +184,13 @@ export function Roster({ people, day, end, expanded = true, show, selection }: P
       {open && (
         <>
           <div className="automations-tools">
-            <label className="automations-search">
-              <Search size={16} aria-hidden="true" />
-              <input
-                type="search"
-                aria-label="Search employees"
-                placeholder="Search employees"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </label>
+            <SearchInput
+              type="search"
+              label="Search employees"
+              placeholder="Search employees"
+              value={query}
+              onChange={setQuery}
+            />
             <button type="button" onClick={() => setLast(!last)}>
               <ArrowDownAZ size={16} />
               {last ? 'Last name' : 'First name'}

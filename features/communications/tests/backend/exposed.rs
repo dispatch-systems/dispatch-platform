@@ -11,6 +11,8 @@ fn automated_texts_is_offered_only_while_communications_is_on() {
         .unwrap()
         .expect("Dispatch Phone is on");
     assert_eq!(offered.phones(&db, &dsp).unwrap(), []);
+    assert!(!offered.valid_number("20655501"));
+    assert!(offered.valid_number("(206) 555-0111"));
     assert_eq!(
         offered.unready(&db, &dsp, "phone_none").unwrap(),
         Some(Unready::NoPhone)

@@ -11,6 +11,9 @@ pub(crate) struct Exposed;
 pub(crate) static EXPOSED: Exposed = Exposed;
 
 impl AutomatedTexts for Exposed {
+    fn valid_number(&self, number: &str) -> bool {
+        super::phone::numbers::normal(number).is_some()
+    }
     fn may_chat(&self, c: &Context) -> bool {
         c.can("communications.use")
     }

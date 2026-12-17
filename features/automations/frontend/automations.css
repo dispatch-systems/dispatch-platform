@@ -619,20 +619,13 @@ button.automations-chip {
   flex-wrap: wrap;
   gap: 8px;
 }
-.automations-search {
+.automations-tools .search {
   flex: 1;
   min-width: 0;
-  position: relative;
 }
-.automations-search svg {
-  position: absolute;
-  left: 12px;
-  top: 12px;
-  color: var(--muted-foreground);
-  pointer-events: none;
-}
-.automations-search input {
-  padding-left: 36px;
+.automations-editor .search input,
+.automations-checklist .search input {
+  font-size: inherit;
 }
 .automations-filters {
   gap: 4px;
@@ -780,10 +773,10 @@ button.automations-chip {
     gap: 4px;
     font-size: 12px;
   }
-  .automations-search input {
+  .automations-tools .search input {
     padding-left: 30px;
   }
-  .automations-search svg {
+  .automations-tools .search svg {
     left: 8px;
   }
 }

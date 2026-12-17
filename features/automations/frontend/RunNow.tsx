@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Play } from 'lucide-react';
 import { messageOf } from '../../../core/shell/frontend/lib/errors.js';
+import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
 import { Modal } from '../../../core/shell/frontend/ui/index.js';
 import { prepareRun, readRunReview, confirmRun } from '../api/client.js';
 import type { Automation, RunReview } from '../api/index.js';
@@ -20,8 +21,7 @@ export function RunNow({
 }) {
   const [open, setOpen] = useState(false);
   const [ready, setReady] = useState<Ready>();
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [readError, setReadError] = useState('');
   const previous = useRef<Set<string> | null>(null);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -36,7 +36,7 @@ export function RunNow({
     request.current = controller;
     const { signal } = controller;
     setOpen(true);
-    setError('');
+    setReadError('');
     setReady(undefined);
     const deadline = Date.now() + 90000;
     try {
@@ -49,36 +49,35 @@ export function RunNow({
           const review = await readRunReview(automation.id, ticket, signal);
           if (signal.aborted) return;
           if (review) setReady({ ticket, review });
-          else if (Date.now() >= deadline) setError('Schedule refresh timed out.');
+          else if (Date.now() >= deadline) setReadError('Schedule refresh timed out.');
           else timer = window.setTimeout(() => void read(), 1500);
         } catch (e) {
-          if (!signal.aborted) setError(messageOf(e));
+          if (!signal.aborted) setReadError(messageOf(e));
         }
       }
       await read();
     } catch (e) {
-      if (!signal.aborted) setError(messageOf(e));
+      if (!signal.aborted) throw e;
     }
   }
-  async function send(selected: string[]) {
-    if (!ready || busy || !selected.length) return;
-    previous.current = new Set(selected);
-    setBusy(true);
-    try {
+  const action = useAction(
+    async (selected?: string[]) => {
+      if (!selected) return prepare();
+      if (!ready || !selected.length) return;
+      previous.current = new Set(selected);
       await confirmRun(automation.id, ready.ticket, ready.review.revision, selected);
       if (!request.current?.signal.aborted) {
         close();
         onRun(automation.id);
       }
-    } catch (e) {
-      setError(messageOf(e));
-    } finally {
-      setBusy(false);
-    }
-  }
+    },
+    { inline: true },
+  );
+  const busy = !!ready && action.busy;
+  const error = readError || action.error;
   return (
     <>
-      <button type="button" disabled={disabled} onClick={prepare}>
+      <button type="button" disabled={disabled} onClick={() => void action.run()}>
         <Play size={15} />
         Run now
       </button>
@@ -92,7 +91,7 @@ export function RunNow({
                 </p>
                 <div className="form-actions">
                   <button onClick={close}>Close</button>
-                  <button onClick={prepare}>Review again</button>
+                  <button onClick={() => void action.run()}>Review again</button>
                 </div>
               </>
             ) : ready ? (
@@ -100,7 +99,9 @@ export function RunNow({
                 previous={previous.current}
                 review={ready.review}
                 busy={busy}
-                send={send}
+                send={(selected) => {
+                  if (!busy) void action.run(selected);
+                }}
                 close={close}
               />
             ) : (

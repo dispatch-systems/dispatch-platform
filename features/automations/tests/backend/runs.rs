@@ -331,17 +331,12 @@ async fn slack_first_only_falls_back_for_an_unmatched_driver_and_respects_a_pinn
         .ids
         .insert(crate::backend::support::CHAT, vec!["T1:U1".into()]);
     let mut other = driver("CD", "Casey Doe", "C3", Some("(206) 555-0113"));
+    other.phones.insert(0, "20655501".into());
     other.phones.push("+12065550114".into());
     other.phones.push("(206) 555-0114".into());
-    know(
-        &state,
-        &dsp,
-        vec![
-            matched,
-            driver("BC", "Ben Cole", "B2", Some("(206) 555-0112")),
-            other,
-        ],
-    );
+    let mut fallback = driver("BC", "Ben Cole", "B2", Some("(206) 555-0112"));
+    fallback.phones.insert(0, "20655502".into());
+    know(&state, &dsp, vec![matched, fallback, other]);
     let delivery = Destination {
         method: Method::Fallback,
         team: "T1".into(),

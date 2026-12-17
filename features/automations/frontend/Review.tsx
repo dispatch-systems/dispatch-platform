@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { phoneText } from '../../../core/shell/frontend/lib/format.js';
 import { PersonAvatar } from '../../../core/shell/frontend/runtime/PersonAvatar.js';
-import { Modal } from '../../../core/shell/frontend/ui/index.js';
+import { Modal, SaveChangesDialog, SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type {
   AutomationsOverview,
   Destination,
@@ -126,8 +126,15 @@ export function Drivers({
   weekly: boolean;
 }) {
   const [search, setSearch] = useState('');
-  const [editing, setEditing] = useState<{ code: string; draft: Destination }>();
+  const [editing, setEditing] = useState<{ code: string; draft: Destination; confirm?: boolean }>();
   const selected = rows.find((r) => editing && r.person.code === editing.code);
+  function dismiss() {
+    if (editing && JSON.stringify(editing.draft) !== JSON.stringify(selected?.d)) {
+      setEditing({ ...editing, confirm: true });
+    } else {
+      setEditing(undefined);
+    }
+  }
   const missing = options.overrides.filter((o) => !rows.some((r) => r.person.code === o.code));
   function apply(code: string, delivery?: Destination) {
     const overrides = options.overrides.filter((o) => o.code !== code);
@@ -141,12 +148,12 @@ export function Drivers({
   return (
     <>
       {(rows.length > 8 || search) && (
-        <input
+        <SearchInput
           type="search"
-          aria-label="Find driver"
+          label="Find driver"
           placeholder="Find driver"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={setSearch}
         />
       )}
       {visible.length > 0 ? (
@@ -192,7 +199,7 @@ export function Drivers({
         </div>
       ))}
       {selected && editing && (
-        <Modal title={selected.person.name} onClose={() => setEditing(undefined)}>
+        <Modal title={selected.person.name} onClose={dismiss}>
           <Delivery
             overview={overview}
             person={selected.person}
@@ -211,6 +218,17 @@ export function Drivers({
             </button>
           </div>
         </Modal>
+      )}
+      {editing?.confirm && (
+        <SaveChangesDialog
+          saveable
+          discard={() => setEditing(undefined)}
+          save={async () => {
+            apply(editing.code, editing.draft);
+            return true;
+          }}
+          stay={() => setEditing({ ...editing, confirm: false })}
+        />
       )}
     </>
   );

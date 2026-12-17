@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, until } from '../../../core/shell/tests/support/support.js';
 import { collectRoster } from '../../../features/driver_profiles/tests/support/roster.js';
-import type { RunReview } from '../../../features/automations/api/index.js';
+import type { Preview, RunReview } from '../../../features/automations/api/index.js';
 
 test('a manual run requires a current selection and claims the weekly slot only on confirmation', async (t) => {
   const f = await fixture();
@@ -28,6 +28,14 @@ test('a manual run requires a current selection and claims the weekly slot only 
   const read = () => owner.read(path + '/review?ticket=' + ticket) as Promise<RunReview | null>;
   await until(async () => !!(await read()));
   const review = (await read())!;
+  // Cam has four primary shifts, a Wednesday backup and two days off.
+  const preview: Preview = await owner.read(
+    route + '/preview?template=weekly_schedule&backups=0&daysOff=1&message=%7Bweekly_schedule%7D',
+  );
+  const cam = preview.people.find((person) => person.name === 'Cam Hayes')!;
+  assert.equal(cam.shifts, 4);
+  assert.doesNotMatch(cam.text, /Wed|Backup/);
+  assert.equal(cam.text.match(/ - Off/g)?.length, 2);
   const eligible = review.people.filter((p) => p.code && !p.skipped);
   assert.ok(eligible.length > 1);
   const first = eligible[0]!;
@@ -36,7 +44,11 @@ test('a manual run requires a current selection and claims the weekly slot only 
   for (const selection of [[], ['not-listed'], [first.code, first.code]]) {
     assert.equal((await run(selection)).status, 400);
   }
-  const changed = await owner.post(path + '/save', { ...input, message: 'Updated {first_name}' });
+  const changed = await owner.post(path + '/save', {
+    ...input,
+    options: added.value.options,
+    message: 'Updated {first_name}',
+  });
   assert.equal(changed.status, 200, changed.body);
   assert.equal((await run([first.code])).status, 409);
   assert.deepEqual((await owner.read(path + '/runs')).runs, []);

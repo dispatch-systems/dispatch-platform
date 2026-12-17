@@ -34,6 +34,22 @@ test('a weekly schedule routes one driver by SMS without changing the Slack defa
   await click('Text (SMS)');
   await click('Apply');
   await expect(driver).toContainText('SMS');
+  await driver.click();
+  await click('Use default');
+  await expect(driver).toContainText('Slack');
+  await driver.click();
+  await click('Text (SMS)');
+  await page.keyboard.press('Escape');
+  await page
+    .getByRole('dialog', { name: 'Save changes?' })
+    .getByRole('button', { name: 'Save changes' })
+    .click();
+  await expect(driver).toContainText('SMS');
+  await driver.click();
+  await click('Slack DM');
+  await click('Close dialog');
+  await click('Discard changes');
+  await expect(driver).toContainText('SMS');
   await click('Done');
   await click('Save automation');
   await click('Weekly schedule');
