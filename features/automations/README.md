@@ -50,7 +50,8 @@ The default can be SMS from a specific connected phone, a Slack DM in one worksp
 under the chosen app display name, or Slack with SMS fallback. Customize replaces
 the default for that driver on this automation until Use default restores it.
 Selections use the directory person's code. Personal numbers in the preview show
-only the last four digits. The server signs contact selectors and manual review
+only the last four digits. Matching endings also show the dialing region and
+position in the driver's phone list. The server signs contact selectors and manual review
 revisions so the masked numbers cannot be checked against a public digest.
 A selected number must still belong to the same person
 at send time. Shared numbers are excluded. A Slack destination must be an active

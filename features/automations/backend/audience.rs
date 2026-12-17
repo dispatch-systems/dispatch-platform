@@ -212,7 +212,8 @@ fn numbers(
     sender: &dyn AutomatedTexts,
 ) -> Vec<(Contact, String)> {
     let mut found: Vec<(Contact, String)> = Vec::new();
-    for number in &person.phones {
+    let mut endings = HashMap::<String, Vec<_>>::new();
+    for (index, number) in person.phones.iter().enumerate() {
         let Some(destination) = sender.sms_destination(number) else {
             continue;
         };
@@ -229,14 +230,35 @@ fn numbers(
             continue;
         }
         let digits = destination.trim_start_matches('+');
+        let label = format!("••• {}", &digits[digits.len().saturating_sub(4)..]);
+        let region = if destination.starts_with("+1") {
+            "+1"
+        } else if destination.starts_with('+') {
+            "International"
+        } else {
+            "Short code"
+        };
+        endings
+            .entry(label.clone())
+            .or_default()
+            .push((found.len(), region, index + 1));
         found.push((
             Contact {
                 id,
-                label: format!("••• {}", &digits[digits.len().saturating_sub(4)..]),
+                label,
                 team: String::new(),
             },
             number.clone(),
         ));
+    }
+    // Keep the last four private digits as the only ones shown. Directory order
+    // distinguishes two numbers even when their region and ending both match.
+    for (label, matches) in endings {
+        if matches.len() > 1 {
+            for (at, region, position) in matches {
+                found[at].0.label = format!("{region} {label} · Phone {position}");
+            }
+        }
     }
     found
 }

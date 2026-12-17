@@ -331,15 +331,12 @@ async fn a_pinned_number_tracks_the_sms_address_across_format_changes() {
         at,
         vec![shift("A1", "Aisha", Kind::Working, 620, true)],
     );
-    let mut selectors = Vec::new();
-    for number in ["(452) 555-0111", "+14525550111", "+4525550111"] {
-        know(
-            &state,
-            &dsp,
-            vec![driver("AB", "Aisha Bello", "A1", Some(number))],
-        );
+    let contacts = async |phones: &[&str]| {
+        let mut person = driver("AB", "Aisha Bello", "A1", None);
+        person.phones = phones.iter().map(|number| number.to_string()).collect();
+        know(&state, &dsp, vec![person]);
         let (shared, of) = (state.clone(), dsp.clone());
-        let selector = state
+        state
             .read(move |db| {
                 let period = Period {
                     first: tomorrow,
@@ -348,14 +345,19 @@ async fn a_pinned_number_tracks_the_sms_address_across_format_changes() {
                 let audience =
                     audience::scheduled(db, &shared, &of, period, false, &Default::default())?
                         .unwrap();
-                Ok(audience.people[0].numbers[0].0.id.clone())
+                Ok(audience.people.into_iter().next().unwrap().numbers)
             })
             .await
-            .unwrap();
-        selectors.push(selector);
-    }
-    assert_eq!(selectors[0], selectors[1]);
-    assert_ne!(selectors[0], selectors[2]);
+            .unwrap()
+    };
+    let original = contacts(&["(452) 555-0111"]).await;
+    assert_eq!(original[0].0.label, "••• 0111");
+    let choices = contacts(&["+14525550111", "+4525550111", "(206) 555-0111"]).await;
+    assert_eq!(original[0].0.id, choices[0].0.id);
+    assert_ne!(original[0].0.id, choices[1].0.id);
+    assert_eq!(choices[0].0.label, "+1 ••• 0111 · Phone 1");
+    assert_eq!(choices[1].0.label, "International ••• 0111 · Phone 2");
+    assert_eq!(choices[2].0.label, "+1 ••• 0111 · Phone 3");
 }
 
 #[tokio::test]
