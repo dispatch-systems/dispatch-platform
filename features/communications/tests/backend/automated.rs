@@ -296,6 +296,20 @@ async fn held_messages_wait_for_their_own_receipt_without_blocking_other_texts()
         };
         automated_chat::insert(db, &of, &chat, at, Some("unconfirmed"))?;
         assert!(automated_chat::due(db, &of, at)?.is_none());
+        // A rollback worker knows only the original delivery predicates. It must
+        // see the regular reminder and neither held queue, even before recovery.
+        let queue = db.dsp(&of)?;
+        let legacy_sms = queue.query_as::<(String,)>(
+            "SELECT body FROM communications_automated_texts \
+             WHERE device=? AND text_id IS NULL AND failed IS NULL",
+            [&phone],
+        )?;
+        let legacy_chat = queue.count(
+            "SELECT count(*) FROM communications_automated_chat \
+             WHERE delivered_id IS NULL AND failed IS NULL AND due_at<=?1 AND coalesce(claimed_until,0)<=?1",
+            [at],
+        )?;
+        assert_eq!((legacy_sms, legacy_chat), (vec![("Regular reminder".into(),)], 0));
         db.platform.exec(
             "INSERT INTO communications_audit_receipts(dsp_id, receipt) VALUES (?, 'confirmed')", [&of],
         )?;
