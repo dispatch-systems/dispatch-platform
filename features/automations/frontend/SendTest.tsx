@@ -282,12 +282,7 @@ export function EmployeeTest({
         revision: selected.person.revision,
         request,
         source: selected.source ?? '',
-        channel:
-          selected.status === 'Slack'
-            ? 'slack'
-            : selected.status === 'SMS fallback'
-              ? 'fallback'
-              : 'sms',
+        channel: selected.channel,
       });
     },
     { success: (retry) => (retry ? '' : 'Test queued'), inline: true },
@@ -336,10 +331,10 @@ export function EmployeeTest({
                 </label>
               </>
             )}
-            <small>
+            <span className="muted">
               {fullDay(data.day)}
               {data.day !== data.end && ' – ' + fullDay(data.end)}
-            </small>
+            </span>
             {code && !selected && <span role="alert">Employee no longer scheduled</span>}
             {selected && (
               <div className="automations-detail">
@@ -357,7 +352,7 @@ export function EmployeeTest({
                       <dd>{selected.sender}</dd>
                       <dt>To</dt>
                       <dd>
-                        {name} · {selected.status} · {selected.destination}
+                        {selected.status} · {selected.destination}
                       </dd>
                     </dl>
                     {!selected.mayTest && (

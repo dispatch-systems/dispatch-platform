@@ -117,6 +117,9 @@ test('an employee test queues only the reviewed schedule and contact, without cl
     (await send({ ...sms, options: { delivery: { ...delivery, number: 'missing' } } })).status,
     409,
   );
+  const member = await f.client('member@dispatch.test');
+  await member.select(north.id);
+  assert.equal((await member.post(route + '/test/employee', sms)).status, 403);
   const sent = await send(sms);
   assert.equal(sent.status, 200, sent.body);
   assert.equal((await send(sms)).status, 200);
