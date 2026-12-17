@@ -160,9 +160,21 @@ fn plan<'a>(
         .collect();
     // Compare both the masked display and the underlying addresses on confirmation.
     let addresses: Vec<_> = people.iter().map(|p| &p.address).collect();
-    let revision = crypto::sha(serde_json::to_vec(&(
-        ticket, &a.options, &a.message, a.backups, &a.send_at, a.enabled, &people, addresses,
-    ))?);
+    // The client gets a revision but never the raw addresses or an unkeyed digest of them.
+    let snapshot = serde_json::to_string(&(
+        "automations:review",
+        dsp,
+        &a.id,
+        ticket,
+        &a.options,
+        &a.message,
+        a.backups,
+        &a.send_at,
+        a.enabled,
+        &people,
+        addresses,
+    ))?;
+    let revision = crypto::hex(&crypto::hmac(&db.key, &snapshot));
     let review = RunReview {
         revision,
         day: period.first.to_string(),
@@ -193,7 +205,7 @@ pub(crate) fn confirm(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     let a = db.automation(dsp, input.param("id"))?;
     let at = now();
     let plan = plan(db, c, &a, ticket, at)?.ok_or_else(|| Error::new(CHANGED, 409))?;
-    ensure(plan.review.revision == revision, CHANGED, 409)?;
+    ensure(crypto::equal(&plan.review.revision, revision), CHANGED, 409)?;
     let codes: HashSet<_> = selected.iter().collect();
     let included = |p: &RunRecipient| {
         p.skipped.is_none() && p.code.as_ref().is_some_and(|code| codes.contains(code))

@@ -91,6 +91,11 @@ test('an automation is made from a template, changed, tested, switched and delet
   const sent = { template: template.id, message: template.message, phone: phone.id };
   const test = { ...sent, to: '(206) 555-0199' };
   assert.equal((await owner.post(`${route}/test`, test)).status, 200);
+  // Only the channel belongs in the test event. The delivery queue owns the addresses.
+  const audit = await owner.read('/api/platform/audit');
+  const event = audit.events.find((e: { action: string }) => e.action === 'automations.test_sent');
+  assert.equal(event.detail, template.name);
+  assert.deepEqual(event.changes, [{ field: 'channel', from: null, to: 'SMS' }]);
   const gone = await owner.post(`${route}/test`, { ...test, phone: 'phone_gone' });
   assert.match(gone.body, /automations_no_phone/);
   const role = await owner.post('/api/dsp/roles', {

@@ -337,6 +337,47 @@ async fn slack_first_only_falls_back_for_an_unmatched_driver_and_respects_a_pinn
     let mut fallback = driver("BC", "Ben Cole", "B2", Some("(206) 555-0112"));
     fallback.phones.insert(0, "20655502".into());
     know(&state, &dsp, vec![matched, fallback, other]);
+    let publish = |at| {
+        schedule(
+            &dsp,
+            &tomorrow.to_string(),
+            at,
+            ["A1", "B2", "C3"]
+                .into_iter()
+                .map(|id| shift(id, id, Kind::Working, 620, true))
+                .collect(),
+        );
+    };
+    publish(time - MINUTE);
+    let (shared, of) = (state.clone(), dsp.clone());
+    let contacts = state
+        .read(move |db| {
+            let preview = crate::backend::reading::preview(
+                db,
+                &shared,
+                &of,
+                "",
+                false,
+                crate::backend::reading::Timing {
+                    template: SHIFT_REMINDER.id,
+                    id: "",
+                    send_at: "",
+                    weekday: 5,
+                },
+                &Options::default(),
+            )?;
+            Ok(preview
+                .people
+                .into_iter()
+                .find(|p| p.code.as_deref() == Some("CD"))
+                .unwrap()
+                .numbers)
+        })
+        .await
+        .unwrap();
+    assert_eq!(contacts.len(), 2);
+    let pinned = contacts.iter().find(|c| c.label.ends_with("0114")).unwrap();
+    assert_ne!(pinned.id, crypto::sha(format!("{dsp}:2065550114")));
     let delivery = Destination {
         method: Method::Fallback,
         team: "T1".into(),
@@ -345,7 +386,7 @@ async fn slack_first_only_falls_back_for_an_unmatched_driver_and_respects_a_pinn
         ..Default::default()
     };
     let custom = Destination {
-        number: crypto::sha(format!("{dsp}:2065550114")),
+        number: pinned.id.clone(),
         phone: DESK.into(),
         ..Default::default()
     };
@@ -372,38 +413,8 @@ async fn slack_first_only_falls_back_for_an_unmatched_driver_and_respects_a_pinn
         .await
         .unwrap();
     running(&state, &dsp, time).await.unwrap();
-    schedule(
-        &dsp,
-        &tomorrow.to_string(),
-        time + MINUTE,
-        ["A1", "B2", "C3"]
-            .into_iter()
-            .map(|id| shift(id, id, Kind::Working, 620, true))
-            .collect(),
-    );
+    publish(time + MINUTE);
     running(&state, &dsp, time + MINUTE).await.unwrap();
-    let (shared, of) = (state.clone(), dsp.clone());
-    let contacts = state
-        .read(move |db| {
-            let preview = crate::backend::reading::preview(
-                db,
-                &shared,
-                &of,
-                "",
-                false,
-                crate::backend::reading::Timing {
-                    template: SHIFT_REMINDER.id,
-                    id: "",
-                    send_at: "",
-                    weekday: 5,
-                },
-                &Options::default(),
-            )?;
-            Ok(preview.people[2].numbers.len())
-        })
-        .await
-        .unwrap();
-    assert_eq!(contacts, 2);
     let (_, kept) = ran(&state, &dsp, &automation.id).await.unwrap();
     assert_eq!(
         kept.iter().map(|t| t.channel.as_str()).collect::<Vec<_>>(),

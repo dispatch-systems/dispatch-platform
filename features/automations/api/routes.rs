@@ -181,8 +181,7 @@ fn delete(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     Ok(Reply::ok())
 }
 
-/// Sends the message from the phone chosen to one number now, written with the sample's words,
-/// for a member who may text from that phone themselves; the log keeps the number and the phone.
+/// Send the sample to one destination. Audit the channel without recording personal contacts.
 fn test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     v::fields(
         &input.body,
@@ -191,7 +190,7 @@ fn test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     let template = template(v::text(&input.body, "template", 1, 40)?)?;
     let (message, to) = (message(&input.body)?, v::text(&input.body, "to", 1, 40)?);
     let words = reading::sample();
-    let source = if input.body.get("team").is_some() {
+    let channel = if input.body.get("team").is_some() {
         let team = v::text(&input.body, "team", 1, 64)?;
         let name = v::text(&input.body, "sender", 1, 64)?.trim();
         ensure(
@@ -202,11 +201,14 @@ fn test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
         let sender = dispatch_communications_contract::for_dsp(db, c.dsp_id())?
             .ok_or_else(|| dispatch_core::Error::new("automations_phone_off", 409))?;
         ensure(sender.may_chat(c), "automations_test_refused", 403)?;
-        let workspace = sender
-            .workspaces(db, c.dsp_id())?
-            .into_iter()
-            .find(|w| w.id == team && w.members.iter().any(|m| m.id == to))
-            .ok_or_else(|| dispatch_core::Error::new("automations_no_workspace", 409))?;
+        ensure(
+            sender
+                .workspaces(db, c.dsp_id())?
+                .iter()
+                .any(|w| w.id == team && w.members.iter().any(|m| m.id == to)),
+            "automations_no_workspace",
+            409,
+        )?;
         sender.ask_chat(
             db,
             c.dsp_id(),
@@ -220,24 +222,20 @@ fn test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
                 until: now() + 600_000,
             },
         )?;
-        format!("{name} ({})", workspace.name)
+        "Slack"
     } else {
         let from = v::text(&input.body, "phone", 1, 64)?;
 
-        let phone = runs::test(db, c, template.name, &message, &words, (from, to))?;
-        format!("{} ({})", phone.name, phone.number)
+        runs::test(db, c, template.name, &message, &words, (from, to))?;
+        "SMS"
     };
-    let sent = [
-        ("to", None, Some(to.to_owned())),
-        ("from", None, Some(source)),
-    ];
     db.audit_with(
         Some(c.actor()),
         Some(c.dsp_id()),
         "automations.test_sent",
         template.name,
         None,
-        &sent,
+        &[("channel", None, Some(channel.into()))],
     )?;
     Ok(Reply::ok())
 }

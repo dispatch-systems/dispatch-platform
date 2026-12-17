@@ -11,7 +11,7 @@ use super::{
     templates::WEEKLY,
     templates::{Words, minutes, written},
 };
-use dispatch_communications_contract::{self as texts, Asked, Phone, Unready};
+use dispatch_communications_contract::{self as texts, Asked, Unready};
 use dispatch_core::{
     Error, Result, State,
     accounts::Context,
@@ -307,7 +307,7 @@ fn pass(state: Arc<State>, due: bool) -> Upkeep {
 }
 
 /// Sends `message` now, as the automation called `name` would write it, from the phone `from`
-/// to `to` alone, with `words` in place of a scheduled person's, and answers that phone. A text
+/// to `to` alone, with `words` in place of a scheduled person's. A text
 /// the member `c` writes to a number they choose is theirs to send only if they may text from
 /// that phone themselves: refused as `automations_test_refused` otherwise, as
 /// `automations_phone_off` while Dispatch Phone is off for the DSP, and as `automations_no_phone`
@@ -319,15 +319,15 @@ pub fn test(
     message: &str,
     words: &Words,
     (from, to): (&str, &str),
-) -> Result<Phone> {
+) -> Result<()> {
     let dsp = c.dsp.id.as_str();
     let sender =
         texts::for_dsp(db, dsp)?.ok_or_else(|| Error::new("automations_phone_off", 409))?;
-    let phone = sender
-        .phones(db, dsp)?
-        .into_iter()
-        .find(|phone| phone.id == from)
-        .ok_or_else(|| Error::new("automations_no_phone", 409))?;
+    ensure(
+        sender.phones(db, dsp)?.iter().any(|phone| phone.id == from),
+        "automations_no_phone",
+        409,
+    )?;
     ensure(
         sender.may_text(db, c, from)?,
         "automations_test_refused",
@@ -343,8 +343,7 @@ pub fn test(
         body: &written(message, words),
         until: at + TEST_WITHIN_MS,
     };
-    sender.ask(db, dsp, &ask)?;
-    Ok(phone)
+    sender.ask(db, dsp, &ask)
 }
 
 #[cfg(test)]

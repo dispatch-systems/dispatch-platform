@@ -160,7 +160,7 @@ pub fn scheduled(
                 .unwrap_or_else(|| "Unknown driver".into());
             let numbers = person
                 .zip(sender)
-                .map(|(p, sender)| numbers(dsp, &everyone, p, sender))
+                .map(|(p, sender)| numbers(db, dsp, &everyone, p, sender))
                 .unwrap_or_default();
             let accounts = person.map(|p| accounts(p, &workspaces)).unwrap_or_default();
             let words = Words {
@@ -205,6 +205,7 @@ pub fn scheduled(
 // A directory can list the same phone from several sources. Keep the preferred
 // spelling, and keep a pinned US number stable across changes in country-code formatting.
 fn numbers(
+    db: &Store,
     dsp: &str,
     everyone: &people::Everyone,
     person: &people::Person,
@@ -228,7 +229,12 @@ fn numbers(
         };
         found.push((
             Contact {
-                id: crypto::sha(format!("{dsp}:{digits}")),
+                // A viewer knows the DSP and the last four digits. Keep the selector
+                // stable for this driver without exposing a public hash of the number.
+                id: crypto::sign(
+                    &db.key,
+                    &format!("automations:phone:{dsp}:{}:{digits}", person.code),
+                ),
                 label: format!("••• {}", &digits[digits.len().saturating_sub(4)..]),
                 team: String::new(),
             },
