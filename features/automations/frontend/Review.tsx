@@ -223,9 +223,9 @@ export function Drivers({
         <SaveChangesDialog
           saveable
           discard={() => setEditing(undefined)}
-          save={async () => {
+          save={() => {
             apply(editing.code, editing.draft);
-            return true;
+            return Promise.resolve(true);
           }}
           stay={() => setEditing({ ...editing, confirm: false })}
         />
