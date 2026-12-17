@@ -1,8 +1,8 @@
 //! What Dispatch Phone exposes to every other feature and agent tool: `automated_texts`, through its
 //! contract (`dispatch_communications_contract`).
-use super::{automated, automated_chat};
+use super::{audited, automated, automated_chat};
 use dispatch_communications_contract::{
-    Asked, AutomatedTexts, ChatAsked, ChatWorkspace, Outcome, Phone, Unready,
+    Asked, AutomatedTexts, ChatAsked, ChatWorkspace, Outcome, Phone, Request, Unready,
 };
 use dispatch_core::{Result, accounts::Context, db::Store};
 
@@ -11,6 +11,15 @@ pub(crate) struct Exposed;
 pub(crate) static EXPOSED: Exposed = Exposed;
 
 impl AutomatedTexts for Exposed {
+    fn ask_audited(
+        &self,
+        db: &Store,
+        dsp: &str,
+        request: Request<'_>,
+        audit: &dyn Fn() -> Result<()>,
+    ) -> Result<()> {
+        audited::ask(db, dsp, request, audit)
+    }
     fn sms_destination(&self, number: &str) -> Option<String> {
         super::phone::numbers::normal(number)
     }

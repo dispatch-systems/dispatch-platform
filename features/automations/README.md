@@ -24,6 +24,9 @@ checks the signed preview against the current schedule and contacts and resolves
 recipient again. It refuses a changed preview, unavailable sender or ambiguous destination.
 It queues only that employee's message and leaves the normal schedule and run history
 untouched. The employee can still receive the regular reminder.
+Communications holds the employee test until the queue and its channel-only audit
+event have both committed. A retry from the same dialog uses the same request key.
+Recovery keeps the original ten-minute deadline.
 
 **Sample message** uses a sample from GET `/preview?sample=1` with the draft message.
 This read does not load employee data. Choose a member of the selected workspace

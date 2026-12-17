@@ -4,7 +4,7 @@
 //! other (`phones_texts`), under its automation's name. One its phone hadn't taken by its `until`
 //! fails, as does one whose phone was removed; none goes from another phone.
 use super::{
-    lines,
+    audited, lines,
     phone::{
         self,
         model::{By, Outgoing, PHONE_OFFLINE, PHONE_REMOVED, identifier},
@@ -130,6 +130,16 @@ pub(crate) fn may_text(db: &Store, c: &Context, from: &str) -> Result<bool> {
 
 /// Keeps `text` to be sent, asked for at `at`, unless its key was asked before.
 pub(crate) fn ask(db: &Store, dsp: &str, text: &Asked<'_>, at: i64) -> Result<bool> {
+    insert(db, dsp, text, at, None)
+}
+
+pub(super) fn insert(
+    db: &Store,
+    dsp: &str,
+    text: &Asked<'_>,
+    at: i64,
+    pending: Option<&str>,
+) -> Result<bool> {
     let name = text.name.trim();
     ensure(
         identifier(text.key)
@@ -145,7 +155,7 @@ pub(crate) fn ask(db: &Store, dsp: &str, text: &Asked<'_>, at: i64) -> Result<bo
     let number = normal(text.to).ok_or_else(|| Error::new("invalid_input", 400))?;
     let inserted = db.dsp(dsp)?.exec(
         "INSERT INTO communications_automated_texts \
-         (key,automation,name,device,number,body,asked_at,until) VALUES (?,?,?,?,?,?,?,?) \
+         (key,automation,name,device,number,body,asked_at,until,pending_audit,failed) VALUES (?,?,?,?,?,?,?,?,?,?) \
          ON CONFLICT(automation,key) DO NOTHING",
         params![
             text.key,
@@ -155,7 +165,9 @@ pub(crate) fn ask(db: &Store, dsp: &str, text: &Asked<'_>, at: i64) -> Result<bo
             number,
             text.body,
             at,
-            text.until
+            text.until,
+            pending,
+            pending.map(|_| audited::UNCONFIRMED)
         ],
     )?;
     Ok(inserted == 1)
@@ -170,7 +182,7 @@ pub(crate) fn outcomes(
 ) -> Result<Vec<(String, Outcome)>> {
     let db = db.dsp(dsp)?;
     let found = db.query_as::<(String, Option<String>, Option<String>, Option<String>)>(
-        "SELECT a.key,a.failed,t.status,t.error FROM communications_automated_texts a \
+        "SELECT a.key,CASE WHEN a.pending_audit IS NULL THEN a.failed END,t.status,t.error FROM communications_automated_texts a \
          LEFT JOIN phones_texts t ON t.id=a.text_id \
          WHERE a.automation=?1 AND a.key IN (SELECT value FROM json_each(?2))",
         params![automation, serde_json::to_string(keys)?],
@@ -219,7 +231,7 @@ fn hand(db: &Store, dsp: &str, at: i64) -> Result<(BTreeSet<String>, Vec<String>
     let lease = db.dsp(dsp)?;
     let waiting = lease.query_as::<(String,)>(
         "SELECT DISTINCT device FROM communications_automated_texts \
-         WHERE text_id IS NULL AND failed IS NULL ORDER BY device",
+         WHERE text_id IS NULL AND failed IS NULL AND pending_audit IS NULL ORDER BY device",
         [],
     )?;
     let (mut phones, mut texts) = (BTreeSet::new(), Vec::new());
@@ -227,7 +239,7 @@ fn hand(db: &Store, dsp: &str, at: i64) -> Result<(BTreeSet<String>, Vec<String>
         let Some(phone) = db.phones_device(dsp, &id)? else {
             lease.exec(
                 "UPDATE communications_automated_texts SET failed=?1 \
-                 WHERE device=?2 AND text_id IS NULL AND failed IS NULL",
+                 WHERE device=?2 AND text_id IS NULL AND failed IS NULL AND pending_audit IS NULL",
                 params![PHONE_REMOVED, id],
             )?;
             continue;
@@ -235,7 +247,7 @@ fn hand(db: &Store, dsp: &str, at: i64) -> Result<(BTreeSet<String>, Vec<String>
         let taking = taking(db, dsp, &phone, at)?;
         lease.exec(
             "UPDATE communications_automated_texts SET failed=?1 \
-             WHERE device=?2 AND text_id IS NULL AND failed IS NULL AND until<?3",
+             WHERE device=?2 AND text_id IS NULL AND failed IS NULL AND pending_audit IS NULL AND until<?3",
             params![if taking { TOO_LATE } else { PHONE_OFFLINE }, id, at],
         )?;
         if !taking {
@@ -243,7 +255,7 @@ fn hand(db: &Store, dsp: &str, at: i64) -> Result<(BTreeSet<String>, Vec<String>
         }
         let due = lease.query_as::<Due>(
             "SELECT key,automation,name,number,body FROM communications_automated_texts \
-             WHERE device=?1 AND text_id IS NULL AND failed IS NULL \
+             WHERE device=?1 AND text_id IS NULL AND failed IS NULL AND pending_audit IS NULL \
              ORDER BY asked_at,key LIMIT ?2",
             params![id, PARTS as i64],
         )?;
@@ -316,7 +328,7 @@ fn pass(state: Arc<State>, due: bool) -> Upkeep {
 fn waiting(db: &Store, dsp: &str) -> Result<bool> {
     let found = db.dsp(dsp)?.one(
         "SELECT 1 FROM communications_automated_texts \
-         WHERE text_id IS NULL AND failed IS NULL LIMIT 1",
+         WHERE text_id IS NULL AND failed IS NULL AND pending_audit IS NULL LIMIT 1",
         [],
     )?;
     Ok(found.is_some())
@@ -326,15 +338,29 @@ fn waiting(db: &Store, dsp: &str) -> Result<bool> {
 /// it only reads: most minutes have none.
 pub(crate) async fn handing(state: &Arc<State>, dsp: &str, at: i64) -> Result<()> {
     let of = dsp.to_owned();
-    if !state.read(move |db| waiting(db, &of)).await? {
-        return Ok(());
+    let (ready, held) = state
+        .read(move |db| Ok((waiting(db, &of)?, audited::pending(db, &of)?)))
+        .await?;
+    let recovery = if held {
+        let of = dsp.to_owned();
+        state
+            .run_serving(dsp, super::storage::DOMAIN, move |db| {
+                audited::recover(db, &of)
+            })
+            .await
+    } else {
+        Ok(())
+    };
+    // Recovery errors are reported after handing unrelated ready messages.
+    if !ready && (!held || recovery.is_err()) {
+        return recovery;
     }
     let of = dsp.to_owned();
     let phones = filing::changing(state, dsp, move |db| hand(db, &of, at)).await?;
     for phone in &phones {
         phone::live::queued_for(state, dsp, Some(phone));
     }
-    Ok(())
+    recovery
 }
 
 #[cfg(test)]

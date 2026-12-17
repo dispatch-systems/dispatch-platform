@@ -4,7 +4,7 @@
 //! (`automated_texts`).
 use dispatch_communications_contract::{
     Asked, AutomatedTexts, ChatAsked, ChatMember, ChatWorkspace, Outcome, Phone as Connected,
-    Unready,
+    Request, Unready,
 };
 use dispatch_core::{
     Error, Result, State,
@@ -134,6 +134,22 @@ fn remember(dsp: &str, text: AskedText) -> bool {
 }
 
 impl AutomatedTexts for Phone {
+    fn ask_audited(
+        &self,
+        db: &Store,
+        dsp: &str,
+        request: Request<'_>,
+        audit: &dyn Fn() -> Result<()>,
+    ) -> Result<()> {
+        let inserted = match request {
+            Request::Sms(text) => self.ask(db, dsp, &text)?,
+            Request::Slack(text) => self.ask_chat(db, dsp, &text)?,
+        };
+        if inserted {
+            audit()?;
+        }
+        Ok(())
+    }
     fn sms_destination(&self, number: &str) -> Option<String> {
         let digits: String = number.chars().filter(char::is_ascii_digit).collect();
         match (number.starts_with('+'), digits.len()) {

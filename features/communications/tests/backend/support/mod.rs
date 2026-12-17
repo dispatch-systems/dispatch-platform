@@ -38,7 +38,7 @@ use dispatch_core::{
     State,
     accounts::{Context, SessionLifetime},
     db::{
-        self, Store,
+        self, Kind, Store,
         migrations::{Apply, Migration},
         now,
     },
@@ -240,8 +240,13 @@ pub fn van(vin: &str, name: &str) -> Van {
 /// as the runner runs those a database hasn't recorded: a server starting on a newer build.
 pub fn migrate(db: &Store, dsp: &str, ids: &[u32]) {
     let database = db.dsp(dsp).unwrap();
+    let migrations = crate::FEATURE
+        .own_migrations
+        .iter()
+        .find(|migrations| migrations.kind == Kind::DSP)
+        .expect("Communications declares DSP migrations");
     for id in ids {
-        let declared: &Migration = crate::FEATURE.own_migrations[0]
+        let declared: &Migration = migrations
             .list
             .iter()
             .find(|migration| migration.id == *id)

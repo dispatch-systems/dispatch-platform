@@ -163,11 +163,73 @@ test('an employee test queues only the reviewed schedule and contact, without cl
   } finally {
     f.database(platform, (db) => db.exec('DROP TRIGGER refuse_test'));
   }
+  // Both writes succeed. Only the DSP commit sees the deferred violation.
+  const deferred = `CREATE TABLE missing_parent (id INTEGER PRIMARY KEY);
+    CREATE TABLE reject_commit (id INTEGER REFERENCES missing_parent(id) DEFERRABLE INITIALLY DEFERRED);`;
+  const cleanup = 'DROP TABLE reject_commit; DROP TABLE missing_parent';
+  f.people(north.id, (db) =>
+    db.exec(`${deferred}
+      CREATE TRIGGER reject_sms AFTER INSERT ON communications_automated_texts
+        BEGIN INSERT INTO reject_commit VALUES (1); END;
+      CREATE TRIGGER reject_chat AFTER INSERT ON communications_automated_chat
+        BEGIN INSERT INTO reject_commit VALUES (1); END;`),
+  );
+  try {
+    for (const request of [sms, chat]) assert.equal((await send(request)).status, 500);
+    assert.deepEqual(queued(), [[], []]);
+    const audit = await owner.read('/api/platform/audit');
+    assert.equal(
+      audit.events.filter((event: { action: string }) => event.action === 'automations.test_sent')
+        .length,
+      0,
+    );
+  } finally {
+    f.people(north.id, (db) =>
+      db.exec(`DROP TRIGGER reject_sms; DROP TRIGGER reject_chat; ${cleanup}`),
+    );
+  }
+  // Lose the platform commit after the DSP saved its held message. On retry
+  // the abandoned request must be discarded and the audit must be written.
+  f.database(platform, (db) =>
+    db.exec(`${deferred}
+      CREATE TRIGGER reject_audit AFTER INSERT ON audit WHEN NEW.action='automations.test_sent'
+        BEGIN INSERT INTO reject_commit VALUES (1); END;`),
+  );
+  try {
+    assert.equal((await send(sms)).status, 500);
+  } finally {
+    f.database(platform, (db) => db.exec(`DROP TRIGGER reject_audit; ${cleanup}`));
+  }
+  assert.equal((await send(sms)).status, 200);
+
+  // Stop after both commits but before Slack becomes eligible for delivery.
+  // A new process must recognize the receipt without a second audit or post.
+  f.database(platform, (db) =>
+    db.exec(`CREATE TRIGGER hold_receipt BEFORE DELETE ON communications_audit_receipts
+      BEGIN SELECT RAISE(ABORT, 'release unavailable'); END`),
+  );
+  const held = () =>
+    f.people(north.id, (db) =>
+      db
+        .prepare(
+          "SELECT 1 FROM communications_automated_chat WHERE automation='test' AND pending_audit IS NOT NULL",
+        )
+        .get(),
+    );
+  try {
+    assert.equal((await send(chat)).status, 200);
+    assert.ok(held());
+  } finally {
+    f.database(platform, (db) => db.exec('DROP TRIGGER hold_receipt'));
+  }
+  await f.stop();
+  await f.start();
   for (const request of [sms, chat]) {
     const sent = await send(request);
     assert.equal(sent.status, 200, sent.body);
     assert.equal((await send(request)).status, 200);
   }
+  assert.equal(held(), undefined);
   const [texts, chats] = queued();
   assert.equal(texts.length, 1);
   assert.equal(texts[0]!.device, phone.id);
