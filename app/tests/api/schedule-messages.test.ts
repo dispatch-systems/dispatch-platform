@@ -155,6 +155,26 @@ test('an employee test queues only the reviewed schedule and contact, without cl
   assert.equal(texts[0]!.body, jordan.text);
   assert.equal(chats.length, 1);
   assert.deepEqual({ ...chats[0] }, { team_id: team.id, user_id: account.id, body: jordan.text });
+  // Midnight has passed, so the next scheduled run previews a later day.
+  // A test sent now must still use tomorrow's shift in the DSP's timezone.
+  const reminder = automations.find((a: { template: string }) => a.template === 'shift_reminder');
+  const url =
+    route + '/preview?template=shift_reminder&message=' + encodeURIComponent(reminder.message);
+  const immediate: Preview = await owner.read(url);
+  const next: Preview = await owner.read(url + '&sendAt=00:00');
+  const personForTest = immediate.people.find((p) => p.code && p.numbers.length)!;
+  const now = await send({
+    ...sms,
+    id: reminder.id,
+    template: reminder.template,
+    message: reminder.message,
+    sendAt: '00:00',
+    code: personForTest.code,
+    revision: personForTest.revision,
+    request: 'c'.repeat(32),
+  });
+  assert.equal(now.status, 200, now.body);
+  assert.notEqual(immediate.day, next.day);
   assert.deepEqual((await owner.read(route)).automations, automations);
   assert.deepEqual((await owner.read(route + '/' + automations[0].id + '/runs')).runs, []);
 });
