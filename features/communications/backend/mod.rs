@@ -4,6 +4,7 @@
 pub(crate) mod access;
 pub(crate) mod attachments;
 pub(crate) mod automated;
+pub(crate) mod automated_chat;
 pub(crate) mod bytes;
 pub(crate) mod changes;
 pub(crate) mod compose;

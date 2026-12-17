@@ -81,11 +81,14 @@ export function MessageBox({
         suppressContentEditableWarning
         onInput={(event) => onChange(read(event.currentTarget))}
         onKeyDown={(event) => {
-          if (event.key === 'Enter') event.preventDefault();
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            place(document.createTextNode('\n'));
+          }
         }}
         onPaste={(event) => {
           event.preventDefault();
-          const text = event.clipboardData.getData('text/plain').replace(/\s+/g, ' ');
+          const text = event.clipboardData.getData('text/plain').replace(/\r/g, '');
           if (text) place(document.createTextNode(text));
         }}
       />

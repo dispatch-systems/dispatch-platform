@@ -2,18 +2,18 @@
 import type { PreviewPerson } from "./PreviewPerson";
 
 /**
- * `GET /api/dsp/automations/preview`: whom a message would go to tomorrow, and how it would
+ * `GET /api/dsp/automations/preview`: whom a message would go to for the selected schedule, and how it would
  * read to each.
  */
 export type Preview = {
 /**
- * Tomorrow, YYYY-MM-DD in the DSP's own time.
+ * First day of the selected schedule, YYYY-MM-DD in the DSP's own time.
  */
 day: string,
 /**
  * Whether Schedules has read a schedule holding it: `people` is empty while it hasn't.
  */
-read: boolean, people: Array<PreviewPerson>,
+read: boolean, incomplete: boolean, end: string, people: Array<PreviewPerson>,
 /**
  * How the message reads with the sample's words, shown while `people` is empty.
  */

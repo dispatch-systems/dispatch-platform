@@ -17,5 +17,5 @@ const phrases: AuditPhrases = {
 export const wording: AuditWording = {
   phrases,
   spoken: Object.keys(phrases),
-  fields: { reason: 'Reason', to: 'To', from: 'From' },
+  fields: { reason: 'Reason', to: 'To', from: 'From', channel: 'Channel' },
 };

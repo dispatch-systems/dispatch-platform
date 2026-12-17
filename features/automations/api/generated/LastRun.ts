@@ -16,4 +16,4 @@ reason: string | null,
 /**
  * How many it asked Dispatch Phone to text, of how many were scheduled.
  */
-asked: number, total: number, };
+asked: number, total: number, delivered: number, failed: number, sent: number, };

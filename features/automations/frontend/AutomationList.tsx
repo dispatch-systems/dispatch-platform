@@ -1,12 +1,15 @@
 import { CalendarClock, Clock, Plus, Smartphone, Users } from 'lucide-react';
 import type { Automation, AutomationsOverview } from '../api/index.js';
+import { weekdays } from './Delivery.js';
+import { SendTest } from './SendTest.js';
+import { RunNow } from './RunNow.js';
 import { Message } from './MessageBox.js';
 import { amiss, clockTime, dayName, went, when } from './format.js';
 import type { Showing } from './address.js';
 
 /** Whom an automation writes to, in words. */
-export const audience = (backups: boolean) =>
-  backups ? 'Everyone scheduled tomorrow and backups' : 'Everyone scheduled tomorrow';
+export const audience = (backups: boolean, weekly = false) =>
+  'Everyone scheduled ' + (weekly ? 'next week' : 'tomorrow') + (backups ? ' and backups' : '');
 
 /** The DSP's automations, a card each, showing what it says. */
 export function AutomationList({
@@ -14,11 +17,13 @@ export function AutomationList({
   zone,
   manages,
   onToggle,
+  onRun,
   onOpen,
 }: {
   overview: AutomationsOverview;
   zone: string;
   manages: boolean;
+  onRun: (id: string) => void;
   onToggle: (automation: Automation, enabled: boolean) => void;
   onOpen: (next: Showing) => void;
 }) {
@@ -27,7 +32,10 @@ export function AutomationList({
       {overview.automations.map((automation) => {
         const words =
           overview.templates.find((template) => template.id === automation.template)?.words ?? [];
-        const { last } = automation;
+        const { last, options } = automation;
+        const weekly = automation.template === 'weekly_schedule';
+        const d = options.delivery;
+        const workspace = overview.workspaces.find((t) => t.id === d.team);
         const phone = overview.phones.find((each) => each.id === automation.phone);
         return (
           <article key={automation.id} className="automations-card">
@@ -42,34 +50,48 @@ export function AutomationList({
               >
                 {automation.name}
               </button>
-              <input
-                type="checkbox"
-                role="switch"
-                aria-label={`${automation.name} on`}
-                checked={automation.enabled}
-                disabled={!manages}
-                onChange={(event) => onToggle(automation, event.target.checked)}
-              />
+              {automation.sendAt && (
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label={`${automation.name} on`}
+                  checked={automation.enabled}
+                  disabled={!manages}
+                  onChange={(event) => onToggle(automation, event.target.checked)}
+                />
+              )}
             </div>
             <div className="automations-facts">
               <span>
                 <Clock size={16} />
-                Every day at {clockTime(automation.sendAt)}
+                {automation.sendAt ? (
+                  <>
+                    Every {weekly ? weekdays[options.weekday] : 'day'} at{' '}
+                    {clockTime(automation.sendAt)}
+                  </>
+                ) : (
+                  'Manual only'
+                )}
               </span>
               <span>
                 <Users size={16} />
-                {audience(automation.backups)}
+                {audience(automation.backups, weekly)}
               </span>
-              <span className={phone ? '' : 'amiss'}>
+              <span className={(d.method === 'sms' ? phone : workspace) ? '' : 'amiss'}>
                 <Smartphone size={16} />
-                {phone ? phone.name : 'No phone chosen'}
+                {d.method !== 'sms' &&
+                  'Slack · ' + (workspace?.name ?? 'Unavailable') + ' · ' + d.sender}
+                {d.method === 'fallback' ? ' / ' : ''}
+                {d.method !== 'slack' && (phone ? 'SMS · ' + phone.name : 'No phone chosen')}
               </span>
             </div>
             <div className="automations-says">
               <Message value={automation.message} words={words} />
             </div>
             <div className="automations-card-foot">
-              <span>{automation.nextAt ? `Next: ${when(automation.nextAt, zone)}` : 'Off'}</span>
+              {automation.sendAt && (
+                <span>{automation.nextAt ? `Next: ${when(automation.nextAt, zone)}` : 'Off'}</span>
+              )}
               {last && (
                 <button
                   type="button"
@@ -78,6 +100,17 @@ export function AutomationList({
                 >
                   {dayName(last.day, zone)} · {went(last)}
                 </button>
+              )}
+              {manages && (
+                <div className="automations-actions">
+                  <SendTest
+                    overview={overview}
+                    delivery={d}
+                    message={automation.message}
+                    template={automation.template}
+                  />
+                  <RunNow automation={automation} onRun={onRun} />
+                </div>
               )}
             </div>
           </article>

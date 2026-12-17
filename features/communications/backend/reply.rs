@@ -27,7 +27,7 @@ use super::{
     storage::{
         DOMAIN,
         conversations::{Conversation as StoredConversation, ConversationStore},
-        messages::Sent,
+        messages::{Author, Sent},
         replies::{Noted, ReplyStore},
     },
     text,
@@ -294,7 +294,7 @@ async fn keep(state: &Arc<State>, dsp: &str, noted: &Noted, ts: &str) -> Result<
             ts: &ts,
             text: &noted.text,
             at,
-            by: &noted.by,
+            by: Author::Member(&noted.by),
             name: &noted.name,
             photos: &noted.photos,
             gif: noted.gif.as_ref(),

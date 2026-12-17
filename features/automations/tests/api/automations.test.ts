@@ -22,6 +22,13 @@ test('an automation is made from a template, changed, tested, switched and delet
   assert.equal(template.id, 'shift_reminder');
   assert.match(template.sample, /^Hi Aisha, you're scheduled tomorrow, Thursday\./);
 
+  const sample = await owner.read(
+    `${route}/preview?sample=1&message=${encodeURIComponent(template.message)}`,
+  );
+  assert.deepEqual(sample, { example: template.sample });
+  assert.equal((await owner.get(`${route}/preview?weekday=7`)).status, 400);
+  assert.equal((await owner.get(`${route}/preview?sendAt=25:00`)).status, 400);
+
   // The demo DSP's one connected phone, which the demo's reminder sends from.
   const [phone] = overview.value.phones;
   assert.equal(typeof phone.name, 'string');
@@ -35,6 +42,7 @@ test('an automation is made from a template, changed, tested, switched and delet
   };
   for (const refused of [
     { ...input, sendAt: '6pm' },
+    { ...input, sendAt: '' },
     { ...input, message: ' ' },
     { ...input, template: 'nothing' },
   ]) {
@@ -73,6 +81,9 @@ test('an automation is made from a template, changed, tested, switched and delet
   const member = await f.client(demo.member);
   await member.select(north.id);
   assert.equal((await member.get(route)).status, 403);
+  assert.equal((await member.post(`${route}/${added.value.id}/prepare`, {})).status, 403);
+  assert.equal((await member.get(`${route}/${added.value.id}/review?ticket=missing`)).status, 403);
+  assert.equal((await member.post(`${route}/${added.value.id}/run`, {})).status, 403);
   assert.equal((await member.post(`${route}/${added.value.id}/delete`, {})).status, 403);
 
   // A test goes from a connected phone to the number given, for one who may text from that
@@ -80,6 +91,11 @@ test('an automation is made from a template, changed, tested, switched and delet
   const sent = { template: template.id, message: template.message, phone: phone.id };
   const test = { ...sent, to: '(206) 555-0199' };
   assert.equal((await owner.post(`${route}/test`, test)).status, 200);
+  // Only the channel belongs in the test event. The delivery queue owns the addresses.
+  const audit = await owner.read('/api/platform/audit');
+  const event = audit.events.find((e: { action: string }) => e.action === 'automations.test_sent');
+  assert.equal(event.detail, template.name);
+  assert.deepEqual(event.changes, [{ field: 'channel', from: null, to: 'SMS' }]);
   const gone = await owner.post(`${route}/test`, { ...test, phone: 'phone_gone' });
   assert.match(gone.body, /automations_no_phone/);
   const role = await owner.post('/api/dsp/roles', {
@@ -106,4 +122,53 @@ test('an automation is made from a template, changed, tested, switched and delet
   assert.equal((await owner.post(`${route}/${added.value.id}/delete`, {})).status, 200);
   assert.deepEqual((await owner.get(route)).value.automations, kept);
   assert.equal((await owner.get(`${route}/${added.value.id}/runs`)).status, 404);
+});
+
+test('weekly delivery preserves overrides on edit and refuses unknown Slack workspaces', async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const owner = await f.client();
+  const north = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
+  await owner.select(north.id);
+  const { phones, templates } = await owner.read(route);
+  const weekly = templates.find((t: { id: string }) => t.id === 'weekly_schedule');
+  const delivery = {
+    method: 'sms',
+    team: '',
+    phone: phones[0].id,
+    sender: 'Scheduling',
+    account: '',
+    number: '',
+  };
+  const options = {
+    weekday: 5,
+    names: true,
+    daysOff: false,
+    delivery,
+    overrides: [{ code: 'AB', delivery: { ...delivery, number: 'unavailable' } }],
+  };
+  const input = {
+    options,
+    enabled: true,
+    sendAt: '18:00',
+    backups: true,
+    phone: delivery.phone,
+    message: weekly.message,
+  };
+  const create = (value: typeof options) =>
+    owner.post(route, { ...input, options: value, template: weekly.id });
+  assert.equal((await create({ ...options, weekday: 7 })).status, 400);
+  assert.equal(
+    (await create({ ...options, delivery: { ...delivery, method: 'slack', team: 'Tmissing' } }))
+      .status,
+    409,
+  );
+  const saved = await create(options);
+  assert.equal(saved.status, 201, saved.body);
+  assert.deepEqual(saved.value.options, options);
+  const edit = await owner.post(route + '/' + saved.value.id + '/save', {
+    ...input,
+    enabled: false,
+  });
+  assert.deepEqual(edit.value.options, options);
 });

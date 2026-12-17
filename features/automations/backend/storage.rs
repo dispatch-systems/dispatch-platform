@@ -2,10 +2,21 @@
 //! and whom a run wrote to. Only this crate writes SQL against them.
 use dispatch_core::{
     Error, Result,
-    db::{FromRow, Row, Store},
+    db::{Db, FromRow, Row, Store, migrations::add_column},
     foundation::crypto,
 };
 use rusqlite::params;
+
+/// Replaying the migration after a rollback keeps existing choices and history.
+pub(crate) fn add_delivery(db: &Db) -> Result<()> {
+    add_column(db, "automations", "options", "TEXT NOT NULL DEFAULT '{}'")?;
+    add_column(
+        db,
+        "automations_texts",
+        "channel",
+        "TEXT NOT NULL DEFAULT 'sms'",
+    )
+}
 
 /// An automation, as kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,11 +33,18 @@ pub struct Automation {
     /// The connected phone it sends from, by its ID: empty until one is chosen.
     pub phone: String,
     pub message: String,
+    pub options: crate::api::types::Options,
     /// Since when it has been on and sending at `send_at`: a day's send due before isn't owed.
     pub since: i64,
 }
 impl FromRow for Automation {
     fn from_row(row: &Row<'_>) -> Result<Self> {
+        let mut options: crate::api::types::Options =
+            serde_json::from_str(&row.get::<String>("options")?)?;
+        let legacy: String = row.get("phone")?;
+        if !legacy.is_empty() {
+            options.delivery.phone = legacy;
+        }
         Ok(Self {
             id: row.get("id")?,
             template: row.get("template")?,
@@ -34,8 +52,9 @@ impl FromRow for Automation {
             enabled: row.get("enabled")?,
             send_at: row.get("send_at")?,
             backups: row.get("backups")?,
-            phone: row.get("phone")?,
+            phone: options.delivery.phone.clone(),
             message: row.get("message")?,
+            options,
             since: row.get("since")?,
         })
     }
@@ -50,6 +69,23 @@ pub struct Written {
     pub backups: bool,
     pub phone: String,
     pub message: String,
+    pub options: crate::api::types::Options,
+}
+
+impl Written {
+    // A server rolled back to daily SMS only must never text a Slack recipient, use
+    // the default line for an override, or run a weekly schedule every evening.
+    fn stored(&self, template: &str) -> Result<(&str, String)> {
+        let mut options = self.options.clone();
+        options.delivery.phone.clone_from(&self.phone);
+        let legacy = template == super::templates::SHIFT_REMINDER.id
+            && options.delivery.method == crate::api::types::Method::Sms
+            && options.overrides.is_empty();
+        Ok((
+            if legacy { &self.phone } else { "" },
+            serde_json::to_string(&options)?,
+        ))
+    }
 }
 
 /// A run still reading the schedule before it sends.
@@ -60,6 +96,7 @@ pub const SKIPPED: &str = "skipped";
 /// One day's run of an automation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
+    pub manual_by: Option<String>,
     pub id: String,
     pub automation_id: String,
     /// The day it ran, YYYY-MM-DD in the DSP's own time.
@@ -74,6 +111,7 @@ impl FromRow for Run {
     fn from_row(row: &Row<'_>) -> Result<Self> {
         Ok(Self {
             id: row.get("id")?,
+            manual_by: row.get("manual_by")?,
             automation_id: row.get("automation_id")?,
             day: row.get("day")?,
             status: row.get("status")?,
@@ -90,6 +128,7 @@ pub struct Text {
     pub run_id: String,
     pub name: String,
     pub body: String,
+    pub channel: String,
     pub left_out: Option<String>,
 }
 impl FromRow for Text {
@@ -99,6 +138,7 @@ impl FromRow for Text {
             run_id: row.get("run_id")?,
             name: row.get("name")?,
             body: row.get("body")?,
+            channel: row.get("channel")?,
             left_out: row.get("left_out")?,
         })
     }
@@ -173,10 +213,11 @@ impl AutomationsStore for Store {
         at: i64,
     ) -> Result<Automation> {
         let id = crypto::id("auto")?;
+        let (phone, options) = written.stored(template)?;
         self.dsp(dsp)?.exec(
             "INSERT INTO automations \
-             (id,template,name,enabled,send_at,backups,message,since,created_by,created_at,phone) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?8,?10)",
+             (id,template,name,enabled,send_at,backups,message,since,created_by,created_at,phone,options) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?8,?10,?11)",
             params![
                 id,
                 template,
@@ -187,7 +228,7 @@ impl AutomationsStore for Store {
                 written.message,
                 at,
                 by,
-                written.phone
+                phone, options
             ],
         )?;
         self.automation(dsp, &id)
@@ -199,10 +240,12 @@ impl AutomationsStore for Store {
         written: &Written,
         at: i64,
     ) -> Result<Automation> {
+        let before = self.automation(dsp, id)?;
+        let (phone, options) = written.stored(&before.template)?;
         self.dsp(dsp)?.exec(
             "UPDATE automations SET \
-             since=CASE WHEN (enabled=0 AND ?2) OR send_at<>?3 THEN ?6 ELSE since END, \
-             name=?1,enabled=?2,send_at=?3,backups=?4,message=?5,phone=?8 WHERE id=?7",
+             since=CASE WHEN (enabled=0 AND ?2) OR send_at<>?3 OR ?10 THEN ?6 ELSE since END, \
+             name=?1,enabled=?2,send_at=?3,backups=?4,message=?5,phone=?8,options=?9 WHERE id=?7",
             params![
                 written.name,
                 written.enabled,
@@ -211,7 +254,9 @@ impl AutomationsStore for Store {
                 written.message,
                 at,
                 id,
-                written.phone
+                phone,
+                options,
+                before.options.weekday != written.options.weekday
             ],
         )?;
         self.automation(dsp, id)
@@ -258,6 +303,7 @@ impl AutomationsStore for Store {
         let run = Run {
             id: crypto::id("run")?,
             automation_id: automation.to_owned(),
+            manual_by: None,
             day: day.to_owned(),
             status: READING.to_owned(),
             reason: None,
@@ -286,8 +332,8 @@ impl AutomationsStore for Store {
     }
     fn add_automation_text(&self, dsp: &str, text: &Text) -> Result<()> {
         self.dsp(dsp)?.exec(
-            "INSERT INTO automations_texts (key,run_id,name,body,left_out) VALUES (?,?,?,?,?)",
-            params![text.key, text.run_id, text.name, text.body, text.left_out],
+            "INSERT INTO automations_texts (key,run_id,name,body,left_out,channel) VALUES (?,?,?,?,?,?)",
+            params![text.key, text.run_id, text.name, text.body, text.left_out, text.channel],
         )?;
         Ok(())
     }

@@ -3,7 +3,8 @@
 //! (`directory`), who is scheduled (`scheduled_shifts`) and the texts it asks Dispatch Phone for
 //! (`automated_texts`).
 use dispatch_communications_contract::{
-    Asked, AutomatedTexts, Outcome, Phone as Connected, Unready,
+    Asked, AutomatedTexts, ChatAsked, ChatMember, ChatWorkspace, Outcome, Phone as Connected,
+    Unready,
 };
 use dispatch_core::{
     Error, Result, State,
@@ -78,11 +79,11 @@ pub static ROSTER: Feature = Feature {
     ..feature("roster")
 };
 struct Roster;
-/// The one day a test's schedule holds, when it was last read, and the reads asked for since,
+/// Each day a test's schedule holds, when it was last read, and the reads asked for since,
 /// by their keys.
 #[derive(Default)]
 struct Scheduled {
-    day: Option<(String, Day)>,
+    days: BTreeMap<String, Day>,
     asked: Vec<String>,
 }
 static SCHEDULED: Known<Scheduled> = Known::new();
@@ -91,13 +92,7 @@ impl ScheduledShifts for Roster {
         DRIVERS
     }
     fn day(&self, _: &Store, dsp: &str, day: &str) -> Result<Option<Day>> {
-        Ok(SCHEDULED.of(dsp, |known| {
-            known
-                .day
-                .as_ref()
-                .filter(|(held, _)| held == day)
-                .map(|(_, read)| read.clone())
-        }))
+        Ok(SCHEDULED.of(dsp, |known| known.days.get(day).cloned()))
     }
     fn read_again(&self, _: &Store, dsp: &str, key: &str) -> Result<()> {
         SCHEDULED.of(dsp, |known| known.asked.push(key.to_owned()));
@@ -123,7 +118,41 @@ static TEXTS: Known<Vec<AskedText>> = Known::new();
 pub const TEXTING: &str = "phone.use";
 /// The one phone the stand-in has connected.
 pub const DESK: &str = "phone_desk";
+pub const CHAT: Source = Source::new(&SourceInfo {
+    id: "slack",
+    label: "Chat",
+    order: 80,
+});
 impl AutomatedTexts for Phone {
+    fn sms_destination(&self, number: &str) -> Option<String> {
+        let digits: String = number.chars().filter(char::is_ascii_digit).collect();
+        match (number.starts_with('+'), digits.len()) {
+            (true, 8..=15) => Some(format!("+{digits}")),
+            (false, 10) => Some(format!("+1{digits}")),
+            _ => None,
+        }
+    }
+    fn workspaces(&self, _: &Store, _: &str) -> Result<Vec<ChatWorkspace>> {
+        Ok(vec![ChatWorkspace {
+            id: "T1".into(),
+            name: "Drivers".into(),
+            members: vec![ChatMember {
+                id: "U1".into(),
+                name: "Aisha".into(),
+            }],
+        }])
+    }
+    fn ask_chat(&self, _: &Store, dsp: &str, text: &ChatAsked<'_>) -> Result<()> {
+        TEXTS.of(dsp, |known| {
+            known.push((
+                text.key.into(),
+                text.name.into(),
+                format!("{}:{}", text.team, text.user),
+                text.body.into(),
+            ))
+        });
+        Ok(())
+    }
     fn phones(&self, _: &Store, _: &str) -> Result<Vec<Connected>> {
         Ok(vec![Connected {
             id: DESK.into(),
@@ -210,7 +239,9 @@ pub fn know(state: &State, dsp: &str, people: Vec<Person>) {
 /// Has the schedule hold `shifts` on `day`, as read at `read_at`.
 pub fn schedule(dsp: &str, day: &str, read_at: i64, shifts: Vec<Shift>) {
     let read = Day { read_at, shifts };
-    SCHEDULED.of(dsp, |known| known.day = Some((day.to_owned(), read)));
+    SCHEDULED.of(dsp, |known| {
+        known.days.insert(day.to_owned(), read);
+    });
 }
 /// The reads of the schedule asked for, by their keys.
 pub fn reads(dsp: &str) -> Vec<String> {

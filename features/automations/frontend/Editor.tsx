@@ -1,171 +1,118 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CalendarClock, Clock, Repeat, Send, Smartphone } from 'lucide-react';
-import { phoneText } from '../../../core/shell/frontend/lib/format.js';
-import { PersonAvatar } from '../../../core/shell/frontend/runtime/PersonAvatar.js';
+import { RunNow } from './RunNow.js';
+import { SendTest } from './SendTest.js';
+import { Progress, Schedule, Summary, steps, type Page } from './Setup.js';
+import { Drivers, RecipientList, Review, ScheduleState, recipients } from './Review.js';
+import { Delivery, available } from './Delivery.js';
+
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
 import { useLeaveGuard, type Leave } from '../../../core/shell/frontend/runtime/leave.js';
 import { useSettled } from '../../../core/shell/frontend/runtime/useSettled.js';
-import {
-  ConfirmDialog,
-  Empty,
-  Modal,
-  SaveChangesDialog,
-} from '../../../core/shell/frontend/ui/index.js';
-import {
-  addAutomation,
-  deleteAutomation,
-  saveAutomation,
-  sendTest,
-  usePreview,
-} from '../api/client.js';
-import type { Automation, Phone, Preview, Template } from '../api/index.js';
-import { audience } from './AutomationList.js';
+import { ConfirmDialog, SaveChangesDialog } from '../../../core/shell/frontend/ui/index.js';
+import { addAutomation, deleteAutomation, saveAutomation, usePreview } from '../api/client.js';
+import type { Automation, AutomationsOverview, Options, Template } from '../api/index.js';
 import { MessageBox } from './MessageBox.js';
-import { clockTime, fullDay, sendTimes } from './format.js';
 
-/** How many of tomorrow's people are listed before Show all, and how many texts are shown. */
-const LISTED = 12;
-const SHOWN = 3;
-
-/** Tomorrow's people, each with when they start, or that there's no number to text them at. */
-function Tomorrow({ preview }: { preview: Preview }) {
-  const [all, setAll] = useState(false);
-  const { people } = preview;
-  return (
-    <aside className="automations-panel automations-tomorrow">
-      <div className="automations-tomorrow-head">
-        <h2>Tomorrow</h2>
-        {preview.read && <span className="automations-pill blue">{people.length} people</span>}
-        <span>{fullDay(preview.day)}</span>
-      </div>
-      {!preview.read && <Empty title="No schedule for tomorrow yet" />}
-      <ul>
-        {(all ? people : people.slice(0, LISTED)).map((person, index) => (
-          <li key={index}>
-            <PersonAvatar
-              name={person.name}
-              code={person.code}
-              photo={person.photo}
-              className="automations-face"
-            />
-            <b>{person.name}</b>
-            {person.hasNumber ? (
-              <span>{person.start}</span>
-            ) : (
-              <span className="automations-pill bad">No phone number</span>
-            )}
-          </li>
-        ))}
-      </ul>
-      {!all && people.length > LISTED && (
-        <button type="button" className="text-button" onClick={() => setAll(true)}>
-          Show all {people.length}
-        </button>
-      )}
-    </aside>
-  );
-}
-
-/** Asks for the number a test goes to, and sends it. */
-function TestDialog({
-  send,
-  onClose,
-}: {
-  send: (to: string) => Promise<unknown>;
-  onClose: () => void;
-}) {
-  const [to, setTo] = useState('');
-  const { run, busy, error } = useAction(send, { success: 'Test sent', inline: true });
-  return (
-    <Modal title="Send test" onClose={onClose}>
-      <form
-        onSubmit={async (event) => {
-          event.preventDefault();
-          if (await run(to)) onClose();
-        }}
-      >
-        <label>
-          Phone number
-          <input type="tel" value={to} onChange={(event) => setTo(event.target.value)} required />
-        </label>
-        {error && <p className="form-error">{error}</p>}
-        <div className="form-actions">
-          <button type="button" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="primary" disabled={busy || !to.trim()}>
-            Send
-          </button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
-/**
- * An automation being made from `template` or, with `automation`, changed: whom it goes to,
- * which of the DSP's `phones` sends it and when, how it reads to tomorrow's first people, and where its message is written. `heading`
- * draws the page's heading around its actions. Saved, `onSaved` reads the list again and the
- * page goes back to it (`onDone`); left with changes unsaved, it asks first, and goes on where it
- * was going.
- */
+/** Creation and quick edits share a draft. Moving between sections never saves it. */
 export function Editor({
   template,
   automation,
-  phones,
+  overview,
   heading,
-  onSaved,
+  refreshOverview,
   onDone,
+  onRun,
 }: {
   template: Template;
   automation?: Automation;
-  phones: readonly Phone[];
+  overview: AutomationsOverview;
   heading: (actions: ReactNode) => ReactNode;
-  onSaved: () => void;
+  refreshOverview: () => void;
   onDone: () => void;
+  onRun: (id: string) => void;
 }) {
-  // One made new starts from the first phone; one whose phone was removed has none until picked.
-  const [start] = useState(() => ({
-    enabled: automation?.enabled ?? true,
-    sendAt: automation?.sendAt ?? template.sendAt,
-    backups: automation?.backups ?? false,
-    phone: automation?.phone ?? phones[0]?.id ?? '',
-    message: automation?.message ?? template.message,
-  }));
+  const { phones, workspaces } = overview;
+  const weekly = template.id === 'weekly_schedule';
+  const [start] = useState(() => {
+    const phone = automation?.phone ?? (phones.length === 1 ? phones[0]?.id : '') ?? '';
+    const saved = automation?.options;
+    const options: Options = {
+      weekday: saved?.weekday ?? 5,
+      names: saved?.names ?? false,
+      daysOff: saved?.daysOff ?? false,
+      overrides: saved?.overrides ?? [],
+      delivery: {
+        method: saved?.delivery.method ?? (phones.length ? 'sms' : 'slack'),
+        team: saved?.delivery.team || (workspaces.length === 1 ? workspaces[0]?.id : '') || '',
+        sender: saved?.delivery.sender || 'Scheduling',
+        phone,
+        number: '',
+        account: '',
+      },
+    };
+    return {
+      options,
+      enabled: automation?.enabled ?? false,
+      sendAt: automation?.sendAt ?? template.sendAt,
+      backups: automation?.backups ?? false,
+      message: automation?.message ?? template.message,
+    };
+  });
+  const [options, setOptions] = useState(start.options);
+  const d = options.delivery;
   const [enabled, setEnabled] = useState(start.enabled);
-  const [sendAt, setSendAt] = useState(start.sendAt);
+  const [time, setTime] = useState(start.sendAt || template.sendAt);
+  const [manual, setManual] = useState(!start.sendAt);
+  const sendAt = manual ? '' : time;
   const [backups, setBackups] = useState(start.backups);
-  const [phone, setPhone] = useState(start.phone);
-  const chosen = phones.find((each) => each.id === phone);
-  const from = chosen?.id ?? '';
   const [message, setMessage] = useState(start.message);
-  const [asking, setAsking] = useState<'test' | 'delete'>();
+  const [deleting, setDeleting] = useState(false);
   const written = message.trim();
-  const { data: preview } = usePreview(useSettled(written, 300), backups);
+  const settled = useSettled(written, 300);
+  const { data, error, refresh } = usePreview(
+    settled,
+    backups,
+    template.id,
+    options.names,
+    options.daysOff,
+    enabled ? sendAt : '',
+    options.weekday,
+    automation?.id,
+  );
+  const preview = !error && settled === written ? data : undefined;
   // One that is off may be saved with no phone yet.
-  const saveable = Boolean(written) && (!enabled || Boolean(from));
+  const invalid =
+    !available(d, overview) || options.overrides.some((o) => !available(o.delivery, overview));
+  const value = {
+    enabled: !manual && enabled,
+    sendAt,
+    backups,
+    phone: d.phone,
+    options,
+    message: written,
+  };
+  const saveable = Boolean(written) && (!(enabled || manual) || !invalid);
   // Once saved or discarded, nothing is left to ask about, however the page then moves.
   const released = useRef(false);
   // A move asked for while a save is on its way waits for it, and goes on in place of the list.
   const held = useRef<(() => void) | null>(null);
   const save = useAction(async (then: () => void = onDone) => {
-    const input = { enabled, sendAt, backups, phone: from, message: written };
     try {
-      await (automation ? saveAutomation(automation.id, input) : addAutomation(template.id, input));
+      await (automation ? saveAutomation(automation.id, value) : addAutomation(template.id, value));
     } catch (failure) {
       held.current = null;
       throw failure;
     }
     released.current = true;
-    onSaved();
+    refreshOverview();
     (held.current ?? then)();
   });
   // Changes leave only through Save or Discard; closing the tab drops them silently.
   const dirty =
-    enabled !== start.enabled ||
+    value.enabled !== start.enabled ||
     sendAt !== start.sendAt ||
     backups !== start.backups ||
-    phone !== start.phone ||
+    JSON.stringify(options) !== JSON.stringify(start.options) ||
     message !== start.message;
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
   const guard = useRef<Leave | null>(null);
@@ -181,146 +128,208 @@ export function Editor({
   const remove = useAction(async () => {
     if (automation) await deleteAutomation(automation.id);
     released.current = true;
-    onSaved();
+    refreshOverview();
     onDone();
   });
-  const people = preview?.people ?? [];
-  const example = people.length === 0 && preview?.example;
+  const [page, setPage] = useState<Page>(automation ? 'Summary' : 'Schedule');
+  const [returnTo, setReturnTo] = useState<Page>('Summary');
+  const root = useRef<HTMLDivElement>(null);
+  const go = (next: Page) => {
+    if (next === 'Drivers') setReturnTo(page);
+    // A phone may have gone offline since setup started.
+    if (next === 'Review') {
+      refreshOverview();
+      refresh();
+    }
+    setPage(next);
+    root.current?.focus();
+  };
+  const rows = recipients(preview?.people ?? [], options, overview);
+  const drivers = () => go('Drivers');
+  const loaded = <ScheduleState preview={preview} error={error} retry={refresh} />;
+  const index = steps.findIndex((s) => s === page);
+  const next = steps[index + 1];
+  function advance() {
+    if (page === 'Drivers') go(returnTo);
+    else if (page === 'Summary') go('Review');
+    else if (automation) go('Summary');
+    else if (next) go(next);
+  }
+  const previous = steps[index - 1];
+  const review = page === 'Review';
+  const summary = page === 'Summary';
+  const test = (
+    <SendTest template={template.id} overview={overview} delivery={d} message={written} />
+  );
+  const editing = !!automation && !summary && !review && page !== 'Drivers';
+
   return (
-    <>
+    <div
+      className={'automations-editor' + (review ? ' automations-wide' : '')}
+      ref={root}
+      tabIndex={-1}
+    >
       {heading(
         <>
-          {automation && (
-            <button type="button" className="danger" onClick={() => setAsking('delete')}>
-              Delete
-            </button>
+          <span className={'automations-pill' + (value.enabled ? ' blue' : '')}>
+            {manual ? 'Manual only' : enabled ? 'On' : 'Off'}
+          </span>
+          {automation && summary && (
+            <>
+              {test}
+              <RunNow automation={automation} disabled={dirty} onRun={onRun} />
+            </>
           )}
-          <label className="automations-on">
-            On
-            <input
-              type="checkbox"
-              role="switch"
-              checked={enabled}
-              onChange={(event) => setEnabled(event.target.checked)}
-            />
-          </label>
-          <button
-            type="button"
-            disabled={!written || !chosen?.mayText}
-            onClick={() => setAsking('test')}
-          >
-            <Send size={16} />
-            Send test
-          </button>
-          <button
-            type="button"
-            className="primary"
-            disabled={save.busy || !saveable}
-            onClick={() => void save.run()}
-          >
-            Save
-          </button>
         </>,
       )}
-      <div className="automations-editor">
-        <div className="automations-panel automations-write">
-          <div className="automations-row">
-            <span>To</span>
-            <label className="automations-choice">
-              <CalendarClock size={16} />
-              <select
-                aria-label="To"
-                value={backups ? 'backups' : 'working'}
-                onChange={(event) => setBackups(event.target.value === 'backups')}
-              >
-                <option value="working">{audience(false)}</option>
-                <option value="backups">{audience(true)}</option>
-              </select>
-            </label>
-            {preview?.read && (
-              <span className="automations-pill blue">{preview.people.length} people</span>
-            )}
-          </div>
-          <div className="automations-row">
-            <span>From</span>
-            <label className="automations-choice">
-              <Smartphone size={16} />
-              <select
-                aria-label="From"
-                value={from}
-                required
-                onChange={(event) => setPhone(event.target.value)}
-              >
-                {!from && <option value="">Choose a phone</option>}
-                {phones.map((each) => (
-                  <option key={each.id} value={each.id}>
-                    {each.name} · {phoneText(each.number)}
-                    {each.online ? '' : ' · Offline'}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <div className="automations-row">
-            <span>Send</span>
-            <span className="automations-choice">
-              <Repeat size={16} />
-              Every day
-            </span>
-            at
-            <label className="automations-choice">
-              <Clock size={16} />
-              <select
-                aria-label="Time"
-                value={sendAt}
-                onChange={(event) => setSendAt(event.target.value)}
-              >
-                {sendTimes(start.sendAt).map((time) => (
-                  <option key={time} value={time}>
-                    {clockTime(time)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <div className="automations-thread">
-            {(people.length > 0 || example) && <p>Today · {clockTime(sendAt)}</p>}
-            {example && (
-              <div className="automations-got">
-                <div className="automations-bubble">{example}</div>
-              </div>
-            )}
-            {people.slice(0, SHOWN).map((person, index) => (
-              <div key={index} className="automations-got">
-                <span>
-                  {person.name}
-                  <PersonAvatar
-                    name={person.name}
-                    code={person.code}
-                    photo={person.photo}
-                    className="automations-face small"
-                  />
-                </span>
-                <div className="automations-bubble">{person.text}</div>
-              </div>
-            ))}
-            {people.length > SHOWN && <p className="more">and {people.length - SHOWN} more</p>}
-          </div>
-          <MessageBox
-            value={message}
-            words={template.words}
-            disabled={false}
-            onChange={setMessage}
+      {!automation && page !== 'Drivers' && <Progress step={page} go={go} />}
+      <div className="automations-stage">
+        {(editing || page === 'Drivers') && <h2>{page}</h2>}
+        {summary && (
+          <Summary value={value} overview={overview} weekly={weekly} preview={preview} go={go} />
+        )}
+        {page === 'Schedule' && (
+          <Schedule
+            value={value}
+            weekly={weekly}
+            initial={time}
+            setTime={(next) => {
+              setManual(!next);
+              if (next) setTime(next);
+            }}
+            setBackups={setBackups}
+            setDay={(weekday) => setOptions({ ...options, weekday })}
           />
-        </div>
-        {preview && <Tomorrow preview={preview} />}
+        )}
+        {page === 'Delivery' && (
+          <Delivery
+            overview={overview}
+            value={d}
+            onChange={(delivery) => setOptions({ ...options, delivery })}
+          />
+        )}
+        {page === 'Message' && (
+          <>
+            <MessageBox
+              value={message}
+              words={template.words}
+              disabled={false}
+              onChange={setMessage}
+            />
+            {weekly && (
+              <div className="automations-format">
+                <label className="automations-check">
+                  <input
+                    type="checkbox"
+                    checked={options.names}
+                    onChange={(e) => setOptions({ ...options, names: e.target.checked })}
+                  />
+                  Shift names
+                </label>
+                <label className="automations-check">
+                  <input
+                    type="checkbox"
+                    checked={options.daysOff}
+                    onChange={(e) => setOptions({ ...options, daysOff: e.target.checked })}
+                  />
+                  Days off
+                </label>
+              </div>
+            )}
+          </>
+        )}
+        {page === 'Drivers' && (
+          <>
+            {loaded}
+            {preview && (
+              <Drivers
+                rows={rows}
+                overview={overview}
+                options={options}
+                update={setOptions}
+                weekly={weekly}
+              />
+            )}
+          </>
+        )}
+        {page !== 'Drivers' && page !== 'Schedule' && (
+          <>
+            {loaded}
+            {preview?.read && !preview.incomplete && rows.length > 0 && (
+              <RecipientList
+                key={page}
+                rows={rows}
+                preview={preview}
+                expanded={review || summary}
+                show={review ? drivers : undefined}
+              />
+            )}
+            {(review || page === 'Message') && preview && (preview.incomplete || !rows.length) && (
+              <Review options={options} text={preview.example} />
+            )}
+          </>
+        )}
+        {review && (
+          <>
+            {!written && (
+              <button className="text-button" onClick={() => go('Message')}>
+                Write a message
+              </button>
+            )}
+            {(enabled || manual) && invalid && (
+              <button
+                className="text-button"
+                onClick={() => go(available(d, overview) ? 'Drivers' : 'Delivery')}
+              >
+                Choose a sender
+              </button>
+            )}
+            <div className="automations-between">
+              {!manual && (
+                <label className="automations-on">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    checked={enabled}
+                    onChange={(event) => setEnabled(event.target.checked)}
+                  />
+                  Enable automation
+                </label>
+              )}
+              {test}
+            </div>
+          </>
+        )}
       </div>
-      {asking === 'test' && (
-        <TestDialog
-          send={(to) => sendTest(template.id, written, from, to)}
-          onClose={() => setAsking(undefined)}
-        />
-      )}
+      <div className="automations-footer">
+        {summary && (
+          <button className="danger" onClick={() => setDeleting(true)}>
+            Delete
+          </button>
+        )}
+        {review && automation ? (
+          <button onClick={() => go('Summary')}>Back to setup</button>
+        ) : (
+          !automation && previous && <button onClick={() => go(previous)}>Previous</button>
+        )}
+        {review ? (
+          <button
+            className="primary"
+            disabled={save.busy || !saveable || !preview || !!error}
+            onClick={() => void save.run()}
+          >
+            {automation ? 'Save changes' : 'Save automation'}
+          </button>
+        ) : (
+          <button className="primary" onClick={advance}>
+            {summary
+              ? 'Review'
+              : editing || page === 'Drivers'
+                ? 'Done'
+                : 'Continue to ' + next?.toLowerCase()}
+          </button>
+        )}
+      </div>
       {leaving && (
         <SaveChangesDialog
           saveable={saveable && !save.busy}
@@ -335,18 +344,18 @@ export function Editor({
           This automation has unsaved changes.
         </SaveChangesDialog>
       )}
-      {asking === 'delete' && automation && (
+      {deleting && automation && (
         <ConfirmDialog
           title={`Delete ${automation.name}?`}
           confirm="Delete"
           tone="danger"
           busy={remove.busy}
           onConfirm={() => void remove.run()}
-          onCancel={() => setAsking(undefined)}
+          onCancel={() => setDeleting(false)}
         >
           It stops sending, and its history goes with it.
         </ConfirmDialog>
       )}
-    </>
+    </div>
   );
 }

@@ -55,13 +55,17 @@ export function AutomationsPage({ view }: { view: DspView }) {
     show(next);
     setAt(next);
   };
+  const ran = (id: string) => {
+    refresh();
+    move({ view: 'history', id });
+  };
   const go = (next: Showing) => leaving(guards, () => move(next));
   const back = () => go({ view: 'list' });
   const toggle = useAction(async (automation: Automation, enabled: boolean) => {
     setSwitched((before) => ({ ...before, [automation.id]: enabled }));
     try {
-      const { sendAt, backups, phone, message } = automation;
-      await saveAutomation(automation.id, { enabled, sendAt, backups, phone, message });
+      const { sendAt, backups, phone, message, options } = automation;
+      await saveAutomation(automation.id, { enabled, sendAt, backups, phone, message, options });
       refresh();
     } catch (failure) {
       setSwitched(({ [automation.id]: _, ...rest }) => rest);
@@ -94,13 +98,14 @@ export function AutomationsPage({ view }: { view: DspView }) {
               <Editor
                 key={made.id}
                 template={made}
-                phones={overview.phones}
+                overview={overview}
                 heading={(actions) => (
                   <Heading title={made.name} onBack={() => go({ view: 'templates' })}>
                     {actions}
                   </Heading>
                 )}
-                onSaved={refresh}
+                refreshOverview={refresh}
+                onRun={ran}
                 onDone={() => move({ view: 'list' })}
               />
             );
@@ -128,7 +133,7 @@ export function AutomationsPage({ view }: { view: DspView }) {
               <Editor
                 key={open.id}
                 template={from}
-                phones={overview.phones}
+                overview={overview}
                 automation={open}
                 heading={(actions) => (
                   <>
@@ -138,7 +143,8 @@ export function AutomationsPage({ view }: { view: DspView }) {
                     {tabs}
                   </>
                 )}
-                onSaved={refresh}
+                refreshOverview={refresh}
+                onRun={ran}
                 onDone={() => move({ view: 'list' })}
               />
             ) : (
@@ -172,6 +178,7 @@ export function AutomationsPage({ view }: { view: DspView }) {
                   manages={manages}
                   onToggle={(automation, enabled) => void toggle.run(automation, enabled)}
                   onOpen={go}
+                  onRun={ran}
                 />
               )}
             </>

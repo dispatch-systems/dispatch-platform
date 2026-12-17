@@ -6,6 +6,7 @@ import type {
   AutomationsOverview,
   History,
   Preview,
+  RunReview,
 } from './index.js';
 
 // Automations's endpoints, as its screens call them.
@@ -13,24 +14,39 @@ import type {
 const call = wordedApi({
   automations_not_found: 'That automation was deleted.',
   automations_phone_off: 'Dispatch Phone is off for this DSP.',
+  automations_no_workspace: 'Choose a connected Slack workspace and sender.',
   automations_no_phone: 'Choose a phone to send from.',
-  automations_test_refused: 'You can’t text from this phone.',
-  invalid_input: 'Check the message, the time and the phone number.',
+  automations_test_refused: 'You can’t send a test from this sender.',
+  automations_already_run: 'Already run for this schedule.',
+  automations_review_changed: 'Review expired or schedule changed. Review again.',
+  automations_queue_failed: 'Couldn’t queue messages. Review again.',
+  automations_incomplete: 'Next week’s schedule is unpublished or empty.',
+  connection_required: 'Amazon is not connected.',
+  schedules_off: 'Schedules is off for this DSP.',
+  invalid_input: 'Check the message, time and delivery settings.',
 });
 
 export const automationsUrl = '/api/dsp/automations';
 /** The DSP's automations, and the templates one is made from. */
 export const useAutomations = () => useData<AutomationsOverview>(automationsUrl);
 const previewUrl = `${automationsUrl}/preview`;
-/** Whom `message` would go to tomorrow, and how it would read to each: the last one read stays
- * until the next is. */
-export const usePreview = (message: string, backups: boolean) =>
+/** Only show recipients and wording for the current schedule choices. */
+export const usePreview = (
+  message: string,
+  backups: boolean,
+  template: string,
+  names: boolean,
+  daysOff: boolean,
+  sendAt: string,
+  weekday: number,
+  id = '',
+) =>
   useData<Preview>(
-    `${previewUrl}?${new URLSearchParams({ message, backups: backups ? '1' : '0' })}`,
-    0,
-    undefined,
-    previewUrl,
+    `${previewUrl}?${new URLSearchParams({ message, template, sendAt, weekday: String(weekday), id, names: names ? '1' : '0', daysOff: daysOff ? '1' : '0', backups: backups ? '1' : '0' })}`,
   );
+export const useSample = (message: string) =>
+  useData<{ example: string }>(`${previewUrl}?${new URLSearchParams({ message, sample: '1' })}`);
+
 /** The automation's latest runs. */
 export const useHistory = (id: string) =>
   useData<History>(`${automationsUrl}/${encodeURIComponent(id)}/runs`);
@@ -41,5 +57,22 @@ export const saveAutomation = (id: string, input: AutomationInput) =>
   call<Automation>(`${automationsUrl}/${encodeURIComponent(id)}/save`, input);
 export const deleteAutomation = (id: string) =>
   call(`${automationsUrl}/${encodeURIComponent(id)}/delete`, {});
-export const sendTest = (template: string, message: string, phone: string, to: string) =>
-  call(`${automationsUrl}/test`, { template, message, phone, to });
+export const sendTest = (
+  template: string,
+  message: string,
+  phone: string,
+  to: string,
+  chat?: { team: string; sender: string },
+) => call(`${automationsUrl}/test`, { template, message, phone, to, ...chat });
+
+const runUrl = (id: string) => `${automationsUrl}/${encodeURIComponent(id)}`;
+export const prepareRun = (id: string, signal: AbortSignal) =>
+  call<{ ticket: string }>(`${runUrl(id)}/prepare`, {}, signal);
+export const readRunReview = (id: string, ticket: string, signal: AbortSignal) =>
+  call<RunReview | null>(
+    `${runUrl(id)}/review?${new URLSearchParams({ ticket })}`,
+    undefined,
+    signal,
+  );
+export const confirmRun = (id: string, ticket: string, revision: string, selected: string[]) =>
+  call<{ run: string }>(`${runUrl(id)}/run`, { ticket, revision, selected });

@@ -32,14 +32,14 @@ fn scheduled_shifts_reads_a_day_as_its_newest_read_listed_it_only_while_shifts_i
     assert_eq!(
         day.shifts.iter().map(sunday).collect::<Vec<_>>(),
         [
-            ("A1FIXTURE00002".to_owned(), Kind::Working, 630),
-            ("A1FIXTURE00003".to_owned(), Kind::Working, 660),
+            ("driver-4".to_owned(), Kind::Working, 630),
+            ("driver-5".to_owned(), Kind::Working, 660),
         ]
     );
     assert!(day.shifts.iter().all(|shift| shift.published));
     read.finished_at += 1;
     read.assignments
-        .retain(|a| a.date != "2026-11-22" || a.transporter_id != "A1FIXTURE00002");
+        .retain(|a| a.date != "2026-11-22" || a.transporter_id != "driver-4");
     let ended = read
         .assignments
         .iter_mut()

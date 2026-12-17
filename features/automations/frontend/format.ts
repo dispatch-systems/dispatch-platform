@@ -52,7 +52,20 @@ export function when(at: number, zone: string) {
   return `${dayName(localDate(zone, new Date(at)), zone)}, ${time}`;
 }
 
-const reasons: Record<string, string> = {
+export const reasons: Record<string, string> = {
+  no_sender: 'No sender',
+  no_number: 'No phone number',
+  invalid_message: 'Invalid message',
+  incomplete: 'Week unpublished or empty',
+  rescheduled: 'Schedule changed',
+  no_account: 'No Slack match',
+  ambiguous_account: 'Multiple accounts',
+  workspace_off: 'Workspace unavailable',
+  phones_offline: 'Phone offline',
+  phones_removed: 'Phone removed',
+  too_late: 'Expired',
+  slack_refused: 'Slack refused',
+  communications_off: 'Messaging off',
   missed: 'Dispatch was down',
   schedules_off: 'Schedules is off',
   phone_off: 'Dispatch Phone is off',
@@ -63,15 +76,25 @@ const reasons: Record<string, string> = {
   shifts_station_required: 'Station not set',
   shifts_abbreviation_required: 'Station not set',
 };
-/** How a run went, as "Sent to 41 of 42" or "Not sent · Schedule not read". */
-export function went(run: Pick<LastRun, 'status' | 'reason' | 'asked' | 'total'>) {
+type Summary = Omit<LastRun, 'day'>;
+export function went(run: Summary) {
   if (run.status === 'reading') return 'Reading the schedule';
-  if (run.status === 'skipped') return `Not sent · ${reasons[run.reason ?? ''] ?? 'Could not run'}`;
-  return run.asked === run.total ? `Sent to ${run.asked}` : `Sent to ${run.asked} of ${run.total}`;
+  if (run.status === 'skipped')
+    return 'Not sent · ' + (reasons[run.reason ?? ''] ?? 'Could not run');
+  if (!run.total) return 'Nobody scheduled';
+  const waiting = run.asked - run.sent - run.delivered - run.failed;
+  return [
+    run.delivered && run.delivered + ' delivered',
+    run.sent && run.sent + ' sent',
+    waiting && waiting + ' pending',
+    run.failed && run.failed + ' failed',
+    run.total > run.asked && run.total - run.asked + ' skipped',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
-/** Whether a run is one to look at: skipped, or with someone it couldn't write to. */
-export const amiss = (run: Pick<LastRun, 'status' | 'asked' | 'total'>) =>
-  run.status === 'skipped' || (run.status === 'sent' && run.asked < run.total);
+export const amiss = (run: Summary) =>
+  run.status === 'skipped' || run.failed > 0 || run.asked < run.total;
 
 export const outcomes: Record<TextOutcome, { label: string; tone: 'ok' | 'bad' | 'wait' }> = {
   waiting: { label: 'Waiting', tone: 'wait' },

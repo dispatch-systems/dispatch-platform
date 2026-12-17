@@ -1,10 +1,11 @@
 //! Durable group deliveries: claims, recovery, retries and per-workspace photo uploads.
 use super::groups::GroupMessage;
 use crate::backend::{
+    automated_chat::Chat,
     changes::changed_conversation,
     storage::{
         conversations::opened,
-        messages::{Sent, sent_out},
+        messages::{Author, Sent, sent_out},
         settlement::settle_with,
     },
 };
@@ -15,7 +16,7 @@ use dispatch_core::{
 };
 use rusqlite::params;
 
-/// A group message due to go to one of its people, and when it was written.
+/// A group delivery or an automated private message, in the order they came due.
 #[derive(Clone, Debug)]
 pub struct Due {
     pub message: String,
@@ -23,6 +24,8 @@ pub struct Due {
     pub user: String,
     pub attempts: i64,
     pub written: i64,
+    pub due_at: i64,
+    pub chat: Option<Chat>,
 }
 impl FromRow for Due {
     fn from_row(row: &Row<'_>) -> Result<Self> {
@@ -32,6 +35,16 @@ impl FromRow for Due {
             user: row.get("user_id")?,
             attempts: row.get("attempts")?,
             written: row.get("at")?,
+            due_at: row.get("due_at")?,
+            chat: match row.get("automation")? {
+                Some(automation) => Some(Chat {
+                    automation,
+                    name: row.get("name")?,
+                    body: row.get("body")?,
+                    until: row.get("until")?,
+                }),
+                None => None,
+            },
         })
     }
 }
@@ -127,7 +140,7 @@ impl DeliveryStore for Store {
         most: usize,
     ) -> Result<Vec<Due>> {
         self.dsp(dsp)?.query_as(
-            "SELECT d.message_id,d.team_id,d.user_id,d.attempts,m.at \
+            "SELECT d.message_id,d.team_id,d.user_id,d.attempts,m.at,d.due_at,NULL AS automation \
              FROM communications_deliveries d \
              JOIN communications_group_messages m ON m.id=d.message_id \
              JOIN communications_group_people p ON p.group_id=m.group_id \
@@ -229,7 +242,7 @@ impl DeliveryStore for Store {
                 ts: delivered.ts,
                 text: &message.text,
                 at: delivered.at,
-                by: &message.sent_by,
+                by: Author::Member(&message.sent_by),
                 name: &message.sender_name,
                 photos: delivered.photos,
                 gif: None,
