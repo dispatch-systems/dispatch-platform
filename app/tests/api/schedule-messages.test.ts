@@ -130,14 +130,16 @@ test('an employee test queues only the reviewed schedule and contact, without cl
   const sent = await send(sms);
   assert.equal(sent.status, 200, sent.body);
   assert.equal((await send(sms)).status, 200);
-  const slack = await send({
+  const chat = {
     ...sms,
     request: 'b'.repeat(32),
     channel: 'slack',
     source: team.name,
     options: { delivery: { ...delivery, method: 'slack' } },
-  });
+  };
+  const slack = await send(chat);
   assert.equal(slack.status, 200, slack.body);
+  assert.equal((await send(chat)).status, 200);
   const [texts, chats] = f.people(
     north.id,
     (db) =>
@@ -162,6 +164,14 @@ test('an employee test queues only the reviewed schedule and contact, without cl
   assert.equal(texts[0]!.body, jordan.text);
   assert.equal(chats.length, 1);
   assert.deepEqual({ ...chats[0] }, { team_id: team.id, user_id: account.id, body: jordan.text });
+  const { events } = await owner.read('/api/platform/audit');
+  const tests = events.filter(
+    (event: { action: string }) => event.action === 'automations.test_sent',
+  );
+  assert.deepEqual(
+    tests.map((event: { changes: { to: string }[] }) => event.changes[0]?.to).sort(),
+    ['SMS', 'Slack'],
+  );
   // Midnight has passed, so the next scheduled run previews a later day.
   // A test sent now must still use tomorrow's shift in the DSP's timezone.
   const reminder = automations.find((a: { template: string }) => a.template === 'shift_reminder');
