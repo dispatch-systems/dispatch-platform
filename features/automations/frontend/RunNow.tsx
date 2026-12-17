@@ -30,7 +30,7 @@ export function RunNow({
     previous.current = null;
     setOpen(false);
   };
-  async function prepare() {
+  async function prepare(existingTicket?: string) {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -40,7 +40,7 @@ export function RunNow({
     setReady(undefined);
     const deadline = Date.now() + 90000;
     try {
-      const { ticket } = await prepareRun(automation.id, signal);
+      const ticket = existingTicket ?? (await prepareRun(automation.id, signal)).ticket;
       let timer: number | undefined;
       signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
       async function read() {
@@ -61,8 +61,8 @@ export function RunNow({
     }
   }
   const action = useAction(
-    async (selected?: string[]) => {
-      if (!selected) return prepare();
+    async (selected?: string[], refreshTicket?: string) => {
+      if (!selected) return prepare(refreshTicket);
       if (!ready || !selected.length) return;
       previous.current = new Set(selected);
       await confirmRun(automation.id, ready.ticket, ready.review.revision, selected);
@@ -98,6 +98,10 @@ export function RunNow({
               <Checklist
                 previous={previous.current}
                 review={ready.review}
+                refresh={(selected) => {
+                  previous.current = new Set(selected);
+                  void action.run(undefined, ready.ticket);
+                }}
                 busy={busy}
                 send={(selected) => {
                   if (!busy) void action.run(selected);
@@ -121,12 +125,14 @@ function Checklist({
   review,
   busy,
   send,
+  refresh,
   close,
 }: {
   previous: Set<string> | null;
   review: RunReview;
   busy: boolean;
   send: (codes: string[]) => void;
+  refresh: (selected: Set<string>) => void;
   close: () => void;
 }) {
   const eligible = review.people.flatMap((p) =>
@@ -152,6 +158,13 @@ function Checklist({
         <div className="automations-warning">Phone offline · {offline} SMS affected</div>
       )}
       <div className="form-actions">
+        {review.people.some(
+          (p) => p.skipped === 'offboarded_number' || p.skipped === 'shared_number',
+        ) && (
+          <button disabled={busy} onClick={() => refresh(selected)}>
+            Refresh recipients
+          </button>
+        )}
         <button disabled={busy} onClick={close}>
           Cancel
         </button>

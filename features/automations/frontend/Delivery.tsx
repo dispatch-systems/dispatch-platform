@@ -1,5 +1,6 @@
 import { MessageSquare, Smartphone } from 'lucide-react';
 import { phoneText } from '../../../core/shell/frontend/lib/format.js';
+import { reasons } from './format.js';
 import type { AutomationsOverview, Destination, PreviewPerson } from '../api/index.js';
 
 export const weekdays = [
@@ -34,7 +35,8 @@ export function result(d: Destination, p: PreviewPerson, overview: AutomationsOv
     if (d.method !== 'fallback' || d.account) return 'No Slack match';
   }
   if (!overview.phones.some((t) => t.id === d.phone)) return 'No sender';
-  if (!p.numbers.some((n) => !d.number || d.number === n.id)) return 'No number';
+  if (!p.numbers.some((n) => !d.number || d.number === n.id))
+    return p.numberIssue ?? 'number_changed';
   return d.method === 'fallback' ? 'SMS fallback' : 'SMS';
 }
 export const ready = (status: string) => ['Slack', 'SMS', 'SMS fallback'].includes(status);
@@ -135,7 +137,9 @@ export function Delivery({ overview, value: d, onChange, person }: Props) {
               Text to
               <select value={d.number} onChange={(e) => change({ number: e.target.value })}>
                 <option value="">
-                  {person.numbers.length ? 'Default · ' + person.numbers[0]?.label : 'No number'}
+                  {person.numbers.length
+                    ? 'Default · ' + person.numbers[0]?.label
+                    : reasons[person.numberIssue ?? 'no_number']}
                 </option>
                 {d.number && !person.numbers.some((n) => n.id === d.number) && (
                   <option value={d.number}>Unavailable</option>

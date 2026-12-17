@@ -55,6 +55,11 @@ export function when(at: number, zone: string) {
 export const reasons: Record<string, string> = {
   no_sender: 'No sender',
   no_number: 'No phone number',
+  no_profile: 'No matching profile',
+  invalid_number: 'Invalid number',
+  shared_number: 'Shared number',
+  offboarded_number: 'Also on an offboarded profile',
+  number_changed: 'Saved number unavailable',
   invalid_message: 'Invalid message',
   incomplete: 'Week unpublished or empty',
   rescheduled: 'Schedule changed',

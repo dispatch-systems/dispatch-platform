@@ -248,6 +248,7 @@ pub fn preview(
                 text: p.body(message),
                 start: p.words.shift_start,
                 has_number: !p.numbers.is_empty(),
+                number_issue: p.number_issue.map(str::to_owned),
                 numbers: p.numbers.into_iter().map(|(c, _)| c).collect(),
                 accounts: p.accounts,
                 shifts: p.shifts,

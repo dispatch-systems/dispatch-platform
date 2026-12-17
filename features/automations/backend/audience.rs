@@ -19,6 +19,7 @@ pub struct Recipient {
     pub code: Option<String>,
     pub photo: Option<String>,
     pub numbers: Vec<(Contact, String)>,
+    pub number_issue: Option<&'static str>,
     pub accounts: Vec<Contact>,
     pub shifts: usize,
     pub words: Words,
@@ -158,10 +159,11 @@ pub fn scheduled(
                 .map(|p| p.name.clone())
                 .or_else(|| shift.driver_name.clone())
                 .unwrap_or_else(|| "Unknown driver".into());
-            let numbers = person
-                .zip(sender)
-                .map(|(p, sender)| numbers(db, dsp, &everyone, p, sender))
-                .unwrap_or_default();
+            let (numbers, number_issue) = match (person, sender) {
+                (None, _) => (vec![], Some("no_profile")),
+                (_, None) => (vec![], Some("communications_off")),
+                (Some(p), Some(sender)) => numbers(db, dsp, &everyone, p, sender),
+            };
             let accounts = person.map(|p| accounts(p, &workspaces)).unwrap_or_default();
             let words = Words {
                 first_name: first_name(&name),
@@ -184,6 +186,7 @@ pub fn scheduled(
                 code: person.map(|p| p.code.clone()),
                 photo: person.and_then(|p| p.photo.clone()),
                 numbers,
+                number_issue,
                 accounts,
                 shifts: if backups {
                     group.len()
@@ -204,20 +207,40 @@ pub fn scheduled(
 
 // A directory can list the same phone from several sources. Keep the preferred
 // spelling, and keep a pinned US number stable across changes in country-code formatting.
+type SmsChoices = (Vec<(Contact, String)>, Option<&'static str>);
+
 fn numbers(
     db: &Store,
     dsp: &str,
     everyone: &people::Everyone,
     person: &people::Person,
     sender: &dyn AutomatedTexts,
-) -> Vec<(Contact, String)> {
+) -> SmsChoices {
+    let mut issue = if person.phones.is_empty() {
+        "no_number"
+    } else {
+        "invalid_number"
+    };
     let mut found: Vec<(Contact, String)> = Vec::new();
     let mut endings = HashMap::<String, Vec<_>>::new();
     for (index, number) in person.phones.iter().enumerate() {
         let Some(destination) = sender.sms_destination(number) else {
             continue;
         };
-        if everyone.by_phone(number).len() != 1 {
+        let owners = everyone.by_phone(number);
+        if owners.len() != 1 {
+            if owners.len() > 1 {
+                let former = owners.len() == 2
+                    && !person.role.left()
+                    && owners
+                        .iter()
+                        .any(|other| other.role == people::PersonRole::Offboarded);
+                issue = if former && issue != "shared_number" {
+                    "offboarded_number"
+                } else {
+                    "shared_number"
+                };
+            }
             continue;
         }
         // Compare and sign the queue's exact address. A leading + can change
@@ -260,7 +283,8 @@ fn numbers(
             }
         }
     }
-    found
+    let issue = found.is_empty().then_some(issue);
+    (found, issue)
 }
 
 fn accounts(person: &people::Person, teams: &[ChatWorkspace]) -> Vec<Contact> {

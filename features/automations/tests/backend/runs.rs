@@ -101,10 +101,17 @@ async fn recipients_follow_the_next_send_when_todays_time_has_passed() {
 async fn at_its_time_the_schedule_is_read_again_then_everyone_on_tomorrow_is_asked_a_text_once() {
     let (_root, state, dsp) = started();
     let (time, tomorrow) = six(&state, &dsp).await;
+    let mut old = driver("OLD", "Fran Lee", "F0", Some("+12065550118"));
+    old.role = dispatch_core::manifest::people::PersonRole::Offboarded;
     know(
         &state,
         &dsp,
         vec![
+            old,
+            driver("FL", "Fran Lee", "F1", Some("(206) 555-0118")),
+            driver("GG", "Gale Green", "G1", Some("20655501")),
+            driver("HB", "Harper Bell", "H1", Some("2065550119")),
+            driver("JB", "Jamie Bell", "J1", Some("2065550119")),
             driver("AB", "Aisha Bello", "A1", Some("(206) 555-0111")),
             driver("BC", "Ben Cole", "B2", Some("(206) 555-0112")),
             driver("ED", "Eli Dunn", "E5", None),
@@ -117,6 +124,9 @@ async fn at_its_time_the_schedule_is_read_again_then_everyone_on_tomorrow_is_ask
         shift("D4", "Dana Fox", Kind::Working, 680, true),
         shift("E5", "Dunn, Eli", Kind::Working, 690, true),
         shift("A1", "Bello, Aisha", Kind::Working, 700, true),
+        shift("F1", "Fran Lee", Kind::Working, 710, true),
+        shift("G1", "Gale Green", Kind::Working, 720, true),
+        shift("H1", "Harper Bell", Kind::Working, 730, true),
     ];
     schedule(
         &dsp,
@@ -162,8 +172,11 @@ async fn at_its_time_the_schedule_is_read_again_then_everyone_on_tomorrow_is_ask
         written.iter().map(kept).collect::<Vec<_>>(),
         [
             ("Aisha Bello".to_owned(), None),
-            ("Dana Fox".to_owned(), Some("no_number".to_owned())),
+            ("Dana Fox".to_owned(), Some("no_profile".to_owned())),
             ("Eli Dunn".to_owned(), Some("no_number".to_owned())),
+            ("Fran Lee".to_owned(), Some("offboarded_number".to_owned())),
+            ("Gale Green".to_owned(), Some("invalid_number".to_owned())),
+            ("Harper Bell".to_owned(), Some("shared_number".to_owned())),
         ]
     );
     assert_eq!(reads(&dsp).len(), 1);

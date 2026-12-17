@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { use, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDownAZ, ChevronDown, ChevronRight } from 'lucide-react';
+import { ArrowDownAZ, ChevronDown, ChevronRight, ExternalLink } from 'lucide-react';
+import { OpenPage } from '../../../core/shell/frontend/runtime/PageTabs.js';
+import { pageHash } from '../../../core/shell/frontend/runtime/navigation.js';
 import { Modal, SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type { RunRecipient } from '../api/index.js';
 import { fullDay, reasons } from './format.js';
@@ -33,7 +35,9 @@ function matches(person: RunRecipient, filter: Filter) {
 }
 
 function label(person: RunRecipient) {
-  if (person.skipped) return 'Skipped';
+  if (person.skipped === 'offboarded_number') return 'Profile conflict';
+  if (person.skipped === 'number_changed') return 'Check number';
+  if (person.skipped) return reasons[person.skipped] ?? person.skipped;
   if (person.offline) return 'SMS offline';
   if (person.channel === 'fallback') return 'SMS fallback';
   return person.channel === 'slack' ? 'Slack' : 'SMS';
@@ -76,13 +80,31 @@ export function MessagePreview({
 }
 
 function Details({ person, close }: { person: RunRecipient; close: () => void }) {
-  const { skipped, channel, sender, destination, offline } = person;
+  const { skipped, channel, sender, destination, offline, code } = person;
+  const page = use(OpenPage);
+  const review =
+    page && code && (skipped === 'offboarded_number' || skipped === 'shared_number')
+      ? pageHash(page, 'driver-match', { phone: code })
+      : undefined;
   const method = channel === 'slack' ? 'Slack DM' : channel === 'fallback' ? 'SMS fallback' : 'SMS';
   return createPortal(
     <Modal above title={person.name} onClose={close}>
       <div className="automations-detail">
         {skipped ? (
-          <div className="automations-warning">Skipped · {reasons[skipped] ?? skipped}</div>
+          <div className="automations-between">
+            <span className="automations-warning">Skipped · {reasons[skipped] ?? skipped}</span>
+            {review && (
+              <a
+                className="automations-match"
+                href={review}
+                target="_blank"
+                rel="noopener"
+                onClick={close}
+              >
+                Review in Driver Match <ExternalLink size={14} aria-hidden="true" />
+              </a>
+            )}
+          </div>
         ) : (
           <>
             {offline && <div className="automations-warning">Sending phone offline</div>}

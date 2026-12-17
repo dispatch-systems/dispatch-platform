@@ -123,7 +123,7 @@ impl Delivery<'_> {
             .numbers
             .iter()
             .find(|(c, _)| d.number.is_empty() || d.number == c.id)
-            .ok_or("no_number")?;
+            .ok_or(person.number_issue.unwrap_or("number_changed"))?;
         Ok(Target::Sms(contact, number))
     }
 

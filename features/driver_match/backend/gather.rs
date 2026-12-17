@@ -99,7 +99,14 @@ impl Gathered {
             }
         }
         for ids in held.values_mut() {
-            ids.sort_by_key(|(row, source)| (*source, row.linked_at.clone()));
+            // Keep the active roster identity ahead of an older offboarded ID after a merge.
+            ids.sort_by_key(|(row, source)| {
+                let offboarded = self
+                    .found
+                    .get(&(*source, row.external_id.clone()))
+                    .is_some_and(|x| x.offboarded);
+                (*source, offboarded, row.linked_at.clone())
+            });
         }
         held
     }

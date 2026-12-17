@@ -138,6 +138,8 @@ pub struct PreviewPerson {
     pub start: String,
     /// Whether the DSP has a number to text them at.
     pub has_number: bool,
+    /// Why no SMS destination can be offered, without revealing any other person's details.
+    pub number_issue: Option<String>,
     pub numbers: Vec<Contact>,
     pub accounts: Vec<Contact>,
     pub shifts: usize,

@@ -9,4 +9,8 @@ start: string,
 /**
  * Whether the DSP has a number to text them at.
  */
-hasNumber: boolean, numbers: Array<Contact>, accounts: Array<Contact>, shifts: number, text: string, };
+hasNumber: boolean,
+/**
+ * Why no SMS destination can be offered, without revealing any other person's details.
+ */
+numberIssue: string | null, numbers: Array<Contact>, accounts: Array<Contact>, shifts: number, text: string, };
