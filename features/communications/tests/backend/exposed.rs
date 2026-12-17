@@ -11,8 +11,15 @@ fn automated_texts_is_offered_only_while_communications_is_on() {
         .unwrap()
         .expect("Dispatch Phone is on");
     assert_eq!(offered.phones(&db, &dsp).unwrap(), []);
-    assert!(!offered.valid_number("20655501"));
-    assert!(offered.valid_number("(206) 555-0111"));
+    assert_eq!(offered.sms_destination("20655501"), None);
+    assert_eq!(
+        offered.sms_destination("(452) 555-0111").as_deref(),
+        Some("+14525550111")
+    );
+    assert_eq!(
+        offered.sms_destination("+4525550111").as_deref(),
+        Some("+4525550111")
+    );
     assert_eq!(
         offered.unready(&db, &dsp, "phone_none").unwrap(),
         Some(Unready::NoPhone)

@@ -213,28 +213,25 @@ fn numbers(
 ) -> Vec<(Contact, String)> {
     let mut found: Vec<(Contact, String)> = Vec::new();
     for number in &person.phones {
-        if !sender.valid_number(number)
-            || everyone.by_phone(number).len() != 1
-            || found
-                .iter()
-                .any(|(_, other)| people::same_phone(number, other))
-        {
+        let Some(destination) = sender.sms_destination(number) else {
+            continue;
+        };
+        if everyone.by_phone(number).len() != 1 {
             continue;
         }
-        let digits: String = number.chars().filter(char::is_ascii_digit).collect();
-        let digits = if digits.len() == 11 && digits.starts_with('1') {
-            &digits[1..]
-        } else {
-            &digits
-        };
+        // Compare and sign the queue's exact address. A leading + can change
+        // the country even when every digit stays the same.
+        let id = crypto::sign(
+            &db.key,
+            &format!("automations:phone:{dsp}:{}:{destination}", person.code),
+        );
+        if found.iter().any(|(contact, _)| contact.id == id) {
+            continue;
+        }
+        let digits = destination.trim_start_matches('+');
         found.push((
             Contact {
-                // A viewer knows the DSP and the last four digits. Keep the selector
-                // stable for this driver without exposing a public hash of the number.
-                id: crypto::sign(
-                    &db.key,
-                    &format!("automations:phone:{dsp}:{}:{digits}", person.code),
-                ),
+                id,
                 label: format!("••• {}", &digits[digits.len().saturating_sub(4)..]),
                 team: String::new(),
             },

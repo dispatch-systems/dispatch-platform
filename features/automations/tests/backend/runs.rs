@@ -322,6 +322,43 @@ async fn weekly_waits_for_seven_fresh_days_and_sends_one_personal_schedule() {
 }
 
 #[tokio::test]
+async fn a_pinned_number_tracks_the_sms_address_across_format_changes() {
+    let (_root, state, dsp) = started();
+    let (at, tomorrow) = six(&state, &dsp).await;
+    schedule(
+        &dsp,
+        &tomorrow.to_string(),
+        at,
+        vec![shift("A1", "Aisha", Kind::Working, 620, true)],
+    );
+    let mut selectors = Vec::new();
+    for number in ["(452) 555-0111", "+14525550111", "+4525550111"] {
+        know(
+            &state,
+            &dsp,
+            vec![driver("AB", "Aisha Bello", "A1", Some(number))],
+        );
+        let (shared, of) = (state.clone(), dsp.clone());
+        let selector = state
+            .read(move |db| {
+                let period = Period {
+                    first: tomorrow,
+                    last: tomorrow,
+                };
+                let audience =
+                    audience::scheduled(db, &shared, &of, period, false, &Default::default())?
+                        .unwrap();
+                Ok(audience.people[0].numbers[0].0.id.clone())
+            })
+            .await
+            .unwrap();
+        selectors.push(selector);
+    }
+    assert_eq!(selectors[0], selectors[1]);
+    assert_ne!(selectors[0], selectors[2]);
+}
+
+#[tokio::test]
 async fn slack_first_only_falls_back_for_an_unmatched_driver_and_respects_a_pinned_number() {
     use crate::api::types::{Destination, Method, Options, Override};
     let (_root, state, dsp) = started();

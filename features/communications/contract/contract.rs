@@ -41,8 +41,8 @@ pub struct ChatAsked<'a> {
 
 /// Sends a DSP's automated texts and private messages, and says how each went.
 pub trait AutomatedTexts: Send + Sync {
-    /// Whether the SMS queue can accept this destination's number format.
-    fn valid_number(&self, number: &str) -> bool;
+    /// The exact destination the SMS queue would use, or none for an invalid number.
+    fn sms_destination(&self, number: &str) -> Option<String>;
 
     /// Whether the member can send a test DM to a workspace member they choose.
     fn may_chat(&self, _c: &Context) -> bool {
