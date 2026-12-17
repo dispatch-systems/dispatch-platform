@@ -346,6 +346,18 @@ pub fn test(
     sender.ask(db, dsp, &ask).map(|_| ())
 }
 
+/// A test records its channel only. The queue owns the address and message.
+pub(crate) fn record_test(db: &Store, c: &Context, name: &str, channel: &str) -> Result<()> {
+    db.audit_with(
+        Some(c.actor()),
+        Some(&c.dsp.id),
+        "automations.test_sent",
+        name,
+        None,
+        &[("channel", None, Some(channel.into()))],
+    )
+}
+
 #[cfg(test)]
 #[path = "../tests/backend/runs.rs"]
 mod tests;

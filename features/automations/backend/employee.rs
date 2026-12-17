@@ -5,7 +5,7 @@ use super::{
     audience::{self, Period},
     delivery::{self, Delivery, Target},
     reading::Timing,
-    runs::TEST_WITHIN_MS,
+    runs::{TEST_WITHIN_MS, record_test},
     storage::Automation,
     templates::{Template, WEEKLY},
 };
@@ -32,7 +32,7 @@ pub(crate) fn send(
     body: &Value,
     template: &Template,
     message: String,
-) -> Result<Option<&'static str>> {
+) -> Result<()> {
     let dsp = c.dsp_id();
     let at = now();
     let code = v::text(body, "code", 1, 128)?;
@@ -134,8 +134,15 @@ pub(crate) fn send(
         &db.key,
         &serde_json::to_string(&("employee-test", dsp, c.actor(), request, revision, d))?,
     ));
-    let inserted = delivery
-        .queue(target, d, &key, &text)
-        .map_err(|_| Error::new("automations_queue_failed", 409))?;
-    Ok(inserted.then_some(label))
+    // Schedule lookups can evict the DSP connection. Start the transaction here so
+    // the queue uses this connection and stays invisible until the audit succeeds.
+    db.dsp(dsp)?.transaction(|| {
+        let inserted = delivery
+            .queue(target, d, &key, &text)
+            .map_err(|_| Error::new("automations_queue_failed", 409))?;
+        if inserted {
+            record_test(db, c, template.name, label)?;
+        }
+        Ok(())
+    })
 }

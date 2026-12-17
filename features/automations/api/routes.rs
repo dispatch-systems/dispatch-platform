@@ -230,7 +230,8 @@ fn test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
         runs::test(db, c, template.name, &message, &words, (from, to))?;
         "SMS"
     };
-    record_test(db, c, template.name, channel)
+    runs::record_test(db, c, template.name, channel)?;
+    Ok(Reply::ok())
 }
 
 fn employee_test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
@@ -243,21 +244,6 @@ fn employee_test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
         ],
     )?;
     let template = template(v::text(body, "template", 1, 40)?)?;
-    let Some(channel) = crate::backend::employee::send(db, c, body, template, message(body)?)?
-    else {
-        return Ok(Reply::ok());
-    };
-    record_test(db, c, template.name, channel)
-}
-
-fn record_test(db: &Store, c: &Member, name: &str, channel: &str) -> Result<Reply> {
-    db.audit_with(
-        Some(c.actor()),
-        Some(c.dsp_id()),
-        "automations.test_sent",
-        name,
-        None,
-        &[("channel", None, Some(channel.into()))],
-    )?;
+    crate::backend::employee::send(db, c, body, template, message(body)?)?;
     Ok(Reply::ok())
 }
