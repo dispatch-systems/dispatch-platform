@@ -38,7 +38,7 @@ const READ_WAIT_MS: i64 = 15 * 60 * 1000;
 /// How long Dispatch Phone has to hand a run's texts to a phone, in milliseconds.
 pub(super) const SEND_WITHIN_MS: i64 = 2 * 60 * 60 * 1000;
 /// How long it has for a test's.
-const TEST_WITHIN_MS: i64 = 10 * 60 * 1000;
+pub(crate) const TEST_WITHIN_MS: i64 = 10 * 60 * 1000;
 
 /// When the automation sends on `day` in `zone`, in milliseconds: an hour on where the clocks
 /// skip its time that day.

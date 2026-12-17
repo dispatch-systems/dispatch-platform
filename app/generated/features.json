@@ -41,6 +41,7 @@
         "GET /api/dsp/automations/{id}/runs",
         "POST /api/dsp/automations",
         "POST /api/dsp/automations/test",
+        "POST /api/dsp/automations/test/employee",
         "POST /api/dsp/automations/{id}/prepare",
         "GET /api/dsp/automations/{id}/review",
         "POST /api/dsp/automations/{id}/run",

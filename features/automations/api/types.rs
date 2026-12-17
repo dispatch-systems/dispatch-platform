@@ -131,6 +131,8 @@ pub struct Preview {
 #[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewPerson {
+    /// Binds an employee test to the schedule, text and contacts reviewed.
+    pub revision: String,
     pub name: String,
     pub code: Option<String>,
     pub photo: Option<String>,

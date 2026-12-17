@@ -20,6 +20,7 @@ interface Props {
   expanded?: boolean;
   show?: () => void;
   selection?: Selection;
+  inspect?: (code: string) => void;
 }
 
 const alphabetical = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
@@ -130,7 +131,7 @@ function Details({ person, close }: { person: RunRecipient; close: () => void })
 }
 
 /** Filtering affects only the rows in view. A manual selection belongs to the whole run. */
-export function Roster({ people, day, end, expanded = true, show, selection }: Props) {
+export function Roster({ people, day, end, expanded = true, show, selection, inspect }: Props) {
   const [open, setOpen] = useState(expanded);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('All');
@@ -271,7 +272,7 @@ export function Roster({ people, day, end, expanded = true, show, selection }: P
                     <button
                       type="button"
                       aria-haspopup="dialog"
-                      onClick={() => setPicked(key)}
+                      onClick={() => (inspect && code && !skipped ? inspect(code) : setPicked(key))}
                       title={person.name}
                     >
                       <span>{name}</span>

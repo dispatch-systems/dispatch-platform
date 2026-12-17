@@ -70,7 +70,7 @@ pub struct Timing<'a> {
     pub weekday: u8,
 }
 impl Timing<'_> {
-    fn next(&self, db: &Store, dsp: &str, at: i64) -> Result<(Date, i64)> {
+    pub(super) fn next(&self, db: &Store, dsp: &str, at: i64) -> Result<(Date, i64)> {
         let zone = zone(db, dsp)?;
         let today = clock::day(&zone, at);
         if self.send_at.is_empty() {
@@ -244,20 +244,24 @@ pub fn preview(
             .map(|a| a.people)
             .unwrap_or_default()
             .into_iter()
-            .map(|p| PreviewPerson {
-                text: p.body(message),
-                start: p.words.shift_start,
-                has_number: !p.sms.available.is_empty(),
-                number_issue: p.sms.issue.map(str::to_owned),
-                blocked_numbers: p.sms.blocked,
-                numbers: p.sms.available.into_iter().map(|(c, _)| c).collect(),
-                accounts: p.accounts,
-                shifts: p.shifts,
-                name: p.name,
-                code: p.code,
-                photo: p.photo,
+            .map(|p| {
+                let text = p.body(message);
+                Ok(PreviewPerson {
+                    revision: p.revision(db, dsp, period, &text)?,
+                    text,
+                    start: p.words.shift_start,
+                    has_number: !p.sms.available.is_empty(),
+                    number_issue: p.sms.issue.map(str::to_owned),
+                    blocked_numbers: p.sms.blocked,
+                    numbers: p.sms.available.into_iter().map(|(c, _)| c).collect(),
+                    accounts: p.accounts,
+                    shifts: p.shifts,
+                    name: p.name,
+                    code: p.code,
+                    photo: p.photo,
+                })
             })
-            .collect(),
+            .collect::<Result<_>>()?,
         example: written(message, &sample()),
     })
 }

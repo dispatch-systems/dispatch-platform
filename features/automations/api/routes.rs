@@ -27,6 +27,7 @@ pub fn routes() -> Vec<Route> {
         read("/api/dsp/automations/{id}/runs", VIEW, history),
         write("/api/dsp/automations", MANAGE, add).changes(DOMAIN),
         write("/api/dsp/automations/test", MANAGE, test).changes(DOMAIN),
+        write("/api/dsp/automations/test/employee", MANAGE, employee_test).changes(DOMAIN),
         write("/api/dsp/automations/{id}/prepare", MANAGE, manual::prepare).changes(DOMAIN),
         read("/api/dsp/automations/{id}/review", MANAGE, manual::review),
         write("/api/dsp/automations/{id}/run", MANAGE, manual::confirm).changes(DOMAIN),
@@ -219,7 +220,7 @@ fn test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
                 team,
                 user: to,
                 body: &crate::backend::templates::written(&message, &words),
-                until: now() + 600_000,
+                until: now() + runs::TEST_WITHIN_MS,
             },
         )?;
         "Slack"
@@ -229,11 +230,29 @@ fn test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
         runs::test(db, c, template.name, &message, &words, (from, to))?;
         "SMS"
     };
+    record_test(db, c, template.name, channel)
+}
+
+fn employee_test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
+    let body = &input.body;
+    v::fields(
+        body,
+        &[
+            "id", "template", "message", "sendAt", "backups", "options", "code", "revision",
+            "source", "channel", "request",
+        ],
+    )?;
+    let template = template(v::text(body, "template", 1, 40)?)?;
+    let channel = crate::backend::employee::send(db, c, body, template, message(body)?)?;
+    record_test(db, c, template.name, channel)
+}
+
+fn record_test(db: &Store, c: &Member, name: &str, channel: &str) -> Result<Reply> {
     db.audit_with(
         Some(c.actor()),
         Some(c.dsp_id()),
         "automations.test_sent",
-        template.name,
+        name,
         None,
         &[("channel", None, Some(channel.into()))],
     )?;

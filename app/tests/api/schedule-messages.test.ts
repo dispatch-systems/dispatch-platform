@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, until } from '../../../core/shell/tests/support/support.js';
+import { collectNow } from '../../../core/collection/tests/support/collect.js';
+import { connect } from '../../../features/slack/tests/support/slack.js';
 import { collectRoster } from '../../../features/driver_profiles/tests/support/roster.js';
 import type { Preview, RunReview } from '../../../features/automations/api/index.js';
 
@@ -64,4 +66,92 @@ test('a manual run requires a current selection and claims the weekly slot only 
   assert.match(history.texts[0].body, /^Updated /);
   assert.equal((await run([first.code], fresh.revision)).status, 409);
   assert.equal((await owner.post(path + '/prepare', {})).status, 409);
+});
+
+test('an employee test queues only the reviewed schedule and contact, without claiming a run', async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const owner = await f.client();
+  const north = await collectRoster(owner);
+  await collectNow(owner, 'shifts', 'employee-test');
+  await connect(owner);
+  const route = '/api/dsp/automations';
+  const { phones, automations, workspaces } = await owner.read(route);
+  const [phone] = phones;
+  const [team] = workspaces;
+  const message = 'Hi {first_name}!\n{weekly_schedule}';
+  const preview: Preview = await owner.read(
+    route + '/preview?template=weekly_schedule&message=' + encodeURIComponent(message),
+  );
+  const jordan = preview.people.find((p) => p.name === 'Jordan Ellis')!;
+  const account = jordan.accounts.find((a) => a.team === team.id)!;
+  const delivery = {
+    method: 'sms',
+    phone: phone.id,
+    team: team.id,
+    sender: 'Dispatch',
+    number: '',
+    account: '',
+  };
+  const sms = {
+    id: '',
+    template: 'weekly_schedule',
+    sendAt: '',
+    message,
+    backups: false,
+    code: jordan.code,
+    revision: jordan.revision,
+    request: 'a'.repeat(32),
+    channel: 'sms',
+    source: phone.number,
+    options: { delivery },
+  };
+  const send = (body: unknown) => owner.post(route + '/test/employee', body);
+  assert.equal((await send({ ...sms, to: '(206) 555-0199' })).status, 400);
+  assert.equal((await send({ ...sms, message: 'Changed' })).status, 409);
+  assert.equal(
+    (await send({ ...sms, code: preview.people.find((p) => p.name === 'Cam Hayes')!.code })).status,
+    409,
+  );
+  assert.equal(
+    (await send({ ...sms, options: { delivery: { ...delivery, number: 'missing' } } })).status,
+    409,
+  );
+  const sent = await send(sms);
+  assert.equal(sent.status, 200, sent.body);
+  assert.equal((await send(sms)).status, 200);
+  const slack = await send({
+    ...sms,
+    request: 'b'.repeat(32),
+    channel: 'slack',
+    source: team.name,
+    options: { delivery: { ...delivery, method: 'slack' } },
+  });
+  assert.equal(slack.status, 200, slack.body);
+  const [texts, chats] = f.people(
+    north.id,
+    (db) =>
+      [
+        db
+          .prepare(
+            "SELECT device,number,body FROM communications_automated_texts WHERE automation='test'",
+          )
+          .all(),
+        db
+          .prepare(
+            "SELECT team_id,user_id,body FROM communications_automated_chat WHERE automation='test'",
+          )
+          .all(),
+      ] as const,
+  );
+  assert.equal(texts.length, 1);
+  assert.equal(texts[0]!.device, phone.id);
+  const person = await owner.read('/api/dsp/people/' + jordan.code);
+  assert.equal(texts[0]!.number, '+1' + person.phones[0].replace(/\D/g, '').slice(-10));
+  assert.match(jordan.text, /^Hi Jordan!\n\w+ \d+ - \d+:\d+/);
+  assert.equal(texts[0]!.body, jordan.text);
+  assert.equal(chats.length, 1);
+  assert.deepEqual({ ...chats[0] }, { team_id: team.id, user_id: account.id, body: jordan.text });
+  assert.deepEqual((await owner.read(route)).automations, automations);
+  assert.deepEqual((await owner.read(route + '/' + automations[0].id + '/runs')).runs, []);
 });

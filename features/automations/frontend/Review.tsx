@@ -44,6 +44,8 @@ export function recipients(
       status,
       offline,
       destination,
+      source: slack ? team?.name : phone?.number,
+      mayTest: slack ? overview.mayChat : phone?.mayText,
       sender,
     };
   });
@@ -91,11 +93,13 @@ export function RecipientList({
   rows,
   preview,
   expanded,
+  inspect,
   show,
 }: {
   rows: Rows;
   preview: Preview;
   expanded: boolean;
+  inspect?: (code: string) => void;
   show?: () => void;
 }) {
   const people = rows.map(({ person, status, sender, destination, offline }) => ({
@@ -109,7 +113,14 @@ export function RecipientList({
     skipped: ready(status) ? null : status,
   }));
   return (
-    <Roster people={people} day={preview.day} end={preview.end} expanded={expanded} show={show} />
+    <Roster
+      inspect={inspect}
+      people={people}
+      day={preview.day}
+      end={preview.end}
+      expanded={expanded}
+      show={show}
+    />
   );
 }
 
