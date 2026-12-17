@@ -8,6 +8,7 @@ use dispatch_core::{
 
 pub(crate) mod audience;
 pub(crate) mod delivery;
+pub(crate) mod employee;
 pub(crate) mod manual;
 pub(crate) mod reading;
 pub(crate) mod runs;

@@ -123,6 +123,16 @@ pub const CHAT: Source = Source::new(&SourceInfo {
     label: "Chat",
     order: 80,
 });
+fn remember(dsp: &str, text: AskedText) -> bool {
+    TEXTS.of(dsp, |known| {
+        if known.iter().any(|other| other.0 == text.0) {
+            return false;
+        }
+        known.push(text);
+        true
+    })
+}
+
 impl AutomatedTexts for Phone {
     fn sms_destination(&self, number: &str) -> Option<String> {
         let digits: String = number.chars().filter(char::is_ascii_digit).collect();
@@ -142,16 +152,16 @@ impl AutomatedTexts for Phone {
             }],
         }])
     }
-    fn ask_chat(&self, _: &Store, dsp: &str, text: &ChatAsked<'_>) -> Result<()> {
-        TEXTS.of(dsp, |known| {
-            known.push((
+    fn ask_chat(&self, _: &Store, dsp: &str, text: &ChatAsked<'_>) -> Result<bool> {
+        Ok(remember(
+            dsp,
+            (
                 text.key.into(),
                 text.name.into(),
                 format!("{}:{}", text.team, text.user),
                 text.body.into(),
-            ))
-        });
-        Ok(())
+            ),
+        ))
     }
     fn phones(&self, _: &Store, _: &str) -> Result<Vec<Connected>> {
         Ok(vec![Connected {
@@ -167,18 +177,17 @@ impl AutomatedTexts for Phone {
     fn may_text(&self, _: &Store, c: &Context, from: &str) -> Result<bool> {
         Ok(from == DESK && c.can(TEXTING))
     }
-    fn ask(&self, _: &Store, dsp: &str, text: &Asked<'_>) -> Result<()> {
+    fn ask(&self, _: &Store, dsp: &str, text: &Asked<'_>) -> Result<bool> {
         dispatch_core::ensure(text.from == DESK, "phones_none", 409)?;
-        let asked = (text.key, text.name, text.to, text.body);
-        TEXTS.of(dsp, |known| {
-            known.push((
-                asked.0.into(),
-                asked.1.into(),
-                asked.2.into(),
-                asked.3.into(),
-            ));
-        });
-        Ok(())
+        Ok(remember(
+            dsp,
+            (
+                text.key.into(),
+                text.name.into(),
+                text.to.into(),
+                text.body.into(),
+            ),
+        ))
     }
     fn outcomes(
         &self,

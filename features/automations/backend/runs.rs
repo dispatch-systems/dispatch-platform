@@ -38,7 +38,7 @@ const READ_WAIT_MS: i64 = 15 * 60 * 1000;
 /// How long Dispatch Phone has to hand a run's texts to a phone, in milliseconds.
 pub(super) const SEND_WITHIN_MS: i64 = 2 * 60 * 60 * 1000;
 /// How long it has for a test's.
-const TEST_WITHIN_MS: i64 = 10 * 60 * 1000;
+pub(crate) const TEST_WITHIN_MS: i64 = 10 * 60 * 1000;
 
 /// When the automation sends on `day` in `zone`, in milliseconds: an hour on where the clocks
 /// skip its time that day.
@@ -343,7 +343,19 @@ pub fn test(
         body: &written(message, words),
         until: at + TEST_WITHIN_MS,
     };
-    sender.ask(db, dsp, &ask)
+    sender.ask(db, dsp, &ask).map(|_| ())
+}
+
+/// A test records its channel only. The queue owns the address and message.
+pub(crate) fn record_test(db: &Store, c: &Context, name: &str, channel: &str) -> Result<()> {
+    db.audit_with(
+        Some(c.actor()),
+        Some(&c.dsp.id),
+        "automations.test_sent",
+        name,
+        None,
+        &[("channel", None, Some(channel.into()))],
+    )
 }
 
 #[cfg(test)]

@@ -53,8 +53,8 @@ pub trait AutomatedTexts: Send + Sync {
         Ok(Vec::new())
     }
     /// Queue once per automation and key in the caller's write. Only the named account may
-    /// receive it. A provider without chat support refuses the request.
-    fn ask_chat(&self, _db: &Store, _dsp: &str, _text: &ChatAsked<'_>) -> Result<()> {
+    /// receive it. Returns true only for a new request. A provider without chat support refuses the request.
+    fn ask_chat(&self, _db: &Store, _dsp: &str, _text: &ChatAsked<'_>) -> Result<bool> {
         Err(dispatch_core::Error::new("communications_off", 409))
     }
     /// As `outcomes`, for private messages. Slack accepting the post means `Sent`.
@@ -79,12 +79,12 @@ pub trait AutomatedTexts: Send + Sync {
     /// No one may from a phone that isn't connected.
     fn may_text(&self, db: &Store, c: &Context, from: &str) -> Result<bool>;
     /// Asks for `text` to be sent: kept in the caller's write, then handed to its phone by the
-    /// minute's upkeep, the earliest asked first, and never to another. One whose key its automation asked before changes
-    /// nothing, so asking again after a restart never sends a second. Refused with
+    /// minute's upkeep, the earliest asked first, and never to another. Returns true for a new request and
+    /// false if the automation already asked for this key. Refused with
     /// `invalid_input`: a key, an automation or a phone that isn't 1 to 64 letters, digits, `_` or `-`,
     /// a name empty or over `MOST_NAME`, a body empty or over `MOST_BODY`, a number that isn't
     /// a phone number, or an `until` past or over `LONGEST_WAIT_MS` away.
-    fn ask(&self, db: &Store, dsp: &str, text: &Asked<'_>) -> Result<()>;
+    fn ask(&self, db: &Store, dsp: &str, text: &Asked<'_>) -> Result<bool>;
     /// How each of `keys` the automation `automation` asked for went, in their order: one it
     /// never asked is left out.
     fn outcomes(

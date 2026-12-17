@@ -14,7 +14,18 @@ an alphabetical roster with up to four columns. Offline phones still count under
 SMS. Skipped employees cannot be selected. With a search or filter active, bulk
 selection changes only matching employees, and the send count covers all selections.
 
-**Send test** uses a sample from GET `/preview?sample=1` with the draft message.
+**Send test** offers an employee's schedule or a sample. Choose one scheduled employee
+or open their details in Review. The employee test uses the latest published schedule
+on file, the draft wording and that employee's delivery settings. An immediate shift
+reminder always covers tomorrow in the DSP's timezone. After the cutoff, Review
+still shows the next scheduled run. Use Send test to pick from tomorrow's drivers.
+POST `/test/employee`
+checks the signed preview against the current schedule and contacts and resolves the
+recipient again. It refuses a changed preview, unavailable sender or ambiguous destination.
+It queues only that employee's message and leaves the normal schedule and run history
+untouched. The employee can still receive the regular reminder.
+
+**Sample message** uses a sample from GET `/preview?sample=1` with the draft message.
 This read does not load employee data. Choose a member of the selected workspace
 or type a phone number for SMS. Slack with SMS fallback offers both channels,
 subject to sender access. A test goes to one destination and never claims a run.
@@ -30,7 +41,7 @@ stay out of this run without changing future schedules.
 
 - Optional switch `automations`. Owners can grant `automations.view` for the list,
   preview and last 30 runs, or `automations.manage` for setup, switching, deletion
-  and test sends. A test uses sample words and also needs the chosen phone's
+  and test sends. A test also needs the chosen phone's
   `may_text` permission or `communications.use` for an active Slack member.
 - `GET /api/dsp/automations` returns templates, automations, connected phones and
   workspaces. Under it, GET `/preview` reads the schedule, GET `/{id}/runs` reads

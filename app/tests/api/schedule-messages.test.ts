@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, until } from '../../../core/shell/tests/support/support.js';
+import { collectNow } from '../../../core/collection/tests/support/collect.js';
+import { connect } from '../../../features/slack/tests/support/slack.js';
 import { collectRoster } from '../../../features/driver_profiles/tests/support/roster.js';
 import type { Preview, RunReview } from '../../../features/automations/api/index.js';
 
@@ -64,4 +66,149 @@ test('a manual run requires a current selection and claims the weekly slot only 
   assert.match(history.texts[0].body, /^Updated /);
   assert.equal((await run([first.code], fresh.revision)).status, 409);
   assert.equal((await owner.post(path + '/prepare', {})).status, 409);
+});
+
+test('an employee test queues only the reviewed schedule and contact, without claiming a run', async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const owner = await f.client();
+  const north = await collectRoster(owner);
+  await collectNow(owner, 'shifts', 'employee-test');
+  await connect(owner);
+  const route = '/api/dsp/automations';
+  const { phones, automations, workspaces } = await owner.read(route);
+  const [phone] = phones;
+  const [team] = workspaces;
+  const message = 'Hi {first_name}!\n{weekly_schedule}';
+  // Connecting Slack starts member matching. Wait for the contact to settle before
+  // reviewing the destination so the sync cannot invalidate a pending test.
+  const weekly = route + '/preview?template=weekly_schedule&message=' + encodeURIComponent(message);
+  await until(async () => {
+    const result: Preview = await owner.read(weekly);
+    return result.people.some(
+      (p) => p.name === 'Jordan Ellis' && p.accounts.some((a) => a.team === team.id),
+    );
+  });
+  const preview: Preview = await owner.read(weekly);
+  const jordan = preview.people.find((p) => p.name === 'Jordan Ellis')!;
+  const account = jordan.accounts.find((a) => a.team === team.id)!;
+  const delivery = {
+    method: 'sms',
+    phone: phone.id,
+    team: team.id,
+    sender: 'Dispatch',
+    number: '',
+    account: '',
+  };
+  const sms = {
+    id: '',
+    template: 'weekly_schedule',
+    sendAt: '',
+    message,
+    backups: false,
+    code: jordan.code,
+    revision: jordan.revision,
+    request: 'a'.repeat(32),
+    channel: 'sms',
+    source: phone.number,
+    options: { delivery },
+  };
+  const send = (body: unknown) => owner.post(route + '/test/employee', body);
+  assert.equal((await send({ ...sms, to: '(206) 555-0199' })).status, 400);
+  assert.equal((await send({ ...sms, message: 'Changed' })).status, 409);
+  assert.equal(
+    (await send({ ...sms, code: preview.people.find((p) => p.name === 'Cam Hayes')!.code })).status,
+    409,
+  );
+  assert.equal(
+    (await send({ ...sms, options: { delivery: { ...delivery, number: 'missing' } } })).status,
+    409,
+  );
+  const member = await f.client('member@dispatch.test');
+  await member.select(north.id);
+  assert.equal((await member.post(route + '/test/employee', sms)).status, 403);
+  const chat = {
+    ...sms,
+    request: 'b'.repeat(32),
+    channel: 'slack',
+    source: team.name,
+    options: { delivery: { ...delivery, method: 'slack' } },
+  };
+  const queued = () =>
+    f.people(
+      north.id,
+      (db) =>
+        [
+          db
+            .prepare(
+              "SELECT device,number,body FROM communications_automated_texts WHERE automation='test'",
+            )
+            .all(),
+          db
+            .prepare(
+              "SELECT team_id,user_id,body FROM communications_automated_chat WHERE automation='test'",
+            )
+            .all(),
+        ] as const,
+    );
+  // A failure in the platform audit log must leave neither queue ready to deliver.
+  const platform = 'data/platform/accounts.sqlite';
+  f.database(platform, (db) =>
+    db.exec(`CREATE TRIGGER refuse_test BEFORE INSERT ON audit
+      WHEN NEW.action = 'automations.test_sent' BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END`),
+  );
+  try {
+    for (const request of [sms, chat]) assert.equal((await send(request)).status, 500);
+    assert.deepEqual(queued(), [[], []]);
+  } finally {
+    f.database(platform, (db) => db.exec('DROP TRIGGER refuse_test'));
+  }
+  for (const request of [sms, chat]) {
+    const sent = await send(request);
+    assert.equal(sent.status, 200, sent.body);
+    assert.equal((await send(request)).status, 200);
+  }
+  const [texts, chats] = queued();
+  assert.equal(texts.length, 1);
+  assert.equal(texts[0]!.device, phone.id);
+  const person = await owner.read('/api/dsp/people/' + jordan.code);
+  assert.equal(texts[0]!.number, '+1' + person.phones[0].replace(/\D/g, '').slice(-10));
+  assert.match(jordan.text, /^Hi Jordan!\n\w+ \d+ - \d+:\d+/);
+  assert.equal(texts[0]!.body, jordan.text);
+  assert.equal(chats.length, 1);
+  assert.deepEqual({ ...chats[0] }, { team_id: team.id, user_id: account.id, body: jordan.text });
+  const { events } = await owner.read('/api/platform/audit');
+  const tests = events.filter(
+    (event: { action: string }) => event.action === 'automations.test_sent',
+  );
+  assert.deepEqual(
+    tests.map((event: { changes: { to: string }[] }) => event.changes[0]?.to).sort(),
+    ['SMS', 'Slack'],
+  );
+  // Midnight has passed, so the next scheduled run previews a later day.
+  // A test sent now must still use tomorrow's shift in the DSP's timezone.
+  const reminder = automations.find((a: { template: string }) => a.template === 'shift_reminder');
+  const url =
+    route + '/preview?template=shift_reminder&message=' + encodeURIComponent(reminder.message);
+  const immediate: Preview = await owner.read(url);
+  const next: Preview = await owner.read(url + '&sendAt=00:00');
+  const personForTest = immediate.people.find((p) => p.code && p.numbers.length)!;
+  const now = await send({
+    ...sms,
+    id: reminder.id,
+    template: reminder.template,
+    message: reminder.message,
+    sendAt: '00:00',
+    code: personForTest.code,
+    revision: personForTest.revision,
+    request: 'c'.repeat(32),
+  });
+  assert.equal(now.status, 200, now.body);
+  assert.notEqual(immediate.day, next.day);
+  assert.equal(immediate.canTest, true);
+  assert.equal(next.canTest, false);
+  const blank: Preview = await owner.read(route + '/preview?template=shift_reminder&backups=1');
+  assert.equal(blank.canTest, false);
+  assert.deepEqual((await owner.read(route)).automations, automations);
+  assert.deepEqual((await owner.read(route + '/' + automations[0].id + '/runs')).runs, []);
 });

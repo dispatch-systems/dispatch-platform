@@ -28,6 +28,11 @@ export function recipients(
     const offline = status.startsWith('SMS') && phone?.online === false;
     const team = overview.workspaces.find((t) => t.id === d.team);
     const slack = status === 'Slack';
+    const channel: 'slack' | 'fallback' | 'sms' = slack
+      ? 'slack'
+      : status === 'SMS fallback'
+        ? 'fallback'
+        : 'sms';
     const account = person.accounts.find(
       (a) => a.team === d.team && (!d.account || d.account === a.id),
     );
@@ -44,6 +49,9 @@ export function recipients(
       status,
       offline,
       destination,
+      channel,
+      source: slack ? team?.name : phone?.number,
+      mayTest: slack ? overview.mayChat : phone?.mayText,
       sender,
     };
   });
@@ -91,25 +99,34 @@ export function RecipientList({
   rows,
   preview,
   expanded,
+  inspect,
   show,
 }: {
   rows: Rows;
   preview: Preview;
   expanded: boolean;
+  inspect?: (code: string) => void;
   show?: () => void;
 }) {
-  const people = rows.map(({ person, status, sender, destination, offline }) => ({
+  const people = rows.map(({ person, status, sender, destination, offline, channel }) => ({
     code: person.code,
     name: person.name,
     body: person.text,
-    channel: status === 'Slack' ? 'slack' : status === 'SMS fallback' ? 'fallback' : 'sms',
+    channel,
     sender: sender ?? '',
     destination: destination ?? '',
     offline,
     skipped: ready(status) ? null : status,
   }));
   return (
-    <Roster people={people} day={preview.day} end={preview.end} expanded={expanded} show={show} />
+    <Roster
+      inspect={inspect}
+      people={people}
+      day={preview.day}
+      end={preview.end}
+      expanded={expanded}
+      show={show}
+    />
   );
 }
 

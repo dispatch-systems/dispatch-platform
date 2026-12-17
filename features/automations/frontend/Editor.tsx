@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { RunNow } from './RunNow.js';
-import { SendTest } from './SendTest.js';
+import { EmployeeTest, SendTest } from './SendTest.js';
 import { Progress, Schedule, Summary, steps, type Page } from './Setup.js';
 import { Drivers, RecipientList, Review, ScheduleState, recipients } from './Review.js';
 import { Delivery, available } from './Delivery.js';
@@ -158,9 +158,9 @@ export function Editor({
   const previous = steps[index - 1];
   const review = page === 'Review';
   const summary = page === 'Summary';
-  const test = (
-    <SendTest template={template.id} overview={overview} delivery={d} message={written} />
-  );
+  const [testCode, setTestCode] = useState<string>();
+  const draft = { ...value, template: template.id, id: automation?.id };
+  const test = <SendTest draft={draft} overview={overview} />;
   const editing = !!automation && !summary && !review && page !== 'Drivers';
 
   return (
@@ -169,6 +169,14 @@ export function Editor({
       ref={root}
       tabIndex={-1}
     >
+      {testCode && (
+        <EmployeeTest
+          draft={draft}
+          overview={overview}
+          initial={testCode}
+          close={() => setTestCode(undefined)}
+        />
+      )}
       {heading(
         <>
           <span className={'automations-pill' + (value.enabled ? ' blue' : '')}>
@@ -262,6 +270,7 @@ export function Editor({
                 preview={preview}
                 expanded={review || summary}
                 show={review ? drivers : undefined}
+                inspect={preview.canTest && (review || summary) ? setTestCode : undefined}
               />
             )}
             {(review || page === 'Message') && preview && (preview.incomplete || !rows.length) && (

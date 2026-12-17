@@ -76,3 +76,15 @@ export const readRunReview = (id: string, ticket: string, signal: AbortSignal) =
   );
 export const confirmRun = (id: string, ticket: string, revision: string, selected: string[]) =>
   call<{ run: string }>(`${runUrl(id)}/run`, { ticket, revision, selected });
+
+export const sendEmployeeTest = (
+  test: Pick<AutomationInput, 'options' | 'message' | 'backups' | 'sendAt'> & {
+    template: string;
+    id: string;
+    code: string;
+    revision: string;
+    request: string;
+    source: string;
+    channel: 'sms' | 'fallback' | 'slack';
+  },
+) => call(`${automationsUrl}/test/employee`, test);

@@ -26,6 +26,27 @@ pub struct Recipient {
 }
 
 impl Recipient {
+    pub fn revision(&self, db: &Store, dsp: &str, period: Period, body: &str) -> Result<String> {
+        let numbers: Vec<_> = self
+            .sms
+            .available
+            .iter()
+            .map(|(contact, _)| contact)
+            .collect();
+        let snapshot = serde_json::to_string(&(
+            "automations:employee-test",
+            dsp,
+            period.first.to_string(),
+            period.last.to_string(),
+            &self.code,
+            &self.name,
+            body,
+            numbers,
+            &self.accounts,
+        ))?;
+        Ok(crypto::hex(&crypto::hmac(&db.key, &snapshot)))
+    }
+
     pub fn body(&self, message: &str) -> String {
         let body = written(message, &self.words);
         if self.backup {

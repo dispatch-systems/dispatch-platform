@@ -103,12 +103,7 @@ export function AutomationList({
               )}
               {manages && (
                 <div className="automations-actions">
-                  <SendTest
-                    overview={overview}
-                    delivery={d}
-                    message={automation.message}
-                    template={automation.template}
-                  />
+                  <SendTest overview={overview} draft={automation} />
                   <RunNow automation={automation} onRun={onRun} />
                 </div>
               )}
