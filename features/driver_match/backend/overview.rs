@@ -49,8 +49,7 @@ fn people(
 }
 
 /// The questions waiting: the pairs that may be one person, the strongest first, then the
-/// IDs a name written another way joined to someone, which nobody has confirmed. Nobody is
-/// asked about someone who has left.
+/// IDs a name written another way joined to someone, which nobody has confirmed. Only shared roster phone questions can include an offboarded record.
 fn questions(
     store: &Store,
     dsp: &str,

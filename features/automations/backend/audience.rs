@@ -6,7 +6,7 @@ use dispatch_communications_contract::{self as texts, AutomatedTexts, ChatWorksp
 use dispatch_core::{Result, State, db::Store, foundation::crypto, manifest::people};
 use dispatch_shifts_contract::{self as shifts, Kind, Shift};
 use jiff::{ToSpan, civil::Date};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 pub struct Audience {
     pub read_at: i64,
@@ -18,7 +18,7 @@ pub struct Recipient {
     pub name: String,
     pub code: Option<String>,
     pub photo: Option<String>,
-    pub numbers: Vec<(Contact, String)>,
+    pub sms: SmsChoices,
     pub accounts: Vec<Contact>,
     pub shifts: usize,
     pub words: Words,
@@ -158,10 +158,11 @@ pub fn scheduled(
                 .map(|p| p.name.clone())
                 .or_else(|| shift.driver_name.clone())
                 .unwrap_or_else(|| "Unknown driver".into());
-            let numbers = person
-                .zip(sender)
-                .map(|(p, sender)| numbers(db, dsp, &everyone, p, sender))
-                .unwrap_or_default();
+            let sms = match (person, sender) {
+                (None, _) => SmsChoices::missing("no_profile"),
+                (_, None) => SmsChoices::missing("communications_off"),
+                (Some(p), Some(sender)) => numbers(db, dsp, &everyone, p, sender),
+            };
             let accounts = person.map(|p| accounts(p, &workspaces)).unwrap_or_default();
             let words = Words {
                 first_name: first_name(&name),
@@ -183,7 +184,7 @@ pub fn scheduled(
                 name,
                 code: person.map(|p| p.code.clone()),
                 photo: person.and_then(|p| p.photo.clone()),
-                numbers,
+                sms,
                 accounts,
                 shifts: if backups {
                     group.len()
@@ -202,6 +203,35 @@ pub fn scheduled(
     }))
 }
 
+#[derive(Default)]
+pub struct SmsChoices {
+    pub available: Vec<(Contact, String)>,
+    pub blocked: BTreeMap<String, &'static str>,
+    pub issue: Option<&'static str>,
+}
+
+impl SmsChoices {
+    fn missing(reason: &'static str) -> Self {
+        Self {
+            issue: Some(reason),
+            ..Self::default()
+        }
+    }
+
+    pub fn selected(&self, id: &str) -> std::result::Result<&(Contact, String), &'static str> {
+        if id.is_empty() {
+            return self
+                .available
+                .first()
+                .ok_or(self.issue.unwrap_or("no_number"));
+        }
+        self.available
+            .iter()
+            .find(|(contact, _)| contact.id == id)
+            .ok_or_else(|| self.blocked.get(id).copied().unwrap_or("number_changed"))
+    }
+}
+
 // A directory can list the same phone from several sources. Keep the preferred
 // spelling, and keep a pinned US number stable across changes in country-code formatting.
 fn numbers(
@@ -210,22 +240,45 @@ fn numbers(
     everyone: &people::Everyone,
     person: &people::Person,
     sender: &dyn AutomatedTexts,
-) -> Vec<(Contact, String)> {
+) -> SmsChoices {
+    let mut issue = if person.phones.is_empty() {
+        "no_number"
+    } else {
+        "invalid_number"
+    };
     let mut found: Vec<(Contact, String)> = Vec::new();
+    let mut blocked = BTreeMap::new();
     let mut endings = HashMap::<String, Vec<_>>::new();
     for (index, number) in person.phones.iter().enumerate() {
         let Some(destination) = sender.sms_destination(number) else {
             continue;
         };
-        if everyone.by_phone(number).len() != 1 {
-            continue;
-        }
         // Compare and sign the queue's exact address. A leading + can change
         // the country even when every digit stays the same.
         let id = crypto::sign(
             &db.key,
             &format!("automations:phone:{dsp}:{}:{destination}", person.code),
         );
+        let owners = everyone.by_phone(number);
+        if owners.len() != 1 {
+            if owners.len() > 1 {
+                let former = owners.len() == 2
+                    && !person.role.left()
+                    && owners
+                        .iter()
+                        .any(|other| other.role == people::PersonRole::Offboarded);
+                let reason = if former {
+                    "offboarded_number"
+                } else {
+                    "shared_number"
+                };
+                blocked.insert(id, reason);
+                if issue != "shared_number" {
+                    issue = reason;
+                }
+            }
+            continue;
+        }
         if found.iter().any(|(contact, _)| contact.id == id) {
             continue;
         }
@@ -260,7 +313,12 @@ fn numbers(
             }
         }
     }
-    found
+    let issue = found.is_empty().then_some(issue);
+    SmsChoices {
+        available: found,
+        blocked,
+        issue,
+    }
 }
 
 fn accounts(person: &people::Person, teams: &[ChatWorkspace]) -> Vec<Contact> {

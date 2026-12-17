@@ -10,6 +10,7 @@ import type {
   Preview,
   PreviewPerson,
 } from '../api/index.js';
+import { reasons } from './format.js';
 import { Delivery, ready, result } from './Delivery.js';
 import { Roster, MessagePreview } from './Roster.js';
 
@@ -180,7 +181,7 @@ export function Drivers({
                 </small>
               </span>
               <small className={offline || !ready(status) ? 'amiss' : ''}>
-                {status}
+                {reasons[status] ?? status}
                 {offline ? ' · Offline' : ''}
               </small>
               {person.code && <ChevronRight size={17} />}

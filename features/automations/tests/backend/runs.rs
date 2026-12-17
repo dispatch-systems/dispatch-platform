@@ -101,10 +101,17 @@ async fn recipients_follow_the_next_send_when_todays_time_has_passed() {
 async fn at_its_time_the_schedule_is_read_again_then_everyone_on_tomorrow_is_asked_a_text_once() {
     let (_root, state, dsp) = started();
     let (time, tomorrow) = six(&state, &dsp).await;
+    let mut old = driver("OLD", "Fran Lee", "F0", Some("+12065550118"));
+    old.role = dispatch_core::manifest::people::PersonRole::Offboarded;
     know(
         &state,
         &dsp,
         vec![
+            old,
+            driver("FL", "Fran Lee", "F1", Some("(206) 555-0118")),
+            driver("GG", "Gale Green", "G1", Some("20655501")),
+            driver("HB", "Harper Bell", "H1", Some("2065550119")),
+            driver("JB", "Jamie Bell", "J1", Some("2065550119")),
             driver("AB", "Aisha Bello", "A1", Some("(206) 555-0111")),
             driver("BC", "Ben Cole", "B2", Some("(206) 555-0112")),
             driver("ED", "Eli Dunn", "E5", None),
@@ -117,6 +124,9 @@ async fn at_its_time_the_schedule_is_read_again_then_everyone_on_tomorrow_is_ask
         shift("D4", "Dana Fox", Kind::Working, 680, true),
         shift("E5", "Dunn, Eli", Kind::Working, 690, true),
         shift("A1", "Bello, Aisha", Kind::Working, 700, true),
+        shift("F1", "Fran Lee", Kind::Working, 710, true),
+        shift("G1", "Gale Green", Kind::Working, 720, true),
+        shift("H1", "Harper Bell", Kind::Working, 730, true),
     ];
     schedule(
         &dsp,
@@ -162,8 +172,11 @@ async fn at_its_time_the_schedule_is_read_again_then_everyone_on_tomorrow_is_ask
         written.iter().map(kept).collect::<Vec<_>>(),
         [
             ("Aisha Bello".to_owned(), None),
-            ("Dana Fox".to_owned(), Some("no_number".to_owned())),
+            ("Dana Fox".to_owned(), Some("no_profile".to_owned())),
             ("Eli Dunn".to_owned(), Some("no_number".to_owned())),
+            ("Fran Lee".to_owned(), Some("offboarded_number".to_owned())),
+            ("Gale Green".to_owned(), Some("invalid_number".to_owned())),
+            ("Harper Bell".to_owned(), Some("shared_number".to_owned())),
         ]
     );
     assert_eq!(reads(&dsp).len(), 1);
@@ -331,10 +344,12 @@ async fn a_pinned_number_tracks_the_sms_address_across_format_changes() {
         at,
         vec![shift("A1", "Aisha", Kind::Working, 620, true)],
     );
-    let contacts = async |phones: &[&str]| {
+    let contacts = async |phones: &[&str], former: Option<&str>| {
         let mut person = driver("AB", "Aisha Bello", "A1", None);
         person.phones = phones.iter().map(|number| number.to_string()).collect();
-        know(&state, &dsp, vec![person]);
+        let mut old = driver("OLD", "Aisha Bello", "A0", former);
+        old.role = dispatch_core::manifest::people::PersonRole::Offboarded;
+        know(&state, &dsp, vec![person, old]);
         let (shared, of) = (state.clone(), dsp.clone());
         state
             .read(move |db| {
@@ -345,19 +360,31 @@ async fn a_pinned_number_tracks_the_sms_address_across_format_changes() {
                 let audience =
                     audience::scheduled(db, &shared, &of, period, false, &Default::default())?
                         .unwrap();
-                Ok(audience.people.into_iter().next().unwrap().numbers)
+                Ok(audience.people.into_iter().next().unwrap().sms)
             })
             .await
             .unwrap()
     };
-    let original = contacts(&["(452) 555-0111"]).await;
+    let original = contacts(&["(452) 555-0111"], None).await.available;
     assert_eq!(original[0].0.label, "••• 0111");
-    let choices = contacts(&["+14525550111", "+4525550111", "(206) 555-0111"]).await;
+    let choices = contacts(&["+14525550111", "+4525550111", "(206) 555-0111"], None)
+        .await
+        .available;
     assert_eq!(original[0].0.id, choices[0].0.id);
     assert_ne!(original[0].0.id, choices[1].0.id);
     assert_eq!(choices[0].0.label, "+1 ••• 0111 · Phone 1");
     assert_eq!(choices[1].0.label, "International ••• 0111 · Phone 2");
     assert_eq!(choices[2].0.label, "+1 ••• 0111 · Phone 3");
+
+    let pinned = &original[0].0.id;
+    let other = "(206) 555-0111";
+    let shared = contacts(&["+14525550111", other], Some("4525550111")).await;
+    assert_eq!(shared.available.len(), 1);
+    assert_eq!(shared.selected("").unwrap().1, other);
+    assert_eq!(shared.selected(pinned).unwrap_err(), "offboarded_number");
+    let removed = contacts(&[other], Some(other)).await;
+    assert_eq!(removed.selected("").unwrap_err(), "offboarded_number");
+    assert_eq!(removed.selected(pinned).unwrap_err(), "number_changed");
 }
 
 #[tokio::test]

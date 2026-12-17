@@ -90,7 +90,7 @@ impl Gathered {
     pub fn days(&self, store: &Store, dsp: &str) -> Result<Days> {
         sources::days(&self.kinds, store, dsp)
     }
-    /// Each person's IDs, by their code, in their sources' order, then as they came.
+    /// Each person's IDs, by their code, in the order used for names and photos.
     pub fn held(&self) -> BTreeMap<&str, Vec<(&IdRow, Source)>> {
         let mut held: BTreeMap<&str, Vec<(&IdRow, Source)>> = BTreeMap::new();
         for row in &self.rows {
@@ -99,7 +99,7 @@ impl Gathered {
             }
         }
         for ids in held.values_mut() {
-            ids.sort_by_key(|(row, source)| (*source, row.linked_at.clone()));
+            order_ids(ids, &self.found);
         }
         held
     }
@@ -115,4 +115,20 @@ impl Gathered {
         };
         person::person(code, ids, &context)
     }
+}
+
+/// Keep the current roster identity ahead of an older offboarded ID after a merge.
+/// Break ties the same way even when the two queries returned IDs in different orders.
+pub(super) fn order_ids(ids: &mut [(&IdRow, Source)], found: &Found) {
+    ids.sort_by_key(|(row, source)| {
+        let offboarded = found
+            .get(&(*source, row.external_id.clone()))
+            .is_some_and(|x| x.offboarded);
+        (
+            *source,
+            offboarded,
+            row.linked_at.as_str(),
+            row.external_id.as_str(),
+        )
+    });
 }

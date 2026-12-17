@@ -701,6 +701,9 @@ button.automations-chip {
   font-size: 12px;
   font-weight: 450;
   white-space: nowrap;
+  max-width: 56%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .automations-recipient button .offline,
 .automations-filters button.offline:not([aria-pressed='true']) {
@@ -720,6 +723,13 @@ button.automations-chip {
   background: currentColor;
   vertical-align: middle;
   margin-right: 5px;
+}
+.automations-match {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--primary);
+  font-weight: 550;
 }
 .automations-detail {
   display: grid;

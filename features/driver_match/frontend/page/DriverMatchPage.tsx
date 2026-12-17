@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useCollectionUpdates } from '../../../../core/collection/frontend/live-collection.js';
+import { hashQuery } from '../../../../core/shell/frontend/runtime/navigation.js';
 import { localDate } from '../../../../core/shell/frontend/lib/day.js';
 import { DataState, Header, ViewSwitch } from '../../../../core/shell/frontend/ui/index.js';
 import type { DriverMatch } from '../../api/index.js';
@@ -32,7 +33,28 @@ export function DriverMatchPage({ timezone }: { timezone: string }) {
 function People({ data, timezone, view }: { data: DriverMatch; timezone: string; view: View }) {
   const checks = useMemo(() => checkList(data.questions, data.people), [data]);
   const queued = useMemo(() => new Set(checks.flatMap((check) => check.codes)), [checks]);
-  const [open, setOpen] = useState<string | null>(null);
+  // A phone conflict opens just this employee's comparison, never another pending question.
+  const [focus, setFocus] = useState(() => {
+    const code = hashQuery().get('phone');
+    return code && data.people.some((person) => person.code === code) ? code : null;
+  });
+  const phoneChecks = useMemo(
+    () =>
+      focus
+        ? checkList(
+            data.questions.filter(
+              (q) =>
+                q.kind === 'pair' &&
+                (q.person === focus || q.candidate === focus) &&
+                q.evidence.some((e) => e.kind === 'same_phone'),
+            ),
+            data.people,
+          )
+        : [],
+    [data, focus],
+  );
+  const [open, setOpen] = useState<string | null>(() => (phoneChecks.length ? null : focus));
+  const closePhone = useCallback(() => setFocus(null), []);
   // The question the dialog opens on, by its place; none while it is closed.
   const [checking, setChecking] = useState<number | null>(null);
   // Only a person a question waits on has a card that opens one.
@@ -54,6 +76,7 @@ function People({ data, timezone, view }: { data: DriverMatch; timezone: string;
         onOpen={setOpen}
         onCheck={onCheck}
       />
+      {focus && !open && <CheckDialog checks={phoneChecks} start={0} onClose={closePhone} />}
       {checking !== null && <CheckDialog checks={checks} start={checking} onClose={onClose} />}
       {open && (
         <PersonSheet
@@ -61,7 +84,10 @@ function People({ data, timezone, view }: { data: DriverMatch; timezone: string;
           people={data.people}
           timezone={timezone}
           today={today}
-          onClose={() => setOpen(null)}
+          onClose={() => {
+            setOpen(null);
+            closePhone();
+          }}
         />
       )}
     </>

@@ -54,7 +54,11 @@ only the last four digits. Matching endings also show the dialing region and
 position in the driver's phone list. The server signs contact selectors and manual review
 revisions so the masked numbers cannot be checked against a public digest.
 A selected number must still belong to the same person
-at send time. Shared numbers are excluded. A Slack destination must be an active
+at send time. Shared numbers are excluded, even when the other profile is offboarded.
+Preview, Run now and History distinguish a missing profile, missing or invalid number,
+shared number, offboarded conflict and unavailable saved destination. Managers with Driver
+Match access can review a phone conflict in another tab. Refresh recipients rechecks the
+open manual review and leaves newly eligible people unchecked. A Slack destination must be an active
 account matched to the driver in the selected workspace. Fallback applies only
 when no account matches. An ambiguous account, removed pinned account, unavailable
 workspace or uncertain Slack delivery never triggers a second message.

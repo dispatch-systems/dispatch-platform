@@ -88,9 +88,13 @@ what was decided.
   A list of people the DSP can reach may list one person twice, as an account in each of two
   workspaces under different addresses, so its knowing both keeps no pair apart. The one
   holding fewer IDs joins the other, whose code both keep. Then the IDs a name written another
-  way joined to someone. Nobody who has left, offboarded or not, is asked about.
+  way joined to someone. An offboarded ID can be reviewed against an active one from
+  the same roster when only those two people share a public phone number. A manager decides.
+  The suggested merge retains the current code and prefers the active ID within that source.
+  Keeping them apart suppresses the question and leaves the number shared. A link with
+  `?phone=<code>` opens that person's phone comparisons, otherwise their profile.
 - **Photos:** a person's photo is the first a kind of data holds under one of their IDs, their
-  IDs in the sources' order and each ID's kinds in the order their data is read
+  IDs in the sources' order (offboarded IDs last within a source), and each ID's kinds in read order
   (`backend/photos.rs`). The page, a person's photo and the directory answer by that one rule,
   so every feature showing people shows the same photo.
 - **Added numbers:** a phone number someone at the DSP adds to a person, as a driver's new or

@@ -247,8 +247,10 @@ pub fn preview(
             .map(|p| PreviewPerson {
                 text: p.body(message),
                 start: p.words.shift_start,
-                has_number: !p.numbers.is_empty(),
-                numbers: p.numbers.into_iter().map(|(c, _)| c).collect(),
+                has_number: !p.sms.available.is_empty(),
+                number_issue: p.sms.issue.map(str::to_owned),
+                blocked_numbers: p.sms.blocked,
+                numbers: p.sms.available.into_iter().map(|(c, _)| c).collect(),
                 accounts: p.accounts,
                 shifts: p.shifts,
                 name: p.name,
