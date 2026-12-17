@@ -232,10 +232,16 @@ pub fn preview(
     timing: Timing,
     options: &crate::api::types::Options,
 ) -> Result<Preview> {
-    let (due, _) = timing.next(db, dsp, now())?;
-    let period = audience::Period::after(due, timing.template == WEEKLY.id);
+    let at = now();
+    let (due, _) = timing.next(db, dsp, at)?;
+    let weekly = timing.template == WEEKLY.id;
+    let period = audience::Period::after(due, weekly);
+    // Keep a future reminder available for inspection without offering it as
+    // today's test. A weekly message names its actual date range.
+    let can_test = !message.trim().is_empty() && (weekly || due == clock::day(&zone(db, dsp)?, at));
     let audience = audience::scheduled(db, state, dsp, period, backups, options)?;
     Ok(Preview {
+        can_test,
         day: period.first.to_string(),
         end: period.last.to_string(),
         incomplete: audience.as_ref().is_some_and(|a| a.incomplete),

@@ -16,7 +16,10 @@ selection changes only matching employees, and the send count covers all selecti
 
 **Send test** offers an employee's schedule or a sample. Choose one scheduled employee
 or open their details in Review. The employee test uses the latest published schedule
-on file, the draft wording and that employee's delivery settings. POST `/test/employee`
+on file, the draft wording and that employee's delivery settings. An immediate shift
+reminder always covers tomorrow in the DSP's timezone. After the cutoff, Review
+still shows the next scheduled run. Use Send test to pick from tomorrow's drivers.
+POST `/test/employee`
 checks the signed preview against the current schedule and contacts and resolves the
 recipient again. It refuses a changed preview, unavailable sender or ambiguous destination.
 It queues only that employee's message and leaves the normal schedule and run history

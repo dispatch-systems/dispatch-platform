@@ -270,7 +270,7 @@ export function Editor({
                 preview={preview}
                 expanded={review || summary}
                 show={review ? drivers : undefined}
-                inspect={review || summary ? setTestCode : undefined}
+                inspect={preview.canTest && (review || summary) ? setTestCode : undefined}
               />
             )}
             {(review || page === 'Message') && preview && (preview.incomplete || !rows.length) && (

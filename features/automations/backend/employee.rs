@@ -44,13 +44,16 @@ pub(crate) fn send(
     // The picker passes only this employee's effective settings, including any override.
     ensure(options.overrides.is_empty(), "invalid_input", 400)?;
     delivery::validate(db, dsp, &options, false)?;
+    // Daily reminders say "tomorrow" even when today's scheduled slot has passed.
+    let weekly = template.id == WEEKLY.id;
+    let send_at = v::text(body, "sendAt", 0, 5)?;
     let timing = Timing {
         id: v::text(body, "id", 0, 128)?,
         template: template.id,
-        send_at: v::text(body, "sendAt", 0, 5)?,
+        send_at: if weekly { send_at } else { "" },
         weekday: options.weekday,
     };
-    let period = Period::after(timing.next(db, dsp, at)?.0, template.id == WEEKLY.id);
+    let period = Period::after(timing.next(db, dsp, at)?.0, weekly);
     let backups = v::boolean(body, "backups")?;
     let person = audience::scheduled(db, c.state, dsp, period, backups, &options)?
         .filter(|a| !a.incomplete)

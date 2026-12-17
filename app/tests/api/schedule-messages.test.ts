@@ -182,6 +182,10 @@ test('an employee test queues only the reviewed schedule and contact, without cl
   });
   assert.equal(now.status, 200, now.body);
   assert.notEqual(immediate.day, next.day);
+  assert.equal(immediate.canTest, true);
+  assert.equal(next.canTest, false);
+  const blank: Preview = await owner.read(route + '/preview?template=shift_reminder&backups=1');
+  assert.equal(blank.canTest, false);
   assert.deepEqual((await owner.read(route)).automations, automations);
   assert.deepEqual((await owner.read(route + '/' + automations[0].id + '/runs')).runs, []);
 });

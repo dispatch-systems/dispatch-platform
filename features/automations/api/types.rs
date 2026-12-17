@@ -115,6 +115,8 @@ pub struct Word {
 #[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
+    /// Whether this schedule and draft can be used in a test sent right now.
+    pub can_test: bool,
     /// First day of the selected schedule, YYYY-MM-DD in the DSP's own time.
     pub day: String,
     /// Whether Schedules has read a schedule holding it: `people` is empty while it hasn't.

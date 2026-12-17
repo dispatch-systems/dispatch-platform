@@ -240,7 +240,7 @@ export function EmployeeTest({
   tabs?: (busy: boolean) => ReactNode;
 }) {
   const { template, id = '', options, message, backups } = draft;
-  const sendAt = draft.enabled ? draft.sendAt : '';
+  const sendAt = template === 'weekly_schedule' && draft.enabled ? draft.sendAt : '';
   const { data, error, refresh } = usePreview(
     message,
     backups,
@@ -263,14 +263,15 @@ export function EmployeeTest({
     )
     .sort((a, b) => a.person.name.localeCompare(b.person.name));
   const valid = !error && data?.read && !data.incomplete;
+  const canSend =
+    valid && data.canTest && !!message.trim() && selected?.mayTest && ready(selected.status);
   const send = useAction(
     async (retry: boolean) => {
       if (retry) {
         refresh();
         return;
       }
-      if (!valid || !selected?.mayTest || !ready(selected.status))
-        throw new Error('Review the employee again.');
+      if (!canSend) throw new Error('Review the employee again.');
       await sendEmployeeTest({
         id,
         template,
@@ -288,7 +289,6 @@ export function EmployeeTest({
     { success: (retry) => (retry ? '' : 'Test queued'), inline: true },
   );
   const name = selected?.person.name;
-  const canSend = valid && selected && ready(selected.status) && selected.mayTest;
   const dialog = (
     <Modal title={initial && name ? name : 'Send test'} onClose={close} dismissible={!send.busy}>
       <div className="automations-test">

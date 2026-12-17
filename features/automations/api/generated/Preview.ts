@@ -7,6 +7,10 @@ import type { PreviewPerson } from "./PreviewPerson";
  */
 export type Preview = {
 /**
+ * Whether this schedule and draft can be used in a test sent right now.
+ */
+canTest: boolean,
+/**
  * First day of the selected schedule, YYYY-MM-DD in the DSP's own time.
  */
 day: string,
