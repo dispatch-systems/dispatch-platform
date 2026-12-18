@@ -166,6 +166,7 @@ pub struct History {
 #[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
+    pub eta_seconds: Option<usize>,
     pub manual_by: Option<String>,
     pub id: String,
     pub day: String,

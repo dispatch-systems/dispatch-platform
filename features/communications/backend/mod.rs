@@ -31,6 +31,7 @@ pub(crate) mod people;
 pub(crate) mod phone;
 pub(crate) mod previews;
 pub(crate) mod profile;
+mod progress;
 pub(crate) mod push;
 pub(crate) mod quick_replies;
 pub(crate) mod reply;

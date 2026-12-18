@@ -397,7 +397,7 @@ button.automations-chip {
 
 /* History: each run, and how the one picked went for each person. */
 .automations-history {
-  grid-template-columns: 440px minmax(0, 1fr);
+  grid-template-columns: minmax(260px, 28%) minmax(0, 1fr);
   align-items: start;
   gap: 24px;
   display: grid;
@@ -428,32 +428,91 @@ button.automations-chip {
   align-items: center;
   display: flex;
 }
-.automations-texts {
-  width: 100%;
-  border-collapse: collapse;
-}
-.automations-texts th,
-.automations-texts td {
-  padding: 15px 18px;
+
+.automations-progress {
+  display: grid;
+  padding: 18px 22px;
+  gap: 10px;
   border-bottom: 1px solid var(--border);
-  text-align: left;
-  vertical-align: middle;
 }
-.automations-texts th {
-  font-weight: 550;
-  white-space: nowrap;
+.automations-progress > div,
+.automations-progress span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
-.automations-texts td:nth-child(2) {
+.automations-progress > div {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  font-size: 13px;
   color: var(--muted-foreground);
 }
-.automations-texts td:last-child {
-  width: 1%;
-  white-space: nowrap;
+.automations-progress strong {
+  font-size: 16px;
+  color: var(--foreground);
 }
-.automations-texts tr:last-child > * {
-  border-bottom: 0;
+.automations-progress progress {
+  appearance: none;
+  background: var(--muted);
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: 8px;
+  overflow: hidden;
 }
-
+.automations-progress progress::-webkit-progress-bar {
+  background: var(--muted);
+}
+.automations-progress progress::-webkit-progress-value {
+  background: var(--primary);
+  border-radius: 8px;
+}
+.automations-progress progress::-moz-progress-bar {
+  background: var(--primary);
+  border-radius: 8px;
+}
+.automations-history .automations-tools {
+  padding: 14px 20px;
+}
+.automations-history .search {
+  flex-basis: 185px;
+}
+.automations-history-rows {
+  max-height: min(60dvh, 650px);
+  overflow-y: auto;
+  border-radius: 0 0 11px 11px;
+}
+.automations-history-rows details {
+  border-top: 1px solid var(--border);
+}
+.automations-history-rows summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24% auto auto;
+  align-items: center;
+  cursor: pointer;
+  gap: 12px;
+  padding: 11px 22px;
+}
+.automations-history-rows summary::-webkit-details-marker {
+  display: none;
+}
+.automations-history-rows strong {
+  overflow-wrap: anywhere;
+  font-weight: 550;
+}
+.automations-history-rows summary:hover,
+.automations-history-rows details[open] {
+  background: var(--surface);
+}
+.automations-history-rows details[open] svg {
+  transform: rotate(180deg);
+}
+.automations-history-rows details > div {
+  padding: 0 22px 16px;
+  color: var(--muted-foreground);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 1100px) {
   .automations-history {
     grid-template-columns: minmax(0, 1fr);
@@ -506,7 +565,6 @@ button.automations-chip {
 }
 .automations-bubble,
 .automations-slack,
-.automations-texts td,
 .automations-sample,
 .automations-says {
   white-space: pre-wrap;
@@ -538,20 +596,33 @@ button.automations-chip {
   .automations-method button {
     padding: 5px;
   }
-  .automations-texts tr {
-    display: grid;
-    padding: 10px;
-    border-bottom: 1px solid var(--border);
+  .automations-runs {
+    max-height: 150px;
+    overflow-y: auto;
   }
-  .automations-texts tr > * {
-    padding: 4px;
-    border: 0;
-    width: auto;
+  .automations-history .automations-tools,
+  .automations-run-head,
+  .automations-progress {
+    padding: 14px;
   }
-}
-
-.automations-issues {
-  margin: 8px 16px;
+  .automations-history .automations-filters {
+    margin-left: 0;
+  }
+  .automations-history-rows summary {
+    padding: 10px 14px;
+    gap: 4px 8px;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .automations-history-rows .muted {
+    grid-row: 2;
+    font-size: 12px;
+  }
+  .automations-history-rows :is(.automations-pill, svg) {
+    grid-row: span 2;
+  }
+  .automations-history-rows .automations-pill {
+    max-width: 120px;
+  }
 }
 .automations-run-head,
 .automations-runs button,

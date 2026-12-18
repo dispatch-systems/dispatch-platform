@@ -46,7 +46,7 @@ impl Pace {
         // Count dispatcher traffic too. Only automation waits on this budget.
         let rows = db.query_as::<(i64, String, String, Option<i64>)>(
             "SELECT at,body,status,status_at FROM phones_texts INDEXED BY phones_texts_written \
-             WHERE at>? AND device_id=? AND origin='dispatch' ORDER BY at,rowid",
+             WHERE at>? AND device_id=? AND status IS NOT NULL AND origin='dispatch' ORDER BY at,rowid",
             params![at - 3 * MINUTE, device],
         )?;
         let mut failures = 0;
