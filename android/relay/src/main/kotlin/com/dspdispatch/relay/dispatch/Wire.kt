@@ -83,7 +83,7 @@ data class AppDetails(val version: String, val versionCode: Int, val size: Long,
 /**
  * A text to send from the phone; each [attempt] is sent once, and a later one is new. Never started
  * once [expires] has passed, where Dispatch gives it. Its pictures are Dispatch's [files], or a
- * [gif] of KLIPY's.
+ * [gif] of KLIPY's. An [automated] text waits for room to go as SMS.
  */
 @Serializable
 data class OutgoingText(
@@ -94,6 +94,7 @@ data class OutgoingText(
     val files: List<OutgoingFile> = emptyList(),
     val expires: Long? = null,
     val gif: OutgoingGif? = null,
+    val automated: Boolean = false,
 )
 
 @Serializable

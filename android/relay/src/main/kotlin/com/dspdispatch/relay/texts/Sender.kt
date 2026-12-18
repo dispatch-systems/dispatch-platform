@@ -24,9 +24,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Sends the texts Dispatch has for the phone from its own number, each attempt once: kept as
  * started before anything of it goes, a picture message's files fetched first into [folder], from
  * Dispatch, or a GIF from KLIPY ([gifs]) at the largest size the carrier takes. While
- * [mmsWhenBusy], a text that would cross Android's SMS limit goes as a picture message instead, or
- * fails where the carrier takes none. One past its time to start ([OutgoingText.expires]) fails,
- * never handed to Android, as does one failing in a way nothing expected, told to [unexpected].
+ * [mmsWhenBusy], a manual text that would cross Android's SMS limit goes as a picture message
+ * instead, or fails where the carrier takes none. Automated SMS wait for room in a later outbox.
+ * One past its time to start ([OutgoingText.expires]) fails, never handed to Android, as does one
+ * failing in a way nothing expected, told to [unexpected].
  */
 class Sender(
     private val dispatch: Dispatch,
@@ -122,10 +123,12 @@ class Sender(
     private suspend fun sendEach(paired: Paired, key: String, outbox: Outbox) {
         try {
             val at = now()
+            // The process may have stopped between the radio call and recording when it returned.
+            sends.stampSms(at)
             expire(at)
             sends.forget(at - KEEP_MS, at - DELIVERY_WAIT_MS)
             retries.keys.retainAll(outbox.texts.map { it.id to it.attempt }.toSet())
-            for (text in outbox.texts) {
+            for (text in outbox.texts.sortedBy { it.automated }) {
                 val attempt = text.id to text.attempt
                 val retry = retries[attempt]
                 if (retry != null && now() < retry.at) continue
@@ -146,6 +149,9 @@ class Sender(
                     unexpected.happened("Sending a text", error)
                     retries -= attempt
                     sends.failed(send, Failure.NOT_SENT, now())
+                } finally {
+                    // The write before handing a text may itself take seconds. Count from the radio.
+                    if (!send.mms) sends.stampSms(now())
                 }
             }
         } finally {
@@ -180,14 +186,24 @@ class Sender(
 
     private suspend fun sendText(paired: Paired, key: String, text: OutgoingText, send: Send) {
         if (expired(text, send)) return
+        if (text.automated && sends.slowed(now() - COOLDOWN_MS)) return
         if (!radio.allowed()) return sends.failed(send, Failure.NOT_ALLOWED, now())
         val line = telephony { radio.line(paired.number, paired.subscription) }.getOrElse { return notSent(send) }
         if (text.files.isEmpty() && text.gif == null) {
             val parts = telephony { line.divide(send.body) }.getOrElse { return notSent(send) }
-            // Near Android's SMS limit it goes as a picture message, or fails where it can't: as SMS,
-            // Android would hold it behind the phone's prompt.
-            if (!busy(parts.texts.size)) {
-                hand(text, send, parts.texts.size, parts.joined, mms = false) { line.sms(send, parts) }
+            val size = parts.texts.size
+            if (text.automated) {
+                val limit = radio.smsLimit()
+                val at = now()
+                val recent = sends.recentSms(minOf(limit.since(at), at - SmsLimit.MINUTE_MS))
+                when (limit.automation(size, recent, at)) {
+                    SmsDecision.WAIT -> return
+                    SmsDecision.TOO_LONG -> return sends.failed(send, Failure.SMS_TOO_LONG, now())
+                    SmsDecision.SEND -> Unit
+                }
+            }
+            if (text.automated || !busy(size)) {
+                hand(text, send, size, parts.joined, mms = false) { line.sms(send, parts) }
                 return
             }
         }
@@ -247,7 +263,7 @@ class Sender(
      * else it waited on, its files fetched and the phone's database written, may take a while.
      */
     private suspend fun hand(text: OutgoingText, send: Send, parts: Int, joined: Boolean, mms: Boolean, go: () -> Unit): Boolean {
-        sends.handed(send, parts, joined, now(), mms)
+        sends.handed(send, parts, joined, now(), mms, text.automated)
         if (expired(text, send)) return false
         return try {
             go()
@@ -327,6 +343,9 @@ class Sender(
 
         /** How long an answer holding only texts under way waits before the next. */
         const val HOLD_MS = 5_000L
+
+        /** A radio failure gives the phone a minute to recover before the next automated text. */
+        const val COOLDOWN_MS = 60_000L
 
         /** How many times in a row a text's files may fail to be fetched before it fails. */
         const val MOST_FETCHES = 5
