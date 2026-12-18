@@ -26,6 +26,7 @@ pub(crate) mod live;
 pub(crate) mod logged;
 pub(crate) mod model;
 pub(crate) mod origins;
+mod pace;
 pub(crate) mod people;
 pub(crate) mod phone;
 pub(crate) mod previews;

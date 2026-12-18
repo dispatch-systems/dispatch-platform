@@ -182,7 +182,7 @@ impl TextStore for Store {
         let db = self.dsp(dsp)?;
         let rows = db.all(
             "SELECT * FROM phones_texts WHERE device_id=? AND origin='dispatch' \
-             AND status='waiting' ORDER BY at,rowid LIMIT ?",
+             AND status='waiting' ORDER BY automation IS NOT NULL,at,rowid LIMIT ?",
             params![device, MOST_TEXTS as i64],
         )?;
         drop(db);
