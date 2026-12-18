@@ -391,7 +391,7 @@ async fn a_groups_answers_of_one_millisecond_are_shown_and_marked_done_in_slacks
                 photos: &[],
             };
             let group = db.create_communications_group(&at, "Drivers", &members, &writing)?;
-            for due in db.due_communications_deliveries(&at, i64::MAX, 0, 10)? {
+            for due in db.due_communications_deliveries(&at, DRIVERS_TEAM, i64::MAX, 0, 10)? {
                 let channel = format!("D{}", &due.user[1..]);
                 let delivered = Delivered {
                     channel: &channel,
@@ -472,7 +472,7 @@ async fn sending_picks_up_after_a_restart_without_a_second_copy() {
     // claimed and posted nothing; both claims have since run out.
     let at = dsp.clone();
     let due = state
-        .read(move |db| db.due_communications_deliveries(&at, now(), 0, 10))
+        .read(move |db| db.due_communications_deliveries(&at, DRIVERS_TEAM, now(), 0, 10))
         .await
         .unwrap();
     for item in &due {
@@ -533,7 +533,7 @@ async fn a_message_waiting_its_turn_waits_while_the_dsp_is_disabled() {
         let progress = listed(&state, &dsp, &group.id).await.last.unwrap().progress;
         progress.map(|p| (p.sent, p.failed))
     };
-    // Cam's goes at once; Casey's waits its turn in the workspace, a second, and the DSP is
+    // Cam's goes at once; Casey's waits its turn in the workspace, two seconds, and the DSP is
     // disabled meanwhile: it isn't sent, nor given up.
     let sending = tokio::spawn({
         let (state, dsp) = (state.clone(), dsp.clone());
@@ -623,7 +623,7 @@ async fn past_two_hours_a_try_that_may_have_posted_is_looked_for_and_nothing_is_
     // claimed and stopped before posting; it's back past the two hours.
     let at = dsp.clone();
     let due = state
-        .read(move |db| db.due_communications_deliveries(&at, now(), 0, 10))
+        .read(move |db| db.due_communications_deliveries(&at, DRIVERS_TEAM, now(), 0, 10))
         .await
         .unwrap();
     for item in &due {

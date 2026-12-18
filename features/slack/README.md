@@ -268,7 +268,13 @@ Slack's manifest lists each one's integration, upkeep, migration and tables. `in
   token Slack says expired is renewed and the call made again, once, unless another call has
   renewed it meanwhile. When Slack asks Dispatch to slow down, it waits as long as Slack
   says, up to half a minute, or two minutes for a bot working in the background (`patient`),
-  and tries again, twice at most. Every call is logged by its method
+  and tries again, twice at most. A deadline-bound post returns a new 429 to its queue.
+  All bots in a workspace share each method's Retry-After. Background DM opens and posts
+  each start at least two seconds apart. Dispatcher replies go first when waiting, and posts
+  to the same channel stay a second apart. Reconnecting does not reset these limits.
+  Timers live in one server process. A restart loses them, and separate servers do not
+  coordinate. Durable queue claims, retries and checks for already posted messages survive.
+  Every call is logged by its method
   and how long Slack took (`slack.api`), and each refusal with Slack's reason (`slack.refused`),
   never what was sent.
 - **Adding to what the app does:** another feature adds what it does through Slack as an

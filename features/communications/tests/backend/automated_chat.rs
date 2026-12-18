@@ -105,7 +105,7 @@ async fn after_expiry_only_a_post_already_in_slack_is_kept() {
                 ..request()
             };
             ask(db, &at, &text)?;
-            let item = due(db, &at, now())?.unwrap();
+            let item = due(db, &at, TEAM, now())?.unwrap();
             claim(db, &at, &item.message, now(), now() - 1)?;
             ask(
                 db,

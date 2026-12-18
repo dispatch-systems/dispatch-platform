@@ -4,6 +4,8 @@
 //! an hour and five minutes is left, so the hourly check renews a token before it ends, with a
 //! refresh token Slack honours once, and keeps the new pair at once. One renewal runs at a time
 //! for each workspace, so two never spend the same refresh token.
+pub(crate) mod pacing;
+
 use super::{
     connection, kit,
     slack::{Bytestream, Called, Slack, Tokens},
@@ -28,6 +30,8 @@ const RENEW_WITHIN_MS: i64 = 65 * 60 * 1000;
 const WAITED: Duration = Duration::from_secs(30);
 const WAITED_PATIENTLY: Duration = Duration::from_secs(2 * 60);
 
+type Check = Arc<dyn Fn(&Store) -> Result<()> + Send + Sync>;
+
 /// The bot in the DSP's workspace `team`.
 pub struct Bot {
     pub state: Arc<State>,
@@ -37,6 +41,7 @@ pub struct Bot {
     waits: Duration,
     /// When no call may start any more, in milliseconds, if ever.
     until: Option<i64>,
+    check: Option<Check>,
 }
 impl Bot {
     pub fn new(state: &Arc<State>, dsp: &str, team: &str) -> Self {
@@ -46,6 +51,7 @@ impl Bot {
             team: team.to_owned(),
             waits: WAITED,
             until: None,
+            check: None,
         }
     }
     /// The bot for work in the background, nobody waiting on its answers: Slack asking it to slow
@@ -58,13 +64,25 @@ impl Bot {
     }
     /// The bot for work that mustn't reach Slack from `deadline`, in milliseconds: no call to
     /// Slack starts from then, its token renewed or not, failing `slack_past_deadline`; and Slack
-    /// asking it to slow down isn't waited out, failing the call at once.
+    /// asking this call to slow down fails it at once, leaving retries to the queue.
     pub fn until(self, deadline: i64) -> Self {
         Self {
             waits: Duration::ZERO,
             until: Some(deadline),
             ..self
         }
+    }
+    /// Revalidate the intended recipient after pacing, even on a repeated post.
+    pub fn before_call(
+        mut self,
+        check: impl Fn(&Store) -> Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        self.check = Some(Arc::new(check));
+        self
+    }
+    /// When the current Slack limit on opening or posting DMs ends, in epoch milliseconds.
+    pub fn cooldown_until(dsp: &str, team: &str) -> Option<i64> {
+        pacing::cooldown(dsp, team)
     }
     /// Whether a call may still start, by the bot's deadline.
     fn in_time(&self) -> Result<()> {
@@ -93,27 +111,51 @@ impl Bot {
 
     /// Calls Slack's API method `method` with `args`: Slack's answer. A token Slack says
     /// expired is renewed and the call made again, once. Slack asking it to slow down is waited
-    /// out, twice at most, up to half a minute, or two for a `patient` bot, and never for one
-    /// with a deadline, past which no call starts. Each try is refused once the DSP is disabled,
+    /// out, twice at most, up to half a minute, or two for a `patient` bot. A bot with a
+    /// deadline respects a prior cooldown but returns a new 429 to the queue. Each try is refused once the DSP is disabled,
     /// though an earlier one was made. Slack no longer honouring the workspace's tokens breaks
     /// it, until someone reconnects it.
     pub async fn call(&self, method: &str, args: &Value) -> Result<Value> {
         let slack = Slack::of(&self.state.config)?;
-        let mut token = self.acting().await?;
+        let gate = pacing::gate(&self.dsp, &self.team, method);
+        let background =
+            self.waits != WAITED && matches!(method, "chat.postMessage" | "conversations.open");
+        let channel = if method == "chat.postMessage" {
+            args["channel"].as_str()
+        } else {
+            None
+        };
         let (mut renewed, mut slowed) = (false, 0);
         let answer = loop {
             self.in_time()?;
-            match slack.call(&token, method, args).await {
+            // An earlier call may already have put this method on cooldown. A deadline
+            // limits admission too. Never hold a durable claim indefinitely behind replies.
+            let budget = match self.until {
+                Some(until) => Duration::from_millis(until.saturating_sub(now()).max(0) as u64)
+                    .min(WAITED_PATIENTLY),
+                None => self.waits,
+            };
+            let mut turn = gate.turn(channel, background, budget).await?;
+            let token = self.acting().await?;
+            if let Some(check) = self.check.clone() {
+                self.state.read(move |db| check(db)).await?;
+            }
+            self.in_time()?;
+            turn.started(channel, background);
+            let answer = slack.call(&token, method, args).await;
+            if let Ok(Called::SlowDown(wait)) = &answer {
+                gate.slow(*wait);
+            }
+            drop(turn);
+            match answer {
                 Ok(Called::Answered(answer)) => break Ok(answer),
                 Ok(Called::SlowDown(wait)) if slowed < 2 && wait <= self.waits => {
                     slowed += 1;
-                    tokio::time::sleep(wait).await;
-                    self.active().await?;
                 }
                 Ok(Called::SlowDown(_)) => break Err(Error::new(kit::RATE_LIMITED.as_str(), 503)),
                 Err(error) if error.code == "slack_token_expired" && !renewed => {
                     renewed = true;
-                    token = self.instead_of(&token).await?;
+                    self.instead_of(&token).await?;
                 }
                 Err(error) => break Err(error),
             }

@@ -199,31 +199,37 @@ pub async fn due<Q: Queue>(state: &Arc<State>, dsp: &str) {
         Err(error) => return failed(Q::FAILED, Some(dsp), &error),
     };
     for item in due {
-        let (at, of) = (dsp.to_owned(), item.clone());
-        let started = now();
-        let claimed = write::<Q, _>(state, dsp, move |db| {
-            if !connection::open(db, &at)? {
-                return Ok(None);
-            }
-            Q::claim(db, &at, &of, started, started + Q::CLAIM_MS)
-        })
-        .await;
-        let outcome = match claimed {
-            Ok(Some(claimed)) => Q::try_one(state, dsp, &item, claimed).await,
-            Ok(None) => continue,
-            Err(error) => {
-                failed(Q::FAILED, Some(dsp), &error);
-                continue;
-            }
-        };
-        let at = dsp.to_owned();
-        if let Err(error) = write::<Q, _>(state, dsp, move |db| {
-            Q::finish(db, &at, &item, &outcome, now())
-        })
-        .await
-        {
-            failed(Q::FAILED, Some(dsp), &error);
+        try_item::<Q>(state, dsp, item).await;
+    }
+}
+
+/// Tries one selected item, with the same activity check and durable claim as a full pass.
+/// A queue with independent workspaces can drive them concurrently.
+pub async fn try_item<Q: Queue>(state: &Arc<State>, dsp: &str, item: Q::Item) {
+    let (at, of) = (dsp.to_owned(), item.clone());
+    let started = now();
+    let claimed = write::<Q, _>(state, dsp, move |db| {
+        if !connection::open(db, &at)? {
+            return Ok(None);
         }
+        Q::claim(db, &at, &of, started, started + Q::CLAIM_MS)
+    })
+    .await;
+    let outcome = match claimed {
+        Ok(Some(claimed)) => Q::try_one(state, dsp, &item, claimed).await,
+        Ok(None) => return,
+        Err(error) => {
+            failed(Q::FAILED, Some(dsp), &error);
+            return;
+        }
+    };
+    let at = dsp.to_owned();
+    if let Err(error) = write::<Q, _>(state, dsp, move |db| {
+        Q::finish(db, &at, &item, &outcome, now())
+    })
+    .await
+    {
+        failed(Q::FAILED, Some(dsp), &error);
     }
 }
 /// A write of the queue `Q` in the DSP's database, evicting only the cached reads that depend on

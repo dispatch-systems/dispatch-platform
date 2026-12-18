@@ -155,11 +155,11 @@ pub(crate) struct Chat {
     pub until: i64,
 }
 
-pub(crate) fn due(db: &Store, dsp: &str, at: i64) -> Result<Option<Due>> {
+pub(crate) fn due(db: &Store, dsp: &str, team: &str, at: i64) -> Result<Option<Due>> {
     db.dsp(dsp)?.one_as(
         "SELECT * FROM communications_automated_chat WHERE delivered_id IS NULL AND failed IS NULL \
-         AND pending_audit IS NULL AND due_at<=?1 AND coalesce(claimed_until,0)<=?1 ORDER BY due_at,at,message_id LIMIT 1",
-        [at],
+         AND team_id=?2 AND pending_audit IS NULL AND due_at<=?1 AND coalesce(claimed_until,0)<=?1 ORDER BY due_at,at,message_id LIMIT 1",
+        params![at, team],
     )
 }
 

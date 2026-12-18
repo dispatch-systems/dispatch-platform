@@ -308,7 +308,7 @@ async fn held_messages_wait_for_their_own_receipt_without_blocking_other_texts()
             key: "chat", automation: "test", name: "Test", team: "T1", user: "U1", body: "Held", until: at + 60_000,
         };
         automated_chat::insert(db, &of, &chat, at, Some("unconfirmed"))?;
-        assert!(automated_chat::due(db, &of, at)?.is_none());
+        assert!(automated_chat::due(db, &of, "T1", at)?.is_none());
         // A rollback worker knows only the original delivery predicates. It must
         // see the regular reminder and neither held queue, even before recovery.
         let queue = db.dsp(&of)?;
@@ -360,7 +360,7 @@ async fn held_messages_wait_for_their_own_receipt_without_blocking_other_texts()
     state
         .read(move |db| {
             assert!(!audited::pending(db, &dsp)?);
-            assert!(automated_chat::due(db, &dsp, at)?.is_none());
+            assert!(automated_chat::due(db, &dsp, "T1", at)?.is_none());
             Ok(())
         })
         .await
