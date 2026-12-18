@@ -307,11 +307,10 @@ fn hand(db: &Store, dsp: &str, at: i64) -> Result<(BTreeSet<String>, Vec<String>
     Ok((phones, texts))
 }
 
-fn pass(state: Arc<State>, due: bool) -> Upkeep {
+// Upkeep already runs once per minute. A tick just under 60 seconds after
+// the previous one still needs to service the queue.
+fn pass(state: Arc<State>, _: bool) -> Upkeep {
     Box::pin(async move {
-        if !due {
-            return;
-        }
         let failed = |dsp: Option<&str>, error: &Error| {
             observability::event(
                 "error",
