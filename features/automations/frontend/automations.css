@@ -474,8 +474,8 @@ button.automations-chip {
 .automations-history .automations-tools {
   padding: 14px 20px;
 }
-.automations-history .search {
-  flex-basis: 185px;
+.automations-history .automations-tools .search {
+  flex: 1 1 200px;
 }
 .automations-history-rows {
   max-height: min(60dvh, 650px);
@@ -487,11 +487,15 @@ button.automations-chip {
 }
 .automations-history-rows summary {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 24% auto auto;
+  grid-template-columns: minmax(0, 1fr) 20% 155px auto;
   align-items: center;
   cursor: pointer;
   gap: 12px;
   padding: 11px 22px;
+}
+.automations-history-rows .automations-pill {
+  justify-self: end;
+  overflow-wrap: anywhere;
 }
 .automations-history-rows summary::-webkit-details-marker {
   display: none;
@@ -606,6 +610,7 @@ button.automations-chip {
     padding: 14px;
   }
   .automations-history .automations-filters {
+    flex-basis: 100%;
     margin-left: 0;
   }
   .automations-history-rows summary {
