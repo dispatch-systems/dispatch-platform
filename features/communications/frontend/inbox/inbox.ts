@@ -9,7 +9,9 @@ import type {
 } from '../../api/index.js';
 import {
   groupsSection,
+  listedIn,
   lists,
+  mixes,
   sectionNamed,
   sectionOf,
   SECTIONS,
@@ -21,9 +23,9 @@ import {
 // Those waiting come first, the longest waiting first, then those answered, the latest first: the
 // order the server reads them in, so reading older ones goes on where each section's list stops.
 // A conversation listed under a group is the group's row, not one of its own. Each is listed in
-// the section it's its own of (`sections.ts`), and the groups in theirs; Recents lists every
-// section's, the latest written in first, down to where the first of them to stop stops; Today's
-// Routes lists its own by its own read (`todays-routes/todays-routes.ts`).
+// the section it's its own of (`sections.ts`), and the groups in theirs; Recents lists Today's
+// Routes' among its own, the latest written in first, down to where the first of the two to stop
+// stops; Today's Routes lists its own by its own read (`todays-routes/todays-routes.ts`).
 
 /** A row of the list: a conversation, or a group. */
 type Listed = Pick<Conversation, 'id' | 'state' | 'waitingSince'> & { lastAt: number | null };
@@ -71,13 +73,13 @@ const moreIn = (inbox: Communications, section: Section) => {
 };
 /**
  * The section whose older answered rows `section`'s list reads next, while any are left: its own;
- * for one listing every section's, of those with older ones left, the one whose last listed was
- * written in latest, as the list stops there until they're read.
+ * for one listing other sections' too, of those with older ones left, the one whose last listed
+ * was written in latest, as the list stops there until they're read.
  */
 export function readsNext(inbox: Communications, section: Section): Section | undefined {
-  if (!sectionNamed(section).everything) return moreIn(inbox, section) ? section : undefined;
+  if (!mixes(section)) return moreIn(inbox, section) ? section : undefined;
   let next: { section: Section; last: Listed } | undefined;
-  for (const { id } of SECTIONS) {
+  for (const id of listedIn(section)) {
     const last = moreIn(inbox, id) ? lastAnswered(inbox, id) : undefined;
     if (last && (!next || later(last, next.last))) next = { section: id, last };
   }
@@ -222,7 +224,7 @@ export function rows(
     .filter((group) => !team || group.teamIds.includes(team))
     .map((group) => ({ kind: 'group' as const, row: group }));
   const listed = [...conversations, ...groups];
-  if (!sectionNamed(section).everything) return listed.sort((a, b) => order(a.row, b.row));
+  if (!mixes(section)) return listed.sort((a, b) => order(a.row, b.row));
   const next = readsNext(inbox, section);
   const until = next && lastAnswered(inbox, next);
   return listed

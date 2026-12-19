@@ -22,7 +22,8 @@ export function partyOf(conversation: Conversation): Party {
   }
 }
 
-/** Where a conversation is, as its face is marked in Recents: Today's Routes, by text, or Slack. */
+/** Where a conversation is, as its face is marked in a list of several sections', as Recents':
+ * Today's Routes, by text, or Slack. */
 const channels: Record<ConversationKind, ReactNode> = {
   work: <Route aria-hidden="true" />,
   number: <Phone aria-hidden="true" />,

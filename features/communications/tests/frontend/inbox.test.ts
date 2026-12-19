@@ -21,7 +21,7 @@ import {
   withOlder,
 } from '../../frontend/inbox/inbox.js';
 import { atPreviousDays, beforeToday, byDay, byState } from '../../frontend/inbox/headings.js';
-import type { Section } from '../../frontend/inbox/sections.js';
+import { SECTIONS, type Section } from '../../frontend/inbox/sections.js';
 import { elsewhereNow } from '../../frontend/conversations/elsewhere.js';
 import { groupName, recipients, type Pick } from '../../frontend/slack/groups/groups.js';
 import { dayOf, letter, waited } from '../../frontend/shared/format.js';
@@ -71,6 +71,20 @@ const texts = (id: string, at: number, since: number | null = null): Conversatio
   number: '+14255550199',
   with: { userId: null, name: id, code: null, role: null, title: null, photo: null },
 });
+/** A driver's work conversation, as `texts`'s. */
+const work = (id: string, at: number, since: number | null = null): Conversation => ({
+  ...texts(id, at, since),
+  kind: 'work',
+});
+/** A workspace, Communications working there or not. */
+const workspace = (teamId: string, on = true): CommunicationsWorkspace => ({
+  teamId,
+  name: teamId,
+  on,
+  chatLink: '',
+  needsUpdate: false,
+  logo: null,
+});
 const ids = (inbox: Communications, section: Section = 'slack') =>
   rows(inbox, section).map((each) => each.row.id);
 
@@ -118,7 +132,7 @@ test('an update that changes nothing the list shows leaves the list itself, so t
   assert.deepEqual(updated(offline, { ...idle, phones: later }).phones, later);
 });
 
-test('each section’s list keeps the server’s order as it changes, with the phones and Today’s Routes as each update brings them, and leaves its older answered ones to be read in turn; Recents lists every section’s, the latest written in first, down to where the first of them to stop stops', () => {
+test('each section’s list keeps the server’s order as it changes, with the phones and Today’s Routes as each update brings them, and leaves its older answered ones to be read in turn; Recents lists its own and Today’s Routes’, never Slack’s, the latest written in first, down to where the first of the two to stop stops', () => {
   const inbox: Communications = {
     revision: 1,
     waiting: 2,
@@ -128,6 +142,8 @@ test('each section’s list keeps the server’s order as it changes, with the p
       conversation('c', 900),
       conversation('d', 500),
       texts('n0', 600),
+      work('w0', 700),
+      work('w1', 550),
     ],
     groups: [group('g1', 800)],
     more: true,
@@ -175,9 +191,9 @@ test('each section’s list keeps the server’s order as it changes, with the p
   });
   assert.deepEqual(ids(next), ['e', 'g2', 'a', 'c', 'g1', 'b', 'd']);
   assert.deepEqual([next.revision, next.routes, next.phones], [2, true, [offline]]);
-  // Recents (Messaging's ID) stops at its own last text, written in after Slack's last: those
-  // waiting below it stay, Slack's answered ones go until its texts are read.
-  assert.deepEqual(ids(next, 'messaging'), ['c', 'g1', 'n0', 'a', 'g2', 'e']);
+  // Recents (Messaging's ID) lists none of Slack's, and stops at its own last text: the work
+  // conversation written in before it goes until its texts are read.
+  assert.deepEqual(ids(next, 'messaging'), ['w0', 'n0']);
   assert.equal(readsNext(next, 'messaging'), 'messaging');
   // Read in turn, older ones come after the last, each once, groups among them.
   const older = withOlder(
@@ -191,38 +207,51 @@ test('each section’s list keeps the server’s order as it changes, with the p
   );
   assert.deepEqual(ids(older), ['e', 'g2', 'a', 'c', 'g1', 'b', 'd', 'g0', 'f', 'h']);
   assert.equal(older.more, false);
-  // Texts go on from their own last answered, whatever Slack's has read; Recents counts
-  // everyone waiting, those under a group too.
+  // Texts go on from their own last answered, whatever Slack's has read; Recents counts those
+  // waiting by text, and Slack those in it, those under a group too.
   const texted = updated(older, {
     ...older,
     reset: false,
     conversations: [texts('n1', 950, 940), texts('n2', 20)],
     groups: [],
   });
-  assert.deepEqual(ids(texted, 'messaging'), ['c', 'n1', 'g1', 'n0', 'a', 'g2', 'e']);
-  assert.deepEqual(waitingIn(texted), { messaging: 4, routes: 0, slack: 3 });
+  assert.deepEqual(ids(texted, 'messaging'), ['n1', 'w0', 'n0']);
+  assert.deepEqual(waitingIn(texted), { messaging: 1, routes: 0, slack: 3 });
   const read = withOlder(
     texted,
     { conversations: [texts('n2', 20)], groups: [], more: false },
     'messaging',
   );
-  assert.deepEqual(ids(read, 'messaging'), [
-    'c',
-    'n1',
-    'g1',
-    'n0',
-    'b',
-    'd',
-    'g0',
-    'a',
-    'f',
-    'g2',
-    'e',
-    'h',
-    'n2',
-  ]);
+  assert.deepEqual(ids(read, 'messaging'), ['n1', 'w0', 'n0', 'w1', 'n2']);
   assert.equal(readsNext(read, 'messaging'), undefined);
   assert.deepEqual(ids(read), ids(older));
+});
+
+test('a DSP with Slack alone has no Recents, which lists none of Slack’s: it shows once the DSP has a phone, route data or a text kept, and while it has no workspace', () => {
+  const phone = { id: 'phone', name: 'Dispatch', online: true, lastSeenAt: 900, cantSend: false };
+  const slackAlone: Communications = {
+    revision: 1,
+    waiting: 0,
+    conversations: [conversation('a', 300)],
+    groups: [group('g1', 800)],
+    more: false,
+    moreTexts: false,
+    moreWork: false,
+    workspaces: [workspace('T0FIXTURE1')],
+    texting: true,
+    routes: false,
+    phones: [],
+    typing: { version: 0, writing: [] },
+  };
+  const sections = (inbox: Communications) =>
+    SECTIONS.filter((each) => each.offered(inbox)).map((each) => each.id);
+  assert.deepEqual(sections(slackAlone), ['slack']);
+  assert.deepEqual(sections({ ...slackAlone, phones: [phone] }), ['messaging', 'slack']);
+  assert.deepEqual(sections({ ...slackAlone, routes: true }), ['messaging', 'routes', 'slack']);
+  // A phone since unpaired, its texts are still the DSP's to read.
+  const kept = [...slackAlone.conversations, texts('n0', 600)];
+  assert.deepEqual(sections({ ...slackAlone, conversations: kept }), ['messaging', 'slack']);
+  assert.deepEqual(sections({ ...slackAlone, workspaces: [] }), ['messaging']);
 });
 
 test('Recents keeps the days before today, the DSP’s, under Previous days: hidden but for what’s open, then every one as they’re shown; whoever waits stays above them', () => {
@@ -280,12 +309,13 @@ test('Recents keeps the days before today, the DSP’s, under Previous days: hid
 test('Next waiting opens the one waiting longest of the section shown, but the one open, wherever the list has it, and nothing once no other waits', () => {
   const inbox: Communications = {
     revision: 1,
-    waiting: 4,
+    waiting: 5,
     conversations: [
       conversation('slack-latest', 900, 700),
       conversation('slack-longest', 400, 100),
-      texts('text', 800, 150),
-      conversation('answered', 950),
+      texts('text-latest', 850, 300),
+      texts('text-longest', 800, 150),
+      texts('answered', 950),
     ],
     groups: [group('group', 600, 200)],
     more: false,
@@ -300,13 +330,13 @@ test('Next waiting opens the one waiting longest of the section shown, but the o
   const next = (section: Section, open?: string) => nextWaiting(rows(inbox, section), open)?.row.id;
   // Recents lists the latest written in first; Next waiting goes by how long each has waited.
   assert.equal(ids(inbox, 'messaging')[0], 'answered');
-  assert.equal(next('messaging', 'answered'), 'slack-longest');
-  assert.equal(next('messaging', 'slack-longest'), 'text');
+  assert.equal(next('messaging', 'answered'), 'text-longest');
+  assert.equal(next('messaging', 'text-longest'), 'text-latest');
   // Slack's lists its own and the groups alone.
   assert.equal(next('slack', 'slack-longest'), 'group');
   // Of rows where only the one open waits, there's none.
   const [answered, latest] = rows(inbox, 'messaging');
-  assert.equal(nextWaiting([answered!, latest!], 'slack-latest'), undefined);
+  assert.equal(nextWaiting([answered!, latest!], 'text-latest'), undefined);
 });
 
 test('a send’s answer shows as the server had it, unless an update brought the conversation written in since', () => {
@@ -451,14 +481,6 @@ test('a wait reads in plain words, in full aloud, and turns amber at 15 minutes 
 });
 
 test('the workspace chosen is shown while it is one of two or more where it works, else every one', () => {
-  const workspace = (teamId: string, on = true): CommunicationsWorkspace => ({
-    teamId,
-    name: teamId,
-    on,
-    chatLink: '',
-    needsUpdate: false,
-    logo: null,
-  });
   const both = [workspace('T1'), workspace('T2')];
   assert.equal(shownWorkspace('T2', both), 'T2');
   assert.equal(shownWorkspace(undefined, both), undefined);

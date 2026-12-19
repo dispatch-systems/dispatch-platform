@@ -16,7 +16,14 @@ import { settingsPage } from '../../../../core/shell/frontend/runtime/slots.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
 import { dockAt, pageLook, Shown, useDisplay } from '../display/display.js';
 import { nextWaiting, rows, waitingIn } from '../inbox/inbox.js';
-import { lists, openingSection, sectionNamed, SECTIONS, type Section } from '../inbox/sections.js';
+import {
+  lists,
+  mixes,
+  openingSection,
+  sectionNamed,
+  SECTIONS,
+  type Section,
+} from '../inbox/sections.js';
 import { routeGroups, routeRows, rowTarget } from '../todays-routes/todays-routes.js';
 import { draftsOf } from '../conversations/drafts.js';
 import { memberTarget } from '../slack/members.js';
@@ -88,8 +95,8 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
   const [chosenView, chooseView] = useRemembered('routes-view', remembered, user);
   // The day Recents' Previous days were shown on, as they stay shown until it ends.
   const [previousOn, showPreviousOn] = useRemembered('previous-days', remembered, user);
-  // Of the workspace chosen while a section of workspaces is chosen, as Slack is; else of every one,
-  // as Recents lists them.
+  // Of the workspace chosen while a section of workspaces is chosen, as Slack is; else of every
+  // one.
   const ofWorkspace = SECTIONS.some((each) => each.id === chosenSection && each.workspaces);
   const { inbox, team, changed, error, refresh, show, showGroup, readOlder, olderFailed } =
     useInbox(ofWorkspace ? chosen : undefined);
@@ -194,7 +201,7 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
   // is chosen, and as the page widens to show both, but none Previous days hides; on the board,
   // nothing.
   const firstShown =
-    model.everything && !previousDays
+    mixes(section) && !previousDays
       ? shownRows.find((each) => !beforeToday(each.row, { timeZone, now }))
       : shownRows[0];
   const first = shows.first ? shows.first(routeList) : firstShown?.row;
