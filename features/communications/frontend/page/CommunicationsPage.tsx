@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { SlidersHorizontal, SquarePen } from 'lucide-react';
 import type { DspView } from '../../../../core/accounts/api/index.js';
-import type { Conversation, Group } from '../../api/index.js';
+import type { Communications, Conversation, Group } from '../../api/index.js';
 import { markGroupDone } from '../../api/client.js';
 import { finishSlack } from '../../../slack/api/client.js';
 import { useSlackReturn } from '../../../slack/frontend/index.js';
@@ -95,31 +95,32 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
   const [chosenView, chooseView] = useRemembered('routes-view', remembered, user);
   // The day Recents' Previous days were shown on, as they stay shown until it ends.
   const [previousOn, showPreviousOn] = useRemembered('previous-days', remembered, user);
-  // Of the workspace chosen while a section of workspaces is chosen, as Slack is; else of every
-  // one.
-  const ofWorkspace = SECTIONS.some((each) => each.id === chosenSection && each.workspaces);
+  // The sections the DSP has, and of them the one shown: the one chosen, else the one the page
+  // opened on, the first with conversations as the DSP's list first reads, where it stays while
+  // it's open, though another gains some; with none, Slack's, empty until it's connected.
+  const openedOn = useRef<{ dsp: string; section?: Section }>(undefined);
+  const shownOf = (read: Communications | undefined) => {
+    const sections: Section[] = SECTIONS.filter((each) => read && each.offered(read)).map(
+      (each) => each.id,
+    );
+    if (read && openedOn.current?.dsp !== view.dsp.id)
+      openedOn.current = { dsp: view.dsp.id, section: openingSection(sections, read) };
+    const section =
+      sections.find((each) => each === chosenSection) ??
+      sections.find((each) => each === openedOn.current?.section) ??
+      sections[0] ??
+      'slack';
+    return { sections, section };
+  };
+  // Of the workspace chosen while a section of workspaces shows, as Slack is; else of every one.
   const { inbox, team, changed, error, refresh, show, showGroup, readOlder, olderFailed } =
-    useInbox(ofWorkspace ? chosen : undefined);
+    useInbox(chosen, (read) => sectionNamed(shownOf(read).section).workspaces);
   // The conversations read, kept so each opens at once once read, and read before they're opened.
   const reads = useConversationReads(view.dsp.id, changed, timeZone);
   const warm = useCallback((id: string) => reads.warm(id), [reads]);
-  // The sections the DSP has, the one chosen shown, else the one the page opened on; with none,
-  // Slack's, empty until it's connected.
   const texting = Boolean(inbox?.texting);
   const hasPhone = Boolean(inbox?.phones.length);
-  const sections: Section[] = SECTIONS.filter((each) => inbox && each.offered(inbox)).map(
-    (each) => each.id,
-  );
-  // With none chosen, the page opens on the first section with conversations, as the DSP's list
-  // first reads, and stays there while it's open, though another gains some.
-  const openedOn = useRef<{ dsp: string; section?: Section }>(undefined);
-  if (inbox && openedOn.current?.dsp !== view.dsp.id)
-    openedOn.current = { dsp: view.dsp.id, section: openingSection(sections, inbox) };
-  const section =
-    sections.find((each) => each === chosenSection) ??
-    sections.find((each) => each === openedOn.current?.section) ??
-    sections[0] ??
-    'slack';
+  const { sections, section } = shownOf(inbox);
   const model = sectionNamed(section);
   const shows = VIEWS[section];
   // Read while Today's Routes or Recents, which lists its conversations, shows.
