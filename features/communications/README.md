@@ -111,15 +111,16 @@ and every other number's in Recents.
   list. The conversation open is in the address (`?open=<id>`), and a link to one opens it, the
   page open or not.
 - **Sections:** the list's, at its top while there are two or more, each with how many wait in
-  it: **Recents**, always, every other section's conversations and groups and the numbers that
-  text the DSP's phones ([Messaging](#messaging)), counting everyone waiting; **Today's Routes**
+  it: **Recents**, the numbers that text the DSP's phones ([Messaging](#messaging)) and Today's
+  Routes' conversations, never Slack's, counting those waiting by text, while the DSP has a
+  phone, live route data or a text kept, or no workspace; **Today's Routes**
   (Routes on a phone or beside two others), the drivers on a route today and their work phones,
   while the DSP has live route data ([Today's Routes](#todays-routes)); and **Slack**, its
   workspaces' direct messages and the groups it messaged, while it has a workspace. The one shown
   is remembered in the browser for each member at each DSP; until one is chosen, the page opens
   on the first that lists a conversation as it first reads, else the first; a conversation or
   group opened, as from a link, shows its section, unless the one shown lists it too, as Recents
-  does; choosing a section leaves open what it lists.
+  does a work conversation; choosing a section leaves open what it lists.
 - **Phones offline:** in the heading, a chip for each of the DSP's dispatch phones that isn't
   online, with how long since it was last seen, by its name when the DSP has several (Phone
   offline · 14m), as the overview and each update bring them.
@@ -137,11 +138,11 @@ and every other number's in Recents.
   first; older ones read as the list is scrolled to its end, and once a read of them failed, as
   Try again is pressed. Each shows who it's with, by their
   photo, when they last wrote, and what was written last, under the first name of whoever at the
-  DSP wrote it, or a phone's or an automation's whole name, or who at the DSP is writing in it. In Recents, every section's, Waiting, then
+  DSP wrote it, or a phone's or an automation's whole name, or who at the DSP is writing in it. In Recents, its own and Today's Routes', Waiting, then
   those answered under the day each was last written in (Today, Yesterday, then the day), the
-  latest written in first under each, each face marked with where it is (Today's Routes, by text, or Slack), a driver's with their
+  latest written in first under each, each face marked with where it is (Today's Routes or by text), a driver's with their
   route as Today's Routes shows it; down to where the first of the sections it pages stops, the
-  next of them read as it's scrolled to its end; and Search finds them in every section.
+  next of them read as it's scrolled to its end; and Search finds them in each section it lists.
 - **Contacts:** everyone the DSP can message, A to Z under each first letter: their photo, name
   and role, and with every workspace shown, the one they're in; how long they've waited, or
   when they last wrote. Each opens their conversation, or starts one, as New message does.
@@ -302,7 +303,7 @@ from people who may or may not work for the DSP.
 - **Who:** each number's conversation is with the person Driver Match has that phone number for,
   by its last ten digits (of several, one who hasn't left first, then by name), by their name and
   photo; else by the name the DSP saved for it; else the number, `(425) 555-0199`, by a phone.
-- **Messages:** in Recents, among every section's, with Search finding them by name, misspelt or
+- **Messages:** in Recents, among Today's Routes', with Search finding them by name, misspelt or
   not, or by a number's digits; a blocked number's isn't listed.
 - **Contacts:** Recents', while the DSP texts: everyone Driver Match has a phone number for who hasn't left, by each number they have, and
   every number the DSP saved a name for, each number once, A to Z, each with its number and how

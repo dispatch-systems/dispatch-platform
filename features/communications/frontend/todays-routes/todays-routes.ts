@@ -41,7 +41,7 @@ export const rowTarget = (row: RouteRow): Target =>
 /** Whether a row waits on an answer. */
 export const waits = (row: RouteRow) => row.conversation?.state === 'waiting';
 
-/** The conversations Today's Routes lists, as Recents lists them among every other section's. */
+/** The conversations Today's Routes lists, as Recents lists them among its own. */
 export const routeConversations = (groups: readonly RouteGroup[]) =>
   groups.flatMap((group) =>
     group.rows.flatMap((row) => (row.conversation ? [row.conversation] : [])),
