@@ -12,7 +12,8 @@ import { connect, event, fromSlack, install } from '../../../slack/tests/support
 // mode's Slack sends the browser straight back from installing, to the first of its workspaces
 // no DSP has: Operations, where Jordan Ellis and Morgan Lane are members. These are Slack's, so
 // each is at Summit Delivery, which has no phone and no texts (texting.spec.ts has Northline,
-// which texts). The page opens on Recents, the first section, once Slack has a conversation.
+// which texts). The page opens on Slack, the first section listing a conversation, once Slack has
+// one: Recents, there for Today's Routes, lists none of Slack's.
 
 /** Has the reads of conversations with those `named` say they're working, as live route data
  * having them on a route today would, so their profile opens; anyone else's read is as the server
@@ -363,19 +364,16 @@ test('with two workspaces, each by its logo or initials, the lists show the one 
   await login(page);
   await openDsp(page, 'Summit Delivery');
   await page.getByRole('link', { name: 'Dispatch Phone' }).click();
-  // Nothing chosen in this browser, it opens on Recents, which lists both workspaces'; Slack
-  // shows one of them.
+  // Nothing chosen in this browser, it opens on Slack, the first section listing a conversation,
+  // with both workspaces'.
   const sections = page.getByRole('tablist', { name: 'Sections' });
-  await expect(sections.getByRole('tab', { name: /Recents/ })).toHaveAttribute(
+  await expect(sections.getByRole('tab', { name: /Slack/ })).toHaveAttribute(
     'aria-selected',
     'true',
   );
   const list = page.getByRole('region', { name: 'Conversations' });
   const jordan = list.getByRole('listitem').filter({ hasText: 'Jordan Ellis' });
   const cameron = list.getByRole('listitem').filter({ hasText: 'Cameron Hayes' });
-  await expect(jordan).toBeVisible();
-  await expect(cameron).toBeVisible();
-  await sections.getByRole('tab', { name: /Slack/ }).click();
   await expect(jordan).toBeVisible();
   await expect(cameron).toBeVisible();
   // Each workspace by its logo, or the first letters of its name without one.
