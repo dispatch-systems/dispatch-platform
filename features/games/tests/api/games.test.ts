@@ -72,3 +72,25 @@ test('a guess is kept for the day when it is a word, and refused otherwise', asy
     [['crane', 5]],
   );
 });
+
+test('a member is told a game is new to them once, whichever screen asks first', async (t) => {
+  const { f, owner, member } = await setup();
+  t.after(f.close);
+  const introduced = '/api/dsp/games/introduced';
+  const wordy = async () => {
+    const library: GamesLibrary = await owner.read('/api/dsp/games');
+    return library.games.find((game) => game.id === 'wordy')!;
+  };
+  assert.equal((await wordy()).introduced, false);
+
+  // Two screens open the game at once: one is told it is their first time.
+  const asked = await Promise.all([
+    owner.post(introduced, { game: 'wordy' }),
+    owner.post(introduced, { game: 'wordy' }),
+  ]);
+  assert.deepEqual(asked.map((answer) => answer.value.first).sort(), [false, true]);
+  assert.equal((await wordy()).introduced, true);
+
+  assert.equal((await owner.post(introduced, { game: 'nothing' })).status, 400);
+  assert.equal((await member.post(introduced, { game: 'wordy' })).status, 403);
+});

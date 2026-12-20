@@ -985,6 +985,7 @@
       "people": [],
       "routes": [
         "GET /api/dsp/games",
+        "POST /api/dsp/games/introduced",
         "GET /api/dsp/games/frames/{frame}",
         "GET /api/dsp/games/wordy/today",
         "POST /api/dsp/games/wordy/guess"
@@ -997,6 +998,7 @@
     "mandatory": false,
     "tables": {
       "dsp": [
+        "games_introduced",
         "games_wordy"
       ]
     },

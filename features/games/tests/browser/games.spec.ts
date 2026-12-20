@@ -9,15 +9,11 @@ test('a member opens a game from the library, is shown how to play it once, and 
   await openDsp(page, 'Northline Logistics');
   await page.getByRole('link', { name: 'Games', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Games', level: 1 })).toBeVisible();
-  const kept = page.waitForResponse((answer) =>
-    answer.url().endsWith('/api/dsp/preferences/games.introduced'),
-  );
   await page.getByRole('button', { name: 'Wordy' }).click();
 
-  // Their first time in a game, it says how it is played by itself, and keeps that it did.
+  // Their first time in a game, it says how it is played by itself.
   const guide = page.getByRole('dialog', { name: 'How to play' });
-  await expect(guide).toBeVisible();
-  expect((await kept).ok()).toBe(true);
+  await expect(guide.getByText('Guess the word in six tries.')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(guide).toBeHidden();
 

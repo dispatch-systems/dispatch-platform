@@ -3,19 +3,12 @@ import { Gamepad2 } from 'lucide-react';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import type { FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
 import { gamesLibraryUrl } from '../api/client.js';
-import type { Introduced } from '../api/generated/Introduced.js';
 
 // Games's frontend manifest, loaded up front: it stays small and loads the rest lazily.
 
 declare module '../../../core/shell/frontend/runtime/slots.js' {
   interface DspPages {
     games: true;
-  }
-}
-
-declare module '../../../core/shell/frontend/runtime/preferences.js' {
-  interface Preferences {
-    'games.introduced': Introduced;
   }
 }
 

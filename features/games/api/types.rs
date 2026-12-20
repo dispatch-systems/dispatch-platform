@@ -1,6 +1,6 @@
 //! What Games's endpoints answer with. Each type is written to TypeScript in
 //! `generated/`, which `client.ts` imports.
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// `GET /api/dsp/games`: the games, in the library's order.
 #[derive(Clone, Debug, Serialize)]
@@ -11,7 +11,8 @@ pub struct GamesLibrary {
     pub games: Vec<Game>,
 }
 
-/// One game: how its address and its folder name it, and its name as people read it.
+/// One game: how its address and its folder name it, its name as people read it, and whether
+/// the member has been shown how to play it.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
@@ -19,16 +20,17 @@ pub struct GamesLibrary {
 pub struct Game {
     pub id: String,
     pub name: String,
+    pub introduced: bool,
 }
 
-/// The games a member has been shown how to play, by id: their preference `games.introduced`.
-/// A game that says how it is played shows that by itself once, the first time they open it.
-#[derive(Serialize, Deserialize)]
+/// `POST /api/dsp/games/introduced`: whether this was the member's first time shown how to
+/// play the game, which only one asking is ever told.
+#[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
-#[serde(deny_unknown_fields)]
-pub struct Introduced {
-    pub games: Vec<String>,
+#[serde(rename_all = "camelCase")]
+pub struct Introduction {
+    pub first: bool,
 }
 
 /// `GET /api/dsp/games/wordy/today`, and what a guess answers with: the member's day.

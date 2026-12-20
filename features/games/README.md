@@ -6,14 +6,16 @@ that fills the page.
 - **Switch:** `games`, off for every DSP until the platform owner switches it on.
 - **Permissions:** `games.play`. Only owners hold it until a role grants it.
 - **API:** behind `games.play`, all of it.
-  - `GET /api/dsp/games`: the games, in the library's order.
+  - `GET /api/dsp/games`: the games, in the library's order, and whether the member has been
+    shown how to play each.
+  - `POST /api/dsp/games/introduced`: keeps that they have been, and answers whether it is new,
+    which only one asking is ever told.
   - `GET /api/dsp/games/frames/{game}`: a game's page, for the frame that shows it.
   - `GET /api/dsp/games/wordy/today` and `POST /api/dsp/games/wordy/guess`: Wordy's
     day.
-- **Data:** `games_wordy`, in each DSP's own database: what each member guessed each day.
+- **Data:** in each DSP's own database, `games_wordy`: what each member guessed each day; and
+  `games_introduced`: the games each member has been shown how to play.
 - **Page:** Games, in a DSP's sidebar. `?game=<id>` names the game that is open.
-- **Preference:** `games.introduced`, each member's own: the games they have been shown how to
-  play.
 
 ## A game
 
