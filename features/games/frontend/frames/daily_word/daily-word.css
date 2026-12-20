@@ -1,10 +1,12 @@
-/* Daily Word. A letter in its place is filled green, one elsewhere in the word is ringed
-   yellow, and one not in it is faded: told apart by shape as well as by color. */
+/* Daily Word. A letter in its place is green, one elsewhere in the word is yellow, and one
+   not in it is dark, each a filled square. */
 .daily-word {
-  /* The dashboard has no yellow of its own. */
-  --elsewhere: #fdeeb0;
-  --elsewhere-ring: #d9a40f;
-  --elsewhere-letter: #6b4a00;
+  /* The dashboard has no yellow of its own, nor a fill as dark as a letter not in the word. */
+  --elsewhere: #f2bd27;
+  --elsewhere-letter: #3a2a00;
+  --absent: var(--muted-foreground);
+  --absent-letter: #fff;
+  --key: var(--border);
   /* Six rows and the keyboard fit the frame, however short or narrow. */
   --cell: min(58px, calc((100vh - 270px) / 6), calc((100vw - 48px) / 5));
   display: flex;
@@ -16,9 +18,11 @@
   padding: 8px 12px 12px;
 }
 [data-theme='dark'] .daily-word {
-  --elsewhere: #43371a;
-  --elsewhere-ring: #e9b963;
-  --elsewhere-letter: #f3cf7e;
+  --elsewhere: var(--warning);
+  --elsewhere-letter: var(--primary-foreground);
+  --absent: #2b3443;
+  --absent-letter: #c6cedb;
+  --key: var(--input);
 }
 .daily-word-board {
   display: grid;
@@ -35,8 +39,8 @@
   height: var(--cell);
   border: 2px solid var(--border);
   border-radius: var(--radius);
-  font-size: calc(var(--cell) * 0.46);
-  font-weight: 600;
+  font-size: calc(var(--cell) * 0.52);
+  font-weight: 700;
   text-transform: uppercase;
 }
 /* A letter settles into its cell as it is typed. */
@@ -55,14 +59,14 @@
   color: var(--primary-foreground);
 }
 .daily-word-cell.elsewhere {
-  border-color: var(--elsewhere-ring);
+  border-color: var(--elsewhere);
   background: var(--elsewhere);
   color: var(--elsewhere-letter);
 }
 .daily-word-cell.absent {
-  border-color: var(--muted);
-  background: var(--muted);
-  color: var(--muted-foreground);
+  border-color: var(--absent);
+  background: var(--absent);
+  color: var(--absent-letter);
 }
 /* A guess just marked shows its letters one after another, each as typed until its turn, and
    a solved one then lifts, letter by letter. */
@@ -149,9 +153,10 @@
   max-width: 46px;
   min-height: 48px;
   padding: 0;
-  background: var(--surface);
-  font-size: 15px;
-  font-weight: 600;
+  border-color: var(--key);
+  background: var(--key);
+  font-size: 16px;
+  font-weight: 700;
   text-transform: uppercase;
   transition: transform 0.06s;
 }
@@ -178,15 +183,14 @@
   color: var(--primary-foreground);
 }
 .daily-word-keys button.elsewhere {
-  border-color: var(--elsewhere-ring);
+  border-color: var(--elsewhere);
   background: var(--elsewhere);
   color: var(--elsewhere-letter);
 }
 .daily-word-keys button.absent {
-  border-color: transparent;
-  background: transparent;
-  color: var(--muted-foreground);
-  opacity: 0.55;
+  border-color: var(--absent);
+  background: var(--absent);
+  color: var(--absent-letter);
 }
 @media (prefers-reduced-motion: reduce) {
   .daily-word * {

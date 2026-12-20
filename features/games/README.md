@@ -48,8 +48,8 @@ tested without a page.
 ## Daily Word
 
 Each day a DSP's members guess one five-letter word, the same for all of them, in six guesses.
-A letter in its place is filled green, one elsewhere in the word is ringed yellow, and one not
-in it is faded.
+A letter in its place is green, one elsewhere in the word is yellow, and one not in it is
+dark.
 
 - The day is the DSP's own, in its time zone.
 - The day's word is picked from `backend/daily_word/answers.txt` with the server's key, so the
