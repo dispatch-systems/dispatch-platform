@@ -86,6 +86,42 @@
       "rule": "known-private-identity",
       "lineSha256": "7db4abff494a0529a1f6fd00ee3c5fbdca96fcefffb2f30c3749436722cfda1b",
       "reason": "Preserve the licensor's copyright notice in the license; no fixture identity is allowed by this exception."
+    },
+    {
+      "path": "features/games/backend/daily_word/SCOWL-COPYRIGHT.txt",
+      "rule": "non-example-email",
+      "lineSha256": "8daaad28ea49269553981c57fbc3a66e24170306dc03ce3a06d3a9679d46bf74",
+      "reason": "The word list's licence notice, kept whole as its terms ask: its authors' published addresses, no fixture identity."
+    },
+    {
+      "path": "features/games/backend/daily_word/SCOWL-COPYRIGHT.txt",
+      "rule": "non-example-email",
+      "lineSha256": "89ccb045b399f67ad3068e9d18ebec35b87fb5f120ba7feb00c941359b4bb720",
+      "reason": "The word list's licence notice, kept whole as its terms ask: its authors' published addresses, no fixture identity."
+    },
+    {
+      "path": "features/games/backend/daily_word/SCOWL-COPYRIGHT.txt",
+      "rule": "non-example-email",
+      "lineSha256": "d49f840ea72888507d84f1aee2b0dc3f9552bc7b4cd44003ce4dbef3c66f6530",
+      "reason": "The word list's licence notice, kept whole as its terms ask: its authors' published addresses, no fixture identity."
+    },
+    {
+      "path": "features/games/backend/daily_word/SCOWL-COPYRIGHT.txt",
+      "rule": "non-example-email",
+      "lineSha256": "f05480a519f5afa940006ddfc6b895dfc6e94a61b6a5dd517eae02c6d7eeebad",
+      "reason": "The word list's licence notice, kept whole as its terms ask: its authors' published addresses, no fixture identity."
+    },
+    {
+      "path": "features/games/backend/daily_word/SCOWL-COPYRIGHT.txt",
+      "rule": "non-example-email",
+      "lineSha256": "77e7343aad8434c4d626afd2b1a00c510cd4b9b914ddfa34433c3cdc5dfdeba2",
+      "reason": "The word list's licence notice, kept whole as its terms ask: its authors' published addresses, no fixture identity."
+    },
+    {
+      "path": "features/games/backend/daily_word/SCOWL-COPYRIGHT.txt",
+      "rule": "non-example-email",
+      "lineSha256": "7e3189c8d844e27111c89cd7fc53af4b7f6da8447cfacffdc696945b0ae4905d",
+      "reason": "The word list's licence notice, kept whole as its terms ask: its authors' published addresses, no fixture identity."
     }
   ],
   "assets": {
