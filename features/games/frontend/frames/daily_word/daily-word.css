@@ -8,7 +8,7 @@
   --absent-letter: #fff;
   --key: var(--border);
   /* Six rows and the keyboard fit the frame, however short or narrow. */
-  --cell: min(58px, calc((100vh - 270px) / 6), calc((100vw - 48px) / 5));
+  --cell: min(58px, calc((100vh - 294px) / 6), calc((100vw - 48px) / 5));
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -141,6 +141,8 @@
   display: grid;
   gap: 6px;
   width: min(100%, 520px);
+  /* The keys stand apart from the board. */
+  margin-top: 24px;
 }
 .daily-word-keys > div {
   display: flex;
