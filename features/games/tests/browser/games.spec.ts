@@ -2,12 +2,20 @@ import { test, expect, login, openDsp } from '../../../../core/shell/tests/suppo
 
 // The seeded DSP has every feature switched on, and its owner holds every permission.
 
-test('a member opens a game from the library and plays it from the keyboard', async ({ page }) => {
+test('a member opens a game from the library, is shown how to play it once, and plays it from the keyboard', async ({
+  page,
+}) => {
   await login(page);
   await openDsp(page, 'Northline Logistics');
   await page.getByRole('link', { name: 'Games', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Games', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: 'Wordy' }).click();
+
+  // Their first time in a game, it says how it is played by itself.
+  const guide = page.getByRole('dialog', { name: 'How to play' });
+  await expect(guide.getByText('Guess the word in six tries.')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(guide).toBeHidden();
 
   // The game is a page of its own in a frame, which has the keyboard once it has drawn.
   const game = page.frameLocator('iframe[title="Wordy"]');
@@ -21,4 +29,43 @@ test('a member opens a game from the library and plays it from the keyboard', as
 
   await page.getByRole('button', { name: 'Games' }).click();
   await expect(page.getByRole('heading', { name: 'Games', level: 1 })).toBeVisible();
+
+  // Only that once: opened again, on a page loaded anew, it waits to be asked.
+  await page.reload();
+  await page.getByRole('button', { name: 'Wordy' }).click();
+  await expect(page.locator('iframe[title="Wordy"]')).toBeFocused();
+  await expect(guide).toBeHidden();
+  await page.getByRole('button', { name: 'How to play' }).click();
+  await expect(guide).toBeVisible();
+});
+
+test('how to play, read before the game finds the member new to it, does not open again', async ({
+  page,
+}) => {
+  await login(page);
+  await openDsp(page, 'Summit Delivery');
+  await page.getByRole('link', { name: 'Games', exact: true }).click();
+  // Whether this is their first time is still on its way as they ask for it themselves.
+  let answer!: () => Promise<void>;
+  const asked = new Promise<void>((held) => {
+    void page.route('**/api/dsp/games/introduced', (route) => {
+      answer = () => route.continue();
+      held();
+    });
+  });
+  await page.getByRole('button', { name: 'Wordy' }).click();
+  await asked;
+  const guide = page.getByRole('dialog', { name: 'How to play' });
+  await page.getByRole('button', { name: 'How to play' }).click();
+  await expect(guide).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(guide).toBeHidden();
+
+  // The answer comes, and the library is read again once the page has taken it.
+  const taken = page.waitForResponse(
+    (read) => read.url().endsWith('/api/dsp/games') && read.request().method() === 'GET',
+  );
+  await answer();
+  await taken;
+  await expect(guide).toBeHidden();
 });

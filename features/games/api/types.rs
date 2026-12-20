@@ -11,7 +11,8 @@ pub struct GamesLibrary {
     pub games: Vec<Game>,
 }
 
-/// One game: how its address and its folder name it, and its name as people read it.
+/// One game: how its address and its folder name it, its name as people read it, and whether
+/// the member has been shown how to play it.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
@@ -19,6 +20,17 @@ pub struct GamesLibrary {
 pub struct Game {
     pub id: String,
     pub name: String,
+    pub introduced: bool,
+}
+
+/// `POST /api/dsp/games/introduced`: whether this was the member's first time shown how to
+/// play the game, which only one asking is ever told.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct Introduction {
+    pub first: bool,
 }
 
 /// `GET /api/dsp/games/wordy/today`, and what a guess answers with: the member's day.

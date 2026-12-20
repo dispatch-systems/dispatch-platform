@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState, type ComponentType } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import type { DspView } from '../../../core/accounts/api/index.js';
 import { ApiError } from '../../../core/shell/frontend/runtime/api.js';
@@ -9,15 +9,21 @@ import {
   useHashQuery,
 } from '../../../core/shell/frontend/runtime/navigation.js';
 import { Frame } from '../../../core/shell/frontend/runtime/Frame.js';
-import { DataState, Header } from '../../../core/shell/frontend/ui/index.js';
-import { callGame, gameFrame, useGamesLibrary } from '../api/client.js';
+import { DataState, Header, Modal } from '../../../core/shell/frontend/ui/index.js';
+import { callGame, gameFrame, introduceGame, useGamesLibrary } from '../api/client.js';
 import type { Game } from '../api/generated/Game.js';
 import { isGameCall, type GameAnswer } from './game/calls.js';
 import './games.css';
 
 // Each game's cover is the `cover.svg` in its folder.
 const covers = import.meta.glob<string>('./frames/*/cover.svg', { eager: true, import: 'default' });
-const coverOf = (game: Game) => covers[`./frames/${game.id.replaceAll('-', '_')}/cover.svg`];
+const folderOf = (game: Game) => `./frames/${game.id.replaceAll('-', '_')}`;
+const coverOf = (game: Game) => covers[`${folderOf(game)}/cover.svg`];
+// How a game is played is the `HowToPlay` its folder exports.
+const guides = import.meta.glob<ComponentType>('./frames/*/HowToPlay.tsx', {
+  eager: true,
+  import: 'HowToPlay',
+});
 
 /** The game the address names as open, `?game=<id>`. */
 const opened = (query: URLSearchParams) => query.get('game') ?? '';
@@ -30,6 +36,7 @@ export function GamesPage(_: { view: DspView }) {
     return (
       <Playing
         game={game}
+        introduced={refresh}
         close={() => {
           // Back to the library the game was opened from, or to it in the game's place.
           if ((history.state as { fromLibrary?: boolean } | null)?.fromLibrary) history.back();
@@ -69,8 +76,36 @@ export function GamesPage(_: { view: DspView }) {
 }
 
 /** A game, open: its page in a frame that fills the window, and its calls to its own routes. */
-function Playing({ game, close }: { game: Game; close: () => void }) {
+function Playing({
+  game,
+  introduced,
+  close,
+}: {
+  game: Game;
+  /** Told once the member has been shown how to play, which the library then says. */
+  introduced: () => void;
+  close: () => void;
+}) {
   useFillsWindow();
+  // How to play shows by itself the first time a member ever opens the game, on whichever
+  // screen asks first, and from then on only when they ask for it.
+  const HowToPlay = guides[`${folderOf(game)}/HowToPlay.tsx`];
+  // Whether it is showing, none until it first has in this visit.
+  const [guided, setGuided] = useState<boolean>();
+  const fresh = !!HowToPlay && !game.introduced;
+  useEffect(() => {
+    if (!fresh) return;
+    introduceGame(game.id).then(
+      ({ first }) => {
+        // Not over a game they have gone on with: they may have asked for it and read it
+        // while this was on its way.
+        if (first) setGuided((shown) => shown ?? true);
+        introduced();
+      },
+      // Not kept: their next visit asks again.
+      () => undefined,
+    );
+  }, [fresh, game.id, introduced]);
   const heard = useCallback(
     (message: unknown, answer: (message: GameAnswer) => void) => {
       if (!isGameCall(message)) return;
@@ -86,19 +121,31 @@ function Playing({ game, close }: { game: Game; close: () => void }) {
   return (
     <>
       <Header title={game.name}>
-        <button type="button" onClick={close}>
-          <ArrowLeft size={16} />
-          Games
-        </button>
+        <div className="games-actions">
+          {HowToPlay && (
+            <button type="button" onClick={() => setGuided(true)}>
+              How to play
+            </button>
+          )}
+          <button type="button" onClick={close}>
+            <ArrowLeft size={16} />
+            Games
+          </button>
+        </div>
       </Header>
       <Frame
         key={game.id}
         className="games-frame"
         path={gameFrame(game.id)}
         title={game.name}
-        focused
+        focused={!guided}
         heard={heard}
       />
+      {HowToPlay && guided && (
+        <Modal title="How to play" onClose={() => setGuided(false)}>
+          <HowToPlay />
+        </Modal>
+      )}
     </>
   );
 }

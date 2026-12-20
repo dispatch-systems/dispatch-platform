@@ -2,6 +2,7 @@
 # database access its work runs under, and whether it wakes the scheduler.
 # Each changes with this file, so a reviewer sees who can reach what.
 GET /api/dsp/games Dsp("games.play") Read
+POST /api/dsp/games/introduced Dsp("games.play") Scoped(DataDomain("games"))
 GET /api/dsp/games/frames/{frame} Dsp("games.play") Read
 GET /api/dsp/games/wordy/today Dsp("games.play") Read
 POST /api/dsp/games/wordy/guess Dsp("games.play") Scoped(DataDomain("games"))

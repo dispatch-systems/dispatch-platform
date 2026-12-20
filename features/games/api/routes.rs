@@ -1,10 +1,11 @@
 //! Games's endpoints, each registered with its path and access. The server checks the
 //! session and the permission before a handler runs.
-use super::types::{Game, GamesLibrary};
-use crate::backend::{DOMAIN, GAMES, wordy};
+use super::types::{Game, GamesLibrary, Introduction};
+use crate::backend::{DOMAIN, GAMES, introduced::IntroducedStore, wordy};
 use dispatch_core::{
     Result,
     db::Store,
+    ensure,
     foundation::validate as v,
     server::http::{
         input::{Input, Reply},
@@ -17,6 +18,7 @@ const PLAY: Dsp = Dsp("games.play");
 pub fn routes() -> Vec<Route> {
     vec![
         read("/api/dsp/games", PLAY, library),
+        write("/api/dsp/games/introduced", PLAY, introduce).changes(DOMAIN),
         frames("/api/dsp/games/frames/{frame}", PLAY, GAMES),
         read("/api/dsp/games/wordy/today", PLAY, |db, c, _| {
             Reply::of(&wordy::day(db, c)?)
@@ -25,15 +27,33 @@ pub fn routes() -> Vec<Route> {
     ]
 }
 
-fn library(_: &Store, _: &Member, _: &Input) -> Result<Reply> {
+fn library(db: &Store, c: &Member, _: &Input) -> Result<Reply> {
+    let introduced = db.introduced(&c.dsp.id, &c.auth.user.id)?;
     Reply::of(&GamesLibrary {
         games: GAMES
             .iter()
-            .map(|game| Game {
-                id: game.address(),
-                name: game.title.to_owned(),
+            .map(|game| {
+                let id = game.address();
+                Game {
+                    introduced: introduced.contains(&id),
+                    name: game.title.to_owned(),
+                    id,
+                }
             })
             .collect(),
+    })
+}
+
+fn introduce(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
+    v::fields(&input.body, &["game"])?;
+    let game = v::text(&input.body, "game", 1, 64)?;
+    ensure(
+        GAMES.iter().any(|each| each.address() == game),
+        "invalid_input",
+        400,
+    )?;
+    Reply::of(&Introduction {
+        first: db.introduce(&c.dsp.id, &c.auth.user.id, game)?,
     })
 }
 

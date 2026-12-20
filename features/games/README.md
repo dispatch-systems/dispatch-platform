@@ -6,11 +6,15 @@ that fills the page.
 - **Switch:** `games`, off for every DSP until the platform owner switches it on.
 - **Permissions:** `games.play`. Only owners hold it until a role grants it.
 - **API:** behind `games.play`, all of it.
-  - `GET /api/dsp/games`: the games, in the library's order.
+  - `GET /api/dsp/games`: the games, in the library's order, and whether the member has been
+    shown how to play each.
+  - `POST /api/dsp/games/introduced`: keeps that they have been, and answers whether it is new,
+    which only one asking is ever told.
   - `GET /api/dsp/games/frames/{game}`: a game's page, for the frame that shows it.
   - `GET /api/dsp/games/wordy/today` and `POST /api/dsp/games/wordy/guess`: Wordy's
     day.
-- **Data:** `games_wordy`, in each DSP's own database: what each member guessed each day.
+- **Data:** in each DSP's own database, `games_wordy`: what each member guessed each day; and
+  `games_introduced`: the games each member has been shown how to play.
 - **Page:** Games, in a DSP's sidebar. `?game=<id>` names the game that is open.
 
 ## A game
@@ -29,6 +33,9 @@ calls the game's own routes for it, `/api/dsp/games/<game>/<path>`, and nothing 
    - `frame.tsx` calls `startGame((server) => <YourGame server={server} />)` from
      `frontend/game/`. That gives it the dashboard's colors, type, controls and theme.
    - `cover.svg` is its picture in the library, 16 by 10.
+   - `HowToPlay.tsx`, when it has one, exports `HowToPlay`: how it is played, in a few lines.
+     The Games page then has a How to play button beside the game, and shows it by itself the
+     first time a member ever opens the game.
 2. **Its line** in `GAMES` (`backend/mod.rs`): a `Frame` whose `entry` is `games.<name>` and
    whose `title` is its name in the library. Its address is its name with `-` for `_`.
 

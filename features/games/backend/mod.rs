@@ -5,6 +5,7 @@
 //! folder in `frontend/frames/`, that the Games page shows. `GAMES` lists them, and the
 //! library shows them in its order. A game that needs the server has a module here and routes
 //! under `/api/dsp/games/<its address>/`, which its page reaches through the Games page.
+pub(crate) mod introduced;
 pub(crate) mod wordy;
 
 use dispatch_core::server::{cache::DataDomain, http::Frame};
