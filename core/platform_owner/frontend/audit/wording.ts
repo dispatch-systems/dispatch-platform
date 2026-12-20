@@ -186,18 +186,8 @@ const phrases: AuditPhrases = {
   'dsp.deleted': (e) => ['deleted ', strong(e.detail || 'a DSP')],
   'audit.exported': () => ['exported the audit log'],
   'account.signed_in': () => ['signed in'],
-  'account.linked': (e) => [
-    'linked their account to ',
-    strong(e.target ?? 'a member'),
-    ' at ',
-    dsp(e),
-  ],
-  'account.unlinked': (e) => [
-    'unlinked their account from ',
-    strong(e.target ?? 'a member'),
-    ' at ',
-    dsp(e),
-  ],
+  'account.linked': (e) => ['linked their account to ', strong(e.target ?? 'a member')],
+  'account.unlinked': (e) => ['unlinked their account from ', strong(e.target ?? 'a member')],
   'account.sign_in_failed': () => ['entered a wrong password'],
   'account.locked_out': () => ['was locked out after too many sign-in attempts'],
   'account.second_factor_locked': () => [
