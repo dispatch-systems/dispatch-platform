@@ -1,6 +1,10 @@
-/* Daily Word. A letter in its place is filled, one elsewhere in the word is ringed, and one
-   not in it is faded: told apart by shape, in the dashboard's one color. */
+/* Daily Word. A letter in its place is filled green, one elsewhere in the word is ringed
+   yellow, and one not in it is faded: told apart by shape as well as by color. */
 .daily-word {
+  /* The dashboard has no yellow of its own. */
+  --elsewhere: #fdeeb0;
+  --elsewhere-ring: #d9a40f;
+  --elsewhere-letter: #6b4a00;
   /* Six rows and the keyboard fit the frame, however short or narrow. */
   --cell: min(58px, calc((100vh - 270px) / 6), calc((100vw - 48px) / 5));
   display: flex;
@@ -10,6 +14,11 @@
   gap: 18px;
   height: 100%;
   padding: 8px 12px 12px;
+}
+[data-theme='dark'] .daily-word {
+  --elsewhere: #43371a;
+  --elsewhere-ring: #e9b963;
+  --elsewhere-letter: #f3cf7e;
 }
 .daily-word-board {
   display: grid;
@@ -41,14 +50,14 @@
   }
 }
 .daily-word-cell.right {
-  border-color: var(--primary);
-  background: var(--primary);
+  border-color: var(--success);
+  background: var(--success);
   color: var(--primary-foreground);
 }
 .daily-word-cell.elsewhere {
-  border-color: var(--primary);
-  background: var(--selection);
-  color: var(--primary);
+  border-color: var(--elsewhere-ring);
+  background: var(--elsewhere);
+  color: var(--elsewhere-letter);
 }
 .daily-word-cell.absent {
   border-color: var(--muted);
@@ -164,14 +173,14 @@
   font-size: 12px;
 }
 .daily-word-keys button.right {
-  border-color: var(--primary);
-  background: var(--primary);
+  border-color: var(--success);
+  background: var(--success);
   color: var(--primary-foreground);
 }
 .daily-word-keys button.elsewhere {
-  border-color: var(--primary);
-  background: var(--selection);
-  color: var(--primary);
+  border-color: var(--elsewhere-ring);
+  background: var(--elsewhere);
+  color: var(--elsewhere-letter);
 }
 .daily-word-keys button.absent {
   border-color: transparent;
