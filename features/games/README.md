@@ -14,7 +14,8 @@ that fills the page.
   - `GET /api/dsp/games/wordy/today` and `POST /api/dsp/games/wordy/guess`: Wordy's
     day.
 - **Data:** in each DSP's own database, `games_wordy`: what each member guessed each day; and
-  `games_introduced`: the games each member has been shown how to play.
+  `games_introduced`: the games each member has been shown how to play. In the platform's,
+  `games_wordy_days`: Wordy's word on each day, which holds nothing of any DSP.
 - **Page:** Games, in a DSP's sidebar. `?game=<id>` names the game that is open.
 
 ## A game
@@ -54,14 +55,17 @@ tested without a page.
 
 ## Wordy
 
-Each day a DSP's members guess one five-letter word, the same for all of them, in six guesses.
-A letter in its place is green, one elsewhere in the word is yellow, and one not in it is
-dark.
+Each day a DSP's members guess one five-letter word in six guesses, the same word for all of
+them and at every DSP. A letter in its place is green, one elsewhere in the word is yellow, and
+one not in it is dark.
 
-- The day is the DSP's own, in its time zone.
-- The day's word is picked from `backend/wordy/answers.txt` with the server's key, so the
-  list and the date tell no one what it is. It stays on the server until a member's day is
-  over: the server marks each guess.
+- The day is the DSP's own, in its time zone: a date has one word, and each DSP plays it on
+  its own day. Only today is played, so a day missed is gone.
+- A day's word is picked the first time any member opens the day, and kept. It comes from the
+  words in `backend/wordy/answers.txt` that the fewest days have had, so no word comes again
+  until every word has; a word added to the list is one no day has had.
+- It is picked with the server's key, so the list and the date tell no one what it is. It stays
+  on the server until a member's day is over: the server marks each guess.
 - A guess is any word in `backend/wordy/guesses.txt`.
 - A guess names the board it was typed on, its day and how many guesses it shows. One from a
   board that is behind (yesterday's, or one another tab or a lost answer has moved on) takes

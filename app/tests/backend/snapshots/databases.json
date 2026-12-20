@@ -42,7 +42,8 @@
     ],
     "owned": [
       ["communications", 1, "communications_audit_receipts", "55c598a8cf07aeae"],
-      ["slack", 1, "slack_teams", "35ab8bb0ffb56fd6"]
+      ["slack", 1, "slack_teams", "35ab8bb0ffb56fd6"],
+      ["games", 1, "wordy_days", "a2cc0d8d995e35c5"]
     ]
   },
   {
