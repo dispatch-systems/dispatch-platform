@@ -100,7 +100,8 @@ const phrases: AuditPhrases = {
   ],
   'dsp.view_opened': () => ['opened this DSP'],
   'dsp.linked_view_opened': (e) => [
-    'opened this DSP',
+    'opened ',
+    dsp(e),
     ...(e.detail ? [' as ', strong(e.detail)] : []),
   ],
   'dsp.owner_view_opened': (e) => [
