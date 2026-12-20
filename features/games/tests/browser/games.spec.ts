@@ -141,11 +141,11 @@ test("a member opens Wordy's leaderboard from the game, and picks its days and p
 
   // Offline, a choice shows nothing of the one before it: its own players can't be read.
   await page.context().setOffline(true);
-  await board.getByRole('button', { name: 'This month' }).click();
+  await board.getByRole('button', { name: 'My DSP' }).click();
   await expect(board.getByRole('status')).toContainText('offline');
   await expect(players).toHaveCount(0);
   await page.context().setOffline(false);
-  await expect(players).toHaveCount(8);
+  await expect(players).toHaveCount(4);
 
   // Closed, the game has the keyboard again.
   await page.keyboard.press('Escape');
