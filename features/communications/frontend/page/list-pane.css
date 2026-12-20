@@ -1,5 +1,5 @@
-/* The list beside the conversation: its tools above it, and its rows scrolling on their own,
-   the list's own width a container its sections go by. */
+/* The list beside the conversation: its tools above it, and its rows scrolling on their own, or
+   on a phone with them; the list's own width a container its sections go by. */
 .pane-list {
   display: flex;
   flex-direction: column;
@@ -50,6 +50,18 @@
   }
   .pane-list .segments:not(.sections) .count {
     display: none;
+  }
+  /* The tools scroll away with the rows, which end clear of New message over their corner. */
+  .pane-list {
+    overflow-y: auto;
+  }
+  .pane-list .list-tools {
+    flex: none;
+  }
+  .list-scroll {
+    flex: none;
+    overflow-y: visible;
+    padding-bottom: 84px;
   }
 }
 /* On a touch screen, what's typed in is 16px, so a phone's browser doesn't zoom in on it. */

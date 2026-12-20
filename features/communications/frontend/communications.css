@@ -52,8 +52,10 @@
   --bubble-out: #3a62e6;
   --late-surface: #432630;
 }
+/* New message, floating on a phone, is placed from the page's corner. */
 .communications-page {
   container: communications / inline-size;
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -216,6 +218,25 @@
   }
   .pane-thread {
     --side: 14px;
+  }
+  /* New message floats over the list's corner, the page's padding below it out to the window's
+     edge. */
+  .communications .compose {
+    position: absolute;
+    right: 0;
+    bottom: calc(18px - var(--page-bottom));
+    width: 56px;
+    height: 56px;
+    padding: 0;
+    border-radius: 50%;
+    box-shadow: 0 6px 18px var(--shadow-color);
+  }
+  .communications .compose > span {
+    display: none;
+  }
+  .communications .compose > svg {
+    width: 22px;
+    height: 22px;
   }
   /* The list alone shows, nothing open beside it for a row to mark. */
   .communications .pane-list .convo.selected .convo-open {

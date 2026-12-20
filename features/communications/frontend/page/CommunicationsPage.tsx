@@ -277,6 +277,13 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
   };
   // The DSP's phones offline: in the heading, or on a phone, a line of their own under it.
   const offline = <PhonesOffline phones={inbox?.phones ?? []} now={now} />;
+  // New message: in the heading, or on a phone, over the list's corner, in a thumb's reach.
+  const compose = (working.length > 0 || hasPhone) && (
+    <button className="primary compose" aria-label="New message" onClick={() => setComposing(true)}>
+      <SquarePen size={16} />
+      <span>New message</span>
+    </button>
+  );
   return (
     <div
       ref={page}
@@ -300,16 +307,7 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
               </button>
             )}
             {working.length > 0 && <CopyChatLink workspaces={working} />}
-            {(working.length > 0 || hasPhone) && (
-              <button
-                className="primary"
-                aria-label="New message"
-                onClick={() => setComposing(true)}
-              >
-                <SquarePen size={16} />
-                <span>New message</span>
-              </button>
-            )}
+            {layout !== 'phone' && compose}
           </Header>
           {layout === 'phone' && offline}
           <ErrorBox message={error} />
@@ -439,6 +437,7 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
               )}
             </div>
           )}
+          {layout === 'phone' && !reading && compose}
         </div>
         {updating.length > 0 && (
           <UpdateSlack
