@@ -102,7 +102,7 @@ class MainActivity : ComponentActivity() {
                     mmsWhenBusy,
                     relay.texts.mmsWhenBusy::set,
                 )
-                offer != null -> PairScreen(offer.address, ::confirm) { offered = null }
+                offer != null -> PairScreen(offer.address, { confirm(offer) }) { offered = null }
                 scanning && !cameraAllowed -> CameraScreen(::askForCamera) { scanning = false }
                 scanning -> ScanScreen(::read) { scanning = false }
                 now is Standing.Removed -> RemovedScreen(now.dsp, ::scan, pairing, problem)
@@ -176,9 +176,9 @@ class MainActivity : ComponentActivity() {
         offered = relay.read(text)
     }
 
-    /** The person confirmed the offered link's DSP. */
-    private fun confirm() {
-        val link = offered ?: return
+    /** The person confirmed [link], the DSP shown: a tap on one another link has since replaced does nothing. */
+    private fun confirm(link: PairingLink) {
+        if (offered != link) return
         offered = null
         if (!busy()) pair(link)
     }
