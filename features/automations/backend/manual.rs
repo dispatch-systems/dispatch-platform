@@ -5,7 +5,7 @@ use super::{
     delivery::{Delivery, Target},
     runs::{self, SEND_WITHIN_MS},
     storage::{Automation, AutomationsStore, SENT, Text},
-    templates::WEEKLY,
+    templates,
 };
 use crate::api::types::{RunRecipient, RunReview};
 use dispatch_communications_contract::{self as messages, Phone};
@@ -43,7 +43,7 @@ fn available(db: &Store, dsp: &str, a: &Automation, at: i64) -> Result<jiff::civ
     ensure(
         db.automation_run_on(dsp, &a.id, &day.to_string())?
             .is_none()
-            && (a.template != WEEKLY.id || !runs::weekly_claimed(db, dsp, &a.id, day)?),
+            && (!templates::weekly(&a.template) || !runs::weekly_claimed(db, dsp, &a.id, day)?),
         "automations_already_run",
         409,
     )?;
@@ -135,7 +135,7 @@ fn plan<'a>(
         CHANGED,
         409,
     )?;
-    let period = Period::after(day, a.template == WEEKLY.id);
+    let period = Period::of(day, templates::covers(&a.template));
     let Some(audience) = audience::scheduled(db, c.state, dsp, period, a.backups, &a.options)?
         .filter(|audience| audience.read_at >= since)
     else {

@@ -11,6 +11,7 @@ export type { Phone } from './generated/Phone';
 export type { LastRun } from './generated/LastRun';
 export type { RunStatus } from './generated/RunStatus';
 export type { Template } from './generated/Template';
+export type { Covers } from './generated/Covers';
 export type { Word } from './generated/Word';
 export type { Preview } from './generated/Preview';
 export type { PreviewPerson } from './generated/PreviewPerson';

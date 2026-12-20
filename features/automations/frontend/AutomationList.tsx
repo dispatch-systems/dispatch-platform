@@ -1,5 +1,5 @@
 import { CalendarClock, Clock, Plus, Smartphone, Users } from 'lucide-react';
-import type { Automation, AutomationsOverview } from '../api/index.js';
+import type { Automation, AutomationsOverview, Covers } from '../api/index.js';
 import { weekdays } from './Delivery.js';
 import { SendTest } from './SendTest.js';
 import { RunNow } from './RunNow.js';
@@ -8,8 +8,13 @@ import { amiss, clockTime, dayName, went, when } from './format.js';
 import type { Showing } from './address.js';
 
 /** Whom an automation writes to, in words. */
-export const audience = (backups: boolean, weekly = false) =>
-  'Everyone scheduled ' + (weekly ? 'next week' : 'tomorrow') + (backups ? ' and backups' : '');
+const days: Record<Covers, string> = {
+  tomorrow: 'tomorrow',
+  next_week: 'next week',
+  this_week: 'this week',
+};
+export const audience = (backups: boolean, covers: Covers) =>
+  'Everyone scheduled ' + days[covers] + (backups ? ' and backups' : '');
 
 /** The DSP's automations, a card each, showing what it says. */
 export function AutomationList({
@@ -30,10 +35,11 @@ export function AutomationList({
   return (
     <div className="automations-grid">
       {overview.automations.map((automation) => {
-        const words =
-          overview.templates.find((template) => template.id === automation.template)?.words ?? [];
+        const template = overview.templates.find((each) => each.id === automation.template);
+        const words = template?.words ?? [];
         const { last, options } = automation;
-        const weekly = automation.template === 'weekly_schedule';
+        const covers = template?.covers ?? 'tomorrow';
+        const weekly = covers !== 'tomorrow';
         const d = options.delivery;
         const workspace = overview.workspaces.find((t) => t.id === d.team);
         const phone = overview.phones.find((each) => each.id === automation.phone);
@@ -75,7 +81,7 @@ export function AutomationList({
               </span>
               <span>
                 <Users size={16} />
-                {audience(automation.backups, weekly)}
+                {audience(automation.backups, covers)}
               </span>
               <span className={(d.method === 'sms' ? phone : workspace) ? '' : 'amiss'}>
                 <Smartphone size={16} />

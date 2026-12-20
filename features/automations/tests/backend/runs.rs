@@ -7,8 +7,9 @@ use super::*;
 use crate::backend::{
     storage::{READING, Written},
     support::{DESK, driver, know, reads, schedule, shift, started, texts},
-    templates::{SHIFT_REMINDER, day_name},
+    templates::{NEXT_WEEK, SHIFT_REMINDER, THIS_WEEK, day_name},
 };
+use crate::api::types::{Covers, Options};
 use dispatch_shifts_contract::Kind;
 
 const MINUTE: i64 = 60 * 1000;
@@ -272,11 +273,10 @@ async fn a_time_found_too_late_is_skipped_as_missed_and_one_passed_before_it_was
 
 #[tokio::test]
 async fn weekly_waits_for_seven_fresh_days_and_sends_one_personal_schedule() {
-    use crate::api::types::Options;
     let (_root, state, dsp) = started();
     let (time, tomorrow) = six(&state, &dsp).await;
     let today = tomorrow - 1.day();
-    let first = Period::after(today, true).first;
+    let first = Period::of(today, Covers::NextWeek).first;
     assert_eq!(first.weekday(), jiff::civil::Weekday::Sunday);
     assert!(first > today && first <= today + 7.days());
     know(
@@ -291,17 +291,17 @@ async fn weekly_waits_for_seven_fresh_days_and_sends_one_personal_schedule() {
         ..Default::default()
     };
     let written = Written {
-        name: WEEKLY.name.into(),
+        name: NEXT_WEEK.name.into(),
         enabled: true,
         send_at: "18:00".into(),
         backups: true,
         phone: DESK.into(),
-        message: WEEKLY.message.into(),
+        message: NEXT_WEEK.message.into(),
         options,
     };
     let of = dsp.clone();
     let automation = state
-        .run(move |db| db.add_automation(&of, WEEKLY.id, &written, "owner", time - MINUTE))
+        .run(move |db| db.add_automation(&of, NEXT_WEEK.id, &written, "owner", time - MINUTE))
         .await
         .unwrap();
     running(&state, &dsp, time).await.unwrap();
@@ -332,6 +332,98 @@ async fn weekly_waits_for_seven_fresh_days_and_sends_one_personal_schedule() {
     assert!(body.contains("10:00 AM - Morning (Backup)"));
     assert_eq!(body.matches(" - Off").count(), 5);
     assert!(!on_day(&automation, tomorrow));
+}
+
+/// A This week's schedule on since just before 07:00 on `day`, its weekday, listing days off,
+/// with when it sends that day.
+async fn this_week(state: &Arc<State>, dsp: &str, day: Date) -> i64 {
+    know(
+        state,
+        dsp,
+        vec![driver("AB", "Aisha Bello", "A1", Some("(206) 555-0111"))],
+    );
+    let written = Written {
+        name: THIS_WEEK.name.into(),
+        enabled: true,
+        send_at: "07:00".into(),
+        backups: false,
+        phone: DESK.into(),
+        message: "{week_dates}\n{weekly_schedule}".into(),
+        options: Options {
+            weekday: day.weekday().to_sunday_zero_offset() as u8,
+            days_off: true,
+            ..Default::default()
+        },
+    };
+    let dsp = dsp.to_owned();
+    state
+        .run(move |db| {
+            let time = sends_at(&zone(db, &dsp)?, day, "07:00")?;
+            db.add_automation(&dsp, THIS_WEEK.id, &written, "owner", time - MINUTE)?;
+            Ok(time)
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn this_week_waits_for_the_days_left_and_lists_today_through_saturday() {
+    let (_root, state, dsp) = started();
+    let wednesday = jiff::civil::date(2026, 12, 23);
+    let time = this_week(&state, &dsp, wednesday).await;
+    running(&state, &dsp, time).await.unwrap();
+    let working = |start| vec![shift("A1", "Aisha", Kind::Working, start, true)];
+    // Sunday through Tuesday are never read: the week's days already gone aren't waited for.
+    schedule(&dsp, "2026-12-23", time + MINUTE, working(620));
+    schedule(&dsp, "2026-12-24", time + MINUTE, vec![]);
+    schedule(&dsp, "2026-12-25", time + MINUTE, vec![]);
+    running(&state, &dsp, time + MINUTE).await.unwrap();
+    assert!(texts(&dsp).is_empty());
+    schedule(&dsp, "2026-12-26", time + MINUTE, working(600));
+    schedule(&dsp, "2026-12-27", time + MINUTE, working(540));
+    running(&state, &dsp, time + 2 * MINUTE).await.unwrap();
+    let bodies: Vec<_> = texts(&dsp).into_iter().map(|text| text.3).collect();
+    assert_eq!(
+        bodies,
+        ["Dec 23 - Dec 26\nWed 23 - 10:20 AM\nThu 24 - Off\nFri 25 - Off\nSat 26 - 10:00 AM"]
+    );
+}
+
+#[tokio::test]
+async fn this_week_sent_on_saturday_is_still_a_schedule_of_that_one_day() {
+    let (_root, state, dsp) = started();
+    let time = this_week(&state, &dsp, jiff::civil::date(2026, 12, 26)).await;
+    running(&state, &dsp, time).await.unwrap();
+    let shifts = vec![shift("A1", "Aisha", Kind::Working, 600, true)];
+    schedule(&dsp, "2026-12-26", time + MINUTE, shifts);
+    running(&state, &dsp, time + MINUTE).await.unwrap();
+    let bodies: Vec<_> = texts(&dsp).into_iter().map(|text| text.3).collect();
+    assert_eq!(bodies, ["Dec 26\nSat 26 - 10:00 AM"]);
+}
+
+#[tokio::test]
+async fn one_saved_as_weekly_schedule_takes_its_templates_new_name() {
+    let (_root, state, dsp) = started();
+    let written = Written {
+        options: Default::default(),
+        name: "Weekly schedule".into(),
+        enabled: false,
+        send_at: "18:00".into(),
+        backups: false,
+        phone: DESK.into(),
+        message: NEXT_WEEK.message.into(),
+    };
+    let names = state
+        .run(move |db| {
+            db.add_automation(&dsp, NEXT_WEEK.id, &written, "owner", 0)?;
+            db.add_automation(&dsp, SHIFT_REMINDER.id, &written, "owner", 0)?;
+            crate::backend::storage::rename_weekly(&db.dsp(&dsp)?)?;
+            let kept = db.automations(&dsp)?;
+            Ok(kept.into_iter().map(|each| each.name).collect::<Vec<_>>())
+        })
+        .await
+        .unwrap();
+    assert_eq!(names, ["Next week's schedule", "Weekly schedule"]);
 }
 
 #[tokio::test]

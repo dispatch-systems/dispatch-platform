@@ -32,12 +32,12 @@ export function Editor({
   onRun: (id: string) => void;
 }) {
   const { phones, workspaces } = overview;
-  const weekly = template.id === 'weekly_schedule';
+  const weekly = template.covers !== 'tomorrow';
   const [start] = useState(() => {
     const phone = automation?.phone ?? (phones.length === 1 ? phones[0]?.id : '') ?? '';
     const saved = automation?.options;
     const options: Options = {
-      weekday: saved?.weekday ?? 5,
+      weekday: saved?.weekday ?? template.weekday,
       names: saved?.names ?? false,
       daysOff: saved?.daysOff ?? false,
       overrides: saved?.overrides ?? [],

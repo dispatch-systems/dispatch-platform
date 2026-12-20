@@ -82,6 +82,25 @@ pub enum RunStatus {
     Skipped,
 }
 
+/// The days a template's message is about, counted from the day it sends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "snake_case")]
+pub enum Covers {
+    Tomorrow,
+    /// The Sunday after that day through its Saturday.
+    NextWeek,
+    /// That day through the Saturday of its week.
+    ThisWeek,
+}
+impl Covers {
+    /// Whether it sends once a week, on a chosen weekday, listing each shift of its days.
+    pub fn weekly(self) -> bool {
+        self != Self::Tomorrow
+    }
+}
+
 /// A template, as the templates' page lists it and a new automation starts from it.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -91,7 +110,10 @@ pub struct Template {
     pub id: String,
     pub name: String,
     pub group: String,
+    pub covers: Covers,
     pub send_at: String,
+    /// The weekday a weekly one sends on until changed, Sunday as 0.
+    pub weekday: u8,
     pub message: String,
     pub words: Vec<Word>,
     /// Its message as it would read to someone.

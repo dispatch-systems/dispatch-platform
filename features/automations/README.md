@@ -1,9 +1,11 @@
 # Automations
 
 A DSP sets up private schedule messages once in Automations. **Shift reminder** runs
-daily for tomorrow. **Weekly schedule** runs on a chosen weekday for the following
-Sunday through Saturday. Both use the DSP's timezone. Each automation has its own
-message, delivery settings and History, with one row per person.
+daily for tomorrow. **Next week's schedule** runs on a chosen weekday for the following
+Sunday through Saturday. **This week's schedule** runs on a chosen weekday for that day
+through Saturday. All use the DSP's timezone. Each automation has its own message,
+delivery settings and History, with one row per person. A template's `covers` says which
+days it is about, and so whether it is weekly.
 
 Setup and Quick edit show searchable recipients for the latest published schedule
 on file, with the resolved destination, sender and personalized message. Skips are
@@ -33,7 +35,7 @@ This read does not load employee data. Choose a member of the selected workspace
 or type a phone number for SMS. Slack with SMS fallback offers both channels,
 subject to sender access. A test goes to one destination and never claims a run.
 
-**Manual only** saves either template without a schedule (empty `sendAt`, disabled).
+**Manual only** saves any template without a schedule (empty `sendAt`, disabled).
 Managers can also run a saved scheduled automation early. POST `/{id}/prepare`
 requests a fresh read. GET `/{id}/review?ticket=…` returns the checklist when ready.
 Migration 3 adds a 15-minute review per manager and automation and records who ran it.
@@ -56,6 +58,7 @@ stay out of this run without changing future schedules.
   default delivery and per-person overrides. Existing reminders keep their phone.
   `automations_runs` keeps the run's day and status. `automations_texts` keeps each
   message, channel, unique request key and any reason for skipping a recipient.
+  Migration 4 renames each saved "Weekly schedule" to "Next week's schedule".
   Communications owns delivery and provides the current outcome.
 
 ## Delivery
@@ -83,8 +86,8 @@ Every minute, a pass checks enabled automations. Times before enabling or resche
 are ignored. A run starts at most once per local day and skips if over 30 minutes late.
 A weekly run already sent for that week is not repeated after changing weekdays.
 The run asks `scheduled_shifts` for a fresh read, waiting up to 15 minutes. A weekly
-send needs all seven days from one read, no unpublished work or backup assignments,
-and at least one included shift. A read cannot detect assignments absent from the
+send needs every day it lists from one read (seven for next week, the days left for
+this week), no unpublished work or backup assignments, and at least one included shift. A read cannot detect assignments absent from the
 source. Turning off an automation while it waits cancels that run.
 
 Only published working shifts and opted-in backups count. A daily reminder uses the
@@ -92,7 +95,8 @@ first regular shift, otherwise the first backup, identified as a backup. A weekl
 message lists all included shifts by date and time, optionally with names and days
 off. The message can contain up to 600 characters before substitution. Both offer
 `{first_name}`. Daily adds `{day}`, `{shift_start}`, `{shift_name}`. Weekly adds
-`{week_dates}` and `{weekly_schedule}`.
+`{week_dates}` and `{weekly_schedule}`. `{week_dates}` reads "Dec 20 - Dec 26", or
+"Dec 26" for a This week's schedule sent on its Saturday.
 
 Requests through `automated_texts` and run completion share a transaction. The
 delivery deadline is two hours after queueing. History distinguishes SMS, Slack

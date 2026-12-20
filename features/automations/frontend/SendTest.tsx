@@ -240,7 +240,9 @@ export function EmployeeTest({
   tabs?: (busy: boolean) => ReactNode;
 }) {
   const { template, id = '', options, message, backups } = draft;
-  const sendAt = template === 'weekly_schedule' && draft.enabled ? draft.sendAt : '';
+  const covers = overview.templates.find((each) => each.id === template)?.covers ?? 'tomorrow';
+  // A daily reminder's test always covers tomorrow; a weekly one's, the week it sends next.
+  const sendAt = covers !== 'tomorrow' && draft.enabled ? draft.sendAt : '';
   const { data, error, refresh } = usePreview(
     message,
     backups,
