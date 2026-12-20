@@ -224,7 +224,7 @@ pub(crate) fn confirm(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
         let run = db.start_automation_run(dsp, &a.id, &plan.day, at)?;
         tenant.exec(
             "UPDATE automations_runs SET manual_by=? WHERE id=?",
-            params![c.auth.user.name(), run.id],
+            params![c.acting.name(), run.id],
         )?;
         for (index, (row, person)) in plan
             .review

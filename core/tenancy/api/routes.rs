@@ -117,7 +117,7 @@ fn open_dsp(db: &Store, user: &User, input: &Input) -> Result<Reply> {
         ""
     };
     if !crate::accounts::browser::read_only(&a) {
-        db.audit_visit(a.user.id.as_str(), c.dsp.id.as_str(), action, previewed)?;
+        db.audit_visit(c.actor(), c.dsp.id.as_str(), action, previewed)?;
     }
     let summary = |role: crate::accounts::api::types::Role| RoleSummary {
         id: role.id,
@@ -136,7 +136,7 @@ fn open_dsp(db: &Store, user: &User, input: &Input) -> Result<Reply> {
     };
     let preferences = db.preferences(
         &c.dsp.id,
-        a.user.id.as_str(),
+        c.actor(),
         crate::accounts::preferences::shown(&c),
     )?;
     Reply::of(&DspView {
@@ -151,6 +151,7 @@ fn open_dsp(db: &Store, user: &User, input: &Input) -> Result<Reply> {
             owner: c.owner,
         },
         preferences,
+        acting: c.acting,
         dsp: c.dsp,
         roles,
     })

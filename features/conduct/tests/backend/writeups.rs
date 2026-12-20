@@ -34,7 +34,7 @@ fn uncertain_copy_and_sign_responses_replay_only_the_same_actors_operation() {
         "conduct_request_conflict"
     );
     let mut other = c.clone();
-    other.auth.user.id = "another-supervisor".into();
+    other.acting.id = "another-supervisor".into();
     assert_eq!(
         copies::keep(&store, &other, &id, 1, &photo, copy_request)
             .unwrap_err()

@@ -147,14 +147,14 @@ pub async fn send(
     let (dsp, at, by, chosen, gif) = (
         c.dsp.id.clone(),
         id.to_owned(),
-        c.auth.user.id.clone(),
+        c.acting.id.clone(),
         photos.to_vec(),
         gif.cloned(),
     );
     // Its photos, and its note, are claimed for it, so another message can't take them as it
     // goes.
     let until = now() + SENDING_MS;
-    let (asked, name) = (written.to_owned(), sender::name(&c.auth.user));
+    let (asked, name) = (written.to_owned(), sender::name(&c.acting));
     let (conversation, uploads, noted, earlier) = state
         .run_scoped(c.dsp.id.clone(), DOMAIN, move |db| {
             begin(db, &dsp, &at, (&by, &name), (&asked, gif), &chosen, until)
@@ -259,7 +259,7 @@ async fn deliver(
         && let Some(ts) = posted(&bot, channel, EVENT, &noted.id, noted.posting_since).await?
     {
         let message = keep(state, dsp, &noted, &ts).await?;
-        live::stopped(state, dsp, None, &conversation.id, &c.auth.user.id);
+        live::stopped(state, dsp, None, &conversation.id, &c.acting.id);
         return Ok(message);
     }
     let mut shown = Vec::new();
@@ -269,7 +269,7 @@ async fn deliver(
         let slack_id = bot.upload(&upload.name, upload.size as u64, bytes).await?;
         shown.push((upload.id.clone(), slack_id, upload.name.clone()));
     }
-    let identity = sender::identity(state, dsp, &conversation.team, &c.auth.user).await;
+    let identity = sender::identity(state, dsp, &conversation.team, &c.acting).await;
     let noted = Noted {
         name: identity.name.clone(),
         photos: shown
@@ -295,7 +295,7 @@ async fn deliver(
     let posted = post(&bot, &args, !shown.is_empty()).await?;
     let ts = posted["ts"].as_str().unwrap_or_default();
     let message = keep(state, &c.dsp.id, &noted, ts).await?;
-    live::stopped(state, &c.dsp.id, None, &conversation.id, &c.auth.user.id);
+    live::stopped(state, &c.dsp.id, None, &conversation.id, &c.acting.id);
     Ok(message)
 }
 /// Keeps the message `noted` as Slack took it, `ts`, waiting its turn at the database rather
@@ -551,7 +551,7 @@ pub async fn upload(
     state
         .run_scoped(c.dsp.id.clone(), DOMAIN, move |db| {
             let c = access.revalidate(db, &c)?;
-            let (dsp, by, size) = (&c.dsp.id, &c.auth.user.id, arrived.size);
+            let (dsp, by, size) = (&c.dsp.id, &c.acting.id, arrived.size);
             let id = files::BYTES.keep(db, dsp, &arrived, || {
                 db.add_communications_upload(dsp, by, &name, &mime, size, &arrived.sha256)
             })?;

@@ -202,7 +202,11 @@ pub struct Auth {
 }
 #[derive(Clone)]
 pub struct Context {
+    /// The session the request came with: who is signed in, and where.
     pub auth: Auth,
+    /// Who is acting in the DSP, as it knows them: whose name what they do there carries, and
+    /// whose own what they keep there is. The account that is signed in.
+    pub acting: PublicUser,
     pub dsp: Dsp,
     pub role: String,
     pub role_name: String,
@@ -235,9 +239,9 @@ impl Context {
     }
 }
 impl Context {
-    /// The member who is acting, for the audit log.
+    /// The id of who is acting, for the audit log and whatever else names them.
     pub fn actor(&self) -> &str {
-        &self.auth.user.id
+        &self.acting.id
     }
     /// Records what the member did in this DSP.
     pub fn audit(&self, db: &Store, action: &str, detail: &str) -> Result<()> {

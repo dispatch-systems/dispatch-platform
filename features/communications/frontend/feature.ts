@@ -48,8 +48,7 @@ export const feature: FrontendFeature = {
       feature: 'communications',
       permission: ({ view }) => can(view, 'communications.use'),
       preload: load,
-      render: ({ session, view }) =>
-        createElement(CommunicationsPage, { view, user: session.user.id }),
+      render: ({ view }) => createElement(CommunicationsPage, { view, user: view.acting.id }),
     },
   ],
   // How the page looks to each member, their own, on Settings' Display page; and the DSP's

@@ -78,8 +78,8 @@ pub(crate) fn add(
                 input.final_kind,
                 input.suspension,
                 input.written_on,
-                c.auth.user.id,
-                c.auth.user.name(),
+                c.acting.id,
+                c.acting.name(),
                 input.statement,
                 input.prior,
                 input.plan,
@@ -180,7 +180,7 @@ pub(crate) fn sign(
         db.exec(
             "UPDATE conduct_writeups SET signed_on=?,signed_by_id=?,signed_by_name=?,signed_at=?,\
              revision=revision+1 WHERE id=?",
-            params![signed_on, c.auth.user.id, c.auth.user.name(), iso(), id],
+            params![signed_on, c.acting.id, c.acting.name(), iso(), id],
         )?;
         operation.record(&db, c, revision + 1)?;
         Ok(())

@@ -28,7 +28,7 @@ export function MessageAlerts({
   notifies.current = notifications;
   const on = sound || notifications;
   const dsp = access.view.dsp.id;
-  const user = access.session.user.id;
+  const user = access.view.acting.id;
   // Pushed to once what they chose is read, not by the defaults before it.
   const pushed = settings && ownDisplay(settings, line.display).notifications && allowed();
   useEffect(() => (sound ? readyOnUse() : undefined), [sound]);

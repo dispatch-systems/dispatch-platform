@@ -63,7 +63,7 @@ pub async fn send(
             body,
             files,
             gif,
-            by: By::Member(c.auth.user.id.clone()),
+            by: By::Member(c.acting.id.clone()),
             line: from,
         };
         let sent = outbox::send(db, &c.dsp.id, &outgoing, now())?;
@@ -72,7 +72,7 @@ pub async fn send(
     })
     .await?;
     phone::live::queued_for(state, &c.dsp.id, Some(&device));
-    live::stopped(state, &c.dsp.id, line, id, &c.auth.user.id);
+    live::stopped(state, &c.dsp.id, line, id, &c.acting.id);
     let (shared, dsp, line) = (state.clone(), c.dsp.id.clone(), line.map(str::to_owned));
     state
         .read(move |db| message(db, &shared, &dsp, line.as_deref(), &sent))
@@ -156,7 +156,7 @@ pub async fn upload(
     let arrived = files::receive(state, &c.dsp.id, photo).await?;
     let asked = c.clone();
     let added = Added {
-        by: c.auth.user.id.clone(),
+        by: c.acting.id.clone(),
         name: name.to_owned(),
         mime: mime.to_owned(),
     };

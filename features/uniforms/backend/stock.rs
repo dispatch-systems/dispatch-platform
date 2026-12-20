@@ -22,7 +22,7 @@ pub(super) fn adjust_uniform(
         if let Some((actor,)) = db.one_as::<(String,)>(
             "SELECT actor_id FROM uniform_events WHERE request_id=?", [request_id],
         )? {
-            ensure(actor == c.auth.user.id.as_str(), "uniform_request_conflict", 409)?;
+            ensure(actor == c.acting.id.as_str(), "uniform_request_conflict", 409)?;
             return db.one_as(
                 "SELECT revision,variant_id,quantity,request_id FROM uniform_events WHERE request_id=? AND variant_id=? AND delta=?",
                 params![request_id,variant,delta],
@@ -44,7 +44,7 @@ pub(super) fn adjust_uniform(
             "INSERT INTO uniform_events \
              (revision,kind,uniform_id,uniform_name,variant_id,fit,size,delta,quantity,actor_id,actor_name,request_id,at) \
              SELECT ?1,'adjusted',?2,?3,id,fit,size,?4,quantity,?5,?6,?7,?8 FROM uniform_variants WHERE id=?9",
-            params![revision,item.0,item.1,delta,c.auth.user.id,actor_name(c),request_id,iso(),variant],
+            params![revision,item.0,item.1,delta,c.acting.id,actor_name(c),request_id,iso(),variant],
         )?;
         db.one_as("SELECT revision,variant_id,quantity,request_id FROM uniform_events WHERE revision=?", [revision])?
             .ok_or_else(|| Error::new("invalid_stored_record", 500))

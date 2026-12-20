@@ -137,7 +137,7 @@ fn points(guesses: usize) -> i64 {
 
 /// The member as every DSP's players see them: their first name and last initial.
 fn short_name(c: &Context) -> String {
-    let user = &c.auth.user;
+    let user = &c.acting;
     match user.last_name.trim().chars().next() {
         Some(initial) => format!("{} {initial}.", user.first_name.trim()),
         None => user.first_name.trim().to_owned(),
@@ -176,7 +176,7 @@ pub(crate) fn day(db: &Store, c: &Context) -> Result<Wordy> {
 
 /// The member's `day` so far.
 fn on(db: &Store, c: &Context, day: String) -> Result<Wordy> {
-    let guessed = db.wordy_guesses(&c.dsp.id, &c.auth.user.id, &day)?;
+    let guessed = db.wordy_guesses(&c.dsp.id, &c.acting.id, &day)?;
     played(db, day, guessed)
 }
 
@@ -222,9 +222,9 @@ fn play(
     let now = played(db, so_far.day, after.clone())?;
     let kept = db.keep_wordy_turn(&Turn {
         dsp: &c.dsp.id,
-        user: &c.auth.user.id,
+        user: &c.acting.id,
         name: &short_name(c),
-        ranked: c.auth.scope.is_some(),
+        ranked: !c.acting.platform_owner,
         day: &now.day,
         yesterday: &day_before(&now.day)?,
         before: &before,
@@ -270,7 +270,7 @@ fn standings(
         within: own.then_some(c.dsp.id.as_str()),
         yesterday: &yesterday,
         dsp: &c.dsp.id,
-        user: &c.auth.user.id,
+        user: &c.acting.id,
     })?;
     // Each player's DSP by its short code, read once a DSP.
     let mut codes: HashMap<String, String> = HashMap::new();
@@ -285,7 +285,7 @@ fn standings(
             }
         };
         rows.push(WordyRank {
-            you: player.dsp == c.dsp.id && player.user == c.auth.user.id,
+            you: player.dsp == c.dsp.id && player.user == c.acting.id,
             rank: player.rank,
             name: player.name,
             dsp,
@@ -294,7 +294,7 @@ fn standings(
         });
     }
     Ok(WordyLeaderboard {
-        mine: db.wordy_standing(&c.dsp.id, &c.auth.user.id, &yesterday)?,
+        mine: db.wordy_standing(&c.dsp.id, &c.acting.id, &yesterday)?,
         rows,
     })
 }
