@@ -60,6 +60,11 @@ its default, keeping its row without a value so no revision is made twice. Pendi
 with the session that made them. Theirs alone and that DSP's alone, not audited, expiring no view, and deleted with
 their account.
 
+A request in a DSP carries two people, the same one unless core says otherwise: the session's
+(`Context.auth`), who is signed in, which only core reads; and who is acting (`Context.acting`,
+`actor()` for their id, `DspView.acting` in a page), whose name what they do there carries and
+whose own what they keep there is. A feature names only the second (`app/tests/rules/acting.test.ts`).
+
 Work done for someone without a request of theirs, such as telling them of something new, asks
 `Store::may` whether they would hold a permission at a DSP now, signed in at the address they
 used: their account active and admitted in that address's directory, and their access built as a
