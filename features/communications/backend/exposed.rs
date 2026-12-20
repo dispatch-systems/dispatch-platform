@@ -11,6 +11,14 @@ pub(crate) struct Exposed;
 pub(crate) static EXPOSED: Exposed = Exposed;
 
 impl AutomatedTexts for Exposed {
+    fn progress(
+        &self,
+        db: &Store,
+        dsp: &str,
+        automation: &str,
+    ) -> Result<std::collections::HashMap<String, dispatch_communications_contract::Progress>> {
+        super::progress::progress(db, dsp, automation)
+    }
     fn ask_audited(
         &self,
         db: &Store,

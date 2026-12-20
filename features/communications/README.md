@@ -606,10 +606,15 @@ queues a text for a phone.
   once however often it's asked for, so asking again after a restart sends no second. Every
   minute's upkeep (`backend/automated.rs`) hands what waits to the phone each was asked from,
   one of the DSP's connected phones of any line, and never to another, the earliest asked first,
-  while that phone is online and its line on: twenty message parts' worth a phone a pass, under
-  the thirty a minute Android sends before it asks its owner,
-  leaving room for what members write (a part is 160 characters, 153 of a longer text, or 70 and
-  67 where any is outside ASCII). Handed, it's a text like any other, queued and filed in that
+  while that phone is online and its line on. Each phone takes one at a time, at least four
+  seconds apart, with at most fifteen estimated SMS parts in a rolling minute including recent
+  replies. Relay rejects a message that exceeds the allowance even on an idle phone.
+  A waiting reply or an unreported attempt
+  holds the queue. Each phone’s latest failure and pause deadline are kept in
+  `phones_sms_pauses` when Dispatch receives the report. Consecutive failures slow the next
+  handoff by 30, 60 or 120 seconds. A successful new send clears the pause. Relay checks
+  the actual split and its own limit before sending, keeps room for replies and never converts
+  an automated text to MMS because the phone is busy. Handed, it's queued and filed in that
   write, on its phone's line, expiring as a member's does; its
   sender is its automation (`phones_texts.automation`, by the ID its feature gave it), shown
   under the name it was asked with, by an automation's mark in place of a face. One its phone
@@ -649,12 +654,14 @@ in their own direct message with the app, and their answers come back together.
 - **Writing it:** as in a conversation, photos too, sent with Send to and how many it goes to.
   Whom it's to and what's written are kept while another is open, and Message a group comes back
   to them, until it's sent.
-- **Sending:** in the background, one at a time, at most one a second in each workspace, as Slack
-  asks of an app posting messages (`chat:write`), in each person's direct message, opened first if
+- **Sending:** in the background, sharing a two-second interval per workspace with automated DMs.
+  Dispatcher replies take priority. Each message goes to Slack (`chat:write`), in each person's direct message, opened first if
   need be (`im:write`), under the sender's full name and photo as an answer goes
   (`chat:write.customize`), its photos uploaded once to each workspace (`files:write`). Slack
-  asking Dispatch to slow down (429, Retry-After) is waited out as long as it says, up to two
-  minutes, and beyond that tried again two minutes later; one to a workspace where Slack needs
+  sets a cooldown for the affected method in that workspace (429, Retry-After). A throttled
+  DM open goes back into the queue until that cooldown ends, so existing DMs can still receive
+  posts. Each idle workspace wakes for its earliest queued retry, even between maintenance
+  passes. Other background calls wait up to two minutes. A message to a workspace where Slack needs
   updating or reconnecting waits, uncounted, five minutes at a time; a try that fails is tried
   again after a minute, five and fifteen, then given up; one to a workspace where Dispatch Phone
   no longer works, or someone no longer in it, isn't sent at all. None goes out more than two

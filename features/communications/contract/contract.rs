@@ -45,8 +45,26 @@ pub enum Request<'a> {
     Slack(ChatAsked<'a>),
 }
 
+/// Remaining time and current constraints for one pending message.
+#[derive(Default)]
+pub struct Progress {
+    pub seconds: i64,
+    pub offline: bool,
+    pub slowed: bool,
+}
+
 /// Sends a DSP's automated texts and private messages, and says how each went.
 pub trait AutomatedTexts: Send + Sync {
+    /// Pending delivery estimates by request key. No recipient details cross this boundary.
+    fn progress(
+        &self,
+        _db: &Store,
+        _dsp: &str,
+        _automation: &str,
+    ) -> Result<std::collections::HashMap<String, Progress>> {
+        Ok(Default::default())
+    }
+
     /// Queue once, holding delivery until the platform audit commits. Call outside a
     /// transaction. Only a new request invokes the caller's platform audit write.
     fn ask_audited(

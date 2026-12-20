@@ -63,6 +63,20 @@ const EVENT: &str = "dispatch_reply";
 /// How a failure is reported.
 const FAILED: &str = "communications_reply_failed";
 
+/// Admission to a Slack method can wait behind another request or a cooldown.
+/// Check the dispatcher's access again immediately before each external call.
+fn dispatcher(state: &Arc<State>, c: &Context, access: Dsp, team: &str) -> Bot {
+    let (caller, workspace) = (c.clone(), team.to_owned());
+    Bot::new(state, &c.dsp.id, team).before_call(move |db| {
+        let current = access.revalidate(db, &caller)?;
+        ensure(
+            kit::workspaces_on(db, &current.dsp.id, ID)?.contains(&workspace),
+            "communications_off",
+            409,
+        )
+    })
+}
+
 /// Opens a direct message with the workspace `team`'s member `user`, for the member `c` to
 /// message them first: their conversation, made if it's new.
 pub async fn open(
@@ -90,7 +104,7 @@ pub async fn open(
         .await?;
     let channel = match kept {
         Some(kept) => kept.channel,
-        None => opened(&Bot::new(state, &c.dsp.id, team), user).await?,
+        None => opened(&dispatcher(state, c, access, team), user).await?,
     };
     let (shared, c, team, user) = (state.clone(), c.clone(), team.to_owned(), user.to_owned());
     state
@@ -239,7 +253,7 @@ async fn deliver(
     (noted, earlier): (Noted, bool),
 ) -> Result<Message> {
     let dsp = c.dsp.id.as_str();
-    let bot = Bot::new(state, dsp, &conversation.team);
+    let bot = dispatcher(state, c, access, &conversation.team);
     let channel = &conversation.channel;
     if earlier
         && let Some(ts) = posted(&bot, channel, EVENT, &noted.id, noted.posting_since).await?

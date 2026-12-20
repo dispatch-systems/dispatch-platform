@@ -152,16 +152,25 @@ class StoredSendsTest {
     }
 
     @Test
-    fun keepsTheSmsPartsCountAcrossARestart() = runTest {
+    fun keepsTheSmsPartsAcrossAnUpgradeAndARestartDuringTheRadioCall() = runTest {
         val folder = Files.createTempDirectory("texts").toFile()
         try {
             val file = File(folder, TextsDatabase.NAME)
+            earlierDatabase(file, 3, "INSERT INTO sms_parts VALUES ('reply', 1, $AT, 2)")
             fileDatabase(file).run {
-                sends().run { handed(start(Send("long", 1, "+14255550199", "Hi", AT)), 3, true, AT) }
+                val send = sends().start(Send("long", 1, "+14255550199", "Hi", AT))
+                sends().handed(send, 3, true, AT, automated = true)
                 close()
             }
             fileDatabase(file).run {
-                assertEquals(3, sends().smsParts(AT))
+                // Only the interrupted send needs a conservative timestamp on recovery.
+                sends().stampSms(AT + 5_000)
+                sends().stampSms(AT + 6_000)
+                assertEquals(5, sends().smsParts(AT))
+                assertEquals(
+                    setOf(SmsParts("reply", 1, AT, 2), SmsParts("long", 1, AT + 5_000, 3, automated = true)),
+                    sends().recentSms(AT).toSet(),
+                )
                 close()
             }
         } finally {

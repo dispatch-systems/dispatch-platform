@@ -333,7 +333,7 @@ pub fn run(root: &Path, now: SystemTime, runner: &dyn Runner) -> Result<()> {
         "Review: {}",
         match &progress {
             Progress::NotStarted => "not started".to_owned(),
-            Progress::Prepared(pass) => format!("pass {pass} is with its reviewers"),
+            Progress::Prepared(pass) => format!("pass {pass} is with its reviewer"),
             Progress::Answering(pass) => format!("pass {pass}'s findings are being answered"),
             Progress::Recorded {
                 pass, done: true, ..

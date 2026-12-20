@@ -302,13 +302,24 @@ pub fn history(db: &Store, dsp: &str, automation: &str) -> Result<History> {
     db.automation(dsp, automation)?;
 
     let mut runs = Vec::new();
+    let mut progress = None;
     for run in db.automation_runs(dsp, automation, MOST_RUNS)? {
         let kept = db.automation_texts(dsp, &run.id)?;
         let mut went = results(db, dsp, automation, &kept)?;
+        let active = |outcome: &Outcome| matches!(outcome, Outcome::Waiting | Outcome::Sending);
+        if progress.is_none()
+            && went.values().any(active)
+            && let Some(sender) = texts::for_dsp(db, dsp)?
+        {
+            progress = Some(sender.progress(db, dsp, automation)?);
+        }
+        let mut eta_seconds = None;
+        let mut stalled = false;
         let texts = kept
             .into_iter()
             .map(|text| {
-                let (outcome, reason) = match (text.left_out.as_deref(), went.remove(&text.key)) {
+                let (outcome, mut reason) = match (text.left_out.as_deref(), went.remove(&text.key))
+                {
                     (Some("no_number"), _) => (TextOutcome::NoNumber, None),
                     (Some(why), _) => (TextOutcome::Refused, Some(why.to_owned())),
                     (None, None) => (TextOutcome::Unknown, None),
@@ -318,6 +329,26 @@ pub fn history(db: &Store, dsp: &str, automation: &str) -> Result<History> {
                     (None, Some(Outcome::Delivered)) => (TextOutcome::Delivered, None),
                     (None, Some(Outcome::Failed(why))) => (TextOutcome::Failed, Some(why)),
                 };
+                if matches!(outcome, TextOutcome::Waiting | TextOutcome::Sending) {
+                    if let Some(estimate) = progress.as_ref().and_then(|rows| rows.get(&text.key)) {
+                        eta_seconds = Some(eta_seconds.unwrap_or(0).max(estimate.seconds as usize));
+                        if estimate.offline {
+                            stalled = true;
+                            reason = Some("waiting_for_phone".into());
+                        } else if estimate.slowed {
+                            reason = Some(
+                                if text.channel == "slack" {
+                                    "slack_slowed"
+                                } else {
+                                    "phone_slowed"
+                                }
+                                .into(),
+                            );
+                        }
+                    } else {
+                        stalled = true;
+                    }
+                }
                 SentText {
                     name: text.name,
                     body: text.body,
@@ -328,6 +359,7 @@ pub fn history(db: &Store, dsp: &str, automation: &str) -> Result<History> {
             })
             .collect();
         runs.push(Run {
+            eta_seconds: if stalled { None } else { eta_seconds },
             manual_by: run.manual_by,
             id: run.id,
             day: run.day,
