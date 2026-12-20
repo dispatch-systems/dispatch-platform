@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { demo, fixture } from '../../../../core/shell/tests/support/support.js';
 import type { Wordy } from '../../api/generated/Wordy.js';
 import type { GamesLibrary } from '../../api/generated/GamesLibrary.js';
+import type { WordyLeaderboard } from '../../api/generated/WordyLeaderboard.js';
 
 /** A server with the owner looking at Northline, and a member there no role lets play. */
 async function setup() {
@@ -12,7 +13,7 @@ async function setup() {
   const view: string = (await owner.select(north.id)).token;
   const member = await f.client(demo.member);
   await member.select(north.id);
-  return { f, owner, member, view };
+  return { f, owner, member, north, view };
 }
 
 test("a game's page answers a member who may play, under rules of its own that only its own address may frame", async (t) => {
@@ -93,4 +94,54 @@ test('a member is told a game is new to them once, whichever screen asks first',
 
   assert.equal((await owner.post(introduced, { game: 'nothing' })).status, 400);
   assert.equal((await member.post(introduced, { game: 'wordy' })).status, 403);
+});
+
+test("Wordy's leaderboard shows those who may play a player's name, DSP and score, until their account is removed", async (t) => {
+  const { f, owner, member, north } = await setup();
+  t.after(f.close);
+  const board = '/api/dsp/games/wordy/leaderboard';
+  const all = `${board}?period=all&scope=all`;
+  assert.equal((await member.get(all)).status, 403);
+  assert.equal((await owner.get(`${board}?period=week&scope=all`)).status, 400);
+  assert.equal((await owner.get(`${board}?period=all`)).status, 400);
+
+  const role = await owner.post('/api/dsp/roles', { name: 'Player', permissions: ['games.play'] });
+  const members = (await owner.get('/api/dsp/members')).value;
+  const memberId = members.find((m: { email: string }) => m.email === demo.member).id;
+  await owner.post(`/api/dsp/members/${memberId}`, { role: role.value.id });
+  // A change of role ends every view of the DSP, which each then opens anew.
+  await member.select(north.id);
+  await owner.select(north.id);
+
+  // The member misses the day, with six words that are never a day's word.
+  const guess = '/api/dsp/games/wordy/guess';
+  const { day }: Wordy = await member.read('/api/dsp/games/wordy/today');
+  for (const [turn, word] of ['aurei', 'aures', 'auric', 'auris', 'aurum', 'auxin'].entries()) {
+    const played = await member.post(guess, { word, day, turn });
+    assert.equal(played.status, 200, played.body);
+  }
+  const theirs = (at: WordyLeaderboard) => at.rows.filter((row) => row.name === 'Jordan E.');
+  for (const period of ['today', 'month', 'all']) {
+    const shown: WordyLeaderboard = await member.read(`${board}?period=${period}&scope=dsp`);
+    assert.deepEqual(shown.mine, { streak: 0, bestStreak: 0, played: 1, points: 0 });
+    // Nothing else of them is in a row: no email, and no ID of theirs or their DSP's.
+    const { rank, ...row } = theirs(shown)[0]!;
+    assert.deepEqual(row, { name: 'Jordan E.', dsp: 'nll', points: 0, streak: 0, you: true });
+    assert.ok(rank >= 1, `${period}: ranked ${rank}`);
+  }
+
+  // A platform owner looking into the DSP sees them, and plays unranked.
+  const unranked = await owner.post(guess, { word: 'aurei', day, turn: 0 });
+  assert.equal(unranked.status, 200, unranked.body);
+  const seen: WordyLeaderboard = await owner.read(all);
+  assert.equal(seen.mine.played, 1);
+  assert.deepEqual(
+    seen.rows.map((row) => row.you),
+    seen.rows.map(() => false),
+  );
+  assert.equal(theirs(seen).length, 1);
+
+  assert.equal((await owner.post(`/api/dsp/members/${memberId}`, { role: null })).status, 200);
+  await owner.select(north.id);
+  assert.deepEqual(theirs(await owner.read(all)), []);
 });

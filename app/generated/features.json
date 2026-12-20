@@ -974,7 +974,7 @@
       },
       "cached": [],
       "commands": null,
-      "demo": false,
+      "demo": true,
       "domains": [
         "games"
       ],
@@ -988,7 +988,8 @@
         "POST /api/dsp/games/introduced",
         "GET /api/dsp/games/frames/{frame}",
         "GET /api/dsp/games/wordy/today",
-        "POST /api/dsp/games/wordy/guess"
+        "POST /api/dsp/games/wordy/guess",
+        "GET /api/dsp/games/wordy/leaderboard"
       ],
       "exposes": [],
       "env": [],
@@ -998,11 +999,12 @@
     "mandatory": false,
     "tables": {
       "dsp": [
-        "games_introduced",
-        "games_wordy"
+        "games_introduced"
       ],
       "platform": [
-        "games_wordy_days"
+        "games_wordy_days",
+        "games_wordy_players",
+        "games_wordy_plays"
       ]
     },
     "subfeatures": []

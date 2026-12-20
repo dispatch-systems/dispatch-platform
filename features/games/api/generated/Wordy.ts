@@ -7,7 +7,7 @@ import type { WordyOutcome } from "./WordyOutcome";
  */
 export type Wordy = {
 /**
- * The DSP's day, YYYY-MM-DD.
+ * Wordy's day, the same at every DSP, YYYY-MM-DD.
  */
 day: string,
 /**

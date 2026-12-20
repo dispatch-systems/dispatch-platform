@@ -24,6 +24,7 @@ pub fn routes() -> Vec<Route> {
             Reply::of(&wordy::day(db, c)?)
         }),
         write("/api/dsp/games/wordy/guess", PLAY, guess).changes(DOMAIN),
+        read("/api/dsp/games/wordy/leaderboard", PLAY, leaderboard),
     ]
 }
 
@@ -67,4 +68,15 @@ fn guess(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
         v::text(&input.body, "day", 10, 10)?,
         turn as usize,
     )?)
+}
+
+fn leaderboard(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
+    v::fields(&input.query, &["period", "scope"])?;
+    let period = match v::choice(&input.query, "period", &["today", "month", "all"])? {
+        "today" => wordy::Period::Today,
+        "month" => wordy::Period::Month,
+        _ => wordy::Period::AllTime,
+    };
+    let own = v::choice(&input.query, "scope", &["all", "dsp"])? == "dsp";
+    Reply::of(&wordy::leaderboard(db, c, period, own)?)
 }

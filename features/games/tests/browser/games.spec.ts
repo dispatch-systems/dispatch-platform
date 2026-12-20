@@ -1,6 +1,29 @@
+import type { Page } from '@playwright/test';
 import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
 
 // The seeded DSP has every feature switched on, and its owner holds every permission.
+
+/**
+ * Holds the answer to whether a game is new to the member: `asked` once the page has asked,
+ * and `answer` lets it through and waits for the library the page then reads again.
+ */
+function heldIntroduction(page: Page) {
+  let through!: () => Promise<void>;
+  const asked = new Promise<void>((held) => {
+    void page.route('**/api/dsp/games/introduced', (route) => {
+      through = () => route.continue();
+      held();
+    });
+  });
+  const answer = async () => {
+    const taken = page.waitForResponse(
+      (read) => read.url().endsWith('/api/dsp/games') && read.request().method() === 'GET',
+    );
+    await through();
+    await taken;
+  };
+  return { asked, answer };
+}
 
 test('a member opens a game from the library, is shown how to play it once, and plays it from the keyboard', async ({
   page,
@@ -46,13 +69,7 @@ test('how to play, read before the game finds the member new to it, does not ope
   await openDsp(page, 'Summit Delivery');
   await page.getByRole('link', { name: 'Games', exact: true }).click();
   // Whether this is their first time is still on its way as they ask for it themselves.
-  let answer!: () => Promise<void>;
-  const asked = new Promise<void>((held) => {
-    void page.route('**/api/dsp/games/introduced', (route) => {
-      answer = () => route.continue();
-      held();
-    });
-  });
+  const { asked, answer } = heldIntroduction(page);
   await page.getByRole('button', { name: 'Wordy' }).click();
   await asked;
   const guide = page.getByRole('dialog', { name: 'How to play' });
@@ -62,10 +79,76 @@ test('how to play, read before the game finds the member new to it, does not ope
   await expect(guide).toBeHidden();
 
   // The answer comes, and the library is read again once the page has taken it.
-  const taken = page.waitForResponse(
-    (read) => read.url().endsWith('/api/dsp/games') && read.request().method() === 'GET',
-  );
   await answer();
-  await taken;
   await expect(guide).toBeHidden();
+});
+
+test('how to play, come by itself while the leaderboard is open, waits for it to close', async ({
+  page,
+}) => {
+  await login(page);
+  await openDsp(page, 'Summit Delivery');
+  await page.getByRole('link', { name: 'Games', exact: true }).click();
+  const { asked, answer } = heldIntroduction(page);
+  await page.getByRole('button', { name: 'Wordy' }).click();
+  await asked;
+  await page.getByRole('button', { name: 'Leaderboard' }).click();
+  const board = page.getByRole('dialog', { name: 'Leaderboard' });
+  await expect(board).toBeVisible();
+
+  // It is their first time, the answer says: one dialog has the keyboard, the one they opened.
+  await answer();
+  const guide = page.getByRole('dialog', { name: 'How to play' });
+  await expect(guide).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(board).toBeHidden();
+  await expect(guide).toBeVisible();
+});
+
+test("a member opens Wordy's leaderboard from the game, and picks its days and players", async ({
+  page,
+}) => {
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Games', exact: true }).click();
+  await page.getByRole('button', { name: 'Wordy' }).click();
+  const guide = page.getByRole('dialog', { name: 'How to play' });
+  await expect(guide).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(guide).toBeHidden();
+
+  await page.getByRole('button', { name: 'Leaderboard' }).click();
+  const board = page.getByRole('dialog', { name: 'Leaderboard' });
+  await expect(board.getByText('Best streak')).toBeVisible();
+  for (const chosen of ['Today', 'My DSP'])
+    await expect(board.getByRole('button', { name: chosen })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+
+  // Their own DSP's players at first: the four made-up ones a seeded DSP with demo data has.
+  await board.getByRole('button', { name: 'All time' }).click();
+  const players = board.getByRole('listitem');
+  await expect(players).toHaveCount(4);
+  await expect(players.filter({ hasText: 'nll' })).toHaveCount(4);
+  // Then every DSP's.
+  await board.getByRole('button', { name: 'All DSPs' }).click();
+  await expect(board.getByRole('button', { name: 'All DSPs' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(players).toHaveCount(8);
+
+  // Offline, a choice shows nothing of the one before it: its own players can't be read.
+  await page.context().setOffline(true);
+  await board.getByRole('button', { name: 'My DSP' }).click();
+  await expect(board.getByRole('status')).toContainText('offline');
+  await expect(players).toHaveCount(0);
+  await page.context().setOffline(false);
+  await expect(players).toHaveCount(4);
+
+  // Closed, the game has the keyboard again.
+  await page.keyboard.press('Escape');
+  await expect(board).toBeHidden();
+  await expect(page.locator('iframe[title="Wordy"]')).toBeFocused();
 });
