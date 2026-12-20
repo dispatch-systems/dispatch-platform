@@ -2,6 +2,7 @@ import {
   Fragment,
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -223,10 +224,21 @@ export function Shell({
   }, [mobile]);
   useFocusTrap(drawer, { active: mobile, onEscape: () => setMobile(false) });
   const close = () => setMobile(false);
-  // The button that opens the drawer: in the bar, or in the heading of a page that takes its place.
+  // The button that opens the drawer: in the bar, or in the heading of a page that takes the
+  // bar's place, which holds it while it's drawn.
+  const [holders, setHolders] = useState<ReadonlySet<object>>(() => new Set());
+  const headed = holders.size > 0;
+  const held = useCallback((part: object, holds: boolean) => {
+    setHolders((now) => {
+      const next = new Set(now);
+      if (holds) next.add(part);
+      else next.delete(part);
+      return next;
+    });
+  }, []);
   const menu = useMemo(
-    () => ({ open: () => setMobile(true), viewing: Boolean(viewing) }),
-    [viewing],
+    () => ({ open: () => setMobile(true), viewing: Boolean(viewing), held }),
+    [viewing, held],
   );
   // The list the sidebar shows: as a page opens, the sidebar of pages it is under, or else the
   // app's; then whichever the person opens, or goes back to, the page staying open.
@@ -503,7 +515,7 @@ export function Shell({
       </aside>
       <AppMenu.Provider value={menu}>
         <div
-          className={['main-area', filled && 'fills', covered && 'covered']
+          className={['main-area', filled && 'fills', covered && 'covered', headed && 'headed']
             .filter(Boolean)
             .join(' ')}
           inert={mobile}
@@ -521,7 +533,7 @@ export function Shell({
           {/* What runs on every page of the DSP open, anew for another, a banner atop the page. */}
           {view && <Watchers key={view.dsp.id} session={session} view={view} />}
           <header className="topbar">
-            <MenuButton />
+            {!headed && <MenuButton />}
             {pending && (
               <span className="navigation-progress" role="status">
                 Opening page…

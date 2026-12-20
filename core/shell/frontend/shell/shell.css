@@ -244,13 +244,10 @@
   }
   /* A page's heading takes the bar's place (`Header`), the button that opens the sidebar before
      its title where the bar had it: the bar keeps no room, and says a page is opening over it. */
-  .main-area:has(.bar-heading > .mobile-menu) > .topbar {
+  .main-area.headed > .topbar {
     height: 0;
   }
-  .main-area:has(.bar-heading > .mobile-menu) > .topbar > .mobile-menu {
-    display: none;
-  }
-  .main-area:has(.bar-heading > .mobile-menu) > .topbar > .navigation-progress {
+  .main-area.headed > .topbar > .navigation-progress {
     position: absolute;
     top: 4px;
     left: 50%;
@@ -261,7 +258,7 @@
     background: var(--card);
     transform: translateX(-50%);
   }
-  .main-area:has(.bar-heading > .mobile-menu) > .page-container {
+  .main-area.headed > .page-container {
     padding-top: 0;
   }
   /* What's open takes the bar's place (`useCoversBar`), from the top of the window. */
