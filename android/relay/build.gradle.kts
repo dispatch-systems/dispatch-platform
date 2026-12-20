@@ -40,19 +40,17 @@ android {
     }
 
     // One app for each server: Dev's to test, Production's for DSPs, each beside the other on a
-    // phone. Production's pairs only with its DSPs, https://<code>.dspdispatch.com; Dev's only with
-    // DSPs elsewhere (`Server`).
-    defaultConfig.buildConfigField("String", "PRODUCTION_DOMAIN", "\"dspdispatch.com\"")
+    // phone. Each pairs only with its own server's DSPs, https://<code>.<its domain> (`Server`).
     flavorDimensions += "server"
     productFlavors {
         create("dev") {
             dimension = "server"
             applicationIdSuffix = ".dev"
-            buildConfigField("boolean", "PRODUCTION", "false")
+            buildConfigField("String", "SERVER_DOMAIN", "\"dillonlille.com\"")
         }
         create("production") {
             dimension = "server"
-            buildConfigField("boolean", "PRODUCTION", "true")
+            buildConfigField("String", "SERVER_DOMAIN", "\"dspdispatch.com\"")
         }
     }
 

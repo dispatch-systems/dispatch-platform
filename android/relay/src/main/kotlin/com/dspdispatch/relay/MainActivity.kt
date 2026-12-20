@@ -24,6 +24,7 @@ import com.dspdispatch.relay.texts.Today
 import com.dspdispatch.relay.ui.CameraScreen
 import com.dspdispatch.relay.ui.ConnectedScreen
 import com.dspdispatch.relay.ui.Page
+import com.dspdispatch.relay.ui.PairScreen
 import com.dspdispatch.relay.ui.RemovedScreen
 import com.dspdispatch.relay.ui.ScanScreen
 import com.dspdispatch.relay.ui.SetupScreen
@@ -35,7 +36,8 @@ import kotlinx.coroutines.launch
 /**
  * The app's one screen at a time: pairing while unpaired or removed, then Set up and its guided
  * walk, then the relay's state, from which a step undone is walked again. A pairing link opens it
- * too, as the phone's own camera app offers one from the code's QR.
+ * too, as the phone's own camera app offers one from the code's QR, and pairs once the person
+ * confirms the DSP's address: any web page or text can hold such a link.
  */
 class MainActivity : ComponentActivity() {
     private var scanning by mutableStateOf(false)
@@ -43,6 +45,9 @@ class MainActivity : ComponentActivity() {
 
     /** A link read while the app asks to read the phone's number, which goes with pairing. */
     private var waiting: PairingLink? = null
+
+    /** A link that opened the app, waiting on the person to confirm its DSP. */
+    private var offered by mutableStateOf<PairingLink?>(null)
 
     private val numberThenPair = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         waiting?.let(relay::pair)
@@ -58,6 +63,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         scanning = savedInstanceState?.getBoolean(SCANNING) ?: false
         waiting = savedInstanceState?.getString(WAITING)?.let(PairingLink::parse)
+        offered = savedInstanceState?.getString(OFFERED)?.let(PairingLink::parse)
         if (savedInstanceState == null) opened(intent)
         // Android's confirmation of an update it won't install without the person, shown while the app is.
         lifecycleScope.launch {
@@ -80,6 +86,7 @@ class MainActivity : ComponentActivity() {
             val pairing = attempt == Attempt.Pairing
             val problem = (attempt as? Attempt.Failed)?.problem
             val now = standing
+            val offer = offered
             // A walk kept from before Android ended the app shows once the steps are checked again.
             val place = items?.let { walk?.at(it) }
             when {
@@ -95,6 +102,7 @@ class MainActivity : ComponentActivity() {
                     mmsWhenBusy,
                     relay.texts.mmsWhenBusy::set,
                 )
+                offer != null -> PairScreen(offer.address, ::confirm) { offered = null }
                 scanning && !cameraAllowed -> CameraScreen(::askForCamera) { scanning = false }
                 scanning -> ScanScreen(::read) { scanning = false }
                 now is Standing.Removed -> RemovedScreen(now.dsp, ::scan, pairing, problem)
@@ -116,6 +124,7 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         outState.putBoolean(SCANNING, scanning)
         waiting?.let { outState.putString(WAITING, it.text) }
+        offered?.let { outState.putString(OFFERED, it.text) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -129,7 +138,7 @@ class MainActivity : ComponentActivity() {
 
     private fun opened(intent: Intent) {
         if (intent.action == Notifications.UPDATE) return update()
-        intent.data?.toString()?.let(::read)
+        intent.data?.toString()?.let(::offer)
     }
 
     /**
@@ -152,11 +161,31 @@ class MainActivity : ComponentActivity() {
 
     private fun askForCamera() = camera.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.READ_PHONE_NUMBERS))
 
-    /** What a QR code or a link held: pairs with the DSP it names, if this build pairs with it. */
+    /** What the app's scanner read: pairs with the DSP it names, if this build pairs with it. */
     private fun read(text: String) {
-        if (relay.attempting.value == Attempt.Pairing || relay.pairings.standing.value is Standing.Pairing) return
+        if (busy()) return
         scanning = false
-        val link = relay.read(text) ?: return
+        relay.read(text)?.let(::pair)
+    }
+
+    /** What a link that opened the app held: asks to pair with the DSP it names, if this build pairs with it. */
+    private fun offer(text: String) {
+        if (busy()) return
+        scanning = false
+        relay.again()
+        offered = relay.read(text)
+    }
+
+    /** The person confirmed the offered link's DSP. */
+    private fun confirm() {
+        val link = offered ?: return
+        offered = null
+        if (!busy()) pair(link)
+    }
+
+    private fun busy() = relay.attempting.value == Attempt.Pairing || relay.pairings.standing.value is Standing.Pairing
+
+    private fun pair(link: PairingLink) {
         if (allowed(Manifest.permission.READ_PHONE_NUMBERS)) {
             relay.pair(link)
         } else {
@@ -171,5 +200,6 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val SCANNING = "scanning"
         const val WAITING = "waiting"
+        const val OFFERED = "offered"
     }
 }

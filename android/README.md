@@ -54,7 +54,7 @@ One app for each server, from the same source and the same commit:
 
 | Build        | App ID                      | Name                    | Pairs with                       |
 | ------------ | --------------------------- | ----------------------- | -------------------------------- |
-| `dev`        | `com.dspdispatch.relay.dev` | DSP Dispatch: Relay Dev | DSPs anywhere but Production's   |
+| `dev`        | `com.dspdispatch.relay.dev` | DSP Dispatch: Relay Dev | `https://<code>.dillonlille.com` |
 | `production` | `com.dspdispatch.relay`     | DSP Dispatch: Relay     | `https://<code>.dspdispatch.com` |
 
 Each version reaches Dev first, to test; Production serves it only once a release includes it.
