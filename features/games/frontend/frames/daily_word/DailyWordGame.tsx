@@ -71,6 +71,20 @@ export function DailyWordGame({ server }: { server: GameServer }) {
   const rows = Array.from({ length: day.limit }, (_, row) => day.guesses[row]);
   return (
     <main className="daily-word">
+      <p
+        className={`daily-word-said${fresh === undefined || playing ? '' : ' fresh'}`}
+        role="status"
+      >
+        {day.outcome === 'solved' ? (
+          'Solved'
+        ) : day.outcome === 'missed' ? (
+          <>
+            The word was <strong>{day.answer}</strong>
+          </>
+        ) : (
+          said
+        )}
+      </p>
       <div className="daily-word-board">
         {rows.map((guess, row) => {
           const open = !guess && row === day.guesses.length && playing;
@@ -98,20 +112,6 @@ export function DailyWordGame({ server }: { server: GameServer }) {
           );
         })}
       </div>
-      <p
-        className={`daily-word-said${fresh === undefined || playing ? '' : ' fresh'}`}
-        role="status"
-      >
-        {day.outcome === 'solved' ? (
-          'Solved'
-        ) : day.outcome === 'missed' ? (
-          <>
-            The word was <strong>{day.answer}</strong>
-          </>
-        ) : (
-          said
-        )}
-      </p>
       <div className="daily-word-keys">
         {KEYS.map((letters, row) => (
           <div key={letters}>
