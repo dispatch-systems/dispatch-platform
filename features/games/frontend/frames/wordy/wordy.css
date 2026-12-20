@@ -276,7 +276,7 @@
 }
 /* How it is played: a word for each mark, and what the mark means beneath it. */
 .wordy-guide {
-  --cell: 36px;
+  --cell: 44px;
   display: grid;
   gap: 16px;
 }

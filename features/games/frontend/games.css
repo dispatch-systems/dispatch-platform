@@ -24,6 +24,11 @@
   font-size: 15px;
   font-weight: 600;
 }
+.games-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .games-frame {
   flex: 1;
   width: 100%;

@@ -105,15 +105,17 @@ function Playing({ view, game, close }: { view: DspView; game: Game; close: () =
   return (
     <>
       <Header title={game.name}>
-        {HowToPlay && (
-          <button type="button" onClick={() => setGuided(true)}>
-            How to play
+        <div className="games-actions">
+          {HowToPlay && (
+            <button type="button" onClick={() => setGuided(true)}>
+              How to play
+            </button>
+          )}
+          <button type="button" onClick={close}>
+            <ArrowLeft size={16} />
+            Games
           </button>
-        )}
-        <button type="button" onClick={close}>
-          <ArrowLeft size={16} />
-          Games
-        </button>
+        </div>
       </Header>
       <Frame
         key={game.id}
