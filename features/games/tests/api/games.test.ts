@@ -24,11 +24,12 @@ test("a game's page answers a member who may play, under rules of its own that o
   const { 'x-dispatch-view': _, ...framed } = owner.headers;
   const named = `${page}?view=${encodeURIComponent(view)}`;
 
-  const answer = await f.request(`${named}&theme=dark`, undefined, framed);
-  assert.equal(answer.status, 200, answer.body);
+  const answer = await f.raw(`${named}&theme=dark`, undefined, framed);
+  const html = await answer.text();
+  assert.equal(answer.status, 200, html);
   assert.match(answer.headers.get('content-type')!, /^text\/html/);
-  assert.match(answer.body, /<html lang="en" data-theme="dark">/);
-  assert.match(answer.body, /<script type="module" src="\/assets\/frame-games-[a-z-]+\.js">/);
+  assert.match(html, /<html lang="en" data-theme="dark">/);
+  assert.match(html, /<script type="module" src="\/assets\/frame-games-[a-z-]+\.js">/);
   assert.equal(answer.headers.get('x-frame-options'), 'SAMEORIGIN');
   const rules = answer.headers.get('content-security-policy')!;
   assert.match(rules, /(^|; )script-src 'self';/);
