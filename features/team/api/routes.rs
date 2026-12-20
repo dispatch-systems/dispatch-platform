@@ -64,10 +64,10 @@ fn invite(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     let email = v::email(b, "email")?;
     let role = db.role(id, v::text(b, "role", 1, 100)?)?;
     db.platform.transaction(|| {
-        let raw = db.invite(&c.auth, id, &email, &role.id)?;
+        let raw = db.invite(c, &email, &role.id)?;
         // The first owner of a DSP that is still being set up is also asked to finish that.
         let setup = role.system && db.profile(id)?.setup_required;
-        db.invitation_mail(&c.auth, &email, &c.dsp.name, &role.name, &raw, setup)
+        db.invitation_mail(&c.acting, &email, &c.dsp.name, &role.name, &raw, setup)
     })?;
     Ok(Reply::json(
         json!({"invitation":{"email":email,"status":"queued"}}),

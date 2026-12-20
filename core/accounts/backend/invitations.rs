@@ -1,25 +1,23 @@
 use super::*;
 use crate::{accounts::api::types::DspInvitation, manifest::registry};
 impl Store {
-    /// Invites `email` to the DSP in `role`: the platform owner may, and a member holding the
-    /// permission a feature declares to invite with, as Team's Invite Members. The invitation
-    /// is the DSP's own, kept in its directory; the platform keeps only which DSP its token is
-    /// for.
-    pub fn invite(&self, a: &Auth, dsp: &str, email: &str, role: &str) -> Result<String> {
-        let c = match registry().inviting() {
-            Some(inviting) => self.context(a, dsp, inviting)?,
+    /// Invites `email` to the DSP in `role`, as who is acting in `c`: the platform owner may,
+    /// and a member holding the permission a feature declares to invite with, as Team's Invite
+    /// Members. The invitation is the DSP's own, kept in its directory; the platform keeps only
+    /// which DSP its token is for.
+    pub fn invite(&self, c: &Context, email: &str, role: &str) -> Result<String> {
+        match registry().inviting() {
+            Some(inviting) => ensure(c.allows(inviting), "permission_denied", 403)?,
             // With no feature to invite through, only the platform owner, as themselves, does.
-            None => {
-                ensure(
-                    a.user.platform_owner && a.preview.is_none(),
-                    "permission_denied",
-                    403,
-                )?;
-                self.context(a, dsp, crate::tenancy::roles::ACCESS)?
-            }
-        };
+            None => ensure(
+                c.auth.user.platform_owner && c.auth.preview.is_none(),
+                "permission_denied",
+                403,
+            )?,
+        }
+        let dsp = c.dsp.id.as_str();
         let role = self.role(dsp, role)?;
-        self.ensure_assignable(&c, &role)?;
+        self.ensure_assignable(c, &role)?;
         ensure(self.config.mail_available(), "email_unavailable", 503)?;
         let people = self.dsp(dsp)?;
         ensure(
@@ -32,7 +30,7 @@ impl Store {
             409,
         )?;
         self.reserve_quota(
-            &format!("mail:actor:{}", a.user.id),
+            &format!("mail:actor:{}", c.actor()),
             self.config.security.mail_actor_hourly,
             3600000,
         )?;
@@ -78,7 +76,7 @@ impl Store {
                     role.legacy(),
                     role.id,
                     now() + INVITATION_TTL,
-                    a.user.id
+                    c.actor()
                 ],
             )?;
             self.platform.exec(
@@ -86,7 +84,7 @@ impl Store {
                 [hash.as_str(), dsp],
             )?;
             self.audit_with(
-                Some(&a.user.id),
+                Some(c.actor()),
                 Some(dsp),
                 "member.invited",
                 &role.name,
@@ -256,16 +254,17 @@ impl Store {
                     .iter()
                     .all(|permission| grant.permissions.contains(permission))))
     }
+    /// Mails `to` the invitation `raw` to the DSP named `dsp` in `role`, as from `inviter`.
     pub fn invitation_mail(
         &self,
-        a: &Auth,
+        inviter: &PublicUser,
         to: &str,
         dsp: &str,
         role: &str,
         raw: &str,
         onboarding: bool,
     ) -> Result<()> {
-        let inviter = a.user.name();
+        let inviter = inviter.name();
         let hash = crypto::sha(raw);
         let dsp_id = self
             .invitation_dsp(&hash)?
