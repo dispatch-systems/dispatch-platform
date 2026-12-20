@@ -420,6 +420,7 @@
         "phones_devices",
         "phones_files",
         "phones_pairings",
+        "phones_sms_pauses",
         "phones_texts"
       ],
       "platform": [

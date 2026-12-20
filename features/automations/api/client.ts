@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { wordedApi } from '../../../core/shell/frontend/runtime/api.js';
 import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import type {
@@ -48,8 +49,25 @@ export const useSample = (message: string) =>
   useData<{ example: string }>(`${previewUrl}?${new URLSearchParams({ message, sample: '1' })}`);
 
 /** The automation's latest runs. */
-export const useHistory = (id: string) =>
-  useData<History>(`${automationsUrl}/${encodeURIComponent(id)}/runs`);
+export function useHistory(id: string) {
+  const [active, setActive] = useState(false);
+  const result = useData<History>(
+    `${automationsUrl}/${encodeURIComponent(id)}/runs`,
+    active ? 5_000 : 0,
+  );
+  useEffect(() => {
+    setActive(
+      Boolean(
+        result.data?.runs.some(
+          (run) =>
+            run.status === 'reading' ||
+            run.texts.some((text) => text.outcome === 'waiting' || text.outcome === 'sending'),
+        ),
+      ),
+    );
+  }, [result.data]);
+  return result;
+}
 
 export const addAutomation = (template: string, input: AutomationInput) =>
   call<Automation>(automationsUrl, { template, ...input });

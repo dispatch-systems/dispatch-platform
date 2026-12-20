@@ -97,3 +97,8 @@ off. The message can contain up to 600 characters before substitution. Both offe
 Requests through `automated_texts` and run completion share a transaction. The
 delivery deadline is two hours after queueing. History distinguishes SMS, Slack
 and SMS fallback, including skipped and failed recipients. Slack acceptance is Sent.
+
+While a run is reading or sending, visible History refreshes every five seconds. The estimate
+uses the longest remaining queue across the run's phones and Slack workspaces, counting earlier
+traffic and current slowdowns. A disconnected phone hides the estimate until it checks in.
+Filter by status, search employees and expand a row to see its message.

@@ -5,6 +5,7 @@
 //! fails, as does one whose phone was removed; none goes from another phone.
 use super::{
     audited, lines,
+    pace::{GAP, PARTS, Pace, parts},
     phone::{
         self,
         model::{By, Outgoing, PHONE_OFFLINE, PHONE_REMOVED, identifier},
@@ -38,9 +39,6 @@ pub const MAINTENANCE: Maintenance = Maintenance {
     every: Duration::from_secs(60),
     run: pass,
 };
-/// The most message parts handed to the phones in one pass: Android sends 30 a minute before it
-/// asks its owner, so a pass a minute stays under it with room for what members send.
-const PARTS: usize = 20;
 /// Why a text its phone hadn't taken by its `until` failed, while that phone was online.
 const TOO_LATE: &str = "too_late";
 
@@ -207,26 +205,67 @@ pub(crate) fn outcomes(
         .collect())
 }
 
-/// How many parts a phone sends `body` in: 160 characters in one, 153 in each of several, or 70
-/// and 67 where a character is outside ASCII, which is counted as outside the phone's alphabet.
-fn parts(body: &str) -> usize {
-    let (one, each) = if body.is_ascii() {
-        (160, 153)
-    } else {
-        (70, 67)
-    };
-    let length = body.chars().count();
-    if length <= one {
-        1
-    } else {
-        length.div_ceil(each)
-    }
+/// Check capacity before taking a write turn. Recheck inside the filing transaction,
+/// since a reply, a phone report or a disconnect can race the read.
+fn available(db: &Store, dsp: &str, id: &str, body: &str, at: i64) -> Result<bool> {
+    let mut pace = Pace::read(db, dsp, id, at)?;
+    Ok(!pace.pending && pace.slot(at, parts(body)) <= at)
 }
 
-/// Hands the DSP's texts due at `at` to the phone each was asked from, while that phone is
-/// online and its line on: up to `PARTS` parts' worth a phone, the earliest asked first, each
-/// filed as it's queued. One whose phone was removed fails at once, and one still waiting past
-/// its `until` fails by why its phone didn't take it. The phones to wake, and the texts handed.
+#[derive(Default)]
+struct Work {
+    write: bool,
+    online: bool,
+}
+
+fn work(db: &Store, dsp: &str, at: i64) -> Result<Work> {
+    let lease = db.dsp(dsp)?;
+    let mut work = Work::default();
+    for (id, until) in lease.query_as::<(String, i64)>(
+        "SELECT device, min(until) FROM communications_automated_texts \
+         WHERE text_id IS NULL AND failed IS NULL AND pending_audit IS NULL GROUP BY device",
+        [],
+    )? {
+        let Some(phone) = db.phones_device(dsp, &id)? else {
+            work.write = true;
+            continue;
+        };
+        work.write |= until < at;
+        if taking(db, dsp, &phone, at)? {
+            work.online = true;
+            if !work.write && let Some((body,)) = lease.one_as::<(String,)>(
+                "SELECT body FROM communications_automated_texts WHERE device=? \
+                 AND text_id IS NULL AND failed IS NULL AND pending_audit IS NULL ORDER BY asked_at,key LIMIT 1", [&id],
+            )? {
+                work.write = parts(&body) > PARTS || available(db, dsp, &id, &body, at)?;
+            }
+        }
+    }
+    Ok(work)
+}
+
+/// Reject oversized texts without consuming the phone's next send slot.
+fn next_text(db: &Db, device: &str) -> Result<Option<Due>> {
+    while let Some(text) = db.one_as::<Due>(
+        "SELECT key,automation,name,number,body FROM communications_automated_texts \
+             WHERE device=?1 AND text_id IS NULL AND failed IS NULL AND pending_audit IS NULL \
+             ORDER BY asked_at,key LIMIT 1",
+        [device],
+    )? {
+        if parts(&text.body) <= PARTS {
+            return Ok(Some(text));
+        }
+        db.exec(
+            "UPDATE communications_automated_texts SET failed='sms_too_long' \
+                 WHERE automation=? AND key=?",
+            params![text.automation, text.key],
+        )?;
+    }
+    Ok(None)
+}
+
+/// Hand at most one request to each available phone, oldest first. Expire even
+/// the requests behind a stalled phone or a long cooldown.
 fn hand(db: &Store, dsp: &str, at: i64) -> Result<(BTreeSet<String>, Vec<String>)> {
     let lease = db.dsp(dsp)?;
     let waiting = lease.query_as::<(String,)>(
@@ -253,20 +292,10 @@ fn hand(db: &Store, dsp: &str, at: i64) -> Result<(BTreeSet<String>, Vec<String>
         if !taking {
             continue;
         }
-        let due = lease.query_as::<Due>(
-            "SELECT key,automation,name,number,body FROM communications_automated_texts \
-             WHERE device=?1 AND text_id IS NULL AND failed IS NULL AND pending_audit IS NULL \
-             ORDER BY asked_at,key LIMIT ?2",
-            params![id, PARTS as i64],
-        )?;
-        let (mut left, mut handed) = (PARTS, 0);
-        for text in due {
-            // One longer than a pass allows goes alone, first in its pass.
-            let needs = parts(&text.body);
-            if needs > left && handed > 0 {
-                break;
-            }
-            left = left.saturating_sub(needs);
+        let Some(text) = next_text(&lease, &id)? else {
+            continue;
+        };
+        if available(db, dsp, &id, &text.body, at)? {
             let automation = text.automation.clone();
             let outgoing = Outgoing {
                 to: text.number,
@@ -287,23 +316,16 @@ fn hand(db: &Store, dsp: &str, at: i64) -> Result<(BTreeSet<String>, Vec<String>
                 params![sent.id, automation, text.key],
             )?;
             texts.push(sent.id);
-            handed += 1;
-            if left == 0 {
-                break;
-            }
-        }
-        if handed > 0 {
             phones.insert(id);
         }
     }
     Ok((phones, texts))
 }
 
-fn pass(state: Arc<State>, due: bool) -> Upkeep {
+// Upkeep already runs once per minute. A tick just under 60 seconds after
+// the previous one still needs to service the queue.
+fn pass(state: Arc<State>, _: bool) -> Upkeep {
     Box::pin(async move {
-        if !due {
-            return;
-        }
         let failed = |dsp: Option<&str>, error: &Error| {
             observability::event(
                 "error",
@@ -316,30 +338,38 @@ fn pass(state: Arc<State>, due: bool) -> Upkeep {
             Ok(dsps) => dsps,
             Err(error) => return failed(None, &error),
         };
-        for dsp in dsps {
-            if let Err(error) = handing(&state, &dsp, now()).await {
-                failed(Some(&dsp), &error);
-            }
+        // Supervised by upkeep. Only keep probing DSPs with active phones. Spread
+        // the initial scans and finish before the next minute's pass.
+        let start = tokio::time::Instant::now();
+        let mut active = tokio::task::JoinSet::new();
+        for (index, dsp) in dsps.into_iter().enumerate() {
+            let state = state.clone();
+            active.spawn(async move {
+                let mut next = start + Duration::from_millis((index as u64 * 137) % 3000);
+                loop {
+                    tokio::time::sleep_until(next).await;
+                    match handing(&state, &dsp, now()).await {
+                        Ok(true) => (),
+                        Ok(false) => break,
+                        Err(error) => return failed(Some(&dsp), &error),
+                    }
+                    next = tokio::time::Instant::now() + Duration::from_millis(GAP as u64);
+                    if next >= start + Duration::from_secs(59) {
+                        break;
+                    }
+                }
+            });
         }
+        active.join_all().await;
     })
-}
-
-/// Whether any of the DSP's texts still waits to be handed to its phone, or failed.
-fn waiting(db: &Store, dsp: &str) -> Result<bool> {
-    let found = db.dsp(dsp)?.one(
-        "SELECT 1 FROM communications_automated_texts \
-         WHERE text_id IS NULL AND failed IS NULL AND pending_audit IS NULL LIMIT 1",
-        [],
-    )?;
-    Ok(found.is_some())
 }
 
 /// Hands what's due of the DSP's at `at`, and wakes each phone handed one. With none waiting
 /// it only reads: most minutes have none.
-pub(crate) async fn handing(state: &Arc<State>, dsp: &str, at: i64) -> Result<()> {
+pub(crate) async fn handing(state: &Arc<State>, dsp: &str, at: i64) -> Result<bool> {
     let of = dsp.to_owned();
     let (ready, held) = state
-        .read(move |db| Ok((waiting(db, &of)?, audited::pending(db, &of)?)))
+        .read(move |db| Ok((work(db, &of, at)?, audited::pending(db, &of)?)))
         .await?;
     let recovery = if held {
         let of = dsp.to_owned();
@@ -352,15 +382,15 @@ pub(crate) async fn handing(state: &Arc<State>, dsp: &str, at: i64) -> Result<()
         Ok(())
     };
     // Recovery errors are reported after handing unrelated ready messages.
-    if !ready && (!held || recovery.is_err()) {
-        return recovery;
+    if !ready.write && (!held || recovery.is_err()) {
+        return recovery.map(|()| ready.online);
     }
     let of = dsp.to_owned();
-    let phones = filing::changing(state, dsp, move |db| hand(db, &of, at)).await?;
+    let phones = filing::changing(state, dsp, move |db| hand(db, &of, at.max(now()))).await?;
     for phone in &phones {
         phone::live::queued_for(state, dsp, Some(phone));
     }
-    recovery
+    recovery.map(|()| ready.online || !phones.is_empty())
 }
 
 #[cfg(test)]

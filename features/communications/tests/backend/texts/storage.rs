@@ -28,8 +28,8 @@ use std::sync::Arc;
 
 /// Puts the DSP's database back as the build before migration 9 left it: the phone side's texts
 /// and files as Communications' migration 7 makes them, with nothing filing keeps on them; and the
-/// copy, and how far it read, as migrations 4 and 6 make them. The files have migration 16's
-/// columns too, as the phone side reports them now.
+/// copy, and how far it read, as migrations 4 and 6 make them. Include the later file, GIF and automation
+/// columns used by today's phone reports and outbox, independent of filing.
 fn before_filing(db: &Store, dsp: &str) {
     let database = db.dsp(dsp).unwrap();
     database
@@ -37,7 +37,7 @@ fn before_filing(db: &Store, dsp: &str) {
         .execute_batch("DROP TABLE phones_files; DROP TABLE phones_texts;")
         .unwrap();
     drop(database);
-    migrate(db, dsp, &[4, 6, 7, 16, 19]);
+    migrate(db, dsp, &[4, 6, 7, 16, 19, 28]);
 }
 /// The text a phone reported from `number` at `at`, saying `body`, with `pictures` pictures whose
 /// bytes haven't come: its ID, and its pictures'.

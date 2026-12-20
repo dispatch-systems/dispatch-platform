@@ -64,6 +64,7 @@ pub trait DeliveryStore {
     fn due_communications_deliveries(
         &self,
         dsp: &str,
+        team: &str,
         at: i64,
         fresh: i64,
         most: usize,
@@ -135,6 +136,7 @@ impl DeliveryStore for Store {
     fn due_communications_deliveries(
         &self,
         dsp: &str,
+        team: &str,
         at: i64,
         fresh: i64,
         most: usize,
@@ -146,9 +148,9 @@ impl DeliveryStore for Store {
              JOIN communications_group_people p ON p.group_id=m.group_id \
              AND p.team_id=d.team_id AND p.user_id=d.user_id \
              WHERE d.status='waiting' AND d.due_at<=?1 AND coalesce(d.claimed_until,0)<=?1 \
-             AND (m.at>=?2 OR d.posting_since IS NOT NULL) \
+             AND d.team_id=?4 AND (m.at>=?2 OR d.posting_since IS NOT NULL) \
              ORDER BY d.due_at,m.at,m.id,p.place LIMIT ?3",
-            params![at, fresh, most as i64],
+            params![at, fresh, most as i64, team],
         )
     }
     fn stale_communications_deliveries(&self, dsp: &str, before: i64, at: i64) -> Result<bool> {
