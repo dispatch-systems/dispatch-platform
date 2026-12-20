@@ -16,6 +16,8 @@ export function DailyWordGame({ server }: { server: GameServer }) {
   const [day, setDay] = useState<DailyWord>();
   const [typed, setTyped] = useState('');
   const [said, setSaid] = useState('');
+  // The row the server has just marked, which shows its letters one after another.
+  const [fresh, setFresh] = useState<number>();
   // The guess on its way to the server: its row stays as typed until the answer marks it.
   const sending = useRef(false);
 
@@ -40,6 +42,7 @@ export function DailyWordGame({ server }: { server: GameServer }) {
           (next) => {
             setDay(next);
             setTyped('');
+            setFresh(next.guesses.length - 1);
           },
           (error: unknown) =>
             setSaid(
@@ -75,7 +78,9 @@ export function DailyWordGame({ server }: { server: GameServer }) {
           return (
             <div
               key={row}
-              className={`daily-word-row${open && said === 'Not a word' ? ' refused' : ''}`}
+              className={`daily-word-row${open && said === 'Not a word' ? ' refused' : ''}${
+                row === fresh ? (day.outcome === 'solved' ? ' fresh solved' : ' fresh') : ''
+              }`}
             >
               {Array.from({ length: LETTERS }, (_, at) => (
                 <span
@@ -93,7 +98,10 @@ export function DailyWordGame({ server }: { server: GameServer }) {
           );
         })}
       </div>
-      <p className="daily-word-said" role="status">
+      <p
+        className={`daily-word-said${fresh === undefined || playing ? '' : ' fresh'}`}
+        role="status"
+      >
         {day.outcome === 'solved' ? (
           'Solved'
         ) : day.outcome === 'missed' ? (
@@ -104,42 +112,45 @@ export function DailyWordGame({ server }: { server: GameServer }) {
           said
         )}
       </p>
-      {playing && (
-        <div className="daily-word-keys">
-          {KEYS.map((letters, row) => (
-            <div key={letters}>
-              {row === 2 && (
-                <button type="button" className="wide" onClick={() => press('Enter')}>
-                  Enter
-                </button>
-              )}
-              {[...letters].map((letter) => (
-                <button
-                  type="button"
-                  key={letter}
-                  className={known.get(letter) ?? ''}
-                  aria-label={
-                    known.has(letter) ? `${letter}, ${marked[known.get(letter)!]}` : letter
-                  }
-                  onClick={() => press(letter)}
-                >
-                  {letter}
-                </button>
-              ))}
-              {row === 2 && (
-                <button
-                  type="button"
-                  className="wide"
-                  aria-label="Delete"
-                  onClick={() => press('Backspace')}
-                >
-                  <Delete size={18} />
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
+      <div className="daily-word-keys">
+        {KEYS.map((letters, row) => (
+          <div key={letters}>
+            {row === 2 && (
+              <button
+                type="button"
+                className="wide"
+                disabled={!playing}
+                onClick={() => press('Enter')}
+              >
+                Enter
+              </button>
+            )}
+            {[...letters].map((letter) => (
+              <button
+                type="button"
+                key={letter}
+                className={known.get(letter) ?? ''}
+                disabled={!playing}
+                aria-label={known.has(letter) ? `${letter}, ${marked[known.get(letter)!]}` : letter}
+                onClick={() => press(letter)}
+              >
+                {letter}
+              </button>
+            ))}
+            {row === 2 && (
+              <button
+                type="button"
+                className="wide"
+                aria-label="Delete"
+                disabled={!playing}
+                onClick={() => press('Backspace')}
+              >
+                <Delete size={18} />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
     </main>
   );
 }

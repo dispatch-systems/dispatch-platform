@@ -30,8 +30,15 @@
   font-weight: 600;
   text-transform: uppercase;
 }
+/* A letter settles into its cell as it is typed. */
 .daily-word-cell.typed {
   border-color: var(--input);
+  animation: daily-word-typed 0.1s;
+}
+@keyframes daily-word-typed {
+  from {
+    transform: scale(1.1);
+  }
 }
 .daily-word-cell.right {
   border-color: var(--primary);
@@ -48,6 +55,46 @@
   background: var(--muted);
   color: var(--muted-foreground);
 }
+/* A guess just marked shows its letters one after another, each as typed until its turn, and
+   a solved one then lifts, letter by letter. */
+.daily-word-cell:nth-child(2) {
+  --at: 1;
+}
+.daily-word-cell:nth-child(3) {
+  --at: 2;
+}
+.daily-word-cell:nth-child(4) {
+  --at: 3;
+}
+.daily-word-cell:nth-child(5) {
+  --at: 4;
+}
+.daily-word-row.fresh .daily-word-cell {
+  animation: daily-word-marked 0.3s calc(var(--at, 0) * 0.1s) backwards;
+}
+.daily-word-row.fresh.solved .daily-word-cell {
+  animation:
+    daily-word-marked 0.3s calc(var(--at, 0) * 0.1s) backwards,
+    daily-word-solved 0.35s calc(0.8s + var(--at, 0) * 0.06s);
+}
+@keyframes daily-word-marked {
+  0% {
+    border-color: var(--input);
+    background: transparent;
+    color: inherit;
+  }
+  45% {
+    border-color: var(--input);
+    background: transparent;
+    color: inherit;
+    transform: scale(0.9);
+  }
+}
+@keyframes daily-word-solved {
+  45% {
+    transform: translateY(-7px);
+  }
+}
 .daily-word-row.refused {
   animation: daily-word-refused 0.3s;
 }
@@ -63,6 +110,15 @@
   min-height: 21px;
   font-weight: 500;
   text-align: center;
+}
+/* How the day ended is said once its last guess has shown. */
+.daily-word-said.fresh {
+  animation: daily-word-said 0.2s 0.7s backwards;
+}
+@keyframes daily-word-said {
+  from {
+    opacity: 0;
+  }
 }
 .daily-word-said strong {
   font-weight: 700;
@@ -88,6 +144,19 @@
   font-size: 15px;
   font-weight: 600;
   text-transform: uppercase;
+  transition: transform 0.06s;
+}
+.daily-word-keys button:active {
+  transform: scale(0.93);
+}
+/* A key takes its letter's mark once the guess has shown it. */
+.daily-word-keys button:is(.right, .elsewhere, .absent) {
+  transition:
+    transform 0.06s,
+    background-color 0.25s 0.6s,
+    border-color 0.25s 0.6s,
+    color 0.25s 0.6s,
+    opacity 0.25s 0.6s;
 }
 .daily-word-keys button.wide {
   flex: 1.6 1 0;
@@ -111,7 +180,8 @@
   opacity: 0.55;
 }
 @media (prefers-reduced-motion: reduce) {
-  .daily-word-row.refused {
-    animation: none;
+  .daily-word * {
+    animation: none !important;
+    transition: none !important;
   }
 }
