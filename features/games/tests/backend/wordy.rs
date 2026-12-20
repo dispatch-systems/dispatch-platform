@@ -30,6 +30,12 @@ fn ready() -> (tempfile::TempDir, Store, Context) {
     (root, store, c)
 }
 
+/// `word` guessed on the board as the member's page shows it now.
+fn play(store: &Store, c: &Context, word: &str) -> Result<Wordy> {
+    let shown = day(store, c)?;
+    guess(store, c, word, &shown.day, shown.guesses.len())
+}
+
 /// A word a guess may be that isn't `answer`, and another for each further `nth`.
 fn wrong(answer: &str, nth: usize) -> &'static str {
     ANSWERS
@@ -89,23 +95,50 @@ fn a_day_ends_when_its_word_is_guessed_and_shows_the_word_only_then() {
     let word = answer(&store.key, &c.dsp.id, &start.day);
 
     // What isn't a word is refused, and takes no guess.
-    assert_eq!(guess(&store, &c, "zzzzz").unwrap_err().code, "not_a_word");
-    let missed = guess(&store, &c, &wrong(word, 0).to_uppercase()).unwrap();
+    assert_eq!(play(&store, &c, "zzzzz").unwrap_err().code, "not_a_word");
+    let missed = play(&store, &c, &wrong(word, 0).to_uppercase()).unwrap();
     assert_eq!(missed.guesses.len(), 1);
     assert_eq!(missed.guesses[0].word, wrong(word, 0));
     assert_eq!(missed.outcome, WordyOutcome::Playing);
     assert!(missed.answer.is_none());
 
-    let solved = guess(&store, &c, word).unwrap();
+    let solved = play(&store, &c, word).unwrap();
     assert_eq!(solved.outcome, WordyOutcome::Solved);
     assert_eq!(solved.answer.as_deref(), Some(word));
     assert_eq!(solved.guesses[1].marks, [Right; 5]);
     // The day is kept as it ended, and takes no more guesses.
     assert_eq!(day(&store, &c).unwrap().guesses.len(), 2);
     assert_eq!(
-        guess(&store, &c, wrong(word, 1)).unwrap_err().code,
+        play(&store, &c, wrong(word, 1)).unwrap_err().code,
         "wordy_over"
     );
+}
+
+#[test]
+fn a_guess_from_a_board_that_is_behind_takes_no_guess() {
+    let (_root, store, c) = ready();
+    let today = day(&store, &c).unwrap().day;
+    let word = answer(&store.key, &c.dsp.id, &today);
+    play(&store, &c, wrong(word, 0)).unwrap();
+    let kept = || store.wordy_guesses(&c.dsp.id, &c.auth.user.id, &today);
+
+    // Sent again from a board that never showed the first guess: its answer was lost, or
+    // another tab made it.
+    let again = guess(&store, &c, wrong(word, 0), &today, 0).unwrap_err();
+    assert_eq!((again.code.as_str(), again.status), ("wordy_moved", 409));
+    // Typed on yesterday's board, left open past midnight.
+    let stale = guess(&store, &c, wrong(word, 1), "2000-01-01", 1).unwrap_err();
+    assert_eq!(stale.code, "wordy_moved");
+    assert_eq!(kept().unwrap(), [wrong(word, 0)]);
+
+    // Two guesses that both read the day before either was kept: the second is not kept.
+    let first = [wrong(word, 0).to_owned()];
+    let raced = [first[0].clone(), wrong(word, 2).to_owned()];
+    let late = store
+        .keep_wordy_guesses(&c.dsp.id, &c.auth.user.id, &today, &[], &raced)
+        .unwrap();
+    assert!(!late);
+    assert_eq!(kept().unwrap(), first);
 }
 
 #[test]
@@ -114,10 +147,10 @@ fn six_wrong_guesses_end_the_day_and_another_dsp_has_a_day_of_its_own() {
     let today = day(&store, &c).unwrap().day;
     let word = answer(&store.key, &c.dsp.id, &today);
     for nth in 0..5 {
-        let played = guess(&store, &c, wrong(word, nth)).unwrap();
+        let played = play(&store, &c, wrong(word, nth)).unwrap();
         assert_eq!(played.outcome, WordyOutcome::Playing);
     }
-    let last = guess(&store, &c, wrong(word, 5)).unwrap();
+    let last = play(&store, &c, wrong(word, 5)).unwrap();
     assert_eq!(last.outcome, WordyOutcome::Missed);
     assert_eq!(last.answer.as_deref(), Some(word));
 

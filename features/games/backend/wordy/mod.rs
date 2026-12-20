@@ -21,7 +21,7 @@ pub const GAME: Frame = Frame {
 };
 
 /// How many guesses a day has.
-const GUESSES: usize = 6;
+pub(crate) const GUESSES: usize = 6;
 
 /// The words a day's word is picked from, and every word a guess may be: SCOWL's, as
 /// `tooling/wordy-lists.ts` writes them.
@@ -104,17 +104,33 @@ pub(crate) fn day(db: &Store, c: &Context) -> Result<Wordy> {
     Ok(played(db, c, day, guessed))
 }
 
-/// The member's day with `word` guessed: refused when it isn't a word, or the day is over.
-pub(crate) fn guess(db: &Store, c: &Context, word: &str) -> Result<Wordy> {
+/// The member's day with `word` guessed on the board they see: `shown`, its day, and `turn`,
+/// how many guesses it holds. Refused, taking no guess, when it isn't a word, when the day is
+/// over, or when the board is behind the day as kept: yesterday's, or one that another tab or
+/// a lost answer has moved on.
+pub(crate) fn guess(
+    db: &Store,
+    c: &Context,
+    word: &str,
+    shown: &str,
+    turn: usize,
+) -> Result<Wordy> {
     let word = word.to_ascii_lowercase();
     ensure(WORDS.contains(word.as_str()), "not_a_word", 422)?;
     let so_far = day(db, c)?;
     if so_far.outcome != WordyOutcome::Playing {
         return Err(Error::new("wordy_over", 409));
     }
-    let mut guessed: Vec<String> = so_far.guesses.into_iter().map(|guess| guess.word).collect();
+    ensure(
+        so_far.day == shown && so_far.guesses.len() == turn,
+        "wordy_moved",
+        409,
+    )?;
+    let before: Vec<String> = so_far.guesses.into_iter().map(|guess| guess.word).collect();
+    let mut guessed = before.clone();
     guessed.push(word);
-    db.keep_wordy_guesses(&c.dsp.id, &c.auth.user.id, &so_far.day, &guessed)?;
+    let kept = db.keep_wordy_guesses(&c.dsp.id, &c.auth.user.id, &so_far.day, &before, &guessed)?;
+    ensure(kept, "wordy_moved", 409)?;
     Ok(played(db, c, so_far.day, guessed))
 }
 

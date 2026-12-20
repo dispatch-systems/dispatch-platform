@@ -1,5 +1,5 @@
 /* What every game's page starts from: the dashboard's colors, type and controls, in a page
-   that fills its frame and never scrolls it. */
+   that fills its frame. The page never scrolls; a game that can't fit scrolls within it. */
 @import '../../../../core/shell/frontend/styles/tokens.css';
 @import '../../../../core/shell/frontend/styles/reset.css';
 @import '../../../../core/shell/frontend/ui/controls.css';

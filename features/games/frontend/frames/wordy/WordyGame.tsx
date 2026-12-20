@@ -12,6 +12,8 @@ const marked: Record<WordyMark, string> = {
   absent: 'not in the word',
 };
 
+const notSent = 'That guess did not go through. Try again.';
+
 export function WordyGame({ server }: { server: GameServer }) {
   const [day, setDay] = useState<Wordy>();
   const [typed, setTyped] = useState('');
@@ -24,11 +26,23 @@ export function WordyGame({ server }: { server: GameServer }) {
   useEffect(() => {
     server.read<Wordy>('today').then(setDay, () => setSaid('Wordy could not load.'));
   }, [server]);
+  // The board fell behind the day as the server keeps it: another day began, or a guess it
+  // never showed was kept. It shows the day as it stands, and the guess takes no turn.
+  const catchUp = useCallback(
+    () =>
+      server.read<Wordy>('today').then((now) => {
+        setDay(now);
+        setTyped('');
+        setSaid('');
+        setFresh(undefined);
+      }),
+    [server],
+  );
 
   const playing = day?.outcome === 'playing';
   const press = useCallback(
     (key: string) => {
-      if (!playing || sending.current) return;
+      if (!day || !playing || sending.current) return;
       if (key !== 'Enter') {
         setSaid('');
         setTyped((before) => typing(before, key));
@@ -37,25 +51,25 @@ export function WordyGame({ server }: { server: GameServer }) {
       if (typed.length < LETTERS) return;
       sending.current = true;
       server
-        .send<Wordy>('guess', { word: typed })
+        .send<Wordy>('guess', { word: typed, day: day.day, turn: day.guesses.length })
         .then(
           (next) => {
             setDay(next);
             setTyped('');
             setFresh(next.guesses.length - 1);
           },
-          (error: unknown) =>
-            setSaid(
-              error instanceof GameRefused && error.code === 'not_a_word'
-                ? 'Not a word'
-                : 'That guess did not go through. Try again.',
-            ),
+          (error: unknown) => {
+            const refused = error instanceof GameRefused ? error.code : '';
+            if (refused === 'wordy_moved' || refused === 'wordy_over') return catchUp();
+            setSaid(refused === 'not_a_word' ? 'Not a word' : notSent);
+          },
         )
+        .catch(() => setSaid(notSent))
         .finally(() => {
           sending.current = false;
         });
     },
-    [playing, server, typed],
+    [catchUp, day, playing, server, typed],
   );
   useEffect(() => {
     const key = (event: KeyboardEvent) => {

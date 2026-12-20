@@ -8,8 +8,8 @@ that fills the page.
 - **API:** behind `games.play`, all of it.
   - `GET /api/dsp/games`: the games, in the library's order.
   - `GET /api/dsp/games/frames/{game}`: a game's page, for the frame that shows it.
-  - `GET /api/dsp/games/wordy/today` and `POST /api/dsp/games/wordy/guess`: Daily
-    Word's day.
+  - `GET /api/dsp/games/wordy/today` and `POST /api/dsp/games/wordy/guess`: Wordy's
+    day.
 - **Data:** `games_wordy`, in each DSP's own database: what each member guessed each day.
 - **Page:** Games, in a DSP's sidebar. `?game=<id>` names the game that is open.
 
@@ -56,6 +56,9 @@ dark.
   list and the date tell no one what it is. It stays on the server until a member's day is
   over: the server marks each guess.
 - A guess is any word in `backend/wordy/guesses.txt`.
+- A guess names the board it was typed on, its day and how many guesses it shows. One from a
+  board that is behind (yesterday's, or one another tab or a lost answer has moved on) takes
+  no guess: the page shows the day as it stands.
 - Both lists come from [SCOWL](http://wordlist.aspell.net), whose copyright notice is beside
   them. `tooling/wordy-lists.ts` writes them, leaving out of the day's words those in
   `tooling/wordy-blocked.txt`.

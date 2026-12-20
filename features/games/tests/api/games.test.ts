@@ -19,7 +19,8 @@ test("a game's page answers a member who may play, under rules of its own that o
   const { f, owner, member, view } = await setup();
   t.after(f.close);
   const library: GamesLibrary = await owner.read('/api/dsp/games');
-  const page = `/api/dsp/games/frames/${library.games[0]!.id}`;
+  const wordy = library.games.find((game) => game.id === 'wordy')!;
+  const page = `/api/dsp/games/frames/${wordy.id}`;
   // A frame's request carries the session alone: its address names the view.
   const { 'x-dispatch-view': _, ...framed } = owner.headers;
   const named = `${page}?view=${encodeURIComponent(view)}`;
@@ -36,7 +37,7 @@ test("a game's page answers a member who may play, under rules of its own that o
   assert.match(rules, /(^|; )frame-ancestors 'self'(;|$)/);
 
   // Nothing else may be framed, a game's own routes included.
-  const today = await owner.get(`/api/dsp/games/${library.games[0]!.id}/today`);
+  const today = await owner.get(`/api/dsp/games/${wordy.id}/today`);
   assert.equal(today.status, 200, today.body);
   assert.equal(today.headers.get('x-frame-options'), 'DENY');
   assert.match(today.headers.get('content-security-policy')!, /frame-ancestors 'none'/);
@@ -54,13 +55,15 @@ test('a guess is kept for the day when it is a word, and refused otherwise', asy
   const { f, owner, member } = await setup();
   t.after(f.close);
   const guess = '/api/dsp/games/wordy/guess';
-  const refused = await owner.post(guess, { word: 'zzzzz' });
+  const { day }: Wordy = await owner.read('/api/dsp/games/wordy/today');
+  const refused = await owner.post(guess, { word: 'zzzzz', day, turn: 0 });
   assert.equal(refused.status, 422, refused.body);
   assert.equal(refused.value.error, 'not_a_word');
-  assert.equal((await owner.post(guess, { word: 'toolong' })).status, 400);
-  assert.equal((await member.post(guess, { word: 'crane' })).status, 403);
+  assert.equal((await owner.post(guess, { word: 'toolong', day, turn: 0 })).status, 400);
+  assert.equal((await owner.post(guess, { word: 'crane' })).status, 400);
+  assert.equal((await member.post(guess, { word: 'crane', day, turn: 0 })).status, 403);
 
-  const played = await owner.post(guess, { word: 'crane' });
+  const played = await owner.post(guess, { word: 'crane', day, turn: 0 });
   assert.equal(played.status, 200, played.body);
   const today: Wordy = await owner.read('/api/dsp/games/wordy/today');
   assert.deepEqual(today, played.value);

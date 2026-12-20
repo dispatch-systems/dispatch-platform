@@ -10,13 +10,16 @@ use rusqlite::params;
 pub trait WordyStore {
     /// What `user` guessed on `day`, in order.
     fn wordy_guesses(&self, dsp: &str, user: &str, day: &str) -> Result<Vec<String>>;
+    /// Keeps `after` as what `user` guessed on `day` while `before` is still what is kept:
+    /// false, changing nothing, when another guess got there first.
     fn keep_wordy_guesses(
         &self,
         dsp: &str,
         user: &str,
         day: &str,
-        guesses: &[String],
-    ) -> Result<()>;
+        before: &[String],
+        after: &[String],
+    ) -> Result<bool>;
 }
 impl WordyStore for Store {
     fn wordy_guesses(&self, dsp: &str, user: &str, day: &str) -> Result<Vec<String>> {
@@ -37,14 +40,16 @@ impl WordyStore for Store {
         dsp: &str,
         user: &str,
         day: &str,
-        guesses: &[String],
-    ) -> Result<()> {
+        before: &[String],
+        after: &[String],
+    ) -> Result<bool> {
         let db = self.dsp(dsp)?;
-        db.exec(
-            "INSERT INTO games_wordy (user_id,day,guesses) VALUES (?,?,?) \
-             ON CONFLICT(user_id,day) DO UPDATE SET guesses=excluded.guesses",
-            params![user, day, guesses.join(" ")],
+        let kept = db.exec(
+            "INSERT INTO games_wordy (user_id,day,guesses) VALUES (?1,?2,?3) \
+             ON CONFLICT(user_id,day) DO UPDATE SET guesses=excluded.guesses \
+             WHERE games_wordy.guesses=?4",
+            params![user, day, after.join(" "), before.join(" ")],
         )?;
-        Ok(())
+        Ok(kept == 1)
     }
 }

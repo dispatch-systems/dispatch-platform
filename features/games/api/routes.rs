@@ -38,6 +38,13 @@ fn library(_: &Store, _: &Member, _: &Input) -> Result<Reply> {
 }
 
 fn guess(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
-    v::fields(&input.body, &["word"])?;
-    Reply::of(&wordy::guess(db, c, v::text(&input.body, "word", 5, 5)?)?)
+    v::fields(&input.body, &["word", "day", "turn"])?;
+    let turn = v::integer(&input.body, "turn", 0, wordy::GUESSES as i64)?;
+    Reply::of(&wordy::guess(
+        db,
+        c,
+        v::text(&input.body, "word", 5, 5)?,
+        v::text(&input.body, "day", 10, 10)?,
+        turn as usize,
+    )?)
 }

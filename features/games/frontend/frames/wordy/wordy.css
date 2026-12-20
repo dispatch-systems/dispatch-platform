@@ -10,14 +10,16 @@
   --missed: var(--destructive);
   /* How far the keys stand from the board: well apart, less so in a short frame. */
   --apart: clamp(18px, 18vh - 60px, 120px);
-  /* Six rows and the keyboard fit the frame, however short or narrow. */
-  --cell: min(58px, calc((100vh - 322px - var(--apart)) / 6), calc((100vw - 48px) / 5));
+  /* Six rows and the keyboard fit the frame, however narrow, and a frame too short for
+     letters to stay readable scrolls instead. */
+  --cell: max(32px, min(58px, calc((100vh - 322px - var(--apart)) / 6), calc((100vw - 48px) / 5)));
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: safe center;
   align-items: center;
   gap: 18px;
   height: 100%;
+  overflow-y: auto;
   padding: 8px 12px 12px;
 }
 [data-theme='dark'] .wordy {
