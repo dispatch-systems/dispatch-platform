@@ -25,6 +25,8 @@ pub const FEATURES: &[&Feature] = &[
     &dispatch_driver_profiles::FEATURE.registered(None, "driver_profiles"),
     #[cfg(feature = "dvic")]
     &dispatch_dvic::FEATURE.registered(None, "dvic"),
+    #[cfg(feature = "games")]
+    &dispatch_games::FEATURE.registered(None, "games"),
     #[cfg(feature = "home")]
     &dispatch_home::FEATURE.registered(None, "home"),
     #[cfg(feature = "live_route_data")]
@@ -72,6 +74,8 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
     all.extend(dispatch_driver_match::typescript(cfg));
     #[cfg(feature = "dvic")]
     all.extend(dispatch_dvic::typescript(cfg));
+    #[cfg(feature = "games")]
+    all.extend(dispatch_games::typescript(cfg));
     #[cfg(feature = "home")]
     all.extend(dispatch_home::typescript(cfg));
     #[cfg(feature = "routes")]

@@ -1,0 +1,278 @@
+/* Wordy. A letter in its place is green, one elsewhere in the word is yellow, and one
+   not in it is dark, each a filled square. */
+.wordy {
+  /* The dashboard has no yellow of its own, nor a fill as dark as a letter not in the word. */
+  --elsewhere: #f2bd27;
+  --elsewhere-letter: #3a2a00;
+  --absent: var(--muted-foreground);
+  --absent-letter: #fff;
+  --key: var(--border);
+  --missed: var(--destructive);
+  /* How far the keys stand from the board: well apart, less so in a short frame. */
+  --apart: clamp(18px, 18vh - 60px, 120px);
+  /* Six rows and the keyboard fit the frame, however narrow, and a frame too short for
+     letters to stay readable scrolls instead. */
+  --cell: max(32px, min(58px, calc((100vh - 322px - var(--apart)) / 6), calc((100vw - 48px) / 5)));
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  align-items: center;
+  gap: 18px;
+  height: 100%;
+  overflow-y: auto;
+  padding: 8px 12px 12px;
+}
+[data-theme='dark'] .wordy {
+  --elsewhere: var(--warning);
+  --elsewhere-letter: var(--primary-foreground);
+  --absent: #2b3443;
+  --absent-letter: #c6cedb;
+  --key: var(--input);
+  /* The dashboard's red is pale on a dark page, where it is for text. */
+  --missed: #ea5567;
+}
+.wordy-board {
+  display: grid;
+  gap: 6px;
+}
+.wordy-row {
+  display: grid;
+  grid-template-columns: repeat(5, var(--cell));
+  gap: 6px;
+}
+.wordy-cell {
+  display: grid;
+  place-items: center;
+  height: var(--cell);
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  font-size: calc(var(--cell) * 0.52);
+  font-weight: 700;
+  text-transform: uppercase;
+}
+/* A letter settles into its cell as it is typed. */
+.wordy-cell.typed {
+  border-color: var(--input);
+  animation: wordy-typed 0.1s;
+}
+@keyframes wordy-typed {
+  from {
+    transform: scale(1.1);
+  }
+}
+.wordy-cell.right {
+  border-color: var(--success);
+  background: var(--success);
+  color: var(--primary-foreground);
+}
+.wordy-cell.elsewhere {
+  border-color: var(--elsewhere);
+  background: var(--elsewhere);
+  color: var(--elsewhere-letter);
+}
+.wordy-cell.absent {
+  border-color: var(--absent);
+  background: var(--absent);
+  color: var(--absent-letter);
+}
+/* A guess just marked shows its letters one after another, each as typed until its turn, and
+   a solved one then lifts, letter by letter. */
+.wordy-cell:nth-child(2),
+.wordy-answer span:nth-child(2) {
+  --at: 1;
+}
+.wordy-cell:nth-child(3),
+.wordy-answer span:nth-child(3) {
+  --at: 2;
+}
+.wordy-cell:nth-child(4),
+.wordy-answer span:nth-child(4) {
+  --at: 3;
+}
+.wordy-cell:nth-child(5),
+.wordy-answer span:nth-child(5) {
+  --at: 4;
+}
+.wordy-row.fresh .wordy-cell {
+  animation: wordy-marked 0.3s calc(var(--at, 0) * 0.1s) backwards;
+}
+.wordy-row.fresh.solved .wordy-cell {
+  animation:
+    wordy-marked 0.3s calc(var(--at, 0) * 0.1s) backwards,
+    wordy-solved 0.35s calc(0.8s + var(--at, 0) * 0.06s);
+}
+@keyframes wordy-marked {
+  0% {
+    border-color: var(--input);
+    background: transparent;
+    color: inherit;
+  }
+  45% {
+    border-color: var(--input);
+    background: transparent;
+    color: inherit;
+    transform: scale(0.9);
+  }
+}
+@keyframes wordy-solved {
+  45% {
+    transform: translateY(-7px);
+  }
+}
+.wordy-row.refused {
+  animation: wordy-refused 0.3s;
+}
+@keyframes wordy-refused {
+  25% {
+    transform: translateX(-5px);
+  }
+  75% {
+    transform: translateX(5px);
+  }
+}
+/* What the game says sits on the board: a word refused, or how the day ended. */
+.wordy-said {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  min-height: 72px;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 34px;
+  text-align: center;
+}
+/* A day solved says so in the green of a letter in its place. */
+.wordy-said.solved {
+  color: var(--success);
+}
+/* A day missed names its word in red squares: it was never guessed. */
+.wordy-said.missed {
+  font-size: 16px;
+  line-height: 20px;
+  color: var(--muted-foreground);
+}
+.wordy-answer {
+  display: flex;
+  gap: 6px;
+}
+.wordy-answer span {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius);
+  background: var(--missed);
+  color: var(--primary-foreground);
+  font-size: 24px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+/* How the day ended arrives as the game opens, or once the last guess has shown: a solve
+   springs up, and a missed word lands a letter at a time. */
+.wordy-said.fresh {
+  --after: 0.7s;
+}
+.wordy-said.solved {
+  animation: wordy-said 0.4s var(--after, 0s) backwards;
+}
+.wordy-said.missed {
+  animation: wordy-said-missed 0.25s var(--after, 0s) backwards;
+}
+.wordy-said.missed .wordy-answer span {
+  animation: wordy-answer 0.45s calc(var(--after, 0s) + 0.2s + var(--at, 0) * 0.1s) backwards;
+}
+@keyframes wordy-said {
+  0% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+@keyframes wordy-said-missed {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes wordy-answer {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.5);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.12);
+  }
+}
+.wordy-keys {
+  display: grid;
+  gap: 6px;
+  width: min(100%, 520px);
+  margin-top: var(--apart);
+}
+.wordy-keys > div {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+}
+.wordy-keys button {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 46px;
+  min-height: 48px;
+  padding: 0;
+  border-color: var(--key);
+  background: var(--key);
+  font-size: 16px;
+  font-weight: 700;
+  text-transform: uppercase;
+  transition: transform 0.06s;
+}
+.wordy-keys button:hover:enabled {
+  filter: brightness(0.94);
+}
+[data-theme='dark'] .wordy-keys button:hover:enabled {
+  filter: brightness(1.15);
+}
+.wordy-keys button:active {
+  transform: scale(0.93);
+}
+/* A key takes its letter's mark once the guess has shown it. */
+.wordy-keys button:is(.right, .elsewhere, .absent) {
+  transition:
+    transform 0.06s,
+    background-color 0.25s 0.6s,
+    border-color 0.25s 0.6s,
+    color 0.25s 0.6s,
+    opacity 0.25s 0.6s;
+}
+.wordy-keys button.wide {
+  flex: 1.6 1 0;
+  max-width: 74px;
+  font-size: 12px;
+}
+.wordy-keys button.right {
+  border-color: var(--success);
+  background: var(--success);
+  color: var(--primary-foreground);
+}
+.wordy-keys button.elsewhere {
+  border-color: var(--elsewhere);
+  background: var(--elsewhere);
+  color: var(--elsewhere-letter);
+}
+.wordy-keys button.absent {
+  border-color: var(--absent);
+  background: var(--absent);
+  color: var(--absent-letter);
+}
+@media (prefers-reduced-motion: reduce) {
+  .wordy * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -86,6 +86,42 @@
       "rule": "known-private-identity",
       "lineSha256": "7db4abff494a0529a1f6fd00ee3c5fbdca96fcefffb2f30c3749436722cfda1b",
       "reason": "Preserve the licensor's copyright notice in the license; no fixture identity is allowed by this exception."
+    },
+    {
+      "path": "features/games/backend/wordy/SCOWL-COPYRIGHT.txt",
+      "rule": "non-example-email",
+      "lineSha256": "8daaad28ea49269553981c57fbc3a66e24170306dc03ce3a06d3a9679d46bf74",
+      "reason": "The word list's licence notice, kept whole as its terms ask: its authors' published addresses, no fixture identity."
+    },
+    {
+      "path": "features/games/backend/wordy/SCOWL-COPYRIGHT.txt",
+      "rule": "non-example-email",
+      "lineSha256": "89ccb045b399f67ad3068e9d18ebec35b87fb5f120ba7feb00c941359b4bb720",
+      "reason": "The word list's licence notice, kept whole as its terms ask: its authors' published addresses, no fixture identity."
+    },
+    {
+      "path": "features/games/backend/wordy/SCOWL-COPYRIGHT.txt",
+      "rule": "non-example-email",
+      "lineSha256": "d49f840ea72888507d84f1aee2b0dc3f9552bc7b4cd44003ce4dbef3c66f6530",
+      "reason": "The word list's licence notice, kept whole as its terms ask: its authors' published addresses, no fixture identity."
+    },
+    {
+      "path": "features/games/backend/wordy/SCOWL-COPYRIGHT.txt",
+      "rule": "non-example-email",
+      "lineSha256": "f05480a519f5afa940006ddfc6b895dfc6e94a61b6a5dd517eae02c6d7eeebad",
+      "reason": "The word list's licence notice, kept whole as its terms ask: its authors' published addresses, no fixture identity."
+    },
+    {
+      "path": "features/games/backend/wordy/SCOWL-COPYRIGHT.txt",
+      "rule": "non-example-email",
+      "lineSha256": "77e7343aad8434c4d626afd2b1a00c510cd4b9b914ddfa34433c3cdc5dfdeba2",
+      "reason": "The word list's licence notice, kept whole as its terms ask: its authors' published addresses, no fixture identity."
+    },
+    {
+      "path": "features/games/backend/wordy/SCOWL-COPYRIGHT.txt",
+      "rule": "non-example-email",
+      "lineSha256": "7e3189c8d844e27111c89cd7fc53af4b7f6da8447cfacffdc696945b0ae4905d",
+      "reason": "The word list's licence notice, kept whole as its terms ask: its authors' published addresses, no fixture identity."
     }
   ],
   "assets": {
@@ -106,6 +142,7 @@
     "features/conduct/frontend/notice/fonts/LiberationSansNarrow-Italic.ttf": "64682df64b65d7f34632d3620a07005b851b0ea0b5abb353e6f6a0610d90ead1",
     "features/conduct/frontend/notice/fonts/LiberationSansNarrow-Regular.ttf": "8140663e87a66c1e0dc0cbf06ffcd66cabbb8690da12728d28c3dc711be107d7",
     "features/conduct/frontend/notice/fonts/PinyonScript-Regular.ttf": "4aab130a6ed27f8b8117738c84a5602edf9300cdcc0651a9a65bf96f451ac29a",
+    "features/games/frontend/frames/wordy/cover.svg": "804925c5477b1388b821b5288d60d9a6d051b706ac8e23d7013a5adb8a38af7c",
     "features/slack/backend/fixture-logo.png": "2d1950df0e829f75590fbf5351789d20efecf64bf71bb079de4d82fdc695d047",
     "features/slack/backend/fixture-member.png": "19888ee0204d4ea381e2575e51ca86b3849a607b2d4646982eb3dc59cf9156e4",
     "features/slack/tooling/icons/dispatch-dev.png": "fd3d69a1eb444eb1e614fe3a9a68a8060f63562bc604a008f7f7b2b8236e8b71",

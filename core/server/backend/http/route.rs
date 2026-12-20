@@ -2,6 +2,7 @@
 //! requires, so a route cannot exist without one, and hands the handler only
 //! what that access produced.
 use super::{
+    frame::Frame,
     input::{self, Input, Reply},
     middleware,
     upload::{UPLOAD_LIMIT, Upload},
@@ -531,6 +532,42 @@ pub fn page(path: &'static str, handler: fn(Arc<State>, Request) -> Served) -> R
         handler: Handler::Page(handler),
         ..protocol(Method::GET, path, handler)
     }
+}
+/// A member's access, for a frame's page. A page's own requests name the member's view in a
+/// header, which a frame's request can't carry, so its address names it.
+#[derive(Clone, Copy)]
+struct InFrame(Dsp);
+impl Grant for InFrame {
+    type Who = Context;
+    fn access(self) -> Access {
+        self.0.access()
+    }
+    fn authorize(self, db: &Store, input: &Input) -> Result<Context> {
+        let mut input = input.clone();
+        let view = input.query.get("view").and_then(|view| view.as_str());
+        if let Some(view) = view.and_then(|view| view.parse().ok()) {
+            input.headers.insert("x-dispatch-view", view);
+        }
+        self.0.authorize(db, &input)
+    }
+}
+/// `GET path` for the feature's `frames`, each a page one of its dashboard pages shows in a
+/// frame at the same address, under rules of its own: `path` ends in `{frame}`, the part of
+/// the frame's entry after its feature, with `-` for `_`. Its address names the member's
+/// view as `view`, and `theme=dark` for the dashboard's dark theme.
+pub fn frames(path: &'static str, access: Dsp, frames: &'static [Frame]) -> Route {
+    assert!(path.ends_with("/{frame}"), "{path}: ends in {{frame}}");
+    for frame in frames {
+        frame.check(path);
+    }
+    read(path, InFrame(access), move |_, c, input| {
+        let frame = frames
+            .iter()
+            .find(|frame| frame.address() == input.param("frame"))
+            .ok_or_else(|| Error::new("not_found", 404))?;
+        let dark = input.query.get("theme").and_then(|theme| theme.as_str()) == Some("dark");
+        Ok(Reply::frame(frame.page(dark, c.state.config.development)))
+    })
 }
 /// A public `GET` answered from memory: no session, query, body or database.
 pub fn probe(path: &'static str, handler: fn(&State) -> Reply) -> Route {

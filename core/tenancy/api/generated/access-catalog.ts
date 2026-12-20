@@ -19,7 +19,8 @@ export const pages = [
   "vans",
   "live_route_data",
   "conduct",
-  "shifts"
+  "shifts",
+  "games"
 ] as const;
 export const subfeatures = [
   "timecard.daily",
@@ -53,6 +54,7 @@ export const features = [
   "live_route_data",
   "conduct",
   "shifts",
+  "games",
   "timecard.daily",
   "timecard.meal_breaks",
   "timecard.employees",
@@ -288,6 +290,16 @@ export const featureCatalog = [
     "place": 180
   },
   {
+    "id": "games",
+    "label": "Games",
+    "permissions": [
+      "games.play"
+    ],
+    "requires": [],
+    "kind": "page",
+    "place": 190
+  },
+  {
     "id": "timecard.daily",
     "label": "Timecard",
     "permissions": [],
@@ -388,6 +400,7 @@ export const permissions = [
   "dvic.collect",
   "dvic.manage",
   "dvic.view",
+  "games.play",
   "live_route_data.manage",
   "members.invite",
   "members.manage",
@@ -426,6 +439,7 @@ export const permissionLabels = {
   "dvic.collect": "Collect DVIC",
   "dvic.manage": "Manage DVIC",
   "dvic.view": "View DVIC",
+  "games.play": "Play Games",
   "live_route_data.manage": "Manage Live Route Data",
   "members.invite": "Invite Members",
   "members.manage": "Manage Members",
@@ -557,6 +571,12 @@ export const permissionGroups = [
     "Schedules",
     [
       "shifts.collect"
+    ]
+  ],
+  [
+    "Games",
+    [
+      "games.play"
     ]
   ],
   [

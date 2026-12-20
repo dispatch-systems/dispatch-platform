@@ -1,0 +1,64 @@
+# Games
+
+A library of games a DSP's members play. The Games page lists them, and opens one in a frame
+that fills the page.
+
+- **Switch:** `games`, off for every DSP until the platform owner switches it on.
+- **Permissions:** `games.play`. Only owners hold it until a role grants it.
+- **API:** behind `games.play`, all of it.
+  - `GET /api/dsp/games`: the games, in the library's order.
+  - `GET /api/dsp/games/frames/{game}`: a game's page, for the frame that shows it.
+  - `GET /api/dsp/games/wordy/today` and `POST /api/dsp/games/wordy/guess`: Wordy's
+    day.
+- **Data:** `games_wordy`, in each DSP's own database: what each member guessed each day.
+- **Page:** Games, in a DSP's sidebar. `?game=<id>` names the game that is open.
+
+## A game
+
+A game is a frame (`core/server/backend/http/frame.rs`): a page of its own, served at the DSP's
+address only to a member who may play, under security rules of its own. It starts with the
+dashboard's rules, and what one game is allowed beyond them reaches no other game and no other
+page. Every DSP with Games switched on has every game.
+
+A game's page holds no session. What it needs of the server it asks of the Games page, which
+calls the game's own routes for it, `/api/dsp/games/<game>/<path>`, and nothing else.
+
+## Making a game
+
+1. **Its folder,** `frontend/frames/<name>/`, named in snake_case:
+   - `frame.tsx` calls `startGame((server) => <YourGame server={server} />)` from
+     `frontend/game/`. That gives it the dashboard's colors, type, controls and theme.
+   - `cover.svg` is its picture in the library, 16 by 10.
+2. **Its line** in `GAMES` (`backend/mod.rs`): a `Frame` whose `entry` is `games.<name>` and
+   whose `title` is its name in the library. Its address is its name with `-` for `_`.
+
+That is a whole game that needs no server. The build finds the folder, and the library lists it.
+
+A game that keeps something, or hides something from its players, also has:
+
+3. **A module** in `backend/<name>/`, and routes under `/api/dsp/games/<its address>/` in
+   `api/routes.rs`, each one part of a path below it. Its page calls them with `server.read(path)`
+   and `server.send(path, body)`; a refusal rejects with `GameRefused` and the route's code.
+4. **What it is allowed beyond the dashboard's rules,** in its `Frame`'s `allows`, as
+   `("script-src", "'wasm-unsafe-eval'")` for an engine built to WebAssembly.
+
+Keep a game's rules apart from what draws them, as Wordy's `board.ts` is, so they are
+tested without a page.
+
+## Wordy
+
+Each day a DSP's members guess one five-letter word, the same for all of them, in six guesses.
+A letter in its place is green, one elsewhere in the word is yellow, and one not in it is
+dark.
+
+- The day is the DSP's own, in its time zone.
+- The day's word is picked from `backend/wordy/answers.txt` with the server's key, so the
+  list and the date tell no one what it is. It stays on the server until a member's day is
+  over: the server marks each guess.
+- A guess is any word in `backend/wordy/guesses.txt`.
+- A guess names the board it was typed on, its day and how many guesses it shows. One from a
+  board that is behind (yesterday's, or one another tab or a lost answer has moved on) takes
+  no guess: the page shows the day as it stands.
+- Both lists come from [SCOWL](http://wordlist.aspell.net), whose copyright notice is beside
+  them. `tooling/wordy-lists.ts` writes them, leaving out of the day's words those in
+  `tooling/wordy-blocked.txt`.
