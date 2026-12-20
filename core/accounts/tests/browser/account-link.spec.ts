@@ -30,6 +30,12 @@ test('a platform owner links their account at a DSP, and views that DSP as thems
   await page.getByRole('link', { name: 'DSPs', exact: true }).click();
   await openDsp(page, 'Northline Logistics');
   await expect(viewing).toContainText('Viewing Northline Logistics as Jordan Ellis');
+  // The drawer, which stands in for the banner on a phone, says the same.
+  const desktop = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await expect(viewing).toContainText('Viewing Northline Logistics as Jordan Ellis');
+  await page.setViewportSize(desktop);
   await viewing.getByRole('button', { name: 'Exit view', exact: true }).click();
   await openDsp(page, 'Summit Delivery');
   await expect(viewing).toContainText('Viewing Summit Delivery as Platform Owner');

@@ -343,3 +343,53 @@ async fn a_link_ends_when_its_account_is_removed_or_its_dsp_deleted() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn a_link_to_an_account_since_disabled_has_ended_and_does_not_come_back_with_it() {
+    let at = linking().await;
+    at.link(PASSWORD).await.unwrap();
+    let (owner, north, member) = (at.owner.clone(), at.north.clone(), at.member.id.clone());
+    at.state
+        .run(move |db| {
+            let status = |to: &str| {
+                db.dsp(&north)?.exec(
+                    "UPDATE users SET status=? WHERE id=?",
+                    [to, member.as_str()],
+                )
+            };
+            status("disabled")?;
+            assert_eq!(
+                db.context(&owner, &north, roles::ACCESS)?.acting,
+                owner.user
+            );
+            status("active")?;
+            assert_eq!(
+                db.context(&owner, &north, roles::ACCESS)?.acting,
+                owner.user
+            );
+            assert!(db.account_link(&owner.user.id)?.is_none());
+            Ok(())
+        })
+        .await
+        .unwrap();
+    // Theirs again only by its proof, which nothing left over stands in the way of.
+    at.link(PASSWORD).await.unwrap();
+    assert_eq!(at.acting(&at.owner, &at.north).await, at.member.id);
+}
+
+#[tokio::test]
+async fn linking_asks_for_a_recent_sign_in_where_it_writes_not_only_where_it_is_asked() {
+    let at = linking().await;
+    let owner = at.owner.clone();
+    at.state
+        .run(move |db| {
+            db.people(&owner)?.exec(
+                "UPDATE sessions SET created_at=0 WHERE hash=?",
+                [owner.hash.as_str()],
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(at.link(PASSWORD).await.unwrap_err().code, "sign_in_again");
+    assert_eq!(at.acting(&at.owner, &at.north).await, at.owner.user.id);
+}

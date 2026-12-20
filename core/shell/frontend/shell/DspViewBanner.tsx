@@ -106,6 +106,7 @@ export function DspViewPanel({ view, viewAs, exitView }: ViewProps) {
       <strong>
         <Eye aria-hidden="true" />
         Viewing {view.dsp.name}
+        {person(view) && ` as ${person(view)}`}
       </strong>
       <ViewRoleMenu view={view} viewAs={viewAs} />
       <button onClick={exitView}>Exit view</button>

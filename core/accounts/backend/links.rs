@@ -16,14 +16,20 @@ pub struct LinkProof {
 }
 
 impl Store {
-    /// `dsp`'s person `member`, while their account is active and still one of the DSP's.
+    /// `dsp`'s person `member`, whom a link names, while their account is active and still one
+    /// of the DSP's. A link to an account that isn't has ended, and goes here, where that is
+    /// found: the account coming back is not its platform owner's again without its proof.
     fn linked_person(&self, dsp: &str, member: &str) -> Result<Option<PublicUser>> {
         let people = self.directory(Some(dsp))?;
-        let row = UserRow::find(&people, "id", member)?.filter(UserRow::active);
-        Ok(match row {
+        let person = match UserRow::find(&people, "id", member)?.filter(UserRow::active) {
             Some(row) if admitted(&people, &row.user, Some(dsp))? => Some(row.user),
             _ => None,
-        })
+        };
+        drop(people);
+        if person.is_none() {
+            self.forget_linked_member(dsp, member)?;
+        }
+        Ok(person)
     }
     /// Who the session `a` acts as in `dsp`, where that is not its own account: the person
     /// there a platform owner's account is linked to, while theirs lasts. Nobody for a session
@@ -56,8 +62,14 @@ impl Store {
             [owner],
         )
     }
-    /// The link of the platform owner `owner`, as their Settings shows it: none while the
-    /// account it names is not one they would act as.
+    /// Whether the platform owner `owner` has a link, to an account that still stands.
+    fn linked(&self, owner: &str) -> Result<bool> {
+        Ok(match self.link_of(owner)? {
+            Some((dsp, member)) => self.linked_person(&dsp, &member)?.is_some(),
+            None => false,
+        })
+    }
+    /// The link of the platform owner `owner`, as their Settings shows it.
     pub fn account_link(&self, owner: &str) -> Result<Option<AccountLink>> {
         let Some((dsp, member)) = self.link_of(owner)? else {
             return Ok(None);
@@ -192,11 +204,7 @@ impl crate::State {
         let row = self
             .run(move |db| {
                 db.authenticate(&a.raw, &a.site)?;
-                ensure(
-                    db.link_of(&a.user.id)?.is_none(),
-                    "account_already_linked",
-                    409,
-                )?;
+                ensure(!db.linked(&a.user.id)?, "account_already_linked", 409)?;
                 // The DSP as the platform owner opens it: one of this environment, active.
                 db.context(&a, &at, crate::tenancy::roles::ACCESS)?;
                 if let Err(error) = db.password_attempt(Some(&at), &email, &ip) {
@@ -229,8 +237,12 @@ impl crate::State {
             );
             return Err(Error::new("invalid_login", 403));
         }
+        // While the password was checked the session may have ended or its verification aged,
+        // and the DSP been disabled.
         self.run(move |db| {
-            db.authenticate(&auth.raw, &auth.site)?;
+            let auth = db.authenticate(&auth.raw, &auth.site)?;
+            db.ensure_recent(&auth)?;
+            db.context(&auth, &dsp, crate::tenancy::roles::ACCESS)?;
             db.link(&auth, &dsp, &row, code.as_deref())
         })
         .await

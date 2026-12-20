@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useDsps } from '../../api/client.js';
 import { ApiError, api } from '../../../shell/frontend/runtime/api.js';
 import { useAction } from '../../../shell/frontend/runtime/useAction.js';
-import { ErrorBox, Modal } from '../../../shell/frontend/ui/index.js';
+import { DataState, ErrorBox, Modal } from '../../../shell/frontend/ui/index.js';
 
 // What linking refuses with, where the words aren't the sign-in's own.
 const refusals: Record<string, string> = {
@@ -39,70 +39,79 @@ export function LinkAccountDialog({ close, linked }: { close: () => void; linked
   );
   return (
     <Modal title="Link account" onClose={close} dismissible={!action.busy}>
-      <form
-        className="security-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void action.run(new FormData(event.currentTarget));
-        }}
-      >
-        <label>
-          DSP
-          <select name="dsp" required disabled={action.busy}>
-            {(dsps.data ?? []).map((dsp) => (
-              <option key={dsp.id} value={dsp.id}>
-                {dsp.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Email
-          <input
-            name="email"
-            type="email"
-            autoComplete="off"
-            maxLength={254}
-            required
-            disabled={action.busy}
-          />
-        </label>
-        <label>
-          Password
-          <input
-            name="password"
-            type="password"
-            autoComplete="off"
-            maxLength={128}
-            required
-            disabled={action.busy}
-          />
-        </label>
-        {coded && (
-          <label>
-            Authenticator code
-            <input
-              name="code"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              pattern="[0-9]{6}"
-              maxLength={6}
-              required
-              autoFocus
-              disabled={action.busy}
-            />
-          </label>
+      <DataState data={dsps.data} error={dsps.error} retry={dsps.refresh}>
+        {(list) => (
+          <form
+            className="security-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void action.run(new FormData(event.currentTarget));
+            }}
+          >
+            <label>
+              DSP
+              <select name="dsp" required disabled={action.busy}>
+                {list.map((dsp) => (
+                  <option key={dsp.id} value={dsp.id}>
+                    {dsp.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Email
+              <input
+                name="email"
+                type="email"
+                autoComplete="off"
+                maxLength={254}
+                required
+                disabled={action.busy}
+              />
+            </label>
+            <label>
+              Password
+              <input
+                name="password"
+                type="password"
+                autoComplete="off"
+                maxLength={128}
+                required
+                disabled={action.busy}
+              />
+            </label>
+            {coded && (
+              <label>
+                Authenticator code
+                <input
+                  name="code"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                  required
+                  autoFocus
+                  disabled={action.busy}
+                />
+              </label>
+            )}
+            <ErrorBox message={action.error} />
+            <div className="form-actions">
+              <button type="submit" className="primary" disabled={action.busy}>
+                {action.busy ? 'Linking…' : 'Link'}
+              </button>
+              <button
+                type="button"
+                className="security-quiet"
+                disabled={action.busy}
+                onClick={close}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
         )}
-        <ErrorBox message={action.error} />
-        <div className="form-actions">
-          <button type="submit" className="primary" disabled={action.busy || !dsps.data}>
-            {action.busy ? 'Linking…' : 'Link'}
-          </button>
-          <button type="button" className="security-quiet" disabled={action.busy} onClick={close}>
-            Cancel
-          </button>
-        </div>
-      </form>
+      </DataState>
     </Modal>
   );
 }
