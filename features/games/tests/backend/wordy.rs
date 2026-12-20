@@ -94,9 +94,9 @@ fn a_day_keeps_its_word_and_no_word_comes_again_until_every_word_has() {
     store
         .platform
         .transaction(|| {
-            had.iter().enumerate().try_for_each(|(nth, word)| {
-                store.keep_wordy_word(&format!("day {nth}"), word, 0)
-            })
+            had.iter()
+                .enumerate()
+                .try_for_each(|(nth, word)| store.keep_wordy_word(&format!("day {nth}"), word, 0))
         })
         .unwrap();
 

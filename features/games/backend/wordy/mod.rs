@@ -91,7 +91,7 @@ fn today(c: &Context) -> Result<String> {
 /// The member's day as `guessed` leaves it: each guess marked, and the word once it's over.
 fn played(db: &Store, day: String, guessed: Vec<String>) -> Result<Wordy> {
     let answer = answer(db, &day)?;
-    let outcome = if guessed.iter().any(|guess| *guess == answer) {
+    let outcome = if guessed.contains(&answer) {
         WordyOutcome::Solved
     } else if guessed.len() >= GUESSES {
         WordyOutcome::Missed
