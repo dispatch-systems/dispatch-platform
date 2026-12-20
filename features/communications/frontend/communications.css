@@ -52,8 +52,10 @@
   --bubble-out: #3a62e6;
   --late-surface: #432630;
 }
+/* New message, floating on a phone, is placed from the page's corner. */
 .communications-page {
   container: communications / inline-size;
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -219,9 +221,6 @@
   }
   /* New message floats over the list's corner, the page's padding below it out to the window's
      edge. */
-  .communications-page {
-    position: relative;
-  }
   .communications .compose {
     position: absolute;
     right: 0;
