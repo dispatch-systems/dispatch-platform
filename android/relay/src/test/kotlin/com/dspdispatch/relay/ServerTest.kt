@@ -27,6 +27,14 @@ class ServerTest {
     }
 
     @Test
+    fun aBuildWithNoDomainPairsWithNoDsp() {
+        val unnamed = Server(domain = "", local = true)
+        assertFalse(unnamed.accepts("https://bh."))
+        assertFalse(unnamed.accepts("https://bh.dev.test"))
+        assertTrue(unnamed.accepts("http://bh.localhost:5180"))
+    }
+
+    @Test
     fun onlyADebugBuildPairsWithADevelopmentServer() {
         assertTrue(debug.accepts("http://bh.localhost:5180"))
         assertTrue(debug.accepts("http://bh.localhost"))

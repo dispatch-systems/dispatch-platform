@@ -6,8 +6,9 @@ import java.net.URI
  * Which DSPs a build of the app pairs with, by their addresses, `https://<code>.<domain>`, the
  * DSP's short code alone before the server's domain: only its own server's, under [domain], so
  * Production's build pairs with none of Dev's, Dev's with none of Production's, and neither with
- * a server elsewhere. A debug build also pairs with a development server on the computer it's
- * attached to, at `http://<code>.localhost:<port>` ([local]).
+ * a server elsewhere; with no [domain], as a Dev build CI didn't name Dev's for, none. A debug
+ * build also pairs with a development server on the computer it's attached to, at
+ * `http://<code>.localhost:<port>` ([local]).
  */
 class Server(
     private val domain: String,
@@ -23,7 +24,7 @@ class Server(
             ?.takeIf { it.size == 2 } ?: return false
         if (!bare || !CODE.matches(code)) return false
         if (local && under == LOCAL) return address.scheme == "http" || address.scheme == "https"
-        return address.scheme == "https" && address.port == -1 && under == domain
+        return address.scheme == "https" && address.port == -1 && domain.isNotEmpty() && under == domain
     }
 
     companion object {

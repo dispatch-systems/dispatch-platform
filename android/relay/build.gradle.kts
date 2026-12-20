@@ -11,6 +11,11 @@ plugins {
 // clearly no release: versionCode 1, named 0.0.0-local.
 val relayVersionCode = providers.gradleProperty("relay.versionCode").orNull?.toInt() ?: 1
 val relayVersionName = providers.gradleProperty("relay.versionName").orNull ?: "0.0.0-local"
+// The domain of Dev's DSPs, which CI passes from the relay-dev environment, as the repo names no
+// private address: without it, Dev's app pairs with none but a debug build's development server.
+val relayDevDomain = providers.gradleProperty("relay.devDomain").orNull.orEmpty().also {
+    require(it.isEmpty() || Regex("[a-z0-9-]+(\\.[a-z0-9-]+)+").matches(it)) { "relay.devDomain must be a domain" }
+}
 require(relayVersionCode in 1..2_100_000_000) { "relay.versionCode is 1 to 2,100,000,000" }
 
 // Release builds are signed in CI alone, by the key of the server's GitHub environment, never in
@@ -46,7 +51,7 @@ android {
         create("dev") {
             dimension = "server"
             applicationIdSuffix = ".dev"
-            buildConfigField("String", "SERVER_DOMAIN", "\"dillonlille.com\"")
+            buildConfigField("String", "SERVER_DOMAIN", "\"$relayDevDomain\"")
         }
         create("production") {
             dimension = "server"

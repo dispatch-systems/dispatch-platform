@@ -54,8 +54,12 @@ One app for each server, from the same source and the same commit:
 
 | Build        | App ID                      | Name                    | Pairs with                       |
 | ------------ | --------------------------- | ----------------------- | -------------------------------- |
-| `dev`        | `com.dspdispatch.relay.dev` | DSP Dispatch: Relay Dev | `https://<code>.dillonlille.com` |
+| `dev`        | `com.dspdispatch.relay.dev` | DSP Dispatch: Relay Dev | `https://<code>.<Dev's domain>`  |
 | `production` | `com.dspdispatch.relay`     | DSP Dispatch: Relay     | `https://<code>.dspdispatch.com` |
+
+Dev's domain isn't in the repo: CI passes it, as `-Prelay.devDomain`, from the `relay-dev`
+environment's `RELAY_DEV_DOMAIN` variable, and refuses to build Dev's app without it. A build
+without it pairs with no DSP, and a debug build with the development server alone.
 
 Each version reaches Dev first, to test; Production serves it only once a release includes it.
 A debug build adds `.debug` to its app ID, so it installs beside the signed app, never in its

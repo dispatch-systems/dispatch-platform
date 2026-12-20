@@ -100,7 +100,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/relay-apps
-          key: relay-dev-${{ steps.version.outputs.changed }}-${{ steps.version.outputs.next }}-${{ steps.key.outputs.cert }}
+          key: relay-dev-${{ steps.version.outputs.changed }}-${{ steps.version.outputs.next }}-${{ steps.key.outputs.cert }}-${{ vars.RELAY_DEV_DOMAIN }}
       - if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78
         with:
@@ -123,9 +123,13 @@ jobs:
           RELAY_KEY_PASSWORD: ${{ secrets.RELAY_KEY_PASSWORD }}
           CODE: ${{ steps.version.outputs.code }}
           NAME: ${{ steps.version.outputs.name }}
+          # The domain of Dev's DSPs, the only ones Dev's app pairs with.
+          DEV_DOMAIN: ${{ vars.RELAY_DEV_DOMAIN }}
         run: >-
+          test -n "$DEV_DOMAIN" &&
           ./gradlew --no-configuration-cache --no-build-cache
-          -Prelay.versionCode="$CODE" -Prelay.versionName="$NAME" :relay:assembleDevRelease
+          -Prelay.versionCode="$CODE" -Prelay.versionName="$NAME" -Prelay.devDomain="$DEV_DOMAIN"
+          :relay:assembleDevRelease
       - if: steps.cache.outputs.cache-hit != 'true'
         env:
           COMMIT: ${{ steps.version.outputs.commit }}
