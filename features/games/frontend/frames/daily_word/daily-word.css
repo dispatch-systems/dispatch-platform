@@ -142,7 +142,7 @@
 .daily-word-said.solved {
   color: var(--success);
 }
-/* A day missed names its word, in squares of no mark: it was never guessed. */
+/* A day missed names its word in red squares: it was never guessed. */
 .daily-word-said.missed {
   font-size: 16px;
   line-height: 20px;
@@ -157,9 +157,9 @@
   place-items: center;
   width: 44px;
   height: 44px;
-  border: 2px solid var(--foreground);
   border-radius: var(--radius);
-  color: var(--foreground);
+  background: var(--destructive);
+  color: var(--primary-foreground);
   font-size: 24px;
   font-weight: 700;
   text-transform: uppercase;
