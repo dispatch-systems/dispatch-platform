@@ -1248,6 +1248,8 @@ dependencies = [
  "dispatch-core",
  "rusqlite",
  "serde",
+ "serde_json",
+ "tempfile",
  "ts-rs",
 ]
 

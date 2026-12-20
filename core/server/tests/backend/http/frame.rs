@@ -53,3 +53,26 @@ fn a_frame_cannot_slip_another_rule_in_with_its_sources() {
     }
     .check("/api/dsp/puzzles/frames/{frame}");
 }
+
+#[test]
+#[should_panic(expected = "a frame runs no code from another address")]
+fn a_frame_runs_no_code_from_another_address() {
+    Frame {
+        allows: &[("script-src", "https://cdn.example.com")],
+        ..PLAIN
+    }
+    .check("/api/dsp/puzzles/frames/{frame}");
+}
+
+#[test]
+fn a_frame_may_run_its_own_compiled_code_and_load_what_it_shows_from_elsewhere() {
+    Frame {
+        allows: &[
+            ("script-src", "'wasm-unsafe-eval'"),
+            ("worker-src", "blob:"),
+            ("img-src", "https://images.example.com"),
+        ],
+        ..PLAIN
+    }
+    .check("/api/dsp/puzzles/frames/{frame}");
+}

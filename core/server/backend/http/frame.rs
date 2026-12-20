@@ -39,9 +39,17 @@ const RULES: [(&str, &str, bool); 12] = [
     ("form-action", "'none'", false),
 ];
 
+/// A frame is at the dashboard's address, so what it runs acts as the member who opened it:
+/// it runs the platform's own code alone. All these rules take beyond it.
+const OWN_CODE: [(&str, &[&str]); 2] = [
+    ("script-src", &["'wasm-unsafe-eval'"]),
+    ("worker-src", &["blob:"]),
+];
+
 impl Frame {
     /// Panics unless its entry is `<feature>.<name>` and it adds only sources to the rules a
-    /// frame may loosen, so a mistake stops the server at startup, not a member at its page.
+    /// frame may loosen, none of them code from another address, so a mistake stops the
+    /// server at startup, not a member at its page.
     pub(super) fn check(&self, path: &str) {
         let named = |part: &str| {
             !part.is_empty()
@@ -67,12 +75,22 @@ impl Frame {
                 !sources.is_empty() && !sources.contains([';', ',']),
                 "{path}: {directive} takes sources alone, not {sources}"
             );
+            if let Some((_, own)) = OWN_CODE.iter().find(|(name, _)| name == directive) {
+                assert!(
+                    sources.split(' ').all(|source| own.contains(&source)),
+                    "{path}: a frame runs no code from another address, so {directive} takes \
+                     {own:?} alone, not {sources}"
+                );
+            }
         }
     }
 
     /// How its address names it: its entry's name without its feature, with `-` for `_`.
     pub fn address(&self) -> String {
-        let name = self.entry.split_once('.').map_or(self.entry, |(_, name)| name);
+        let name = self
+            .entry
+            .split_once('.')
+            .map_or(self.entry, |(_, name)| name);
         name.replace('_', "-")
     }
 
@@ -114,7 +132,8 @@ impl Frame {
              <script type=\"module\" src=\"/assets/frame-{script}.js\"></script>\n\
              </body>\n</html>\n"
         );
-        let mut response = ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response();
+        let mut response =
+            ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response();
         if let Ok(policy) = HeaderValue::from_str(&self.policy(development)) {
             response
                 .headers_mut()
