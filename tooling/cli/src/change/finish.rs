@@ -295,7 +295,7 @@ pub fn finish(from: &Path, name: &str, abandon: bool, runner: &dyn Runner) -> Re
                 .is_symlink(),
             "Scratch changed into a symlink: preserve it.",
         )?;
-        // A review pass never taken left its reviewers' checkout there, which git knows of.
+        // A review pass never taken left its reviewer's checkout there, which git knows of.
         review::discard(&clone.root, &plan.scratch, runner)?;
         fs::remove_dir_all(&plan.scratch)?;
     }

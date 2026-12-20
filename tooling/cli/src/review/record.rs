@@ -1,9 +1,9 @@
 //! `dispatchdev review take` and `record`: a pass's findings answered, its fixes pushed, and the
 //! PR body's Review line.
 use super::{
-    CAP, Checkout, Outcome, Recorded, Review,
+    ANSWERS, CAP, Checkout, FINDINGS, Outcome, Recorded,
     findings::{self, Answered, Tag},
-    folder, later, pinned, read_json, reading, reviews,
+    folder, later, pinned, read_json, reading,
     tier::{Later, Tier},
 };
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
 };
 use std::{fs, path::Path};
 
-/// `dispatchdev review take`: once the reviewers answered, starts the answers to their findings
+/// `dispatchdev review take`: once the reviewer answered, starts the answers to their findings
 /// and removes the checkout they read. The worktree needn't be as the pass left it: they never
 /// worked in it, so what is uncommitted or committed since is the change's own.
 pub fn take(root: &Path, n: u32, runner: &dyn Runner) -> Result<()> {
@@ -28,105 +28,78 @@ pub fn take(root: &Path, n: u32, runner: &dyn Runner) -> Result<()> {
             short(&pass.head)
         ),
     )?;
-    let mut any = false;
-    for review in reviews(&pass) {
-        let found = dir.join(review.findings());
-        let text = fs::read_to_string(&found).map_err(|_| {
-            format!(
-                "{} is missing: the reviewer hasn't answered.",
-                found.display()
-            )
-        })?;
-        let (findings, dropped) = findings::parse(&text)?;
-        any |= !findings.is_empty();
-        let answers = dir.join(review.answers());
-        if !answers.exists() {
-            workspace::write_private(&answers, &findings::skeleton(&findings))?;
-        }
-        let count = |tag| findings.iter().filter(|finding| finding.tag == tag).count();
-        println!(
-            "{}: {} Important, {} Nit, {} Pre-existing, {} Question, {} Out of scope{}.",
-            found.display(),
-            count(Tag::Important),
-            count(Tag::Nit),
-            count(Tag::PreExisting),
-            count(Tag::Question),
-            count(Tag::OutOfScope),
-            match dropped {
-                0 => String::new(),
-                dropped => format!(", and {dropped} Nits past the cap left unanswered"),
-            }
-        );
+    let found = dir.join(FINDINGS);
+    let text = fs::read_to_string(&found).map_err(|_| {
+        format!(
+            "{} is missing: the reviewer hasn't answered.",
+            found.display()
+        )
+    })?;
+    let (findings, dropped) = findings::parse(&text)?;
+    let answers = dir.join(ANSWERS);
+    if !answers.exists() {
+        workspace::write_private(&answers, &findings::skeleton(&findings))?;
     }
-    // Every reviewer answered: nobody reads their checkout any more.
-    git.unread(&reading(&dir))?;
-    let record = format!(
-        "`dispatchdev review record --pass {n} --model <model>{}`",
-        if pass.security {
-            " --security-model <model>"
-        } else {
-            ""
+    let count = |tag| findings.iter().filter(|finding| finding.tag == tag).count();
+    println!(
+        "{}: {} Important, {} Nit, {} Pre-existing, {} Question, {} Out of scope{}.",
+        found.display(),
+        count(Tag::Important),
+        count(Tag::Nit),
+        count(Tag::PreExisting),
+        count(Tag::Question),
+        count(Tag::OutOfScope),
+        match dropped {
+            0 => String::new(),
+            dropped => format!(", and {dropped} Nits past the cap left unanswered"),
         }
     );
+    // The reviewer answered: nobody reads their checkout any more.
+    git.unread(&reading(&dir))?;
+    let record = format!("`dispatchdev review record --pass {n} --model <model>`");
     println!(
         "{}",
-        workspace::next(&match any {
-            true => vec![
+        workspace::next(&match findings.is_empty() {
+            false => vec![
                 format!(
                     "Check each finding against the code and answer it in {}",
-                    dir.join("answers.md").display()
+                    answers.display()
                 ),
                 "Commit the fixes: recording the pass pushes them and updates the PR's body"
                     .to_owned(),
                 format!("Then {record}"),
             ],
-            false => vec![format!("Nothing to answer: {record}")],
+            true => vec![format!("Nothing to answer: {record}")],
         })
     );
     Ok(())
 }
 
-/// The models that reviewed a pass, as `record` was told them.
-pub struct Models<'a> {
-    pub model: &'a str,
-    pub security: Option<&'a str>,
-}
-
 /// `dispatchdev review record`: every finding of pass `n` answered and its fixes pushed, the
-/// answers kept, and the PR body's Review line written from every pass so far. It pushes the
-/// fixes and updates the PR's body itself, as `dispatchdev pr` does.
+/// answers kept with the `model` that reviewed it, and the PR body's Review line written from
+/// every pass so far. It pushes the fixes and updates the PR's body itself, as `dispatchdev pr`
+/// does.
 pub fn record(
     root: &Path,
     n: u32,
-    models: &Models,
+    model: &str,
     env: &Environment,
     runner: &dyn Runner,
 ) -> Result<()> {
     let pass = pinned(root, n)?;
-    require(
-        models.security.is_some() == pass.security,
-        match pass.security {
-            true => "Pass it --security-model too: a security review ran beside this pass.",
-            false => "No security review ran beside this pass: drop --security-model.",
-        },
-    )?;
     let dir = folder(root, n)?;
-    let mut answers = vec![];
-    for review in reviews(&pass) {
-        let (found, _) = findings::parse(&fs::read_to_string(dir.join(review.findings()))?)?;
-        let path = dir.join(review.answers());
-        let text = fs::read_to_string(&path).map_err(|_| {
-            format!(
-                "{} is missing: `dispatchdev review take --pass {n}` starts it.",
-                path.display()
-            )
-        })?;
-        answers.extend(
-            findings::answers(&found, &text)?
-                .into_iter()
-                .map(|answered| outcome(answered, matches!(review, Review::Security))),
-        );
-    }
+    let (found, _) = findings::parse(&fs::read_to_string(dir.join(FINDINGS))?)?;
+    let path = dir.join(ANSWERS);
+    let text = fs::read_to_string(&path).map_err(|_| {
+        format!(
+            "{} is missing: `dispatchdev review take --pass {n}` starts it.",
+            path.display()
+        )
+    })?;
+    let answers: Vec<Outcome> = findings::answers(&found, &text)?
+        .into_iter()
+        .map(outcome)
+        .collect();
     let git = Checkout { root, runner };
     // The head the pass is recorded at, which `pr::publish` pushes below.
     let (_, head) = git.committed()?;
@@ -161,8 +134,7 @@ pub fn record(
     // documentation need it: the pass is kept, but the review isn't done at this head.
     let unreviewed = !changed && later(root, &pass.head, &head, runner)? != Later::Nothing;
     let recorded = Recorded {
-        model: models.model.to_owned(),
-        security_model: models.security.map(str::to_owned),
+        model: model.to_owned(),
         answers,
         done: !unreviewed && (!important_fixed || n >= CAP),
         head: head.clone(),
@@ -231,29 +203,22 @@ pub fn record(
     println!("{}", workspace::next(&[next]));
     Ok(())
 }
-fn outcome(answered: Answered, security: bool) -> Outcome {
+fn outcome(answered: Answered) -> Outcome {
     Outcome {
         tag: answered.finding.tag.to_string(),
         what: answered.finding.what,
         answer: answered.answer.to_owned(),
         reason: answered.reason,
-        security,
     }
 }
 
 /// The Review line of a PR reviewed in `passes` at `tier`: the tier, the passes and their
 /// models, then each tag's findings by how they were answered.
 pub fn summary(tier: Tier, passes: &[Recorded]) -> String {
-    let mut models: Vec<String> = vec![];
+    let mut models: Vec<&str> = vec![];
     for pass in passes {
-        let mut add = |model: String| {
-            if !models.contains(&model) {
-                models.push(model);
-            }
-        };
-        add(pass.model.clone());
-        if let Some(security) = &pass.security_model {
-            add(format!("security {security}"));
+        if !models.contains(&pass.model.as_str()) {
+            models.push(&pass.model);
         }
     }
     let mut parts = vec![
