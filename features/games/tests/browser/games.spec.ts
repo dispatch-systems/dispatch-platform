@@ -69,3 +69,38 @@ test('how to play, read before the game finds the member new to it, does not ope
   await taken;
   await expect(guide).toBeHidden();
 });
+
+test("a member opens Wordy's leaderboard from the game, and picks its days and players", async ({
+  page,
+}) => {
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Games', exact: true }).click();
+  await page.getByRole('button', { name: 'Wordy' }).click();
+  const guide = page.getByRole('dialog', { name: 'How to play' });
+  await expect(guide).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(guide).toBeHidden();
+
+  await page.getByRole('button', { name: 'Leaderboard' }).click();
+  const board = page.getByRole('dialog', { name: 'Leaderboard' });
+  await expect(board.getByText('Best streak')).toBeVisible();
+  await expect(board.getByRole('tab', { name: 'Today' })).toHaveAttribute('aria-selected', 'true');
+
+  // Every DSP's players at first: the four made-up ones each seeded DSP with demo data has.
+  await board.getByRole('tab', { name: 'All time' }).click();
+  const players = board.getByRole('listitem');
+  await expect(players).toHaveCount(8);
+  await board.getByRole('button', { name: 'My DSP' }).click();
+  await expect(board.getByRole('button', { name: 'My DSP' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(players).toHaveCount(4);
+  await expect(players.filter({ hasText: 'nll' })).toHaveCount(4);
+
+  // Closed, the game has the keyboard again.
+  await page.keyboard.press('Escape');
+  await expect(board).toBeHidden();
+  await expect(page.locator('iframe[title="Wordy"]')).toBeFocused();
+});

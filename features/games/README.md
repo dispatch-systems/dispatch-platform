@@ -13,9 +13,13 @@ that fills the page.
   - `GET /api/dsp/games/frames/{game}`: a game's page, for the frame that shows it.
   - `GET /api/dsp/games/wordy/today` and `POST /api/dsp/games/wordy/guess`: Wordy's
     day.
-- **Data:** in each DSP's own database, `games_wordy`: what each member guessed each day; and
-  `games_introduced`: the games each member has been shown how to play. In the platform's,
-  `games_wordy_days`: Wordy's word on each day, which holds nothing of any DSP.
+  - `GET /api/dsp/games/wordy/leaderboard?period=today|month|all&scope=all|dsp`: the member's
+    standing, and the players ranked.
+- **Data:** in each DSP's own database, `games_introduced`: the games each member has been
+  shown how to play. In the platform's, as every DSP shares them, `games_wordy_days`: Wordy's
+  word on each day; `games_wordy_plays`: what each player guessed each day, and what the day
+  scored; and `games_wordy_players`: each player's standing, and their name as other DSPs see
+  it. A removed member's rows go with their account, and a deleted DSP's with the DSP.
 - **Page:** Games, in a DSP's sidebar. `?game=<id>` names the game that is open.
 
 ## A game
@@ -37,6 +41,8 @@ calls the game's own routes for it, `/api/dsp/games/<game>/<path>`, and nothing 
    - `HowToPlay.tsx`, when it has one, exports `HowToPlay`: how it is played, in a few lines.
      The Games page then has a How to play button beside the game, and shows it by itself the
      first time a member ever opens the game.
+   - `Leaderboard.tsx`, when it has one, exports `Leaderboard`, which reads the game's own
+     route for it. The Games page then has a Leaderboard button beside the game.
 2. **Its line** in `GAMES` (`backend/mod.rs`): a `Frame` whose `entry` is `games.<name>` and
    whose `title` is its name in the library. Its address is its name with `-` for `_`.
 
@@ -59,8 +65,8 @@ Each day a DSP's members guess one five-letter word in six guesses, the same wor
 them and at every DSP. A letter in its place is green, one elsewhere in the word is yellow, and
 one not in it is dark.
 
-- The day is the DSP's own, in its time zone: a date has one word, and each DSP plays it on
-  its own day. Only today is played, so a day missed is gone.
+- The day turns at midnight Pacific time for every DSP, wherever it is. Only today is played,
+  so a day missed is gone.
 - Every day takes a word, opened or not, from the first day anyone plays. A day's word comes
   from the words in `backend/wordy/answers.txt` that the fewest days have had, so no word comes
   again until every word has; a word added to the list is one no day has had. It is picked and
@@ -74,3 +80,18 @@ one not in it is dark.
 - Both lists come from [SCOWL](http://wordlist.aspell.net), whose copyright notice is beside
   them. `tooling/wordy-lists.ts` writes them, leaving out of the day's words those in
   `tooling/wordy-blocked.txt`.
+
+### Scores and the leaderboard
+
+- A day counts as played from its first guess. Solved, it scores six points on the first guess
+  down to one on the sixth; missed or left unfinished, it scores nothing.
+- A streak is the days in a row a player solved. A day missed, unfinished or not played ends it.
+- The leaderboard ranks players by their points today, this calendar month or over all time,
+  every DSP's or the member's own DSP's alone. Players with the same points share a rank. It
+  lists the first fifty, and the member asking wherever they stand. Today's lists a player
+  once their day is over.
+- A player is an account at a DSP, shown to every DSP's players by first name, last initial
+  and their DSP's short code, and by nothing else. A platform owner looking into a DSP plays
+  unranked, as their account is none of its people.
+- A development or preview DSP has four made-up players (`backend/wordy/demo.rs`), never on
+  Production.

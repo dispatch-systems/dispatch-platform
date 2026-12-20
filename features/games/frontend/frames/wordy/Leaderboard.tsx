@@ -59,8 +59,9 @@ export function Leaderboard() {
           />
           {rows.length ? (
             <ol>
-              {rows.map((row) => (
-                <li key={`${row.dsp} ${row.name} ${row.rank} ${row.you}`} data-you={row.you}>
+              {rows.map((row, place) => (
+                // A row names no one but by what it shows, so its place is all that tells it apart.
+                <li key={place} data-you={row.you}>
                   <span>{row.rank}</span>
                   <span>
                     <b>{row.name}</b>
