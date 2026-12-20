@@ -193,8 +193,8 @@ function tab(t: TestContext, user: string, focused: boolean) {
       features: ['communications'],
       role: { owner: false },
       permissions: [],
+      acting: { id: user },
     },
-    session: { user: { id: user } },
   } as unknown as Watching;
   /** The member's tabs saw `ids` waiting, just now. */
   const saw = (...ids: string[]) => keepSeen(dsp, user, { at: Date.now(), ids });
