@@ -153,7 +153,8 @@ function Playing({
         focused={!guided && !ranking}
         heard={heard}
       />
-      {HowToPlay && guided && (
+      {/* One at a time: how to play, come by itself behind the leaderboard, waits for it. */}
+      {HowToPlay && guided && !ranking && (
         <Modal title="How to play" onClose={() => setGuided(false)}>
           <HowToPlay />
         </Modal>

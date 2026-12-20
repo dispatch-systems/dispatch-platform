@@ -51,14 +51,19 @@ function Choice<T extends string>({
 export function Leaderboard() {
   const [period, setPeriod] = useState<(typeof periods)[number][0]>('today');
   const [scope, setScope] = useState<(typeof scopes)[number][0]>('dsp');
-  const { data, error, refresh } = useWordyLeaderboard(period, scope);
+  const { data: current, stale, loading, error, refresh } = useWordyLeaderboard(period, scope);
+  // The players of the choice before stay while this one's are on their way, and no longer:
+  // never under a choice whose own can't be read.
+  const data = current ?? (loading ? stale : undefined);
+  // Their own standing is the same whatever is chosen.
+  const mine = (current ?? stale)?.mine;
   return (
     <div className="wordy-leaderboard">
       <dl>
         {standing.map(([key, label]) => (
           <div key={key}>
             <dt>{label}</dt>
-            <dd>{data?.mine[key]}</dd>
+            <dd>{mine?.[key]}</dd>
           </div>
         ))}
       </dl>
@@ -70,7 +75,7 @@ export function Leaderboard() {
         <DataState data={data} error={error} retry={refresh}>
           {({ rows }) =>
             rows.length ? (
-              <ol>
+              <ol aria-busy={!current}>
                 {rows.map((row, place) => (
                   // A row names no one but by what it shows, so its place is all that tells it apart.
                   <li key={place} data-you={row.you} data-rank={row.rank}>
