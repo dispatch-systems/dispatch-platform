@@ -38,3 +38,34 @@ test('a member opens a game from the library, is shown how to play it once, and 
   await page.getByRole('button', { name: 'How to play' }).click();
   await expect(guide).toBeVisible();
 });
+
+test('how to play, read before the game finds the member new to it, does not open again', async ({
+  page,
+}) => {
+  await login(page);
+  await openDsp(page, 'Summit Delivery');
+  await page.getByRole('link', { name: 'Games', exact: true }).click();
+  // Whether this is their first time is still on its way as they ask for it themselves.
+  let answer!: () => Promise<void>;
+  const asked = new Promise<void>((held) => {
+    void page.route('**/api/dsp/games/introduced', (route) => {
+      answer = () => route.continue();
+      held();
+    });
+  });
+  await page.getByRole('button', { name: 'Wordy' }).click();
+  await asked;
+  const guide = page.getByRole('dialog', { name: 'How to play' });
+  await page.getByRole('button', { name: 'How to play' }).click();
+  await expect(guide).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(guide).toBeHidden();
+
+  // The answer comes, and the library is read again once the page has taken it.
+  const taken = page.waitForResponse(
+    (read) => read.url().endsWith('/api/dsp/games') && read.request().method() === 'GET',
+  );
+  await answer();
+  await taken;
+  await expect(guide).toBeHidden();
+});

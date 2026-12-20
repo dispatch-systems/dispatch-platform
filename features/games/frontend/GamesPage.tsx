@@ -90,13 +90,16 @@ function Playing({
   // How to play shows by itself the first time a member ever opens the game, on whichever
   // screen asks first, and from then on only when they ask for it.
   const HowToPlay = guides[`${folderOf(game)}/HowToPlay.tsx`];
-  const [guided, setGuided] = useState(false);
+  // Whether it is showing, none until it first has in this visit.
+  const [guided, setGuided] = useState<boolean>();
   const fresh = !!HowToPlay && !game.introduced;
   useEffect(() => {
     if (!fresh) return;
     introduceGame(game.id).then(
       ({ first }) => {
-        if (first) setGuided(true);
+        // Not over a game they have gone on with: they may have asked for it and read it
+        // while this was on its way.
+        if (first) setGuided((shown) => shown ?? true);
         introduced();
       },
       // Not kept: their next visit asks again.
