@@ -59,6 +59,7 @@ pub const TABLES: Tables = &[
             "audit",
             "outbox",
             "invitation_routes",
+            "account_links",
             "support_tickets",
             "support_messages",
             "support_attachments",
