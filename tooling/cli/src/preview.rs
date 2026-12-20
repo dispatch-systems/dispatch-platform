@@ -428,9 +428,7 @@ fn serving(root: &Path, runner: &dyn Runner) -> Result<dev::Status> {
         let status = dev::running(root, runner)?
             .map(|_| dev::status(root, runner))
             .transpose()?;
-        if let Some(status) = status
-            && status.running
-            && status.source_matches == Some(true)
+        if let Some(status) = awaited(status, starting.elapsed(), &log)?
             && let (Some(origin), Some(link)) = (&status.origin, &status.link)
         {
             let entry = link
@@ -450,13 +448,39 @@ fn serving(root: &Path, runner: &dyn Runner) -> Result<dev::Status> {
             }
             return Ok(status);
         }
+    }
+}
+/// What a look at the server being started says: its status once it serves the checkout as it
+/// is, nothing while it has yet to serve, and why it never will. It records what it serves once,
+/// as it starts: what its record lacks then, no wait brings.
+fn awaited(
+    status: Option<dev::Status>,
+    waited: Duration,
+    log: &Path,
+) -> Result<Option<dev::Status>> {
+    let Some(status) = status.filter(|status| status.running) else {
         require(
-            starting.elapsed() < STARTING,
+            waited < STARTING,
             &format!(
                 "The dev server didn't start in time: see {}.",
                 log.display()
             ),
         )?;
+        return Ok(None);
+    };
+    match status.source_matches {
+        Some(true) => Ok(Some(status)),
+        Some(false) => Err(
+            "The checkout changed while the dev server started, so it serves other code: run \
+             this again."
+                .into(),
+        ),
+        None => Err(
+            "The dev server started without saying what it serves: the checkout changed while \
+             it started, or its backend isn't one dispatchdev built. Leave the checkout as it \
+             is, then run this again."
+                .into(),
+        ),
     }
 }
 

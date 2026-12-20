@@ -90,6 +90,43 @@ fn the_server_preview_starts_runs_in_a_session_of_its_own_until_stopped_with_wha
     assert_eq!(started(&scratch).unwrap().port, port);
 }
 #[test]
+fn a_started_server_that_will_never_be_the_checkouts_ends_the_wait_at_once() {
+    let log = Path::new("dev-server.log");
+    let look = |running, source_matches| dev::Status {
+        running,
+        origin: None,
+        link: None,
+        process: None,
+        source: None,
+        checkout: dev::Source {
+            commit: "commit".into(),
+            tree: "tree".into(),
+            dirty: false,
+            fingerprint: "fingerprint".into(),
+        },
+        source_matches,
+        backend_matches: None,
+        reason: None,
+    };
+    let refusal = |status, waited| awaited(status, waited, log).err().unwrap().to_string();
+    // Until it serves, only the time a start takes ends the wait.
+    assert!(awaited(None, Duration::ZERO, log).unwrap().is_none());
+    assert!(
+        awaited(Some(look(false, None)), Duration::ZERO, log)
+            .unwrap()
+            .is_none()
+    );
+    assert!(refusal(None, STARTING).contains("didn't start in time"));
+    assert!(
+        awaited(Some(look(true, Some(true))), STARTING, log)
+            .unwrap()
+            .is_some()
+    );
+    // What it recorded as it started stays: other code than the checkout's, or none it could name.
+    assert!(refusal(Some(look(true, Some(false))), Duration::ZERO).contains("serves other code"));
+    assert!(refusal(Some(look(true, None)), Duration::ZERO).contains("without saying what"));
+}
+#[test]
 fn a_ui_file_shows_the_page_tab_or_settings_section_its_owner_draws_it_on() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
