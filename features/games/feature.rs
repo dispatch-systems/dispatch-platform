@@ -4,7 +4,7 @@ mod api;
 mod backend;
 
 /// What its API answers with, which the app writes to TypeScript.
-pub use api::types::{Game, GamesLibrary, Wordy, WordyGuess, WordyMark, WordyOutcome};
+pub use api::types::{Game, GamesLibrary, Introduced, Wordy, WordyGuess, WordyMark, WordyOutcome};
 pub use backend::DOMAIN;
 
 use dispatch_core::db::{Kind, Migration, OwnMigrations, migrations::Apply::Sql};
@@ -17,6 +17,7 @@ pub const FEATURE: Feature = Feature {
     routes: api::routes::routes,
     tables: &[("dsp", &["games_wordy"])],
     domains: &[backend::DOMAIN],
+    preferences: &[backend::INTRODUCED],
     own_migrations: &[OwnMigrations {
         kind: Kind::DSP,
         list: &[Migration {
@@ -35,6 +36,7 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         cfg,
         Game,
         GamesLibrary,
+        Introduced,
         WordyMark,
         WordyOutcome,
         WordyGuess,

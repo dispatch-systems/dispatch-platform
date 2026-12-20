@@ -12,6 +12,8 @@ that fills the page.
     day.
 - **Data:** `games_wordy`, in each DSP's own database: what each member guessed each day.
 - **Page:** Games, in a DSP's sidebar. `?game=<id>` names the game that is open.
+- **Preference:** `games.introduced`, each member's own: the games they have been shown how to
+  play.
 
 ## A game
 
@@ -29,6 +31,9 @@ calls the game's own routes for it, `/api/dsp/games/<game>/<path>`, and nothing 
    - `frame.tsx` calls `startGame((server) => <YourGame server={server} />)` from
      `frontend/game/`. That gives it the dashboard's colors, type, controls and theme.
    - `cover.svg` is its picture in the library, 16 by 10.
+   - `HowToPlay.tsx`, when it has one, exports `HowToPlay`: how it is played, in a few lines.
+     The Games page then has a How to play button beside the game, and shows it by itself the
+     first time a member ever opens the game.
 2. **Its line** in `GAMES` (`backend/mod.rs`): a `Frame` whose `entry` is `games.<name>` and
    whose `title` is its name in the library. Its address is its name with `-` for `_`.
 

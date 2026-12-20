@@ -1,6 +1,6 @@
 //! What Games's endpoints answer with. Each type is written to TypeScript in
 //! `generated/`, which `client.ts` imports.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// `GET /api/dsp/games`: the games, in the library's order.
 #[derive(Clone, Debug, Serialize)]
@@ -19,6 +19,16 @@ pub struct GamesLibrary {
 pub struct Game {
     pub id: String,
     pub name: String,
+}
+
+/// The games a member has been shown how to play, by id: their preference `games.introduced`.
+/// A game that says how it is played shows that by itself once, the first time they open it.
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(deny_unknown_fields)]
+pub struct Introduced {
+    pub games: Vec<String>,
 }
 
 /// `GET /api/dsp/games/wordy/today`, and what a guess answers with: the member's day.

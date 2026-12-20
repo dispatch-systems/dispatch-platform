@@ -1,6 +1,8 @@
 /* Wordy. A letter in its place is green, one elsewhere in the word is yellow, and one
-   not in it is dark, each a filled square. */
-.wordy {
+   not in it is dark, each a filled square: in the game, and where the Games page shows how
+   it is played. */
+.wordy,
+.wordy-guide {
   /* The dashboard has no yellow of its own, nor a fill as dark as a letter not in the word. */
   --elsewhere: #f2bd27;
   --elsewhere-letter: #3a2a00;
@@ -8,6 +10,8 @@
   --absent-letter: #fff;
   --key: var(--border);
   --missed: var(--destructive);
+}
+.wordy {
   /* How far the keys stand from the board: well apart, less so in a short frame. */
   --apart: clamp(18px, 18vh - 60px, 120px);
   /* Six rows and the keyboard fit the frame, however narrow, and a frame too short for
@@ -22,7 +26,7 @@
   overflow-y: auto;
   padding: 8px 12px 12px;
 }
-[data-theme='dark'] .wordy {
+[data-theme='dark'] :is(.wordy, .wordy-guide) {
   --elsewhere: var(--warning);
   --elsewhere-letter: var(--primary-foreground);
   --absent: #2b3443;
@@ -269,6 +273,19 @@
   border-color: var(--absent);
   background: var(--absent);
   color: var(--absent-letter);
+}
+/* How it is played: a word for each mark, and what the mark means beneath it. */
+.wordy-guide {
+  --cell: 36px;
+  display: grid;
+  gap: 16px;
+}
+.wordy-guide > p:first-child {
+  font-weight: 600;
+}
+.wordy-guide > div {
+  display: grid;
+  gap: 6px;
 }
 @media (prefers-reduced-motion: reduce) {
   .wordy * {
