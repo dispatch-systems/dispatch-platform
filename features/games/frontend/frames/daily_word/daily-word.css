@@ -7,8 +7,10 @@
   --absent: var(--muted-foreground);
   --absent-letter: #fff;
   --key: var(--border);
+  /* How far the keys stand from the board: well apart, less so in a short frame. */
+  --apart: clamp(18px, 18vh - 60px, 120px);
   /* Six rows and the keyboard fit the frame, however short or narrow. */
-  --cell: min(58px, calc((100vh - 294px) / 6), calc((100vw - 48px) / 5));
+  --cell: min(58px, calc((100vh - 270px - var(--apart)) / 6), calc((100vw - 48px) / 5));
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -141,8 +143,7 @@
   display: grid;
   gap: 6px;
   width: min(100%, 520px);
-  /* The keys stand apart from the board. */
-  margin-top: 24px;
+  margin-top: var(--apart);
 }
 .daily-word-keys > div {
   display: flex;
