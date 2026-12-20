@@ -80,9 +80,9 @@ impl Bot {
         self.check = Some(Arc::new(check));
         self
     }
-    /// When the current Slack limit on opening or posting DMs ends, in epoch milliseconds.
-    pub fn cooldown_until(dsp: &str, team: &str) -> Option<i64> {
-        pacing::cooldown(dsp, team)
+    /// When Slack will next accept this method, in epoch milliseconds.
+    pub fn cooldown_until(dsp: &str, team: &str, method: &str) -> Option<i64> {
+        pacing::cooldown(dsp, team, method)
     }
     /// Whether a call may still start, by the bot's deadline.
     fn in_time(&self) -> Result<()> {

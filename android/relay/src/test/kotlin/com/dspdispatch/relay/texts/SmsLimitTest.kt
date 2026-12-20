@@ -38,12 +38,14 @@ class SmsLimitTest {
     }
 
     @Test
-    fun anIndivisibleLongMessageGetsTheMinuteToItself() {
+    fun anIndivisibleMessageMustFitBothLimitsEvenWithAnEmptyWindow() {
         val limit = SmsLimit.ANDROID
+        assertEquals(SmsDecision.TOO_LONG, limit.automation(16, emptyList(), AT))
+        assertEquals(SmsDecision.TOO_LONG, SmsLimit(12, 60_000L).automation(11, emptyList(), AT))
         val reply = SmsParts("reply", 1, AT, 1)
-        assertEquals(SmsDecision.WAIT, limit.automation(16, listOf(reply), AT + 59_999))
-        assertEquals(SmsDecision.SEND, limit.automation(16, listOf(reply), AT + 60_000))
-        val long = SmsParts("long", 1, AT + 60_000, 16, automated = true)
+        assertEquals(SmsDecision.WAIT, limit.automation(15, listOf(reply), AT + 59_999))
+        assertEquals(SmsDecision.SEND, limit.automation(15, listOf(reply), AT + 60_000))
+        val long = SmsParts("long", 1, AT + 60_000, 15, automated = true)
         assertEquals(SmsDecision.WAIT, limit.automation(1, listOf(long), AT + 119_999))
         assertEquals(SmsDecision.SEND, limit.automation(1, listOf(long), AT + 120_000))
     }

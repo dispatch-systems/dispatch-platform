@@ -39,31 +39,27 @@ impl Pace {
             "SELECT 1 FROM phones_texts WHERE device_id=? AND status='waiting' AND origin='dispatch' LIMIT 1",
             [device],
         )?.is_some();
-        let mut pace = Self {
-            pending,
-            ..Self::default()
-        };
+        let paused_until = db
+            .one_as::<(i64,)>(
+                "SELECT until FROM phones_sms_pauses WHERE device_id=?",
+                [device],
+            )?
+            .map_or(0, |(until,)| until);
         // Count dispatcher traffic too. Only automation waits on this budget.
-        let rows = db.query_as::<(i64, String, String, Option<i64>)>(
-            "SELECT at,body,status,status_at FROM phones_texts INDEXED BY phones_texts_written \
-             WHERE at>? AND device_id=? AND status IS NOT NULL AND origin='dispatch' ORDER BY at,rowid",
-            params![at - 3 * MINUTE, device],
-        )?;
-        let mut failures = 0;
-        for (start, body, status, reported) in rows {
-            if start > at - MINUTE {
-                pace.recent.push_back((start, parts(&body)));
-            }
-            if status == "failed" {
-                failures = (failures + 1).min(3);
-                pace.paused_until =
-                    reported.unwrap_or(start).clamp(start, at.max(start)) + (15_000 << failures);
-            } else if status != "waiting" {
-                failures = 0;
-                pace.paused_until = 0;
-            }
-        }
-        Ok(pace)
+        let recent = db
+            .query_as::<(i64, String)>(
+                "SELECT at,body FROM phones_texts INDEXED BY phones_texts_written \
+             WHERE at>? AND device_id=? AND origin='dispatch' ORDER BY at,rowid",
+                params![at - MINUTE, device],
+            )?
+            .into_iter()
+            .map(|(start, body)| (start, parts(&body)))
+            .collect();
+        Ok(Self {
+            pending,
+            paused_until,
+            recent,
+        })
     }
 
     /// The first available slot. Advance the same window for History's queue estimate.
@@ -73,7 +69,7 @@ impl Pace {
             start = start.max(last + GAP);
         }
         let mut used = self.recent.iter().map(|(_, count)| count).sum::<usize>();
-        // A single unusually long message must have the whole window to itself.
+        debug_assert!(needs <= PARTS);
         while let Some(&(time, count)) = self.recent.front() {
             if time + MINUTE > start && used + needs <= PARTS {
                 break;

@@ -72,6 +72,7 @@ export const reasons: Record<string, string> = {
   slack_slowed: 'Slack slowed',
   phones_removed: 'Phone removed',
   too_late: 'Expired',
+  sms_too_long: 'SMS too long',
   slack_refused: 'Slack refused',
   communications_off: 'Messaging off',
   missed: 'Dispatch was down',

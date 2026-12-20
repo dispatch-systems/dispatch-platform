@@ -31,7 +31,7 @@ function Progress({ run }: { run: Run }) {
   const slack = remaining.filter((t) => t.channel === 'slack').length;
   const sms = remaining.length - slack;
   const done = run.texts.filter(sent).length;
-  const total = done + remaining.length;
+  const total = done + remaining.length + run.texts.filter((t) => t.outcome === 'failed').length;
   const eta = run.etaSeconds;
   return (
     <section className="automations-progress" aria-label="Delivery progress">

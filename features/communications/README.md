@@ -607,8 +607,11 @@ queues a text for a phone.
   one of the DSP's connected phones of any line, and never to another, the earliest asked first,
   while that phone is online and its line on. Each phone takes one at a time, at least four
   seconds apart, with at most fifteen estimated SMS parts in a rolling minute including recent
-  replies. One larger text gets a window to itself. A waiting reply or an unreported attempt
-  holds the queue. Recent failures slow the next handoff by 30, 60 or 120 seconds. Relay checks
+  replies. Relay rejects a message that exceeds the allowance even on an idle phone.
+  A waiting reply or an unreported attempt
+  holds the queue. Each phone’s latest failure and pause deadline are kept in
+  `phones_sms_pauses` when Dispatch receives the report. Consecutive failures slow the next
+  handoff by 30, 60 or 120 seconds. A successful new send clears the pause. Relay checks
   the actual split and its own limit before sending, keeps room for replies and never converts
   an automated text to MMS because the phone is busy. Handed, it's queued and filed in that
   write, on its phone's line, expiring as a member's does; its

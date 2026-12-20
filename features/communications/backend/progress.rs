@@ -3,13 +3,14 @@
 use super::{
     automated,
     groups::send,
-    pace::{Pace, parts},
+    pace::{PARTS, Pace, parts},
 };
 use dispatch_communications_contract::Progress;
 use dispatch_core::{
     Result,
     db::{Store, now},
 };
+use dispatch_slack::kit::Bot;
 use std::collections::HashMap;
 
 pub(super) fn progress(
@@ -35,7 +36,11 @@ pub(super) fn progress(
                 automated::unready(db, dsp, &device, at)?.is_some(),
             )),
         };
-        let slot = pace.slot(at, parts(&body));
+        let needs = parts(&body);
+        if needs > PARTS {
+            continue;
+        }
+        let slot = pace.slot(at, needs);
         if ours == 1 {
             result.insert(
                 key,
@@ -58,27 +63,42 @@ pub(super) fn progress(
             ..Progress::default()
         });
     }
-    let mut teams = HashMap::new();
-    for (team, key, due) in lease.query_as::<(String,Option<String>,i64)>(
-        "SELECT team_id,CASE WHEN automation=?1 THEN key END AS own,due_at FROM communications_automated_chat \
+    // Only DMs without an existing channel require conversations.open. A long
+    // wait on that method must not push a ready post past its own deadline.
+    let mut limits = HashMap::new();
+    let mut queued = Vec::new();
+    for (team, key, due, unopened) in lease.query_as::<(String,Option<String>,i64,bool)>(
+        "SELECT q.team_id,q.own,q.due_at,c.id IS NULL FROM (\
+         SELECT team_id,user_id,CASE WHEN automation=?1 THEN key END AS own,due_at FROM communications_automated_chat \
          WHERE delivered_id IS NULL AND failed IS NULL AND pending_audit IS NULL \
-         UNION ALL SELECT team_id,NULL,due_at FROM communications_deliveries WHERE status='waiting' \
-         ORDER BY due_at",
+         UNION ALL SELECT team_id,user_id,NULL,due_at FROM communications_deliveries WHERE status='waiting') q \
+         LEFT JOIN communications_conversations c ON c.team_id=q.team_id AND c.user_id=q.user_id \
+         ORDER BY q.due_at",
         [automation],
     )? {
-        let (next, paused) = teams.entry(team.clone()).or_insert_with(|| {
-            let until = send::cooldown_until(dsp, &team).unwrap_or(at);
-            (until.max(at), until > at)
+        let (post, open) = *limits.entry(team.clone()).or_insert_with(|| {
+            (Bot::cooldown_until(dsp,&team,send::POST).unwrap_or(at),
+                Bot::cooldown_until(dsp,&team,send::OPEN).unwrap_or(at))
         });
-        *next = due.max(*next);
+        let ready = if unopened { post.max(open) } else { post };
+        queued.push((due.max(ready), team, key));
+    }
+    queued.sort_by_key(|(ready, _, _)| *ready);
+    let mut teams = HashMap::new();
+    for (ready, team, key) in queued {
+        let next = teams.entry(team).or_insert(at);
+        let slot = ready.max(*next);
         if let Some(key) = key {
-            result.insert(key, Progress {
-                seconds: (*next - at + 999) / 1000,
-                slowed: *paused || due > at,
-                offline: false,
-            });
+            result.insert(
+                key,
+                Progress {
+                    seconds: (slot - at + 999) / 1000,
+                    slowed: ready > at,
+                    offline: false,
+                },
+            );
         }
-        *next += 2_000;
+        *next = slot + 2_000;
     }
     Ok(result)
 }

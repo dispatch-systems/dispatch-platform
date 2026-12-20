@@ -5,7 +5,7 @@
 //! fails, as does one whose phone was removed; none goes from another phone.
 use super::{
     audited, lines,
-    pace::{GAP, Pace, parts},
+    pace::{GAP, PARTS, Pace, parts},
     phone::{
         self,
         model::{By, Outgoing, PHONE_OFFLINE, PHONE_REMOVED, identifier},
@@ -237,7 +237,7 @@ fn work(db: &Store, dsp: &str, at: i64) -> Result<Work> {
                 "SELECT body FROM communications_automated_texts WHERE device=? \
                  AND text_id IS NULL AND failed IS NULL AND pending_audit IS NULL ORDER BY asked_at,key LIMIT 1", [&id],
             )? {
-                work.write = available(db, dsp, &id, &body, at)?;
+                work.write = parts(&body) > PARTS || available(db, dsp, &id, &body, at)?;
             }
         }
     }
@@ -278,9 +278,16 @@ fn hand(db: &Store, dsp: &str, at: i64) -> Result<(BTreeSet<String>, Vec<String>
              ORDER BY asked_at,key LIMIT 1",
             [&id],
         )?;
-        if let Some(text) = due
-            && available(db, dsp, &id, &text.body, at)?
-        {
+        let Some(text) = due else { continue };
+        if parts(&text.body) > PARTS {
+            lease.exec(
+                "UPDATE communications_automated_texts SET failed='sms_too_long' \
+                 WHERE automation=? AND key=?",
+                params![text.automation, text.key],
+            )?;
+            continue;
+        }
+        if available(db, dsp, &id, &text.body, at)? {
             let automation = text.automation.clone();
             let outgoing = Outgoing {
                 to: text.number,

@@ -127,12 +127,13 @@ async fn a_long_retry_after_applies_to_other_bots_but_only_for_that_method() {
     let before = now();
     let error = bot.call("conversations.open", &opening).await.unwrap_err();
     assert!(error.is(kit::RATE_LIMITED));
-    assert!(Bot::cooldown_until(&bot.dsp, TEAM).unwrap() >= before + 179_000);
+    assert!(Bot::cooldown_until(&bot.dsp, TEAM, "conversations.open").unwrap() >= before + 179_000);
     let error = other
         .call("conversations.open", &json!({"users": "U2"}))
         .await
         .unwrap_err();
     assert!(error.is(kit::RATE_LIMITED));
+    assert!(Bot::cooldown_until(&bot.dsp, TEAM, "chat.postMessage").is_none());
     let post = json!({"channel": "D0OTHERLIMIT", "text": "Ready"});
     other.call("chat.postMessage", &post).await.unwrap();
     fixture::slow_down(TEAM, "D0LIMITPOST", 180);
@@ -217,5 +218,5 @@ async fn a_reply_goes_first_after_cooldown_and_the_backlog_cannot_burst() {
     let (earliest, latest) = (first.min(second), first.max(second));
     assert!(earliest - reply >= Duration::from_secs(1));
     assert!(latest - earliest >= Duration::from_secs(2));
-    assert!(Bot::cooldown_until(dsp, team).is_none());
+    assert!(Bot::cooldown_until(dsp, team, "chat.postMessage").is_none());
 }

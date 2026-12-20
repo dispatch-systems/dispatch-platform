@@ -247,9 +247,16 @@ pub fn forgotten(dsp: &str) {
         .retain(|(of, _), _| of != dsp);
 }
 
-/// Slack's current limit on opening or posting private messages, for Automation History.
-pub(crate) fn cooldown_until(dsp: &str, team: &str) -> Option<i64> {
-    Bot::cooldown_until(dsp, team)
+pub(crate) const POST: &str = "chat.postMessage";
+pub(crate) const OPEN: &str = "conversations.open";
+
+fn throttled(dsp: &str, team: &str, method: &str, error: Error, unposted: bool) -> Outcome {
+    Outcome::Later {
+        reason: error.code,
+        at: (now() + SLOWED_MS).max(Bot::cooldown_until(dsp, team, method).unwrap_or_default()),
+        counted: false,
+        unposted,
+    }
 }
 
 /// Start each workspace independently. Include disconnected workspaces so their pending
@@ -573,10 +580,18 @@ async fn deliver(
         })
         .await?;
     // Nobody waits on it: Slack asking to slow down is waited out as long as it says.
-    let bot = Bot::new(state, dsp, &item.team).patient();
+    let (at, due) = (dsp.to_owned(), item.clone());
+    let bot = Bot::new(state, dsp, &item.team)
+        .patient()
+        .before_call(move |db| recipient(db, &at, &due).map(drop));
     let channel = match channel {
         Some(channel) => channel,
-        None => reply::opened(&bot, &item.user).await?,
+        None => match reply::opened(&bot, &item.user).await {
+            Err(error) if error.is(kit::RATE_LIMITED) => {
+                return Ok(throttled(dsp, &item.team, OPEN, error, *unposted));
+            }
+            result => result?,
+        },
     };
     let mut shown: Vec<(String, String, String)> = Vec::new();
     for photo in &message.photos {
@@ -628,12 +643,7 @@ async fn deliver(
         Err(error) if error.is(kit::PAST_DEADLINE) => return Ok(too_late()),
         // Slack took nothing, and no earlier try's post is there: the next needn't look for one.
         Err(error) if error.is(kit::RATE_LIMITED) => {
-            return Ok(Outcome::Later {
-                reason: error.code,
-                at: (now() + SLOWED_MS).max(cooldown_until(dsp, &item.team).unwrap_or_default()),
-                counted: false,
-                unposted: true,
-            });
+            return Ok(throttled(dsp, &item.team, POST, error, true));
         }
         answer => answer?,
     };

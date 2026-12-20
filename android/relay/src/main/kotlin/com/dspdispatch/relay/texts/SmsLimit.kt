@@ -21,14 +21,14 @@ data class SmsLimit(val most: Int, val windowMs: Long) {
 
     /**
      * Whether an automation fits alongside [recent] SMS, replies included. A multipart message is
-     * indivisible: one longer than the minute's allowance goes alone, and only if the phone can
-     * take it with the usual margin. No amount of waiting helps one beyond the phone's limit.
+     * indivisible. No amount of waiting helps one beyond the minute's allowance or the phone's
+     * own limit with room for replies.
      */
     internal fun automation(parts: Int, recent: List<SmsParts>, at: Long): SmsDecision {
-        if (crossedBy(0, parts)) return SmsDecision.TOO_LONG
+        if (parts > AUTOMATED_PARTS || crossedBy(0, parts)) return SmsDecision.TOO_LONG
         if (recent.any { it.automated && it.at > at - GAP_MS }) return SmsDecision.WAIT
         val minute = recent.filter { it.at > at - MINUTE_MS }.sumOf { it.parts }
-        if (minute > 0 && minute + parts > AUTOMATED_PARTS) return SmsDecision.WAIT
+        if (minute + parts > AUTOMATED_PARTS) return SmsDecision.WAIT
         val counted = recent.filter { it.at >= since(at) }.sumOf { it.parts }
         return if (crossedBy(counted, parts)) SmsDecision.WAIT else SmsDecision.SEND
     }

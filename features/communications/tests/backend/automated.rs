@@ -3,7 +3,6 @@
 //! its number's texts are, under its automation's name, answering nothing that waits there.
 use super::*;
 use crate::ConversationState;
-use crate::backend::pace::PARTS;
 use crate::backend::phone::storage::Line;
 use crate::backend::{
     phone::model::Status,
@@ -393,4 +392,48 @@ fn large_queues_share_a_rolling_part_budget_without_bursts() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn a_failure_pause_survives_the_first_failure_aging_out_and_an_oversize_text_cannot_block_the_queue()
+ {
+    let (_root, state, dsp) = started();
+    let start = now() + 1_000;
+    asked(&state, &dsp, "oversize", &"😀".repeat(510), start, 600_000).await;
+    handing(&state, &dsp, start).await.unwrap();
+    assert_eq!(
+        went(&state, &dsp, &["oversize"]).await,
+        [Outcome::Failed("sms_too_long".into())]
+    );
+    for (index, seconds) in [0, 60, 120].into_iter().enumerate() {
+        let at = start + seconds * 1_000;
+        let key = format!("failed-{index}");
+        let of = dsp.clone();
+        state
+            .run(move |db| db.phones_seen(&of, &support::paired_phone(db, &of)?, at))
+            .await
+            .unwrap();
+        asked(&state, &dsp, &key, "Reminder", at, 600_000).await;
+        handing(&state, &dsp, at).await.unwrap();
+        support::reported(
+            &state,
+            &dsp,
+            &text(&state, &dsp, &key).await,
+            Status::Failed,
+        )
+        .await;
+    }
+    asked(
+        &state,
+        &dsp,
+        "next",
+        "Next reminder",
+        start + 121_000,
+        600_000,
+    )
+    .await;
+    handing(&state, &dsp, start + 239_999).await.unwrap();
+    assert_eq!(went(&state, &dsp, &["next"]).await, [Outcome::Waiting]);
+    handing(&state, &dsp, start + 240_000).await.unwrap();
+    assert_eq!(went(&state, &dsp, &["next"]).await, [Outcome::Sending]);
 }

@@ -8,8 +8,6 @@ use tokio::{
 
 const BACKGROUND: Duration = Duration::from_secs(2);
 const CHANNEL: Duration = Duration::from_secs(1);
-const POST: &str = "chat.postMessage";
-const OPEN: &str = "conversations.open";
 
 type Key = (String, String, String);
 static GATES: LazyLock<Mutex<HashMap<Key, Arc<Gate>>>> = LazyLock::new(Default::default);
@@ -30,13 +28,11 @@ pub(crate) fn forgotten(dsp: &str) {
         .retain(|(of, _, _), _| of != dsp);
 }
 
-pub(super) fn cooldown(dsp: &str, team: &str) -> Option<i64> {
+pub(super) fn cooldown(dsp: &str, team: &str, method: &str) -> Option<i64> {
     let gates = GATES.lock().unwrap_or_else(|e| e.into_inner());
-    [POST, OPEN]
-        .into_iter()
-        .filter_map(|method| gates.get(&(dsp.into(), team.into(), method.into())))
+    gates
+        .get(&(dsp.into(), team.into(), method.into()))
         .map(|gate| gate.remaining())
-        .max()
         .filter(|wait| !wait.is_zero())
         .map(|wait| now().saturating_add(i64::try_from(wait.as_millis()).unwrap_or(i64::MAX)))
 }
