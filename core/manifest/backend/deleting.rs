@@ -1,13 +1,17 @@
 //! The deleting slot: what a feature lets go of as a DSP is deleted for good, beyond the DSP's
-//! own folder, which goes whole, and of one of its people as their account is deleted. Tenancy deletes a DSP (`tenancy::deletion`): it asks each
-//! feature to give back what the DSP connected through it, then deletes the DSP's rows with
-//! each feature's in one transaction, then its folder, and tells each feature it's gone.
+//! own folder, which goes whole, and of one of its people as their account is deleted. Tenancy
+//! deletes a DSP (`tenancy::deletion`): it asks each feature to give back what the DSP connected
+//! through it, then deletes the DSP's rows with each feature's in one transaction, then its
+//! folder, and tells each feature it's gone.
 use crate::{
     Result, State,
     db::Store,
     manifest::{Registry, Upkeep},
 };
 use std::sync::Arc;
+
+/// Deletes what a feature keeps of one of a DSP's people: the DSP, then the account.
+pub type ForgetMember = fn(&Store, &str, &str) -> Result<()>;
 
 /// What a feature lets go of as a DSP is deleted.
 pub struct Deleting {
@@ -20,8 +24,8 @@ pub struct Deleting {
     pub forget: Option<fn(&Store, &str) -> Result<()>>,
     /// Deletes what it keeps of one of the DSP's people outside the DSP's folder, its rows of
     /// them in the platform's tables, as their account is deleted with their membership,
-    /// whether or not the feature is on there: the DSP, then the account.
-    pub forget_member: Option<fn(&Store, &str, &str) -> Result<()>>,
+    /// whether or not the feature is on there.
+    pub forget_member: Option<ForgetMember>,
     /// Lets go of what it holds of the DSP in memory, once the DSP is deleted.
     pub forgotten: Option<fn(&State, &str)>,
 }
