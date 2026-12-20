@@ -7,6 +7,7 @@
   --absent: var(--muted-foreground);
   --absent-letter: #fff;
   --key: var(--border);
+  --missed: var(--destructive);
   /* How far the keys stand from the board: well apart, less so in a short frame. */
   --apart: clamp(18px, 18vh - 60px, 120px);
   /* Six rows and the keyboard fit the frame, however short or narrow. */
@@ -25,6 +26,8 @@
   --absent: #2b3443;
   --absent-letter: #c6cedb;
   --key: var(--input);
+  /* The dashboard's red is pale on a dark page, where it is for text. */
+  --missed: #ea5567;
 }
 .daily-word-board {
   display: grid;
@@ -158,7 +161,7 @@
   width: 44px;
   height: 44px;
   border-radius: var(--radius);
-  background: var(--destructive);
+  background: var(--missed);
   color: var(--primary-foreground);
   font-size: 24px;
   font-weight: 700;
