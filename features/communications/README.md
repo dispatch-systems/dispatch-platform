@@ -659,7 +659,8 @@ in their own direct message with the app, and their answers come back together.
   (`chat:write.customize`), its photos uploaded once to each workspace (`files:write`). Slack
   sets a cooldown for the affected method in that workspace (429, Retry-After). A throttled
   DM open goes back into the queue until that cooldown ends, so existing DMs can still receive
-  posts. Other background calls wait up to two minutes. A message to a workspace where Slack needs
+  posts. Each idle workspace wakes for its earliest queued retry, even between maintenance
+  passes. Other background calls wait up to two minutes. A message to a workspace where Slack needs
   updating or reconnecting waits, uncounted, five minutes at a time; a try that fails is tried
   again after a minute, five and fifteen, then given up; one to a workspace where Dispatch Phone
   no longer works, or someone no longer in it, isn't sent at all. None goes out more than two

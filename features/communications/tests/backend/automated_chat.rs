@@ -196,3 +196,66 @@ async fn switching_off_the_chosen_workspace_stops_a_queued_dm_even_with_another_
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn a_deferred_open_retries_without_another_maintenance_pass() {
+    let (_root, state, bot) = support::connected(TEAM).await;
+    let dsp = &bot.dsp;
+    let at = dsp.clone();
+    state
+        .run(move |db| {
+            let reminder = ChatAsked {
+                until: now() + 40_000,
+                ..request()
+            };
+            ask(db, &at, &reminder)?;
+            let item = due(db, &at, TEAM, now())?.unwrap();
+            claim(db, &at, &item.message, now(), now() + 60_000)?;
+            item.chat.as_ref().unwrap().finish(
+                db,
+                &at,
+                &item,
+                &Attempt::Later {
+                    reason: kit::RATE_LIMITED.as_str().into(),
+                    at: now() + 3_000,
+                    counted: false,
+                    unposted: true,
+                },
+            )?;
+            ask(
+                db,
+                &at,
+                &ChatAsked {
+                    key: "ready",
+                    user: "U0FIXCAM",
+                    body: "Cam, tomorrow at 10:20",
+                    ..reminder
+                },
+            )
+        })
+        .await
+        .unwrap();
+
+    let mut updates = crate::backend::live::listen(&state, dsp, None);
+    send::drain(&state, dsp).await;
+    let status = || {
+        let at = dsp.clone();
+        state.read(move |db| {
+            outcomes(
+                db,
+                &at,
+                request().automation,
+                &["ready".into(), request().key.into()],
+            )
+        })
+    };
+    let first = status().await.unwrap();
+    assert_eq!(first[0].1, Outcome::Sent);
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        while status().await.unwrap()[1].1 != Outcome::Sent {
+            updates.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("the workspace should wake for the deferred DM before maintenance");
+}

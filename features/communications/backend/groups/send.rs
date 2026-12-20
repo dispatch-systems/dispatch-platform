@@ -235,7 +235,8 @@ fn pass(state: Arc<State>, _: bool) -> Upkeep {
 #[derive(Default)]
 struct Sending {
     wanted: AtomicBool,
-    running: tokio::sync::Mutex<()>,
+    // Replacing the sender cancels the previous wakeup. No lock is held while sleeping.
+    running: tokio::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
 type Workspace = (String, String);
 static SENDING: LazyLock<Mutex<HashMap<Workspace, Arc<Sending>>>> = LazyLock::new(Default::default);
@@ -283,7 +284,7 @@ async fn workspace(state: &Arc<State>, dsp: &str, team: &str) {
         .clone();
     sending.wanted.store(true, Ordering::SeqCst);
     loop {
-        let Ok(running) = sending.running.try_lock() else {
+        let Ok(mut running) = sending.running.try_lock() else {
             return;
         };
         if !sending.wanted.swap(false, Ordering::SeqCst) {
@@ -293,32 +294,65 @@ async fn workspace(state: &Arc<State>, dsp: &str, team: &str) {
             }
             return;
         }
-        due(state, dsp, team).await;
+        match due(state, dsp, team).await {
+            Ok(next) => *running = next.map(|at| wake_at(state, dsp, team, at)),
+            Err(error) => kit::failed(FAILED, Some(dsp), &error),
+        }
     }
 }
+
+/// Keep one timer per idle workspace. Ready work can still take the sender
+/// immediately. Forgetting a DSP drops its timer without keeping the server alive.
+fn wake_at(state: &Arc<State>, dsp: &str, team: &str, at: i64) -> tokio::sync::oneshot::Sender<()> {
+    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    let (state, dsp, team) = (Arc::downgrade(state), dsp.to_owned(), team.to_owned());
+    tokio::spawn(async move {
+        let wait = Duration::from_millis(at.saturating_sub(now()).max(0) as u64);
+        if tokio::time::timeout(wait, cancelled).await.is_err()
+            && let Some(state) = state.upgrade()
+        {
+            workspace(&state, &dsp, &team).await;
+        }
+    });
+    cancel
+}
+
+/// The earliest deferred, unclaimed retry across both queues. Read it at the
+/// same instant used to decide there is nothing left to send now.
+fn retry_at(db: &Store, dsp: &str, team: &str, at: i64) -> Result<Option<i64>> {
+    let retry = db.dsp(dsp)?.one_as::<(i64,)>(
+        "SELECT due_at FROM communications_automated_chat WHERE team_id=?1 AND due_at>?2 \
+         AND delivered_id IS NULL AND failed IS NULL AND pending_audit IS NULL AND claimed_until IS NULL \
+         UNION ALL SELECT due_at FROM communications_deliveries WHERE team_id=?1 AND due_at>?2 \
+         AND status='waiting' AND claimed_until IS NULL ORDER BY due_at LIMIT 1",
+        rusqlite::params![team, at],
+    )?;
+    Ok(retry.map(|(at,)| at))
+}
+
 /// Pick just one at a time, so no claim ages while other people get their messages.
-async fn due(state: &Arc<State>, dsp: &str, team: &str) {
+async fn due(state: &Arc<State>, dsp: &str, team: &str) -> Result<Option<i64>> {
     let mut last = None;
     loop {
         let (at, team) = (dsp.to_owned(), team.to_owned());
-        let read = state
+        let (first, before, retry) = state
             .read(move |db| {
-                Ok((
-                    next(db, &at, &team, now())?,
-                    db.communications_revision(&at, None)?,
-                ))
+                let time = now();
+                let first = next(db, &at, &team, time)?;
+                let retry = if first.is_none() {
+                    retry_at(db, &at, &team, time)?
+                } else {
+                    None
+                };
+                Ok((first, db.communications_revision(&at, None)?, retry))
             })
-            .await;
-        let (first, before) = match read {
-            Ok(read) => read,
-            Err(error) => return kit::failed(FAILED, Some(dsp), &error),
-        };
+            .await?;
         let Some(first) = first else {
-            return;
+            return Ok(retry);
         };
-        let key = (first.message.clone(), first.user.clone());
+        let key = (first.message.clone(), first.user.clone(), first.due_at);
         if last.as_ref() == Some(&key) {
-            return;
+            return Ok(None);
         }
         kit::try_item::<Deliveries>(state, dsp, first).await;
         let at = dsp.to_owned();
