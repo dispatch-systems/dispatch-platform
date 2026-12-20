@@ -196,6 +196,27 @@ async fn a_wrong_password_links_nothing_and_counts_as_one_tried_signing_in() {
 }
 
 #[tokio::test]
+async fn an_account_with_a_passkey_and_no_authenticator_app_is_not_linked() {
+    let at = linking().await;
+    let (north, member) = (at.north.clone(), at.member.id.clone());
+    at.state
+        .run(move |db| {
+            db.dsp(&north)?.exec(
+                "INSERT INTO account_passkeys(id,user_id,credential,name,created_at) \
+                 VALUES ('key',?,'{}','Laptop',0)",
+                [&member],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    // A passkey answers only at its DSP's own address: its password alone proves too little.
+    let refused = at.link(PASSWORD).await.unwrap_err();
+    assert_eq!(refused.code, "authenticator_required");
+    assert_eq!(at.acting(&at.owner, &at.north).await, at.owner.user.id);
+}
+
+#[tokio::test]
 async fn an_account_is_one_platform_owners_and_a_platform_owner_has_one() {
     let at = linking().await;
     at.link(PASSWORD).await.unwrap();

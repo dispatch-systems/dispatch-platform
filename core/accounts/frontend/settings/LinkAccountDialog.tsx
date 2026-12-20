@@ -40,7 +40,7 @@ export function LinkAccountDialog({ close, linked }: { close: () => void; linked
   return (
     <Modal title="Link account" onClose={close} dismissible={!action.busy}>
       <form
-        className="security-form account-link-form"
+        className="security-form"
         onSubmit={(event) => {
           event.preventDefault();
           void action.run(new FormData(event.currentTarget));
