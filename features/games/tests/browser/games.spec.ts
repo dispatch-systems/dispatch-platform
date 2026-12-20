@@ -7,12 +7,12 @@ test('a member opens a game from the library and plays it from the keyboard', as
   await openDsp(page, 'Northline Logistics');
   await page.getByRole('link', { name: 'Games', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Games', level: 1 })).toBeVisible();
-  await page.getByRole('button', { name: 'Daily Word' }).click();
+  await page.getByRole('button', { name: 'Wordy' }).click();
 
   // The game is a page of its own in a frame, which has the keyboard once it has drawn.
-  const game = page.frameLocator('iframe[title="Daily Word"]');
+  const game = page.frameLocator('iframe[title="Wordy"]');
   await expect(game.getByRole('button', { name: 'Enter' })).toBeVisible();
-  await expect(page.locator('iframe[title="Daily Word"]')).toBeFocused();
+  await expect(page.locator('iframe[title="Wordy"]')).toBeFocused();
   await page.keyboard.type('crane');
   await page.keyboard.press('Enter');
   // The server marks the guess: each letter in its place, elsewhere, or not in the word.

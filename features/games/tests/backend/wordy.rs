@@ -1,6 +1,6 @@
-//! Daily Word's rules, against a real store in a temporary directory.
+//! Wordy's rules, against a real store in a temporary directory.
 use super::*;
-use DailyWordMark::{Absent, Elsewhere, Right};
+use WordyMark::{Absent, Elsewhere, Right};
 use dispatch_core::{accounts::Auth, db::s, server::operations, testing};
 
 /// A preview platform's first DSP, every feature on, and its owner playing.
@@ -84,7 +84,7 @@ fn every_word_a_day_may_pick_is_a_word_a_guess_may_be() {
 fn a_day_ends_when_its_word_is_guessed_and_shows_the_word_only_then() {
     let (_root, store, c) = ready();
     let start = day(&store, &c).unwrap();
-    assert_eq!(start.outcome, DailyWordOutcome::Playing);
+    assert_eq!(start.outcome, WordyOutcome::Playing);
     assert!(start.guesses.is_empty() && start.answer.is_none());
     let word = answer(&store.key, &c.dsp.id, &start.day);
 
@@ -93,18 +93,18 @@ fn a_day_ends_when_its_word_is_guessed_and_shows_the_word_only_then() {
     let missed = guess(&store, &c, &wrong(word, 0).to_uppercase()).unwrap();
     assert_eq!(missed.guesses.len(), 1);
     assert_eq!(missed.guesses[0].word, wrong(word, 0));
-    assert_eq!(missed.outcome, DailyWordOutcome::Playing);
+    assert_eq!(missed.outcome, WordyOutcome::Playing);
     assert!(missed.answer.is_none());
 
     let solved = guess(&store, &c, word).unwrap();
-    assert_eq!(solved.outcome, DailyWordOutcome::Solved);
+    assert_eq!(solved.outcome, WordyOutcome::Solved);
     assert_eq!(solved.answer.as_deref(), Some(word));
     assert_eq!(solved.guesses[1].marks, [Right; 5]);
     // The day is kept as it ended, and takes no more guesses.
     assert_eq!(day(&store, &c).unwrap().guesses.len(), 2);
     assert_eq!(
         guess(&store, &c, wrong(word, 1)).unwrap_err().code,
-        "daily_word_over"
+        "wordy_over"
     );
 }
 
@@ -115,10 +115,10 @@ fn six_wrong_guesses_end_the_day_and_another_dsp_has_a_day_of_its_own() {
     let word = answer(&store.key, &c.dsp.id, &today);
     for nth in 0..5 {
         let played = guess(&store, &c, wrong(word, nth)).unwrap();
-        assert_eq!(played.outcome, DailyWordOutcome::Playing);
+        assert_eq!(played.outcome, WordyOutcome::Playing);
     }
     let last = guess(&store, &c, wrong(word, 5)).unwrap();
-    assert_eq!(last.outcome, DailyWordOutcome::Missed);
+    assert_eq!(last.outcome, WordyOutcome::Missed);
     assert_eq!(last.answer.as_deref(), Some(word));
 
     let other = store
@@ -126,7 +126,7 @@ fn six_wrong_guesses_end_the_day_and_another_dsp_has_a_day_of_its_own() {
         .unwrap()
         .id;
     let theirs = store
-        .daily_word_guesses(&other, &c.auth.user.id, &today)
+        .wordy_guesses(&other, &c.auth.user.id, &today)
         .unwrap();
     assert!(theirs.is_empty());
 }

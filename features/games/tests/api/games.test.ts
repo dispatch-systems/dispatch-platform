@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { demo, fixture } from '../../../../core/shell/tests/support/support.js';
-import type { DailyWord } from '../../api/generated/DailyWord.js';
+import type { Wordy } from '../../api/generated/Wordy.js';
 import type { GamesLibrary } from '../../api/generated/GamesLibrary.js';
 
 /** A server with the owner looking at Northline, and a member there no role lets play. */
@@ -53,7 +53,7 @@ test("a game's page answers a member who may play, under rules of its own that o
 test('a guess is kept for the day when it is a word, and refused otherwise', async (t) => {
   const { f, owner, member } = await setup();
   t.after(f.close);
-  const guess = '/api/dsp/games/daily-word/guess';
+  const guess = '/api/dsp/games/wordy/guess';
   const refused = await owner.post(guess, { word: 'zzzzz' });
   assert.equal(refused.status, 422, refused.body);
   assert.equal(refused.value.error, 'not_a_word');
@@ -62,7 +62,7 @@ test('a guess is kept for the day when it is a word, and refused otherwise', asy
 
   const played = await owner.post(guess, { word: 'crane' });
   assert.equal(played.status, 200, played.body);
-  const today: DailyWord = await owner.read('/api/dsp/games/daily-word/today');
+  const today: Wordy = await owner.read('/api/dsp/games/wordy/today');
   assert.deepEqual(today, played.value);
   assert.deepEqual(
     today.guesses.map((each) => [each.word, each.marks.length]),

@@ -985,8 +985,8 @@
       "routes": [
         "GET /api/dsp/games",
         "GET /api/dsp/games/frames/{frame}",
-        "GET /api/dsp/games/daily-word/today",
-        "POST /api/dsp/games/daily-word/guess"
+        "GET /api/dsp/games/wordy/today",
+        "POST /api/dsp/games/wordy/guess"
       ],
       "exposes": [],
       "env": [],
@@ -996,7 +996,7 @@
     "mandatory": false,
     "tables": {
       "dsp": [
-        "games_daily_word"
+        "games_wordy"
       ]
     },
     "subfeatures": []

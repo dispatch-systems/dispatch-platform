@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { DailyWordGuess } from '../../api/generated/DailyWordGuess.js';
-import { letterMarks, typing } from '../../frontend/frames/daily_word/board.js';
+import type { WordyGuess } from '../../api/generated/WordyGuess.js';
+import { letterMarks, typing } from '../../frontend/frames/wordy/board.js';
 
-const guess = (word: string, marks: DailyWordGuess['marks']): DailyWordGuess => ({ word, marks });
+const guess = (word: string, marks: WordyGuess['marks']): WordyGuess => ({ word, marks });
 
 test('a key shows the most any guess has told of its letter', () => {
   const known = letterMarks({

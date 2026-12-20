@@ -21,18 +21,18 @@ pub struct Game {
     pub name: String,
 }
 
-/// `GET /api/dsp/games/daily-word/today`, and what a guess answers with: the member's day.
+/// `GET /api/dsp/games/wordy/today`, and what a guess answers with: the member's day.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
 #[serde(rename_all = "camelCase")]
-pub struct DailyWord {
+pub struct Wordy {
     /// The DSP's day, YYYY-MM-DD.
     pub day: String,
     /// How many guesses the day has.
     pub limit: usize,
-    pub guesses: Vec<DailyWordGuess>,
-    pub outcome: DailyWordOutcome,
+    pub guesses: Vec<WordyGuess>,
+    pub outcome: WordyOutcome,
     /// The day's word, once the member's day is over.
     pub answer: Option<String>,
 }
@@ -41,10 +41,10 @@ pub struct DailyWord {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
 #[serde(rename_all = "camelCase")]
-pub struct DailyWordGuess {
+pub struct WordyGuess {
     pub word: String,
     /// How each of its letters compares with the day's word.
-    pub marks: Vec<DailyWordMark>,
+    pub marks: Vec<WordyMark>,
 }
 
 /// A guessed letter: in its place, in the word elsewhere, or not in it.
@@ -52,7 +52,7 @@ pub struct DailyWordGuess {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
 #[serde(rename_all = "camelCase")]
-pub enum DailyWordMark {
+pub enum WordyMark {
     Right,
     Elsewhere,
     Absent,
@@ -62,7 +62,7 @@ pub enum DailyWordMark {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
 #[serde(rename_all = "camelCase")]
-pub enum DailyWordOutcome {
+pub enum WordyOutcome {
     Playing,
     Solved,
     Missed,

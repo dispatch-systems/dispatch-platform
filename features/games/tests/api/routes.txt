@@ -3,5 +3,5 @@
 # Each changes with this file, so a reviewer sees who can reach what.
 GET /api/dsp/games Dsp("games.play") Read
 GET /api/dsp/games/frames/{frame} Dsp("games.play") Read
-GET /api/dsp/games/daily-word/today Dsp("games.play") Read
-POST /api/dsp/games/daily-word/guess Dsp("games.play") Scoped(DataDomain("games"))
+GET /api/dsp/games/wordy/today Dsp("games.play") Read
+POST /api/dsp/games/wordy/guess Dsp("games.play") Scoped(DataDomain("games"))

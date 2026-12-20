@@ -8,9 +8,9 @@ that fills the page.
 - **API:** behind `games.play`, all of it.
   - `GET /api/dsp/games`: the games, in the library's order.
   - `GET /api/dsp/games/frames/{game}`: a game's page, for the frame that shows it.
-  - `GET /api/dsp/games/daily-word/today` and `POST /api/dsp/games/daily-word/guess`: Daily
+  - `GET /api/dsp/games/wordy/today` and `POST /api/dsp/games/wordy/guess`: Daily
     Word's day.
-- **Data:** `games_daily_word`, in each DSP's own database: what each member guessed each day.
+- **Data:** `games_wordy`, in each DSP's own database: what each member guessed each day.
 - **Page:** Games, in a DSP's sidebar. `?game=<id>` names the game that is open.
 
 ## A game
@@ -42,20 +42,20 @@ A game that keeps something, or hides something from its players, also has:
 4. **What it is allowed beyond the dashboard's rules,** in its `Frame`'s `allows`, as
    `("script-src", "'wasm-unsafe-eval'")` for an engine built to WebAssembly.
 
-Keep a game's rules apart from what draws them, as Daily Word's `board.ts` is, so they are
+Keep a game's rules apart from what draws them, as Wordy's `board.ts` is, so they are
 tested without a page.
 
-## Daily Word
+## Wordy
 
 Each day a DSP's members guess one five-letter word, the same for all of them, in six guesses.
 A letter in its place is green, one elsewhere in the word is yellow, and one not in it is
 dark.
 
 - The day is the DSP's own, in its time zone.
-- The day's word is picked from `backend/daily_word/answers.txt` with the server's key, so the
+- The day's word is picked from `backend/wordy/answers.txt` with the server's key, so the
   list and the date tell no one what it is. It stays on the server until a member's day is
   over: the server marks each guess.
-- A guess is any word in `backend/daily_word/guesses.txt`.
+- A guess is any word in `backend/wordy/guesses.txt`.
 - Both lists come from [SCOWL](http://wordlist.aspell.net), whose copyright notice is beside
-  them. `tooling/daily-word-lists.ts` writes them, leaving out of the day's words those in
-  `tooling/daily-word-blocked.txt`.
+  them. `tooling/wordy-lists.ts` writes them, leaving out of the day's words those in
+  `tooling/wordy-blocked.txt`.

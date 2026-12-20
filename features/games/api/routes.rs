@@ -1,7 +1,7 @@
 //! Games's endpoints, each registered with its path and access. The server checks the
 //! session and the permission before a handler runs.
 use super::types::{Game, GamesLibrary};
-use crate::backend::{DOMAIN, GAMES, daily_word};
+use crate::backend::{DOMAIN, GAMES, wordy};
 use dispatch_core::{
     Result,
     db::Store,
@@ -18,10 +18,10 @@ pub fn routes() -> Vec<Route> {
     vec![
         read("/api/dsp/games", PLAY, library),
         frames("/api/dsp/games/frames/{frame}", PLAY, GAMES),
-        read("/api/dsp/games/daily-word/today", PLAY, |db, c, _| {
-            Reply::of(&daily_word::day(db, c)?)
+        read("/api/dsp/games/wordy/today", PLAY, |db, c, _| {
+            Reply::of(&wordy::day(db, c)?)
         }),
-        write("/api/dsp/games/daily-word/guess", PLAY, guess).changes(DOMAIN),
+        write("/api/dsp/games/wordy/guess", PLAY, guess).changes(DOMAIN),
     ]
 }
 
@@ -39,9 +39,5 @@ fn library(_: &Store, _: &Member, _: &Input) -> Result<Reply> {
 
 fn guess(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     v::fields(&input.body, &["word"])?;
-    Reply::of(&daily_word::guess(
-        db,
-        c,
-        v::text(&input.body, "word", 5, 5)?,
-    )?)
+    Reply::of(&wordy::guess(db, c, v::text(&input.body, "word", 5, 5)?)?)
 }

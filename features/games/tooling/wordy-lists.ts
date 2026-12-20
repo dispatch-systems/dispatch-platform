@@ -1,10 +1,10 @@
-// Writes Daily Word's two lists from SCOWL (http://wordlist.aspell.net), whose `final/` folder
+// Writes Wordy's two lists from SCOWL (http://wordlist.aspell.net), whose `final/` folder
 // holds its words by how common they are:
 //
-//   npx tsx features/games/tooling/daily-word-lists.ts <scowl>/final
+//   npx tsx features/games/tooling/wordy-lists.ts <scowl>/final
 //
 // `answers.txt` is what a day's word is picked from: the five-letter words of the sizes a
-// small dictionary has, American spelling, less those in `daily-word-blocked.txt`, which no
+// small dictionary has, American spelling, less those in `wordy-blocked.txt`, which no
 // one should meet as the day's word at work. `guesses.txt` is every word a guess may be: those
 // of the larger sizes too, in American, British and Canadian spelling. SCOWL's copyright notice
 // goes beside them, as its license asks.
@@ -14,7 +14,7 @@ import path from 'node:path';
 const scowl = process.argv[2];
 if (!scowl) throw new Error('Name SCOWL’s final/ folder.');
 const here = path.dirname(new URL(import.meta.url).pathname);
-const out = path.join(here, '../backend/daily_word');
+const out = path.join(here, '../backend/wordy');
 
 const ANSWER_SIZES = [10, 20, 35, 40, 50];
 const GUESS_SIZES = [...ANSWER_SIZES, 55, 60, 70, 80];
@@ -33,7 +33,7 @@ function words(kinds: string[], sizes: number[]) {
 }
 
 const blocked = new Set(
-  fs.readFileSync(path.join(here, 'daily-word-blocked.txt'), 'utf8').split(/\s+/).filter(Boolean),
+  fs.readFileSync(path.join(here, 'wordy-blocked.txt'), 'utf8').split(/\s+/).filter(Boolean),
 );
 const answers = [...words(['english', 'american'], ANSWER_SIZES)]
   .filter((word) => !blocked.has(word))

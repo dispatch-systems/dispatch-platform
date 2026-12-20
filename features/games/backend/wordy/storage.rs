@@ -1,4 +1,4 @@
-//! Daily Word's storage: its `games_daily_word` table, in each DSP's own database.
+//! Wordy's storage: its `games_wordy` table, in each DSP's own database.
 //! Only this crate writes SQL against it.
 use dispatch_core::{
     Result,
@@ -6,11 +6,11 @@ use dispatch_core::{
 };
 use rusqlite::params;
 
-/// What Daily Word reads and writes for one DSP.
-pub trait DailyWordStore {
+/// What Wordy reads and writes for one DSP.
+pub trait WordyStore {
     /// What `user` guessed on `day`, in order.
-    fn daily_word_guesses(&self, dsp: &str, user: &str, day: &str) -> Result<Vec<String>>;
-    fn keep_daily_word_guesses(
+    fn wordy_guesses(&self, dsp: &str, user: &str, day: &str) -> Result<Vec<String>>;
+    fn keep_wordy_guesses(
         &self,
         dsp: &str,
         user: &str,
@@ -18,11 +18,11 @@ pub trait DailyWordStore {
         guesses: &[String],
     ) -> Result<()>;
 }
-impl DailyWordStore for Store {
-    fn daily_word_guesses(&self, dsp: &str, user: &str, day: &str) -> Result<Vec<String>> {
+impl WordyStore for Store {
+    fn wordy_guesses(&self, dsp: &str, user: &str, day: &str) -> Result<Vec<String>> {
         let db = self.dsp(dsp)?;
         let row = db.one(
-            "SELECT guesses FROM games_daily_word WHERE user_id=? AND day=?",
+            "SELECT guesses FROM games_wordy WHERE user_id=? AND day=?",
             params![user, day],
         )?;
         Ok(row.map_or_else(Vec::new, |row| {
@@ -32,7 +32,7 @@ impl DailyWordStore for Store {
                 .collect()
         }))
     }
-    fn keep_daily_word_guesses(
+    fn keep_wordy_guesses(
         &self,
         dsp: &str,
         user: &str,
@@ -41,7 +41,7 @@ impl DailyWordStore for Store {
     ) -> Result<()> {
         let db = self.dsp(dsp)?;
         db.exec(
-            "INSERT INTO games_daily_word (user_id,day,guesses) VALUES (?,?,?) \
+            "INSERT INTO games_wordy (user_id,day,guesses) VALUES (?,?,?) \
              ON CONFLICT(user_id,day) DO UPDATE SET guesses=excluded.guesses",
             params![user, day, guesses.join(" ")],
         )?;

@@ -1,6 +1,6 @@
-/* Daily Word. A letter in its place is green, one elsewhere in the word is yellow, and one
+/* Wordy. A letter in its place is green, one elsewhere in the word is yellow, and one
    not in it is dark, each a filled square. */
-.daily-word {
+.wordy {
   /* The dashboard has no yellow of its own, nor a fill as dark as a letter not in the word. */
   --elsewhere: #f2bd27;
   --elsewhere-letter: #3a2a00;
@@ -20,7 +20,7 @@
   height: 100%;
   padding: 8px 12px 12px;
 }
-[data-theme='dark'] .daily-word {
+[data-theme='dark'] .wordy {
   --elsewhere: var(--warning);
   --elsewhere-letter: var(--primary-foreground);
   --absent: #2b3443;
@@ -29,16 +29,16 @@
   /* The dashboard's red is pale on a dark page, where it is for text. */
   --missed: #ea5567;
 }
-.daily-word-board {
+.wordy-board {
   display: grid;
   gap: 6px;
 }
-.daily-word-row {
+.wordy-row {
   display: grid;
   grid-template-columns: repeat(5, var(--cell));
   gap: 6px;
 }
-.daily-word-cell {
+.wordy-cell {
   display: grid;
   place-items: center;
   height: var(--cell);
@@ -49,57 +49,57 @@
   text-transform: uppercase;
 }
 /* A letter settles into its cell as it is typed. */
-.daily-word-cell.typed {
+.wordy-cell.typed {
   border-color: var(--input);
-  animation: daily-word-typed 0.1s;
+  animation: wordy-typed 0.1s;
 }
-@keyframes daily-word-typed {
+@keyframes wordy-typed {
   from {
     transform: scale(1.1);
   }
 }
-.daily-word-cell.right {
+.wordy-cell.right {
   border-color: var(--success);
   background: var(--success);
   color: var(--primary-foreground);
 }
-.daily-word-cell.elsewhere {
+.wordy-cell.elsewhere {
   border-color: var(--elsewhere);
   background: var(--elsewhere);
   color: var(--elsewhere-letter);
 }
-.daily-word-cell.absent {
+.wordy-cell.absent {
   border-color: var(--absent);
   background: var(--absent);
   color: var(--absent-letter);
 }
 /* A guess just marked shows its letters one after another, each as typed until its turn, and
    a solved one then lifts, letter by letter. */
-.daily-word-cell:nth-child(2),
-.daily-word-answer span:nth-child(2) {
+.wordy-cell:nth-child(2),
+.wordy-answer span:nth-child(2) {
   --at: 1;
 }
-.daily-word-cell:nth-child(3),
-.daily-word-answer span:nth-child(3) {
+.wordy-cell:nth-child(3),
+.wordy-answer span:nth-child(3) {
   --at: 2;
 }
-.daily-word-cell:nth-child(4),
-.daily-word-answer span:nth-child(4) {
+.wordy-cell:nth-child(4),
+.wordy-answer span:nth-child(4) {
   --at: 3;
 }
-.daily-word-cell:nth-child(5),
-.daily-word-answer span:nth-child(5) {
+.wordy-cell:nth-child(5),
+.wordy-answer span:nth-child(5) {
   --at: 4;
 }
-.daily-word-row.fresh .daily-word-cell {
-  animation: daily-word-marked 0.3s calc(var(--at, 0) * 0.1s) backwards;
+.wordy-row.fresh .wordy-cell {
+  animation: wordy-marked 0.3s calc(var(--at, 0) * 0.1s) backwards;
 }
-.daily-word-row.fresh.solved .daily-word-cell {
+.wordy-row.fresh.solved .wordy-cell {
   animation:
-    daily-word-marked 0.3s calc(var(--at, 0) * 0.1s) backwards,
-    daily-word-solved 0.35s calc(0.8s + var(--at, 0) * 0.06s);
+    wordy-marked 0.3s calc(var(--at, 0) * 0.1s) backwards,
+    wordy-solved 0.35s calc(0.8s + var(--at, 0) * 0.06s);
 }
-@keyframes daily-word-marked {
+@keyframes wordy-marked {
   0% {
     border-color: var(--input);
     background: transparent;
@@ -112,15 +112,15 @@
     transform: scale(0.9);
   }
 }
-@keyframes daily-word-solved {
+@keyframes wordy-solved {
   45% {
     transform: translateY(-7px);
   }
 }
-.daily-word-row.refused {
-  animation: daily-word-refused 0.3s;
+.wordy-row.refused {
+  animation: wordy-refused 0.3s;
 }
-@keyframes daily-word-refused {
+@keyframes wordy-refused {
   25% {
     transform: translateX(-5px);
   }
@@ -129,7 +129,7 @@
   }
 }
 /* What the game says sits on the board: a word refused, or how the day ended. */
-.daily-word-said {
+.wordy-said {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -142,20 +142,20 @@
   text-align: center;
 }
 /* A day solved says so in the green of a letter in its place. */
-.daily-word-said.solved {
+.wordy-said.solved {
   color: var(--success);
 }
 /* A day missed names its word in red squares: it was never guessed. */
-.daily-word-said.missed {
+.wordy-said.missed {
   font-size: 16px;
   line-height: 20px;
   color: var(--muted-foreground);
 }
-.daily-word-answer {
+.wordy-answer {
   display: flex;
   gap: 6px;
 }
-.daily-word-answer span {
+.wordy-answer span {
   display: grid;
   place-items: center;
   width: 44px;
@@ -169,19 +169,19 @@
 }
 /* How the day ended arrives as the game opens, or once the last guess has shown: a solve
    springs up, and a missed word lands a letter at a time. */
-.daily-word-said.fresh {
+.wordy-said.fresh {
   --after: 0.7s;
 }
-.daily-word-said.solved {
-  animation: daily-word-said 0.4s var(--after, 0s) backwards;
+.wordy-said.solved {
+  animation: wordy-said 0.4s var(--after, 0s) backwards;
 }
-.daily-word-said.missed {
-  animation: daily-word-said-missed 0.25s var(--after, 0s) backwards;
+.wordy-said.missed {
+  animation: wordy-said-missed 0.25s var(--after, 0s) backwards;
 }
-.daily-word-said.missed .daily-word-answer span {
-  animation: daily-word-answer 0.45s calc(var(--after, 0s) + 0.2s + var(--at, 0) * 0.1s) backwards;
+.wordy-said.missed .wordy-answer span {
+  animation: wordy-answer 0.45s calc(var(--after, 0s) + 0.2s + var(--at, 0) * 0.1s) backwards;
 }
-@keyframes daily-word-said {
+@keyframes wordy-said {
   0% {
     opacity: 0;
     transform: scale(0.5);
@@ -191,12 +191,12 @@
     transform: scale(1.12);
   }
 }
-@keyframes daily-word-said-missed {
+@keyframes wordy-said-missed {
   from {
     opacity: 0;
   }
 }
-@keyframes daily-word-answer {
+@keyframes wordy-answer {
   0% {
     opacity: 0;
     transform: translateY(12px) scale(0.5);
@@ -206,18 +206,18 @@
     transform: translateY(-4px) scale(1.12);
   }
 }
-.daily-word-keys {
+.wordy-keys {
   display: grid;
   gap: 6px;
   width: min(100%, 520px);
   margin-top: var(--apart);
 }
-.daily-word-keys > div {
+.wordy-keys > div {
   display: flex;
   justify-content: center;
   gap: 5px;
 }
-.daily-word-keys button {
+.wordy-keys button {
   flex: 1 1 0;
   min-width: 0;
   max-width: 46px;
@@ -230,17 +230,17 @@
   text-transform: uppercase;
   transition: transform 0.06s;
 }
-.daily-word-keys button:hover:enabled {
+.wordy-keys button:hover:enabled {
   filter: brightness(0.94);
 }
-[data-theme='dark'] .daily-word-keys button:hover:enabled {
+[data-theme='dark'] .wordy-keys button:hover:enabled {
   filter: brightness(1.15);
 }
-.daily-word-keys button:active {
+.wordy-keys button:active {
   transform: scale(0.93);
 }
 /* A key takes its letter's mark once the guess has shown it. */
-.daily-word-keys button:is(.right, .elsewhere, .absent) {
+.wordy-keys button:is(.right, .elsewhere, .absent) {
   transition:
     transform 0.06s,
     background-color 0.25s 0.6s,
@@ -248,28 +248,28 @@
     color 0.25s 0.6s,
     opacity 0.25s 0.6s;
 }
-.daily-word-keys button.wide {
+.wordy-keys button.wide {
   flex: 1.6 1 0;
   max-width: 74px;
   font-size: 12px;
 }
-.daily-word-keys button.right {
+.wordy-keys button.right {
   border-color: var(--success);
   background: var(--success);
   color: var(--primary-foreground);
 }
-.daily-word-keys button.elsewhere {
+.wordy-keys button.elsewhere {
   border-color: var(--elsewhere);
   background: var(--elsewhere);
   color: var(--elsewhere-letter);
 }
-.daily-word-keys button.absent {
+.wordy-keys button.absent {
   border-color: var(--absent);
   background: var(--absent);
   color: var(--absent-letter);
 }
 @media (prefers-reduced-motion: reduce) {
-  .daily-word * {
+  .wordy * {
     animation: none !important;
     transition: none !important;
   }

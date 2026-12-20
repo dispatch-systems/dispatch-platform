@@ -5,7 +5,7 @@
 //! folder in `frontend/frames/`, that the Games page shows. `GAMES` lists them, and the
 //! library shows them in its order. A game that needs the server has a module here and routes
 //! under `/api/dsp/games/<its address>/`, which its page reaches through the Games page.
-pub(crate) mod daily_word;
+pub(crate) mod wordy;
 
 use dispatch_core::server::{cache::DataDomain, http::Frame};
 
@@ -13,4 +13,4 @@ use dispatch_core::server::{cache::DataDomain, http::Frame};
 pub const DOMAIN: DataDomain = DataDomain::new("games");
 
 /// Every game, in the library's order.
-pub const GAMES: &[Frame] = &[daily_word::GAME];
+pub const GAMES: &[Frame] = &[wordy::GAME];

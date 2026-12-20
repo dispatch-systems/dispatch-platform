@@ -3,4 +3,4 @@
 /**
  * A guessed letter: in its place, in the word elsewhere, or not in it.
  */
-export type DailyWordMark = "right" | "elsewhere" | "absent";
+export type WordyMark = "right" | "elsewhere" | "absent";

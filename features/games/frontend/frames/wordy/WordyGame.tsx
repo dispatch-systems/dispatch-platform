@@ -1,19 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Delete } from 'lucide-react';
-import type { DailyWord } from '../../../api/generated/DailyWord.js';
-import type { DailyWordMark } from '../../../api/generated/DailyWordMark.js';
+import type { Wordy } from '../../../api/generated/Wordy.js';
+import type { WordyMark } from '../../../api/generated/WordyMark.js';
 import { GameRefused, type GameServer } from '../../game/index.js';
 import { KEYS, LETTERS, letterMarks, typing } from './board.js';
-import './daily-word.css';
+import './wordy.css';
 
-const marked: Record<DailyWordMark, string> = {
+const marked: Record<WordyMark, string> = {
   right: 'in the right place',
   elsewhere: 'in the word, elsewhere',
   absent: 'not in the word',
 };
 
-export function DailyWordGame({ server }: { server: GameServer }) {
-  const [day, setDay] = useState<DailyWord>();
+export function WordyGame({ server }: { server: GameServer }) {
+  const [day, setDay] = useState<Wordy>();
   const [typed, setTyped] = useState('');
   const [said, setSaid] = useState('');
   // The row the server has just marked, which shows its letters one after another.
@@ -22,7 +22,7 @@ export function DailyWordGame({ server }: { server: GameServer }) {
   const sending = useRef(false);
 
   useEffect(() => {
-    server.read<DailyWord>('today').then(setDay, () => setSaid('Daily Word could not load.'));
+    server.read<Wordy>('today').then(setDay, () => setSaid('Wordy could not load.'));
   }, [server]);
 
   const playing = day?.outcome === 'playing';
@@ -37,7 +37,7 @@ export function DailyWordGame({ server }: { server: GameServer }) {
       if (typed.length < LETTERS) return;
       sending.current = true;
       server
-        .send<DailyWord>('guess', { word: typed })
+        .send<Wordy>('guess', { word: typed })
         .then(
           (next) => {
             setDay(next);
@@ -66,13 +66,13 @@ export function DailyWordGame({ server }: { server: GameServer }) {
     return () => window.removeEventListener('keydown', key);
   }, [press]);
 
-  if (!day) return <p className="daily-word-said">{said}</p>;
+  if (!day) return <p className="wordy-said">{said}</p>;
   const known = letterMarks(day);
   const rows = Array.from({ length: day.limit }, (_, row) => day.guesses[row]);
   return (
-    <main className="daily-word">
+    <main className="wordy">
       <p
-        className={`daily-word-said${playing ? '' : ` ${day.outcome}`}${
+        className={`wordy-said${playing ? '' : ` ${day.outcome}`}${
           fresh === undefined || playing ? '' : ' fresh'
         }`}
         role="status"
@@ -82,7 +82,7 @@ export function DailyWordGame({ server }: { server: GameServer }) {
         ) : day.outcome === 'missed' ? (
           <>
             The word was
-            <span className="daily-word-answer" role="img" aria-label={day.answer ?? ''}>
+            <span className="wordy-answer" role="img" aria-label={day.answer ?? ''}>
               {[...(day.answer ?? '')].map((letter, at) => (
                 <span key={at} aria-hidden="true">
                   {letter}
@@ -94,14 +94,14 @@ export function DailyWordGame({ server }: { server: GameServer }) {
           said
         )}
       </p>
-      <div className="daily-word-board">
+      <div className="wordy-board">
         {rows.map((guess, row) => {
           const open = !guess && row === day.guesses.length && playing;
           const word = guess?.word ?? (open ? typed : '');
           return (
             <div
               key={row}
-              className={`daily-word-row${open && said === 'Not a word' ? ' refused' : ''}${
+              className={`wordy-row${open && said === 'Not a word' ? ' refused' : ''}${
                 row === fresh ? (day.outcome === 'solved' ? ' fresh solved' : ' fresh') : ''
               }`}
             >
@@ -109,7 +109,7 @@ export function DailyWordGame({ server }: { server: GameServer }) {
                 <span
                   key={at}
                   role="img"
-                  className={`daily-word-cell ${guess?.marks[at] ?? (word[at] ? 'typed' : '')}`}
+                  className={`wordy-cell ${guess?.marks[at] ?? (word[at] ? 'typed' : '')}`}
                   aria-label={
                     guess ? `${guess.word[at]}, ${marked[guess.marks[at]!]}` : (word[at] ?? 'empty')
                   }
@@ -121,7 +121,7 @@ export function DailyWordGame({ server }: { server: GameServer }) {
           );
         })}
       </div>
-      <div className="daily-word-keys">
+      <div className="wordy-keys">
         {KEYS.map((letters, row) => (
           <div key={letters}>
             {row === 2 && (
