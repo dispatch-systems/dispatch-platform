@@ -138,7 +138,11 @@
   line-height: 34px;
   text-align: center;
 }
-/* A day missed names its word, in squares as it would have stood on the board. */
+/* A day solved says so in the green of a letter in its place. */
+.daily-word-said.solved {
+  color: var(--success);
+}
+/* A day missed names its word, in squares of no mark: it was never guessed. */
 .daily-word-said.missed {
   font-size: 16px;
   line-height: 20px;
@@ -153,23 +157,26 @@
   place-items: center;
   width: 44px;
   height: 44px;
+  border: 2px solid var(--foreground);
   border-radius: var(--radius);
-  background: var(--success);
-  color: var(--primary-foreground);
+  color: var(--foreground);
   font-size: 24px;
   font-weight: 700;
   text-transform: uppercase;
 }
-/* How the day ended arrives once its last guess has shown: a solve springs up, and a missed
-   word lands a letter at a time. */
+/* How the day ended arrives as the game opens, or once the last guess has shown: a solve
+   springs up, and a missed word lands a letter at a time. */
 .daily-word-said.fresh {
-  animation: daily-word-said 0.4s 0.7s backwards;
+  --after: 0.7s;
 }
-.daily-word-said.fresh.missed {
-  animation: daily-word-said-missed 0.25s 0.7s backwards;
+.daily-word-said.solved {
+  animation: daily-word-said 0.4s var(--after, 0s) backwards;
 }
-.daily-word-said.fresh .daily-word-answer span {
-  animation: daily-word-answer 0.45s calc(0.9s + var(--at, 0) * 0.1s) backwards;
+.daily-word-said.missed {
+  animation: daily-word-said-missed 0.25s var(--after, 0s) backwards;
+}
+.daily-word-said.missed .daily-word-answer span {
+  animation: daily-word-answer 0.45s calc(var(--after, 0s) + 0.2s + var(--at, 0) * 0.1s) backwards;
 }
 @keyframes daily-word-said {
   0% {

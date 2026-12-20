@@ -72,8 +72,8 @@ export function DailyWordGame({ server }: { server: GameServer }) {
   return (
     <main className="daily-word">
       <p
-        className={`daily-word-said${fresh === undefined || playing ? '' : ' fresh'}${
-          day.outcome === 'missed' ? ' missed' : ''
+        className={`daily-word-said${playing ? '' : ` ${day.outcome}`}${
+          fresh === undefined || playing ? '' : ' fresh'
         }`}
         role="status"
       >
