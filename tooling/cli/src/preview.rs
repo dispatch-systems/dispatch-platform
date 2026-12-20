@@ -477,8 +477,9 @@ fn awaited(
         ),
         None => Err(
             "The dev server started without saying what it serves: the checkout changed while \
-             it started, or its backend isn't one dispatchdev built. Leave the checkout as it \
-             is, then run this again."
+             it started, or its backend couldn't be verified, as when the Rust build cache is \
+             off or the build's settings are overridden. Leave the checkout as it is and check \
+             for such a setting, then run this again."
                 .into(),
         ),
     }
