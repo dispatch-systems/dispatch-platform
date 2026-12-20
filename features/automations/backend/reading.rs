@@ -111,7 +111,8 @@ pub fn shown(
     kept: storage::Automation,
     last: Option<&storage::Run>,
 ) -> Result<Automation> {
-    let next_at = if kept.enabled {
+    // One of a template this version doesn't know never runs, so it has no next send.
+    let next_at = if kept.enabled && templates::covers(&kept.template).is_ok() {
         let timing = Timing {
             id: &kept.id,
             template: &kept.template,

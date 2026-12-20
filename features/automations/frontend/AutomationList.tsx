@@ -38,8 +38,7 @@ export function AutomationList({
         const template = overview.templates.find((each) => each.id === automation.template);
         const words = template?.words ?? [];
         const { last, options } = automation;
-        const covers = template?.covers ?? 'tomorrow';
-        const weekly = covers !== 'tomorrow';
+        const weekly = !!template && template.covers !== 'tomorrow';
         const d = options.delivery;
         const workspace = overview.workspaces.find((t) => t.id === d.team);
         const phone = overview.phones.find((each) => each.id === automation.phone);
@@ -68,21 +67,25 @@ export function AutomationList({
               )}
             </div>
             <div className="automations-facts">
-              <span>
-                <Clock size={16} />
-                {automation.sendAt ? (
-                  <>
-                    Every {weekly ? weekdays[options.weekday] : 'day'} at{' '}
-                    {clockTime(automation.sendAt)}
-                  </>
-                ) : (
-                  'Manual only'
-                )}
-              </span>
-              <span>
-                <Users size={16} />
-                {audience(automation.backups, covers)}
-              </span>
+              {template && (
+                <>
+                  <span>
+                    <Clock size={16} />
+                    {automation.sendAt ? (
+                      <>
+                        Every {weekly ? weekdays[options.weekday] : 'day'} at{' '}
+                        {clockTime(automation.sendAt)}
+                      </>
+                    ) : (
+                      'Manual only'
+                    )}
+                  </span>
+                  <span>
+                    <Users size={16} />
+                    {audience(automation.backups, template.covers)}
+                  </span>
+                </>
+              )}
               <span className={(d.method === 'sms' ? phone : workspace) ? '' : 'amiss'}>
                 <Smartphone size={16} />
                 {d.method !== 'sms' &&
