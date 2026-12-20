@@ -123,7 +123,7 @@ test("Wordy's leaderboard shows those who may play a player's name, DSP and scor
     const shown: WordyLeaderboard = await member.read(`${board}?period=${period}&scope=dsp`);
     assert.deepEqual(shown.mine, { streak: 0, bestStreak: 0, played: 1, points: 0 });
     // Nothing else of them is in a row: no email, and no ID of theirs or their DSP's.
-    const [{ rank, ...row }] = theirs(shown);
+    const { rank, ...row } = theirs(shown)[0]!;
     assert.deepEqual(row, { name: 'Jordan E.', dsp: 'nll', points: 0, streak: 0, you: true });
     assert.ok(rank >= 1, `${period}: ranked ${rank}`);
   }

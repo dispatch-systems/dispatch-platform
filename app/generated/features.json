@@ -974,7 +974,7 @@
       },
       "cached": [],
       "commands": null,
-      "demo": false,
+      "demo": true,
       "domains": [
         "games"
       ],
