@@ -540,7 +540,7 @@ pub async fn file(
         true => files::preview(state, &c.dsp.id, line, id).await?,
         false => None,
     };
-    let viewer = &c.auth.user.id;
+    let viewer = &c.acting.id;
     let file = match poster {
         Some(poster) => poster,
         None => files::shown(state, &c.dsp.id, line, id, viewer, version, preview)

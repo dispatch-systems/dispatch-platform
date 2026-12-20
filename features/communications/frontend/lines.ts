@@ -45,7 +45,7 @@ export function lineSlots(line: TextingLine) {
     fills: true,
     permission: ({ view }) => can(view, line.permission),
     preload: loadPage,
-    render: ({ session, view }) => createElement(LinePage, { view, user: session.user.id, line }),
+    render: ({ view }) => createElement(LinePage, { view, user: view.acting.id, line }),
   } satisfies Partial<DspRoute>;
   const display: CustomSection = {
     id: line.display,

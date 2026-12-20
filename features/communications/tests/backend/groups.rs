@@ -365,7 +365,7 @@ async fn answers_are_the_groups_until_the_dsp_writes_to_them_alone() {
 async fn a_groups_answers_of_one_millisecond_are_shown_and_marked_done_in_slacks_order() {
     let (_root, state, bot) = support::connected(DRIVERS_TEAM).await;
     let dsp = bot.dsp.clone();
-    let by = owner(&state, &dsp).await.auth.user.id;
+    let by = owner(&state, &dsp).await.acting.id;
     // A group delivered to Casey and Jordan at 100.000, both answering at 100.123: Casey first by
     // Slack's `ts`, their IDs, random, made to say otherwise.
     let at = dsp.clone();

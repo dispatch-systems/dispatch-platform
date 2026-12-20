@@ -238,6 +238,9 @@ pub struct DspView {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub custom: Option<CustomFeatures>,
     pub dsp: Dsp,
+    /// Who the session acts as here: whose name what they do carries, and who a page means
+    /// by "you".
+    pub acting: PublicUser,
     pub role: RoleSummary,
     /// What the role may do, within the DSP's features.
     pub permissions: Vec<String>,

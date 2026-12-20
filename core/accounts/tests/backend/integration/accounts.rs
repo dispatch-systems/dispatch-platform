@@ -1,9 +1,10 @@
 use common::{audits, bootstrapped, seeded};
 use dispatch_core::testing as common;
 use dispatch_core::{
-    accounts::preferences::SIDEBAR,
+    accounts::{Auth, api::types::PublicUser, preferences::SIDEBAR},
     db::{self, s},
-    foundation::crypto,
+    foundation::{config::Site, crypto},
+    tenancy::roles,
 };
 use serde_json::json;
 
@@ -293,53 +294,120 @@ fn an_email_to_someone_outside_too_long_for_the_mail_worker_is_never_queued() {
     assert_eq!(queued(&db), 1);
 }
 
+/// The seeded DSP whose people the invitation tests invite to, mail captured: with it a role its
+/// people hold, one of them, and the platform owner.
+struct Inviting {
+    _root: tempfile::TempDir,
+    db: db::Store,
+    dsp: String,
+    role: String,
+    member: PublicUser,
+    owner: PublicUser,
+}
+fn inviting() -> Inviting {
+    let (root, mut db) = seeded();
+    db.config.mail_mode = "capture".into();
+    let dsp: (String,) = db
+        .platform
+        .one_as("SELECT id FROM dsps WHERE name='Northline Logistics'", [])
+        .unwrap()
+        .unwrap();
+    let people = db.dsp(&dsp.0).unwrap();
+    let role: (String,) = people
+        .one_as("SELECT role_id FROM memberships LIMIT 1", [])
+        .unwrap()
+        .unwrap();
+    let member = people
+        .one_as("SELECT * FROM users WHERE email='member@dispatch.test'", [])
+        .unwrap()
+        .unwrap();
+    let owner = db
+        .platform
+        .one_as("SELECT * FROM users WHERE platform_owner=1", [])
+        .unwrap()
+        .unwrap();
+    drop(people);
+    Inviting {
+        _root: root,
+        db,
+        dsp: dsp.0,
+        role: role.0,
+        member,
+        owner,
+    }
+}
+impl Inviting {
+    /// A session of `user`, the platform owner or one of the DSP's people, looking through the
+    /// role `preview` if any.
+    fn session(&self, user: &PublicUser, preview: Option<&str>) -> Auth {
+        Auth {
+            user: user.clone(),
+            hash: String::new(),
+            csrf: String::new(),
+            raw: String::new(),
+            preview: preview.map(str::to_owned),
+            site: Site::Admin,
+            scope: (!user.platform_owner).then(|| self.dsp.clone()),
+        }
+    }
+}
+
 #[test]
 fn without_a_feature_to_invite_through_only_the_platform_owner_invites() {
     common::install(&[], &[]);
-    use dispatch_core::{accounts::Auth, manifest::registry};
-    assert_eq!(registry().inviting(), None);
-    let (_root, mut db) = seeded();
-    db.config.mail_mode = "capture".into();
-    let one = |db: &db::Store, sql: &str| db.platform.one(sql, []).unwrap().unwrap();
-    let dsp = s(
-        &one(&db, "SELECT id FROM dsps WHERE name='Northline Logistics'"),
-        "id",
-    )
-    .to_owned();
-    let theirs = |db: &db::Store, sql: &str| db.dsp(&dsp).unwrap().one(sql, []).unwrap().unwrap();
-    let role = s(
-        &theirs(&db, "SELECT role_id FROM memberships LIMIT 1"),
-        "role_id",
-    )
-    .to_owned();
-    let owner = one(&db, "SELECT id FROM users WHERE platform_owner=1");
-    let member = theirs(
-        &db,
-        "SELECT id FROM users WHERE email='member@dispatch.test'",
-    );
-    let auth = |user: &serde_json::Value, platform_owner: bool, preview: Option<&str>| Auth {
-        user: serde_json::from_value(json!({"id":user["id"],"email":"","firstName":"",
-            "lastName":"","platformOwner":platform_owner}))
-        .unwrap(),
-        hash: String::new(),
-        csrf: String::new(),
-        raw: String::new(),
-        preview: preview.map(str::to_owned),
-        site: dispatch_core::foundation::config::Site::Admin,
-        scope: (!platform_owner).then(|| dsp.clone()),
+    assert_eq!(dispatch_core::manifest::registry().inviting(), None);
+    let at = inviting();
+    let invite = |a: &Auth| {
+        at.db
+            .context(a, &at.dsp, roles::ACCESS)
+            .and_then(|c| at.db.invite(&c, "new@dispatch.test", &at.role))
     };
-    let invite = |a: &Auth| db.invite(a, &dsp, "new@dispatch.test", &role);
     // No member may, whatever their role, nor a platform owner looking through one.
     assert_eq!(
-        invite(&auth(&member, false, None)).unwrap_err().code,
+        invite(&at.session(&at.member, None)).unwrap_err().code,
         "permission_denied"
     );
     assert_eq!(
-        invite(&auth(&owner, true, Some(&role))).unwrap_err().code,
+        invite(&at.session(&at.owner, Some(&at.role)))
+            .unwrap_err()
+            .code,
         "permission_denied"
     );
     // The platform owner, as themselves, still invites a DSP's people.
-    assert!(invite(&auth(&owner, true, None)).is_ok());
+    assert!(invite(&at.session(&at.owner, None)).is_ok());
+}
+
+#[test]
+fn an_invitation_is_from_who_is_acting_whoever_is_signed_in() {
+    common::install(&[], &[]);
+    let at = inviting();
+    let mut c = at
+        .db
+        .context(&at.session(&at.owner, None), &at.dsp, roles::ACCESS)
+        .unwrap();
+    c.acting = at.member.clone();
+    at.db.invite(&c, "new@dispatch.test", &at.role).unwrap();
+    let sender: (String,) = at
+        .db
+        .dsp(&at.dsp)
+        .unwrap()
+        .one_as(
+            "SELECT created_by FROM invitations WHERE email='new@dispatch.test'",
+            [],
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(sender.0, at.member.id);
+    let logged: (Option<String>, Option<String>) = at
+        .db
+        .platform
+        .one_as(
+            "SELECT actor_id,member_id FROM audit WHERE action='member.invited'",
+            [],
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(logged, (None, Some(at.member.id.clone())));
 }
 
 #[tokio::test]

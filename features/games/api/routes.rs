@@ -29,7 +29,7 @@ pub fn routes() -> Vec<Route> {
 }
 
 fn library(db: &Store, c: &Member, _: &Input) -> Result<Reply> {
-    let introduced = db.introduced(&c.dsp.id, &c.auth.user.id)?;
+    let introduced = db.introduced(&c.dsp.id, &c.acting.id)?;
     Reply::of(&GamesLibrary {
         games: GAMES
             .iter()
@@ -54,7 +54,7 @@ fn introduce(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
         400,
     )?;
     Reply::of(&Introduction {
-        first: db.introduce(&c.dsp.id, &c.auth.user.id, game)?,
+        first: db.introduce(&c.dsp.id, &c.acting.id, game)?,
     })
 }
 

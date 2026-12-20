@@ -172,7 +172,7 @@ async fn every_listing_and_change_page_rechecks_the_captured_member_and_connecti
             let (at, original, member) = (
                 dsp.clone(),
                 captured.connection.clone(),
-                c.auth.user.id.clone(),
+                c.acting.id.clone(),
             );
             state
                 .run(move |db| {

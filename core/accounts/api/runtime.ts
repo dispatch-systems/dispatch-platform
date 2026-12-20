@@ -190,6 +190,7 @@ const preferenceSaved = z.union([
 const viewSchema = z
   .object({
     dsp,
+    acting: userSchema,
     token: filled,
     role: viewRole,
     roles: z.optional(z.array(viewRole)),

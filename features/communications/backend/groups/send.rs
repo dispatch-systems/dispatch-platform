@@ -118,7 +118,7 @@ pub async fn create(
             let c = access.revalidate(db, &c)?;
             let dsp = c.dsp.id.as_str();
             let members = reachable(db, &shared, dsp, &asked)?;
-            let user = &c.auth.user;
+            let user = &c.acting;
             let letters = initials::of(&user.first_name, &user.last_name);
             let writing = Writing {
                 text: &written,
@@ -188,7 +188,7 @@ pub async fn again(
         .run_scoped(dsp.clone(), DOMAIN, move |db| {
             let c = access.revalidate(db, &c)?;
             let dsp = c.dsp.id.as_str();
-            let user = &c.auth.user;
+            let user = &c.acting;
             let letters = initials::of(&user.first_name, &user.last_name);
             let writing = Writing {
                 text: &written,

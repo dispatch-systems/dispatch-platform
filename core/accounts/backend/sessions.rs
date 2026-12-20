@@ -224,6 +224,7 @@ impl Store {
         };
         let c = Context {
             auth: a.clone(),
+            acting: a.user.clone(),
             dsp,
             role: grant.id,
             role_name: grant.name,

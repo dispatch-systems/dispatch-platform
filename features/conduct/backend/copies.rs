@@ -49,7 +49,7 @@ pub(crate) fn keep(
             "INSERT INTO conduct_copies (writeup_id,media_type,bytes,added_by_name,added_at) \
              VALUES (?,?,?,?,?) ON CONFLICT(writeup_id) DO UPDATE SET media_type=excluded.media_type,\
              bytes=excluded.bytes,added_by_name=excluded.added_by_name,added_at=excluded.added_at",
-            params![id, media_type, bytes, c.auth.user.name(), iso()],
+            params![id, media_type, bytes, c.acting.name(), iso()],
         )?;
         db.exec(
             "UPDATE conduct_writeups SET revision=revision+1,updated_at=? WHERE id=?",

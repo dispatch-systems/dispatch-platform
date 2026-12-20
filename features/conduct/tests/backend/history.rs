@@ -184,7 +184,7 @@ fn whoever_wrote_or_marked_a_writeup_signed_is_the_person_their_account_is() {
     };
     let everyone = Everyone::new(
         vec![
-            holding("office", "Casey Supervisor", &c.auth.user.id),
+            holding("office", "Casey Supervisor", &c.acting.id),
             holding("riley", "Riley Owner", &member),
         ],
         BTreeMap::new(),

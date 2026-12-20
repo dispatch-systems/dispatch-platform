@@ -237,7 +237,7 @@ impl Ctx<'_, Auth> {
 }
 impl Ctx<'_, Context> {
     pub fn actor(&self) -> &str {
-        self.who.auth.user.id.as_str()
+        self.who.actor()
     }
     pub fn dsp_id(&self) -> &str {
         self.who.dsp.id.as_str()

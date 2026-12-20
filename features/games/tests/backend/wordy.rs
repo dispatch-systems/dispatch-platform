@@ -27,8 +27,8 @@ fn ready() -> (tempfile::TempDir, Store, Context) {
     let mut c = store
         .context(&auth, s(&bootstrap["dsp"], "id"), "games.play")
         .unwrap();
-    // They play as one of the DSP's people, whose account its directory holds.
-    c.auth.scope = Some(c.dsp.id.clone());
+    // They play as one of the DSP's people.
+    c.acting.platform_owner = false;
     store.set_code(&c.dsp.id, "summit").unwrap();
     (root, store, c)
 }
@@ -48,10 +48,9 @@ fn player(
 ) -> Context {
     let mut other = c.clone();
     other.dsp = dsp.clone();
-    other.auth.scope = Some(dsp.id.clone());
-    other.auth.user.id = format!("user_{first}_{last}").to_lowercase();
-    other.auth.user.first_name = first.to_owned();
-    other.auth.user.last_name = last.to_owned();
+    other.acting.id = format!("user_{first}_{last}").to_lowercase();
+    other.acting.first_name = first.to_owned();
+    other.acting.last_name = last.to_owned();
     other
 }
 
@@ -214,7 +213,7 @@ fn a_guess_from_a_board_that_is_behind_takes_no_guess() {
     let today = day(&store, &c).unwrap().day;
     let word = &answer(&store, &today).unwrap();
     try_word(&store, &c, wrong(word, 0)).unwrap();
-    let kept = || store.wordy_guesses(&c.dsp.id, &c.auth.user.id, &today);
+    let kept = || store.wordy_guesses(&c.dsp.id, &c.acting.id, &today);
 
     // Sent again from a board that never showed the first guess: its answer was lost, or
     // another tab made it.
@@ -231,7 +230,7 @@ fn a_guess_from_a_board_that_is_behind_takes_no_guess() {
     let late = store
         .keep_wordy_turn(&Turn {
             dsp: &c.dsp.id,
-            user: &c.auth.user.id,
+            user: &c.acting.id,
             name: "Glenn P.",
             ranked: true,
             day: &today,
@@ -245,7 +244,7 @@ fn a_guess_from_a_board_that_is_behind_takes_no_guess() {
     assert_eq!(kept().unwrap(), first);
     // Nor does it count as a second day played.
     let standing = store
-        .wordy_standing(&c.dsp.id, &c.auth.user.id, &today)
+        .wordy_standing(&c.dsp.id, &c.acting.id, &today)
         .unwrap();
     assert_eq!(standing.played, 1);
 }
@@ -264,12 +263,10 @@ fn six_wrong_guesses_end_the_day_and_another_dsp_has_a_day_of_its_own() {
     assert_eq!(last.answer.as_ref(), Some(word));
 
     let other = store
-        .new_dsp("Other DSP", "UTC", &c.auth.user.id, false)
+        .new_dsp("Other DSP", "UTC", &c.acting.id, false)
         .unwrap()
         .id;
-    let theirs = store
-        .wordy_guesses(&other, &c.auth.user.id, &today)
-        .unwrap();
+    let theirs = store.wordy_guesses(&other, &c.acting.id, &today).unwrap();
     assert!(theirs.is_empty());
 }
 
@@ -313,7 +310,7 @@ fn a_day_scores_by_its_guesses_and_days_solved_in_a_row_make_a_streak() {
 fn the_leaderboard_ranks_every_dsps_players_with_ties_sharing_a_rank() {
     let (_root, store, glenn) = ready();
     let north = store
-        .new_dsp("Other DSP", "UTC", &glenn.auth.user.id, false)
+        .new_dsp("Other DSP", "UTC", &glenn.acting.id, false)
         .unwrap();
     store.set_code(&north.id, "north").unwrap();
     let north = store.find_dsp(&north.id).unwrap();
@@ -324,7 +321,7 @@ fn the_leaderboard_ranks_every_dsps_players_with_ties_sharing_a_rank() {
     );
     // A platform owner looking into the DSP: no account of its people.
     let mut visitor = player(&glenn, &glenn.dsp, "Platform", "Owner");
-    visitor.auth.scope = None;
+    visitor.acting.platform_owner = true;
 
     let (day, next) = ("2030-03-30", "2030-03-31");
     plays(&store, &glenn, day, 1, true);
@@ -402,7 +399,7 @@ fn the_leaderboard_lists_fifty_players_and_the_member_wherever_they_stand() {
 fn a_removed_members_days_and_a_deleted_dsps_go_from_the_leaderboard() {
     let (_root, store, glenn) = ready();
     let north = store
-        .new_dsp("Other DSP", "UTC", &glenn.auth.user.id, false)
+        .new_dsp("Other DSP", "UTC", &glenn.acting.id, false)
         .unwrap();
     let (maria, devon) = (
         player(&glenn, &glenn.dsp, "Maria", "Gomez"),
@@ -421,11 +418,11 @@ fn a_removed_members_days_and_a_deleted_dsps_go_from_the_leaderboard() {
     assert_eq!(names(), ["Devon R.", "Glenn P.", "Maria G."]);
 
     let deleting = &crate::FEATURE.deleting;
-    (deleting.forget_member.unwrap())(&store, &maria.dsp.id, &maria.auth.user.id).unwrap();
+    (deleting.forget_member.unwrap())(&store, &maria.dsp.id, &maria.acting.id).unwrap();
     assert_eq!(names(), ["Devon R.", "Glenn P."]);
     assert!(
         store
-            .wordy_guesses(&maria.dsp.id, &maria.auth.user.id, day)
+            .wordy_guesses(&maria.dsp.id, &maria.acting.id, day)
             .unwrap()
             .is_empty()
     );

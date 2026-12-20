@@ -60,7 +60,7 @@ async fn written(
                 db.dsp(&c.dsp.id)?.exec(
                     "UPDATE conduct_writeups SET signed_on='2026-11-03',signed_by_name=?,\
                      signed_at='2026-11-03T12:00:00Z' WHERE id=?",
-                    [c.auth.user.name(), id.clone()],
+                    [c.acting.name(), id.clone()],
                 )?;
             }
             Ok((id, revision))
