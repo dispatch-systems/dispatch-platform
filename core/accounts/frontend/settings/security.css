@@ -252,6 +252,18 @@ button.security-quiet:hover {
 .security-form .form-actions {
   justify-content: flex-start;
 }
+.account-link-avatar {
+  width: 40px;
+  height: 40px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  background: var(--muted);
+}
+.account-link-form {
+  display: grid;
+  gap: 16px;
+}
 @media (max-width: 700px) {
   .security-panel {
     padding: 21px;

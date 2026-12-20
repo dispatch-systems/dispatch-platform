@@ -13,6 +13,9 @@ const viewer = (view: DspView) =>
     : view.role.owner
       ? 'DSP owner'
       : view.role.name;
+/** Their own account in the DSP, where theirs is linked to one: who they act as there. */
+const person = (view: DspView) =>
+  view.acting.platformOwner ? undefined : `${view.acting.firstName} ${view.acting.lastName}`;
 /** What that view can do and see. */
 const viewing = (view: DspView) =>
   view.role.id === PLATFORM_OWNER
@@ -79,7 +82,7 @@ export function DspViewBanner({
       <Eye aria-hidden="true" />
       <div>
         <strong>
-          Viewing {view.dsp.name} as {viewer(view)}
+          Viewing {view.dsp.name} as {person(view) ?? viewer(view)}
         </strong>
         <span>
           {readOnly
