@@ -1,6 +1,8 @@
+import { Flame } from 'lucide-react';
 import { useState } from 'react';
-import { DataState, Tabs } from '../../../../../core/shell/frontend/ui/index.js';
+import { DataState } from '../../../../../core/shell/frontend/ui/index.js';
 import { useWordyLeaderboard } from '../../../api/client.js';
+import type { WordyStanding } from '../../../api/generated/WordyStanding.js';
 import './leaderboard.css';
 
 const periods = [
@@ -9,76 +11,94 @@ const periods = [
   ['all', 'All time'],
 ] as const;
 const scopes = [
-  ['all', 'All DSPs'],
   ['dsp', 'My DSP'],
+  ['all', 'All DSPs'],
 ] as const;
+const standing = [
+  ['streak', 'Streak'],
+  ['bestStreak', 'Best streak'],
+  ['played', 'Played'],
+  ['points', 'Points'],
+] as const satisfies readonly (readonly [keyof WordyStanding, string])[];
 
-/** Wordy's leaderboard, as the Games page shows it: the member's standing, then the players. */
+/** One of the leaderboard's choices: a group of buttons, the one in use pressed. */
+function Choice<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: readonly (readonly [T, string])[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="wordy-choice" role="group" aria-label={label}>
+      {options.map(([id, text]) => (
+        <button key={id} type="button" aria-pressed={value === id} onClick={() => onChange(id)}>
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Wordy's leaderboard, as the Games page shows it: the member's standing, then the players. It
+ * is drawn whole from the first, so nothing moves as its numbers and players arrive.
+ */
 export function Leaderboard() {
   const [period, setPeriod] = useState<(typeof periods)[number][0]>('today');
-  const [scope, setScope] = useState<(typeof scopes)[number][0]>('all');
+  const [scope, setScope] = useState<(typeof scopes)[number][0]>('dsp');
   const { data, error, refresh } = useWordyLeaderboard(period, scope);
   return (
-    <DataState data={data} error={error} retry={refresh}>
-      {({ mine, rows }) => (
-        <div className="wordy-leaderboard">
-          <dl>
-            {(
-              [
-                ['Streak', mine.streak],
-                ['Best streak', mine.bestStreak],
-                ['Played', mine.played],
-                ['Points', mine.points],
-              ] as const
-            ).map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
-          <Tabs
-            label="Period"
-            value={period}
-            onChange={(next) => setPeriod(next as typeof period)}
-            items={periods.map((each) => [...each])}
-            links={
-              <div className="wordy-scope" role="group" aria-label="Players">
-                {scopes.map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-pressed={scope === id}
-                    onClick={() => setScope(id)}
-                  >
-                    {label}
-                  </button>
+    <div className="wordy-leaderboard">
+      <dl>
+        {standing.map(([key, label]) => (
+          <div key={key}>
+            <dt>{label}</dt>
+            <dd>{data?.mine[key]}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="wordy-choices">
+        <Choice label="Period" value={period} options={periods} onChange={setPeriod} />
+        <Choice label="Players" value={scope} options={scopes} onChange={setScope} />
+      </div>
+      <div className="wordy-players">
+        <DataState data={data} error={error} retry={refresh}>
+          {({ rows }) =>
+            rows.length ? (
+              <ol>
+                {rows.map((row, place) => (
+                  // A row names no one but by what it shows, so its place is all that tells it apart.
+                  <li key={place} data-you={row.you} data-rank={row.rank}>
+                    <span className="wordy-rank">{row.rank}</span>
+                    <span className="wordy-player">
+                      <b>{row.name}</b>
+                      {row.dsp && <small>{row.dsp}</small>}
+                      {row.you && <em>You</em>}
+                    </span>
+                    {row.streak > 0 && (
+                      <span className="wordy-streak">
+                        <Flame size={14} aria-hidden="true" />
+                        {row.streak}
+                        <span> day streak</span>
+                      </span>
+                    )}
+                    <span className="wordy-points">
+                      <b>{row.points}</b> {row.points === 1 ? 'pt' : 'pts'}
+                    </span>
+                  </li>
                 ))}
-              </div>
-            }
-          />
-          {rows.length ? (
-            <ol>
-              {rows.map((row, place) => (
-                // A row names no one but by what it shows, so its place is all that tells it apart.
-                <li key={place} data-you={row.you}>
-                  <span>{row.rank}</span>
-                  <span>
-                    <b>{row.name}</b>
-                    <small>{row.dsp}</small>
-                  </span>
-                  {row.streak > 0 && <span>{row.streak} day streak</span>}
-                  <b>
-                    {row.points} {row.points === 1 ? 'pt' : 'pts'}
-                  </b>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className="muted">No games yet</p>
-          )}
-        </div>
-      )}
-    </DataState>
+              </ol>
+            ) : (
+              <p className="muted">No games yet</p>
+            )
+          }
+        </DataState>
+      </div>
+    </div>
   );
 }

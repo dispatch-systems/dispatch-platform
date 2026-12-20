@@ -85,19 +85,24 @@ test("a member opens Wordy's leaderboard from the game, and picks its days and p
   await page.getByRole('button', { name: 'Leaderboard' }).click();
   const board = page.getByRole('dialog', { name: 'Leaderboard' });
   await expect(board.getByText('Best streak')).toBeVisible();
-  await expect(board.getByRole('tab', { name: 'Today' })).toHaveAttribute('aria-selected', 'true');
+  for (const chosen of ['Today', 'My DSP'])
+    await expect(board.getByRole('button', { name: chosen })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
 
-  // Every DSP's players at first: the four made-up ones each seeded DSP with demo data has.
-  await board.getByRole('tab', { name: 'All time' }).click();
+  // Their own DSP's players at first: the four made-up ones a seeded DSP with demo data has.
+  await board.getByRole('button', { name: 'All time' }).click();
   const players = board.getByRole('listitem');
-  await expect(players).toHaveCount(8);
-  await board.getByRole('button', { name: 'My DSP' }).click();
-  await expect(board.getByRole('button', { name: 'My DSP' })).toHaveAttribute(
+  await expect(players).toHaveCount(4);
+  await expect(players.filter({ hasText: 'nll' })).toHaveCount(4);
+  // Then every DSP's.
+  await board.getByRole('button', { name: 'All DSPs' }).click();
+  await expect(board.getByRole('button', { name: 'All DSPs' })).toHaveAttribute(
     'aria-pressed',
     'true',
   );
-  await expect(players).toHaveCount(4);
-  await expect(players.filter({ hasText: 'nll' })).toHaveCount(4);
+  await expect(players).toHaveCount(8);
 
   // Closed, the game has the keyboard again.
   await page.keyboard.press('Escape');
