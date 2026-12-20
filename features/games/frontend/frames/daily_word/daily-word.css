@@ -10,7 +10,7 @@
   /* How far the keys stand from the board: well apart, less so in a short frame. */
   --apart: clamp(18px, 18vh - 60px, 120px);
   /* Six rows and the keyboard fit the frame, however short or narrow. */
-  --cell: min(58px, calc((100vh - 270px - var(--apart)) / 6), calc((100vw - 48px) / 5));
+  --cell: min(58px, calc((100vh - 284px - var(--apart)) / 6), calc((100vw - 48px) / 5));
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -122,8 +122,10 @@
   }
 }
 .daily-word-said {
-  min-height: 21px;
-  font-weight: 500;
+  min-height: 34px;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 34px;
   text-align: center;
 }
 /* How the day ended is said once its last guess has shown. */
