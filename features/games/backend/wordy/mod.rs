@@ -1,8 +1,10 @@
 //! Wordy: each day a DSP's members guess one five-letter word in six guesses, the same word
 //! for all of them and at every DSP. The word stays on the server until a member's day is over.
+//! A day solved scores by its guesses, days solved in a row make a streak, and a leaderboard
+//! ranks every DSP's players.
 pub(crate) mod storage;
 
-use crate::api::types::{Wordy, WordyGuess, WordyMark, WordyOutcome};
+use crate::api::types::{Wordy, WordyGuess, WordyLeaderboard, WordyMark, WordyOutcome, WordyRank};
 use dispatch_core::{
     Error, Result,
     accounts::Context,
@@ -11,8 +13,11 @@ use dispatch_core::{
     foundation::{clock, crypto},
     server::http::Frame,
 };
-use std::{collections::HashSet, sync::LazyLock};
-use storage::WordyStore;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::LazyLock,
+};
+use storage::{Ranking, Turn, WordyStore};
 
 pub const GAME: Frame = Frame {
     entry: "games.wordy",
@@ -22,6 +27,17 @@ pub const GAME: Frame = Frame {
 
 /// How many guesses a day has.
 pub(crate) const GUESSES: usize = 6;
+
+/// Where Wordy's day turns, at midnight, for every DSP wherever it is.
+const ZONE: &str = "America/Los_Angeles";
+
+/// The days a leaderboard counts.
+#[derive(Clone, Copy)]
+pub(crate) enum Period {
+    Today,
+    Month,
+    AllTime,
+}
 
 /// The words a day's word is picked from, and every word a guess may be: SCOWL's, as
 /// `tooling/wordy-lists.ts` writes them.
@@ -100,9 +116,31 @@ fn marks(answer: &str, guess: &str) -> Vec<WordyMark> {
         .collect()
 }
 
-/// Today where the DSP is, YYYY-MM-DD.
-fn today(c: &Context) -> Result<String> {
-    Ok(clock::today(&clock::zone(&c.dsp.timezone)?).to_string())
+/// Wordy's day now, YYYY-MM-DD.
+fn today() -> Result<String> {
+    Ok(clock::today(&clock::zone(ZONE)?).to_string())
+}
+
+/// The day before `day`, both written YYYY-MM-DD.
+fn day_before(day: &str) -> Result<String> {
+    let before = clock::date(day)?.yesterday();
+    Ok(before
+        .map_err(|_| Error::new("invalid_date", 400))?
+        .to_string())
+}
+
+/// What a day solved in `guesses` scores: six for the first guess, down to one for the last.
+fn points(guesses: usize) -> i64 {
+    (GUESSES + 1 - guesses) as i64
+}
+
+/// The member as every DSP's players see them: their first name and last initial.
+fn short_name(c: &Context) -> String {
+    let user = &c.auth.user;
+    match user.last_name.trim().chars().next() {
+        Some(initial) => format!("{} {initial}.", user.first_name.trim()),
+        None => user.first_name.trim().to_owned(),
+    }
 }
 
 /// The member's day as `guessed` leaves it: each guess marked, and the word once it's over.
@@ -132,7 +170,11 @@ fn played(db: &Store, day: String, guessed: Vec<String>) -> Result<Wordy> {
 
 /// The member's day so far.
 pub(crate) fn day(db: &Store, c: &Context) -> Result<Wordy> {
-    let day = today(c)?;
+    on(db, c, today()?)
+}
+
+/// The member's `day` so far.
+fn on(db: &Store, c: &Context, day: String) -> Result<Wordy> {
     let guessed = db.wordy_guesses(&c.dsp.id, &c.auth.user.id, &day)?;
     played(db, day, guessed)
 }
@@ -148,9 +190,23 @@ pub(crate) fn guess(
     shown: &str,
     turn: usize,
 ) -> Result<Wordy> {
+    play(db, c, today()?, word, shown, turn)
+}
+
+/// The member's `day` with `word` guessed, as `guess` has it. The day counts as played from
+/// its first guess, and scores once it is over. A platform owner looking into a DSP plays
+/// unranked: their account is not one of its people.
+fn play(
+    db: &Store,
+    c: &Context,
+    day: String,
+    word: &str,
+    shown: &str,
+    turn: usize,
+) -> Result<Wordy> {
     let word = word.to_ascii_lowercase();
     ensure(WORDS.contains(word.as_str()), "not_a_word", 422)?;
-    let so_far = day(db, c)?;
+    let so_far = on(db, c, day)?;
     if so_far.outcome != WordyOutcome::Playing {
         return Err(Error::new("wordy_over", 409));
     }
@@ -160,11 +216,86 @@ pub(crate) fn guess(
         409,
     )?;
     let before: Vec<String> = so_far.guesses.into_iter().map(|guess| guess.word).collect();
-    let mut guessed = before.clone();
-    guessed.push(word);
-    let kept = db.keep_wordy_guesses(&c.dsp.id, &c.auth.user.id, &so_far.day, &before, &guessed)?;
+    let mut after = before.clone();
+    after.push(word);
+    let now = played(db, so_far.day, after.clone())?;
+    let kept = db.keep_wordy_turn(&Turn {
+        dsp: &c.dsp.id,
+        user: &c.auth.user.id,
+        name: &short_name(c),
+        ranked: c.auth.scope.is_some(),
+        day: &now.day,
+        yesterday: &day_before(&now.day)?,
+        before: &before,
+        after: &after,
+        points: match now.outcome {
+            WordyOutcome::Playing => None,
+            WordyOutcome::Solved => Some(points(after.len())),
+            WordyOutcome::Missed => Some(0),
+        },
+    })?;
     ensure(kept, "wordy_moved", 409)?;
-    played(db, so_far.day, guessed)
+    Ok(now)
+}
+
+/// The member's standing, and the players `period` ranks: every DSP's, or their own DSP's
+/// alone when `own`.
+pub(crate) fn leaderboard(
+    db: &Store,
+    c: &Context,
+    period: Period,
+    own: bool,
+) -> Result<WordyLeaderboard> {
+    standings(db, c, &today()?, period, own)
+}
+
+/// The leaderboard as it stands on `day`.
+fn standings(
+    db: &Store,
+    c: &Context,
+    day: &str,
+    period: Period,
+    own: bool,
+) -> Result<WordyLeaderboard> {
+    let (month, yesterday) = (&day[..7], day_before(day)?);
+    let (first, last) = (format!("{month}-01"), format!("{month}-31"));
+    let ranked = db.wordy_ranked(&Ranking {
+        days: match period {
+            Period::Today => Some((day, day)),
+            Period::Month => Some((&first, &last)),
+            Period::AllTime => None,
+        },
+        over: matches!(period, Period::Today),
+        within: own.then_some(c.dsp.id.as_str()),
+        yesterday: &yesterday,
+        dsp: &c.dsp.id,
+        user: &c.auth.user.id,
+    })?;
+    // Each player's DSP by its short code, read once a DSP.
+    let mut codes: HashMap<String, String> = HashMap::new();
+    let mut rows = Vec::with_capacity(ranked.len());
+    for player in ranked {
+        let dsp = match codes.get(&player.dsp) {
+            Some(code) => code.clone(),
+            None => {
+                let code = db.find_dsp(&player.dsp)?.code.unwrap_or_default();
+                codes.insert(player.dsp.clone(), code.clone());
+                code
+            }
+        };
+        rows.push(WordyRank {
+            you: player.dsp == c.dsp.id && player.user == c.auth.user.id,
+            rank: player.rank,
+            name: player.name,
+            dsp,
+            points: player.points,
+            streak: player.streak,
+        });
+    }
+    Ok(WordyLeaderboard {
+        mine: db.wordy_standing(&c.dsp.id, &c.auth.user.id, &yesterday)?,
+        rows,
+    })
 }
 
 #[cfg(test)]

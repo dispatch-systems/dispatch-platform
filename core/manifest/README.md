@@ -65,7 +65,7 @@ Every field of `Feature`, as `feature.rs` fills it.
 | `integration_events`       | `integrations`    | A connection's globally subscribed base events; custom integrations may reuse these and shared integrations' subscriptions only.             |
 | `exposes`                  | `exposes`         | What it offers every other feature, each through a contract; one feature at most offers each.                                                |
 | `on`                       | `events`          | What it does when something happens for a DSP: a collection succeeding, the DSP's people changing, or another feature's event.               |
-| `deleting`                 | `deleting`        | What it lets go of as a DSP is deleted: what the DSP connected through it, its rows outside the DSP's folder, and what it holds in memory.   |
+| `deleting`                 | `deleting`        | What it lets go of as a DSP is deleted: what the DSP connected through it, its rows outside the DSP's folder, and what it holds in memory; and its rows of one of the DSP's people as their account is deleted. |
 | `page_sources`             | `page_sources`    | The outside addresses its pages show images from or call, which the dashboard's Content-Security-Policy allows beside its own.               |
 | `preferences`              | `preferences`     | What each member arranges for themselves in a DSP, kept a revision at a time, as the order of its sidebar: each value's shape and upgrades.  |
 

@@ -5,7 +5,8 @@ mod backend;
 
 /// What its API answers with, which the app writes to TypeScript.
 pub use api::types::{
-    Game, GamesLibrary, Introduction, Wordy, WordyGuess, WordyMark, WordyOutcome,
+    Game, GamesLibrary, Introduction, Wordy, WordyGuess, WordyLeaderboard, WordyMark, WordyOutcome,
+    WordyRank, WordyStanding,
 };
 pub use backend::DOMAIN;
 
@@ -18,18 +19,32 @@ pub const FEATURE: Feature = Feature {
     permissions: &[perm("games.play", "Play Games", 200)],
     routes: api::routes::routes,
     tables: &[
-        ("platform", &["games_wordy_days"]),
-        ("dsp", &["games_wordy", "games_introduced"]),
+        (
+            "platform",
+            &[
+                "games_wordy_days",
+                "games_wordy_players",
+                "games_wordy_plays",
+            ],
+        ),
+        ("dsp", &["games_introduced"]),
     ],
     domains: &[backend::DOMAIN],
     own_migrations: &[
         OwnMigrations {
             kind: Kind::PLATFORM,
-            list: &[Migration {
-                id: 1,
-                name: "wordy_days",
-                apply: Sql(include_str!("migrations/platform/0001_wordy_days.sql")),
-            }],
+            list: &[
+                Migration {
+                    id: 1,
+                    name: "wordy_days",
+                    apply: Sql(include_str!("migrations/platform/0001_wordy_days.sql")),
+                },
+                Migration {
+                    id: 2,
+                    name: "wordy_plays",
+                    apply: Sql(include_str!("migrations/platform/0002_wordy_plays.sql")),
+                },
+            ],
         },
         OwnMigrations {
             kind: Kind::DSP,
@@ -44,12 +59,18 @@ pub const FEATURE: Feature = Feature {
                     name: "introduced",
                     apply: Sql(include_str!("migrations/dsp/0002_introduced.sql")),
                 },
+                Migration {
+                    id: 3,
+                    name: "wordy_plays_moved",
+                    apply: Sql(include_str!("migrations/dsp/0003_wordy_plays_moved.sql")),
+                },
             ],
         },
     ],
-    // Its one platform table is every DSP's alike, each day's word: no row of it is a DSP's.
+    // A deleted DSP's players and their days go with it, and a removed member's with them.
     deleting: Deleting {
-        forget: Some(|_, _| Ok(())),
+        forget: Some(backend::wordy::storage::forget_dsp),
+        forget_member: Some(backend::wordy::storage::forget_member),
         ..Deleting::NONE
     },
     ..feature("games")
@@ -67,5 +88,8 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         WordyOutcome,
         WordyGuess,
         Wordy,
+        WordyStanding,
+        WordyRank,
+        WordyLeaderboard,
     )
 }

@@ -39,7 +39,7 @@ pub struct Introduction {
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
 #[serde(rename_all = "camelCase")]
 pub struct Wordy {
-    /// The DSP's day, YYYY-MM-DD.
+    /// Wordy's day, the same at every DSP, YYYY-MM-DD.
     pub day: String,
     /// How many guesses the day has.
     pub limit: usize,
@@ -78,4 +78,52 @@ pub enum WordyOutcome {
     Playing,
     Solved,
     Missed,
+}
+
+/// `GET /api/dsp/games/wordy/leaderboard`: the member's own standing, and the players ranked
+/// for the period asked, the first fifty and the member wherever they stand.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct WordyLeaderboard {
+    pub mine: WordyStanding,
+    pub rows: Vec<WordyRank>,
+}
+
+/// A player's standing over every day they have played.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct WordyStanding {
+    /// The days in a row they have solved, up to today or yesterday.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub streak: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub best_streak: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub played: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub points: i64,
+}
+
+/// A player on the leaderboard, as every DSP sees them: their first name and last initial, and
+/// their DSP's short code.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct WordyRank {
+    /// Where they stand: players with the same points share it.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub rank: i64,
+    pub name: String,
+    pub dsp: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub points: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub streak: i64,
+    /// Whether they are the member asking.
+    pub you: bool,
 }

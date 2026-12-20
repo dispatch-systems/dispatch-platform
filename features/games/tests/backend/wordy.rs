@@ -24,16 +24,60 @@ fn ready() -> (tempfile::TempDir, Store, Context) {
         site: dispatch_core::foundation::config::Site::Admin,
         scope: None,
     };
-    let c = store
+    let mut c = store
         .context(&auth, s(&bootstrap["dsp"], "id"), "games.play")
         .unwrap();
+    // They play as one of the DSP's people, whose account its directory holds.
+    c.auth.scope = Some(c.dsp.id.clone());
+    store.set_code(&c.dsp.id, "summit").unwrap();
     (root, store, c)
 }
 
 /// `word` guessed on the board as the member's page shows it now.
-fn play(store: &Store, c: &Context, word: &str) -> Result<Wordy> {
+fn try_word(store: &Store, c: &Context, word: &str) -> Result<Wordy> {
     let shown = day(store, c)?;
     guess(store, c, word, &shown.day, shown.guesses.len())
+}
+
+/// Another player: `first last`, one of the people of `dsp`.
+fn player(c: &Context, dsp: &dispatch_core::accounts::Dsp, first: &str, last: &str) -> Context {
+    let mut other = c.clone();
+    other.dsp = dsp.clone();
+    other.auth.scope = Some(dsp.id.clone());
+    other.auth.user.id = format!("user_{first}_{last}").to_lowercase();
+    other.auth.user.first_name = first.to_owned();
+    other.auth.user.last_name = last.to_owned();
+    other
+}
+
+/// The player's `day` with `wrong` words guessed that aren't its word, then the word itself
+/// when `solved`.
+fn plays(store: &Store, c: &Context, day: &str, wrong_guesses: usize, solved: bool) -> Wordy {
+    let word = answer(store, day).unwrap();
+    let words = (0..wrong_guesses)
+        .map(|nth| wrong(&word, nth))
+        .chain(solved.then_some(word.as_str()));
+    let mut last = None;
+    for (turn, guessed) in words.enumerate() {
+        last = Some(play(store, c, day.to_owned(), guessed, day, turn).unwrap());
+    }
+    last.unwrap()
+}
+
+/// The leaderboard's rows as `c` sees them on `day`: each player's rank, name, DSP and points.
+fn rows(
+    store: &Store,
+    c: &Context,
+    day: &str,
+    period: Period,
+    own: bool,
+) -> Vec<(i64, String, String, i64)> {
+    standings(store, c, day, period, own)
+        .unwrap()
+        .rows
+        .into_iter()
+        .map(|row| (row.rank, row.name, row.dsp, row.points))
+        .collect()
 }
 
 /// A word a guess may be that isn't `answer`, and another for each further `nth`.
@@ -137,21 +181,24 @@ fn a_day_ends_when_its_word_is_guessed_and_shows_the_word_only_then() {
     let word = &answer(&store, &start.day).unwrap();
 
     // What isn't a word is refused, and takes no guess.
-    assert_eq!(play(&store, &c, "zzzzz").unwrap_err().code, "not_a_word");
-    let missed = play(&store, &c, &wrong(word, 0).to_uppercase()).unwrap();
+    assert_eq!(
+        try_word(&store, &c, "zzzzz").unwrap_err().code,
+        "not_a_word"
+    );
+    let missed = try_word(&store, &c, &wrong(word, 0).to_uppercase()).unwrap();
     assert_eq!(missed.guesses.len(), 1);
     assert_eq!(missed.guesses[0].word, wrong(word, 0));
     assert_eq!(missed.outcome, WordyOutcome::Playing);
     assert!(missed.answer.is_none());
 
-    let solved = play(&store, &c, word).unwrap();
+    let solved = try_word(&store, &c, word).unwrap();
     assert_eq!(solved.outcome, WordyOutcome::Solved);
     assert_eq!(solved.answer.as_ref(), Some(word));
     assert_eq!(solved.guesses[1].marks, [Right; 5]);
     // The day is kept as it ended, and takes no more guesses.
     assert_eq!(day(&store, &c).unwrap().guesses.len(), 2);
     assert_eq!(
-        play(&store, &c, wrong(word, 1)).unwrap_err().code,
+        try_word(&store, &c, wrong(word, 1)).unwrap_err().code,
         "wordy_over"
     );
 }
@@ -161,7 +208,7 @@ fn a_guess_from_a_board_that_is_behind_takes_no_guess() {
     let (_root, store, c) = ready();
     let today = day(&store, &c).unwrap().day;
     let word = &answer(&store, &today).unwrap();
-    play(&store, &c, wrong(word, 0)).unwrap();
+    try_word(&store, &c, wrong(word, 0)).unwrap();
     let kept = || store.wordy_guesses(&c.dsp.id, &c.auth.user.id, &today);
 
     // Sent again from a board that never showed the first guess: its answer was lost, or
@@ -177,10 +224,25 @@ fn a_guess_from_a_board_that_is_behind_takes_no_guess() {
     let first = [wrong(word, 0).to_owned()];
     let raced = [first[0].clone(), wrong(word, 2).to_owned()];
     let late = store
-        .keep_wordy_guesses(&c.dsp.id, &c.auth.user.id, &today, &[], &raced)
+        .keep_wordy_turn(&Turn {
+            dsp: &c.dsp.id,
+            user: &c.auth.user.id,
+            name: "Glenn P.",
+            ranked: true,
+            day: &today,
+            yesterday: &day_before(&today).unwrap(),
+            before: &[],
+            after: &raced,
+            points: None,
+        })
         .unwrap();
     assert!(!late);
     assert_eq!(kept().unwrap(), first);
+    // Nor does it count as a second day played.
+    let standing = store
+        .wordy_standing(&c.dsp.id, &c.auth.user.id, &today)
+        .unwrap();
+    assert_eq!(standing.played, 1);
 }
 
 #[test]
@@ -189,10 +251,10 @@ fn six_wrong_guesses_end_the_day_and_another_dsp_has_a_day_of_its_own() {
     let today = day(&store, &c).unwrap().day;
     let word = &answer(&store, &today).unwrap();
     for nth in 0..5 {
-        let played = play(&store, &c, wrong(word, nth)).unwrap();
+        let played = try_word(&store, &c, wrong(word, nth)).unwrap();
         assert_eq!(played.outcome, WordyOutcome::Playing);
     }
-    let last = play(&store, &c, wrong(word, 5)).unwrap();
+    let last = try_word(&store, &c, wrong(word, 5)).unwrap();
     assert_eq!(last.outcome, WordyOutcome::Missed);
     assert_eq!(last.answer.as_ref(), Some(word));
 
@@ -204,4 +266,164 @@ fn six_wrong_guesses_end_the_day_and_another_dsp_has_a_day_of_its_own() {
         .wordy_guesses(&other, &c.auth.user.id, &today)
         .unwrap();
     assert!(theirs.is_empty());
+}
+
+#[test]
+fn a_day_scores_by_its_guesses_and_days_solved_in_a_row_make_a_streak() {
+    let (_root, store, c) = ready();
+    let standing = |day: &str| {
+        let mine = standings(&store, &c, day, Period::AllTime, false)
+            .unwrap()
+            .mine;
+        (mine.played, mine.points, mine.streak, mine.best_streak)
+    };
+    assert_eq!(standing("2030-03-01"), (0, 0, 0, 0));
+
+    // Solved on the first guess, then on the third the day after.
+    plays(&store, &c, "2030-03-01", 0, true);
+    assert_eq!(standing("2030-03-01"), (1, 6, 1, 1));
+    plays(&store, &c, "2030-03-02", 2, true);
+    assert_eq!(standing("2030-03-02"), (2, 10, 2, 2));
+
+    // A day begun counts as played from its first guess, and the streak runs while it lasts.
+    plays(&store, &c, "2030-03-03", 1, false);
+    assert_eq!(standing("2030-03-03"), (3, 10, 2, 2));
+    // Left unfinished, it scored nothing and the streak is over.
+    assert_eq!(standing("2030-03-04"), (3, 10, 0, 2));
+
+    // Solved on the last guess: one point, and a streak begun again.
+    plays(&store, &c, "2030-03-04", 5, true);
+    assert_eq!(standing("2030-03-04"), (4, 11, 1, 2));
+    // Missed: nothing, and the streak is over at once.
+    let missed = plays(&store, &c, "2030-03-05", 6, false);
+    assert_eq!(missed.outcome, WordyOutcome::Missed);
+    assert_eq!(standing("2030-03-05"), (5, 11, 0, 2));
+    // A day nobody played ends a streak as a miss does.
+    plays(&store, &c, "2030-03-06", 0, true);
+    assert_eq!(standing("2030-03-07"), (6, 17, 1, 2));
+    assert_eq!(standing("2030-03-08"), (6, 17, 0, 2));
+}
+
+#[test]
+fn the_leaderboard_ranks_every_dsps_players_with_ties_sharing_a_rank() {
+    let (_root, store, glenn) = ready();
+    let north = store
+        .new_dsp("Other DSP", "UTC", &glenn.auth.user.id, false)
+        .unwrap();
+    store.set_code(&north.id, "north").unwrap();
+    let north = store.find_dsp(&north.id).unwrap();
+    let maria = player(&glenn, &glenn.dsp, "Maria", "Gomez");
+    let (devon, lena) = (
+        player(&glenn, &north, "Devon", "Reyes"),
+        player(&glenn, &north, "Lena", "Kim"),
+    );
+    // A platform owner looking into the DSP: no account of its people.
+    let mut visitor = player(&glenn, &glenn.dsp, "Platform", "Owner");
+    visitor.auth.scope = None;
+
+    let (day, next) = ("2030-03-30", "2030-03-31");
+    plays(&store, &glenn, day, 1, true);
+    plays(&store, &maria, day, 1, true);
+    plays(&store, &devon, day, 3, true);
+    plays(&store, &lena, day, 1, false);
+    plays(&store, &visitor, day, 0, true);
+
+    let row = |rank, name: &str, dsp: &str, points| (rank, name.to_owned(), dsp.to_owned(), points);
+    // The same points share a rank, and the next rank counts them both. A day still going
+    // is not on today's, and the visitor is on none.
+    let today = [
+        row(1, "Glenn P.", "summit", 5),
+        row(1, "Maria G.", "summit", 5),
+        row(3, "Devon R.", "north", 3),
+    ];
+    assert_eq!(rows(&store, &glenn, day, Period::Today, false), today);
+    assert_eq!(rows(&store, &devon, day, Period::Today, false), today);
+    assert_eq!(rows(&store, &glenn, day, Period::Today, true), today[..2]);
+    assert_eq!(
+        rows(&store, &devon, day, Period::Today, true),
+        [row(1, "Devon R.", "north", 3)]
+    );
+    // The month's counts every day of it, begun or over.
+    let mut month = today.to_vec();
+    month.push(row(4, "Lena K.", "north", 0));
+    assert_eq!(rows(&store, &glenn, day, Period::Month, false), month);
+
+    let seen = standings(&store, &devon, day, Period::Today, false).unwrap();
+    assert_eq!(
+        seen.rows.iter().map(|row| row.you).collect::<Vec<_>>(),
+        [false, false, true]
+    );
+    // The visitor has a standing of their own, and no row.
+    let theirs = standings(&store, &visitor, day, Period::Today, false).unwrap();
+    assert_eq!((theirs.mine.points, theirs.mine.streak), (6, 1));
+    assert!(theirs.rows.iter().all(|row| !row.you));
+
+    // The next day is another's: today's has it alone, and every day's adds them up.
+    plays(&store, &devon, next, 0, true);
+    assert_eq!(
+        rows(&store, &glenn, next, Period::Today, false),
+        [row(1, "Devon R.", "north", 6)]
+    );
+    assert_eq!(
+        rows(&store, &glenn, next, Period::AllTime, false),
+        [
+            row(1, "Devon R.", "north", 9),
+            row(2, "Glenn P.", "summit", 5),
+            row(2, "Maria G.", "summit", 5),
+            row(4, "Lena K.", "north", 0),
+        ]
+    );
+    // A new month begins with nobody on it.
+    assert_eq!(rows(&store, &glenn, "2030-04-01", Period::Month, false), []);
+}
+
+#[test]
+fn the_leaderboard_lists_fifty_players_and_the_member_wherever_they_stand() {
+    let (_root, store, c) = ready();
+    let day = "2030-03-10";
+    for nth in 0..51 {
+        let other = player(&c, &c.dsp, "Player", &format!("{nth:02}"));
+        plays(&store, &other, day, 0, true);
+    }
+    plays(&store, &c, day, 5, true);
+    let board = standings(&store, &c, day, Period::Today, false).unwrap();
+    assert_eq!(board.rows.len(), 51);
+    assert!(board.rows[..50].iter().all(|row| row.rank == 1 && !row.you));
+    let mine = &board.rows[50];
+    assert_eq!((mine.rank, mine.points, mine.you), (52, 1, true));
+}
+
+#[test]
+fn a_removed_members_days_and_a_deleted_dsps_go_from_the_leaderboard() {
+    let (_root, store, glenn) = ready();
+    let north = store
+        .new_dsp("Other DSP", "UTC", &glenn.auth.user.id, false)
+        .unwrap();
+    let (maria, devon) = (
+        player(&glenn, &glenn.dsp, "Maria", "Gomez"),
+        player(&glenn, &north, "Devon", "Reyes"),
+    );
+    let day = "2030-03-10";
+    for each in [&glenn, &maria, &devon] {
+        plays(&store, each, day, 0, true);
+    }
+    let names = || -> Vec<String> {
+        rows(&store, &glenn, day, Period::AllTime, false)
+            .into_iter()
+            .map(|row| row.1)
+            .collect()
+    };
+    assert_eq!(names(), ["Devon R.", "Glenn P.", "Maria G."]);
+
+    let deleting = &crate::FEATURE.deleting;
+    (deleting.forget_member.unwrap())(&store, &maria.dsp.id, &maria.auth.user.id).unwrap();
+    assert_eq!(names(), ["Devon R.", "Glenn P."]);
+    assert!(
+        store
+            .wordy_guesses(&maria.dsp.id, &maria.auth.user.id, day)
+            .unwrap()
+            .is_empty()
+    );
+    (deleting.forget.unwrap())(&store, &north.id).unwrap();
+    assert_eq!(names(), ["Glenn P."]);
 }

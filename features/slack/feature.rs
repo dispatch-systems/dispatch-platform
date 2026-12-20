@@ -218,6 +218,7 @@ pub const FEATURE: Feature = Feature {
         revoke: Some(backend::connection::revoke),
         forget: Some(backend::storage::workspaces::forget_dsp),
         forgotten: Some(|_, dsp| backend::bot::pacing::forgotten(dsp)),
+        ..Deleting::NONE
     },
     ..feature("slack")
 };

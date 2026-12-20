@@ -764,6 +764,16 @@ impl Store {
         // Every invitation must name an existing sender, so the ones they sent go too.
         people.exec("DELETE FROM invitations WHERE created_by=?", [user])?;
         people.exec("DELETE FROM users WHERE id=?", [user])?;
+        // What a feature keeps of them outside the DSP's own database goes with them.
+        let owner = self.feature_owner(dsp)?;
+        for forget in registry()
+            .features
+            .iter()
+            .filter(|f| f.belongs_to(owner.as_deref()))
+            .filter_map(|f| f.deleting.forget_member)
+        {
+            forget(self, dsp, user)?;
+        }
         Ok(())
     }
 }

@@ -1,5 +1,5 @@
 //! The deleting slot: what a feature lets go of as a DSP is deleted for good, beyond the DSP's
-//! own folder, which goes whole. Tenancy deletes a DSP (`tenancy::deletion`): it asks each
+//! own folder, which goes whole, and of one of its people as their account is deleted. Tenancy deletes a DSP (`tenancy::deletion`): it asks each
 //! feature to give back what the DSP connected through it, then deletes the DSP's rows with
 //! each feature's in one transaction, then its folder, and tells each feature it's gone.
 use crate::{
@@ -18,6 +18,10 @@ pub struct Deleting {
     /// Deletes what it keeps of the DSP outside the DSP's folder, its rows in the platform's
     /// tables, in the transaction that deletes the DSP's rows there.
     pub forget: Option<fn(&Store, &str) -> Result<()>>,
+    /// Deletes what it keeps of one of the DSP's people outside the DSP's folder, its rows of
+    /// them in the platform's tables, as their account is deleted with their membership,
+    /// whether or not the feature is on there: the DSP, then the account.
+    pub forget_member: Option<fn(&Store, &str, &str) -> Result<()>>,
     /// Lets go of what it holds of the DSP in memory, once the DSP is deleted.
     pub forgotten: Option<fn(&State, &str)>,
 }
@@ -26,6 +30,7 @@ impl Deleting {
     pub const NONE: Self = Self {
         revoke: None,
         forget: None,
+        forget_member: None,
         forgotten: None,
     };
 }

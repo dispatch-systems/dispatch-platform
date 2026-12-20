@@ -19,6 +19,8 @@ CREATE TABLE dsp_features ( dsp_id TEXT NOT NULL REFERENCES dsps(id), feature TE
 CREATE TABLE dsps (id TEXT PRIMARY KEY, name TEXT NOT NULL, environment TEXT NOT NULL CHECK(environment IN ('production','preview')), status TEXT NOT NULL CHECK(status IN ('provisioning','active','suspended','failed')), timezone TEXT NOT NULL, permanent INTEGER NOT NULL DEFAULT 0 CHECK(permanent IN (0,1)), revision INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, code TEXT, custom_id TEXT);
 CREATE TABLE feature_availability ( feature TEXT PRIMARY KEY, mandatory INTEGER NOT NULL CHECK (mandatory IN (0, 1)) , default_on INTEGER CHECK (default_on IN (0, 1)));
 CREATE TABLE games_wordy_days ( day TEXT PRIMARY KEY, word TEXT NOT NULL );
+CREATE TABLE games_wordy_players ( dsp_id TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT NOT NULL, ranked INTEGER NOT NULL CHECK (ranked IN (0, 1)), played INTEGER NOT NULL DEFAULT 0, points INTEGER NOT NULL DEFAULT 0, streak INTEGER NOT NULL DEFAULT 0, best_streak INTEGER NOT NULL DEFAULT 0, solved_on TEXT, PRIMARY KEY (dsp_id, user_id) ) WITHOUT ROWID;
+CREATE TABLE games_wordy_plays ( dsp_id TEXT NOT NULL, user_id TEXT NOT NULL, day TEXT NOT NULL, guesses TEXT NOT NULL, points INTEGER, PRIMARY KEY (dsp_id, user_id, day) ) WITHOUT ROWID;
 CREATE TABLE invitation_routes (hash TEXT PRIMARY KEY, dsp_id TEXT NOT NULL REFERENCES dsps(id));
 CREATE TABLE invitations (hash TEXT PRIMARY KEY, dsp_id TEXT NOT NULL REFERENCES dsps(id), email TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('owner','manager','member')), expires_at INTEGER NOT NULL, created_by TEXT NOT NULL REFERENCES users(id), used_at INTEGER, role_id TEXT);
 CREATE TABLE memberships (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), dsp_id TEXT NOT NULL REFERENCES dsps(id), role TEXT NOT NULL CHECK(role IN ('owner','manager','member')), role_id TEXT REFERENCES roles(id), UNIQUE(user_id,dsp_id));
@@ -66,6 +68,7 @@ CREATE INDEX demo_notices_request ON demo_notices(request_id);
 CREATE UNIQUE INDEX demo_requests_reply_token ON demo_requests(reply_token) WHERE reply_token IS NOT NULL;
 CREATE UNIQUE INDEX dsps_code ON dsps(code);
 CREATE UNIQUE INDEX dsps_custom_id ON dsps(custom_id);
+CREATE INDEX games_wordy_plays_day ON games_wordy_plays (day);
 CREATE INDEX invitations_dsp_owner ON invitations(dsp_id,role,expires_at DESC) WHERE used_at IS NULL;
 CREATE INDEX invitations_expiry ON invitations(expires_at);
 CREATE INDEX invitations_role ON invitations(role_id) WHERE used_at IS NULL;
