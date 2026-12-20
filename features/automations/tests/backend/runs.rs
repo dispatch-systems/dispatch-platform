@@ -415,15 +415,51 @@ async fn one_saved_as_weekly_schedule_takes_its_templates_new_name() {
     };
     let names = state
         .run(move |db| {
-            db.add_automation(&dsp, NEXT_WEEK.id, &written, "owner", 0)?;
-            db.add_automation(&dsp, SHIFT_REMINDER.id, &written, "owner", 0)?;
+            let weekly = db.add_automation(&dsp, NEXT_WEEK.id, &written, "owner", 0)?;
+            let other = db.add_automation(&dsp, SHIFT_REMINDER.id, &written, "owner", 0)?;
             crate::backend::storage::rename_weekly(&*db.dsp(&dsp)?)?;
-            let kept = db.automations(&dsp)?;
-            Ok(kept.into_iter().map(|each| each.name).collect::<Vec<_>>())
+            Ok((
+                db.automation(&dsp, &weekly.id)?.name,
+                db.automation(&dsp, &other.id)?.name,
+            ))
         })
         .await
         .unwrap();
-    assert_eq!(names, ["Next week's schedule", "Weekly schedule"]);
+    assert_eq!(
+        names,
+        ("Next week's schedule".into(), "Weekly schedule".into())
+    );
+}
+
+#[tokio::test]
+async fn one_of_a_template_this_version_doesnt_know_never_runs() {
+    let (_root, state, dsp) = started();
+    let (time, _) = six(&state, &dsp).await;
+    let written = Written {
+        options: Default::default(),
+        name: "From a newer version".into(),
+        enabled: true,
+        send_at: "18:00".into(),
+        backups: false,
+        phone: DESK.into(),
+        message: SHIFT_REMINDER.message.into(),
+    };
+    let of = dsp.clone();
+    let made = state
+        .run(move |db| {
+            db.add_automation(
+                &of,
+                "from_a_newer_version",
+                &written,
+                "owner",
+                time - MINUTE,
+            )
+        })
+        .await
+        .unwrap();
+    running(&state, &dsp, time).await.unwrap();
+    assert_eq!(ran(&state, &dsp, &made.id).await, None);
+    assert!(reads(&dsp).is_empty());
 }
 
 #[tokio::test]

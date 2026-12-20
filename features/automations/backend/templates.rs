@@ -78,16 +78,14 @@ pub fn template(id: &str) -> Result<&'static Template> {
         .ok_or_else(|| Error::new("invalid_input", 400))
 }
 
-/// The days the template `id` names covers: tomorrow for one this version doesn't know.
-pub fn covers(id: &str) -> Covers {
-    TEMPLATES
-        .iter()
-        .find(|template| template.id == id)
-        .map_or(Covers::Tomorrow, |template| template.covers)
+/// The days the template `id` names covers: refused as `invalid_input` for one this version
+/// doesn't know, as a newer one's is after a rollback, so it is never run as a daily reminder.
+pub fn covers(id: &str) -> Result<Covers> {
+    template(id).map(|template| template.covers)
 }
 /// Whether the template `id` names sends once a week.
 pub fn weekly(id: &str) -> bool {
-    covers(id).weekly()
+    covers(id).is_ok_and(Covers::weekly)
 }
 
 /// What a message's words stand for, of one person's shift.

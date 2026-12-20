@@ -39,6 +39,7 @@ pub(crate) fn migrate(db: &Db) -> Result<()> {
 }
 
 fn available(db: &Store, dsp: &str, a: &Automation, at: i64) -> Result<jiff::civil::Date> {
+    templates::covers(&a.template)?;
     let day = clock::day(&runs::zone(db, dsp)?, at);
     ensure(
         db.automation_run_on(dsp, &a.id, &day.to_string())?
@@ -135,7 +136,7 @@ fn plan<'a>(
         CHANGED,
         409,
     )?;
-    let period = Period::of(day, templates::covers(&a.template));
+    let period = Period::of(day, templates::covers(&a.template)?);
     let Some(audience) = audience::scheduled(db, c.state, dsp, period, a.backups, &a.options)?
         .filter(|audience| audience.read_at >= since)
     else {

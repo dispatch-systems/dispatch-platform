@@ -236,7 +236,8 @@ pub fn preview(
 ) -> Result<Preview> {
     let at = now();
     let (due, _) = timing.next(db, dsp, at)?;
-    let covers = templates::covers(timing.template);
+    // A draft read with no template named is a daily reminder's.
+    let covers = templates::covers(timing.template).unwrap_or(crate::api::types::Covers::Tomorrow);
     let weekly = covers.weekly();
     let period = audience::Period::of(due, covers);
     // Keep a future reminder available for inspection without offering it as

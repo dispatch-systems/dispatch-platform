@@ -57,9 +57,11 @@ pub fn zone(db: &Store, dsp: &str) -> Result<TimeZone> {
     clock::zone(&db.find_dsp(dsp)?.timezone)
 }
 
+/// Whether the automation sends on `day`: never, for one of a template this version doesn't know.
 pub fn on_day(a: &Automation, day: Date) -> bool {
-    !templates::weekly(&a.template)
-        || day.weekday().to_sunday_zero_offset() == a.options.weekday as i8
+    templates::covers(&a.template).is_ok_and(|covers| {
+        !covers.weekly() || day.weekday().to_sunday_zero_offset() == a.options.weekday as i8
+    })
 }
 /// A change of weekday must not send a second copy for this same Sunday–Saturday week.
 pub fn weekly_claimed(db: &Store, dsp: &str, id: &str, day: Date) -> Result<bool> {
@@ -169,7 +171,7 @@ fn carry_on(db: &Store, state: &State, dsp: &str, run: &Run, at: i64) -> Result<
     if automation.since > run.started_at || !on_day(&automation, day) {
         return skip(db, dsp, &automation, run, "rescheduled");
     }
-    let period = Period::of(day, templates::covers(&automation.template));
+    let period = Period::of(day, templates::covers(&automation.template)?);
     let read = audience::scheduled(
         db,
         state,
