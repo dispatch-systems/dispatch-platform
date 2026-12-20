@@ -43,9 +43,13 @@
   padding-bottom: 8px;
 }
 
+/* On a phone the section's count and Waiting's say how many wait, so Messages doesn't again. */
 @container communications (width < 680px) {
   .pane-list {
     border-right: 0;
+  }
+  .pane-list .segments:not(.sections) .count {
+    display: none;
   }
 }
 /* On a touch screen, what's typed in is 16px, so a phone's browser doesn't zoom in on it. */
