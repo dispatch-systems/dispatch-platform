@@ -1000,6 +1000,9 @@
       "dsp": [
         "games_introduced",
         "games_wordy"
+      ],
+      "platform": [
+        "games_wordy_days"
       ]
     },
     "subfeatures": []

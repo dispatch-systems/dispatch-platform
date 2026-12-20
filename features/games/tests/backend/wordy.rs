@@ -87,12 +87,49 @@ fn every_word_a_day_may_pick_is_a_word_a_guess_may_be() {
 }
 
 #[test]
+fn a_day_keeps_its_word_and_no_word_comes_again_until_every_word_has() {
+    let (_root, store, _c) = ready();
+    // Every word but three has had its day.
+    let (had, left) = ANSWERS.split_at(ANSWERS.len() - 3);
+    store
+        .platform
+        .transaction(|| {
+            had.iter().enumerate().try_for_each(|(nth, word)| {
+                store.keep_wordy_word(&format!("day {nth}"), word, 0)
+            })
+        })
+        .unwrap();
+
+    let next: Vec<String> = ["2030-01-01", "2030-01-02", "2030-01-03"]
+        .iter()
+        .map(|day| answer(&store, day).unwrap())
+        .collect();
+    let mut sorted: Vec<&str> = next.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
+    assert_eq!(sorted, left, "the three days took the three words left");
+    // A day asked again has the word it was given.
+    assert_eq!(answer(&store, "2030-01-02").unwrap(), next[1]);
+
+    // With every word used, the list starts over: again no word twice until all have come twice.
+    let again = answer(&store, "2030-01-04").unwrap();
+    assert!(ANSWERS.contains(&again.as_str()));
+    assert_ne!(answer(&store, "2030-01-05").unwrap(), again);
+
+    // A pick that read the days before another day's took its word is not kept, nor is a
+    // second word for a day that has one.
+    store.keep_wordy_word("2030-01-06", &again, 1).unwrap();
+    assert_eq!(store.wordy_word("2030-01-06").unwrap(), None);
+    store.keep_wordy_word("2030-01-04", left[0], 1).unwrap();
+    assert_eq!(store.wordy_word("2030-01-04").unwrap(), Some(again));
+}
+
+#[test]
 fn a_day_ends_when_its_word_is_guessed_and_shows_the_word_only_then() {
     let (_root, store, c) = ready();
     let start = day(&store, &c).unwrap();
     assert_eq!(start.outcome, WordyOutcome::Playing);
     assert!(start.guesses.is_empty() && start.answer.is_none());
-    let word = answer(&store.key, &c.dsp.id, &start.day);
+    let word = &answer(&store, &start.day).unwrap();
 
     // What isn't a word is refused, and takes no guess.
     assert_eq!(play(&store, &c, "zzzzz").unwrap_err().code, "not_a_word");
@@ -104,7 +141,7 @@ fn a_day_ends_when_its_word_is_guessed_and_shows_the_word_only_then() {
 
     let solved = play(&store, &c, word).unwrap();
     assert_eq!(solved.outcome, WordyOutcome::Solved);
-    assert_eq!(solved.answer.as_deref(), Some(word));
+    assert_eq!(solved.answer.as_ref(), Some(word));
     assert_eq!(solved.guesses[1].marks, [Right; 5]);
     // The day is kept as it ended, and takes no more guesses.
     assert_eq!(day(&store, &c).unwrap().guesses.len(), 2);
@@ -118,7 +155,7 @@ fn a_day_ends_when_its_word_is_guessed_and_shows_the_word_only_then() {
 fn a_guess_from_a_board_that_is_behind_takes_no_guess() {
     let (_root, store, c) = ready();
     let today = day(&store, &c).unwrap().day;
-    let word = answer(&store.key, &c.dsp.id, &today);
+    let word = &answer(&store, &today).unwrap();
     play(&store, &c, wrong(word, 0)).unwrap();
     let kept = || store.wordy_guesses(&c.dsp.id, &c.auth.user.id, &today);
 
@@ -145,14 +182,14 @@ fn a_guess_from_a_board_that_is_behind_takes_no_guess() {
 fn six_wrong_guesses_end_the_day_and_another_dsp_has_a_day_of_its_own() {
     let (_root, store, c) = ready();
     let today = day(&store, &c).unwrap().day;
-    let word = answer(&store.key, &c.dsp.id, &today);
+    let word = &answer(&store, &today).unwrap();
     for nth in 0..5 {
         let played = play(&store, &c, wrong(word, nth)).unwrap();
         assert_eq!(played.outcome, WordyOutcome::Playing);
     }
     let last = play(&store, &c, wrong(word, 5)).unwrap();
     assert_eq!(last.outcome, WordyOutcome::Missed);
-    assert_eq!(last.answer.as_deref(), Some(word));
+    assert_eq!(last.answer.as_ref(), Some(word));
 
     let other = store
         .new_dsp("Other DSP", "UTC", &c.auth.user.id, false)

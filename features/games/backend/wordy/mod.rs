@@ -1,5 +1,5 @@
-//! Wordy: each day a DSP's members guess one five-letter word, the same for all of them,
-//! in six guesses. The word stays on the server until a member's day is over.
+//! Wordy: each day a DSP's members guess one five-letter word in six guesses, the same word
+//! for all of them and at every DSP. The word stays on the server until a member's day is over.
 pub(crate) mod storage;
 
 use crate::api::types::{Wordy, WordyGuess, WordyMark, WordyOutcome};
@@ -30,15 +30,31 @@ static ANSWERS: LazyLock<Vec<&'static str>> =
 static WORDS: LazyLock<HashSet<&'static str>> =
     LazyLock::new(|| include_str!("guesses.txt").lines().collect());
 
-/// The DSP's word on `day`: picked with the server's key, so the list and the date alone
-/// tell no one what it is.
-fn answer(key: &[u8], dsp: &str, day: &str) -> &'static str {
-    let picked = crypto::hmac(key, &format!("games.wordy:{dsp}:{day}"));
-    let index = picked
-        .iter()
-        .take(8)
-        .fold(0u64, |index, byte| index << 8 | u64::from(*byte));
-    ANSWERS[(index % ANSWERS.len() as u64) as usize]
+/// Every DSP's word on `day`. The first time any member opens the day it is picked from the
+/// words the fewest days have had, so none comes again until every word has, and kept. It is
+/// picked with the server's key, so the list and the date alone tell no one what it is.
+fn answer(db: &Store, day: &str) -> Result<String> {
+    loop {
+        if let Some(word) = db.wordy_word(day)? {
+            return Ok(word);
+        }
+        let used = db.wordy_words_used()?;
+        let days = |word: &str| used.get(word).copied().unwrap_or(0);
+        let fewest = ANSWERS.iter().map(|word| days(word)).min().unwrap_or(0);
+        let fresh: Vec<&str> = ANSWERS
+            .iter()
+            .copied()
+            .filter(|word| days(word) == fewest)
+            .collect();
+        let picked = crypto::hmac(&db.key, &format!("games.wordy:{day}"));
+        let index = picked
+            .iter()
+            .take(8)
+            .fold(0u64, |index, byte| index << 8 | u64::from(*byte));
+        // Not kept when another day's pick took the word meanwhile: the next turn picks again.
+        let word = fresh[(index % fresh.len() as u64) as usize];
+        db.keep_wordy_word(day, word, fewest)?;
+    }
 }
 
 /// How `guess` compares with `answer`, letter by letter. A letter the answer holds once is
@@ -73,35 +89,35 @@ fn today(c: &Context) -> Result<String> {
 }
 
 /// The member's day as `guessed` leaves it: each guess marked, and the word once it's over.
-fn played(db: &Store, c: &Context, day: String, guessed: Vec<String>) -> Wordy {
-    let answer = answer(&db.key, &c.dsp.id, &day);
-    let outcome = if guessed.iter().any(|guess| guess == answer) {
+fn played(db: &Store, day: String, guessed: Vec<String>) -> Result<Wordy> {
+    let answer = answer(db, &day)?;
+    let outcome = if guessed.iter().any(|guess| *guess == answer) {
         WordyOutcome::Solved
     } else if guessed.len() >= GUESSES {
         WordyOutcome::Missed
     } else {
         WordyOutcome::Playing
     };
-    Wordy {
+    Ok(Wordy {
         day,
         limit: GUESSES,
         guesses: guessed
             .into_iter()
             .map(|word| WordyGuess {
-                marks: marks(answer, &word),
+                marks: marks(&answer, &word),
                 word,
             })
             .collect(),
-        answer: (outcome != WordyOutcome::Playing).then(|| answer.to_owned()),
+        answer: (outcome != WordyOutcome::Playing).then_some(answer),
         outcome,
-    }
+    })
 }
 
 /// The member's day so far.
 pub(crate) fn day(db: &Store, c: &Context) -> Result<Wordy> {
     let day = today(c)?;
     let guessed = db.wordy_guesses(&c.dsp.id, &c.auth.user.id, &day)?;
-    Ok(played(db, c, day, guessed))
+    played(db, day, guessed)
 }
 
 /// The member's day with `word` guessed on the board they see: `shown`, its day, and `turn`,
@@ -131,7 +147,7 @@ pub(crate) fn guess(
     guessed.push(word);
     let kept = db.keep_wordy_guesses(&c.dsp.id, &c.auth.user.id, &so_far.day, &before, &guessed)?;
     ensure(kept, "wordy_moved", 409)?;
-    Ok(played(db, c, so_far.day, guessed))
+    played(db, so_far.day, guessed)
 }
 
 #[cfg(test)]
