@@ -1,0 +1,44 @@
+import type { ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { frameHost } from '../../../../core/shell/frontend/runtime/frames.js';
+import type { GameAnswer, GameCall } from './calls.js';
+import './game.css';
+
+// What every game starts from. A game is a folder in `frames/` whose `frame.tsx` calls
+// `startGame` with what it draws: it gets the dashboard's look and theme, and `server`, its
+// own routes on the server.
+
+/** A game's own routes, `/api/dsp/games/<the game>/<path>`, called for it by the Games page. */
+export type GameServer = {
+  read<T>(path: string): Promise<T>;
+  send<T>(path: string, body: unknown): Promise<T>;
+};
+
+/** A call its route refused, with the route's code for why. */
+export class GameRefused extends Error {
+  constructor(readonly code: string) {
+    super(code);
+  }
+}
+
+/** Draws the game, giving it its routes on the server. */
+export function startGame(draw: (server: GameServer) => ReactNode) {
+  const waiting = new Map<number, (answer: GameAnswer) => void>();
+  const say = frameHost((message) => {
+    const answer = message as GameAnswer;
+    waiting.get(answer.call)?.(answer);
+    waiting.delete(answer.call);
+  });
+  let calls = 0;
+  const call = <T>(asked: Omit<GameCall, 'call'>) =>
+    new Promise<T>((resolve, reject) => {
+      const id = ++calls;
+      waiting.set(id, (answer) =>
+        'refused' in answer ? reject(new GameRefused(answer.refused)) : resolve(answer.value as T),
+      );
+      say({ ...asked, call: id } satisfies GameCall);
+    });
+  createRoot(document.getElementById('root')!).render(
+    draw({ read: (path) => call({ path }), send: (path, body) => call({ path, body }) }),
+  );
+}

@@ -8,6 +8,7 @@ export { DetailList } from './DetailList.js';
 export { DspAvatar, dspTone } from './DspAvatar.js';
 export { Empty } from './Empty.js';
 export { ErrorBox } from './ErrorBox.js';
+export { Frame } from './Frame.js';
 export { Header } from './Header.js';
 export { Loading } from './Loading.js';
 export { Modal } from './Modal.js';

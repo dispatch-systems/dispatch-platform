@@ -37,7 +37,8 @@
     ["cjf87gqd_hr_line.phones", "Manage HR Line Phones"],
     ["shifts.collect", "Collect Schedules"],
     ["automations.view", "View Automations"],
-    ["automations.manage", "Create and change automations"]
+    ["automations.manage", "Create and change automations"],
+    ["games.play", "Play Games"]
   ],
   "implied": [
     ["timecard.manage", "timecard.view"],

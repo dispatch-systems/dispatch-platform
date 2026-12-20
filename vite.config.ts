@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { emojiData } from './tooling/build/emoji-data.js';
+import { frames } from './tooling/build/frames.js';
 import { privateFeatures } from './tooling/build/private-features.js';
 import { backendProxy } from './tooling/dev/backend-paths.js';
 import { privateSourceGuard } from './tooling/dev/private-sources.js';
@@ -13,6 +14,7 @@ export default defineConfig({
     react(),
     emojiData(),
     privateFeatures(process.cwd()),
+    frames(process.cwd()),
     privateSourceGuard(process.cwd(), api),
   ],
   build: {

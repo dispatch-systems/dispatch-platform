@@ -954,6 +954,53 @@
       "dvic.week"
     ]
   },
+  "games": {
+    "directory": "features/games",
+    "owner": null,
+    "collectors": [],
+    "depends_on": [],
+    "frontend": true,
+    "keeps": [],
+    "migrations": {},
+    "permissions": [
+      "games.play"
+    ],
+    "slots": {
+      "audit": {
+        "areas": [],
+        "names": false,
+        "subjects": []
+      },
+      "cached": [],
+      "commands": null,
+      "demo": false,
+      "domains": [
+        "games"
+      ],
+      "integrations": [],
+      "live": [],
+      "maintenance": [],
+      "on": [],
+      "people": [],
+      "routes": [
+        "GET /api/dsp/games",
+        "GET /api/dsp/games/frames/{frame}",
+        "GET /api/dsp/games/daily-word/today",
+        "POST /api/dsp/games/daily-word/guess"
+      ],
+      "exposes": [],
+      "env": [],
+      "settings": []
+    },
+    "switch": "games",
+    "mandatory": false,
+    "tables": {
+      "dsp": [
+        "games_daily_word"
+      ]
+    },
+    "subfeatures": []
+  },
   "home": {
     "directory": "features/home",
     "owner": null,

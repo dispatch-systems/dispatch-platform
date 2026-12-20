@@ -90,6 +90,8 @@ enum Payload {
     Download(String, String, Option<u64>, axum::body::Body),
     /// A picture the page shows, with its content type.
     Picture(String, Bytes),
+    /// A frame's page, as `Frame::page` made it.
+    Frame(Response),
 }
 
 pub struct Reply {
@@ -149,6 +151,10 @@ impl Reply {
     /// DSP, since the view decides who may see it.
     pub fn picture(content_type: &str, body: Bytes) -> Self {
         Self::new(Payload::Picture(content_type.to_owned(), body), 200)
+    }
+    /// A frame's page, under its own rules.
+    pub(super) fn frame(page: Response) -> Self {
+        Self::new(Payload::Frame(page), 200)
     }
     /// A `302 Found` to `location`, which the server built from what it validated.
     pub fn redirect(location: String) -> Self {
@@ -233,6 +239,7 @@ impl IntoResponse for Reply {
                 body,
             )
                 .into_response(),
+            Payload::Frame(page) => page,
         };
         for cookie in self.cookies {
             if let Ok(value) = cookie.parse() {
