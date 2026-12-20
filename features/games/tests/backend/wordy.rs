@@ -87,40 +87,45 @@ fn every_word_a_day_may_pick_is_a_word_a_guess_may_be() {
 }
 
 #[test]
-fn a_day_keeps_its_word_and_no_word_comes_again_until_every_word_has() {
+fn every_day_takes_a_word_opened_or_not_and_none_comes_again_until_every_word_has() {
     let (_root, store, _c) = ready();
+    let first = clock::date("2000-01-01").unwrap();
+    let days: Vec<String> = std::iter::successors(Some(first), |day| day.tomorrow().ok())
+        .map(|day| day.to_string())
+        .take(ANSWERS.len() + 6)
+        .collect();
     // Every word but three has had its day.
     let (had, left) = ANSWERS.split_at(ANSWERS.len() - 3);
+    let (past, next) = days.split_at(had.len());
     store
         .platform
         .transaction(|| {
             had.iter()
-                .enumerate()
-                .try_for_each(|(nth, word)| store.keep_wordy_word(&format!("day {nth}"), word, 0))
+                .zip(past)
+                .try_for_each(|(word, day)| store.keep_wordy_word(day, word, 0))
         })
         .unwrap();
 
-    let next: Vec<String> = ["2030-01-01", "2030-01-02", "2030-01-03"]
-        .iter()
-        .map(|day| answer(&store, day).unwrap())
-        .collect();
-    let mut sorted: Vec<&str> = next.iter().map(String::as_str).collect();
-    sorted.sort_unstable();
-    assert_eq!(sorted, left, "the three days took the three words left");
+    // The third day since is the first anyone opens: the two nobody opened took words too.
+    let third = answer(&store, &next[2]).unwrap();
+    let skipped = [&next[0], &next[1]].map(|day| store.wordy_word(day).unwrap().unwrap());
+    let mut took = [skipped[0].as_str(), skipped[1].as_str(), third.as_str()];
+    took.sort_unstable();
+    assert_eq!(took, left, "the three days took the three words left");
     // A day asked again has the word it was given.
-    assert_eq!(answer(&store, "2030-01-02").unwrap(), next[1]);
+    assert_eq!(answer(&store, &next[1]).unwrap(), skipped[1]);
 
     // With every word used, the list starts over: again no word twice until all have come twice.
-    let again = answer(&store, "2030-01-04").unwrap();
+    let again = answer(&store, &next[3]).unwrap();
     assert!(ANSWERS.contains(&again.as_str()));
-    assert_ne!(answer(&store, "2030-01-05").unwrap(), again);
+    assert_ne!(answer(&store, &next[4]).unwrap(), again);
 
     // A pick that read the days before another day's took its word is not kept, nor is a
     // second word for a day that has one.
-    store.keep_wordy_word("2030-01-06", &again, 1).unwrap();
-    assert_eq!(store.wordy_word("2030-01-06").unwrap(), None);
-    store.keep_wordy_word("2030-01-04", left[0], 1).unwrap();
-    assert_eq!(store.wordy_word("2030-01-04").unwrap(), Some(again));
+    store.keep_wordy_word(&next[5], &again, 1).unwrap();
+    assert_eq!(store.wordy_word(&next[5]).unwrap(), None);
+    store.keep_wordy_word(&next[3], left[0], 1).unwrap();
+    assert_eq!(store.wordy_word(&next[3]).unwrap(), Some(again));
 }
 
 #[test]
