@@ -8,7 +8,8 @@ import {
   replaceHashQuery,
   useHashQuery,
 } from '../../../core/shell/frontend/runtime/navigation.js';
-import { DataState, Frame, Header } from '../../../core/shell/frontend/ui/index.js';
+import { Frame } from '../../../core/shell/frontend/runtime/Frame.js';
+import { DataState, Header } from '../../../core/shell/frontend/ui/index.js';
 import { callGame, gameFrame, useGamesLibrary } from '../api/client.js';
 import type { Game } from '../api/generated/Game.js';
 import { isGameCall, type GameAnswer } from './game/calls.js';

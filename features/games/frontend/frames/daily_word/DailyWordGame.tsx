@@ -117,7 +117,9 @@ export function DailyWordGame({ server }: { server: GameServer }) {
                   type="button"
                   key={letter}
                   className={known.get(letter) ?? ''}
-                  aria-label={known.has(letter) ? `${letter}, ${marked[known.get(letter)!]}` : letter}
+                  aria-label={
+                    known.has(letter) ? `${letter}, ${marked[known.get(letter)!]}` : letter
+                  }
                   onClick={() => press(letter)}
                 >
                   {letter}

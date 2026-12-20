@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { view } from '../runtime/api.js';
-import { frameEnvelope, frameTheme, type FrameEnvelope } from '../runtime/frames.js';
+import { view } from './api.js';
+import { frameEnvelope, frameTheme, type FrameEnvelope } from './frames.js';
 
 /**
  * One of a feature's frames, as its route serves it at `path`: a page of its own under rules
