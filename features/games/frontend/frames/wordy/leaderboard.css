@@ -27,25 +27,31 @@
   font-size: 20px;
   font-weight: 650;
 }
+/* The periods and whose players: two groups of small buttons, the one in use filled, side by
+   side where they fit and one above the other where they don't. */
 .wordy-leaderboard .restored-tabs {
-  align-items: stretch;
-  margin-bottom: 0;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  height: auto;
+  margin: 0;
+  border: 0;
+  overflow: visible;
 }
+.wordy-leaderboard .restored-tabs-list,
 .wordy-scope {
   display: flex;
   gap: 4px;
-  margin-left: auto;
-  padding-bottom: 10px;
 }
-.wordy-scope button {
-  min-height: 0;
-  padding: 4px 10px;
+.wordy-leaderboard .restored-tabs button {
+  height: auto;
+  padding: 5px 10px;
   border: 0;
-  background: transparent;
+  border-radius: var(--radius);
   color: var(--muted-foreground);
   font-size: 13px;
 }
-.wordy-scope button[aria-pressed='true'] {
+.wordy-leaderboard .restored-tabs button:is([aria-selected='true'], [aria-pressed='true']) {
   background: var(--accent);
   color: var(--primary);
   font-weight: 550;

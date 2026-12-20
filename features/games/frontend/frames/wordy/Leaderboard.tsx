@@ -67,7 +67,9 @@ export function Leaderboard() {
                     <small>{row.dsp}</small>
                   </span>
                   {row.streak > 0 && <span>{row.streak} day streak</span>}
-                  <b>{row.points} pts</b>
+                  <b>
+                    {row.points} {row.points === 1 ? 'pt' : 'pts'}
+                  </b>
                 </li>
               ))}
             </ol>
