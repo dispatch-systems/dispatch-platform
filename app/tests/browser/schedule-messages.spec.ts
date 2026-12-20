@@ -111,8 +111,13 @@ test('manual schedules let a manager review employees and send only to those che
   await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(1);
   await click('Send to 1 employee');
   await expect(page.getByText(/^Run by /)).toBeVisible();
-  await expect(page.getByRole('table')).toContainText('Jordan Ellis');
-  await expect(page.getByRole('table')).not.toContainText('Cam Hayes');
+  const history = page.getByRole('main');
+  const recipients = history.locator('details > summary');
+  await expect(recipients).toHaveCount(1);
+  await expect(recipients).toContainText('Jordan Ellis');
+  await expect(history).not.toContainText('Cam Hayes');
+  await recipients.click();
+  await expect(history.getByText(/^Hi Jordan! Your shifts for/)).toBeVisible();
 });
 
 test('reviewing employees and switching the test channel never submits a message', async ({
