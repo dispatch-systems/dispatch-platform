@@ -98,7 +98,7 @@ export function AutomationList({
               <Message value={automation.message} words={words} />
             </div>
             <div className="automations-card-foot">
-              {automation.sendAt && (
+              {template && automation.sendAt && (
                 <span>{automation.nextAt ? `Next: ${when(automation.nextAt, zone)}` : 'Off'}</span>
               )}
               {last && (
