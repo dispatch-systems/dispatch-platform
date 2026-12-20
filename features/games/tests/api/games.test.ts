@@ -109,7 +109,9 @@ test("Wordy's leaderboard shows those who may play a player's name, DSP and scor
   const members = (await owner.get('/api/dsp/members')).value;
   const memberId = members.find((m: { email: string }) => m.email === demo.member).id;
   await owner.post(`/api/dsp/members/${memberId}`, { role: role.value.id });
+  // A change of role ends every view of the DSP, which each then opens anew.
   await member.select(north.id);
+  await owner.select(north.id);
 
   // The member misses the day, with six words that are never a day's word.
   const guess = '/api/dsp/games/wordy/guess';
@@ -129,7 +131,8 @@ test("Wordy's leaderboard shows those who may play a player's name, DSP and scor
   }
 
   // A platform owner looking into the DSP sees them, and plays unranked.
-  assert.equal((await owner.post(guess, { word: 'aurei', day, turn: 0 })).status, 200);
+  const unranked = await owner.post(guess, { word: 'aurei', day, turn: 0 });
+  assert.equal(unranked.status, 200, unranked.body);
   const seen: WordyLeaderboard = await owner.read(all);
   assert.equal(seen.mine.played, 1);
   assert.deepEqual(
@@ -139,5 +142,6 @@ test("Wordy's leaderboard shows those who may play a player's name, DSP and scor
   assert.equal(theirs(seen).length, 1);
 
   assert.equal((await owner.post(`/api/dsp/members/${memberId}`, { role: null })).status, 200);
+  await owner.select(north.id);
   assert.deepEqual(theirs(await owner.read(all)), []);
 });
