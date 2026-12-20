@@ -2,6 +2,7 @@
 //! for all of them and at every DSP. The word stays on the server until a member's day is over.
 //! A day solved scores by its guesses, days solved in a row make a streak, and a leaderboard
 //! ranks every DSP's players.
+pub(crate) mod demo;
 pub(crate) mod storage;
 
 use crate::api::types::{Wordy, WordyGuess, WordyLeaderboard, WordyMark, WordyOutcome, WordyRank};

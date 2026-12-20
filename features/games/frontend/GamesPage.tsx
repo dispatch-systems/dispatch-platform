@@ -24,6 +24,11 @@ const guides = import.meta.glob<ComponentType>('./frames/*/HowToPlay.tsx', {
   eager: true,
   import: 'HowToPlay',
 });
+// A game's leaderboard is the `Leaderboard` its folder exports, when it has one.
+const leaderboards = import.meta.glob<ComponentType>('./frames/*/Leaderboard.tsx', {
+  eager: true,
+  import: 'Leaderboard',
+});
 
 /** The game the address names as open, `?game=<id>`. */
 const opened = (query: URLSearchParams) => query.get('game') ?? '';
@@ -92,6 +97,8 @@ function Playing({
   const HowToPlay = guides[`${folderOf(game)}/HowToPlay.tsx`];
   // Whether it is showing, none until it first has in this visit.
   const [guided, setGuided] = useState<boolean>();
+  const Leaderboard = leaderboards[`${folderOf(game)}/Leaderboard.tsx`];
+  const [ranking, setRanking] = useState(false);
   const fresh = !!HowToPlay && !game.introduced;
   useEffect(() => {
     if (!fresh) return;
@@ -122,6 +129,11 @@ function Playing({
     <>
       <Header title={game.name}>
         <div className="games-actions">
+          {Leaderboard && (
+            <button type="button" onClick={() => setRanking(true)}>
+              Leaderboard
+            </button>
+          )}
           {HowToPlay && (
             <button type="button" onClick={() => setGuided(true)}>
               How to play
@@ -138,12 +150,17 @@ function Playing({
         className="games-frame"
         path={gameFrame(game.id)}
         title={game.name}
-        focused={!guided}
+        focused={!guided && !ranking}
         heard={heard}
       />
       {HowToPlay && guided && (
         <Modal title="How to play" onClose={() => setGuided(false)}>
           <HowToPlay />
+        </Modal>
+      )}
+      {Leaderboard && ranking && (
+        <Modal title="Leaderboard" onClose={() => setRanking(false)}>
+          <Leaderboard />
         </Modal>
       )}
     </>
