@@ -80,6 +80,7 @@ export function DailyWordGame({ server }: { server: GameServer }) {
               {Array.from({ length: LETTERS }, (_, at) => (
                 <span
                   key={at}
+                  role="img"
                   className={`daily-word-cell ${guess?.marks[at] ?? (word[at] ? 'typed' : '')}`}
                   aria-label={
                     guess ? `${guess.word[at]}, ${marked[guess.marks[at]!]}` : (word[at] ?? 'empty')

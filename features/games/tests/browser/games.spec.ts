@@ -17,7 +17,7 @@ test('a member opens a game from the library and plays it from the keyboard', as
   await page.keyboard.press('Enter');
   // The server marks the guess: each letter in its place, elsewhere, or not in the word.
   const marked = /^[crane], (in the right place|in the word, elsewhere|not in the word)$/;
-  await expect(game.getByLabel(marked)).toHaveCount(5);
+  await expect(game.getByRole('img', { name: marked })).toHaveCount(5);
 
   await page.getByRole('button', { name: 'Games' }).click();
   await expect(page.getByRole('heading', { name: 'Games', level: 1 })).toBeVisible();
