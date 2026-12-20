@@ -335,6 +335,21 @@ pub struct RuntimeSource {
     pub commit: Option<String>,
 }
 
+/// A platform owner's own account at one DSP, as their Settings shows it: inside that DSP what
+/// they do is this person's.
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "core/accounts/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct AccountLink {
+    pub dsp_id: String,
+    pub dsp_name: String,
+    pub name: String,
+    pub email: String,
+    /// The role the DSP gives the account.
+    pub role: String,
+}
+
 #[derive(Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "core/accounts/api/generated/"))]

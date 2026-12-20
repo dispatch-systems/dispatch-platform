@@ -106,7 +106,11 @@ fn open_dsp(db: &Store, user: &User, input: &Input) -> Result<Reply> {
         a.preview = Some(v::text(b, "roleId", 1, 100)?.to_owned());
     }
     let c = db.context(&a, v::text(b, "dspId", 1, 100)?, roles::ACCESS)?;
-    let action = if platform {
+    // A platform owner opening the DSP as their own account there opens it as that person, with
+    // the access a platform owner has, which the log says of the visit.
+    let action = if c.linked() {
+        "dsp.linked_view_opened"
+    } else if platform {
         "dsp.owner_view_opened"
     } else {
         "dsp.view_opened"

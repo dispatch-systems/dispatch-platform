@@ -268,6 +268,13 @@ const PLATFORM: &[Migration] = &[
         name: "browser_notices",
         apply: Code(browser_notices),
     },
+    Migration {
+        id: 36,
+        name: "account_links",
+        apply: Sql(include_str!(
+            "../../accounts/migrations/platform/0036_account_links.sql"
+        )),
+    },
 ];
 const JOBS: &[Migration] = &[
     Migration {

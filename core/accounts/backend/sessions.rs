@@ -25,7 +25,7 @@ impl Store {
     /// window: the first refusal of the window marks its count past the limit, which the
     /// window's reset clears. Nothing for an address no account here has, or for a refusal by
     /// the limit of the address the passwords came from.
-    fn note_lockout(&self, email: &str, scope: Option<&str>) -> Result<()> {
+    pub(super) fn note_lockout(&self, email: &str, scope: Option<&str>) -> Result<()> {
         let directory = self.directory(scope)?;
         let Some(row) = UserRow::find(&directory, "email", email)? else {
             return Ok(());
@@ -52,7 +52,7 @@ impl Store {
     }
     /// Notes in the audit log a wrong password tried for `user`, of `dsp`'s directory or the
     /// platform's: nothing once their DSP is gone, as one deleted while the password was checked.
-    fn note_wrong_password(&self, user: &PublicUser, dsp: Option<&str>) -> Result<()> {
+    pub(super) fn note_wrong_password(&self, user: &PublicUser, dsp: Option<&str>) -> Result<()> {
         if let Some(dsp) = dsp
             && self
                 .platform
@@ -222,9 +222,10 @@ impl Store {
             }
             features
         };
+        let acting = self.acting_member(a, &dsp.id)?;
         let c = Context {
             auth: a.clone(),
-            acting: a.user.clone(),
+            acting: acting.unwrap_or_else(|| a.user.clone()),
             dsp,
             role: grant.id,
             role_name: grant.name,
@@ -242,8 +243,15 @@ impl Store {
         Ok(c)
     }
     // A previewed role rides in the token so every request rebuilds the same
-    // access; the signature covers it, so it cannot be swapped for another.
+    // access; the signature covers it, so it cannot be swapped for another. It covers who is
+    // acting too, where that is not the session's own account, so a view opened before a link
+    // was made or ended is stale, and the dashboard opens the DSP again as who acts there now.
     pub fn view_token(&self, c: &Context) -> String {
+        let acting = if c.linked() {
+            format!(":{}", c.acting.id)
+        } else {
+            String::new()
+        };
         format!(
             "{}.{}{}",
             c.dsp.id,
@@ -254,7 +262,7 @@ impl Store {
             crypto::sign(
                 &self.key,
                 &format!(
-                    "view:{}:{}:{}:{}",
+                    "view:{}:{}:{}:{}{acting}",
                     c.auth.hash, c.dsp.id, c.dsp.revision, c.role
                 )
             )
@@ -282,16 +290,23 @@ impl Store {
         ensure(c.allows(permission), "permission_denied", 403)?;
         Ok(c)
     }
-    /// Whether `user`, signed in at `site`, would hold `permission` at `dsp` now, for work done
-    /// for them without a request of theirs: their account active in the directory `site` signs
-    /// in against and admitted there, and their access built as a session of theirs acting at
-    /// `dsp` has it, with the DSP's features as shown to them and the DSP active.
+    /// Whether `user`, acting at `dsp` from a session at `site`, would hold `permission` there
+    /// now, for work done for them without a request of theirs: the account that signs in for
+    /// them active in the directory `site` signs in against and admitted there, and its access
+    /// built as a session acting at `dsp` has it, as `user`, with the DSP's features as shown to
+    /// them and the DSP active. The account is their own, or at the platform's address the
+    /// platform owner's whose link to `dsp` they are.
     pub fn may(&self, user: &str, site: &Site, dsp: &str, permission: &str) -> Result<bool> {
         let Some(scope) = self.site_directory(site)? else {
             return Ok(false);
         };
+        let linked = match scope {
+            None => self.link_owner(dsp, user)?,
+            Some(_) => None,
+        };
+        let account = linked.as_deref().unwrap_or(user);
         let directory = self.directory(scope.as_deref())?;
-        let Some(row) = UserRow::find(&directory, "id", user)?.filter(UserRow::active) else {
+        let Some(row) = UserRow::find(&directory, "id", account)?.filter(UserRow::active) else {
             return Ok(false);
         };
         if !admitted(&directory, &row.user, scope.as_deref())? {
@@ -307,7 +322,7 @@ impl Store {
             scope,
         };
         match self.context(&a, dsp, permission) {
-            Ok(_) => Ok(true),
+            Ok(c) => Ok(c.acting.id == user),
             // Refused as a session of theirs would be.
             Err(error) if error.status < 500 => Ok(false),
             Err(error) => Err(error),
@@ -321,6 +336,7 @@ impl Store {
         let fresh = self.context(&a, &c.dsp.id, permission)?;
         ensure(
             fresh.dsp.revision == c.dsp.revision
+                && fresh.acting.id == c.acting.id
                 && fresh.role == c.role
                 && fresh.permissions == c.permissions
                 && fresh.features == c.features,
@@ -522,7 +538,7 @@ pub struct SignedIn {
 
 /// Reports a refused sign-in's audit note that couldn't be written: the refusal answers as it
 /// would have.
-fn noted(note: Result<()>) {
+pub(super) fn noted(note: Result<()>) {
     if let Err(error) = note {
         crate::foundation::observability::event(
             "error",

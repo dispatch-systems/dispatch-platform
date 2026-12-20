@@ -106,7 +106,7 @@ fn matching_totp(secret: &[u8], code: &str, time: i64) -> Option<i64> {
 }
 
 impl Store {
-    fn factor_counts(&self, a: &Auth) -> Result<(i64, bool)> {
+    pub(super) fn factor_counts(&self, a: &Auth) -> Result<(i64, bool)> {
         let people = self.people(a)?;
         Ok((
             people.count(
@@ -456,10 +456,12 @@ impl Store {
         }
     }
 
-    pub fn authenticator_verify(&self, a: &Auth, code: &str) -> Result<()> {
+    /// The counter of `code`, as the authenticator app of `a`'s account gives it now: a wrong
+    /// or expired code has none, nor one the app gave before. Five tries in five minutes are all
+    /// an account gets.
+    fn authenticator_counter(&self, a: &Auth, code: &str) -> Result<i64> {
         self.throttle(&format!("totp:{}", a.user.id), 5, 5 * 60000)?;
-        let people = self.people(a)?;
-        let row: Option<(String, i64)> = people.one_as(
+        let row: Option<(String, i64)> = self.people(a)?.one_as(
             "SELECT secret,last_counter FROM authenticator_apps WHERE user_id=?",
             [&a.user.id],
         )?;
@@ -475,20 +477,39 @@ impl Store {
             .ok_or_else(|| Error::new("authenticator_unavailable", 409))?;
         let decoded =
             decode_base32(secret).ok_or_else(|| Error::new("authenticator_unavailable", 409))?;
-        let counter = matching_totp(&decoded, code, now())
+        matching_totp(&decoded, code, now())
             .filter(|counter| *counter > last_counter)
-            .ok_or_else(|| Error::new("invalid_authenticator_code", 403))?;
+            .ok_or_else(|| Error::new("invalid_authenticator_code", 403))
+    }
+    /// Spends `counter` for `user` in `people`, so the code it came from is taken once.
+    fn spend_authenticator_counter(people: &Db, user: &str, counter: i64) -> Result<()> {
+        ensure(
+            people.exec(
+                "UPDATE authenticator_apps SET last_counter=? WHERE user_id=? AND last_counter<?",
+                params![counter, user, counter],
+            )? == 1,
+            "invalid_authenticator_code",
+            403,
+        )
+    }
+    /// Takes `code` from the authenticator app of `a`'s account, once, for a proof that is not
+    /// a session's: a wrong, expired or used code is refused.
+    pub(super) fn take_authenticator_code(&self, a: &Auth, code: &str) -> Result<()> {
+        let counter = self.authenticator_counter(a, code)?;
+        let people = self.people(a)?;
+        Self::spend_authenticator_counter(&people, &a.user.id, counter)
+    }
+
+    pub fn authenticator_verify(&self, a: &Auth, code: &str) -> Result<()> {
+        let counter = self.authenticator_counter(a, code)?;
+        let people = self.people(a)?;
         people.transaction(|| {
-            ensure(
-                people.exec(
-                    "UPDATE authenticator_apps SET last_counter=? WHERE user_id=? AND last_counter<?",
-                    params![counter, a.user.id, counter],
-                )? == 1,
-                "invalid_authenticator_code",
-                403,
-            )?;
+            Self::spend_authenticator_counter(&people, &a.user.id, counter)?;
             self.verify_session(a)?;
-            self.audit_account(&a.user, a.scope.as_deref(), "account.second_factor_verified",
+            self.audit_account(
+                &a.user,
+                a.scope.as_deref(),
+                "account.second_factor_verified",
                 "authenticator",
             )
         })

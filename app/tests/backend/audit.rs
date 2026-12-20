@@ -25,6 +25,7 @@ const AREAS: &[(&str, &str, &str)] = &[
     ("connection.connected", "connections", "connections"),
     ("dsp.view_opened", "access", "team"),
     ("dsp.owner_view_opened", "access", "team"),
+    ("dsp.linked_view_opened", "access", "team"),
     ("account.password_changed", "access", "access"),
     ("agent.key_created", "access", "access"),
     ("dsp.created", "dsps", "dsps"),
