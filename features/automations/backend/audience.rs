@@ -96,7 +96,9 @@ impl Period {
         format!("{first} - {}", self.last.strftime("%b %-d"))
     }
     fn days(self) -> impl Iterator<Item = Date> {
-        self.first.series(1.day()).take_while(move |day| *day <= self.last)
+        self.first
+            .series(1.day())
+            .take_while(move |day| *day <= self.last)
     }
 }
 

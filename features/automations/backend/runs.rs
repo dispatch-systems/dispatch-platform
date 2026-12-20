@@ -58,7 +58,8 @@ pub fn zone(db: &Store, dsp: &str) -> Result<TimeZone> {
 }
 
 pub fn on_day(a: &Automation, day: Date) -> bool {
-    !templates::weekly(&a.template) || day.weekday().to_sunday_zero_offset() == a.options.weekday as i8
+    !templates::weekly(&a.template)
+        || day.weekday().to_sunday_zero_offset() == a.options.weekday as i8
 }
 /// A change of weekday must not send a second copy for this same Sunday–Saturday week.
 pub fn weekly_claimed(db: &Store, dsp: &str, id: &str, day: Date) -> Result<bool> {

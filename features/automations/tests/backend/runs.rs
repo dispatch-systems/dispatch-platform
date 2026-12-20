@@ -4,12 +4,12 @@
 //! is found too late or its phone is one the DSP has no more; and
 //! never owed for a time that passed before it was switched on.
 use super::*;
+use crate::api::types::{Covers, Options};
 use crate::backend::{
     storage::{READING, Written},
     support::{DESK, driver, know, reads, schedule, shift, started, texts},
     templates::{NEXT_WEEK, SHIFT_REMINDER, THIS_WEEK, day_name},
 };
-use crate::api::types::{Covers, Options};
 use dispatch_shifts_contract::Kind;
 
 const MINUTE: i64 = 60 * 1000;
@@ -417,7 +417,7 @@ async fn one_saved_as_weekly_schedule_takes_its_templates_new_name() {
         .run(move |db| {
             db.add_automation(&dsp, NEXT_WEEK.id, &written, "owner", 0)?;
             db.add_automation(&dsp, SHIFT_REMINDER.id, &written, "owner", 0)?;
-            crate::backend::storage::rename_weekly(&db.dsp(&dsp)?)?;
+            crate::backend::storage::rename_weekly(&*db.dsp(&dsp)?)?;
             let kept = db.automations(&dsp)?;
             Ok(kept.into_iter().map(|each| each.name).collect::<Vec<_>>())
         })
@@ -445,10 +445,7 @@ async fn a_pinned_number_tracks_the_sms_address_across_format_changes() {
         let (shared, of) = (state.clone(), dsp.clone());
         state
             .read(move |db| {
-                let period = Period {
-                    first: tomorrow,
-                    last: tomorrow,
-                };
+                let period = Period::of(tomorrow - 1.day(), Covers::Tomorrow);
                 let audience =
                     audience::scheduled(db, &shared, &of, period, false, &Default::default())?
                         .unwrap();
