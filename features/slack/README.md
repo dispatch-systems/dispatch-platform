@@ -269,6 +269,8 @@ Slack's manifest lists each one's integration, upkeep, migration and tables. `in
   renewed it meanwhile. When Slack asks Dispatch to slow down, it waits as long as Slack
   says, up to half a minute, or two minutes for a bot working in the background (`patient`),
   and tries again, twice at most. A deadline-bound post returns a new 429 to its queue.
+  Background DM opens return both new and active cooldowns to the queue so messages to
+  existing channels can proceed.
   All bots in a workspace share each method's Retry-After. Background DM opens and posts
   each start at least two seconds apart. Dispatcher replies go first when waiting, and posts
   to the same channel stay a second apart. Reconnecting does not reset these limits.

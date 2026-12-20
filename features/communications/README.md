@@ -657,9 +657,9 @@ in their own direct message with the app, and their answers come back together.
   Dispatcher replies take priority. Each message goes to Slack (`chat:write`), in each person's direct message, opened first if
   need be (`im:write`), under the sender's full name and photo as an answer goes
   (`chat:write.customize`), its photos uploaded once to each workspace (`files:write`). Slack
-  asking Dispatch to slow down (429, Retry-After) is waited out as long as it says, up to two
-  minutes. Longer delays defer the next attempt until at least that deadline. The cooldown
-  applies to all calls to the affected method in that workspace; one to a workspace where Slack needs
+  sets a cooldown for the affected method in that workspace (429, Retry-After). A throttled
+  DM open goes back into the queue until that cooldown ends, so existing DMs can still receive
+  posts. Other background calls wait up to two minutes. A message to a workspace where Slack needs
   updating or reconnecting waits, uncounted, five minutes at a time; a try that fails is tried
   again after a minute, five and fifteen, then given up; one to a workspace where Dispatch Phone
   no longer works, or someone no longer in it, isn't sent at all. None goes out more than two

@@ -244,6 +244,26 @@ fn work(db: &Store, dsp: &str, at: i64) -> Result<Work> {
     Ok(work)
 }
 
+/// Reject oversized texts without consuming the phone's next send slot.
+fn next_text(db: &Db, device: &str) -> Result<Option<Due>> {
+    while let Some(text) = db.one_as::<Due>(
+        "SELECT key,automation,name,number,body FROM communications_automated_texts \
+             WHERE device=?1 AND text_id IS NULL AND failed IS NULL AND pending_audit IS NULL \
+             ORDER BY asked_at,key LIMIT 1",
+        [device],
+    )? {
+        if parts(&text.body) <= PARTS {
+            return Ok(Some(text));
+        }
+        db.exec(
+            "UPDATE communications_automated_texts SET failed='sms_too_long' \
+                 WHERE automation=? AND key=?",
+            params![text.automation, text.key],
+        )?;
+    }
+    Ok(None)
+}
+
 /// Hand at most one request to each available phone, oldest first. Expire even
 /// the requests behind a stalled phone or a long cooldown.
 fn hand(db: &Store, dsp: &str, at: i64) -> Result<(BTreeSet<String>, Vec<String>)> {
@@ -272,21 +292,9 @@ fn hand(db: &Store, dsp: &str, at: i64) -> Result<(BTreeSet<String>, Vec<String>
         if !taking {
             continue;
         }
-        let due = lease.one_as::<Due>(
-            "SELECT key,automation,name,number,body FROM communications_automated_texts \
-             WHERE device=?1 AND text_id IS NULL AND failed IS NULL AND pending_audit IS NULL \
-             ORDER BY asked_at,key LIMIT 1",
-            [&id],
-        )?;
-        let Some(text) = due else { continue };
-        if parts(&text.body) > PARTS {
-            lease.exec(
-                "UPDATE communications_automated_texts SET failed='sms_too_long' \
-                 WHERE automation=? AND key=?",
-                params![text.automation, text.key],
-            )?;
+        let Some(text) = next_text(&lease, &id)? else {
             continue;
-        }
+        };
         if available(db, dsp, &id, &text.body, at)? {
             let automation = text.automation.clone();
             let outgoing = Outgoing {

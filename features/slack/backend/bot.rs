@@ -55,7 +55,7 @@ impl Bot {
         }
     }
     /// The bot for work in the background, nobody waiting on its answers: Slack asking it to slow
-    /// down is waited out for as long as Slack says, up to two minutes.
+    /// down is waited out for up to two minutes, except that throttled DM opens return to the queue.
     pub fn patient(self) -> Self {
         Self {
             waits: WAITED_PATIENTLY,
@@ -120,6 +120,8 @@ impl Bot {
         let gate = pacing::gate(&self.dsp, &self.team, method);
         let background =
             self.waits != WAITED && matches!(method, "chat.postMessage" | "conversations.open");
+        // Waiting on an open would stall posts to existing DMs in the same workspace.
+        let defer_open = background && method == "conversations.open";
         let channel = if method == "chat.postMessage" {
             args["channel"].as_str()
         } else {
@@ -135,7 +137,7 @@ impl Bot {
                     .min(WAITED_PATIENTLY),
                 None => self.waits,
             };
-            let mut turn = gate.turn(channel, background, budget).await?;
+            let mut turn = gate.turn(channel, background, budget, defer_open).await?;
             let token = self.acting().await?;
             if let Some(check) = self.check.clone() {
                 self.state.read(move |db| check(db)).await?;
@@ -149,7 +151,7 @@ impl Bot {
             drop(turn);
             match answer {
                 Ok(Called::Answered(answer)) => break Ok(answer),
-                Ok(Called::SlowDown(wait)) if slowed < 2 && wait <= self.waits => {
+                Ok(Called::SlowDown(wait)) if !defer_open && slowed < 2 && wait <= self.waits => {
                     slowed += 1;
                 }
                 Ok(Called::SlowDown(_)) => break Err(Error::new(kit::RATE_LIMITED.as_str(), 503)),

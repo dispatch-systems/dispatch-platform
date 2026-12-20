@@ -253,7 +253,7 @@ pub(crate) const OPEN: &str = "conversations.open";
 fn throttled(dsp: &str, team: &str, method: &str, error: Error, unposted: bool) -> Outcome {
     Outcome::Later {
         reason: error.code,
-        at: (now() + SLOWED_MS).max(Bot::cooldown_until(dsp, team, method).unwrap_or_default()),
+        at: Bot::cooldown_until(dsp, team, method).unwrap_or_else(|| now() + SLOWED_MS),
         counted: false,
         unposted,
     }
@@ -579,7 +579,7 @@ async fn deliver(
             Ok((prepare(db, &at, &due)?, member, channel))
         })
         .await?;
-    // Nobody waits on it: Slack asking to slow down is waited out as long as it says.
+    // A throttled DM open returns to the queue so known channels can still post.
     let (at, due) = (dsp.to_owned(), item.clone());
     let bot = Bot::new(state, dsp, &item.team)
         .patient()

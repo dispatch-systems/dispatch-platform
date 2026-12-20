@@ -395,16 +395,35 @@ fn large_queues_share_a_rolling_part_budget_without_bursts() {
 }
 
 #[tokio::test]
-async fn a_failure_pause_survives_the_first_failure_aging_out_and_an_oversize_text_cannot_block_the_queue()
- {
+async fn oversized_texts_do_not_cost_the_next_text_its_slot() {
     let (_root, state, dsp) = started();
     let start = now() + 1_000;
     asked(&state, &dsp, "oversize", &"😀".repeat(510), start, 600_000).await;
+    asked(
+        &state,
+        &dsp,
+        "oversize-2",
+        &"😀".repeat(510),
+        start,
+        600_000,
+    )
+    .await;
+    asked(&state, &dsp, "ready", "Reminder", start, GAP).await;
     handing(&state, &dsp, start).await.unwrap();
     assert_eq!(
-        went(&state, &dsp, &["oversize"]).await,
-        [Outcome::Failed("sms_too_long".into())]
+        went(&state, &dsp, &["oversize", "oversize-2", "ready"]).await,
+        [
+            Outcome::Failed("sms_too_long".into()),
+            Outcome::Failed("sms_too_long".into()),
+            Outcome::Sending
+        ]
     );
+}
+
+#[tokio::test]
+async fn a_failure_pause_survives_the_first_failure_aging_out() {
+    let (_root, state, dsp) = started();
+    let start = now() + 1_000;
     for (index, seconds) in [0, 60, 120].into_iter().enumerate() {
         let at = start + seconds * 1_000;
         let key = format!("failed-{index}");

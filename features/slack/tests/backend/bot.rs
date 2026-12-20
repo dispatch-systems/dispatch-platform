@@ -118,6 +118,31 @@ async fn a_call_slack_slowed_is_tried_again_only_while_the_dsp_is_active() {
 }
 
 #[tokio::test]
+async fn a_throttled_background_open_returns_to_the_queue_and_leaves_known_channels_ready() {
+    let (_root, state, bot) = bot();
+    kept_until(&bot, 2 * 60 * 60 * 1000).await;
+    let other = Bot::new(&state, &bot.dsp, TEAM).until(now() + 60_000);
+    let opening = json!({"channel": "D0QUEUEDOPEN", "users": "U1"});
+    let queued = Bot::new(&state, &bot.dsp, TEAM).patient();
+    fixture::slow_down(TEAM, "D0QUEUEDOPEN", 90);
+    let before = now();
+    let error = queued
+        .call("conversations.open", &opening)
+        .await
+        .unwrap_err();
+    assert!(error.is(kit::RATE_LIMITED));
+    assert!(Bot::cooldown_until(&bot.dsp, TEAM, "conversations.open").unwrap() >= before + 89_000);
+    let error = queued
+        .call("conversations.open", &json!({"users": "U2"}))
+        .await
+        .unwrap_err();
+    assert!(error.is(kit::RATE_LIMITED));
+    assert!(Bot::cooldown_until(&bot.dsp, TEAM, "chat.postMessage").is_none());
+    let post = json!({"channel": "D0QUEUEDREADY", "text": "Ready"});
+    other.call("chat.postMessage", &post).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_long_retry_after_applies_to_other_bots_but_only_for_that_method() {
     let (_root, state, bot) = bot();
     kept_until(&bot, 2 * 60 * 60 * 1000).await;
@@ -172,7 +197,7 @@ async fn overlapping_runs_space_every_background_dm_from_the_actual_start() {
                     sleep(Duration::from_secs(7)).await;
                 }
                 let mut calls = gate
-                    .turn(Some(&channel), true, WAITED_PATIENTLY)
+                    .turn(Some(&channel), true, WAITED_PATIENTLY, false)
                     .await
                     .unwrap();
                 calls.started(Some(&channel), true);
@@ -202,7 +227,10 @@ async fn a_reply_goes_first_after_cooldown_and_the_backlog_cannot_burst() {
     gate.slow(Duration::from_secs(15));
     let send = |at: &'static str, channel: &'static str, background: bool| async move {
         let gate = pacing::gate(dsp, at, "chat.postMessage");
-        let mut calls = gate.turn(Some(channel), background, WAITED).await.unwrap();
+        let mut calls = gate
+            .turn(Some(channel), background, WAITED, false)
+            .await
+            .unwrap();
         calls.started(Some(channel), background);
         Instant::now()
     };

@@ -73,8 +73,14 @@ impl Gate {
         channel: Option<&str>,
         background: bool,
         budget: Duration,
+        defer_cooldown: bool,
     ) -> Result<MutexGuard<'_, Calls>> {
-        timeout(budget, self.ready(channel, background, budget))
+        let max_cooldown = if defer_cooldown {
+            Duration::ZERO
+        } else {
+            budget
+        };
+        timeout(budget, self.ready(channel, background, max_cooldown))
             .await
             .map_err(|_| Error::new(kit::RATE_LIMITED.as_str(), 503))?
     }
