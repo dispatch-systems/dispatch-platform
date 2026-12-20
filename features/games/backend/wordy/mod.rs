@@ -30,31 +30,48 @@ static ANSWERS: LazyLock<Vec<&'static str>> =
 static WORDS: LazyLock<HashSet<&'static str>> =
     LazyLock::new(|| include_str!("guesses.txt").lines().collect());
 
-/// Every DSP's word on `day`. The first time any member opens the day it is picked from the
-/// words the fewest days have had, so none comes again until every word has, and kept. It is
-/// picked with the server's key, so the list and the date alone tell no one what it is.
+/// Every DSP's word on `day`, kept once picked. Every day takes a word, opened or not: the
+/// days since the last that has one are given theirs first, in order.
 fn answer(db: &Store, day: &str) -> Result<String> {
     loop {
         if let Some(word) = db.wordy_word(day)? {
             return Ok(word);
         }
-        let used = db.wordy_words_used()?;
-        let days = |word: &str| used.get(word).copied().unwrap_or(0);
-        let fewest = ANSWERS.iter().map(|word| days(word)).min().unwrap_or(0);
-        let fresh: Vec<&str> = ANSWERS
-            .iter()
-            .copied()
-            .filter(|word| days(word) == fewest)
-            .collect();
-        let picked = crypto::hmac(&db.key, &format!("games.wordy:{day}"));
-        let index = picked
-            .iter()
-            .take(8)
-            .fold(0u64, |index, byte| index << 8 | u64::from(*byte));
-        // Not kept when another day's pick took the word meanwhile: the next turn picks again.
-        let word = fresh[(index % fresh.len() as u64) as usize];
-        db.keep_wordy_word(day, word, fewest)?;
+        match db.wordy_day_before(day)? {
+            Some(last) => pick(db, &day_after(&last)?)?,
+            None => pick(db, day)?,
+        }
     }
+}
+
+/// The day after `day`, both written YYYY-MM-DD.
+fn day_after(day: &str) -> Result<String> {
+    let next = clock::date(day)?.tomorrow();
+    Ok(next
+        .map_err(|_| Error::new("invalid_date", 400))?
+        .to_string())
+}
+
+/// Picks `day`'s word from the words the fewest days have had, so none comes again until
+/// every word has, and keeps it. It is picked with the server's key, so the list and the date
+/// alone tell no one what it is. Nothing is kept when the day has a word, or when another
+/// day's pick took this one meanwhile.
+fn pick(db: &Store, day: &str) -> Result<()> {
+    let used = db.wordy_words_used()?;
+    let days = |word: &str| used.get(word).copied().unwrap_or(0);
+    let fewest = ANSWERS.iter().map(|word| days(word)).min().unwrap_or(0);
+    let fresh: Vec<&str> = ANSWERS
+        .iter()
+        .copied()
+        .filter(|word| days(word) == fewest)
+        .collect();
+    let picked = crypto::hmac(&db.key, &format!("games.wordy:{day}"));
+    let index = picked
+        .iter()
+        .take(8)
+        .fold(0u64, |index, byte| index << 8 | u64::from(*byte));
+    let word = fresh[(index % fresh.len() as u64) as usize];
+    db.keep_wordy_word(day, word, fewest)
 }
 
 /// How `guess` compares with `answer`, letter by letter. A letter the answer holds once is

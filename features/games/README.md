@@ -61,9 +61,10 @@ one not in it is dark.
 
 - The day is the DSP's own, in its time zone: a date has one word, and each DSP plays it on
   its own day. Only today is played, so a day missed is gone.
-- A day's word is picked the first time any member opens the day, and kept. It comes from the
-  words in `backend/wordy/answers.txt` that the fewest days have had, so no word comes again
-  until every word has; a word added to the list is one no day has had.
+- Every day takes a word, opened or not, from the first day anyone plays. A day's word comes
+  from the words in `backend/wordy/answers.txt` that the fewest days have had, so no word comes
+  again until every word has; a word added to the list is one no day has had. It is picked and
+  kept when a day is opened, after those of the days since the last that has one.
 - It is picked with the server's key, so the list and the date tell no one what it is. It stays
   on the server until a member's day is over: the server marks each guess.
 - A guess is any word in `backend/wordy/guesses.txt`.
