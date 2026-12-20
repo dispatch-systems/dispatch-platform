@@ -1,8 +1,8 @@
-//! `dispatchdev review prepare`: the change's tier judged, and a pass's briefs written from
-//! their templates, pinned to the pushed head.
+//! `dispatchdev review prepare`: the change's tier judged, and a pass's brief written from its
+//! template, pinned to the pushed head.
 use super::{
-    CAP, COMMITS, Checkout, NOT_MAIN, Pass, Recorded, Review, folder, pinned, read_json, reading,
-    reviews,
+    BRIEF, CAP, COMMITS, Checkout, FINDINGS, NOT_MAIN, Pass, Recorded, TEMPLATE, folder, pinned,
+    read_json, reading,
     tier::{self, Later, Tier},
 };
 use crate::{Result, Runner, change::Clone, merge::short, pr, require, workspace};
@@ -22,7 +22,7 @@ pub struct Prepare<'a> {
 /// The checkout whose `tooling/review/` instructions a review of `root` follows: its own, else
 /// those of the platform checkout the CLI runs from.
 fn instructions<'a>(root: &'a Path, source: Option<&'a Path>) -> Result<&'a Path> {
-    let has = |checkout: &Path| checkout.join(Review::Bugs.template()).is_file();
+    let has = |checkout: &Path| checkout.join(TEMPLATE).is_file();
     match (has(root), source.filter(|source| has(source))) {
         (true, _) => Ok(root),
         (false, Some(source)) => Ok(source),
@@ -34,7 +34,7 @@ fn instructions<'a>(root: &'a Path, source: Option<&'a Path>) -> Result<&'a Path
     }
 }
 
-/// `dispatchdev review prepare`: the change's tier, and pass `pass`'s briefs, unless it needs
+/// `dispatchdev review prepare`: the change's tier, and pass `pass`'s brief, unless it needs
 /// no review.
 pub fn prepare(root: &Path, ask: &Prepare, runner: &dyn Runner) -> Result<()> {
     let n = ask.pass;
@@ -47,16 +47,14 @@ pub fn prepare(root: &Path, ask: &Prepare, runner: &dyn Runner) -> Result<()> {
     let (branch, head) = git.pushed()?;
     let dir = folder(root, n)?;
     require(
-        [Review::Bugs, Review::Security]
-            .iter()
-            .all(|review| !dir.join(review.findings()).exists()),
+        !dir.join(FINDINGS).exists(),
         &format!("Pass {n} is reviewed already: prepare pass {}.", n + 1),
     )?;
     if let Some(pinned) = read_json::<Pass>(&dir.join("pass.json"))? {
         require(
             pinned.head == head,
             &format!(
-                "Pass {n} is pinned to {} already, and its reviewers may be reading it: once \
+                "Pass {n} is pinned to {} already, and its reviewer may be reading it: once \
                  they stop, delete {} to pin it to {} instead.",
                 short(&pinned.head),
                 dir.display(),
@@ -67,15 +65,15 @@ pub fn prepare(root: &Path, ask: &Prepare, runner: &dyn Runner) -> Result<()> {
     let previous = match n {
         1 => None,
         _ => {
-            let recorded: Recorded = read_json(&folder(root, n - 1)?.join("record.json"))?
-                .ok_or_else(|| {
-                    format!(
-                        "Answer pass {} first: `dispatchdev review record --pass {}`.",
-                        n - 1,
-                        n - 1
-                    )
-                })?;
-            Some((pinned(root, n - 1)?, recorded))
+            require(
+                read_json::<Recorded>(&folder(root, n - 1)?.join("record.json"))?.is_some(),
+                &format!(
+                    "Answer pass {} first: `dispatchdev review record --pass {}`.",
+                    n - 1,
+                    n - 1
+                ),
+            )?;
+            Some(pinned(root, n - 1)?)
         }
     };
     for earlier in 1..n {
@@ -101,7 +99,7 @@ pub fn prepare(root: &Path, ask: &Prepare, runner: &dyn Runner) -> Result<()> {
         ),
         // A later pass never reviews less than the one before: a fix that shrank the change
         // still needs what found it.
-        (None, Some((previous, _))) => (previous.tier.max(judged.tier), previous.asked),
+        (None, Some(previous)) => (previous.tier.max(judged.tier), previous.asked),
         (None, None) => (judged.tier, false),
     };
     if tier == Tier::Light {
@@ -114,11 +112,9 @@ pub fn prepare(root: &Path, ask: &Prepare, runner: &dyn Runner) -> Result<()> {
     }
     let base = previous
         .as_ref()
-        .map_or(main.clone(), |(pass, _)| pass.head.clone());
-    // A later pass reads what the branch itself changed since the one before, and that sets
-    // who reads it: the tests alone when nothing else changed, and the security reviewer only
-    // for a sensitive path in it, a fix its own review asked for, or a tier that was asked for.
-    // Where that can't be told, it reads the whole change again, its security reviewer too:
+        .map_or(main.clone(), |pass| pass.head.clone());
+    // A later pass reads what the branch itself changed since the one before, the tests alone
+    // when nothing else changed. Where that can't be told, it reads the whole change again:
     // what differs since the last pass could hide the undoing of something `main` brought.
     let since = match &previous {
         Some(_) => git.since(&base, &head)?,
@@ -137,21 +133,6 @@ pub fn prepare(root: &Path, ask: &Prepare, runner: &dyn Runner) -> Result<()> {
         (Some(_), Some(since)) if tier::later(since) == Later::Tests => Reads::Tests,
         (Some(_), Some(_)) => Reads::Since,
     };
-    let security = tier == Tier::Sensitive
-        && match &previous {
-            None => true,
-            Some((_, recorded)) => {
-                asked
-                    || since.is_none_or(|since| {
-                        since
-                            .iter()
-                            .any(|file| tier::sensitive(&file.path).is_some())
-                    })
-                    || recorded.answers.iter().any(|outcome| {
-                        outcome.security && outcome.tag == "Important" && outcome.answer == "fixed"
-                    })
-            }
-        };
     let pass = Pass {
         pass: n,
         head: head.clone(),
@@ -160,7 +141,6 @@ pub fn prepare(root: &Path, ask: &Prepare, runner: &dyn Runner) -> Result<()> {
         tier,
         reasons: judged.reasons,
         asked,
-        security,
     };
     let paths: Vec<&str> = changed.iter().map(|file| file.path.as_str()).collect();
     let fill = Fill {
@@ -175,7 +155,7 @@ pub fn prepare(root: &Path, ask: &Prepare, runner: &dyn Runner) -> Result<()> {
         runner,
     };
     fs::create_dir_all(&dir)?;
-    // The reviewers' own checkout of the head they are pinned to: the change's worktree is free
+    // The reviewer's own checkout of the head they are pinned to: the change's worktree is free
     // to fix what its checks find while they read. A pass prepared again keeps the one it has,
     // unless that is of another head: one a prepare left that failed before it pinned the pass.
     let read = Checkout {
@@ -191,12 +171,7 @@ pub fn prepare(root: &Path, ask: &Prepare, runner: &dyn Runner) -> Result<()> {
         // Forced over what git still remembers of one deleted with its folder.
         git.git(&["worktree", "add", "-q", "--force", "--detach", path, &head])?;
     }
-    let mut written = vec![];
-    for review in reviews(&pass) {
-        let brief = fill.brief(review)?;
-        workspace::write_private(&dir.join(review.brief()), &brief)?;
-        written.push(dir.join(review.brief()).display().to_string());
-    }
+    workspace::write_private(&dir.join(BRIEF), &fill.brief()?)?;
     workspace::write_private(
         &dir.join("pass.json"),
         &serde_json::to_string_pretty(&pass)?,
@@ -221,23 +196,11 @@ pub fn prepare(root: &Path, ask: &Prepare, runner: &dyn Runner) -> Result<()> {
         ),
         Reads::Change | Reads::Since => {}
     }
-    if tier == Tier::Sensitive && !pass.security {
-        println!(
-            "No security review beside it: nothing sensitive changed since pass {}, whose \
-             security review asked for no fix.",
-            n - 1
-        );
-    }
-    println!("Wrote {}.", written.join(" and "));
+    println!("Wrote {}.", dir.join(BRIEF).display());
     println!(
         "{}",
         workspace::next(&[
-            match pass.security {
-                true => "Start the reviewer on brief.md and the security reviewer on \
-                         security-brief.md, side by side, with the models the skill names"
-                    .to_owned(),
-                false => "Start the reviewer on brief.md with the model the skill names".to_owned(),
-            },
+            "Start the reviewer on brief.md with the model the skill names".to_owned(),
             "They read their own checkout of that head: the worktree is free meanwhile".to_owned(),
             format!("Once they answer, `dispatchdev review take --pass {n}`"),
         ])
@@ -245,7 +208,7 @@ pub fn prepare(root: &Path, ask: &Prepare, runner: &dyn Runner) -> Result<()> {
     Ok(())
 }
 
-/// What a pass's reviewers read.
+/// What a pass's reviewer reads.
 #[derive(Clone, Copy)]
 enum Reads {
     /// The whole change: the first pass.
@@ -263,7 +226,7 @@ struct Fill<'a> {
     /// Where the templates and rules come from.
     instructions: &'a Path,
     dir: &'a Path,
-    /// The reviewers' own checkout of the pass's head.
+    /// The reviewer's own checkout of the pass's head.
     reading: &'a Path,
     branch: &'a str,
     pass: &'a Pass,
@@ -272,8 +235,8 @@ struct Fill<'a> {
     runner: &'a dyn Runner,
 }
 impl Fill<'_> {
-    fn brief(&self, review: Review) -> Result<String> {
-        let template = fs::read_to_string(self.instructions.join(review.template()))?;
+    fn brief(&self) -> Result<String> {
+        let template = fs::read_to_string(self.instructions.join(TEMPLATE))?;
         let scratch = workspace::checkout_scratch(self.root)?;
         let decisions = scratch.join("decisions.md");
         require(
@@ -317,19 +280,15 @@ impl Fill<'_> {
             ("diff", self.pass.diff.clone()),
             ("checkout", self.reading.display().to_string()),
             ("scope", scope),
-            (
-                "findings",
-                self.dir.join(review.findings()).display().to_string(),
-            ),
+            ("findings", self.dir.join(FINDINGS).display().to_string()),
             ("purpose", purpose(self.root)?),
             ("decisions", decisions.display().to_string()),
             ("rules", rules.display().to_string()),
             ("reading", self.reading()?),
             ("earlier", earlier),
         ];
-        fill(&template, &values).ok_or_else(|| {
-            format!("{} names a value prepare doesn't fill.", review.template()).into()
-        })
+        fill(&template, &values)
+            .ok_or_else(|| format!("{TEMPLATE} names a value prepare doesn't fill.").into())
     }
     /// The instructions beyond the rules a reviewer reads for this change: `AGENTS.md`, its UI
     /// copy rule for a change to what a page shows, and the bar for tests for one to tests.

@@ -235,43 +235,33 @@ fn the_review_line_counts_each_tag_by_its_answers_across_passes() {
         what: "a.rs:1 x".to_owned(),
         answer: answer.to_owned(),
         reason: String::new(),
-        security: false,
+    };
+    let recorded = |model: &str, answers| Recorded {
+        model: model.to_owned(),
+        head: String::new(),
+        done: true,
+        answers,
     };
     let passes = [
-        Recorded {
-            model: "gpt-6.1-sol".to_owned(),
-            security_model: Some("gpt-daybreak-blue-latest".to_owned()),
-            head: String::new(),
-            done: true,
-            answers: vec![
+        recorded(
+            "gpt-6.1-sol",
+            vec![
                 outcome("Important", "fixed"),
                 outcome("Nit", "fixed"),
                 outcome("Nit", "declined"),
                 outcome("Pre-existing", "noted"),
             ],
-        },
-        Recorded {
-            model: "gpt-6.1-sol".to_owned(),
-            security_model: None,
-            head: String::new(),
-            done: true,
-            answers: vec![outcome("Question", "kept")],
-        },
+        ),
+        recorded("gpt-6.2-sol", vec![outcome("Question", "kept")]),
+        recorded("gpt-6.1-sol", vec![]),
     ];
     assert_eq!(
         summary(Tier::Sensitive, &passes),
-        "Tier sensitive · 2 passes · gpt-6.1-sol, security gpt-daybreak-blue-latest · \
-         Important 1 (fixed 1) · Nit 2 (fixed 1, declined 1) · Pre-existing 1 · Question 1 (kept 1)"
+        "Tier sensitive · 3 passes · gpt-6.1-sol, gpt-6.2-sol · Important 1 (fixed 1) · \
+         Nit 2 (fixed 1, declined 1) · Pre-existing 1 · Question 1 (kept 1)"
     );
-    let clean = Recorded {
-        model: "gpt-6.1-sol".to_owned(),
-        security_model: None,
-        answers: vec![],
-        head: String::new(),
-        done: true,
-    };
     assert_eq!(
-        summary(Tier::Standard, &[clean]),
+        summary(Tier::Standard, &[recorded("gpt-6.1-sol", vec![])]),
         "Tier standard · 1 pass · gpt-6.1-sol · Important 0 · Nit 0 · Pre-existing 0"
     );
 }
@@ -378,7 +368,7 @@ impl Fixture {
             ],
         );
         let templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../review");
-        for file in ["brief.md", "security.md", "rules.md"] {
+        for file in ["brief.md", "rules.md"] {
             write(
                 &root,
                 &format!("tooling/review/{file}"),
@@ -459,9 +449,9 @@ fn commit(root: &Path, message: &str) {
 fn error(result: Result<()>) -> String {
     result.unwrap_err().to_string()
 }
-/// `record`, in an environment of nothing.
-fn record(root: &Path, n: u32, models: &Models, runner: &dyn Runner) -> Result<()> {
-    super::record(root, n, models, &Environment::default(), runner)
+/// `record` by one model, in an environment of nothing.
+fn record(root: &Path, n: u32, runner: &dyn Runner) -> Result<()> {
+    super::record(root, n, "gpt-6.1-sol", &Environment::default(), runner)
 }
 
 #[test]
@@ -491,8 +481,8 @@ fn each_pass_is_pinned_to_the_pushed_head_and_later_ones_read_only_what_changed(
         .unwrap()
         .unwrap();
     assert_eq!(
-        (pass.tier, pass.security, pass.head.as_str()),
-        (Tier::Sensitive, true, first.as_str())
+        (pass.tier, pass.head.as_str()),
+        (Tier::Sensitive, first.as_str())
     );
     assert_eq!(pass.reasons, ["migrations"]);
     let brief = fs::read_to_string(fixture.dir(1).join("brief.md")).unwrap();
@@ -505,8 +495,7 @@ fn each_pass_is_pinned_to_the_pushed_head_and_later_ones_read_only_what_changed(
         brief.contains("> Paging keeps the week, not {{rules}}."),
         "the change's purpose: {brief}"
     );
-    assert!(fixture.dir(1).join("security-brief.md").exists());
-    // Its reviewers read a checkout of their own, which the brief sends them to.
+    // Its reviewer reads a checkout of their own, which the brief sends them to.
     let reading = fs::canonicalize(fixture.dir(1).join("checkout")).unwrap();
     let read = || {
         let checkout = Checkout {
@@ -530,7 +519,7 @@ fn each_pass_is_pinned_to_the_pushed_head_and_later_ones_read_only_what_changed(
         )),
         "its rules as that head has them: {brief}"
     );
-    // A pass stays pinned to the head its reviewers read, as their checkout does while the
+    // A pass stays pinned to the head its reviewer reads, as their checkout does while the
     // worktree moves on, and keeps a lane's results.
     write(
         root,
@@ -543,8 +532,6 @@ fn each_pass_is_pinned_to_the_pushed_head_and_later_ones_read_only_what_changed(
     assert_eq!(read(), (first.clone(), "fn week() { page() }\n".to_owned()));
     git(root, &["reset", "-q", "--hard", &first]);
     git(root, &["push", "-q", "-f", "origin", "keep-week"]);
-    write(&fixture.dir(1), "security-findings.md", "No findings.\n");
-    assert!(error(fixture.prepare(1)).contains("reviewed already"));
 
     assert!(error(take(root, 1, &Native)).contains("findings.md is missing"));
     write(
@@ -552,10 +539,11 @@ fn each_pass_is_pinned_to_the_pushed_head_and_later_ones_read_only_what_changed(
         "findings.md",
         "## Important: features/dvic/backend/week.rs:1 forgets the DSP\nx\n",
     );
+    assert!(error(fixture.prepare(1)).contains("reviewed already"));
     git(root, &["switch", "-q", "--detach", "HEAD^"]);
     assert!(error(take(root, 1, &Native)).contains("or after it"));
     git(root, &["switch", "-q", "keep-week"]);
-    // A fix begun while they read doesn't stop it, and their checkout goes once all answered.
+    // A fix begun while they read doesn't stop it, and their checkout goes once they answered.
     write(
         root,
         "features/dvic/backend/week.rs",
@@ -566,29 +554,13 @@ fn each_pass_is_pinned_to_the_pushed_head_and_later_ones_read_only_what_changed(
     assert!(!reading.exists());
     git(root, &["checkout", "--", "."]);
 
-    let models = Models {
-        model: "gpt-6.1-sol",
-        security: Some("gpt-daybreak-blue-latest"),
-    };
-    let recorded = || record(root, 1, &models, &fixture.github);
+    let recorded = || record(root, 1, &fixture.github);
     assert!(error(recorded()).contains("No answer to"));
     let answers = fixture.dir(1).join("answers.md");
     let text = fs::read_to_string(&answers)
         .unwrap()
         .replace("DSP\nAnswer:", "DSP\nAnswer: fixed");
     fs::write(&answers, text).unwrap();
-    assert!(
-        error(record(
-            root,
-            1,
-            &Models {
-                security: None,
-                ..models
-            },
-            &fixture.github
-        ))
-        .contains("--security-model")
-    );
     assert!(error(recorded()).contains("nothing was committed"));
     write(
         root,
@@ -606,8 +578,8 @@ fn each_pass_is_pinned_to_the_pushed_head_and_later_ones_read_only_what_changed(
     let body = fs::read_to_string(fixture.scratch.join("pr-body.md")).unwrap();
     assert!(
         body.ends_with(
-            "## Review\n\nTier sensitive · 1 pass · gpt-6.1-sol, security \
-             gpt-daybreak-blue-latest · Important 1 (fixed 1) · Nit 0 · Pre-existing 0\n"
+            "## Review\n\nTier sensitive · 1 pass · gpt-6.1-sol · Important 1 (fixed 1) · Nit 0 \
+             · Pre-existing 0\n"
         ),
         "{body}"
     );
@@ -622,15 +594,14 @@ fn each_pass_is_pinned_to_the_pushed_head_and_later_ones_read_only_what_changed(
     assert_eq!(edit[..3], ["gh", "pr", "edit"], "{edit:?}");
     assert_eq!(edit.last().unwrap(), pr::titled(&body).1, "{edit:?}");
 
-    // A later pass of a sensitive change has no security review beside it when nothing
-    // sensitive changed since and the security review asked for no fix.
+    // A later pass reads what changed since the one before, at the change's tier.
     fixture.prepare(2).unwrap();
     let pass: Pass = read_json(&fixture.dir(2).join("pass.json"))
         .unwrap()
         .unwrap();
     assert_eq!(
-        (pass.base.as_str(), pass.tier, pass.security),
-        (first.as_str(), Tier::Sensitive, false)
+        (pass.base.as_str(), pass.tier),
+        (first.as_str(), Tier::Sensitive)
     );
     let brief = fs::read_to_string(fixture.dir(2).join("brief.md")).unwrap();
     assert!(brief.contains("what changed since pass 1"), "{brief}");
@@ -638,7 +609,6 @@ fn each_pass_is_pinned_to_the_pushed_head_and_later_ones_read_only_what_changed(
         brief.contains("don't raise again what they settled"),
         "{brief}"
     );
-    assert!(!fixture.dir(2).join("security-brief.md").exists());
     assert!(
         brief.contains(&format!("`git diff {first}..{}`", pass.head)),
         "{brief}"
@@ -648,12 +618,7 @@ fn each_pass_is_pinned_to_the_pushed_head_and_later_ones_read_only_what_changed(
     write(&fixture.dir(2), "findings.md", "No findings.\n");
     assert!(error(fixture.prepare(2)).contains("reviewed already"));
     take(root, 2, &Native).unwrap();
-    assert!(error(record(root, 2, &models, &fixture.github)).contains("drop --security-model"));
-    let alone = Models {
-        security: None,
-        ..models
-    };
-    record(root, 2, &alone, &fixture.github).unwrap();
+    record(root, 2, &fixture.github).unwrap();
 
     // The review stays done through merging main in as git does unaided, but not through a merge
     // edited by hand or a commit after it.
@@ -718,12 +683,11 @@ fn each_pass_is_pinned_to_the_pushed_head_and_later_ones_read_only_what_changed(
         )),
         "{brief}"
     );
-    // Without its migration the change is standard, but a later pass reviews no less, and this
-    // one reads a migration: its security review is beside it again.
+    // Without its migration the change is standard, but a later pass reviews no less.
     let pass: Pass = read_json(&fixture.dir(3).join("pass.json"))
         .unwrap()
         .unwrap();
-    assert_eq!((pass.tier, pass.security), (Tier::Sensitive, true));
+    assert_eq!(pass.tier, Tier::Sensitive);
 }
 
 #[test]
@@ -731,19 +695,6 @@ fn commits_no_answer_accounts_for_get_the_review_their_paths_need() {
     let fixture = Fixture::new();
     let root = &fixture.root;
     let push = || git(root, &["push", "-q", "-u", "origin", "keep-week"]);
-    let both = Models {
-        model: "gpt-6.1-sol",
-        security: Some("gpt-daybreak-blue-latest"),
-    };
-    let alone = Models {
-        security: None,
-        ..both
-    };
-    let pass = |n: u32| -> Pass {
-        read_json(&fixture.dir(n).join("pass.json"))
-            .unwrap()
-            .unwrap()
-    };
     let unreviewed = || {
         crate::merge::unreviewed(
             root,
@@ -757,14 +708,13 @@ fn commits_no_answer_accounts_for_get_the_review_their_paths_need() {
     commit(root, "a route");
     push();
     fixture.prepare(1).unwrap();
-    write(&fixture.dir(1), "findings.md", "No findings.\n");
     write(
         &fixture.dir(1),
-        "security-findings.md",
+        "findings.md",
         "## Important: features/dvic/api/routes.rs:1 anyone may call it\nx\n",
     );
     take(root, 1, &Native).unwrap();
-    let answers = fixture.dir(1).join("security-answers.md");
+    let answers = fixture.dir(1).join("answers.md");
     let text = fs::read_to_string(&answers)
         .unwrap()
         .replace("call it\nAnswer:", "call it\nAnswer: fixed");
@@ -776,16 +726,14 @@ fn commits_no_answer_accounts_for_get_the_review_their_paths_need() {
     );
     commit(root, "members alone");
     push();
-    record(root, 1, &both, &fixture.github).unwrap();
+    record(root, 1, &fixture.github).unwrap();
 
-    // The security review reads the fix it asked for, on a path that isn't sensitive itself.
+    // Another pass reads the fix the first asked for.
     fixture.prepare(2).unwrap();
-    assert!(pass(2).security);
     write(&fixture.dir(2), "findings.md", "No findings.\n");
-    write(&fixture.dir(2), "security-findings.md", "No findings.\n");
 
-    // A test committed since, which no answer accounts for, needs a pass: of the reviewer
-    // alone, on the tests alone. Committed before the findings are taken, it doesn't stop that.
+    // A test committed since, which no answer accounts for, needs a pass on the tests alone.
+    // Committed before the findings are taken, it doesn't stop that.
     write(
         root,
         "features/dvic/tests/api/week.rs",
@@ -794,10 +742,9 @@ fn commits_no_answer_accounts_for_get_the_review_their_paths_need() {
     commit(root, "test the week");
     take(root, 2, &Native).unwrap();
     push();
-    record(root, 2, &both, &fixture.github).unwrap();
+    record(root, 2, &fixture.github).unwrap();
     assert!(unreviewed().unwrap().contains("Pass 2 asks for another"));
     fixture.prepare(3).unwrap();
-    assert!(!pass(3).security);
     let brief = fs::read_to_string(fixture.dir(3).join("brief.md")).unwrap();
     assert!(
         brief.contains("the tests changed since pass 2, alone"),
@@ -817,7 +764,7 @@ fn commits_no_answer_accounts_for_get_the_review_their_paths_need() {
     write(root, "features/dvic/README.md", "# DVIC\n");
     commit(root, "say what it does");
     push();
-    record(root, 3, &alone, &fixture.github).unwrap();
+    record(root, 3, &fixture.github).unwrap();
     assert_eq!(unreviewed(), None);
     write(root, "features/dvic/README.md", "# DVIC\n\nIts week.\n");
     commit(root, "say more");
@@ -845,11 +792,7 @@ fn a_merge_of_more_than_two_parents_gets_a_pass_of_the_whole_change() {
     fixture.prepare(1).unwrap();
     write(&fixture.dir(1), "findings.md", "No findings.\n");
     take(root, 1, &Native).unwrap();
-    let alone = Models {
-        model: "gpt-6.1-sol",
-        security: None,
-    };
-    record(root, 1, &alone, &fixture.github).unwrap();
+    record(root, 1, &fixture.github).unwrap();
 
     // Git shows nothing of what such a merge holds of its own, here a fix beside `main` and a
     // branch of notes: nothing can be told from the commits, nor from what differs since the
@@ -925,10 +868,6 @@ fn a_change_of_documentation_and_tests_alone_needs_no_review_unless_asked() {
     prepare(root, &asked, &Native).unwrap();
     write(&fixture.dir(1), "findings.md", "No findings.\n");
     take(root, 1, &Native).unwrap();
-    let models = Models {
-        model: "gpt-6.1-sol",
-        security: None,
-    };
     // A clean pass recorded after later commits is kept, and the pass after it reviews them,
     // at the tier asked for.
     write(
@@ -941,7 +880,7 @@ fn a_change_of_documentation_and_tests_alone_needs_no_review_unless_asked() {
     let reviewed: Pass = read_json(&fixture.dir(1).join("pass.json"))
         .unwrap()
         .unwrap();
-    record(root, 1, &models, &fixture.github).unwrap();
+    record(root, 1, &fixture.github).unwrap();
     fixture.prepare(2).unwrap();
     let pass: Pass = read_json(&fixture.dir(2).join("pass.json"))
         .unwrap()
@@ -1021,11 +960,7 @@ fn a_change_to_what_a_page_shows_is_held_to_what_the_user_approved() {
     );
     commit(root, "a clearer name");
     git(root, &["push", "-q", "origin", "keep-week"]);
-    let models = Models {
-        model: "gpt-6.1-sol",
-        security: None,
-    };
-    record(root, 1, &models, &fixture.github).unwrap();
+    record(root, 1, &fixture.github).unwrap();
     assert_eq!(
         approval(),
         Approval::Changed(vec!["features/dvic/frontend/Week.tsx".to_owned()])
@@ -1056,7 +991,7 @@ fn a_change_to_what_a_page_shows_is_held_to_what_the_user_approved() {
     let later = unreviewed(body).unwrap();
     assert!(later.contains("before the latest commits"), "{later}");
     // Recording the pass again doesn't vouch for what came after it.
-    let again = error(record(root, 1, &models, &fixture.github));
+    let again = error(record(root, 1, &fixture.github));
     assert!(again.contains("was recorded at"), "{again}");
 }
 
@@ -1195,11 +1130,7 @@ fn the_agent_docs_pr_is_published_reviewed_and_merged_with_no_check() {
     fixture.prepare(1).unwrap();
     write(&fixture.dir(1), "findings.md", "No findings.\n");
     take(root, 1, &Native).unwrap();
-    let models = Models {
-        model: "gpt-6.1-sol",
-        security: None,
-    };
-    record(root, 1, &models, github).unwrap();
+    record(root, 1, github).unwrap();
     crate::merge::run(root, github).unwrap();
     assert_eq!(
         github.last(),

@@ -1,7 +1,7 @@
 //! A change's review, pass by pass. `prepare` judges the change's tier and writes each pass's
 //! brief, pinned to the pushed head: the whole change first, then only what changed since the
-//! pass before, with a security review beside it only where that calls for one. The reviewers
-//! read a checkout of that head made for them, so the change's own worktree is free meanwhile.
+//! pass before. The reviewer reads a checkout of that head made for them, so the change's own
+//! worktree is free meanwhile.
 //! `take` removes it and starts the answers; `record` checks every finding is answered, pushes
 //! the fixes and writes the PR body's Review line. Each pass keeps its files in the checkout's
 //! scratch folder, under `review/<pass>/`.
@@ -11,7 +11,7 @@ mod record;
 pub mod tier;
 
 pub use prepare::{Prepare, prepare, ui};
-pub use record::{Models, record, summary, take};
+pub use record::{record, summary, take};
 
 use crate::{Result, Runner, require, workspace};
 use serde::{Deserialize, Serialize};
@@ -38,14 +38,11 @@ pub struct Pass {
     /// Whether the tier was asked for rather than judged: later passes keep it.
     #[serde(default)]
     pub asked: bool,
-    /// Whether a security review runs beside it.
-    pub security: bool,
 }
-/// A pass's answers as `record` found them, and the models that reviewed it.
+/// A pass's answers as `record` found them, and the model that reviewed it.
 #[derive(Serialize, Deserialize)]
 pub struct Recorded {
     pub model: String,
-    pub security_model: Option<String>,
     pub answers: Vec<Outcome>,
     /// The pushed head when it was recorded.
     #[serde(default)]
@@ -60,47 +57,14 @@ pub struct Outcome {
     pub what: String,
     pub answer: String,
     pub reason: String,
-    pub security: bool,
 }
 
-/// The two reviews a pass may have: its files, and what they're called.
-#[derive(Clone, Copy)]
-enum Review {
-    Bugs,
-    Security,
-}
-impl Review {
-    fn brief(self) -> &'static str {
-        match self {
-            Self::Bugs => "brief.md",
-            Self::Security => "security-brief.md",
-        }
-    }
-    fn template(self) -> &'static str {
-        match self {
-            Self::Bugs => "tooling/review/brief.md",
-            Self::Security => "tooling/review/security.md",
-        }
-    }
-    fn findings(self) -> &'static str {
-        match self {
-            Self::Bugs => "findings.md",
-            Self::Security => "security-findings.md",
-        }
-    }
-    fn answers(self) -> &'static str {
-        match self {
-            Self::Bugs => "answers.md",
-            Self::Security => "security-answers.md",
-        }
-    }
-}
-fn reviews(pass: &Pass) -> Vec<Review> {
-    match pass.security {
-        true => vec![Review::Bugs, Review::Security],
-        false => vec![Review::Bugs],
-    }
-}
+/// A pass's files: the brief its reviewer reads, written from the template, the findings they
+/// write, and the answers to them.
+const BRIEF: &str = "brief.md";
+const TEMPLATE: &str = "tooling/review/brief.md";
+const FINDINGS: &str = "findings.md";
+const ANSWERS: &str = "answers.md";
 
 /// The checkout's git, as it stands.
 struct Checkout<'a> {
@@ -114,7 +78,7 @@ impl Checkout<'_> {
     fn head(&self) -> Result<String> {
         self.git(&["rev-parse", "HEAD"])
     }
-    /// Removes the reviewers' checkout at `path`, its real one, if it is there, with whatever
+    /// Removes the reviewer's checkout at `path`, its real one, if it is there, with whatever
     /// they left in it: never what a link on the way to it names.
     fn unread(&self, path: &Path) -> Result<()> {
         if fs::canonicalize(path).is_ok_and(|real| real == path) {
@@ -234,9 +198,9 @@ pub fn pushed(root: &Path, runner: &dyn Runner) -> Result<(String, String)> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Progress {
     NotStarted,
-    /// Its briefs are written; its reviewers haven't answered.
+    /// Its brief is written; its reviewer hasn't answered.
     Prepared(u32),
-    /// Its reviewers answered; its findings aren't answered and recorded yet.
+    /// Its reviewer answered; its findings aren't answered and recorded yet.
     Answering(u32),
     Recorded {
         pass: u32,
@@ -260,7 +224,7 @@ pub fn progress(root: &Path) -> Result<Progress> {
             head: recorded.head,
         });
     }
-    Ok(match dir.join(Review::Bugs.findings()).exists() {
+    Ok(match dir.join(FINDINGS).exists() {
         true => Progress::Answering(latest),
         false => Progress::Prepared(latest),
     })
@@ -292,12 +256,12 @@ fn folder(root: &Path, pass: u32) -> Result<PathBuf> {
         .join("review")
         .join(pass.to_string()))
 }
-/// The reviewers' own checkout of a pass's head, in the pass's folder `dir`: a worktree of the
+/// The reviewer's own checkout of a pass's head, in the pass's folder `dir`: a worktree of the
 /// clone on no branch, with nothing installed or built.
 fn reading(dir: &Path) -> PathBuf {
     dir.join("checkout")
 }
-/// Removes the reviewers' checkouts left in the scratch folder `scratch` of a change of the
+/// Removes the reviewer's checkouts left in the scratch folder `scratch` of a change of the
 /// clone at `clone`: those of passes `take` never reached. Only a folder that is there itself
 /// goes, never what a link in its place names.
 pub fn discard(clone: &Path, scratch: &Path, runner: &dyn Runner) -> Result<()> {
@@ -316,7 +280,7 @@ pub fn discard(clone: &Path, scratch: &Path, runner: &dyn Runner) -> Result<()> 
     }
     Ok(())
 }
-/// Reconnects the reviewers' checkouts in the scratch folder `scratch` to their clone, once the
+/// Reconnects the reviewer's checkouts in the scratch folder `scratch` to their clone, once the
 /// folder moved: git keeps where each is, and `take` and `finish` remove them through it.
 pub fn reconnect(scratch: &Path, runner: &dyn Runner) -> Result<()> {
     let Ok(folders) = fs::read_dir(scratch.join("review")) else {
