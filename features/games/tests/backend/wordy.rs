@@ -40,7 +40,12 @@ fn try_word(store: &Store, c: &Context, word: &str) -> Result<Wordy> {
 }
 
 /// Another player: `first last`, one of the people of `dsp`.
-fn player(c: &Context, dsp: &dispatch_core::accounts::Dsp, first: &str, last: &str) -> Context {
+fn player(
+    c: &Context,
+    dsp: &dispatch_core::accounts::api::types::Dsp,
+    first: &str,
+    last: &str,
+) -> Context {
     let mut other = c.clone();
     other.dsp = dsp.clone();
     other.auth.scope = Some(dsp.id.clone());
