@@ -85,6 +85,7 @@ workspace or uncertain Slack delivery never triggers a second message.
 Every minute, a pass checks enabled automations. Times before enabling or rescheduling
 are ignored. A run starts at most once per local day and skips if over 30 minutes late.
 A weekly run already sent for that week is not repeated after changing weekdays.
+An automation whose template this version does not know, as after a rollback, never runs.
 The run asks `scheduled_shifts` for a fresh read, waiting up to 15 minutes. A weekly
 send needs every day it lists from one read (seven for next week, the days left for
 this week), no unpublished work or backup assignments, and at least one included shift. A read cannot detect assignments absent from the
