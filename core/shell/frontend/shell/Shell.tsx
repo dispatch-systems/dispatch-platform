@@ -9,17 +9,10 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import {
-  Menu,
-  X,
-  ChevronDown,
-  LogOut,
-  ArrowDownUp,
-  ArrowUpRight,
-  type LucideIcon,
-} from 'lucide-react';
+import { X, ChevronDown, LogOut, ArrowDownUp, ArrowUpRight, type LucideIcon } from 'lucide-react';
 import type { DspView, SessionView, SidebarArrangement } from '../../../accounts/api/index.js';
 import { Brand } from '../runtime/Brand.js';
+import { AppMenu, MenuButton } from '../ui/MenuButton.js';
 import { PageBadge } from '../ui/PageBadge.js';
 import { Popover } from '../ui/Popover.js';
 import { SidebarHead } from '../ui/SidebarHead.js';
@@ -230,6 +223,11 @@ export function Shell({
   }, [mobile]);
   useFocusTrap(drawer, { active: mobile, onEscape: () => setMobile(false) });
   const close = () => setMobile(false);
+  // The button that opens the drawer: in the bar, or in the heading of a page that takes its place.
+  const menu = useMemo(
+    () => ({ open: () => setMobile(true), viewing: Boolean(viewing) }),
+    [viewing],
+  );
   // The list the sidebar shows: as a page opens, the sidebar of pages it is under, or else the
   // app's; then whichever the person opens, or goes back to, the page staying open.
   const opened = `${dspId ?? ''}/${page}`;
@@ -503,52 +501,49 @@ export function Shell({
           </Popover>
         </div>
       </aside>
-      <div
-        className={['main-area', filled && 'fills', covered && 'covered'].filter(Boolean).join(' ')}
-        inert={mobile}
-      >
-        {viewing && (
-          <Suspense fallback={null}>
-            <DspViewBanner
-              view={viewing}
-              viewAs={viewAs}
-              exitView={exitView}
-              readOnly={session.readOnly}
-            />
-          </Suspense>
-        )}
-        {/* What runs on every page of the DSP open, anew for another, a banner atop the page. */}
-        {view && <Watchers key={view.dsp.id} session={session} view={view} />}
-        <header className="topbar">
-          <button
-            className="mobile-menu icon-button"
-            aria-label="Open navigation"
-            onClick={() => setMobile(true)}
-          >
-            <Menu size={20} />
-            {viewing && <span className="view-dot" aria-hidden="true" />}
-          </button>
-          {pending && (
-            <span className="navigation-progress" role="status">
-              Opening page…
-            </span>
-          )}
-        </header>
-        <main
-          id="main-content"
-          className="page-container"
-          tabIndex={-1}
-          aria-busy={pending || undefined}
-          inert={pending}
+      <AppMenu.Provider value={menu}>
+        <div
+          className={['main-area', filled && 'fills', covered && 'covered']
+            .filter(Boolean)
+            .join(' ')}
+          inert={mobile}
         >
-          {session.readOnly && (
-            <p className="observation-notice" role="status">
-              Read-only access · Changes are disabled
-            </p>
+          {viewing && (
+            <Suspense fallback={null}>
+              <DspViewBanner
+                view={viewing}
+                viewAs={viewAs}
+                exitView={exitView}
+                readOnly={session.readOnly}
+              />
+            </Suspense>
           )}
-          {children}
-        </main>
-      </div>
+          {/* What runs on every page of the DSP open, anew for another, a banner atop the page. */}
+          {view && <Watchers key={view.dsp.id} session={session} view={view} />}
+          <header className="topbar">
+            <MenuButton />
+            {pending && (
+              <span className="navigation-progress" role="status">
+                Opening page…
+              </span>
+            )}
+          </header>
+          <main
+            id="main-content"
+            className="page-container"
+            tabIndex={-1}
+            aria-busy={pending || undefined}
+            inert={pending}
+          >
+            {session.readOnly && (
+              <p className="observation-notice" role="status">
+                Read-only access · Changes are disabled
+              </p>
+            )}
+            {children}
+          </main>
+        </div>
+      </AppMenu.Provider>
       {openedAction && (
         <Suspense fallback={null}>
           {openedAction.render({ session, view, onClose: () => setAccountAction(undefined) })}

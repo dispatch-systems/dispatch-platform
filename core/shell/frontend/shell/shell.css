@@ -147,7 +147,9 @@
   font-weight: 500;
   display: inline-flex;
 }
+/* `--bar-height`: the app's bar on a narrow screen, and a page's heading in its place. */
 .main-area {
+  --bar-height: 65px;
   margin-left: var(--sidebar-width);
   min-width: 0;
 }
@@ -230,8 +232,8 @@
     display: inline-flex;
   }
   .topbar {
-    height: 65px;
-    padding: 0 20px;
+    height: var(--bar-height);
+    padding: 0 24px;
     align-items: center;
     gap: 12px;
     display: flex;
@@ -239,6 +241,28 @@
   .navigation-progress {
     margin-left: auto;
     position: static;
+  }
+  /* A page's heading takes the bar's place (`Header`), the button that opens the sidebar before
+     its title where the bar had it: the bar keeps no room, and says a page is opening over it. */
+  .main-area:has(.bar-heading > .mobile-menu) > .topbar {
+    height: 0;
+  }
+  .main-area:has(.bar-heading > .mobile-menu) > .topbar > .mobile-menu {
+    display: none;
+  }
+  .main-area:has(.bar-heading > .mobile-menu) > .topbar > .navigation-progress {
+    position: absolute;
+    top: 4px;
+    left: 50%;
+    margin: 0;
+    padding: 1px 10px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+    transform: translateX(-50%);
+  }
+  .main-area:has(.bar-heading > .mobile-menu) > .page-container {
+    padding-top: 0;
   }
   /* What's open takes the bar's place (`useCoversBar`), from the top of the window. */
   .main-area.covered > .topbar {
@@ -254,6 +278,9 @@
   }
 }
 @media (width <= 600px) {
+  .main-area {
+    --bar-height: 58px;
+  }
   .page-container {
     --page-gutter: 18px;
     --page-bottom: 32px;
@@ -263,8 +290,7 @@
     --page-bottom: 12px;
   }
   .topbar {
-    height: 58px;
-    padding: 0 12px;
+    padding: 0 18px;
   }
 }
 .mobile-menu {

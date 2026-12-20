@@ -217,4 +217,15 @@
   .pane-thread {
     --side: 14px;
   }
+  /* The list alone shows, nothing open beside it for a row to mark. */
+  .communications .pane-list .convo.selected .convo-open {
+    background: transparent;
+  }
+}
+/* Where the heading takes the place of the app's bar, the list and the conversation start right
+   under it, at its line. */
+@media (width <= 980px) {
+  .communications .page-heading {
+    margin-bottom: 0;
+  }
 }
