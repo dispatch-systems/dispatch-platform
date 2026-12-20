@@ -72,14 +72,23 @@ export function DailyWordGame({ server }: { server: GameServer }) {
   return (
     <main className="daily-word">
       <p
-        className={`daily-word-said${fresh === undefined || playing ? '' : ' fresh'}`}
+        className={`daily-word-said${fresh === undefined || playing ? '' : ' fresh'}${
+          day.outcome === 'missed' ? ' missed' : ''
+        }`}
         role="status"
       >
         {day.outcome === 'solved' ? (
           'Solved'
         ) : day.outcome === 'missed' ? (
           <>
-            The word was <strong>{day.answer}</strong>
+            The word was
+            <span className="daily-word-answer" role="img" aria-label={day.answer ?? ''}>
+              {[...(day.answer ?? '')].map((letter, at) => (
+                <span key={at} aria-hidden="true">
+                  {letter}
+                </span>
+              ))}
+            </span>
           </>
         ) : (
           said

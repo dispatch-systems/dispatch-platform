@@ -10,7 +10,7 @@
   /* How far the keys stand from the board: well apart, less so in a short frame. */
   --apart: clamp(18px, 18vh - 60px, 120px);
   /* Six rows and the keyboard fit the frame, however short or narrow. */
-  --cell: min(58px, calc((100vh - 284px - var(--apart)) / 6), calc((100vw - 48px) / 5));
+  --cell: min(58px, calc((100vh - 322px - var(--apart)) / 6), calc((100vw - 48px) / 5));
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -72,16 +72,20 @@
 }
 /* A guess just marked shows its letters one after another, each as typed until its turn, and
    a solved one then lifts, letter by letter. */
-.daily-word-cell:nth-child(2) {
+.daily-word-cell:nth-child(2),
+.daily-word-answer span:nth-child(2) {
   --at: 1;
 }
-.daily-word-cell:nth-child(3) {
+.daily-word-cell:nth-child(3),
+.daily-word-answer span:nth-child(3) {
   --at: 2;
 }
-.daily-word-cell:nth-child(4) {
+.daily-word-cell:nth-child(4),
+.daily-word-answer span:nth-child(4) {
   --at: 3;
 }
-.daily-word-cell:nth-child(5) {
+.daily-word-cell:nth-child(5),
+.daily-word-answer span:nth-child(5) {
   --at: 4;
 }
 .daily-word-row.fresh .daily-word-cell {
@@ -121,25 +125,76 @@
     transform: translateX(5px);
   }
 }
+/* What the game says sits on the board: a word refused, or how the day ended. */
 .daily-word-said {
-  min-height: 34px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  min-height: 72px;
   font-size: 28px;
   font-weight: 600;
   line-height: 34px;
   text-align: center;
 }
-/* How the day ended is said once its last guess has shown. */
+/* A day missed names its word, in squares as it would have stood on the board. */
+.daily-word-said.missed {
+  font-size: 16px;
+  line-height: 20px;
+  color: var(--muted-foreground);
+}
+.daily-word-answer {
+  display: flex;
+  gap: 6px;
+}
+.daily-word-answer span {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius);
+  background: var(--success);
+  color: var(--primary-foreground);
+  font-size: 24px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+/* How the day ended arrives once its last guess has shown: a solve springs up, and a missed
+   word lands a letter at a time. */
 .daily-word-said.fresh {
-  animation: daily-word-said 0.2s 0.7s backwards;
+  animation: daily-word-said 0.4s 0.7s backwards;
+}
+.daily-word-said.fresh.missed {
+  animation: daily-word-said-missed 0.25s 0.7s backwards;
+}
+.daily-word-said.fresh .daily-word-answer span {
+  animation: daily-word-answer 0.45s calc(0.9s + var(--at, 0) * 0.1s) backwards;
 }
 @keyframes daily-word-said {
+  0% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+@keyframes daily-word-said-missed {
   from {
     opacity: 0;
   }
 }
-.daily-word-said strong {
-  font-weight: 700;
-  text-transform: uppercase;
+@keyframes daily-word-answer {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.5);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.12);
+  }
 }
 .daily-word-keys {
   display: grid;
