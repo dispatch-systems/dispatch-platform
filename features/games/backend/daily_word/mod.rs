@@ -23,7 +23,7 @@ pub const GAME: Frame = Frame {
 /// How many guesses a day has.
 const GUESSES: usize = 6;
 
-/// The words a day's word is picked from, and every word a guess may be: SCOWL's, as
+/// The words a day's word is picked from, and every word a guess may be, as
 /// `tooling/daily-word-lists.ts` writes them.
 static ANSWERS: LazyLock<Vec<&'static str>> =
     LazyLock::new(|| include_str!("answers.txt").lines().collect());

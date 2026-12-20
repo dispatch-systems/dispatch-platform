@@ -39,5 +39,9 @@ fn library(_: &Store, _: &Member, _: &Input) -> Result<Reply> {
 
 fn guess(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     v::fields(&input.body, &["word"])?;
-    Reply::of(&daily_word::guess(db, c, v::text(&input.body, "word", 5, 5)?)?)
+    Reply::of(&daily_word::guess(
+        db,
+        c,
+        v::text(&input.body, "word", 5, 5)?,
+    )?)
 }

@@ -56,6 +56,6 @@ faded.
   list and the date tell no one what it is. It stays on the server until a member's day is
   over: the server marks each guess.
 - A guess is any word in `backend/daily_word/guesses.txt`.
-- Both lists come from [SCOWL](http://wordlist.aspell.net), whose copyright notice is beside
-  them. `tooling/daily-word-lists.ts` writes them, leaving out of the day's words those in
+- Both lists are made from word lists in the public domain, 12Dicts and ENABLE.
+  `tooling/daily-word-lists.ts` writes them, leaving out of the day's words those in
   `tooling/daily-word-blocked.txt`.
