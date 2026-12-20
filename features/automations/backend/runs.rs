@@ -8,8 +8,7 @@ use super::{
     audience::{self, Audience},
     delivery::Delivery,
     storage::{Automation, AutomationsStore, Run, SENT, SKIPPED, Text},
-    templates::WEEKLY,
-    templates::{Words, minutes, written},
+    templates::{self, Words, minutes, written},
 };
 use dispatch_communications_contract::{self as texts, Asked, Unready};
 use dispatch_core::{
@@ -58,8 +57,11 @@ pub fn zone(db: &Store, dsp: &str) -> Result<TimeZone> {
     clock::zone(&db.find_dsp(dsp)?.timezone)
 }
 
+/// Whether the automation sends on `day`: never, for one of a template this version doesn't know.
 pub fn on_day(a: &Automation, day: Date) -> bool {
-    a.template != WEEKLY.id || day.weekday().to_sunday_zero_offset() == a.options.weekday as i8
+    templates::covers(&a.template).is_ok_and(|covers| {
+        !covers.weekly() || day.weekday().to_sunday_zero_offset() == a.options.weekday as i8
+    })
 }
 /// A change of weekday must not send a second copy for this same Sunday–Saturday week.
 pub fn weekly_claimed(db: &Store, dsp: &str, id: &str, day: Date) -> Result<bool> {
@@ -93,7 +95,7 @@ fn owed(db: &Store, dsp: &str, at: i64) -> Result<Owed> {
         let ran = || db.automation_run_on(dsp, &automation.id, &today.to_string());
         if (automation.since..=at).contains(&time)
             && ran()?.is_none()
-            && (automation.template != WEEKLY.id
+            && (!templates::weekly(&automation.template)
                 || !weekly_claimed(db, dsp, &automation.id, today)?)
         {
             due.push((automation, time));
@@ -169,7 +171,7 @@ fn carry_on(db: &Store, state: &State, dsp: &str, run: &Run, at: i64) -> Result<
     if automation.since > run.started_at || !on_day(&automation, day) {
         return skip(db, dsp, &automation, run, "rescheduled");
     }
-    let period = Period::after(day, automation.template == WEEKLY.id);
+    let period = Period::of(day, templates::covers(&automation.template)?);
     let read = audience::scheduled(
         db,
         state,

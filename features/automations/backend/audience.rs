@@ -1,7 +1,7 @@
 //! One message per person, from one complete schedule read. The preview and run use the
 //! same calendar and formatting, even when a send waits across midnight.
 use super::templates::{Words, day_name, first_name, time_of_day, written};
-use crate::api::types::{Contact, Options};
+use crate::api::types::{Contact, Covers, Options};
 use dispatch_communications_contract::{self as texts, AutomatedTexts, ChatWorkspace};
 use dispatch_core::{Result, State, db::Store, foundation::crypto, manifest::people};
 use dispatch_shifts_contract::{self as shifts, Kind, Shift};
@@ -68,26 +68,43 @@ impl Recipient {
 pub struct Period {
     pub first: Date,
     pub last: Date,
+    /// Whether its message lists each shift of its days: a week sent on its Saturday is one day.
+    weekly: bool,
 }
 impl Period {
-    pub fn after(day: Date, weekly: bool) -> Self {
-        if weekly {
-            let first = day + (7 - i64::from(day.weekday().to_sunday_zero_offset())).days();
-            Self {
-                first,
-                last: first + 6.days(),
-            }
-        } else {
-            let first = day + 1.day();
-            Self { first, last: first }
+    /// The days a message sent on `day` is about.
+    pub fn of(day: Date, covers: Covers) -> Self {
+        // How many days are left of the Sunday–Saturday week after `day`.
+        let left = 6 - i64::from(day.weekday().to_sunday_zero_offset());
+        let (first, last) = match covers {
+            Covers::Tomorrow => (1, 1),
+            Covers::NextWeek => (left + 1, left + 7),
+            Covers::ThisWeek => (0, left),
+        };
+        Self {
+            first: day + first.days(),
+            last: day + last.days(),
+            weekly: covers.weekly(),
         }
+    }
+    /// Its days as a message names them: "Dec 20 - Dec 26", or the one day of a week's last.
+    fn dates(self) -> String {
+        let first = self.first.strftime("%b %-d").to_string();
+        if self.first == self.last {
+            return first;
+        }
+        format!("{first} - {}", self.last.strftime("%b %-d"))
+    }
+    fn days(self) -> impl Iterator<Item = Date> {
+        self.first
+            .series(1.day())
+            .take_while(move |day| *day <= self.last)
     }
 }
 
 fn lines(period: Period, shifts: &[(Date, Shift)], backups: bool, options: &Options) -> String {
     let mut rows = Vec::new();
-    for offset in 0..7 {
-        let date = period.first + offset.days();
+    for date in period.days() {
         let label = date.strftime("%a %-d");
         let mut found = false;
         for (_, shift) in shifts.iter().filter(|(day, _)| *day == date) {
@@ -124,14 +141,13 @@ pub fn scheduled(
     let Some(reader) = shifts::for_dsp(db, dsp)? else {
         return Ok(None);
     };
-    let weekly = period.first != period.last;
+    let weekly = period.weekly;
     let everyone = people::everyone(db, state, dsp)?;
     let mut groups: Vec<Vec<(Date, Shift)>> = Vec::new();
     let mut index = HashMap::new();
     let mut read_at = None;
     let mut incomplete = false;
-    for offset in 0..if weekly { 7 } else { 1 } {
-        let day = period.first + offset.days();
+    for day in period.days() {
         let Some(read) = reader.day(db, dsp, &day.to_string())? else {
             return Ok(None);
         };
@@ -190,11 +206,7 @@ pub fn scheduled(
                 day: day_name(*date),
                 shift_start: time_of_day(shift.start_minute),
                 shift_name: shift.shift_name.clone(),
-                week_dates: format!(
-                    "{} - {}",
-                    period.first.strftime("%b %-d"),
-                    period.last.strftime("%b %-d")
-                ),
+                week_dates: period.dates(),
                 weekly_schedule: if weekly {
                     lines(period, &group, backups, options)
                 } else {

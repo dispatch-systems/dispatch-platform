@@ -4,7 +4,7 @@ use super::{
     audience,
     runs::{sends_at, weekly_claimed, zone},
     storage::{self, AutomationsStore, READING, SENT},
-    templates::{TEMPLATES, Template, WEEKLY, Words, written},
+    templates::{self, TEMPLATES, Template, Words, written},
 };
 use crate::api::types::{
     Automation, AutomationsOverview, History, LastRun, Phone, Preview, PreviewPerson, Run,
@@ -47,7 +47,9 @@ fn template(template: &Template) -> crate::api::types::Template {
         id: template.id.into(),
         name: template.name.into(),
         group: template.group.into(),
+        covers: template.covers,
         send_at: template.send_at.into(),
+        weekday: template.weekday,
         message: template.message.into(),
         words: template
             .words
@@ -76,7 +78,7 @@ impl Timing<'_> {
         if self.send_at.is_empty() {
             return Ok((today, at));
         }
-        let weekly = self.template == WEEKLY.id;
+        let weekly = templates::weekly(self.template);
         let offset = if weekly {
             (i64::from(self.weekday) - i64::from(today.weekday().to_sunday_zero_offset()))
                 .rem_euclid(7)
@@ -109,7 +111,8 @@ pub fn shown(
     kept: storage::Automation,
     last: Option<&storage::Run>,
 ) -> Result<Automation> {
-    let next_at = if kept.enabled {
+    // One of a template this version doesn't know never runs, so it has no next send.
+    let next_at = if kept.enabled && templates::covers(&kept.template).is_ok() {
         let timing = Timing {
             id: &kept.id,
             template: &kept.template,
@@ -234,8 +237,10 @@ pub fn preview(
 ) -> Result<Preview> {
     let at = now();
     let (due, _) = timing.next(db, dsp, at)?;
-    let weekly = timing.template == WEEKLY.id;
-    let period = audience::Period::after(due, weekly);
+    // A draft read with no template named is a daily reminder's.
+    let covers = templates::covers(timing.template).unwrap_or(crate::api::types::Covers::Tomorrow);
+    let weekly = covers.weekly();
+    let period = audience::Period::of(due, covers);
     // Keep a future reminder available for inspection without offering it as
     // today's test. A weekly message names its actual date range.
     let can_test = !message.trim().is_empty() && (weekly || due == clock::day(&zone(db, dsp)?, at));

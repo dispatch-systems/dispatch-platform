@@ -144,7 +144,7 @@ fn save(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     // An editor loaded before this version cannot safely overwrite delivery settings.
     ensure(
         input.body.get("options").is_some()
-            || (before.template != crate::backend::templates::WEEKLY.id
+            || (!crate::backend::templates::weekly(&before.template)
                 && before.options.overrides.is_empty()
                 && before.options.delivery.method == super::types::Method::Sms),
         "invalid_input",

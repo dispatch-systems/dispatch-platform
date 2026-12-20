@@ -18,6 +18,18 @@ pub(crate) fn add_delivery(db: &Db) -> Result<()> {
     )
 }
 
+/// One made as "Weekly schedule" takes the name its template has now. Nobody names their own.
+pub(crate) fn rename_weekly(db: &Db) -> Result<()> {
+    db.exec(
+        "UPDATE automations SET name=? WHERE template=? AND name='Weekly schedule'",
+        params![
+            super::templates::NEXT_WEEK.name,
+            super::templates::NEXT_WEEK.id
+        ],
+    )?;
+    Ok(())
+}
+
 /// An automation, as kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Automation {

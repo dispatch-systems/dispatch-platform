@@ -1,5 +1,6 @@
 //! The templates an automation is made from, and how one's message is written out for a person:
 //! each `{word}` it holds replaced by what it stands for of them.
+use crate::api::types::Covers;
 use dispatch_core::{Error, Result};
 use jiff::civil::Date;
 
@@ -12,8 +13,11 @@ pub struct Template {
     pub name: &'static str,
     /// The section of the templates' page it's listed under.
     pub group: &'static str,
+    pub covers: Covers,
     /// When one made from it sends, until changed: HH:MM, in the DSP's own time.
     pub send_at: &'static str,
+    /// The weekday a weekly one sends on, until changed: Sunday as 0.
+    pub weekday: u8,
     pub message: &'static str,
     /// The words its message may hold, each with the name the page shows it by.
     pub words: &'static [(&'static str, &'static str)],
@@ -24,7 +28,9 @@ pub const SHIFT_REMINDER: Template = Template {
     id: "shift_reminder",
     name: "Shift reminder",
     group: "Schedule",
+    covers: Covers::Tomorrow,
     send_at: "18:00",
+    weekday: 0,
     message: "Hi {first_name}, you're scheduled tomorrow, {day}. Your shift starts at {shift_start}.",
     words: &[
         ("first_name", "First name"),
@@ -33,19 +39,35 @@ pub const SHIFT_REMINDER: Template = Template {
         ("shift_name", "Shift name"),
     ],
 };
-pub const WEEKLY: Template = Template {
+/// The words a weekly message may hold.
+const WEEK_WORDS: &[(&str, &str)] = &[
+    ("first_name", "First name"),
+    ("week_dates", "Week dates"),
+    ("weekly_schedule", "Weekly schedule"),
+];
+/// Texts everyone scheduled next week their shifts of it. Its ID is the name it first had.
+pub const NEXT_WEEK: Template = Template {
     id: "weekly_schedule",
-    name: "Weekly schedule",
+    name: "Next week's schedule",
     group: "Schedule",
+    covers: Covers::NextWeek,
     send_at: "18:00",
+    weekday: 5,
     message: "Hi {first_name}! Your shifts for {week_dates}\n\n{weekly_schedule}",
-    words: &[
-        ("first_name", "First name"),
-        ("week_dates", "Week dates"),
-        ("weekly_schedule", "Weekly schedule"),
-    ],
+    words: WEEK_WORDS,
 };
-pub const TEMPLATES: &[&Template] = &[&SHIFT_REMINDER, &WEEKLY];
+/// Texts everyone scheduled from the day it sends through Saturday their shifts of those days.
+pub const THIS_WEEK: Template = Template {
+    id: "this_week_schedule",
+    name: "This week's schedule",
+    group: "Schedule",
+    covers: Covers::ThisWeek,
+    send_at: "07:00",
+    weekday: 0,
+    message: "Hi {first_name}! Your shifts this week, {week_dates}\n\n{weekly_schedule}",
+    words: WEEK_WORDS,
+};
+pub const TEMPLATES: &[&Template] = &[&SHIFT_REMINDER, &NEXT_WEEK, &THIS_WEEK];
 
 /// The template `id` names: refused as `invalid_input` for none.
 pub fn template(id: &str) -> Result<&'static Template> {
@@ -54,6 +76,16 @@ pub fn template(id: &str) -> Result<&'static Template> {
         .copied()
         .find(|template| template.id == id)
         .ok_or_else(|| Error::new("invalid_input", 400))
+}
+
+/// The days the template `id` names covers: refused as `invalid_input` for one this version
+/// doesn't know, as a newer one's is after a rollback, so it is never run as a daily reminder.
+pub fn covers(id: &str) -> Result<Covers> {
+    template(id).map(|template| template.covers)
+}
+/// Whether the template `id` names sends once a week.
+pub fn weekly(id: &str) -> bool {
+    covers(id).is_ok_and(Covers::weekly)
 }
 
 /// What a message's words stand for, of one person's shift.

@@ -18,7 +18,7 @@ test('a weekly schedule routes one driver by SMS without changing the Slack defa
   await page.getByRole('button', { name: 'New automation' }).first().click();
   await page
     .getByRole('article')
-    .filter({ hasText: 'Weekly schedule' })
+    .filter({ hasText: "Next week's schedule" })
     .getByRole('button', { name: 'Use' })
     .click();
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
@@ -52,7 +52,7 @@ test('a weekly schedule routes one driver by SMS without changing the Slack defa
   await expect(driver).toContainText('SMS');
   await click('Done');
   await click('Save automation');
-  await click('Weekly schedule');
+  await click("Next week's schedule");
   await expect(page.getByRole('button', { name: /^Delivery/ })).toContainText('Slack DM');
   const recipients = page.getByRole('region', { name: 'Recipients' });
   await expect(recipients.getByRole('button', { name: /Jordan Ellis/ })).toContainText('SMS');
@@ -67,7 +67,7 @@ test('a weekly schedule routes one driver by SMS without changing the Slack defa
   await click('Done');
   await click('Review');
   await click('Save changes');
-  await click('Weekly schedule');
+  await click("Next week's schedule");
   await page.getByRole('button', { name: /^Drivers/ }).click();
   await expect(driver).toContainText('Slack');
 });
@@ -86,7 +86,7 @@ test('manual schedules let a manager review employees and send only to those che
   await page.getByRole('button', { name: 'New automation' }).first().click();
   await page
     .getByRole('article')
-    .filter({ hasText: 'Weekly schedule' })
+    .filter({ hasText: "Next week's schedule" })
     .getByRole('button', { name: 'Use' })
     .click();
   await click('Manual only');
@@ -97,7 +97,7 @@ test('manual schedules let a manager review employees and send only to those che
   await click('Continue to review');
   await expect(page.getByRole('switch')).toHaveCount(0);
   await click('Save automation');
-  const card = page.getByRole('article').filter({ hasText: 'Weekly schedule' });
+  const card = page.getByRole('article').filter({ hasText: "Next week's schedule" });
   await expect(card).toContainText('Manual only');
   await card.getByRole('button', { name: 'Run now' }).click();
   const dialog = page.getByRole('dialog');
@@ -139,7 +139,7 @@ test('reviewing employees and switching the test channel never submits a message
   await page.getByRole('button', { name: 'New automation' }).first().click();
   await page
     .getByRole('article')
-    .filter({ hasText: 'Weekly schedule' })
+    .filter({ hasText: "Next week's schedule" })
     .getByRole('button', { name: 'Use' })
     .click();
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
