@@ -259,6 +259,9 @@ test('a finished Wordy board reopens at Pacific midnight after the daylight savi
       json: next
         ? ({
             day: '2030-03-11',
+            number: 129,
+            resetsAt: Date.parse('2030-03-12T07:00:00Z'),
+            result: null,
             limit: 6,
             guesses: [],
             outcome: 'playing',
@@ -269,6 +272,9 @@ test('a finished Wordy board reopens at Pacific midnight after the daylight savi
             limit: 6,
             guesses: [{ word: 'crane', marks: ['right', 'right', 'right', 'right', 'right'] }],
             outcome: 'solved',
+            number: 128,
+            resetsAt: Date.parse('2030-03-11T07:00:00Z'),
+            result: { points: 6, rank: 1, streak: 8 },
             answer: 'crane',
           } satisfies Wordy),
     }),
@@ -410,6 +416,9 @@ test('a dictionary refusal during reconnect still picks up a newer turn', async 
         limit: 6,
         guesses: [{ word: 'crane', marks: ['right', 'right', 'right', 'right', 'right'] }],
         outcome: 'solved',
+        number: 128,
+        resetsAt: Date.parse('2030-03-11T07:00:00Z'),
+        result: { points: 6, rank: 1, streak: 8 },
         answer: 'crane',
       } satisfies Wordy,
     });

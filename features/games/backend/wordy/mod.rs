@@ -1,11 +1,11 @@
 //! Wordy: each day a DSP's members guess one five-letter word in six guesses, the same word
 //! for all of them and at every DSP. The word stays on the server until a member's day is over.
-//! A day solved scores by its guesses, days solved in a row make a streak, and a leaderboard
+//! A day solved scores by its guesses, days completed in a row make a streak, and a leaderboard
 //! ranks every DSP's players.
 pub(crate) mod storage;
 
 use super::daily::{Game::Wordy as SCORES, Turn, day_before, short_name, today};
-use crate::api::types::{Wordy, WordyGuess, WordyMark, WordyOutcome};
+use crate::api::types::{Wordy, WordyGuess, WordyMark, WordyOutcome, WordyResult};
 use dispatch_core::{
     Error, Result,
     accounts::Context,
@@ -118,7 +118,13 @@ fn played(db: &Store, day: String, guessed: Vec<String>) -> Result<Wordy> {
     } else {
         WordyOutcome::Playing
     };
+    let tomorrow = clock::date(&day_after(&day)?)?;
+    let resets_at = clock::instant(&clock::zone(super::daily::ZONE)?, tomorrow.at(0, 0, 0, 0))
+        .ok_or_else(|| Error::new("invalid_date", 400))?;
     Ok(Wordy {
+        number: db.wordy_number(&day)?,
+        resets_at,
+        result: None,
         day,
         limit: GUESSES,
         guesses: guessed
@@ -141,7 +147,25 @@ pub(crate) fn day(db: &Store, c: &Context) -> Result<Wordy> {
 /// The member's `day` so far.
 fn on(db: &Store, c: &Context, day: String) -> Result<Wordy> {
     let guessed = SCORES.guesses(db, &c.dsp.id, &c.acting.id, &day)?;
-    played(db, day, guessed)
+    with_result(db, c, played(db, day, guessed)?)
+}
+
+/// Use the same standings and tie rules as Today / My DSP, after a final turn is saved.
+fn with_result(db: &Store, c: &Context, mut board: Wordy) -> Result<Wordy> {
+    if board.outcome != WordyOutcome::Playing {
+        let scores =
+            super::daily::standings(SCORES, db, c, &board.day, super::daily::Period::Today, true)?;
+        board.result = Some(WordyResult {
+            points: if board.outcome == WordyOutcome::Solved {
+                points(board.guesses.len())
+            } else {
+                0
+            },
+            streak: scores.mine.streak,
+            rank: scores.rows.iter().find(|row| row.you).map(|row| row.rank),
+        });
+    }
+    Ok(board)
 }
 
 /// The member's day with `word` guessed on the board they see: `shown`, its day, and `turn`,
@@ -203,7 +227,7 @@ fn play(
         },
     )?;
     ensure(kept, "wordy_moved", 409)?;
-    Ok(now)
+    with_result(db, c, now)
 }
 
 #[cfg(test)]

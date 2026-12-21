@@ -66,7 +66,7 @@ pub struct Ranked {
     pub streak: i64,
 }
 
-/// A player's streak as it stands the day after `?3`: over unless they solved that day or since.
+/// A player's streak as it stands the day after `?3`: over unless they completed that day or since.
 const STREAK: &str = "CASE WHEN solved_on>=?3 THEN streak ELSE 0 END";
 
 impl Game {
@@ -122,28 +122,19 @@ impl Game {
                     params![turn.dsp, turn.user, turn.name, turn.ranked],
                 )?;
             }
-            match turn.points {
-                None => {}
-                Some(0) if self == Self::Wordy => {
-                    db.exec(
-                        &format!("UPDATE {players} SET streak=0 WHERE dsp_id=? AND user_id=?"),
-                        [turn.dsp, turn.user],
-                    )?;
-                }
-                // Every value is read as it was before the change: the streak is a day longer
-                // when the day before was solved, and starts again otherwise.
-                Some(points) => {
-                    db.exec(
-                        &format!(
-                            "UPDATE {players} SET points=points+?3, solved_on=?4, \
+            // A finished day extends the streak even at zero points. Unfinished
+            // games leave yesterday's streak alone until the day turns.
+            if let Some(points) = turn.points {
+                db.exec(
+                    &format!(
+                        "UPDATE {players} SET points=points+?3, solved_on=?4, \
                          streak=CASE WHEN solved_on=?5 THEN streak+1 ELSE 1 END, \
                          best_streak=max(best_streak, \
                          CASE WHEN solved_on=?5 THEN streak+1 ELSE 1 END) \
                          WHERE dsp_id=?1 AND user_id=?2"
-                        ),
-                        params![turn.dsp, turn.user, points, turn.day, turn.yesterday],
-                    )?;
-                }
+                    ),
+                    params![turn.dsp, turn.user, points, turn.day, turn.yesterday],
+                )?;
             }
             Ok(true)
         })

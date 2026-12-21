@@ -6,7 +6,7 @@ mod backend;
 /// What its API answers with, which the app writes to TypeScript.
 pub use api::types::{
     Game, GameLeaderboard, GameRank, GameStanding, GamesLibrary, Huey, HueyRound, Introduction,
-    Wordy, WordyGuess, WordyMark, WordyOutcome,
+    Wordy, WordyGuess, WordyMark, WordyOutcome, WordyResult,
 };
 pub use backend::DOMAIN;
 
@@ -51,6 +51,13 @@ pub const FEATURE: Feature = Feature {
                     id: 3,
                     name: "huey",
                     apply: Sql(include_str!("migrations/platform/0003_huey.sql")),
+                },
+                Migration {
+                    id: 4,
+                    name: "wordy_completion_streaks",
+                    apply: Sql(include_str!(
+                        "migrations/platform/0004_wordy_completion_streaks.sql"
+                    )),
                 },
             ],
         },
@@ -98,6 +105,7 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         WordyMark,
         WordyOutcome,
         WordyGuess,
+        WordyResult,
         Wordy,
         GameStanding,
         GameRank,

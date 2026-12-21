@@ -7,6 +7,7 @@ use rusqlite::params;
 use std::collections::HashMap;
 
 pub trait WordyStore {
+    fn wordy_number(&self, day: &str) -> Result<i64>;
     /// The word every DSP has on `day`, once the day has one.
     fn wordy_word(&self, day: &str) -> Result<Option<String>>;
     /// The last day before `day` that has a word.
@@ -18,6 +19,10 @@ pub trait WordyStore {
     fn keep_wordy_word(&self, day: &str, word: &str, used: i64) -> Result<()>;
 }
 impl WordyStore for Store {
+    fn wordy_number(&self, day: &str) -> Result<i64> {
+        self.platform
+            .count("SELECT count(*) FROM games_wordy_days WHERE day<=?", [day])
+    }
     fn wordy_word(&self, day: &str) -> Result<Option<String>> {
         let row = self
             .platform

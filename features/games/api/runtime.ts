@@ -25,15 +25,19 @@ const day = z
         return Number.isFinite(date.getTime()) && date.toISOString().startsWith(value);
       }),
     ),
+    number: count,
+    resetsAt: count,
+    result: z.nullable(z.object({ points: count, streak: count, rank: z.nullable(count) })),
     limit: z.literal(6),
     guesses: z.array(guess).check(z.maxLength(6)),
     outcome: z.enum(['playing', 'solved', 'missed']),
     answer: z.nullable(word),
   })
   .check(
-    z.refine(({ guesses, outcome, answer, limit }) => {
-      if (outcome === 'playing') return answer === null && guesses.length < limit;
-      if (!answer) return false;
+    z.refine(({ guesses, outcome, answer, limit, result }) => {
+      if (outcome === 'playing')
+        return answer === null && result === null && guesses.length < limit;
+      if (!answer || !result) return false;
       return outcome === 'solved' ? guesses.at(-1)?.word === answer : guesses.length === limit;
     }),
   ) satisfies z.ZodMiniType<Wordy>;
