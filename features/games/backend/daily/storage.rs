@@ -170,6 +170,9 @@ impl Game {
         }))
     }
     pub(crate) fn ranked(self, db: &Store, ranking: &Ranking<'_>) -> Result<Vec<Ranked>> {
+        if self == Game::Huey {
+            reconcile_removals(db, ranking.within)?;
+        }
         // A player's points: every day's they have, or those of the days asked for.
         let (plays, players) = self.tables();
         let scored = match ranking.days {
@@ -222,18 +225,51 @@ impl Game {
             })
             .collect())
     }
+    fn forget_player(self, store: &Store, dsp: &str, user: &str) -> Result<()> {
+        let (plays, players) = self.tables();
+        for table in [plays, players] {
+            store.platform.exec(
+                &format!("DELETE FROM {table} WHERE dsp_id=? AND user_id=?"),
+                [dsp, user],
+            )?;
+        }
+        Ok(())
+    }
 }
 
-fn player_tables() -> impl Iterator<Item = &'static str> {
-    [Game::Wordy, Game::Huey].into_iter().flat_map(|game| {
-        let (plays, players) = game.tables();
-        [plays, players]
-    })
+// A release before Huey can remove a member during rollback. Its hook only knows
+// Wordy, but core still logs the removal. Reconcile before computing ranks, including
+// players outside the first page. Normal reads take no write lock.
+fn reconcile_removals(store: &Store, within: Option<&str>) -> Result<()> {
+    let dsps: Vec<(String,)> = store.platform.query_as(
+        "SELECT DISTINCT dsp_id FROM games_huey_players WHERE ?1 IS NULL OR dsp_id=?1",
+        [within],
+    )?;
+    for (dsp,) in dsps {
+        let removed: std::collections::HashSet<_> =
+            store.removed_members(&dsp)?.into_iter().collect();
+        if removed.is_empty() {
+            continue;
+        }
+        let players: Vec<(String,)> = store.platform.query_as(
+            "SELECT user_id FROM games_huey_players WHERE dsp_id=?",
+            [&dsp],
+        )?;
+        for (user,) in players {
+            if removed.contains(&user) {
+                store
+                    .platform
+                    .transaction(|| Game::Huey.forget_player(store, &dsp, &user))?;
+            }
+        }
+    }
+    Ok(())
 }
 
-/// Deletes a deleted DSP's players and their days.
+/// Huey cascades from the DSP row even on an older release. Wordy predates that constraint.
 pub(crate) fn forget_dsp(store: &Store, dsp: &str) -> Result<()> {
-    for table in player_tables() {
+    let (plays, players) = Game::Wordy.tables();
+    for table in [plays, players] {
         store
             .platform
             .exec(&format!("DELETE FROM {table} WHERE dsp_id=?"), [dsp])?;
@@ -243,11 +279,6 @@ pub(crate) fn forget_dsp(store: &Store, dsp: &str) -> Result<()> {
 
 /// Deletes a player and their days, as their account is deleted.
 pub(crate) fn forget_member(store: &Store, dsp: &str, user: &str) -> Result<()> {
-    for table in player_tables() {
-        store.platform.exec(
-            &format!("DELETE FROM {table} WHERE dsp_id=? AND user_id=?"),
-            [dsp, user],
-        )?;
-    }
-    Ok(())
+    Game::Wordy.forget_player(store, dsp, user)?;
+    Game::Huey.forget_player(store, dsp, user)
 }

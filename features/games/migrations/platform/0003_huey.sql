@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS games_huey_days (
 -- A player is one of a DSP's accounts. `name` is how other DSPs see them, `ranked` whether the
 -- leaderboard lists them, `solved_on` the last day they completed, which `streak` runs up to.
 CREATE TABLE IF NOT EXISTS games_huey_players (
-    dsp_id TEXT NOT NULL,
+    dsp_id TEXT NOT NULL REFERENCES dsps(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL,
     name TEXT NOT NULL,
     ranked INTEGER NOT NULL CHECK (ranked IN (0, 1)),
@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS games_huey_players (
 -- A player's day: their guesses in order, a space between the hex values, and what the day scored
 -- once it was over, none while it goes on.
 CREATE TABLE IF NOT EXISTS games_huey_plays (
-    dsp_id TEXT NOT NULL,
+    dsp_id TEXT NOT NULL REFERENCES dsps(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL,
     day TEXT NOT NULL,
     guesses TEXT NOT NULL,

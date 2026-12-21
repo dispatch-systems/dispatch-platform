@@ -103,3 +103,7 @@ pub(crate) fn standings(
         rows,
     })
 }
+
+#[cfg(test)]
+#[path = "../../tests/backend/daily.rs"]
+mod tests;
