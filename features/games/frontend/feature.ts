@@ -2,7 +2,6 @@ import { createElement, lazy } from 'react';
 import { Gamepad2 } from 'lucide-react';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import type { FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
-import { gamesLibraryUrl } from '../api/client.js';
 
 // Games's frontend manifest, loaded up front: it stays small and loads the rest lazily.
 
@@ -17,6 +16,11 @@ const GamesPage = lazy(() => loadPage().then((module) => ({ default: module.Game
 
 export const feature: FrontendFeature = {
   name: 'games',
+  replies: () => import('../api/runtime.js'),
+  cache: {
+    write: (write, url) =>
+      write.startsWith('/api/dsp/games/') ? url.startsWith('/api/dsp/games') : undefined,
+  },
   routes: [
     {
       id: 'games',
@@ -28,9 +32,6 @@ export const feature: FrontendFeature = {
       permission: ({ view }) => can(view, 'games.play'),
       preload: loadPage,
       render: ({ view }) => createElement(GamesPage, { key: view.token, view }),
-      prefetch: ({ view, warm }) => {
-        if (can(view, 'games.play')) warm([gamesLibraryUrl]);
-      },
     },
   ],
 };

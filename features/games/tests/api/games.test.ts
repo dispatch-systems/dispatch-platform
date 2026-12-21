@@ -141,6 +141,21 @@ test("Wordy's leaderboard shows those who may play a player's name, DSP and scor
   );
   assert.equal(theirs(seen).length, 1);
 
+  // Both sign-ins now see the member's completed game and the same ranked row.
+  const linked = await owner.post('/api/auth/security/link/add', {
+    dspId: north.id,
+    email: demo.member,
+    password: demo.password,
+  });
+  assert.equal(linked.status, 200, linked.body);
+  await owner.select(north.id);
+  const saved: Wordy = await owner.read('/api/dsp/games/wordy/today');
+  assert.equal(saved.outcome, 'missed');
+  assert.deepEqual(saved, await member.read('/api/dsp/games/wordy/today'));
+  assert.equal(theirs(await owner.read(all))[0]?.you, true);
+
+  await owner.post('/api/auth/security/link/remove');
+  await owner.select(north.id);
   assert.equal((await owner.post(`/api/dsp/members/${memberId}`, { role: null })).status, 200);
   await owner.select(north.id);
   assert.deepEqual(theirs(await owner.read(all)), []);

@@ -34,8 +34,8 @@ pub struct Ranking<'a> {
     pub days: Option<(&'a str, &'a str)>,
     /// Whether only days that are over count, as on today's.
     pub over: bool,
-    /// The DSP whose players alone are ranked; none for every DSP's.
-    pub within: Option<&'a str>,
+    /// Participating DSPs keyed by ID.
+    pub within: &'a HashMap<String, String>,
     /// The day before today, which a streak must reach to still run.
     pub yesterday: &'a str,
     /// The member asking, listed wherever they stand.
@@ -199,13 +199,13 @@ impl WordyStore for Store {
         let scored = match ranking.days {
             None => format!(
                 "SELECT dsp_id, user_id, name, points, {STREAK} AS streak \
-                 FROM games_wordy_players p WHERE ranked=1 AND (?4='' OR dsp_id=?4)"
+                 FROM games_wordy_players p WHERE ranked=1 AND dsp_id IN (SELECT key FROM json_each(?4))"
             ),
             Some(_) => format!(
                 "SELECT p.dsp_id, p.user_id, p.name, sum(coalesce(d.points,0)) AS points, \
                  {STREAK} AS streak \
                  FROM games_wordy_plays d JOIN games_wordy_players p USING (dsp_id,user_id) \
-                 WHERE p.ranked=1 AND (?4='' OR p.dsp_id=?4) AND d.day BETWEEN ?1 AND ?2 {over} \
+                 WHERE p.ranked=1 AND p.dsp_id IN (SELECT key FROM json_each(?4)) AND d.day BETWEEN ?1 AND ?2 {over} \
                  GROUP BY p.dsp_id, p.user_id",
                 over = if ranking.over {
                     "AND d.points IS NOT NULL"
@@ -228,7 +228,7 @@ impl WordyStore for Store {
                 first,
                 last,
                 ranking.yesterday,
-                ranking.within.unwrap_or_default(),
+                serde_json::to_string(ranking.within)?,
                 ranking.dsp,
                 ranking.user,
                 LISTED

@@ -293,3 +293,37 @@
     transition: none !important;
   }
 }
+
+/* A phone held sideways has room for the keys alongside the board. */
+@media (min-width: 540px) and (max-height: 520px) {
+  .wordy {
+    --cell: clamp(32px, (100vh - 50px) / 6, min(58px, 6vw));
+    display: grid;
+    grid-template-columns: auto minmax(0, 520px);
+    grid-template-rows: auto auto;
+    align-content: safe center;
+    gap: 8px 18px;
+  }
+  .wordy-board {
+    grid-column: 1;
+    grid-row: 1 / 3;
+  }
+  .wordy-said {
+    align-self: end;
+  }
+  .wordy-keys {
+    align-self: start;
+    margin-top: 0;
+  }
+}
+
+@media (max-width: 539px) and (max-height: 559px) {
+  .wordy {
+    --apart: 0px;
+    gap: 10px;
+  }
+  .wordy-keys button.wide {
+    font-size: 10px;
+    flex-grow: 1.85;
+  }
+}

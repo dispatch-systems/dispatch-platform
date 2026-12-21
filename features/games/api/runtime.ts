@@ -1,0 +1,65 @@
+import { z } from 'zod/mini';
+import { count, text, type Replies } from '../../../core/foundation/api/runtime.js';
+import type { GamesLibrary } from './generated/GamesLibrary.js';
+import type { Introduction } from './generated/Introduction.js';
+import type { Wordy } from './generated/Wordy.js';
+import type { WordyLeaderboard } from './generated/WordyLeaderboard.js';
+
+const library = z.object({
+  games: z.array(z.object({ id: text, name: text, introduced: z.boolean() })),
+}) satisfies z.ZodMiniType<GamesLibrary>;
+const introduction = z.object({ first: z.boolean() }) satisfies z.ZodMiniType<Introduction>;
+const word = text.check(z.regex(/^[a-z]{5}$/));
+const guess = z.object({
+  word,
+  marks: z
+    .array(z.enum(['right', 'elsewhere', 'absent']))
+    .check(z.refine((marks) => marks.length === 5)),
+});
+const day = z
+  .object({
+    day: text.check(
+      z.refine((value) => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+        const date = new Date(value);
+        return Number.isFinite(date.getTime()) && date.toISOString().startsWith(value);
+      }),
+    ),
+    limit: z.literal(6),
+    guesses: z.array(guess).check(z.maxLength(6)),
+    outcome: z.enum(['playing', 'solved', 'missed']),
+    answer: z.nullable(word),
+  })
+  .check(
+    z.refine(({ guesses, outcome, answer, limit }) => {
+      if (outcome === 'playing') return answer === null && guesses.length < limit;
+      if (!answer) return false;
+      return outcome === 'solved' ? guesses.at(-1)?.word === answer : guesses.length === limit;
+    }),
+  ) satisfies z.ZodMiniType<Wordy>;
+
+const leaderboard = z.object({
+  mine: z.object({ streak: count, bestStreak: count, played: count, points: count }),
+  rows: z.array(
+    z.object({
+      rank: count,
+      name: text,
+      dsp: text,
+      points: count,
+      streak: count,
+      you: z.boolean(),
+    }),
+  ),
+}) satisfies z.ZodMiniType<WordyLeaderboard>;
+
+export const replies: Replies = (route, method) => {
+  if (method === 'GET') {
+    if (route === '/api/dsp/games') return library;
+    if (route === '/api/dsp/games/wordy/today') return day;
+    if (route === '/api/dsp/games/wordy/leaderboard') return leaderboard;
+  } else {
+    if (route === '/api/dsp/games/introduced') return introduction;
+    if (route === '/api/dsp/games/wordy/guess') return day;
+  }
+  return undefined;
+};

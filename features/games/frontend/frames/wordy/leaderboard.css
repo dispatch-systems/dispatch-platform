@@ -22,6 +22,7 @@
 .wordy-leaderboard dt {
   color: var(--muted-foreground);
   font-size: 12px;
+  text-align: center;
 }
 .wordy-leaderboard dd {
   min-height: 26px;
