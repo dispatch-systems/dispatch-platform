@@ -185,3 +185,49 @@ pub struct HueyRound {
     pub target: String,
     pub points: u8,
 }
+
+/// A player's Vault board. Only a finished board discloses the combination.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct Vault {
+    pub streak: usize,
+    /// Today's My DSP rank, only for a finished, ranked player.
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub rank: Option<i64>,
+    /// Next Pacific midnight in Unix milliseconds.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub resets_at: i64,
+    pub day: String,
+    pub number: usize,
+    pub limit: usize,
+    pub hint_limit: usize,
+    pub guesses: Vec<VaultGuess>,
+    pub hints: Vec<String>,
+    pub answer: Option<String>,
+    pub points: Option<usize>,
+    /// Opaque local draft namespace, separate for each member at each DSP.
+    pub draft_key: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct VaultGuess {
+    pub code: String,
+    pub placed: usize,
+    pub misplaced: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct VaultStats {
+    pub mine: GameStanding,
+    pub opened: usize,
+    pub without_hints: usize,
+    pub best: Option<usize>,
+    pub hints: usize,
+}

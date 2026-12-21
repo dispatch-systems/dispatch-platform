@@ -1,0 +1,156 @@
+.daily-result {
+  grid-area: result;
+  display: grid;
+  gap: 14px;
+  width: 100%;
+}
+.daily-result dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 12px 0;
+  margin: 0;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.daily-result dl > div {
+  display: grid;
+  grid-template: 'icon value' 25px 'label label' auto / auto auto;
+  justify-content: center;
+  align-items: center;
+  justify-items: center;
+  gap: 3px;
+}
+.daily-result dl > div + div {
+  border-left: 1px solid var(--border);
+}
+.daily-result dt {
+  display: contents;
+}
+.daily-result dt span {
+  grid-area: label;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.daily-result dt svg {
+  grid-area: icon;
+  margin-right: 2px;
+  justify-self: end;
+  color: var(--primary);
+}
+.daily-result div:nth-child(2) dt svg {
+  color: #c05411;
+}
+[data-theme='dark'] .daily-result div:nth-child(2) dt svg {
+  color: #ffa567;
+}
+.daily-result div:nth-child(3) dt svg {
+  color: var(--warning);
+}
+.daily-result dd {
+  grid-area: value;
+  margin: 0;
+  font-size: 20px;
+  font-weight: 670;
+  letter-spacing: -0.03em;
+}
+.daily-result dd button {
+  display: none;
+}
+.daily-result dl > div:has(.unranked) dt svg {
+  display: none;
+}
+.daily-result dd .unranked {
+  font-size: 13px;
+}
+.daily-actions {
+  display: flex;
+  gap: 8px;
+}
+.daily-actions button {
+  flex: 1;
+  padding: 8px 6px;
+  min-height: 43px;
+  font-weight: 580;
+}
+.daily-countdown {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.daily-countdown b {
+  color: var(--foreground);
+  font-weight: 600;
+}
+@media (max-width: 360px) {
+  .daily-actions button {
+    font-size: 12px;
+    gap: 5px;
+  }
+  .daily-result dd {
+    font-size: 16px;
+  }
+  .daily-result dt span {
+    font-size: 11px;
+  }
+}
+@media (min-width: 596px), (min-width: 540px) and (max-height: 420px) {
+  .daily-actions button + button,
+  .daily-result dd span {
+    display: none;
+  }
+  .daily-result {
+    align-self: start;
+    gap: 17px;
+  }
+  .daily-result dl {
+    background: transparent;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0;
+  }
+  .daily-result dl > div {
+    display: flex;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+    padding: 12px 0;
+  }
+  .daily-result dl > div + div {
+    border-left: 0;
+  }
+  .daily-result dt {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    color: var(--muted-foreground);
+    font-weight: 500;
+  }
+  .daily-result dl > div:has(.unranked) dt svg {
+    display: block;
+  }
+  .daily-result dt span {
+    font-size: 14px;
+  }
+  .daily-result dd {
+    font-size: 15px;
+  }
+  .daily-result dd button {
+    display: flex;
+    min-height: 0;
+    background: none;
+    border: 0;
+    color: var(--primary);
+    font: inherit;
+    gap: 3px;
+    padding: 0;
+  }
+}
+@media (min-width: 540px) and (max-height: 420px) {
+  .daily-result dl > div {
+    padding: 7px 0;
+  }
+  .daily-result {
+    row-gap: 10px;
+  }
+}

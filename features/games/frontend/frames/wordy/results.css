@@ -36,91 +36,6 @@
 .wordy-medal {
   display: none;
 }
-.wordy-result {
-  grid-area: result;
-  display: grid;
-  gap: 14px;
-  width: 100%;
-}
-.wordy-result dl {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  padding: 12px 0;
-  margin: 0;
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-.wordy-result dl > div {
-  display: grid;
-  grid-template: 'icon value' 25px 'label label' auto / auto auto;
-  justify-content: center;
-  align-items: center;
-  justify-items: center;
-  gap: 3px;
-}
-.wordy-result dl > div + div {
-  border-left: 1px solid var(--border);
-}
-.wordy-result dt {
-  display: contents;
-}
-.wordy-result dt span {
-  grid-area: label;
-  color: var(--muted-foreground);
-  font-size: 12px;
-}
-.wordy-result dt svg {
-  grid-area: icon;
-  margin-right: 2px;
-  justify-self: end;
-}
-.wordy-result dt svg {
-  color: var(--primary);
-}
-.wordy-result div:nth-child(2) dt svg {
-  color: var(--wordy-flame);
-}
-.wordy-result div:nth-child(3) dt svg {
-  color: var(--warning);
-}
-.wordy-result dd {
-  grid-area: value;
-  margin: 0;
-  font-size: 20px;
-  font-weight: 670;
-  letter-spacing: -0.03em;
-}
-.wordy-result dd button {
-  display: none;
-}
-.wordy-result dl > div:has(.unranked) dt svg {
-  display: none;
-}
-.wordy-result dd .unranked {
-  font-size: 13px;
-}
-.wordy-actions {
-  display: flex;
-  gap: 8px;
-}
-.wordy-actions button {
-  flex: 1;
-  padding: 8px 6px;
-  min-height: 43px;
-  font-weight: 580;
-}
-@media (max-width: 360px) {
-  .wordy-actions button {
-    font-size: 12px;
-    gap: 5px;
-  }
-  .wordy-result dd {
-    font-size: 16px;
-  }
-  .wordy-result dt span {
-    font-size: 11px;
-  }
-}
 @media (min-width: 596px), (min-width: 540px) and (max-height: 420px) {
   .wordy.wordy-finished {
     --cell: clamp(32px, (100vh - 60px) / 6, min(8vw, 58px));
@@ -133,9 +48,7 @@
   .wordy-heading {
     align-self: end;
   }
-  .wordy-heading strong svg,
-  .wordy-actions button + button,
-  .wordy-result dd span {
+  .wordy-heading strong svg {
     display: none;
   }
   .wordy-medal {
@@ -154,60 +67,12 @@
     top: 1px;
     color: var(--warning);
   }
-  .wordy-result {
-    align-self: start;
-    gap: 17px;
-  }
-  .wordy-result dl {
-    background: transparent;
-    grid-template-columns: minmax(0, 1fr);
-    padding: 0;
-  }
-  .wordy-result dl > div {
-    display: flex;
-    justify-content: space-between;
-    border-bottom: 1px solid var(--border);
-    padding: 12px 0;
-  }
-  .wordy-result dl > div + div {
-    border-left: 0;
-  }
-  .wordy-result dt {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    color: var(--muted-foreground);
-    font-weight: 500;
-  }
-  .wordy-result dl > div:has(.unranked) dt svg {
-    display: block;
-  }
-  .wordy-result dt span {
-    font-size: 14px;
-  }
-  .wordy-result dd {
-    font-size: 15px;
-  }
-  .wordy-result dd button {
-    display: flex;
-    min-height: 0;
-    background: none;
-    border: 0;
-    color: var(--primary);
-    font: inherit;
-    gap: 3px;
-    padding: 0;
-  }
 }
 @media (min-width: 540px) and (max-height: 420px) {
   .wordy-medal {
     display: none;
   }
-  .wordy-result dl > div {
-    padding: 7px 0;
-  }
-  .wordy.wordy-finished,
-  .wordy-result {
+  .wordy.wordy-finished {
     row-gap: 10px;
   }
 }

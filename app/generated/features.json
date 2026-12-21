@@ -993,7 +993,12 @@
         "GET /api/dsp/games/huey/today",
         "POST /api/dsp/games/huey/guess",
         "POST /api/dsp/games/huey/report",
-        "GET /api/dsp/games/huey/leaderboard"
+        "GET /api/dsp/games/huey/leaderboard",
+        "GET /api/dsp/games/vault/today",
+        "POST /api/dsp/games/vault/guess",
+        "POST /api/dsp/games/vault/hint",
+        "GET /api/dsp/games/vault/stats",
+        "GET /api/dsp/games/vault/leaderboard"
       ],
       "exposes": [],
       "env": [],
@@ -1010,6 +1015,9 @@
         "games_huey_players",
         "games_huey_plays",
         "games_huey_reports",
+        "games_vault_days",
+        "games_vault_players",
+        "games_vault_plays",
         "games_wordy_days",
         "games_wordy_players",
         "games_wordy_plays"

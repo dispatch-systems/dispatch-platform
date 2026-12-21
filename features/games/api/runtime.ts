@@ -89,7 +89,11 @@ export const replies: Replies = (route, method) => {
     if (route === '/api/dsp/games') return library;
     if (route === '/api/dsp/games/huey/today') return huey;
     if (route === '/api/dsp/games/wordy/today') return day;
-    if (route === '/api/dsp/games/wordy/leaderboard' || route === '/api/dsp/games/huey/leaderboard')
+    if (
+      route === '/api/dsp/games/wordy/leaderboard' ||
+      route === '/api/dsp/games/huey/leaderboard' ||
+      route === '/api/dsp/games/vault/leaderboard'
+    )
       return leaderboard;
   } else {
     if (route === '/api/dsp/games/introduced') return introduction;

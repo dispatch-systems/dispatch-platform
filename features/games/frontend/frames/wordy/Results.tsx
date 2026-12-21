@@ -1,14 +1,5 @@
-import { Countdown } from '../../game/Countdown.js';
-import {
-  CalendarCheck2,
-  ChevronRight,
-  CircleCheck,
-  Flame,
-  Share2,
-  Sparkle,
-  Trophy,
-  Star,
-} from 'lucide-react';
+import { CalendarCheck2, CircleCheck, Sparkle, Trophy } from 'lucide-react';
+import { DailyResult } from '../../game/DailyResult.js';
 import type { Wordy } from '../../../api/generated/Wordy.js';
 import type { GameServer } from '../../game/index.js';
 import { shareResult } from './board.js';
@@ -28,7 +19,6 @@ export function Results({
 }) {
   const score = day.result;
   if (!score) return null;
-  const rank = score.rank ? '#' + score.rank : 'Unranked';
   const won = day.outcome === 'solved';
   return (
     <>
@@ -59,63 +49,14 @@ export function Results({
           )}
         </strong>
       </div>
-      <div className="wordy-result">
-        <dl>
-          <div>
-            <dt>
-              <Star size={17} />
-              <span>Points</span>
-            </dt>
-            <dd>{score.points ? '+' + score.points : 0}</dd>
-          </div>
-          <div>
-            <dt>
-              <Flame size={17} />
-              <span>Streak</span>
-            </dt>
-            <dd>
-              {score.streak} {score.streak === 1 ? 'day' : 'days'}
-            </dd>
-          </div>
-          <div>
-            <dt>
-              <Trophy size={17} />
-              <span>DSP rank</span>
-            </dt>
-            <dd>
-              <span className={score.rank ? undefined : 'unranked'}>{rank}</span>
-              <button
-                type="button"
-                onClick={() => server.leaderboard()}
-                aria-label={`${rank}, today's DSP leaderboard`}
-              >
-                {rank}
-                <ChevronRight size={15} />
-              </button>
-            </dd>
-          </div>
-        </dl>
-        {retry && (
-          <button type="button" onClick={retry}>
-            Retry loading
-          </button>
-        )}
-        <div className="wordy-actions">
-          <button
-            type="button"
-            className="primary"
-            onClick={() => server.share(shareResult(day, contrast))}
-          >
-            <Share2 size={17} />
-            Share result
-          </button>
-          <button type="button" onClick={() => server.leaderboard()}>
-            <Trophy size={17} />
-            Leaderboard
-          </button>
-        </div>
-        <Countdown game="Wordy" reset={day.resetsAt} />
-      </div>
+      <DailyResult
+        game="Wordy"
+        resetsAt={day.resetsAt}
+        score={score}
+        share={shareResult(day, contrast)}
+        server={server}
+        retry={retry}
+      />
     </>
   );
 }

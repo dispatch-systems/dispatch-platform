@@ -2,7 +2,7 @@
 //! behind them, so each leaderboard has every DSP's players on it, streaks and ties among them.
 use super::{
     daily::{Game, Turn, day_before, today},
-    huey,
+    huey, vault,
     wordy::{GUESSES, answer, points},
 };
 use dispatch_core::{Result, db::Store, foundation::crypto};
@@ -65,6 +65,21 @@ pub(crate) fn demo(db: &Store, dsp: &str, _timezone: &str) -> Result<()> {
                     before: &[],
                     after: &colors,
                     points: Some(total),
+                },
+            )?;
+            let (play, score) = vault::demo_play(db, day, guesses, solved)?;
+            Game::Vault.keep_turn(
+                db,
+                &Turn {
+                    dsp,
+                    user: &user,
+                    name,
+                    ranked: true,
+                    day,
+                    yesterday: &yesterday,
+                    before: &[],
+                    after: &[play],
+                    points: score,
                 },
             )?;
             let word = answer(db, day)?;

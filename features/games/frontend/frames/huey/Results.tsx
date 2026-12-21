@@ -3,7 +3,7 @@ import { useState, type ReactNode } from 'react';
 import type { Huey } from '../../../api/generated/Huey.js';
 import type { HueyResult } from '../../../api/generated/HueyResult.js';
 import type { GameServer } from '../../game/index.js';
-import { Countdown } from '../../game/Countdown.js';
+import { Countdown } from '../../game/DailyResult.js';
 import './results.css';
 
 type Props = {

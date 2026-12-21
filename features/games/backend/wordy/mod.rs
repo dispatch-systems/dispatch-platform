@@ -118,10 +118,9 @@ fn played(db: &Store, day: String, guessed: Vec<String>) -> Result<Wordy> {
     } else {
         WordyOutcome::Playing
     };
-    let resets_at = super::daily::reset(&day)?;
     Ok(Wordy {
         number: db.wordy_number(&day)?,
-        resets_at,
+        resets_at: super::daily::resets_at(&day)?,
         result: None,
         day,
         limit: GUESSES,

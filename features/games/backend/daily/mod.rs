@@ -22,8 +22,8 @@ pub(crate) fn today() -> Result<String> {
     Ok(clock::today(&clock::zone(ZONE)?).to_string())
 }
 
-/// Midnight after the puzzle, including days on which daylight saving changes.
-pub(super) fn reset(day: &str) -> Result<i64> {
+/// The next Pacific midnight, including on days with a daylight saving change.
+pub(crate) fn resets_at(day: &str) -> Result<i64> {
     let tomorrow = clock::date(day)?
         .tomorrow()
         .map_err(|_| Error::new("invalid_date", 400))?;

@@ -1,7 +1,7 @@
 //! Games's endpoints, each registered with its path and access. The server checks the
 //! session and the permission before a handler runs.
 use super::types::{Game, GamesLibrary, Introduction};
-use crate::backend::{DOMAIN, GAMES, daily, huey, introduced::IntroducedStore, wordy};
+use crate::backend::{DOMAIN, GAMES, daily, huey, introduced::IntroducedStore, vault, wordy};
 use dispatch_core::{
     Result,
     db::Store,
@@ -55,6 +55,30 @@ pub fn routes() -> Vec<Route> {
         read("/api/dsp/games/huey/leaderboard", PLAY, |db, c, input| {
             leaderboard(db, c, input, daily::Game::Huey)
         }),
+        read("/api/dsp/games/vault/today", PLAY, |db, c, _| {
+            Reply::of(&vault::board(db, c, None)?)
+        }),
+        write("/api/dsp/games/vault/guess", PLAY, |db, c, input| {
+            v::fields(&input.body, &["day", "turn", "code"])?;
+            vault_turn(
+                db,
+                c,
+                input,
+                vault::Action::Guess(v::text(&input.body, "code", 4, 4)?),
+            )
+        })
+        .changes(DOMAIN),
+        write("/api/dsp/games/vault/hint", PLAY, |db, c, input| {
+            v::fields(&input.body, &["day", "turn"])?;
+            vault_turn(db, c, input, vault::Action::Hint)
+        })
+        .changes(DOMAIN),
+        read("/api/dsp/games/vault/stats", PLAY, |db, c, _| {
+            Reply::of(&vault::statistics(db, c)?)
+        }),
+        read("/api/dsp/games/vault/leaderboard", PLAY, |db, c, input| {
+            leaderboard(db, c, input, daily::Game::Vault)
+        }),
     ]
 }
 
@@ -100,6 +124,11 @@ fn guess(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     )?)
 }
 
+fn vault_turn(db: &Store, c: &Member, input: &Input, action: vault::Action<'_>) -> Result<Reply> {
+    let turn = v::integer(&input.body, "turn", 0, 9)? as usize;
+    let day = v::text(&input.body, "day", 10, 10)?;
+    Reply::of(&vault::board(db, c, Some((day, turn, action)))?)
+}
 fn leaderboard(db: &Store, c: &Member, input: &Input, game: daily::Game) -> Result<Reply> {
     v::fields(&input.query, &["period", "scope"])?;
     let period = match v::choice(&input.query, "period", &["today", "month", "all"])? {

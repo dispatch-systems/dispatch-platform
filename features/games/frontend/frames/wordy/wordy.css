@@ -9,7 +9,6 @@
   --absent: var(--muted-foreground);
   --absent-letter: #fff;
   --key: var(--border);
-  --wordy-flame: #c05411;
 }
 .wordy {
   /* How far the keys stand from the board: well apart, less so in a short frame. */
@@ -32,7 +31,6 @@
   --absent: #2b3443;
   --absent-letter: #c6cedb;
   --key: var(--input);
-  --wordy-flame: #ffa567;
 }
 .wordy-board {
   display: grid;

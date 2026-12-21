@@ -23,6 +23,9 @@ CREATE TABLE games_huey_days ( day TEXT NOT NULL, turn INTEGER NOT NULL, name TE
 CREATE TABLE games_huey_players ( dsp_id TEXT NOT NULL REFERENCES dsps(id) ON DELETE CASCADE, user_id TEXT NOT NULL, name TEXT NOT NULL, ranked INTEGER NOT NULL CHECK (ranked IN (0, 1)), played INTEGER NOT NULL DEFAULT 0, points INTEGER NOT NULL DEFAULT 0, streak INTEGER NOT NULL DEFAULT 0, best_streak INTEGER NOT NULL DEFAULT 0, solved_on TEXT, PRIMARY KEY (dsp_id, user_id) ) WITHOUT ROWID;
 CREATE TABLE games_huey_plays ( dsp_id TEXT NOT NULL REFERENCES dsps(id) ON DELETE CASCADE, user_id TEXT NOT NULL, day TEXT NOT NULL, guesses TEXT NOT NULL, points INTEGER, PRIMARY KEY (dsp_id, user_id, day) ) WITHOUT ROWID;
 CREATE TABLE games_huey_reports ( dsp_id TEXT NOT NULL, user_id TEXT NOT NULL, day TEXT NOT NULL, turn INTEGER NOT NULL, PRIMARY KEY (dsp_id, user_id, day, turn), FOREIGN KEY (dsp_id, user_id, day) REFERENCES games_huey_plays ON DELETE CASCADE, FOREIGN KEY (day, turn) REFERENCES games_huey_days ON DELETE CASCADE ) WITHOUT ROWID;
+CREATE TABLE games_vault_days ( number INTEGER PRIMARY KEY, day TEXT NOT NULL UNIQUE, code TEXT NOT NULL );
+CREATE TABLE games_vault_players ( dsp_id TEXT NOT NULL REFERENCES dsps(id) ON DELETE CASCADE, user_id TEXT NOT NULL, name TEXT NOT NULL, ranked INTEGER NOT NULL CHECK (ranked IN (0, 1)), played INTEGER NOT NULL DEFAULT 0, points INTEGER NOT NULL DEFAULT 0, streak INTEGER NOT NULL DEFAULT 0, best_streak INTEGER NOT NULL DEFAULT 0, solved_on TEXT, PRIMARY KEY (dsp_id, user_id) ) WITHOUT ROWID;
+CREATE TABLE games_vault_plays ( dsp_id TEXT NOT NULL REFERENCES dsps(id) ON DELETE CASCADE, user_id TEXT NOT NULL, day TEXT NOT NULL, guesses TEXT NOT NULL, points INTEGER, PRIMARY KEY (dsp_id, user_id, day) ) WITHOUT ROWID;
 CREATE TABLE games_wordy_days ( day TEXT PRIMARY KEY, word TEXT NOT NULL );
 CREATE TABLE games_wordy_players ( dsp_id TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT NOT NULL, ranked INTEGER NOT NULL CHECK (ranked IN (0, 1)), played INTEGER NOT NULL DEFAULT 0, points INTEGER NOT NULL DEFAULT 0, streak INTEGER NOT NULL DEFAULT 0, best_streak INTEGER NOT NULL DEFAULT 0, solved_on TEXT, PRIMARY KEY (dsp_id, user_id) ) WITHOUT ROWID;
 CREATE TABLE games_wordy_plays ( dsp_id TEXT NOT NULL, user_id TEXT NOT NULL, day TEXT NOT NULL, guesses TEXT NOT NULL, points INTEGER, PRIMARY KEY (dsp_id, user_id, day) ) WITHOUT ROWID;
@@ -74,6 +77,7 @@ CREATE UNIQUE INDEX demo_requests_reply_token ON demo_requests(reply_token) WHER
 CREATE UNIQUE INDEX dsps_code ON dsps(code);
 CREATE UNIQUE INDEX dsps_custom_id ON dsps(custom_id);
 CREATE INDEX games_huey_plays_day ON games_huey_plays (day);
+CREATE INDEX games_vault_plays_day ON games_vault_plays (day);
 CREATE INDEX games_wordy_plays_day ON games_wordy_plays (day);
 CREATE INDEX invitations_dsp_owner ON invitations(dsp_id,role,expires_at DESC) WHERE used_at IS NULL;
 CREATE INDEX invitations_expiry ON invitations(expires_at);

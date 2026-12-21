@@ -66,7 +66,7 @@ fn board(
             "SELECT count(*) FROM games_huey_days WHERE turn=0 AND day<=?",
             [&day],
         )?,
-        resets_at: daily::reset(&day)?,
+        resets_at: daily::resets_at(&day)?,
         result,
         day,
         name: colors.get(rounds.len()).map(|c| c.name.clone()),

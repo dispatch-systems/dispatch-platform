@@ -158,3 +158,28 @@ SELECT name, hex, count(*) AS reports
 FROM games_huey_reports JOIN games_huey_days USING (day, turn)
 GROUP BY name, hex ORDER BY reports DESC, name;
 ```
+
+## Vault
+
+The same four distinct digits for every DSP each Pacific day, including a possible leading
+zero. Six attempts. Each gets counts of placed and misplaced digits, never which ones.
+Only a finished board includes the answer. A solve scores ten less one per miss and two
+per hint, at least one. A miss on the last attempt scores zero. Finishing by solving or
+using all six guesses extends the streak. An unfinished or skipped day breaks it at Pacific
+midnight. The final board shows the code, score, streak, today's My DSP rank and a countdown
+to that reset. Shared results include only the puzzle number, attempt count, feedback totals,
+points and hint count. Ranking periods, DSP scope and player removal work as in Wordy.
+
+- All routes require `games.play`. Under `/api/dsp/games/vault/`, `GET today` returns the
+  current board. `POST guess` sends the code, day and turn. `POST hint` sends day and turn.
+  The turn counts guesses and hints together, so a stale or retried write spends nothing.
+  A first guess or hint starts the player's day. `GET stats` returns personal statistics
+  and `GET leaderboard` takes the same period and scope as Wordy's.
+- The platform stores each day's numbered combination in `games_vault_days`, the player's
+  guesses and hint facts as JSON and final score in `games_vault_plays`, and the player's
+  public name and totals in `games_vault_players`. The browser keeps only the unfinished
+  code under a member- and DSP-specific key for the current day and attempt.
+- Each requested hint filters the 5,040 combinations by prior feedback and paid hints.
+  Prefer a different kind that divides the remaining possibilities roughly in half.
+  Choose randomly among comparable facts. Never charge for a redundant hint, a fourth
+  hint or reopening one already used.
