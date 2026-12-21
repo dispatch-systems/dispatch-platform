@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { parseApiResponse } from '../../../../core/shell/frontend/runtime/replies.js';
 import { mutationAffects } from '../../../../core/shell/frontend/runtime/data-policy.js';
 import { installFeatures } from '../../../../core/shell/frontend/runtime/slots.js';
 import { feature } from '../../frontend/feature.js';
@@ -39,4 +40,23 @@ test('a Wordy guess leaves unrelated dashboard reads alone', () => {
   const guess = '/api/dsp/games/wordy/guess';
   assert.equal(mutationAffects(guess, '/api/dsp/games/wordy/today'), true);
   assert.equal(mutationAffects(guess, '/api/dsp/timecards'), false);
+});
+
+test('a board must have a real date and a mark for every letter', async () => {
+  installFeatures([feature]);
+  const board = {
+    day: '2028-02-29',
+    limit: 6,
+    guesses: [guess('crane', ['right', 'right', 'right', 'right', 'right'])],
+    outcome: 'solved',
+    answer: 'crane',
+  };
+  const read = (value: unknown) => parseApiResponse('/api/dsp/games/wordy/today', 'GET', value);
+  assert.deepEqual(await read(board), board);
+  for (const day of ['2027-02-29', '2028-13-01', '2028-2-1'])
+    await assert.rejects(read({ ...board, day }), /invalid_api_response/);
+  await assert.rejects(
+    read({ ...board, guesses: [guess('crane', ['right'])] }),
+    /invalid_api_response/,
+  );
 });
