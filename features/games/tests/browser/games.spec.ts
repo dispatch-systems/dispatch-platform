@@ -253,3 +253,28 @@ test('an open leaderboard picks up a guess that was still on its way', async ({ 
   release();
   await expect(played).toHaveText('1');
 });
+
+test('reconnecting keeps a draft until a competing board advances the same turn', async ({
+  page,
+}) => {
+  const game = await openWordy(page);
+  const enter = game.getByRole('button', { name: 'Enter' });
+  await expect(enter).toBeEnabled();
+  await page.context().setOffline(true);
+  await page.keyboard.type('slate');
+  await enter.click();
+  await expect(game.getByRole('button', { name: 'Retry loading' })).toBeVisible();
+  await page.context().setOffline(false);
+  await expect(game.getByRole('button', { name: 'Retry loading' })).toBeHidden();
+  await expect(game.getByRole('img', { name: /^[slate]$/ })).toHaveCount(5);
+  const second = await page.context().newPage();
+  await second.goto(page.url());
+  const other = second.frameLocator('iframe[title="Wordy"]');
+  for (const name of 'crane') await other.getByRole('button', { name, exact: true }).click();
+  await other.getByRole('button', { name: 'Enter' }).click();
+  await expect(other.getByRole('img', { name: /^[crane], / })).toHaveCount(5);
+  await second.close();
+  await enter.click();
+  await expect(game.getByRole('img', { name: /^[crane], / })).toHaveCount(5);
+  await expect(game.getByRole('img', { name: 'empty' })).toHaveCount(25);
+});

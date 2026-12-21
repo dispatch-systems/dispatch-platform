@@ -316,3 +316,14 @@
     margin-top: 0;
   }
 }
+
+@media (max-width: 539px) and (max-height: 559px) {
+  .wordy {
+    --apart: 0px;
+    gap: 10px;
+  }
+  .wordy-keys button.wide {
+    font-size: 10px;
+    flex-grow: 1.85;
+  }
+}
