@@ -180,7 +180,17 @@ function Playing({
   );
   return (
     <>
-      <Header title={puzzle ? game.name + ' #' + puzzle : game.name}>
+      <Header
+        title={
+          puzzle ? (
+            <>
+              {game.name} <small className="games-puzzle">#{puzzle}</small>
+            </>
+          ) : (
+            game.name
+          )
+        }
+      >
         <div className="games-actions" data-game={game.id}>
           {game.id === 'wordy' && (
             <button

@@ -105,3 +105,10 @@
     padding-inline: 5px;
   }
 }
+.games-puzzle {
+  color: var(--muted-foreground);
+  font-size: 0.68em;
+  letter-spacing: normal;
+  font-weight: 520;
+  vertical-align: 0.09em;
+}

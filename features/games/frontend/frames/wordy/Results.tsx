@@ -101,7 +101,7 @@ export function Results({
               </span>
               <button
                 type="button"
-                onClick={server.leaderboard}
+                onClick={() => server.leaderboard()}
                 aria-label="Today's DSP leaderboard"
               >
                 {score.rank ? '#' + score.rank : 'Unranked'}
@@ -124,7 +124,7 @@ export function Results({
             <Share2 size={17} />
             Share result
           </button>
-          <button type="button" onClick={server.leaderboard}>
+          <button type="button" onClick={() => server.leaderboard()}>
             <Trophy size={17} />
             Leaderboard
           </button>
