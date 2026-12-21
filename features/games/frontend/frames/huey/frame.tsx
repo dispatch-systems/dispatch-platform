@@ -1,4 +1,4 @@
-import { Star } from 'lucide-react';
+import { Check, Flag, Star } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { Huey } from '../../../api/generated/Huey.js';
 import type { HueyRound } from '../../../api/generated/HueyRound.js';
@@ -6,7 +6,35 @@ import { GameRefused, type GameServer, startGame } from '../../game/index.js';
 import { Picker } from './Picker.js';
 import './huey.css';
 
-function Comparison({ round, last, next }: { round: HueyRound; last: boolean; next: () => void }) {
+const reportLabels = {
+  ready: 'Report color',
+  saving: 'Reporting…',
+  sent: 'Reported',
+  failed: 'Retry report',
+};
+
+function Comparison({
+  round,
+  last,
+  next,
+  report,
+}: {
+  round: HueyRound;
+  last: boolean;
+  next: () => void;
+  report: () => Promise<unknown>;
+}) {
+  const [flag, setFlag] = useState<keyof typeof reportLabels>('ready');
+  async function reportColor() {
+    setFlag('saving');
+    try {
+      await report();
+      setFlag('sent');
+    } catch {
+      setFlag('failed');
+    }
+  }
+  const Icon = flag === 'sent' ? Check : Flag;
   return (
     <div className="comparison">
       <h2>{round.name}</h2>
@@ -22,9 +50,21 @@ function Comparison({ round, last, next }: { round: HueyRound; last: boolean; ne
       <p className="score" role="status">
         {round.points} <small>/ 100</small>
       </p>
-      <button type="button" className="primary" onClick={next}>
-        {last ? 'View results' : 'Next color'}
-      </button>
+      <div className="actions">
+        <button type="button" className="primary" onClick={next} disabled={flag === 'saving'}>
+          {last ? 'View results' : 'Next color'}
+        </button>
+        <button
+          type="button"
+          className="report"
+          aria-live="polite"
+          disabled={flag === 'saving' || flag === 'sent'}
+          onClick={() => void reportColor()}
+        >
+          <Icon size={15} aria-hidden="true" />
+          {reportLabels[flag]}
+        </button>
+      </div>
     </div>
   );
 }
@@ -152,7 +192,12 @@ function HueyGame({ server }: { server: GameServer }) {
           </div>
         </div>
         {last ? (
-          <Comparison round={last} last={!name} next={() => setRevealed(false)} />
+          <Comparison
+            round={last}
+            last={!name}
+            next={() => setRevealed(false)}
+            report={() => server.send('report', { day: day.day, turn: rounds.length - 1 })}
+          />
         ) : name ? (
           <Picker
             key={day.day + '-' + number}

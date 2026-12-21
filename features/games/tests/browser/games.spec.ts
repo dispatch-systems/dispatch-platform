@@ -202,6 +202,12 @@ test('a cancelled Huey drag lets go, and a finished palette survives reopening t
     await reveal.click();
     await expect(game.locator('.pair code').first()).toHaveText(chosen);
     await expect(game.getByText('Target', { exact: true })).toBeVisible();
+    const report = game.getByRole('button', { name: 'Report color' });
+    await expect(report).toBeEnabled();
+    if (i === 0 || i === 4) {
+      await report.click();
+      await expect(game.getByRole('button', { name: 'Reported' })).toBeDisabled();
+    }
     await game.getByRole('button', { name: i === 4 ? 'View results' : 'Next color' }).click();
   }
   await expect(game.getByRole('img')).toHaveCount(10);

@@ -42,3 +42,28 @@ fn palettes_distinguish_colors_and_use_up_the_pool_before_repeating() {
         assert!(last.iter().any(|v| v.hex == c.hex));
     }
 }
+
+#[test]
+fn daily_targets_stay_close_to_published_names() {
+    use std::collections::HashMap;
+
+    let colors: HashMap<_, _> = include_str!("../../backend/huey/colors.txt")
+        .lines()
+        .map(|line| {
+            let (hex, name) = line.split_once(' ').unwrap();
+            (name, hex)
+        })
+        .collect();
+    for line in include_str!("../../tooling/huey-references.txt").lines() {
+        let (css, rest) = line.split_once(' ').unwrap();
+        let (survey, name) = rest.split_once(' ').unwrap();
+        if let Some(target) = colors.get(name) {
+            for guess in [css, survey].into_iter().filter(|s| *s != "-") {
+                assert!(
+                    score(guess, target).unwrap() >= 80,
+                    "{name}: reference #{guess} vs #{target}"
+                );
+            }
+        }
+    }
+}

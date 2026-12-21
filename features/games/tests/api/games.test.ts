@@ -166,6 +166,8 @@ test('Huey keeps one shared puzzle, reveals only guesses kept, and awards the co
   const { f, owner, member, north } = await setup();
   t.after(f.close);
   const base = '/api/dsp/games/huey';
+  const report = base + '/report';
+  assert.equal((await member.post(report, { day: '2026-01-01', turn: 0 })).status, 403);
   const board = base + '/leaderboard?period=today&scope=dsp';
   const today = base + '/today';
   const guess = base + '/guess';
@@ -196,6 +198,13 @@ test('Huey keeps one shared puzzle, reveals only guesses kept, and awards the co
   assert.deepEqual(saved, replies.find((r) => r.status === 200)!.value);
   assert.equal(saved.rounds[0]?.guess, '12AAFF');
   assert.equal(saved.rounds[0]?.name, first.name);
+  const flag = { day, turn: 0 };
+  assert.equal((await owner.post(report, flag)).status, 400);
+  assert.equal((await member.post(report, { ...flag, turn: 1 })).status, 400);
+  assert.equal((await member.post(report, { ...flag, hex: 'ABCDEF' })).status, 400);
+  assert.equal((await member.post(report, flag)).status, 200);
+  assert.equal((await member.post(report, flag)).status, 200);
+  assert.deepEqual(await member.read(today), saved);
   assert.deepEqual(await owner.read(today), first);
   assert.equal(
     ((await member.read(board)) as GameLeaderboard).rows.some((r) => r.you),

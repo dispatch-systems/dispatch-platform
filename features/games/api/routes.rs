@@ -41,6 +41,17 @@ pub fn routes() -> Vec<Route> {
             )?)
         })
         .changes(DOMAIN),
+        write("/api/dsp/games/huey/report", PLAY, |db, c, input| {
+            v::fields(&input.body, &["day", "turn"])?;
+            huey::report(
+                db,
+                c,
+                v::text(&input.body, "day", 10, 10)?,
+                v::integer(&input.body, "turn", 0, huey::ROUNDS as i64 - 1)? as usize,
+            )?;
+            Ok(Reply::ok())
+        })
+        .changes(DOMAIN),
         read("/api/dsp/games/huey/leaderboard", PLAY, |db, c, input| {
             leaderboard(db, c, input, daily::Game::Huey)
         }),

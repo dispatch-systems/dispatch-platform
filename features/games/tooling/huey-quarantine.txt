@@ -1,0 +1,139 @@
+family April Fool’s Red
+family Australian Mint
+reference Azure
+family Beefy Pink
+family Benikeshinezumi Purple
+family Bishop Red
+family Black Diamond Apple
+family Black Drop
+family Black Elder
+family Black Haze
+family Black Headed Gull
+family Black Mana
+family Black Pudding
+family Black Shadows
+family Black Squeeze
+family Blackberry Deep Red
+family Blue Cheese Olive
+reference Cadet Blue
+reference Camo Green
+reference Celery
+reference Chocolate
+family Christina Brown
+reference Cobalt
+reference Coffee
+family Colombo Red Mauve
+family Coral Coast
+family Crash Pink
+family Cyclamen Red
+lightness Dark Blackberry
+reference Dark Blue
+lightness Dark Forest
+reference Dark Grey
+lightness Dark Kettle Black
+lightness Dark Midnight Blue
+lightness,reference Dark Navy
+reference Dark Orange
+lightness Dark Prince
+reference Dark Seagreen
+lightness Dark Shamrock
+reference Dark Taupe
+reference Dark Turquoise
+reference Dark Violet
+reference Deep Sky Blue
+reference Deep Turquoise
+reference Denim
+reference Ecru
+family Edgy Green
+reference Electric Blue
+family Flirty Pink
+family Forest Fruit Red
+reference Forest Green
+spelling Fresh Water
+spelling Freshwater
+reference Frog Green
+family Grandiflora Rose
+family Grass Pink Orchid
+reference Green
+family Green Darner Tail
+reference Ice Blue
+reference Indian Red
+family Indigo Red
+family Jacaranda Pink
+reference Kiwi
+reference Lavender
+reference Lavender Blue
+reference Lawn Green
+family Lens Flare Pink
+reference Light Grass Green
+lightness,reference Light Khaki
+lightness Light Lavender Blush
+lightness Light Mauve
+lightness Light Pale Pearl
+reference Light Sage
+family Light Shōchi Black
+lightness Light Vanilla Ice
+reference Light Yellow
+reference Lime Green
+reference Magenta
+family Magenta Red
+family Magenta Red Lips
+reference Mahogany
+reference Mauve
+reference Medium Blue
+reference Mint
+reference Mint Green
+family Moegi Green
+family Newport Grey
+family Obsidian Red
+reference Ocean
+family Old Gungeon Red
+reference Pale Green
+reference Pale Mauve
+family Paris Mint
+family Parma Plum Red
+family Peach Buff
+reference Pig Pink
+family Pink Illusion
+family Pink OCD
+reference Plum
+family Princess Peach
+reference Puce
+family Punk Rock Pink
+family Purple Earth
+family Purple Statement
+family Purple Thorn
+family Purpurite Red
+family Red Cabbage
+family Red Onion
+reference Red Purple
+family Retro Lime
+reference Royal Blue
+family,reference Sage Green
+reference Sea Green
+family Shattan Gold
+family Smoky White
+reference Spearmint
+spelling Star Bright
+spelling Star Dust
+spelling Starbright
+spelling Stardust
+reference Steel Grey
+family The Fang Grey
+family The New Black
+family Thimble Red
+family Tol Barad Green
+reference Topaz
+reference Turquoise Blue
+reference Ultramarine Blue
+family Usuao Blue
+reference Violet
+family Violet Orchid
+family Visiona Red
+family Vista Blue
+family White Pepper
+family White Scar
+spelling Winter Green
+spelling Wintergreen
+spelling World’s Away
+spelling Worlds Away

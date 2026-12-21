@@ -254,6 +254,27 @@
 .huey .results button {
   max-width: 300px;
 }
+.huey .comparison .actions {
+  width: 100%;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+}
+.huey .comparison .report {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 44px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  box-shadow: none;
+  border: none;
+}
+.huey .comparison .report:enabled:hover {
+  color: var(--foreground);
+  text-decoration: underline;
+}
 .huey .pair {
   width: min(100%, 500px);
   display: grid;

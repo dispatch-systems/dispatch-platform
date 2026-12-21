@@ -118,3 +118,27 @@ rounds earn their sum and extend the streak. Unfinished palettes can be resumed 
   `tooling/huey-colors.ts` screens and deduplicates the [Color Name List](https://github.com/meodai/color-names)
   for the local pool. Its MIT notice is beside `backend/huey/colors.txt`. No list is shipped
   to the browser or fetched at runtime.
+
+### Color review
+
+- The generator accepts only the pinned source CSV. For a new revision review the added
+  and changed name/hex pairs, including creative names, before updating the digest. Keep
+  misleading or ambiguous clues in `tooling/huey-quarantine.txt` (reasons then name) and
+  regenerate. Existing palettes are snapshots and never rejoin the new list by name.
+- `tooling/huey-references.txt` records the matching [CSS named colors](https://www.w3.org/TR/css-color-4/#named-colors)
+  and [xkcd survey](https://xkcd.com/color/rgb.txt) (CC0) values, then the Huey name.
+  A dash means no match. Refresh these for changed names, ignoring case and, for CSS,
+  spaces. Each published guess must earn at least 80 against the target. This is a review
+  threshold only. The survey measures common usage, and neither list defines every name.
+- Tests also flag near-identical spellings, obvious color family mismatches and Light/Dark
+  inversions of at least ten CIELAB lightness units. Review flags before restoring a clue.
+- After a reveal, `POST /api/dsp/games/huey/report` takes the day and zero-based turn.
+  The platform keeps one flag per player and revealed turn in `games_huey_reports`.
+  Deleting the play removes its flags. Reports never change scores or automatically ban
+  a color. For review, count flags by saved target without returning player details.
+
+```sql
+SELECT name, hex, count(*) AS reports
+FROM games_huey_reports JOIN games_huey_days USING (day, turn)
+GROUP BY name, hex ORDER BY reports DESC, name;
+```

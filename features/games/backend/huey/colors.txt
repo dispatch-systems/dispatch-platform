@@ -996,7 +996,6 @@ F7F0DB Apricot White
 F7BD81 Apricot Yellow
 D8A48F Apricotta
 F6D0D8 April Blush
-1FB57A April Fool’s Red
 A9B062 April Green
 909245 April Hills
 8B3D2F April Love
@@ -1516,7 +1515,6 @@ C13435 Aurora Red
 BEBFB2 Austere Grey
 F4C4A5 Australian Apricot
 84A194 Australian Jade
-EFF8AA Australian Mint
 CC9911 Australien
 E7B53B Australium Gold
 DEE6E7 Austrian Ice
@@ -1656,7 +1654,6 @@ E2EFF2 Azul Primavera
 C0CFC7 Azul Tequila
 6ABAC4 Azul Turquesa
 211D49 Azulado
-007FFF Azure
 4D91C6 Azure Blue
 053976 Azure Dragon
 006C81 Azure Green Blue
@@ -2270,7 +2267,6 @@ A85D2E Beef Hotpot
 A25768 Beef Jerky
 8A4512 Beef Noodle Broth
 BB5533 Beef Patties
-DEBEEF Beefy Pink
 E1B781 Beehive
 F6E491 Beekeeper
 FCAA12 Beer
@@ -2365,7 +2361,6 @@ B85241 Beni Shoga
 BB7796 Benifuji
 F35336 Benihi Red
 5A4F74 Benikakehana Purple
-44312E Benikeshinezumi Purple
 78779B Benimidori Purple
 007BAA Benitoite
 FB8136 Beniukon Bronze
@@ -2603,7 +2598,6 @@ E6BFA6 Biscuit Beige
 F9CCB7 Biscuit Cream
 E3CFB8 Biscuit Crumbs
 E8DBBD Biscuit Dough
-C473A9 Bishop Red
 486C7A Bismarck
 6E4F3A Bison
 9F9180 Bison Beige
@@ -2662,10 +2656,7 @@ E7D2C8 Bizarre
 3E3231 Black Coffee
 54626F Black Coral
 4E434D Black Dahlia
-8A779A Black Diamond Apple
 545562 Black Dragon’s Cauldron
-90ABD9 Black Drop
-A66E7A Black Elder
 50484A Black Elegance
 12221D Black Emerald
 45524F Black Evergreen
@@ -2679,8 +2670,6 @@ A66E7A Black Elder
 001111 Black Glaze
 384E49 Black Green
 24272E Black Grey
-E0DED7 Black Haze
-9C856C Black Headed Gull
 444647 Black Heron
 C89180 Black Hills Gold
 010203 Black Hole
@@ -2698,7 +2687,6 @@ C89180 Black Hills Gold
 3A3B3B Black Liquorice
 646763 Black Locust
 4F4554 Black Magic
-858585 Black Mana
 222244 Black Market
 383740 Black Marlin
 222211 Black Mesa
@@ -2716,7 +2704,6 @@ C89180 Black Hills Gold
 4F5552 Black Pool
 34342C Black Powder
 654B37 Black Power
-A44A56 Black Pudding
 694D27 Black Queen
 16110D Black Raspberry
 484C51 Black Ribbon
@@ -2731,14 +2718,12 @@ A44A56 Black Pudding
 5B4E4B Black Sand
 434555 Black Sapphire
 052462 Black Sea Night
-BFAFB2 Black Shadows
 0F0D0D Black Sheep
 332211 Black Slug
 3E3E3F Black Smoke
 19443C Black Soap
 545354 Black Space
 4C5752 Black Spruce
-E5E6DF Black Squeeze
 0E191C Black Stallion
 434342 Black Suede
 271A2D Black Sunfire
@@ -2762,7 +2747,6 @@ E5B6A2 Black-Eyed Peach
 404D6A Blackberry Cobbler
 4F3357 Blackberry Cordial
 D9D3DA Blackberry Cream
-633654 Blackberry Deep Red
 62506B Blackberry Farm
 504358 Blackberry Harvest
 87657E Blackberry Jam
@@ -2991,7 +2975,6 @@ A5CDE1 Blue Calico
 5599FF Blue Chaos
 262B2F Blue Charcoal
 82C2DB Blue Charm
-80693D Blue Cheese Olive
 70A6B8 Blue Chiffon
 408F90 Blue Chill
 1D5699 Blue Chip
@@ -4357,7 +4340,6 @@ D0F7E4 Cactus Water
 009977 Cadaverous
 3E354D Caddies Silk
 536872 Cadet
-5F9EA0 Cadet Blue
 91A3B0 Cadet Grey
 3B5964 Cadet Song
 90766E Cadian
@@ -4519,7 +4501,6 @@ FCD9C7 Camisole
 7F8F4E Camo
 8C8475 Camo Beige
 747F71 Camo Clay
-A5A542 Camo Green
 3C3910 Camouflage
 4B6113 Camouflage Green
 A28F5C Camouflage Olive
@@ -5056,7 +5037,6 @@ B8BFAF Celandine Green
 E6C17A Celebration
 008BC4 Celebration Blue
 E8D6B3 Celebration Fizz
-B4C04C Celery
 D4E0B3 Celery Bunch
 C5CC7B Celery Green
 E1D792 Celery Heart
@@ -5608,7 +5588,6 @@ B4835B Choco Biscuit
 7D5F53 Choco Loco
 F9BC08 Chocobo Feather
 993300 Chocoholic
-D2691E Chocolate
 773333 Chocolate Bar
 775130 Chocolate Bells
 782A2E Chocolate Bhut Jolokia
@@ -5685,7 +5664,6 @@ EBCF7D Choux à la Crème
 E5D2B2 Chowder Bowl
 382161 Christalle
 71A91D Christi
-009094 Christina Brown
 2A8FBD Christmas Blue
 5D2B2C Christmas Brown
 CAA906 Christmas Gold
@@ -6112,7 +6090,6 @@ BDFFCA Coastal Trim
 6E6C5B Coastline Trail
 2E2F30 Coated
 9999FF Cobalite
-030AA7 Cobalt
 02367D Cobalt Blue Tarantula
 4D585B Cobalt Cannon
 4E719D Cobalt Flame
@@ -6184,7 +6161,6 @@ DEDBCC Cocoon
 8C4040 Codman Claret
 0E7F78 Coelia Greenshade
 497D93 Coelin Blue
-6F4E37 Coffee
 883300 Coffee Addiction
 775511 Coffee Adept
 DBD6D3 Coffee Bag
@@ -6265,7 +6241,6 @@ EBECDA Colleen Green
 BDB7CD Collensia
 75BFD2 Cologne
 EFC944 Colombian Yellow
-BA7AB3 Colombo Red Mauve
 B68238 Colonel Mustard
 B2B1AD Colonnade Grey
 C6C0B6 Colonnade Stone
@@ -6523,7 +6498,6 @@ DD5544 Coral Burst
 F5D0C9 Coral Candy
 C2B1A1 Coral Clay
 DC958D Coral Cloud
-068E9E Coral Coast
 EE6666 Coral Commander
 FCCCA7 Coral Confection
 E9ADCA Coral Corn Snake
@@ -6847,7 +6821,6 @@ DA5265 Cranberry Splash
 A65570 Cranbrook
 954C52 Crantini
 EEEE66 Crash Dummy
-CC88FF Crash Pink
 3E6F87 Crashing Waves
 75674F Crater
 4D3E3C Crater Brown
@@ -7256,7 +7229,6 @@ FFD400 Cyber Yellow
 FF2077 Cyberpink
 44484D Cyberspace
 D687BA Cyclamen
-A7598D Cyclamen Red
 F3E4A7 Cymophane Yellow
 171717 Cynical Black
 585D40 Cypress
@@ -7381,9 +7353,7 @@ F0DFE0 Daring Deception
 495252 Dark as Night
 6A6D6D Dark Ash
 5C464A Dark Berry
-533958 Dark Blackberry
 A68A6E Dark Blond
-315B7D Dark Blue
 92462F Dark Brazilian Topaz
 4B4146 Dark Burgundy Wine
 513116 Dark Catacombs
@@ -7413,11 +7383,9 @@ A4A582 Dark Envy
 3E554F Dark Everglade
 0A480D Dark Fern
 573B4C Dark Fig Violet
-556962 Dark Forest
 0018A8 Dark Galaxy
 4F443F Dark Granite
 033500 Dark Green
-363737 Dark Grey
 4E4459 Dark Grey Mauve
 222429 Dark Gunmetal
 666699 Dark Horizon
@@ -7427,7 +7395,6 @@ A4A582 Dark Envy
 66856F Dark Ivy
 5C8774 Dark Jade
 0B3021 Dark Jungle
-333438 Dark Kettle Black
 151931 Dark Knight
 6A7F7D Dark Lagoon
 856798 Dark Lavender
@@ -7442,23 +7409,19 @@ A4A582 Dark Envy
 994939 Dark Marmalade
 3C0008 Dark Maroon
 110101 Dark Matter
-003377 Dark Midnight Blue
 515763 Dark Mineral
 161718 Dark Moon
 1AB385 Dark Mountain Meadow
-40495B Dark Navy
 404B57 Dark Night
 373E02 Dark Olive
 6E5160 Dark Olive Paste
 2E2D30 Dark Onyx
-C65102 Dark Orange
 251B19 Dark Orchestra
 665FD1 Dark Periwinkle
 606865 Dark Pewter
 193232 Dark Pine Green
 CB416B Dark Pink
 603E53 Dark Potion
-6B6C89 Dark Prince
 D9308A Dark Princess Pink
 2B0F2E Dark Prom Queen
 4F3A3C Dark Puce
@@ -7484,12 +7447,10 @@ E8957A Dark Salmon Injustice
 A88F59 Dark Sand
 082567 Dark Sapphire
 4C5560 Dark Sea
-666655 Dark Seagreen
 113691 Dark Seashore Night
 3E5361 Dark Secret
 113311 Dark Serpent
 4A4B4D Dark Shadow
-33CC99 Dark Shamrock
 004444 Dark Side
 070D0D Dark Side of the Moon
 3C1414 Dark Sienna
@@ -7507,18 +7468,15 @@ A88F59 Dark Sand
 819094 Dark Storm Cloud
 80444C Dark Strawberry
 383839 Dark Summoning
-483C3C Dark Taupe
 634E43 Dark Tavern
 014D4E Dark Teal
 97765C Dark Toast
 121212 Dark Tone Ink
 817C87 Dark Topaz
 594D46 Dark Truffle
-045C5A Dark Turquoise
 0D2B52 Dark Tyrian Blue
 932904 Dark Umber
 141311 Dark Veil
-34013F Dark Violet
 151517 Dark Void
 56443E Dark Walnut
 855E42 Dark Wood
@@ -7764,7 +7722,6 @@ D86157 Deep Sea Coral
 7F6968 Deep Serenity
 514A3D Deep Shadow
 737C84 Deep Shale
-0D75F8 Deep Sky Blue
 0F261F Deep Slate Green
 172713 Deep Slate Olive
 7D8392 Deep Smoke Signal
@@ -7780,7 +7737,6 @@ B4989F Deep South
 00555A Deep Teal
 8B483D Deep Terra Cotta
 728787 Deep Thoughts
-01B0BD Deep Turquoise
 375F71 Deep Twilight Blue
 404F95 Deep Ultramarine
 694D3D Deep Umber
@@ -7908,7 +7864,6 @@ D725DE Demonic Purple
 FFE700 Demonic Yellow
 E8D4D5 Demure
 7D775D Denali Green
-2243B6 Denim
 2F6479 Denim Blue
 7C8D96 Denim Drift
 B8CAD5 Denim Light
@@ -8820,7 +8775,6 @@ AAAFBD Eclectic
 A89768 Eco Green
 677F70 Ecological
 A8916C Ecosystem
-C2B280 Ecru
 A48D83 Ecru Ochre
 A08942 Ecru Olive
 D5CDB4 Ecru Wealth
@@ -8837,7 +8791,6 @@ EEE8D9 Edelweiss
 303D3C Edge of the Galaxy
 C1D8C5 Edgewater
 B1975F Edgy Gold
-BF9A67 Edgy Green
 BA3D3C Edgy Red
 A13D2D Edocha
 F6EDE0 Edwardian Lace
@@ -8909,7 +8862,6 @@ FBF9E8 Elderflower
 55B492 Electra
 F7F7CB Electric Arc
 FBFF00 Electric Banana
-7DF9FF Electric Blue
 B56257 Electric Brown
 FF003F Electric Crimson
 0FF0FC Electric Cyan
@@ -10185,7 +10137,6 @@ BE3C37 Flirt Alert
 FFD637 Flirtatious
 CC22FF Flirtatious Flamingo
 473F2D Flirtatious Indigo Tea
-9E88B1 Flirty Pink
 D65E93 Flirty Rose
 FA7069 Flirty Salmon
 FDD685 Float Like a Butterfly
@@ -10376,8 +10327,6 @@ F29312 Forceful Orange
 E1DFBB Forest Found
 88BB95 Forest Frolic
 68393B Forest Fruit Pink
-6E2759 Forest Fruit Red
-154406 Forest Green
 3E645B Forest Greenery
 9AA22B Forest Lichen
 52B963 Forest Maid
@@ -10669,7 +10618,6 @@ AEBDA8 Fresh Thyme
 B2C7C0 Fresh Tone
 40E0D0 Fresh Turquoise
 DFEBB1 Fresh Up
-C6E3F7 Fresh Water
 DF9689 Fresh Watermelon
 E1D9AA Fresh Willow
 EAE6CC Fresh Wood Ashes
@@ -10681,7 +10629,6 @@ E9C180 Freshly Baked
 5C5083 Freshly Purpleized
 663322 Freshly Roasted Coffee
 E6F2C4 Freshman
-4DA6B2 Freshwater
 B5C7A4 Freshwater Green
 004F98 Freshwater Lake
 535644 Freshwater Marsh
@@ -10714,7 +10661,6 @@ BDB8BB Frisky Whiskers
 FEEBC8 Frittata
 CFD2C7 Frivolous Folly
 58BC08 Frog
-00693C Frog Green
 7DA270 Frog Hollow
 8FB943 Frog on a Log
 73B683 Frog Pond
@@ -11860,7 +11806,6 @@ D9C2A8 Grand Soiree
 C38D87 Grand Sunset
 8DC07C Grand Valley
 92576F Grandeur Plum
-E0EBAF Grandiflora Rose
 CAA84C Grandiose
 FFCD73 Grandis
 F7E7DD Grandma’s Cameo
@@ -11959,7 +11904,6 @@ B8B97E Grass Cloth
 088D46 Grass Court
 CEB02A Grass Daisy
 3F9B0B Grass Is Greener
-CA84FC Grass Pink Orchid
 A1AFA0 Grass Sands
 E2DAC2 Grass Skirt
 C0FB2D Grass Stain Green
@@ -12033,7 +11977,6 @@ A08650 Greek Olive
 7C754C Greek Oregano
 72A7E1 Greek Sea
 F0ECE2 Greek Villa
-00FF00 Green
 53A144 Green Acres
 688878 Green Adirondack
 52928D Green Agate
@@ -12078,7 +12021,6 @@ BEEF69 Green Cow
 62AE9E Green Crush
 ACB977 Green Curry
 009966 Green Cyan
-75BBFD Green Darner Tail
 BBEE88 Green Day
 8BD3C6 Green Daze
 006C67 Green Dragon
@@ -13588,7 +13530,6 @@ F58F84 Ibis Wing
 D6FFFA Ice
 C6E4E9 Ice Age
 EADEE8 Ice Ballet
-739BD0 Ice Blue
 717787 Ice Blue Grey
 CCE2DD Ice Bomb
 A2CDCB Ice Boutique Turquoise
@@ -13840,7 +13781,6 @@ D5BC26 Indian Pale Ale
 0044AA Indian Peafowl
 AD5B78 Indian Pink
 DA846D Indian Princess
-850E04 Indian Red
 9F7060 Indian Reed
 FF9933 Indian Saffron
 8A5773 Indian Silk
@@ -13877,7 +13817,6 @@ A09FCC Indigo Child
 4C5E87 Indigo Navy Blue
 324680 Indigo Night
 660099 Indigo Purple
-695A78 Indigo Red
 1F0954 Indigo Sloth
 4B0183 Indigo Static
 2A465B Indigo Streamer
@@ -14210,7 +14149,6 @@ AD6D68 Jabłoński Brown
 F9D7EE Jacaranda
 6C70A9 Jacaranda Jazz
 A8ACB7 Jacaranda Light
-C760FF Jacaranda Pink
 440044 Jacarta
 BCACCD Jacey’s Favourite
 920F0E Jack and Coke
@@ -14773,7 +14711,6 @@ DAA89B Kitten’s Paw
 CCCCBB Kittiwake Gull
 C7BDB3 Kitty Kitty
 B7B5B1 Kitty Whiskers
-749E4E Kiwi
 7BC027 Kiwi Crush
 8EE53F Kiwi Green
 E5E7A7 Kiwi Ice Cream
@@ -15127,14 +15064,12 @@ D04014 Lava Smoothie
 AF9894 Lavenbrun
 8F818B Lavendaire
 E9EBEE Lavendar Wisp
-B56EDC Lavender
 9998A7 Lavender Ash
 9F99AA Lavender Aura
 B68FC3 Lavender Blaze
 D3B8C5 Lavender Blessing
 CEC3DD Lavender Bliss
 B57EDC Lavender Blossom
-CCCCFF Lavender Blue
 FFF0F5 Lavender Blush
 9994C0 Lavender Bonnet
 C7C2D0 Lavender Bouquet
@@ -15210,7 +15145,6 @@ C2AEC3 Lavish Lavender
 F9EFCA Lavish Lemon
 B0C175 Lavish Lime
 8469BC Lavish Spending
-4DA409 Lawn Green
 5EB56A Lawn Party
 5C7186 Layers of Ocean
 AB9BA5 Laylock
@@ -15376,7 +15310,6 @@ BFB9D4 Lemures
 397C79 Lenny Jadepeg
 CEE2E2 Lens Flare Blue
 B0FF9D Lens Flare Green
-E4CBFF Lens Flare Pink
 6FB5A8 Lenticular Ore
 DCC8B0 Lentil
 A09548 Lentil Sprout
@@ -15551,7 +15484,6 @@ D7D3CA Light Ghosting
 F7D28C Light Ginger Yellow
 C0B5AA Light Glaze
 E2DDCF Light Granite
-70AA7C Light Grass Green
 76FF7B Light Green
 D5D8C9 Light Green Alabaster
 D7DDCD Light Green Ash
@@ -15573,11 +15505,9 @@ E2D9D4 Light Instant
 DBE4D1 Light Issey-San
 ACD6DB Light Jellyfish Blue
 D6EAD8 Light Katsura
-998D7C Light Khaki
 D3D2DD Light Kiri Mist
 D6D9CB Light Lamb’s Ears
 EFC0FE Light Lavender
-E3D2CF Light Lavender Blush
 DDD6E7 Light Lavender Water
 BFB6A9 Light Lichen
 D9E0D0 Light Ligado
@@ -15597,7 +15527,6 @@ F6DDCE Light Maiden’s Blush
 E3DBD0 Light Male
 F4DDDB Light Marshmallow Magic
 D1EFDD Light Martian Moon
-C292A1 Light Mauve
 CEE1D9 Light Meadow Lane
 B6FFBB Light Mint
 DCE1D5 Light Mist
@@ -15617,7 +15546,6 @@ ACBF69 Light Olive
 C1E8EA Light Opale
 D6CDD0 Light Orchid Haze
 CDE7DD Light Otto Ice
-D4CBCE Light Pale Pearl
 DBDACB Light Pale Tendril
 B2FBA5 Light Pastel Green
 C0C2B4 Light Patina
@@ -15661,7 +15589,6 @@ C3D5E5 Light Ridge Light
 F4D4D6 Light Rose
 F9EBE4 Light Rose Beige
 FFCCA5 Light Saffron Orange
-B3B0A3 Light Sage
 CCF1E3 Light Salome
 BBD3DA Light Salt Spray
 DEDCC6 Light Sandbank
@@ -15674,7 +15601,6 @@ A7FFB5 Light Seafoam Green
 E0E9D0 Light Security
 E7DCCF Light Shetland Lace
 A3D4EF Light Shimmer
-8E8887 Light Shōchi Black
 1155FF Light Shōjin Blue
 D0181F Light Shōrei Red
 CBE8DF Light Short Phase
@@ -15720,7 +15646,6 @@ B5CDD7 Light Topaz Soft Blue
 F5ECDF Light Touch
 7EF4CC Light Turquoise
 BFE7EA Light Vandamint
-B8CED9 Light Vanilla Ice
 D8D5D0 Light Vanilla Quake
 D6B4FC Light Violet
 D4CCCE Light Wallis
@@ -15733,7 +15658,6 @@ E0D4D0 Light Weathered Hide
 99D0E7 Light Whimsy
 CEDCD6 Light White Box
 BFBFB4 Light Year
-FFFE7A Light Yellow
 C2FF89 Light Yellowish Green
 EAD7D5 Light Youth
 D1DBD2 Light Zen
@@ -15845,7 +15769,6 @@ CFE838 Lime Fizz
 D2E3CC Lime Flip
 E1ECD9 Lime Glow
 DCE1B8 Lime Granita
-8EAD2C Lime Green
 CDAEA5 Lime Hawk Moth
 D1DD86 Lime Ice
 8CA94A Lime It or Leave It
@@ -16444,7 +16367,6 @@ EEE6DB Madonna Lily
 9AC3DA Madras Blue
 ECBF9F Madrid Beige
 8F003A Madrileño Maroon
-FF00FF Magenta
 AA44DD Magenta Affair
 FF55A3 Magenta Crayon
 CA1F7B Magenta Dye
@@ -16456,8 +16378,6 @@ A44775 Magenta Haze
 B4559B Magenta Memoir
 CC338B Magenta Pink
 762A54 Magenta Purple
-913977 Magenta Red
-62416D Magenta Red Lips
 FA5FF7 Magenta Stream
 BB989F Magenta Twilight
 6C5389 Magenta Violet
@@ -16526,7 +16446,6 @@ D8BFC8 Magnolia White
 69475A Magos
 4C4B45 Magpie
 3F354F Maharaja
-C04000 Mahogany
 812308 Mahogany Brown
 AA5511 Mahogany Finish
 C39D90 Mahogany Rose
@@ -16921,7 +16840,6 @@ C4AFB3 Mature
 B66044 Maui Mai Tai
 EEF2F3 Maui Mist
 B08A7D Maui Poi
-E0B0FF Mauve
 E3D2DB Mauve Aquarelle
 B69289 Mauve Blush
 62595F Mauve Brown
@@ -17076,7 +16994,6 @@ D0BABB Mediterranean Sunset
 2999A2 Mediterranean Swirl
 66DDAA Medium Aquamarine
 444443 Medium Black
-0000CD Medium Blue
 7F5112 Medium Brown
 E2062C Medium Candy Apple Red
 AF4035 Medium Carmine
@@ -17607,7 +17524,6 @@ B7DFE8 Minor Blue
 3E3267 Minsk
 118800 Minstrel of the Woods
 C89697 Minstrel Rose
-3EB489 Mint
 7EFFBA Mint Bliss
 D7C2CE Mint Blossom Rose
 BCE0DF Mint Blue
@@ -17628,7 +17544,6 @@ C1BFA5 Mint Frost
 B1D9C4 Mint Gala
 C8F3CD Mint Gloss
 E2F0E0 Mint Grasshopper
-487D4A Mint Green
 BDE8D8 Mint Ice
 98CDB5 Mint Ice Cream
 C9CAA1 Mint Ice Green
@@ -17829,7 +17744,6 @@ E6DDD4 Modest White
 EEA59D Modestly Peach
 D4C7D9 Modesty
 C3B68B Modish Moss
-F19172 Moegi Green
 553311 Moelleux au Chocolat
 C8A692 Moenkopi Soil
 DDCC00 Mogwa-Cheong Yellow
@@ -18828,7 +18742,6 @@ A0C4BE New-Age Green
 B2C7E1 Newman’s Eye
 EAE2DC Newmarket Sausage
 1C8AC9 Newport Blue
-26566E Newport Grey
 313D6C Newport Indigo
 756F6D Newsprint
 29A98B Niagara
@@ -19229,13 +19142,11 @@ AE9550 Obsession
 523E35 Obsidian Brown
 382B46 Obsidian Lava Black
 3F1D50 Obsidian Orchid
-372A38 Obsidian Red
 060313 Obsidian Shard
 3C3F40 Obsidian Stone
 D7552A Obstinate Orange
 FFB077 Obtrusive Orange
 4B1E87 Occult
-005493 Ocean
 221166 Ocean Abyss
 DAE4ED Ocean Air
 0077BE Ocean Boat Blue
@@ -19407,7 +19318,6 @@ CFB53B Old Gold
 839573 Old Green
 B4B6AD Old Grey Mare
 B35E1F Old Guitar
-0063EC Old Gungeon Red
 E66A77 Old Heart
 563C5C Old Heliotrope
 FFFFCB Old Ivory
@@ -20015,7 +19925,6 @@ C7E1EE Pale Frost
 EADDCA Pale Gingersnap
 FDDE6C Pale Gold
 C0A2C7 Pale Grape
-69B076 Pale Green
 96907E Pale Green Grey
 E2E2D2 Pale Green Tea
 FDFDFE Pale Grey
@@ -20041,7 +19950,6 @@ CCD2CA Pale Loden
 C4ACB2 Pale Lychee
 F5E1BA Pale Maize
 FFBB44 Pale Marigold
-C6A4A4 Pale Mauve
 AAC2A1 Pale Mint
 DCC797 Pale Moss
 D0DBC4 Pale Moss Green
@@ -20245,7 +20153,6 @@ FBEB50 Paris Daisy
 50C87C Paris Green
 A6B7C8 Paris Grey
 312760 Paris M
-C9C79A Paris Mint
 737274 Paris Paving
 DA6D91 Paris Pink
 BFCDC0 Paris White
@@ -20270,7 +20177,6 @@ D4C6AF Parlour Taupe
 806E85 Parma Grey
 F89882 Parma Ham
 5F5680 Parma Mauve
-5E3958 Parma Plum Red
 55455A Parma Violet
 887CAB Parmentier
 FFFFDD Parmesan
@@ -20447,7 +20353,6 @@ DCBEB5 Peach Blush
 FFECE5 Peach Breeze
 E5CCBD Peach Brick
 FDB2AB Peach Bud
-CC99BB Peach Buff
 F39998 Peach Burst
 FFAC3A Peach Butter
 C56A3D Peach Caramel
@@ -21000,7 +20905,6 @@ DD1122 Piercing Red
 F4D68C Pierogi
 A1C8DB Piezo Blue
 484848 Pig Iron
-FDD7E4 Pig Pink
 A9AFAA Pigeon
 C1B4A0 Pigeon Grey
 9D857F Pigeon Pink
@@ -21180,7 +21084,6 @@ F8C1BB Pink Hydrangea
 FE01B1 Pink Hysteria
 CF9FA9 Pink Ice
 EEA0A6 Pink Icing
-D8B8F8 Pink Illusion
 FF1476 Pink Ink
 CC44FF Pink Insanity
 D6B3CC Pink Ivory
@@ -21206,7 +21109,6 @@ ED9AAB Pink Moment
 A98981 Pink Moroccan
 D8AAB7 Pink Nectar
 D6C3B7 Pink Nudity
-6844FC Pink OCD
 EDC5DD Pink Odyssey
 FF9066 Pink Orange
 DA70D6 Pink Orchid
@@ -21481,7 +21383,6 @@ D0ADD3 Plink
 56646B Plot Twist
 6C6459 Ploughed Earth
 8F8373 Plover Grey
-66386A Plum
 F2A0A1 Plum Blossom
 B48A76 Plum Blossom Dye
 4B6176 Plum Blue
@@ -22064,7 +21965,6 @@ F4C1C1 Princess Bride
 F6E9EA Princess Elle
 E5DBEB Princess Fairy Tale
 FAEAD5 Princess Ivory
-F878F8 Princess Peach
 FF85CF Princess Perfume
 DFB5B0 Princess Pink
 FF8F00 Princeton Orange
@@ -22155,7 +22055,6 @@ DD4492 Prunus Avium
 DD00FF Psychedelic Purple
 625981 Psychic
 CE5DAE Pú Táo Zǐ Purple
-CC8899 Puce
 FF1177 Pucker Up
 A0A6A0 Puddle
 6A8389 Puddle Jumper
@@ -22216,7 +22115,6 @@ B68692 Punched Pink
 56414D Punchit Purple
 856B71 Punctuate
 534931 Punga
-8811FF Punk Rock Pink
 BB11AA Punk Rock Purple
 B2485B Punky Pink
 070303 Pupil
@@ -22285,7 +22183,6 @@ E7E7EB Purple Crystal
 C6BEDD Purple Dragon
 660066 Purple Dreamer
 7C6B76 Purple Dusk
-624646 Purple Earth
 6633BB Purple Emperor
 5A4D55 Purple Empire
 EADCE2 Purple Emulsion
@@ -22386,7 +22283,6 @@ CC69E4 Purple Snail
 AB9BBC Purple Springs
 845998 Purple Squid
 B16D90 Purple Starburst
-6E5755 Purple Statement
 A885B5 Purple Statice
 624154 Purple Stiletto
 605467 Purple Stone
@@ -22396,7 +22292,6 @@ B183A8 Purple Stripe
 9B95A9 Purple Surf
 835995 Purple Tanzanite
 50404D Purple Taupe
-F0B9BE Purple Thorn
 A22DA4 Purple Tone Ink
 746CC0 Purple Toolbox
 665261 Purple Trinket
@@ -22432,7 +22327,6 @@ DFD3E3 Purplish White
 776C76 Purposeful
 8D8485 Purpura
 9A4EAE Purpureus
-864480 Purpurite Red
 57385E Purpurite Violet
 898078 Purri Sticks
 879F6C Purslane
@@ -22895,7 +22789,6 @@ DD3300 Red Bell Pepper
 D13B40 Red Bliss
 824E46 Red Bluff
 A52A2F Red Brown
-534A77 Red Cabbage
 833C3D Red Candle
 FF3322 Red Card
 BC2026 Red Carpet
@@ -22968,7 +22861,6 @@ B63731 Red Obsession
 953334 Red Ochre
 FE2712 Red October
 773243 Red Octopus
-473442 Red Onion
 FF3F34 Red Orange
 FF5349 Red Orange Juice
 CD6D57 Red Orpiment
@@ -22990,7 +22882,6 @@ D63D3B Red Power
 8E3928 Red Prairie
 BB1100 Red Prayer Flag
 D92849 Red Prickly Pear
-E40078 Red Purple
 EE3344 Red Radish
 EE3322 Red Rampage
 91403D Red Red Red
@@ -23227,7 +23118,6 @@ C39E81 Retributor Armour Metal
 9BDC96 Retro
 958D45 Retro Avocado
 2B62F4 Retro Blue
-19CC89 Retro Lime
 9FCDB1 Retro Mint
 EF7D16 Retro Nectarine
 E85112 Retro Orange
@@ -23824,7 +23714,6 @@ EAA007 Rowdy Orange
 0038A8 Royal Azure
 C74767 Royal Banner
 2F3844 Royal Battle
-4169E1 Royal Blue
 082D4F Royal Blue Metallic
 1600FC Royal Blue Tang
 F26E54 Royal Blush
@@ -24148,7 +24037,6 @@ D09B2C Saffron Yellow
 4E78A9 Sage Blossom Blue
 BAD3C7 Sage Bundle
 7FAB70 Sage Garden
-887766 Sage Green
 69796A Sage Green Grey
 73705E Sage Green Light
 9EA49D Sage Grey
@@ -24720,7 +24608,6 @@ A0E5D9 Sea Glass Teal
 216987 Sea Goddess
 2A2E44 Sea Going
 3300AA Sea Grape
-53FCA1 Sea Green
 6D716A Sea Grove
 CBD9D4 Sea Haze Grey
 A7A291 Sea Hazel
@@ -25137,7 +25024,6 @@ DBD6D8 Sharp Pebbles
 ECC043 Sharp Yellow
 EAE1D6 Sharp-Rip Drill
 355C74 Shasta Lake
-BB5577 Shattan Gold
 B5A088 Shattell
 DAEEE6 Shattered Ice
 EEE2E0 Shattered Porcelain
@@ -25878,7 +25764,6 @@ AA9793 Smoky Sunrise
 7E7668 Smoky Topaz
 857D72 Smoky Trout
 647D9E Smoky Violet
-AEADA3 Smoky White
 B2ACA9 Smoky Wings
 7E2056 Smooch
 D13D4B Smooch Rouge
@@ -26422,7 +26307,6 @@ FFD9A6 Speak to Me
 A8415B Speaking of the Devil
 885500 Spear Shaft
 5FB6BF Spearfish
-64BFA4 Spearmint
 5CBE86 Spearmint Burst
 8DC2A8 Spearmint Frosting
 9CB8A6 Spearmint Haze
@@ -26767,10 +26651,8 @@ FFE500 Star
 C51F26 Star and Crescent Red
 5C5042 Star Anise
 A77B4D Star Anise Scent
-E8DDAE Star Bright
 5796A1 Star City
 007BB8 Star Command Blue
-F9F3DD Star Dust
 BEAA4A Star Fruit Yellow Green
 75DBC1 Star Grass
 D8DCE6 Star Jasmine
@@ -26790,12 +26672,10 @@ F8F6E3 Star Shine
 EFEFE8 Star White
 F7EBAC Star-Studded
 016C4F Starboard
-F5ECC9 Starbright
 6CB037 Starbur
 DCE7E5 Starburst
 AC9A6C Starch
 A6B2B5 Stardew
-DDD3AE Stardust
 DACFD4 Stardust Ballroom
 B8BFDC Stardust Evening
 E5BCA5 Starfish
@@ -26859,7 +26739,6 @@ B1CFC7 Steamy Spring
 4682B4 Steel Blue
 7D94C6 Steel Blue Eyes
 436175 Steel Blue Grey
-43464B Steel Grey
 7A744D Steel Legion Drab
 5599B6 Steel Light Blue
 DDD5CE Steel Me
@@ -28274,14 +28153,12 @@ A75455 The Ego Has Landed
 2A2A2A The End
 EED508 The End Is Beer
 585673 The Fang
-436174 The Fang Grey
 F0E22C The Fifth Sun
 FFF08C The First Daffodil
 E9D2AF The Golden State
 AAA651 The Goods
 558844 The Legend of Green
 70F15E The Matrix
-FF8400 The New Black
 818580 The North Wind Blows
 4466EE The Rainbow Fish
 DB7093 The Sickener
@@ -28316,7 +28193,6 @@ F1D512 Thick Yellow
 E02006 Thicker Than Water
 69865B Thicket
 93840F Thicket Green
-A05D8B Thimble Red
 E34B50 Thimbleberry
 AFA97D Thimbleberry Leaf
 C6FCFF Thin Air
@@ -28598,7 +28474,6 @@ E6E5D6 Tofu
 B88884 Toki Brown
 007B43 Tokiwa Green
 ECF3D8 Tokyo Underground
-6C5846 Tol Barad Green
 4E4851 Tol Barad Grey
 3E2631 Toledo
 DECBB1 Toledo Cuoio
@@ -28649,7 +28524,6 @@ FAD873 Top Banana
 C1A393 Top Hat Tan
 82889C Top Shelf
 D04838 Top Tomato
-CF7E40 Topaz
 C5DDD0 Topaz Green
 92653F Topaz Mountain
 EB975E Topaz Yellow
@@ -29088,7 +28962,6 @@ D3CFBF Turnstone
 448899 Turquesa
 01A192 Turquish
 06C2AC Turquoise
-00FFEF Turquoise Blue
 6FE7DB Turquoise Chalk
 0E7C61 Turquoise Cyan
 6DAFA7 Turquoise Fantasies
@@ -29235,7 +29108,6 @@ AA22AA Ultra Violet Lentz
 F6F6F0 Ultra White
 770088 Ultraberry
 1805DB Ultramarine
-657ABB Ultramarine Blue
 007A64 Ultramarine Green
 2E328F Ultramarine Highlight
 090045 Ultramarine Shadow
@@ -29394,7 +29266,6 @@ BBBB7F Ushabti Bone
 373D31 USMC Green
 E597B2 Usu Koubai Blossom
 A87CA0 Usu Pink
-8C9C76 Usuao Blue
 F2666C Usubeni Red
 FCA474 Usugaki Persimmon
 FEA464 Usukō
@@ -29851,7 +29722,6 @@ B9A5BD Viola Sororia
 BF8FC4 Violaceous
 881188 Violaceous Greti
 7F00FF Violent Violet
-9A0EEA Violet
 838BA4 Violet Aura
 BAB3CB Violet Beauty
 49434A Violet Black
@@ -29887,7 +29757,6 @@ F0A0D1 Violet Kiss
 644982 Violet Majesty
 DACCDE Violet Mist
 ACA8CD Violet Mix
-CA7988 Violet Orchid
 927B97 Violet Persuasion
 FB5FFC Violet Pink
 8601BF Violet Poison
@@ -29948,10 +29817,8 @@ F9E496 Vis Vis
 D2CCE5 Vision
 DFD3CB Vision of Light
 9B94C2 Vision Quest
-83477D Visiona Red
 F6E0A9 Visionary
 CBACAB Vista
-97D5B3 Vista Blue
 E3DFD9 Vista White
 5C2C45 Vistoris Lake
 138859 Vital Green
@@ -30612,7 +30479,6 @@ CE9F6F White Oak
 E7E2DD White Opal
 F5F3F5 White Owl
 F9E6DA White Peach
-AE9E86 White Pepper
 DAD6CC White Pointer
 F8FBF8 White Porcelain
 C3BDAB White Primer
@@ -30627,7 +30493,6 @@ EBEBE7 White Sail
 F5EBD8 White Sand
 E4EEEB White Sapphire
 D9DED6 White Sash
-8C9FA1 White Scar
 D7E5EA White Sea
 E4DBCE White Sesame
 D1D3E0 White Shadow
@@ -30925,7 +30790,6 @@ D6EEDD Winter Fresh
 E4DECD Winter Frost
 C4D2D0 Winter Garden
 EAEBE0 Winter Glaze
-48907B Winter Green
 5E737D Winter Harbor
 E1E6EB Winter Haven
 CEC9C1 Winter Haze
@@ -30983,7 +30847,6 @@ B3BFC8 Winter Wonderland
 DEECED Winter’s Breath
 C7CCD8 Winter’s Fury
 B4474D Winterberry Frost
-20F986 Wintergreen
 56887D Wintergreen Dream
 C6E5CA Wintergreen Mint
 4F9E81 Wintergreen Shadow
@@ -31173,9 +31036,7 @@ CDA366 Workbench
 BFE6D2 Workout Green
 02667B Workshop Blue
 005477 World Peace
-03667B World’s Away
 CEC6BF Worldly Grey
-98978D Worlds Away
 9FAE9E Wormwood Green
 4282C6 Worn Denim
 D4DED4 Worn Jade Tiles

@@ -75,6 +75,19 @@ pub(crate) fn guess(db: &Store, c: &Context, hex: &str, shown: &str, turn: usize
     Ok(now)
 }
 
+/// Accept only a round this player has revealed, even if midnight passed on the comparison.
+pub(crate) fn report(db: &Store, c: &Context, day: &str, turn: usize) -> Result<()> {
+    let (dsp, user) = (&c.dsp.id, &c.acting.id);
+    let guesses = SCORES.guesses(db, dsp, user, day)?;
+    ensure(turn < guesses.len(), "invalid_input", 400)?;
+    db.platform.exec(
+        "INSERT INTO games_huey_reports(dsp_id,user_id,day,turn) VALUES (?,?,?,?) \
+         ON CONFLICT DO NOTHING",
+        rusqlite::params![dsp, user, day, turn as i64],
+    )?;
+    Ok(())
+}
+
 /// A preview player's five guesses, scored against the same palette as the visitor.
 pub(super) fn demo_palette(db: &Store, day: &str, roll: usize) -> Result<(Vec<String>, i64)> {
     let colors = palette(db, day)?;

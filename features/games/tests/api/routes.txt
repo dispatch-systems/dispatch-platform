@@ -9,4 +9,5 @@ POST /api/dsp/games/wordy/guess Dsp("games.play") Scoped(DataDomain("games"))
 GET /api/dsp/games/wordy/leaderboard Dsp("games.play") Read
 GET /api/dsp/games/huey/today Dsp("games.play") Read
 POST /api/dsp/games/huey/guess Dsp("games.play") Scoped(DataDomain("games"))
+POST /api/dsp/games/huey/report Dsp("games.play") Scoped(DataDomain("games"))
 GET /api/dsp/games/huey/leaderboard Dsp("games.play") Read
