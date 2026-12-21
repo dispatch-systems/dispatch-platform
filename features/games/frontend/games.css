@@ -35,10 +35,6 @@
   min-height: 0;
   border: 0;
 }
-.huey-guide {
-  display: grid;
-  gap: 12px;
-}
 @media (max-width: 590px) {
   .games-actions button span {
     display: none;
