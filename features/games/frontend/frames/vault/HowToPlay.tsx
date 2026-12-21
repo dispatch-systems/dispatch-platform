@@ -13,7 +13,7 @@ export function HowToPlay() {
         out which digits they are.
       </p>
       <div className="vault-example">
-        <Tiles code="386" notes="0001002000" />
+        <Tiles code="603" notes="0002001000" />
         Out, undecided, in
       </div>
       <p>Tap a scratchpad digit to change its mark across your attempts.</p>
