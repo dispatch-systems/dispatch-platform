@@ -72,7 +72,7 @@ export function CategoriesGame({ server, contrast }: { server: GameServer; contr
             </div>
           </div>
         )}
-        <div className="categories-board" aria-busy={sending}>
+        <div className="categories-board" role="group" aria-label="Puzzle" aria-busy={sending}>
           {groups.map((g) => (
             <div
               className="categories-group"

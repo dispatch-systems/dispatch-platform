@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentType,
+} from 'react';
 import { ArrowLeft, ChartNoAxesColumn, CircleHelp, Contrast, Trophy } from 'lucide-react';
 import type { DspView } from '../../../core/accounts/api/index.js';
 import { ApiError } from '../../../core/shell/frontend/runtime/api.js';
@@ -12,9 +20,11 @@ import { Frame } from '../../../core/shell/frontend/runtime/Frame.js';
 import { DataState, Header, Modal } from '../../../core/shell/frontend/ui/index.js';
 import { callGame, gameFrame, introduceGame, useGamesLibrary } from '../api/client.js';
 import type { Game } from '../api/generated/Game.js';
-import { Share } from './game/Share.js';
 import { isGameCall, isPaletteScore, isCategoryScore, type GameShare } from './game/calls.js';
 import './games.css';
+
+// Card drawing and clipboard controls are only needed after a finished game.
+const Share = lazy(() => import('./game/Share.js'));
 
 // Each game's cover is the `cover.svg` in its folder.
 const covers = import.meta.glob<string>('./frames/*/cover.svg', { eager: true, import: 'default' });
@@ -257,7 +267,17 @@ function Playing({
         </Modal>
       )}
       {/* One at a time: how to play, come by itself behind the leaderboard, waits for it. */}
-      {sharing && !panel && <Share result={sharing} close={() => setSharing('')} />}
+      {sharing && !panel && (
+        <Suspense
+          fallback={
+            <Modal title="Share result" onClose={() => setSharing('')}>
+              <p role="status">Loading…</p>
+            </Modal>
+          }
+        >
+          <Share result={sharing} close={() => setSharing('')} />
+        </Suspense>
+      )}
       {HowToPlay && guided && !panel && !sharing && (
         <Modal title="How to play" onClose={() => setGuided(false)}>
           <HowToPlay contrast={contrast} toggleContrast={toggleContrast} />

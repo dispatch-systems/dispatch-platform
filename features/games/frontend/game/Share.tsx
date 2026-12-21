@@ -119,7 +119,7 @@ function PaletteShare({ result }: { result: PaletteScore }) {
   );
 }
 
-export function Share({ result, close }: { result: GameShare; close: () => void }) {
+export default function Share({ result, close }: { result: GameShare; close: () => void }) {
   return (
     <Modal title="Share result" onClose={close}>
       <div className="games-share">

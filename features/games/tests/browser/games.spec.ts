@@ -715,7 +715,7 @@ test('Categories preserves a selection through shuffle and recovers a saved turn
   await expect(page.getByRole('dialog', { name: 'How to play' })).toBeVisible();
   await page.keyboard.press('Escape');
   const game = page.frameLocator('iframe[title="Categories"]');
-  const tiles = game.getByRole('button', { pressed: false });
+  const tiles = game.getByRole('group', { name: 'Puzzle' }).getByRole('button', { pressed: false });
   await expect(tiles).toHaveCount(16);
   const first = tiles.first();
   await first.dispatchEvent('pointerdown', { pointerId: 5 });
