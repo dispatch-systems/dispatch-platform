@@ -515,6 +515,15 @@ test('Vault accepts guesses directly on the keypad and restores a draft and hint
   await expect(game.getByRole('dialog', { name: 'Use a hint?' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(game.getByRole('dialog')).toHaveCount(0);
+  await button('7').click();
+  await button('Digit 1, 7').click();
+  const second = await page.context().newPage();
+  await second.goto(page.url());
+  const other = second.frameLocator('iframe[title="Vault"]');
+  await other.getByRole('button', { name: 'Digit 1, 7' }).click();
+  await other.getByRole('button', { name: '8', exact: true }).click();
+  await expect(other.getByRole('button', { name: 'Digit 1, 8' })).toBeVisible();
+  await second.close();
   await button('Hint').click();
   await button('Reveal hint').click();
   const hint = game.getByRole('dialog', { name: 'Hint 1 of 3' });
@@ -522,6 +531,7 @@ test('Vault accepts guesses directly on the keypad and restores a draft and hint
   const fact = await hint.locator('p').innerText();
   await button('Got it').click();
   await expect(game.getByText(fact)).toHaveCount(0);
+  await expect(button('Digit 1, 7')).toHaveAttribute('aria-pressed', 'true');
   await button('0').click();
   await expect(button('Digit 1, 0')).toBeVisible();
   await expect(game.getByRole('dialog')).toHaveCount(0);

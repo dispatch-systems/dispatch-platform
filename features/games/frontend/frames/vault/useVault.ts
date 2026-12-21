@@ -52,15 +52,14 @@ export function useVault(server: GameServer) {
         setBoard(next);
         if (before?.number !== next.number) server.puzzle(next.number);
         const rolled = before && before.day !== next.day;
-        const advanced =
-          !before ||
-          rolled ||
-          before.guesses.length !== next.guesses.length ||
-          before.hints.length !== next.hints.length;
-        if (advanced) {
+        const newAttempt = !before || rolled || before.guesses.length !== next.guesses.length;
+        // A hint is still the same attempt. Another tab may have saved different digits.
+        if (newAttempt) {
           setCode(draft(next));
           select(undefined);
           if (next.answer) remember(next, blank);
+        }
+        if (newAttempt || before.hints.length !== next.hints.length) {
           const revealed = move === 'hint' && before && next.hints.length > before.hints.length;
           setPanel(
             rolled ? (before.answer ? undefined : 'roll') : revealed ? 'revealed' : undefined,
