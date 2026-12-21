@@ -87,7 +87,12 @@ one not in it is dark.
 
 - A day counts as played from its first guess. Solved, it scores six points on the first guess
   down to one on the sixth; missed or left unfinished, it scores nothing.
-- A streak is the days in a row a player solved. A day missed, unfinished or not played ends it.
+- A streak counts consecutive completed days, including a loss after six guesses. Only a day
+  left unfinished or skipped breaks it. The legacy `solved_on` field records the last completion.
+- Puzzles are numbered from the first shared day, including unopened days. A finished game
+  shows the next Pacific midnight, score, streak and today's My DSP rank. Share result copies
+  the number, attempt count or X, marks and streak. The browser remembers high contrast,
+  which adds distinct symbols to tiles and keys.
 - The leaderboard ranks players by their points today, this calendar month or over all time,
   every DSP's or the member's own DSP's alone. Players with the same points share a rank. It
   lists the first fifty, and the member asking wherever they stand. Today's lists a player

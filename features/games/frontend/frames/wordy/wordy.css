@@ -9,7 +9,7 @@
   --absent: var(--muted-foreground);
   --absent-letter: #fff;
   --key: var(--border);
-  --missed: var(--destructive);
+  --wordy-flame: #c05411;
 }
 .wordy {
   /* How far the keys stand from the board: well apart, less so in a short frame. */
@@ -32,8 +32,7 @@
   --absent: #2b3443;
   --absent-letter: #c6cedb;
   --key: var(--input);
-  /* The dashboard's red is pale on a dark page, where it is for text. */
-  --missed: #ea5567;
+  --wordy-flame: #ffa567;
 }
 .wordy-board {
   display: grid;
@@ -81,20 +80,16 @@
 }
 /* A guess just marked shows its letters one after another, each as typed until its turn, and
    a solved one then lifts, letter by letter. */
-.wordy-cell:nth-child(2),
-.wordy-answer span:nth-child(2) {
+.wordy-cell:nth-child(2) {
   --at: 1;
 }
-.wordy-cell:nth-child(3),
-.wordy-answer span:nth-child(3) {
+.wordy-cell:nth-child(3) {
   --at: 2;
 }
-.wordy-cell:nth-child(4),
-.wordy-answer span:nth-child(4) {
+.wordy-cell:nth-child(4) {
   --at: 3;
 }
-.wordy-cell:nth-child(5),
-.wordy-answer span:nth-child(5) {
+.wordy-cell:nth-child(5) {
   --at: 4;
 }
 .wordy-row.fresh .wordy-cell {
@@ -134,7 +129,7 @@
     transform: translateX(5px);
   }
 }
-/* What the game says sits on the board: a word refused, or how the day ended. */
+/* What the game says sits on the board: a word refused, or a failed request. */
 .wordy-said {
   display: flex;
   flex-direction: column;
@@ -146,71 +141,6 @@
   font-weight: 600;
   line-height: 34px;
   text-align: center;
-}
-/* A day solved says so in the green of a letter in its place. */
-.wordy-said.solved {
-  color: var(--success);
-}
-/* A day missed names its word in red squares: it was never guessed. */
-.wordy-said.missed {
-  font-size: 16px;
-  line-height: 20px;
-  color: var(--muted-foreground);
-}
-.wordy-answer {
-  display: flex;
-  gap: 6px;
-}
-.wordy-answer span {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: var(--radius);
-  background: var(--missed);
-  color: var(--primary-foreground);
-  font-size: 24px;
-  font-weight: 700;
-  text-transform: uppercase;
-}
-/* How the day ended arrives as the game opens, or once the last guess has shown: a solve
-   springs up, and a missed word lands a letter at a time. */
-.wordy-said.fresh {
-  --after: 0.7s;
-}
-.wordy-said.solved {
-  animation: wordy-said 0.4s var(--after, 0s) backwards;
-}
-.wordy-said.missed {
-  animation: wordy-said-missed 0.25s var(--after, 0s) backwards;
-}
-.wordy-said.missed .wordy-answer span {
-  animation: wordy-answer 0.45s calc(var(--after, 0s) + 0.2s + var(--at, 0) * 0.1s) backwards;
-}
-@keyframes wordy-said {
-  0% {
-    opacity: 0;
-    transform: scale(0.5);
-  }
-  65% {
-    opacity: 1;
-    transform: scale(1.12);
-  }
-}
-@keyframes wordy-said-missed {
-  from {
-    opacity: 0;
-  }
-}
-@keyframes wordy-answer {
-  0% {
-    opacity: 0;
-    transform: translateY(12px) scale(0.5);
-  }
-  60% {
-    opacity: 1;
-    transform: translateY(-4px) scale(1.12);
-  }
 }
 .wordy-keys {
   display: grid;
@@ -326,4 +256,31 @@
     font-size: 10px;
     flex-grow: 1.85;
   }
+}
+
+:is(.wordy, .wordy-guide)[data-contrast='true'] {
+  --success: #124aa8;
+  --elsewhere: #ffb941;
+  --elsewhere-letter: #1a1a1a;
+  --absent: #343944;
+  --absent-letter: #fff;
+}
+[data-theme='dark'] :is(.wordy, .wordy-guide)[data-contrast='true'] {
+  --success: #8cbaff;
+  --absent: #333e52;
+}
+.wordy-cell,
+.wordy-keys button {
+  position: relative;
+}
+.wordy-mark {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 26%;
+  height: 26%;
+}
+.wordy-keys .wordy-mark {
+  width: 10px;
+  height: 10px;
 }

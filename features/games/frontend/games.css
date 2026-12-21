@@ -62,3 +62,46 @@
     padding-inline: 5px;
   }
 }
+
+:is(.games-actions, .wordy-guide) button[aria-pressed='true'] {
+  background: var(--selection);
+  color: var(--primary);
+  border-color: currentColor;
+}
+.games-share {
+  display: grid;
+  gap: 16px;
+}
+.games-share pre {
+  margin: 0;
+  padding: 16px;
+  text-align: center;
+  border-radius: var(--radius);
+  background: var(--surface);
+  font: 600 16px/1.45 var(--font-family);
+  user-select: all;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.games-actions[data-game='wordy'] button:has(span) svg {
+  display: none;
+}
+.games-actions[data-game='wordy'] button span {
+  display: inline;
+}
+.games-actions[data-game='wordy'] button[aria-pressed] {
+  padding-inline: 10px;
+}
+@media (max-width: 410px) {
+  .games-actions[data-game='wordy'] button {
+    font-size: 13px;
+    gap: 4px;
+  }
+}
+@media (max-width: 355px) {
+  .games-actions[data-game='wordy'] button {
+    font-size: 12px;
+    padding-inline: 5px;
+  }
+}

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type ComponentType } from 'react';
-import { ArrowLeft, Trophy, CircleHelp } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
+import { ArrowLeft, Trophy, CircleHelp, Contrast } from 'lucide-react';
 import type { DspView } from '../../../core/accounts/api/index.js';
 import { ApiError } from '../../../core/shell/frontend/runtime/api.js';
 import { useFillsWindow } from '../../../core/shell/frontend/runtime/fills.js';
@@ -12,7 +12,8 @@ import { Frame } from '../../../core/shell/frontend/runtime/Frame.js';
 import { DataState, Header, Modal } from '../../../core/shell/frontend/ui/index.js';
 import { callGame, gameFrame, introduceGame, useGamesLibrary } from '../api/client.js';
 import type { Game } from '../api/generated/Game.js';
-import { isGameCall, type GameAnswer } from './game/calls.js';
+import { Share } from './game/Share.js';
+import { isGameCall } from './game/calls.js';
 import './games.css';
 
 // Each game's cover is the `cover.svg` in its folder.
@@ -20,10 +21,13 @@ const covers = import.meta.glob<string>('./frames/*/cover.svg', { eager: true, i
 const folderOf = (game: Game) => `./frames/${game.id.replaceAll('-', '_')}`;
 const coverOf = (game: Game) => covers[`${folderOf(game)}/cover.svg`];
 // How a game is played is the `HowToPlay` its folder exports.
-const guides = import.meta.glob<ComponentType>('./frames/*/HowToPlay.tsx', {
-  eager: true,
-  import: 'HowToPlay',
-});
+const guides = import.meta.glob<ComponentType<{ contrast: boolean; toggleContrast: () => void }>>(
+  './frames/*/HowToPlay.tsx',
+  {
+    eager: true,
+    import: 'HowToPlay',
+  },
+);
 // A game's leaderboard is the `Leaderboard` its folder exports, when it has one.
 const leaderboards = import.meta.glob<ComponentType<{ revision: number }>>(
   './frames/*/Leaderboard.tsx',
@@ -104,6 +108,25 @@ function Playing({
   const Leaderboard = leaderboards[`${folderOf(game)}/Leaderboard.tsx`];
   const [revision, setRevision] = useState(0);
   const [ranking, setRanking] = useState(false);
+  const [puzzle, setPuzzle] = useState<number>();
+  const [sharing, setSharing] = useState('');
+  const [contrast, setContrast] = useState(() => {
+    try {
+      return localStorage.getItem('games.wordy.contrast') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const notify = useRef<(value: boolean) => void>(undefined);
+  const toggleContrast = () => {
+    setContrast(!contrast);
+    notify.current?.(!contrast);
+    try {
+      localStorage.setItem('games.wordy.contrast', String(!contrast));
+    } catch {
+      // This visit still uses the chosen colors.
+    }
+  };
   const fresh = !!HowToPlay && !game.introduced;
   useEffect(() => {
     if (!fresh) return;
@@ -119,7 +142,24 @@ function Playing({
     );
   }, [fresh, game.id, introduced]);
   const heard = useCallback(
-    (message: unknown, answer: (message: GameAnswer) => void) => {
+    (message: unknown, answer: (message: unknown) => void) => {
+      if (message && typeof message === 'object') {
+        if (
+          'puzzle' in message &&
+          typeof message.puzzle === 'number' &&
+          Number.isSafeInteger(message.puzzle)
+        ) {
+          setPuzzle(message.puzzle);
+          setSharing('');
+          notify.current = answer;
+          answer(contrast);
+          return;
+        }
+        if ('share' in message && typeof message.share === 'string') {
+          setSharing(message.share);
+          return;
+        }
+      }
       if (message === 'leaderboard') {
         setRanking(true);
         return;
@@ -136,12 +176,23 @@ function Playing({
           answer({ call, refused: error instanceof ApiError ? error.code : 'request_failed' }),
       );
     },
-    [game.id],
+    [game.id, contrast],
   );
   return (
     <>
-      <Header title={game.name}>
-        <div className="games-actions">
+      <Header title={puzzle ? game.name + ' #' + puzzle : game.name}>
+        <div className="games-actions" data-game={game.id}>
+          {game.id === 'wordy' && (
+            <button
+              type="button"
+              aria-label="High contrast"
+              title="High contrast"
+              aria-pressed={contrast}
+              onClick={toggleContrast}
+            >
+              <Contrast size={17} />
+            </button>
+          )}
           {Leaderboard && (
             <button type="button" aria-label="Leaderboard" onClick={() => setRanking(true)}>
               <Trophy size={16} aria-hidden="true" />
@@ -164,13 +215,14 @@ function Playing({
         className="games-frame"
         path={gameFrame(game.id)}
         title={game.name}
-        focused={!guided && !ranking}
+        focused={!guided && !ranking && !sharing}
         heard={heard}
       />
       {/* One at a time: how to play, come by itself behind the leaderboard, waits for it. */}
-      {HowToPlay && guided && !ranking && (
+      {sharing && !ranking && <Share text={sharing} close={() => setSharing('')} />}
+      {HowToPlay && guided && !ranking && !sharing && (
         <Modal title="How to play" onClose={() => setGuided(false)}>
-          <HowToPlay />
+          <HowToPlay contrast={contrast} toggleContrast={toggleContrast} />
         </Modal>
       )}
       {Leaderboard && ranking && (

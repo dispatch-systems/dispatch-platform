@@ -38,7 +38,9 @@ export function useBoard(server: GameServer) {
       const now = await server.read<Wordy>('today');
       if (revision.current !== read) return;
       setBoard((before) =>
-        sameTurn(before.day, now) ? { ...before, failed: false } : { day: now, typed: '' },
+        sameTurn(before.day, now)
+          ? { ...before, day: now, failed: false }
+          : { day: now, typed: '' },
       );
     } catch {
       if (revision.current === read) setBoard((before) => ({ ...before, failed: true }));
