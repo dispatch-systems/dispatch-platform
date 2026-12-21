@@ -11,6 +11,7 @@ import './game.css';
 
 /** A game's own routes, `/api/dsp/games/<the game>/<path>`, called for it by the Games page. */
 export type GameServer = {
+  statistics(): void;
   leaderboard(): void;
   puzzle(number: number): void;
   share(text: string): void;
@@ -57,6 +58,7 @@ export function startGame(draw: (server: GameServer, contrast: boolean) => React
     });
   const server: GameServer = {
     leaderboard: () => say('leaderboard'),
+    statistics: () => say('statistics'),
     puzzle: (puzzle) => say({ puzzle }),
     share: (share) => say({ share }),
     read: (path) => call({ path }),

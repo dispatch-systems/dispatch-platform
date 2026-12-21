@@ -491,3 +491,42 @@ test('a dictionary refusal during reconnect still picks up a newer turn', async 
   release();
   await expect(game.getByRole('img', { name: 'z', exact: true })).toHaveCount(0);
 });
+
+test('Vault starts blank, recalls a hint for free and keeps private notes through a reload', async ({
+  page,
+}) => {
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Games', exact: true }).click();
+  await page.getByRole('button', { name: 'Vault', exact: true }).click();
+  const guide = page.getByRole('dialog', { name: 'How to play' });
+  await expect(guide).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(guide).toBeHidden();
+  const game = page.frameLocator('iframe[title="Vault"]');
+  const button = (name: string) => game.getByRole('button', { name, exact: true });
+  await expect(game.getByText('6 attempts left')).toBeVisible();
+  await button('Hint').click();
+  await button('Reveal hint').click();
+  const hint = game.getByRole('dialog', { name: 'Hint 1 of 3' });
+  await expect(hint).toBeVisible();
+  const fact = await hint.locator('p').innerText();
+  await button('Got it').click();
+  await expect(game.getByText(fact)).toHaveCount(0);
+  await button('0, undecided').click();
+  await button('Digit 1').click();
+  await button('0').click();
+  await button('Done').click();
+  await page.reload();
+  await expect(button('Digit 1, 0')).toBeVisible();
+  await expect(button('0, out')).toBeVisible();
+  await button('Hints (1)').click();
+  await expect(game.getByText(fact)).toBeVisible();
+  await button('Close').click();
+  await expect(game.getByText('6 attempts left')).toBeVisible();
+  await button('Digit 2').click();
+  for (const digit of '012') await button(digit).click();
+  await button('Unlock').click();
+  await expect(game.getByRole('alert')).toContainText('Use four different digits');
+  await expect(game.getByText('6 attempts left')).toBeVisible();
+});

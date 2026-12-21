@@ -1,4 +1,4 @@
-//! Per-game scores and saved turns. Only the two fixed table pairs below enter SQL.
+//! Per-game scores and saved turns. Only the fixed table pairs below enter SQL.
 use crate::api::types::GameStanding;
 use dispatch_core::{
     Result,
@@ -11,12 +11,14 @@ use std::collections::{HashMap, HashSet};
 pub(crate) enum Game {
     Wordy,
     Huey,
+    Vault,
 }
 
 impl Game {
     fn tables(self) -> (&'static str, &'static str) {
         match self {
             Self::Wordy => ("games_wordy_plays", "games_wordy_players"),
+            Self::Vault => ("games_vault_plays", "games_vault_players"),
             Self::Huey => ("games_huey_plays", "games_huey_players"),
         }
     }
@@ -92,8 +94,8 @@ SELECT played, points, coalesce(max(length),0) AS best_streak,
 FROM games_wordy_players LEFT JOIN runs ON true
 WHERE dsp_id=?1 AND user_id=?2 GROUP BY dsp_id,user_id";
 
-/// Huey's stored streak already counts all completed days.
-const HUEY_STREAK: &str = "CASE WHEN solved_on>=?3 THEN streak ELSE 0 END";
+/// Huey stores a completion streak and Vault stores a solve streak.
+const STORED_STREAK: &str = "CASE WHEN solved_on>=?3 THEN streak ELSE 0 END";
 
 impl Game {
     pub(crate) fn guesses(
@@ -151,7 +153,7 @@ impl Game {
             // Keep writing Wordy's solve-only totals for rollback compatibility.
             match turn.points {
                 None => {}
-                Some(0) if self == Self::Wordy => {
+                Some(0) if self != Self::Huey => {
                     db.exec(
                         &format!("UPDATE {players} SET streak=0 WHERE dsp_id=? AND user_id=?"),
                         [turn.dsp, turn.user],
@@ -184,9 +186,9 @@ impl Game {
     ) -> Result<GameStanding> {
         let sql = match self {
             Self::Wordy => WORDY_STANDING,
-            Self::Huey => &format!(
-                "SELECT played, points, best_streak, {HUEY_STREAK} AS streak \
-                 FROM games_huey_players WHERE dsp_id=?1 AND user_id=?2"
+            Self::Huey | Self::Vault => &format!(
+                "SELECT played, points, best_streak, {STORED_STREAK} AS streak \
+                 FROM {} WHERE dsp_id=?1 AND user_id=?2", self.tables().1
             ),
         };
         let row = db.platform.one(sql, params![dsp, user, yesterday])?;
@@ -202,7 +204,7 @@ impl Game {
         let (plays, players) = self.tables();
         let streak = match self {
             Self::Wordy => WORDY_STREAK,
-            Self::Huey => HUEY_STREAK,
+            Self::Huey | Self::Vault => STORED_STREAK,
         };
         let scored = match ranking.days {
             None => format!(
@@ -224,14 +226,14 @@ impl Game {
         };
         let (first, last) = ranking.days.unwrap_or_default();
         let within = serde_json::to_string(ranking.within)?;
-        if self == Game::Huey {
+        if self != Game::Wordy {
             // Use the same period, completion and DSP filters as the board, before
             // placing players or limiting the results to the first page.
             let candidates: Vec<(String, String)> = db.platform.query_as(
                 &format!("SELECT dsp_id,user_id FROM ({scored}) ORDER BY dsp_id"),
                 [first, last, ranking.yesterday, &within],
             )?;
-            reconcile_removals(db, &candidates)?;
+            reconcile_removals(self, db, &candidates)?;
         }
         let rows = db.platform.all(
             &format!(
@@ -276,10 +278,10 @@ impl Game {
     }
 }
 
-// An older release can remove a member without running Huey's deletion hook.
+// An older release can remove a member without running a newer game's deletion hook.
 // Check ranked players against their own DSP's directory before computing ranks,
 // even if the audit log expired. Unranked platform owners have no DSP membership.
-fn reconcile_removals(store: &Store, players: &[(String, String)]) -> Result<()> {
+fn reconcile_removals(game: Game, store: &Store, players: &[(String, String)]) -> Result<()> {
     for group in players.chunk_by(|a, b| a.0 == b.0) {
         let dsp = &group[0].0;
         let members: HashSet<_> = store
@@ -295,13 +297,13 @@ fn reconcile_removals(store: &Store, players: &[(String, String)]) -> Result<()>
             }
             store
                 .platform
-                .transaction(|| Game::Huey.forget_player(store, dsp, user))?;
+                .transaction(|| game.forget_player(store, dsp, user))?;
         }
     }
     Ok(())
 }
 
-/// Huey cascades from the DSP row even on an older release. Wordy predates that constraint.
+/// Huey and Vault cascade from the DSP row even on an older release. Wordy predates that constraint.
 pub(crate) fn forget_dsp(store: &Store, dsp: &str) -> Result<()> {
     let (plays, players) = Game::Wordy.tables();
     for table in [plays, players] {
@@ -315,5 +317,6 @@ pub(crate) fn forget_dsp(store: &Store, dsp: &str) -> Result<()> {
 /// Deletes a player and their days, as their account is deleted.
 pub(crate) fn forget_member(store: &Store, dsp: &str, user: &str) -> Result<()> {
     Game::Wordy.forget_player(store, dsp, user)?;
-    Game::Huey.forget_player(store, dsp, user)
+    Game::Huey.forget_player(store, dsp, user)?;
+    Game::Vault.forget_player(store, dsp, user)
 }

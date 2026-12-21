@@ -124,3 +124,25 @@ rounds earn their sum and extend the streak. Unfinished palettes can be resumed 
   `tooling/huey-colors.ts` screens and deduplicates the [Color Name List](https://github.com/meodai/color-names)
   for the local pool. Its MIT notice is beside `backend/huey/colors.txt`. No list is shipped
   to the browser or fetched at runtime.
+
+## Vault
+
+The same four distinct digits for every DSP each Pacific day, including a possible leading
+zero. Six attempts. Each gets counts of placed and misplaced digits, never which ones.
+Only a finished board includes the answer. A solve scores ten less one per miss and two
+per hint, at least one. A miss on the last attempt scores zero. Streaks, ranking periods,
+DSP scope, attribution and removal work as in Wordy, with independent totals.
+
+- All routes require `games.play`. Under `/api/dsp/games/vault/`, `GET today` returns the
+  current board. `POST guess` sends the code, day and turn. `POST hint` sends day and turn.
+  The turn counts guesses and hints together, so a stale or retried write spends nothing.
+  A first guess or hint starts the player's day. `GET stats` returns personal statistics
+  and `GET leaderboard` takes the same period and scope as Wordy's.
+- The platform stores each day's numbered combination in `games_vault_days`, the player's
+  guesses and hint facts as JSON and final score in `games_vault_plays`, and the player's
+  public name and totals in `games_vault_players`. The browser keeps just the draft code
+  and scratchpad under a member- and DSP-specific opaque key, valid only for that day.
+- Each requested hint filters the 5,040 combinations by prior feedback and paid hints.
+  Prefer a different kind that divides the remaining possibilities roughly in half.
+  Choose randomly among comparable facts. Never charge for a redundant hint, a fourth
+  hint or reopening one already used.

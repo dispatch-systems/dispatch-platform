@@ -112,3 +112,18 @@
   font-weight: 520;
   vertical-align: 0.09em;
 }
+
+@media (max-width: 600px) {
+  .games-actions[data-game='vault'] {
+    gap: 2px;
+  }
+  .games-actions[data-game='vault'] button {
+    min-height: 34px;
+    width: 34px;
+    padding: 0;
+    border: 0;
+  }
+  .games-actions[data-game='vault'] span {
+    display: none;
+  }
+}

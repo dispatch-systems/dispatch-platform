@@ -1,0 +1,74 @@
+.vault-attempt,
+.vault-feedback,
+.vault-tiles,
+.vault-feedback span {
+  display: flex;
+  align-items: center;
+}
+.vault-attempt {
+  gap: clamp(10px, 4vw, 20px);
+  font-size: 15px;
+}
+.vault-tiles {
+  gap: 5px;
+}
+.vault-tiles b,
+.vault-keys button {
+  display: grid;
+  place-items: center;
+  background: var(--muted);
+  border: 0;
+  border-radius: 7px;
+  font-size: 18px;
+  font-weight: 650;
+}
+.vault-tiles b {
+  width: 40px;
+  height: 40px;
+}
+:is(.vault-tiles, .vault-keys) [data-mark='1'] {
+  background: var(--surface);
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+}
+:is(.vault-tiles, .vault-keys) [data-mark='2'] {
+  background: var(--selection);
+  color: var(--primary);
+  box-shadow: inset 0 0 0 1.5px var(--primary);
+}
+.vault-feedback {
+  gap: 12px;
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.vault-feedback span {
+  gap: 6px;
+  white-space: nowrap;
+}
+.vault-feedback span::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--success);
+}
+.vault-feedback .vault-misplaced::before {
+  background: #d4930b;
+}
+.vault-feedback .vault-none::before {
+  background: var(--input);
+}
+.vault-none {
+  color: var(--muted-foreground);
+}
+@media (max-width: 480px) {
+  .vault-tiles b {
+    width: clamp(26px, 8.7vw, 35px);
+    height: 34px;
+    font-size: 17px;
+  }
+  .vault-attempt {
+    font-size: 14px;
+  }
+}
