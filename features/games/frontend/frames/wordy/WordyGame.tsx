@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Delete } from 'lucide-react';
 import type { WordyMark } from '../../../api/generated/WordyMark.js';
 import type { GameServer } from '../../game/index.js';
@@ -24,6 +24,26 @@ export function WordyGame({ server, contrast }: { server: GameServer; contrast: 
   const { day, typed, fresh, invalid, failed, rejected } = board;
   const playing = day?.outcome === 'playing';
   const number = day?.number;
+  const lastTile = useRef<HTMLSpanElement>(null);
+  const [revealed, setRevealed] = useState<string>();
+  const finishing = day?.result && fresh !== undefined ? day.day : undefined;
+  const revealing = finishing !== undefined && revealed !== finishing;
+  const showKeys = playing || revealing;
+
+  // A restored board has no fresh row. Reduced motion has no animations to wait
+  // for, and cancelling one (e.g. changing that preference) also finishes the reveal.
+  useLayoutEffect(() => {
+    if (!finishing || !revealing) return;
+    let current = true;
+    const animations = lastTile.current?.getAnimations() ?? [];
+    void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+      if (current) setRevealed(finishing);
+    });
+    return () => {
+      current = false;
+    };
+  }, [finishing, revealing]);
+
   useEffect(() => {
     if (number) server.puzzle(number);
   }, [number, server]);
@@ -59,10 +79,11 @@ export function WordyGame({ server, contrast }: { server: GameServer; contrast: 
       </div>
     );
   const known = letterMarks(day);
+  const keys = revealing ? letterMarks({ guesses: day.guesses.slice(0, -1) }) : known;
   const rows = Array.from({ length: day.limit }, (_, row) => day.guesses[row]);
   return (
-    <main className={playing ? 'wordy' : 'wordy wordy-finished'} data-contrast={contrast}>
-      {playing ? (
+    <main className={showKeys ? 'wordy' : 'wordy wordy-finished'} data-contrast={contrast}>
+      {showKeys ? (
         <div className="wordy-said" role="status">
           {failed ? retry : invalid ? 'Not a word' : board.unsent ? 'Try again' : ''}
         </div>
@@ -88,6 +109,7 @@ export function WordyGame({ server, contrast }: { server: GameServer; contrast: 
               {Array.from({ length: LETTERS }, (_, at) => (
                 <span
                   key={at}
+                  ref={row === fresh && at === LETTERS - 1 ? lastTile : undefined}
                   role="img"
                   className={`wordy-cell ${guess?.marks[at] ?? (word[at] ? 'typed' : '')}`}
                   aria-label={
@@ -104,17 +126,12 @@ export function WordyGame({ server, contrast }: { server: GameServer; contrast: 
           );
         })}
       </div>
-      {playing && (
-        <div className="wordy-keys">
+      {showKeys && (
+        <div className="wordy-keys" inert={revealing}>
           {KEYS.map((letters, row) => (
             <div key={letters}>
               {row === 2 && (
-                <button
-                  type="button"
-                  className="wide"
-
-                  onClick={() => press('Enter')}
-                >
+                <button type="button" className="wide" onClick={() => press('Enter')}>
                   Enter
                 </button>
               )}
@@ -122,15 +139,12 @@ export function WordyGame({ server, contrast }: { server: GameServer; contrast: 
                 <button
                   type="button"
                   key={letter}
-                  className={known.get(letter) ?? ''}
-
-                  aria-label={
-                    known.has(letter) ? `${letter}, ${marked[known.get(letter)!]}` : letter
-                  }
+                  className={keys.get(letter) ?? ''}
+                  aria-label={keys.has(letter) ? `${letter}, ${marked[keys.get(letter)!]}` : letter}
                   onClick={() => press(letter)}
                 >
                   {letter}
-                  {contrast && <Mark mark={known.get(letter)} />}
+                  {contrast && <Mark mark={keys.get(letter)} />}
                 </button>
               ))}
               {row === 2 && (
@@ -138,7 +152,6 @@ export function WordyGame({ server, contrast }: { server: GameServer; contrast: 
                   type="button"
                   className="wide"
                   aria-label="Delete"
-
                   onClick={() => press('Backspace')}
                 >
                   <Delete size={18} />

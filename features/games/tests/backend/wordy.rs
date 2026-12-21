@@ -150,7 +150,10 @@ fn every_day_retires_its_word_even_when_unopened_or_the_last_available() {
     store.keep_wordy_word(&next[3], &third).unwrap();
     store.keep_wordy_word(&next[2], "furze").unwrap();
     assert_eq!(answer(&store, &next[2]).unwrap(), third);
-    assert_eq!(answer(&store, &next[3]).unwrap_err().code, "wordy_exhausted");
+    assert_eq!(
+        answer(&store, &next[3]).unwrap_err().code,
+        "wordy_exhausted"
+    );
     assert_eq!(store.wordy_word(&next[3]).unwrap(), None);
 }
 

@@ -450,13 +450,25 @@ test.describe('on a touch screen', () => {
     const enter = game.getByRole('button', { name: 'Enter' });
     await expect(enter).toBeInViewport({ ratio: 1 });
     // All six are legal guesses outside the daily answer pool.
-    const words = ['abaft', 'abeam', 'abler', 'abuts', 'acmes', 'admen'];
+    const words = ['furze', 'ovoid', 'dross', 'ennui', 'offal', 'sloop'];
     for (const [turn, word] of words.entries()) {
+      if (turn === words.length - 1) {
+        // Hold the last tile so even a slow run can observe the unfinished reveal.
+        await game.getByRole('main').evaluate(() => {
+          document.styleSheets[0]!.insertRule(
+            'main [role="img"]:last-child { animation-play-state: paused !important }',
+          );
+        });
+      }
       for (const letter of word)
         await game.getByRole('button', { name: new RegExp('^' + letter + '(,|$)') }).tap();
       await enter.tap();
       await expect(game.getByRole('img', { name: /^[a-z], / })).toHaveCount(5 * (turn + 1));
     }
+    await expect(game.getByRole('button', { name: 'Share result' })).toHaveCount(0);
+    await expect(game.getByText('The word was')).toHaveCount(0);
+    // Switching to reduced motion cancels the animation and must release the result.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     // Results replace the keyboard. Even a loss completes the day.
     await expect(enter).toHaveCount(0);
     await expect(game.getByText('1 day', { exact: true })).toBeVisible();
@@ -492,7 +504,10 @@ test.describe('on a touch screen', () => {
     );
     await expect(dialog.getByRole('button', { name: 'Copied' })).toBeVisible();
     await page.keyboard.press('Escape');
-    await game.getByRole('button', { name: 'Leaderboard' }).tap();
+    await expect(game.getByRole('button', { name: 'Leaderboard', exact: true })).toHaveCount(0);
+    const rank = game.getByRole('button', { name: /today's DSP leaderboard/ });
+    await expect(rank).toBeInViewport({ ratio: 1 });
+    await rank.tap();
     await expect(
       page.getByRole('dialog', { name: 'Leaderboard' }).getByRole('button', { name: 'My DSP' }),
     ).toHaveAttribute('aria-pressed', 'true');
