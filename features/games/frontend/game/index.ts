@@ -12,6 +12,8 @@ import './game.css';
 /** A game's own routes, `/api/dsp/games/<the game>/<path>`, called for it by the Games page. */
 export type GameServer = {
   leaderboard(): void;
+  puzzle(number: number): void;
+  share(text: string): void;
   read<T>(path: string): Promise<T>;
   send<T>(path: string, body: unknown): Promise<T>;
 };
@@ -24,9 +26,14 @@ export class GameRefused extends Error {
 }
 
 /** Draws the game, giving it its routes on the server. */
-export function startGame(draw: (server: GameServer) => ReactNode) {
+export function startGame(draw: (server: GameServer, contrast: boolean) => ReactNode) {
   const waiting = new Map<number, (answer: GameAnswer) => void>();
+  const root = createRoot(document.getElementById('root')!);
   const say = frameHost((message) => {
+    if (typeof message === 'boolean') {
+      root.render(draw(server, message));
+      return;
+    }
     const answer = message as GameAnswer;
     waiting.get(answer.call)?.(answer);
     waiting.delete(answer.call);
@@ -48,11 +55,12 @@ export function startGame(draw: (server: GameServer) => ReactNode) {
       });
       say({ ...asked, call: id } satisfies GameCall);
     });
-  createRoot(document.getElementById('root')!).render(
-    draw({
-      leaderboard: () => say('leaderboard'),
-      read: (path) => call({ path }),
-      send: (path, body) => call({ path, body }),
-    }),
-  );
+  const server: GameServer = {
+    leaderboard: () => say('leaderboard'),
+    puzzle: (puzzle) => say({ puzzle }),
+    share: (share) => say({ share }),
+    read: (path) => call({ path }),
+    send: (path, body) => call({ path, body }),
+  };
+  root.render(draw(server, false));
 }

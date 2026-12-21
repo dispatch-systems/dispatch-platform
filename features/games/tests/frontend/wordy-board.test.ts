@@ -46,6 +46,9 @@ test('a board must have a real date and a mark for every letter', async () => {
   installFeatures([feature]);
   const board = {
     day: '2028-02-29',
+    number: 12,
+    resetsAt: Date.parse('2028-03-01T08:00:00Z'),
+    result: { points: 6, rank: 1, streak: 1 },
     limit: 6,
     guesses: [guess('crane', ['right', 'right', 'right', 'right', 'right'])],
     outcome: 'solved',

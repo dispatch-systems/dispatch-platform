@@ -1,0 +1,225 @@
+/* The finished game uses the keyboard's space. On wide screens the board stays
+   at full size beside the result. A small phone still fits all six guesses. */
+.wordy.wordy-finished {
+  --cell: clamp(32px, (100vh - 272px) / 6, min(14vw, 54px));
+  display: grid;
+  grid-template: 'heading' auto 'board' auto 'result' auto / minmax(0, 380px);
+  gap: 16px;
+  justify-items: center;
+  align-content: safe center;
+  font-variant-numeric: tabular-nums;
+}
+.wordy-finished .wordy-board {
+  grid-area: board;
+}
+.wordy-heading {
+  grid-area: heading;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+}
+.wordy-heading strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 21px;
+  font-weight: 680;
+  letter-spacing: -0.03em;
+}
+.wordy-heading strong svg {
+  color: var(--success);
+}
+.wordy-heading span {
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+}
+.wordy-medal {
+  display: none;
+}
+.wordy-result {
+  grid-area: result;
+  display: grid;
+  gap: 14px;
+  width: 100%;
+}
+.wordy-result dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 12px 0;
+  margin: 0;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.wordy-result dl > div {
+  display: grid;
+  grid-template: 'icon value' 25px 'label label' auto / auto auto;
+  justify-content: center;
+  align-items: center;
+  justify-items: center;
+  gap: 3px;
+}
+.wordy-result dl > div + div {
+  border-left: 1px solid var(--border);
+}
+.wordy-result dt {
+  display: contents;
+}
+.wordy-result dt span {
+  grid-area: label;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.wordy-result dt svg {
+  grid-area: icon;
+  margin-right: 2px;
+  justify-self: end;
+}
+.wordy-result dt svg {
+  color: var(--primary);
+}
+.wordy-result div:nth-child(2) dt svg {
+  color: var(--wordy-flame);
+}
+.wordy-result div:nth-child(3) dt svg {
+  color: var(--warning);
+}
+.wordy-result dd {
+  grid-area: value;
+  margin: 0;
+  font-size: 20px;
+  font-weight: 670;
+  letter-spacing: -0.03em;
+}
+.wordy-result dd button {
+  display: none;
+}
+.wordy-result dl > div:has(.unranked) dt svg {
+  display: none;
+}
+.wordy-result dd .unranked {
+  font-size: 13px;
+}
+.wordy-actions {
+  display: flex;
+  gap: 8px;
+}
+.wordy-actions button {
+  flex: 1;
+  padding: 8px 6px;
+  min-height: 43px;
+  font-weight: 580;
+}
+.wordy-countdown {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.wordy-countdown b {
+  color: var(--foreground);
+  font-weight: 600;
+}
+@media (max-width: 360px) {
+  .wordy-actions button {
+    font-size: 12px;
+    gap: 5px;
+  }
+  .wordy-result dd {
+    font-size: 16px;
+  }
+  .wordy-result dt span {
+    font-size: 11px;
+  }
+}
+@media (min-width: 596px), (min-width: 540px) and (max-height: 420px) {
+  .wordy.wordy-finished {
+    --cell: clamp(32px, (100vh - 60px) / 6, min(8vw, 58px));
+    grid-template: 'board heading' auto 'board result' auto / auto minmax(0, 270px);
+    gap: 18px clamp(20px, 6vw, 54px);
+  }
+  .wordy-finished .wordy-board {
+    align-self: center;
+  }
+  .wordy-heading {
+    align-self: end;
+  }
+  .wordy-heading strong svg,
+  .wordy-actions button + button,
+  .wordy-result dd span {
+    display: none;
+  }
+  .wordy-medal {
+    display: grid;
+    place-items: center;
+    position: relative;
+    width: 60px;
+    height: 60px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--success) 10%, var(--background));
+    color: var(--success);
+  }
+  .wordy-medal svg + svg {
+    position: absolute;
+    right: -6px;
+    top: 1px;
+    color: var(--warning);
+  }
+  .wordy-result {
+    align-self: start;
+    gap: 17px;
+  }
+  .wordy-result dl {
+    background: transparent;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0;
+  }
+  .wordy-result dl > div {
+    display: flex;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+    padding: 12px 0;
+  }
+  .wordy-result dl > div + div {
+    border-left: 0;
+  }
+  .wordy-result dt {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    color: var(--muted-foreground);
+    font-weight: 500;
+  }
+  .wordy-result dl > div:has(.unranked) dt svg {
+    display: block;
+  }
+  .wordy-result dt span {
+    font-size: 14px;
+  }
+  .wordy-result dd {
+    font-size: 15px;
+  }
+  .wordy-result dd button {
+    display: flex;
+    min-height: 0;
+    background: none;
+    border: 0;
+    color: var(--primary);
+    font: inherit;
+    gap: 3px;
+    padding: 0;
+  }
+}
+@media (min-width: 540px) and (max-height: 420px) {
+  .wordy-medal {
+    display: none;
+  }
+  .wordy-result dl > div {
+    padding: 7px 0;
+  }
+  .wordy.wordy-finished,
+  .wordy-result {
+    row-gap: 10px;
+  }
+}
