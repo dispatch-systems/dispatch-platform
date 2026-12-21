@@ -35,3 +35,13 @@
   min-height: 0;
   border: 0;
 }
+
+@media (max-width: 400px) {
+  .games-actions {
+    gap: 4px;
+  }
+  .games-actions button {
+    padding-inline: 8px;
+    gap: 4px;
+  }
+}

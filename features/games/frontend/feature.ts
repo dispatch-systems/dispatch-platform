@@ -17,6 +17,11 @@ const GamesPage = lazy(() => loadPage().then((module) => ({ default: module.Game
 
 export const feature: FrontendFeature = {
   name: 'games',
+  replies: () => import('../api/runtime.js'),
+  cache: {
+    write: (write, url) =>
+      write.startsWith(gamesLibraryUrl + '/') ? url.startsWith(gamesLibraryUrl) : undefined,
+  },
   routes: [
     {
       id: 'games',

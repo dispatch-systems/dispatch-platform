@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect } from 'react';
 import { Delete } from 'lucide-react';
-import type { Wordy } from '../../../api/generated/Wordy.js';
 import type { WordyMark } from '../../../api/generated/WordyMark.js';
-import { GameRefused, type GameServer } from '../../game/index.js';
-import { KEYS, LETTERS, letterMarks, typing } from './board.js';
+import type { GameServer } from '../../game/index.js';
+import { KEYS, LETTERS, letterMarks } from './board.js';
+import { useBoard } from './useBoard.js';
 import './wordy.css';
 
 const marked: Record<WordyMark, string> = {
@@ -12,86 +12,49 @@ const marked: Record<WordyMark, string> = {
   absent: 'not in the word',
 };
 
-const notSent = 'That guess did not go through. Try again.';
-
 export function WordyGame({ server }: { server: GameServer }) {
-  const [day, setDay] = useState<Wordy>();
-  const [typed, setTyped] = useState('');
-  const [said, setSaid] = useState('');
-  // The row the server has just marked, which shows its letters one after another.
-  const [fresh, setFresh] = useState<number>();
-  // The guess on its way to the server: its row stays as typed until the answer marks it.
-  const sending = useRef(false);
-
-  useEffect(() => {
-    server.read<Wordy>('today').then(setDay, () => setSaid('Wordy could not load.'));
-  }, [server]);
-  // The board fell behind the day as the server keeps it: another day began, or a guess it
-  // never showed was kept. It shows the day as it stands, and the guess takes no turn.
-  const catchUp = useCallback(
-    () =>
-      server.read<Wordy>('today').then((now) => {
-        setDay(now);
-        setTyped('');
-        setSaid('');
-        setFresh(undefined);
-      }),
-    [server],
-  );
-
+  const { board, press, refresh } = useBoard(server);
+  const { day, typed, fresh, invalid, failed, rejected } = board;
   const playing = day?.outcome === 'playing';
-  const press = useCallback(
-    (key: string) => {
-      if (!day || !playing || sending.current) return;
-      if (key !== 'Enter') {
-        setSaid('');
-        setTyped((before) => typing(before, key));
-        return;
-      }
-      if (typed.length < LETTERS) return;
-      sending.current = true;
-      server
-        .send<Wordy>('guess', { word: typed, day: day.day, turn: day.guesses.length })
-        .then(
-          (next) => {
-            setDay(next);
-            setTyped('');
-            setFresh(next.guesses.length - 1);
-          },
-          (error: unknown) => {
-            const refused = error instanceof GameRefused ? error.code : '';
-            if (refused === 'wordy_moved' || refused === 'wordy_over') return catchUp();
-            setSaid(refused === 'not_a_word' ? 'Not a word' : notSent);
-          },
-        )
-        .catch(() => setSaid(notSent))
-        .finally(() => {
-          sending.current = false;
-        });
-    },
-    [catchUp, day, playing, server, typed],
-  );
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === 'Enter') {
+        if (event.target instanceof HTMLButtonElement && !event.target.closest('.wordy-keys'))
+          return;
+        event.preventDefault();
+        if (event.repeat) return;
+      }
       press(event.key);
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, [press]);
 
-  if (!day) return <p className="wordy-said">{said}</p>;
+  const retry = (
+    <button type="button" onClick={() => void refresh()}>
+      Retry loading
+    </button>
+  );
+  if (!day)
+    return (
+      <div className="wordy-said" role="status">
+        {failed ? retry : 'Loading…'}
+      </div>
+    );
   const known = letterMarks(day);
   const rows = Array.from({ length: day.limit }, (_, row) => day.guesses[row]);
   return (
     <main className="wordy">
-      <p
+      <div
         className={`wordy-said${playing ? '' : ` ${day.outcome}`}${
           fresh === undefined || playing ? '' : ' fresh'
         }`}
         role="status"
       >
-        {day.outcome === 'solved' ? (
+        {failed ? (
+          retry
+        ) : day.outcome === 'solved' ? (
           'Solved'
         ) : day.outcome === 'missed' ? (
           <>
@@ -104,18 +67,22 @@ export function WordyGame({ server }: { server: GameServer }) {
               ))}
             </span>
           </>
+        ) : invalid ? (
+          'Not a word'
+        ) : board.unsent ? (
+          'Try again'
         ) : (
-          said
+          ''
         )}
-      </p>
+      </div>
       <div className="wordy-board">
         {rows.map((guess, row) => {
           const open = !guess && row === day.guesses.length && playing;
           const word = guess?.word ?? (open ? typed : '');
           return (
             <div
-              key={row}
-              className={`wordy-row${open && said === 'Not a word' ? ' refused' : ''}${
+              key={open ? `open-${rejected ?? 0}` : row}
+              className={`wordy-row${open && rejected ? ' refused' : ''}${
                 row === fresh ? (day.outcome === 'solved' ? ' fresh solved' : ' fresh') : ''
               }`}
             >
@@ -125,7 +92,9 @@ export function WordyGame({ server }: { server: GameServer }) {
                   role="img"
                   className={`wordy-cell ${guess?.marks[at] ?? (word[at] ? 'typed' : '')}`}
                   aria-label={
-                    guess ? `${guess.word[at]}, ${marked[guess.marks[at]!]}` : (word[at] ?? 'empty')
+                    guess
+                      ? `${guess.word[at]}, ${guess.marks[at] === 'absent' && known.get(guess.word[at]!) !== 'absent' ? 'extra copy' : marked[guess.marks[at]!]}`
+                      : (word[at] ?? 'empty')
                   }
                 >
                   {word[at]}

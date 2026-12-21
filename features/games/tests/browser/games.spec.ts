@@ -1,3 +1,4 @@
+import type { Wordy } from '../../api/generated/Wordy.js';
 import type { Page } from '@playwright/test';
 import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
 
@@ -58,6 +59,7 @@ test('a member opens a game from the library, is shown how to play it once, and 
   await page.getByRole('button', { name: 'Wordy' }).click();
   await expect(page.locator('iframe[title="Wordy"]')).toBeFocused();
   await expect(guide).toBeHidden();
+  await expect(game.getByRole('img', { name: marked })).toHaveCount(5);
   await page.getByRole('button', { name: 'How to play' }).click();
   await expect(guide).toBeVisible();
 });
@@ -151,4 +153,103 @@ test("a member opens Wordy's leaderboard from the game, and picks its days and p
   await page.keyboard.press('Escape');
   await expect(board).toBeHidden();
   await expect(page.locator('iframe[title="Wordy"]')).toBeFocused();
+});
+
+async function openWordy(page: Page) {
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Games', exact: true }).click();
+  await page.getByRole('button', { name: 'Wordy' }).click();
+  const guide = page.getByRole('dialog', { name: 'How to play' });
+  await expect(guide).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(guide).toBeHidden();
+  return page.frameLocator('iframe[title="Wordy"]');
+}
+
+test('Wordy retries an unreadable board and recovers a saved guess whose reply was lost', async ({
+  page,
+}) => {
+  await page.route(
+    '**/wordy/today',
+    (route) => route.fulfill({ contentType: 'text/html', body: '<html></html>' }),
+    { times: 1 },
+  );
+  const game = await openWordy(page);
+  await game.getByRole('button', { name: 'Retry loading' }).click();
+  let writes = 0;
+  await page.route('**/wordy/guess', async (route) => {
+    writes++;
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    await route.abort();
+  });
+  await game.getByRole('button', { name: 'c', exact: true }).click();
+  await page.keyboard.press('Enter');
+  await expect(game.getByRole('img', { name: 'c', exact: true })).toHaveCount(1);
+  for (const name of 'rane') await game.getByRole('button', { name, exact: true }).click();
+  await game.getByRole('button', { name: 'Enter' }).click();
+  await expect(game.getByRole('img', { name: /^[crane], / })).toHaveCount(5);
+  expect(writes).toBe(1);
+});
+
+test('a finished Wordy board reopens at Pacific midnight after the daylight saving change', async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date('2030-03-11T06:59:00Z') });
+  let next = false;
+  await page.route('**/wordy/today', (route) =>
+    route.fulfill({
+      json: next
+        ? ({
+            day: '2030-03-11',
+            limit: 6,
+            guesses: [],
+            outcome: 'playing',
+            answer: null,
+          } satisfies Wordy)
+        : ({
+            day: '2030-03-10',
+            limit: 6,
+            guesses: [{ word: 'crane', marks: ['right', 'right', 'right', 'right', 'right'] }],
+            outcome: 'solved',
+            answer: 'crane',
+          } satisfies Wordy),
+    }),
+  );
+  const game = await openWordy(page);
+  await expect(game.getByText('Solved')).toBeVisible();
+  next = true;
+  await page.clock.fastForward(60_000);
+  await expect(game.getByRole('button', { name: 'Enter' })).toBeEnabled();
+  await expect(game.getByRole('img', { name: 'empty' })).toHaveCount(30);
+});
+
+test('an open leaderboard picks up a guess that was still on its way', async ({ page }) => {
+  const game = await openWordy(page);
+  let hold!: () => void;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    hold = resolve;
+  });
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/wordy/guess', async (route) => {
+    hold();
+    await released;
+    await route.continue();
+  });
+  for (const name of 'crane') await game.getByRole('button', { name, exact: true }).click();
+  await game.getByRole('button', { name: 'Enter' }).click();
+  await held;
+  await page.getByRole('button', { name: 'Leaderboard' }).click();
+  const played = page
+    .getByRole('dialog')
+    .getByText('Played', { exact: true })
+    .locator('..')
+    .locator('dd');
+  await expect(played).toHaveText('0');
+  release();
+  await expect(played).toHaveText('1');
 });

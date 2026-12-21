@@ -6,12 +6,15 @@ import { letterMarks, typing } from '../../frontend/frames/wordy/board.js';
 const guess = (word: string, marks: WordyGuess['marks']): WordyGuess => ({ word, marks });
 
 test('a key shows the most any guess has told of its letter', () => {
+  const hello = guess('hello', ['absent', 'elsewhere', 'elsewhere', 'absent', 'absent']);
+  assert.equal(letterMarks({ guesses: [hello] }).get('l'), 'elsewhere');
   const known = letterMarks({
     guesses: [
       // `e` is elsewhere here and in its place below; the first `l` is elsewhere, the second
       // not in the word, in one guess.
-      guess('hello', ['absent', 'elsewhere', 'elsewhere', 'absent', 'absent']),
+      hello,
       guess('slate', ['absent', 'right', 'absent', 'absent', 'right']),
+      hello,
     ],
   });
   assert.equal(known.get('e'), 'right');

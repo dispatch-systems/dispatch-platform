@@ -1,3 +1,4 @@
+import { performancePolicy } from '../../../core/shell/frontend/lib/performance-policy.js';
 import { api } from '../../../core/shell/frontend/runtime/api.js';
 import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import type { GamesLibrary } from './generated/GamesLibrary.js';
@@ -19,8 +20,20 @@ export const gameFrame = (id: string) => `/api/dsp/games/frames/${id}`;
 
 /** One of the game `id`'s own routes, called for its page: a read, or a write with `body`. */
 export const callGame = (id: string, path: string, body?: unknown) =>
-  api<unknown>(`/api/dsp/games/${id}/${path}`, body);
+  api<unknown>(
+    `/api/dsp/games/${id}/${path}`,
+    body,
+    body === undefined ? undefined : AbortSignal.timeout(performancePolicy.readTimeoutMs),
+  );
 
 /** Wordy's leaderboard: the days it counts, and every DSP's players or the member's own DSP's. */
-export const useWordyLeaderboard = (period: 'today' | 'month' | 'all', scope: 'all' | 'dsp') =>
-  useData<WordyLeaderboard>(`/api/dsp/games/wordy/leaderboard?period=${period}&scope=${scope}`);
+export const useWordyLeaderboard = (
+  period: 'today' | 'month' | 'all',
+  scope: 'all' | 'dsp',
+  revision: number,
+) =>
+  useData<WordyLeaderboard>(
+    `/api/dsp/games/wordy/leaderboard?period=${period}&scope=${scope}`,
+    0,
+    String(revision),
+  );

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { DataState } from '../../../../../core/shell/frontend/ui/index.js';
 import { useWordyLeaderboard } from '../../../api/client.js';
 import type { WordyStanding } from '../../../api/generated/WordyStanding.js';
+import { useRollover } from './rollover.js';
 import './leaderboard.css';
 
 const periods = [
@@ -18,7 +19,7 @@ const standing = [
   ['streak', 'Streak'],
   ['bestStreak', 'Best streak'],
   ['played', 'Played'],
-  ['points', 'Points'],
+  ['points', 'All-time pts'],
 ] as const satisfies readonly (readonly [keyof WordyStanding, string])[];
 
 /** One of the leaderboard's choices: a group of buttons, the one in use pressed. */
@@ -48,15 +49,13 @@ function Choice<T extends string>({
  * Wordy's leaderboard, as the Games page shows it: the member's standing, then the players. It
  * is drawn whole from the first, so nothing moves as its numbers and players arrive.
  */
-export function Leaderboard() {
+export function Leaderboard({ revision }: { revision: number }) {
   const [period, setPeriod] = useState<(typeof periods)[number][0]>('today');
   const [scope, setScope] = useState<(typeof scopes)[number][0]>('dsp');
-  const { data: current, stale, loading, error, refresh } = useWordyLeaderboard(period, scope);
-  // The players of the choice before stay while this one's are on their way, and no longer:
-  // never under a choice whose own can't be read.
-  const data = current ?? (loading ? stale : undefined);
+  const { data, stale, error, refresh } = useWordyLeaderboard(period, scope, revision);
+  useRollover(refresh);
   // Their own standing is the same whatever is chosen.
-  const mine = (current ?? stale)?.mine;
+  const mine = (data ?? stale)?.mine;
   return (
     <div className="wordy-leaderboard">
       <dl>
@@ -75,7 +74,7 @@ export function Leaderboard() {
         <DataState data={data} error={error} retry={refresh}>
           {({ rows }) =>
             rows.length ? (
-              <ol aria-busy={!current}>
+              <ol>
                 {rows.map((row, place) => (
                   // A row names no one but by what it shows, so its place is all that tells it apart.
                   <li key={place} data-you={row.you} data-rank={row.rank}>
