@@ -13,6 +13,7 @@ fn huey_forgets_players_removed_while_running_the_wordy_only_release() {
     let removed = testing::owner_of(&db, &away, "other@example.test", "Other").unwrap();
     let day = "2030-03-10";
     let yesterday = "2030-03-09";
+    let guesses = vec!["123456".to_owned(); 5];
     for (dsp, user) in [
         (&home, kept.as_str()),
         (&home, removed.as_str()),
@@ -31,8 +32,12 @@ fn huey_forgets_players_removed_while_running_the_wordy_only_release() {
                     day,
                     yesterday,
                     before: &[],
-                    after: &["123456".to_owned()],
-                    points: None,
+                    after: if dsp == &home {
+                        &guesses
+                    } else {
+                        &guesses[..1]
+                    },
+                    points: (dsp == &home).then_some(200),
                 },
             )
             .unwrap();
@@ -51,20 +56,13 @@ fn huey_forgets_players_removed_while_running_the_wordy_only_release() {
     // Nobody opens the leaderboard before the removal ages out of the log.
     db.forget_audit(&home, &[]).unwrap();
     assert!(db.removed_members(&home).unwrap().is_empty());
-    let board = || {
-        Game::Huey
-            .ranked(
-                &db,
-                &Ranking {
-                    days: None,
-                    over: false,
-                    within: None,
-                    yesterday,
-                    dsp: &home,
-                    user: &kept,
-                },
-            )
-            .unwrap()
+    let all = Ranking {
+        days: None,
+        over: false,
+        within: None,
+        yesterday,
+        dsp: &home,
+        user: &kept,
     };
     let forgotten = |dsp| {
         Game::Huey
@@ -72,20 +70,38 @@ fn huey_forgets_players_removed_while_running_the_wordy_only_release() {
             .unwrap()
             .is_empty()
     };
-    let remaining = board();
+    let remaining = Game::Huey.ranked(&db, &all).unwrap();
     assert_eq!(remaining.len(), 3);
     assert!(remaining.iter().any(|row| row.user == "demo_0"));
     assert_eq!(
         Game::Huey.guesses(&db, &home, &owner, day).unwrap(),
-        ["123456"]
+        guesses
     );
     assert!(forgotten(&home));
     assert!(!forgotten(&away));
 
+    // The other DSP has no finished palettes today. Its directory is needed for
+    // all time, but losing access to it must not break today or erase its scores.
+    db.forget_dsp(&away);
+    let folder = db.dsp_folder(&away).unwrap();
+    let offline = folder.with_extension("offline");
+    std::fs::rename(&folder, &offline).unwrap();
+    let today = Ranking {
+        days: Some((day, day)),
+        over: true,
+        ..all
+    };
+    let finished = Game::Huey.ranked(&db, &today).unwrap();
+    assert_eq!(finished.len(), 1);
+    assert_eq!(finished[0].user, kept);
+    assert!(Game::Huey.ranked(&db, &all).is_err());
+    assert!(!forgotten(&away));
+    std::fs::rename(&offline, &folder).unwrap();
+
     testing::set_dsp_status(&db, &away, "suspended").unwrap();
     db.delete_dsp(&away, "Other DSP", &owner).unwrap();
     assert!(forgotten(&away));
-    let remaining = board();
+    let remaining = Game::Huey.ranked(&db, &all).unwrap();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].user, kept);
 }

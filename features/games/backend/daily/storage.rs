@@ -170,9 +170,6 @@ impl Game {
         }))
     }
     pub(crate) fn ranked(self, db: &Store, ranking: &Ranking<'_>) -> Result<Vec<Ranked>> {
-        if self == Game::Huey {
-            reconcile_removals(db, ranking.within)?;
-        }
         // A player's points: every day's they have, or those of the days asked for.
         let (plays, players) = self.tables();
         let scored = match ranking.days {
@@ -194,6 +191,16 @@ impl Game {
             ),
         };
         let (first, last) = ranking.days.unwrap_or_default();
+        let within = ranking.within.unwrap_or_default();
+        if self == Game::Huey {
+            // Use the same period, completion and DSP filters as the board, before
+            // placing players or limiting the results to the first page.
+            let candidates: Vec<(String, String)> = db.platform.query_as(
+                &format!("SELECT dsp_id,user_id FROM ({scored}) ORDER BY dsp_id"),
+                [first, last, ranking.yesterday, within],
+            )?;
+            reconcile_removals(db, &candidates)?;
+        }
         let rows = db.platform.all(
             &format!(
                 "WITH scored AS ({scored}), placed AS (SELECT *, \
@@ -207,7 +214,7 @@ impl Game {
                 first,
                 last,
                 ranking.yesterday,
-                ranking.within.unwrap_or_default(),
+                within,
                 ranking.dsp,
                 ranking.user,
                 LISTED
@@ -240,12 +247,7 @@ impl Game {
 // An older release can remove a member without running Huey's deletion hook.
 // Check ranked players against their own DSP's directory before computing ranks,
 // even if the audit log expired. Unranked platform owners have no DSP membership.
-fn reconcile_removals(store: &Store, within: Option<&str>) -> Result<()> {
-    let players: Vec<(String, String)> = store.platform.query_as(
-        "SELECT dsp_id,user_id FROM games_huey_players \
-         WHERE ranked=1 AND (?1 IS NULL OR dsp_id=?1) ORDER BY dsp_id",
-        [within],
-    )?;
+fn reconcile_removals(store: &Store, players: &[(String, String)]) -> Result<()> {
     for group in players.chunk_by(|a, b| a.0 == b.0) {
         let dsp = &group[0].0;
         let members: std::collections::HashSet<_> = store
