@@ -1,5 +1,6 @@
 //! Wordy's rules, against a real store in a temporary directory.
 use super::*;
+use crate::backend::daily::{Period, standings};
 use crate::backend::introduced::IntroducedStore;
 use WordyMark::{Absent, Elsewhere, Right};
 use dispatch_core::{accounts::Auth, db::s, server::operations, testing};
@@ -78,7 +79,7 @@ fn rows(
     period: Period,
     own: bool,
 ) -> Vec<(i64, String, String, i64)> {
-    standings(store, c, day, period, own)
+    standings(SCORES, store, c, day, period, own)
         .unwrap()
         .rows
         .into_iter()
@@ -215,7 +216,7 @@ fn a_guess_from_a_board_that_is_behind_takes_no_guess() {
     let today = day(&store, &c).unwrap().day;
     let word = &answer(&store, &today).unwrap();
     try_word(&store, &c, wrong(word, 0)).unwrap();
-    let kept = || store.wordy_guesses(&c.dsp.id, &c.acting.id, &today);
+    let kept = || SCORES.guesses(&store, &c.dsp.id, &c.acting.id, &today);
 
     // Sent again from a board that never showed the first guess: its answer was lost, or
     // another tab made it.
@@ -229,24 +230,27 @@ fn a_guess_from_a_board_that_is_behind_takes_no_guess() {
     // Two guesses that both read the day before either was kept: the second is not kept.
     let first = [wrong(word, 0).to_owned()];
     let raced = [first[0].clone(), wrong(word, 2).to_owned()];
-    let late = store
-        .keep_wordy_turn(&Turn {
-            dsp: &c.dsp.id,
-            user: &c.acting.id,
-            name: "Glenn P.",
-            ranked: true,
-            day: &today,
-            yesterday: &day_before(&today).unwrap(),
-            before: &[],
-            after: &raced,
-            points: None,
-        })
+    let late = SCORES
+        .keep_turn(
+            &store,
+            &Turn {
+                dsp: &c.dsp.id,
+                user: &c.acting.id,
+                name: "Glenn P.",
+                ranked: true,
+                day: &today,
+                yesterday: &day_before(&today).unwrap(),
+                before: &[],
+                after: &raced,
+                points: None,
+            },
+        )
         .unwrap();
     assert!(!late);
     assert_eq!(kept().unwrap(), first);
     // Nor does it count as a second day played.
-    let standing = store
-        .wordy_standing(&c.dsp.id, &c.acting.id, &today)
+    let standing = SCORES
+        .standing(&store, &c.dsp.id, &c.acting.id, &today)
         .unwrap();
     assert_eq!(standing.played, 1);
 }
@@ -268,7 +272,9 @@ fn six_wrong_guesses_end_the_day_and_another_dsp_has_a_day_of_its_own() {
         .new_dsp("Other DSP", "UTC", &c.acting.id, false)
         .unwrap()
         .id;
-    let theirs = store.wordy_guesses(&other, &c.acting.id, &today).unwrap();
+    let theirs = SCORES
+        .guesses(&store, &other, &c.acting.id, &today)
+        .unwrap();
     assert!(theirs.is_empty());
 }
 
@@ -276,7 +282,7 @@ fn six_wrong_guesses_end_the_day_and_another_dsp_has_a_day_of_its_own() {
 fn a_day_scores_by_its_guesses_and_days_solved_in_a_row_make_a_streak() {
     let (_root, store, c) = ready();
     let standing = |day: &str| {
-        let mine = standings(&store, &c, day, Period::AllTime, false)
+        let mine = standings(SCORES, &store, &c, day, Period::AllTime, false)
             .unwrap()
             .mine;
         (mine.played, mine.points, mine.streak, mine.best_streak)
@@ -353,13 +359,13 @@ fn the_leaderboard_ranks_every_dsps_players_with_ties_sharing_a_rank() {
     month.push(row(4, "Lena K.", "north", 0));
     assert_eq!(rows(&store, &glenn, day, Period::Month, false), month);
 
-    let seen = standings(&store, &devon, day, Period::Today, false).unwrap();
+    let seen = standings(SCORES, &store, &devon, day, Period::Today, false).unwrap();
     assert_eq!(
         seen.rows.iter().map(|row| row.you).collect::<Vec<_>>(),
         [false, false, true]
     );
     // The visitor has a standing of their own, and no row.
-    let theirs = standings(&store, &visitor, day, Period::Today, false).unwrap();
+    let theirs = standings(SCORES, &store, &visitor, day, Period::Today, false).unwrap();
     assert_eq!((theirs.mine.points, theirs.mine.streak), (6, 1));
     assert!(theirs.rows.iter().all(|row| !row.you));
 
@@ -406,7 +412,7 @@ fn the_leaderboard_lists_fifty_players_and_the_member_wherever_they_stand() {
         plays(&store, &other, day, 0, true);
     }
     plays(&store, &c, day, 5, true);
-    let board = standings(&store, &c, day, Period::Today, false).unwrap();
+    let board = standings(SCORES, &store, &c, day, Period::Today, false).unwrap();
     assert_eq!(board.rows.len(), 51);
     assert!(board.rows[..50].iter().all(|row| row.rank == 1 && !row.you));
     let mine = &board.rows[50];
@@ -449,16 +455,16 @@ fn a_removed_members_days_and_a_deleted_dsps_go_from_the_leaderboard() {
             .is_empty()
     );
     assert!(
-        store
-            .wordy_guesses(&maria.dsp.id, &maria.acting.id, day)
+        SCORES
+            .guesses(&store, &maria.dsp.id, &maria.acting.id, day)
             .unwrap()
             .is_empty()
     );
     (deleting.forget.unwrap())(&store, &north.id).unwrap();
     assert_eq!(names(), ["Glenn P."]);
     assert!(
-        store
-            .wordy_guesses(&north.id, &devon.acting.id, day)
+        SCORES
+            .guesses(&store, &north.id, &devon.acting.id, day)
             .unwrap()
             .is_empty()
     );

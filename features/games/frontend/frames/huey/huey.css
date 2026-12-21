@@ -1,0 +1,367 @@
+/* A paint chip beside the wheel, above it when there is room for only one column. */
+.huey {
+  height: 100%;
+  display: grid;
+  align-items: safe center;
+  overflow: auto;
+  padding: 16px;
+  --wheel: min(38vw, 100vh - 175px, 408px);
+  --apart: clamp(42px, 7vw, 96px);
+}
+.huey .board {
+  width: min(100%, calc(2 * var(--wheel) + var(--apart)));
+  min-width: min(100%, 520px);
+  margin: auto;
+}
+.huey .progress,
+.huey .points,
+.huey .steps,
+.huey .light {
+  display: flex;
+  align-items: center;
+}
+.huey .progress {
+  justify-content: space-between;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  gap: 16px;
+  margin-bottom: clamp(22px, 5vh, 48px);
+}
+.huey .progress span,
+.huey small,
+.huey code,
+.huey .strip h2 {
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+.huey .points {
+  gap: 6px;
+}
+.huey .points svg {
+  fill: #ffca45;
+  color: #cc8500;
+}
+.huey .steps {
+  flex: 1;
+  max-width: 300px;
+  gap: 7px;
+}
+.huey .steps i {
+  background: var(--muted);
+  flex: 1;
+  height: 10px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px #00000008;
+}
+.huey .current {
+  outline: 1.5px solid var(--foreground);
+  outline-offset: 2px;
+}
+
+.huey .mix {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  grid-template-rows: 1fr auto;
+  gap: clamp(20px, 4vh, 32px) var(--apart);
+  align-items: center;
+}
+.huey .picker {
+  grid-row: span 2;
+  min-width: 0;
+}
+.huey .wheel {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  touch-action: none;
+  cursor: crosshair;
+}
+.huey .wheel canvas {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.huey .pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  border: 4px solid white;
+  box-shadow:
+    0 1px 6px #1117,
+    0 0 0 1px #1113,
+    inset 0 0 0 1px #1113;
+  pointer-events: none;
+}
+.huey .axis {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.huey .wheel:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 6px;
+}
+.huey .light {
+  gap: 12px;
+  color: var(--muted-foreground);
+  margin-top: clamp(10px, 3vh, 22px);
+}
+.huey .light svg {
+  flex: none;
+}
+.huey .light input {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0;
+  background-color: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.huey .light input::-webkit-slider-runnable-track {
+  border-radius: 10px;
+  height: 16px;
+  background: linear-gradient(90deg in srgb, black 12.5px, var(--bright) calc(100% - 12.5px));
+}
+.huey .light input::-moz-range-track {
+  border-radius: 10px;
+  height: 16px;
+  background: linear-gradient(90deg in srgb, black 12.5px, var(--bright) calc(100% - 12.5px));
+}
+.huey .light input::-webkit-slider-thumb {
+  appearance: none;
+  width: 25px;
+  height: 25px;
+  margin-top: -4.5px;
+  border-radius: 50%;
+  background: currentColor;
+  border: 4px solid white;
+  box-shadow:
+    0 1px 5px #1115,
+    0 0 0 1px #1112;
+}
+.huey .light input::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  background: currentColor;
+  border: 4px solid white;
+  box-shadow:
+    0 1px 5px #1115,
+    0 0 0 1px #1112;
+}
+.huey .ticket {
+  position: relative;
+  isolation: isolate;
+  margin: 0 7px;
+}
+.huey .paper,
+.huey .ticket::before,
+.huey .ticket::after {
+  border-radius: 13px;
+  background: white;
+  border: 1px solid #00000013;
+  box-shadow:
+    0 8px 18px -7px #19213826,
+    0 2px 4px #1921380b;
+}
+.huey .ticket::before,
+.huey .ticket::after {
+  content: '';
+  position: absolute;
+  inset: 2px 0 3px;
+  z-index: -1;
+  transform: rotate(-6deg);
+  background: #f4f5f7;
+}
+.huey .ticket::after {
+  transform: rotate(5deg);
+  background: #fafbfc;
+}
+.huey .paper {
+  padding: 9px;
+  color: #171b25;
+}
+.huey .paint,
+.huey .sample {
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px #0000000d;
+}
+.huey .paint {
+  aspect-ratio: 1.34;
+}
+.huey .label {
+  padding: clamp(10px, 1.6vw, 20px) 10px 9px;
+  min-width: 0;
+}
+.huey h2 {
+  font-size: clamp(22px, 3.4vw, 30px);
+  font-weight: 710;
+  line-height: 1.16;
+  letter-spacing: -0.8px;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.huey .hex,
+.huey code {
+  font: 500 13px var(--font-mono);
+  display: block;
+  letter-spacing: 0.6px;
+  margin-top: 6px;
+}
+.huey .hex {
+  width: 9ch;
+  min-height: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #636c7d;
+}
+.huey button.primary {
+  min-height: 48px;
+  font-size: 15px;
+  font-weight: 600;
+  width: 100%;
+}
+.huey [role='alert'] {
+  margin-top: 10px;
+  text-align: center;
+  color: var(--destructive);
+}
+.huey .comparison,
+.huey .results {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: clamp(18px, 4vh, 32px);
+  text-align: center;
+  max-width: 640px;
+  margin: auto;
+}
+.huey .comparison button,
+.huey .results button {
+  max-width: 300px;
+}
+.huey .pair {
+  width: min(100%, 500px);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+}
+.huey .pair .sample {
+  height: clamp(90px, 23vh, 200px);
+  margin-bottom: 12px;
+  border-radius: 10px 0 0 10px;
+}
+.huey .pair > div + div .sample {
+  border-radius: 0 10px 10px 0;
+}
+.huey .score {
+  font-size: clamp(44px, 7vw, 64px);
+  font-weight: 740;
+  letter-spacing: -2px;
+  line-height: 1;
+}
+.huey small {
+  font-size: 18px;
+  letter-spacing: -0.4px;
+}
+.huey .strip {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+  width: 100%;
+}
+.huey .strip h2 {
+  font-size: 14px;
+  letter-spacing: normal;
+  grid-column: span 5;
+  text-align: left;
+  margin-bottom: 4px;
+}
+.huey .strip .sample {
+  height: clamp(55px, 11vh, 105px);
+  margin-bottom: 5px;
+}
+
+@media (max-width: 590px) {
+  .huey {
+    padding: 12px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .huey .board {
+    width: min(100%, 370px);
+    min-width: 0;
+  }
+  .huey .progress {
+    gap: 10px;
+    font-size: 13px;
+    margin-bottom: clamp(14px, 3vh, 24px);
+  }
+  .huey .steps {
+    gap: 5px;
+  }
+  .huey .steps i {
+    height: 8px;
+  }
+  .huey .mix {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(10px, 2.5vh, 22px);
+  }
+  .huey .ticket {
+    order: -1;
+    margin: 0;
+    width: 100%;
+  }
+  .huey .ticket::before,
+  .huey .ticket::after {
+    display: none;
+  }
+  .huey .paper {
+    padding: 0;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    background: none;
+    color: inherit;
+    border: 0;
+    box-shadow: none;
+  }
+  .huey .paint {
+    width: clamp(54px, 18vw, 76px);
+    aspect-ratio: 1;
+    flex: none;
+  }
+  .huey .label {
+    padding: 0;
+  }
+  .huey h2 {
+    font-size: clamp(20px, 6vw, 25px);
+  }
+  .huey .hex {
+    color: var(--muted-foreground);
+  }
+  .huey .picker {
+    width: min(92%, clamp(175px, 100vh - 315px, 316px));
+  }
+  .huey .light {
+    margin-top: 12px;
+  }
+  .huey .results button,
+  .huey .comparison button {
+    max-width: none;
+  }
+}

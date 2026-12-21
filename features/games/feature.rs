@@ -5,8 +5,8 @@ mod backend;
 
 /// What its API answers with, which the app writes to TypeScript.
 pub use api::types::{
-    Game, GamesLibrary, Introduction, Wordy, WordyGuess, WordyLeaderboard, WordyMark, WordyOutcome,
-    WordyRank, WordyStanding,
+    Game, GameLeaderboard, GameRank, GameStanding, GamesLibrary, Huey, HueyRound, Introduction,
+    Wordy, WordyGuess, WordyMark, WordyOutcome,
 };
 pub use backend::DOMAIN;
 
@@ -22,6 +22,9 @@ pub const FEATURE: Feature = Feature {
         (
             "platform",
             &[
+                "games_huey_days",
+                "games_huey_players",
+                "games_huey_plays",
                 "games_wordy_days",
                 "games_wordy_players",
                 "games_wordy_plays",
@@ -43,6 +46,11 @@ pub const FEATURE: Feature = Feature {
                     id: 2,
                     name: "wordy_plays",
                     apply: Sql(include_str!("migrations/platform/0002_wordy_plays.sql")),
+                },
+                Migration {
+                    id: 3,
+                    name: "huey",
+                    apply: Sql(include_str!("migrations/platform/0003_huey.sql")),
                 },
             ],
         },
@@ -67,10 +75,10 @@ pub const FEATURE: Feature = Feature {
             ],
         },
     ],
-    demo: Some(backend::wordy::demo::demo),
+    demo: Some(backend::demo::demo),
     // A deleted DSP's players and their days go with it, and a removed member's with them.
     deleting: Deleting {
-        forget: Some(backend::wordy::storage::forget_dsp),
+        forget: Some(backend::daily::forget_dsp),
         forget_member: Some(backend::forget_member),
         ..Deleting::NONE
     },
@@ -85,12 +93,14 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         Game,
         GamesLibrary,
         Introduction,
+        Huey,
+        HueyRound,
         WordyMark,
         WordyOutcome,
         WordyGuess,
         Wordy,
-        WordyStanding,
-        WordyRank,
-        WordyLeaderboard,
+        GameStanding,
+        GameRank,
+        GameLeaderboard,
     )
 }

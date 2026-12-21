@@ -1,0 +1,103 @@
+//! Huey: build a daily palette one named shade at a time.
+mod color;
+mod palette;
+
+use super::daily::{Game::Huey as SCORES, Turn, day_before, short_name, today};
+use crate::api::types::{Huey, HueyRound};
+use dispatch_core::{Result, accounts::Context, db::Store, ensure, server::http::Frame};
+use palette::{Shade, palette};
+
+pub const GAME: Frame = Frame {
+    entry: "games.huey",
+    title: "Huey",
+    allows: &[],
+};
+pub(crate) const ROUNDS: usize = 5;
+
+// Never return a target until the guess for that round has been kept.
+fn played(day: String, colors: &[Shade], guesses: &[String]) -> Result<Huey> {
+    let rounds = guesses
+        .iter()
+        .zip(colors)
+        .map(|(guess, color)| {
+            Ok(HueyRound {
+                name: color.name.clone(),
+                guess: guess.clone(),
+                target: color.hex.clone(),
+                points: color::score(guess, &color.hex)?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Huey {
+        day,
+        name: colors.get(rounds.len()).map(|c| c.name.clone()),
+        rounds,
+    })
+}
+
+pub(crate) fn day(db: &Store, c: &Context) -> Result<Huey> {
+    let day = today()?;
+    let guesses = SCORES.guesses(db, &c.dsp.id, &c.acting.id, &day)?;
+    played(day.clone(), &palette(db, &day)?, &guesses)
+}
+
+pub(crate) fn guess(db: &Store, c: &Context, hex: &str, shown: &str, turn: usize) -> Result<Huey> {
+    let day = today()?;
+    let before = SCORES.guesses(db, &c.dsp.id, &c.acting.id, &day)?;
+    ensure(
+        day == shown && turn == before.len() && turn < ROUNDS,
+        "huey_moved",
+        409,
+    )?;
+    let mut after = before.clone();
+    after.push(hex.to_ascii_uppercase());
+    let colors = palette(db, &day)?;
+    let now = played(day, &colors, &after)?;
+    let points = now
+        .name
+        .is_none()
+        .then(|| now.rounds.iter().map(|r| i64::from(r.points)).sum());
+    let kept = SCORES.keep_turn(
+        db,
+        &Turn {
+            dsp: &c.dsp.id,
+            user: &c.acting.id,
+            name: &short_name(c),
+            ranked: !c.acting.platform_owner,
+            day: &now.day,
+            yesterday: &day_before(&now.day)?,
+            before: &before,
+            after: &after,
+            points,
+        },
+    )?;
+    ensure(kept, "huey_moved", 409)?;
+    Ok(now)
+}
+
+/// A preview player's five guesses, scored against the same palette as the visitor.
+pub(super) fn demo_palette(db: &Store, day: &str, roll: usize) -> Result<(Vec<String>, i64)> {
+    let colors = palette(db, day)?;
+    let guesses: Vec<_> = colors
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let rgb = u32::from_str_radix(&c.hex, 16).expect("stored hex color");
+            let offset = ((roll + 31 * i) % 128) as u32;
+            format!("{:06X}", rgb ^ (offset * 0x010101))
+        })
+        .collect();
+    let board = played(day.to_owned(), &colors, &guesses)?;
+    Ok((
+        guesses,
+        board
+            .rounds
+            .iter()
+            .map(|round| i64::from(round.points))
+            .sum(),
+    ))
+}
+
+#[cfg(test)]
+#[path = "../../tests/backend/huey.rs"]
+mod tests;

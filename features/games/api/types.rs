@@ -80,15 +80,15 @@ pub enum WordyOutcome {
     Missed,
 }
 
-/// `GET /api/dsp/games/wordy/leaderboard`: the member's own standing, and the players ranked
+/// `GET /api/dsp/games/{game}/leaderboard`: the member's own standing, and the players ranked
 /// for the period asked, the first fifty and the member wherever they stand.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
 #[serde(rename_all = "camelCase")]
-pub struct WordyLeaderboard {
-    pub mine: WordyStanding,
-    pub rows: Vec<WordyRank>,
+pub struct GameLeaderboard {
+    pub mine: GameStanding,
+    pub rows: Vec<GameRank>,
 }
 
 /// A player's standing over every day they have played.
@@ -96,7 +96,7 @@ pub struct WordyLeaderboard {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
 #[serde(rename_all = "camelCase")]
-pub struct WordyStanding {
+pub struct GameStanding {
     /// The days in a row they have solved, up to today or yesterday.
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub streak: i64,
@@ -114,7 +114,7 @@ pub struct WordyStanding {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
 #[serde(rename_all = "camelCase")]
-pub struct WordyRank {
+pub struct GameRank {
     /// Where they stand: players with the same points share it.
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub rank: i64,
@@ -126,4 +126,24 @@ pub struct WordyRank {
     pub streak: i64,
     /// Whether they are the member asking.
     pub you: bool,
+}
+
+/// Today's palette so far. Only the current color's name is visible before guessing.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct Huey {
+    pub day: String,
+    pub name: Option<String>,
+    pub rounds: Vec<HueyRound>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct HueyRound {
+    pub name: String,
+    pub guess: String,
+    pub target: String,
+    pub points: u8,
 }

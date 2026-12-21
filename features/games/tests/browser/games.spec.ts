@@ -62,6 +62,15 @@ test('a member opens a game from the library, is shown how to play it once, and 
   await expect(game.getByRole('img', { name: marked })).toHaveCount(5);
   await page.getByRole('button', { name: 'How to play' }).click();
   await expect(guide).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(guide).toBeHidden();
+
+  // A direct link to a different game keeps the library mounted.
+  await page.evaluate(() => {
+    location.hash = location.hash.replace('game=wordy', 'game=huey');
+  });
+  await expect(page.locator('iframe[title="Huey"]')).toBeVisible();
+  await expect(guide).toBeVisible();
 });
 
 test('how to play, read before the game finds the member new to it, does not open again', async ({
@@ -153,6 +162,53 @@ test("a member opens Wordy's leaderboard from the game, and picks its days and p
   await page.keyboard.press('Escape');
   await expect(board).toBeHidden();
   await expect(page.locator('iframe[title="Wordy"]')).toBeFocused();
+});
+
+test('a cancelled Huey drag lets go, and a finished palette survives reopening the game', async ({
+  page,
+}) => {
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Games', exact: true }).click();
+  await page.getByRole('button', { name: 'Huey' }).click();
+  const guide = page.getByRole('dialog', { name: 'How to play' });
+  await expect(guide).toBeVisible();
+  await page.keyboard.press('Escape');
+  const game = page.frameLocator('iframe[title="Huey"]');
+  const wheel = game.getByRole('group', { name: 'Color wheel' });
+  await expect(wheel).toBeVisible();
+  const box = (await wheel.boundingBox())!;
+  const output = game.getByRole('textbox', { name: 'Hex color' });
+  const prior = await output.inputValue();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect(output).not.toHaveValue(prior);
+  const held = await output.inputValue();
+  await wheel.dispatchEvent('pointercancel', { pointerId: 1, pointerType: 'mouse' });
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.8);
+  await page.mouse.up();
+  await expect(output).toHaveValue(held);
+  await game.getByRole('slider', { name: 'Brightness' }).press('Home');
+  await expect(output).toHaveValue('#000000');
+  const reveal = game.getByRole('button', { name: 'Reveal' });
+  await output.fill('#12a');
+  await expect(reveal).toBeDisabled();
+  await output.fill('12aaff');
+  await output.press('Enter');
+  await expect(output).toHaveValue('#12AAFF');
+  await expect(game.locator('.paint')).toHaveCSS('background-color', 'rgb(18, 170, 255)');
+  for (let i = 0; i < 5; i++) {
+    const chosen = await output.inputValue();
+    await reveal.click();
+    await expect(game.locator('.pair code').first()).toHaveText(chosen);
+    await expect(game.getByText('Target', { exact: true })).toBeVisible();
+    await game.getByRole('button', { name: i === 4 ? 'View results' : 'Next color' }).click();
+  }
+  await expect(game.getByRole('img')).toHaveCount(10);
+  await page.reload();
+  await expect(game.getByRole('img')).toHaveCount(10);
+  await game.getByRole('button', { name: 'Leaderboard' }).click();
+  await expect(page.getByRole('dialog', { name: 'Leaderboard' })).toBeVisible();
 });
 
 async function openWordy(page: Page) {

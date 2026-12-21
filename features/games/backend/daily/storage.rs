@@ -1,0 +1,288 @@
+//! Per-game scores and saved turns. Only the two fixed table pairs below enter SQL.
+use crate::api::types::GameStanding;
+use dispatch_core::{
+    Result,
+    db::{Store, n, s},
+};
+use rusqlite::params;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Game {
+    Wordy,
+    Huey,
+}
+
+impl Game {
+    fn tables(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Wordy => ("games_wordy_plays", "games_wordy_players"),
+            Self::Huey => ("games_huey_plays", "games_huey_players"),
+        }
+    }
+}
+
+/// How many players a leaderboard lists, beside the member asking.
+const LISTED: i64 = 50;
+
+/// A guess to keep: the player, their day before it and after, and what the day comes to.
+pub struct Turn<'a> {
+    pub dsp: &'a str,
+    pub user: &'a str,
+    /// The player as other DSPs see them, and whether the leaderboard lists them.
+    pub name: &'a str,
+    pub ranked: bool,
+    pub day: &'a str,
+    /// The day before, which a streak runs on from.
+    pub yesterday: &'a str,
+    pub before: &'a [String],
+    pub after: &'a [String],
+    /// What the day scores now that it is over, nothing for a miss; none while it goes on.
+    pub points: Option<i64>,
+}
+
+/// Which players a leaderboard ranks, and by what.
+pub struct Ranking<'a> {
+    /// The days whose points are counted, first and last; none for every day there is.
+    pub days: Option<(&'a str, &'a str)>,
+    /// Whether only days that are over count, as on today's.
+    pub over: bool,
+    /// Participating DSPs keyed by ID.
+    pub within: &'a HashMap<String, String>,
+    /// The day before today, which a streak must reach to still run.
+    pub yesterday: &'a str,
+    /// The member asking, listed wherever they stand.
+    pub dsp: &'a str,
+    pub user: &'a str,
+}
+
+/// A ranked player as kept: their DSP by its ID.
+pub struct Ranked {
+    pub dsp: String,
+    pub user: String,
+    pub name: String,
+    pub rank: i64,
+    pub points: i64,
+    pub streak: i64,
+}
+
+/// A player's streak as it stands the day after `?3`: over unless they solved that day or since.
+const STREAK: &str = "CASE WHEN solved_on>=?3 THEN streak ELSE 0 END";
+
+impl Game {
+    pub(crate) fn guesses(
+        self,
+        db: &Store,
+        dsp: &str,
+        user: &str,
+        day: &str,
+    ) -> Result<Vec<String>> {
+        let (plays, _) = self.tables();
+        let row = db.platform.one(
+            &format!("SELECT guesses FROM {plays} WHERE dsp_id=? AND user_id=? AND day=?"),
+            params![dsp, user, day],
+        )?;
+        Ok(row.map_or_else(Vec::new, |row| {
+            s(&row, "guesses")
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect()
+        }))
+    }
+    pub(crate) fn keep_turn(self, db: &Store, turn: &Turn<'_>) -> Result<bool> {
+        let (plays, players) = self.tables();
+        let db = &db.platform;
+        db.transaction(|| {
+            let kept = db.exec(
+                &format!(
+                    "INSERT INTO {plays} (dsp_id,user_id,day,guesses,points) \
+                 VALUES (?1,?2,?3,?4,?5) ON CONFLICT(dsp_id,user_id,day) DO UPDATE \
+                 SET guesses=excluded.guesses, points=excluded.points \
+                 WHERE {plays}.guesses=?6"
+                ),
+                params![
+                    turn.dsp,
+                    turn.user,
+                    turn.day,
+                    turn.after.join(" "),
+                    turn.points,
+                    turn.before.join(" ")
+                ],
+            )?;
+            if kept == 0 {
+                return Ok(false);
+            }
+            if turn.before.is_empty() {
+                db.exec(
+                    &format!(
+                        "INSERT INTO {players} (dsp_id,user_id,name,ranked,played) \
+                     VALUES (?1,?2,?3,?4,1) ON CONFLICT(dsp_id,user_id) DO UPDATE \
+                     SET name=excluded.name, ranked=excluded.ranked, played=played+1"
+                    ),
+                    params![turn.dsp, turn.user, turn.name, turn.ranked],
+                )?;
+            }
+            match turn.points {
+                None => {}
+                Some(0) if self == Self::Wordy => {
+                    db.exec(
+                        &format!("UPDATE {players} SET streak=0 WHERE dsp_id=? AND user_id=?"),
+                        [turn.dsp, turn.user],
+                    )?;
+                }
+                // Every value is read as it was before the change: the streak is a day longer
+                // when the day before was solved, and starts again otherwise.
+                Some(points) => {
+                    db.exec(
+                        &format!(
+                            "UPDATE {players} SET points=points+?3, solved_on=?4, \
+                         streak=CASE WHEN solved_on=?5 THEN streak+1 ELSE 1 END, \
+                         best_streak=max(best_streak, \
+                         CASE WHEN solved_on=?5 THEN streak+1 ELSE 1 END) \
+                         WHERE dsp_id=?1 AND user_id=?2"
+                        ),
+                        params![turn.dsp, turn.user, points, turn.day, turn.yesterday],
+                    )?;
+                }
+            }
+            Ok(true)
+        })
+    }
+    pub(crate) fn standing(
+        self,
+        db: &Store,
+        dsp: &str,
+        user: &str,
+        yesterday: &str,
+    ) -> Result<GameStanding> {
+        let (_, players) = self.tables();
+        let row = db.platform.one(
+            &format!(
+                "SELECT played, points, best_streak, {STREAK} AS streak \
+                 FROM {players} WHERE dsp_id=?1 AND user_id=?2"
+            ),
+            params![dsp, user, yesterday],
+        )?;
+        Ok(row.map_or_else(GameStanding::default, |row| GameStanding {
+            streak: n(&row, "streak"),
+            best_streak: n(&row, "best_streak"),
+            played: n(&row, "played"),
+            points: n(&row, "points"),
+        }))
+    }
+    pub(crate) fn ranked(self, db: &Store, ranking: &Ranking<'_>) -> Result<Vec<Ranked>> {
+        // A player's points: every day's they have, or those of the days asked for.
+        let (plays, players) = self.tables();
+        let scored = match ranking.days {
+            None => format!(
+                "SELECT dsp_id, user_id, name, points, {STREAK} AS streak \
+                 FROM {players} p WHERE ranked=1 AND dsp_id IN (SELECT key FROM json_each(?4))"
+            ),
+            Some(_) => format!(
+                "SELECT p.dsp_id, p.user_id, p.name, sum(coalesce(d.points,0)) AS points, \
+                 {STREAK} AS streak \
+                 FROM {plays} d JOIN {players} p USING (dsp_id,user_id) \
+                 WHERE p.ranked=1 AND p.dsp_id IN (SELECT key FROM json_each(?4)) AND d.day BETWEEN ?1 AND ?2 {over} \
+                 GROUP BY p.dsp_id, p.user_id",
+                over = if ranking.over {
+                    "AND d.points IS NOT NULL"
+                } else {
+                    ""
+                }
+            ),
+        };
+        let (first, last) = ranking.days.unwrap_or_default();
+        let within = serde_json::to_string(ranking.within)?;
+        if self == Game::Huey {
+            // Use the same period, completion and DSP filters as the board, before
+            // placing players or limiting the results to the first page.
+            let candidates: Vec<(String, String)> = db.platform.query_as(
+                &format!("SELECT dsp_id,user_id FROM ({scored}) ORDER BY dsp_id"),
+                [first, last, ranking.yesterday, &within],
+            )?;
+            reconcile_removals(db, &candidates)?;
+        }
+        let rows = db.platform.all(
+            &format!(
+                "WITH scored AS ({scored}), placed AS (SELECT *, \
+                 rank() OVER (ORDER BY points DESC) AS rank, \
+                 row_number() OVER (ORDER BY points DESC, streak DESC, name, dsp_id, user_id) \
+                 AS place FROM scored) \
+                 SELECT * FROM placed WHERE place<=?7 OR (dsp_id=?5 AND user_id=?6) \
+                 ORDER BY place"
+            ),
+            params![
+                first,
+                last,
+                ranking.yesterday,
+                within,
+                ranking.dsp,
+                ranking.user,
+                LISTED
+            ],
+        )?;
+        Ok(rows
+            .iter()
+            .map(|row| Ranked {
+                dsp: s(row, "dsp_id").to_owned(),
+                user: s(row, "user_id").to_owned(),
+                name: s(row, "name").to_owned(),
+                rank: n(row, "rank"),
+                points: n(row, "points"),
+                streak: n(row, "streak"),
+            })
+            .collect())
+    }
+    fn forget_player(self, store: &Store, dsp: &str, user: &str) -> Result<()> {
+        let (plays, players) = self.tables();
+        for table in [plays, players] {
+            store.platform.exec(
+                &format!("DELETE FROM {table} WHERE dsp_id=? AND user_id=?"),
+                [dsp, user],
+            )?;
+        }
+        Ok(())
+    }
+}
+
+// An older release can remove a member without running Huey's deletion hook.
+// Check ranked players against their own DSP's directory before computing ranks,
+// even if the audit log expired. Unranked platform owners have no DSP membership.
+fn reconcile_removals(store: &Store, players: &[(String, String)]) -> Result<()> {
+    for group in players.chunk_by(|a, b| a.0 == b.0) {
+        let dsp = &group[0].0;
+        let members: HashSet<_> = store
+            .members(dsp)?
+            .into_iter()
+            .map(|member| member.user_id)
+            .collect();
+        for (_, user) in group {
+            if members.contains(user)
+                || (!store.config.environment.is_production() && user.starts_with("demo_"))
+            {
+                continue;
+            }
+            store
+                .platform
+                .transaction(|| Game::Huey.forget_player(store, dsp, user))?;
+        }
+    }
+    Ok(())
+}
+
+/// Huey cascades from the DSP row even on an older release. Wordy predates that constraint.
+pub(crate) fn forget_dsp(store: &Store, dsp: &str) -> Result<()> {
+    let (plays, players) = Game::Wordy.tables();
+    for table in [plays, players] {
+        store
+            .platform
+            .exec(&format!("DELETE FROM {table} WHERE dsp_id=?"), [dsp])?;
+    }
+    Ok(())
+}
+
+/// Deletes a player and their days, as their account is deleted.
+pub(crate) fn forget_member(store: &Store, dsp: &str, user: &str) -> Result<()> {
+    Game::Wordy.forget_player(store, dsp, user)?;
+    Game::Huey.forget_player(store, dsp, user)
+}

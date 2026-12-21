@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Wordy } from '../../../api/generated/Wordy.js';
 import { GameRefused, type GameServer } from '../../game/index.js';
 import { LETTERS, typing } from './board.js';
-import { useRollover } from './rollover.js';
+import { useRollover } from '../../game/rollover.js';
 
 type Board = {
   day?: Wordy;

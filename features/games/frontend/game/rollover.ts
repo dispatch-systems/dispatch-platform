@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { localDate } from '../../../../../core/shell/frontend/lib/day.js';
+import { localDate } from '../../../../core/shell/frontend/lib/day.js';
 
 const pacificDay = () => localDate('America/Los_Angeles');
 const hour = 3_600_000;

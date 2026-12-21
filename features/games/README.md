@@ -96,5 +96,25 @@ one not in it is dark.
 - A player is an account at a DSP, shown to every DSP's players by first name, last initial
   and their DSP's short code, and by nothing else. A platform owner looking into a DSP plays
   unranked, as their account is none of its people.
-- A development or preview DSP has four made-up players (`backend/wordy/demo.rs`), never on
+- A development or preview DSP has four made-up players (`backend/demo.rs`), never on
   Production.
+
+## Huey
+
+Five color names a day, shared across DSPs and reset at midnight Pacific. A player chooses
+hue and saturation on a wheel and adjusts brightness. The server scores the submitted sRGB
+hex against the target using CIE94 (graphic arts, D65, guess as reference). Each round earns
+100 minus the difference, rounded to the nearest integer with a floor of zero. Five completed
+rounds earn their sum and extend the streak. Unfinished palettes can be resumed that day.
+
+- `GET /api/dsp/games/huey/today` and `POST /api/dsp/games/huey/guess` return completed
+  comparisons and the current prompt. A guess names its day and round to reject stale boards.
+- `GET /api/dsp/games/huey/leaderboard?period=today|month|all&scope=all|dsp` follows Wordy's
+  ranking and privacy rules. Each game keeps its own scores. The platform tables
+  `games_huey_days`, `games_huey_plays` and `games_huey_players` keep the day's ordered targets,
+  each account's guesses and points, and its leaderboard standing.
+- The first opener sets the day's palette. The server chooses the least-used shades first,
+  preferring distinct colors, a familiar first prompt and a less obvious last one.
+  `tooling/huey-colors.ts` screens and deduplicates the [Color Name List](https://github.com/meodai/color-names)
+  for the local pool. Its MIT notice is beside `backend/huey/colors.txt`. No list is shipped
+  to the browser or fetched at runtime.

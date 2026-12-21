@@ -3,7 +3,7 @@ import { api } from '../../../core/shell/frontend/runtime/api.js';
 import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import type { GamesLibrary } from './generated/GamesLibrary.js';
 import type { Introduction } from './generated/Introduction.js';
-import type { WordyLeaderboard } from './generated/WordyLeaderboard.js';
+import type { GameLeaderboard } from './generated/GameLeaderboard.js';
 
 // Games's endpoints, as its page calls them.
 
@@ -26,14 +26,15 @@ export const callGame = (id: string, path: string, body?: unknown) =>
     body === undefined ? undefined : AbortSignal.timeout(performancePolicy.readTimeoutMs),
   );
 
-/** Wordy's leaderboard: the days it counts, and every DSP's players or the member's own DSP's. */
-export const useWordyLeaderboard = (
+/** A daily game's leaderboard: the days it counts, and every DSP's players or the member's own DSP's. */
+export const useGameLeaderboard = (
+  game: 'wordy' | 'huey',
   period: 'today' | 'month' | 'all',
   scope: 'all' | 'dsp',
   revision: number,
 ) =>
-  useData<WordyLeaderboard>(
-    `/api/dsp/games/wordy/leaderboard?period=${period}&scope=${scope}`,
+  useData<GameLeaderboard>(
+    `/api/dsp/games/${game}/leaderboard?period=${period}&scope=${scope}`,
     0,
     String(revision),
   );

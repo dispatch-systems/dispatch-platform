@@ -3,7 +3,7 @@ import { count, text, type Replies } from '../../../core/foundation/api/runtime.
 import type { GamesLibrary } from './generated/GamesLibrary.js';
 import type { Introduction } from './generated/Introduction.js';
 import type { Wordy } from './generated/Wordy.js';
-import type { WordyLeaderboard } from './generated/WordyLeaderboard.js';
+import type { GameLeaderboard } from './generated/GameLeaderboard.js';
 
 const library = z.object({
   games: z.array(z.object({ id: text, name: text, introduced: z.boolean() })),
@@ -50,13 +50,14 @@ const leaderboard = z.object({
       you: z.boolean(),
     }),
   ),
-}) satisfies z.ZodMiniType<WordyLeaderboard>;
+}) satisfies z.ZodMiniType<GameLeaderboard>;
 
 export const replies: Replies = (route, method) => {
   if (method === 'GET') {
     if (route === '/api/dsp/games') return library;
     if (route === '/api/dsp/games/wordy/today') return day;
-    if (route === '/api/dsp/games/wordy/leaderboard') return leaderboard;
+    if (route === '/api/dsp/games/wordy/leaderboard' || route === '/api/dsp/games/huey/leaderboard')
+      return leaderboard;
   } else {
     if (route === '/api/dsp/games/introduced') return introduction;
     if (route === '/api/dsp/games/wordy/guess') return day;
