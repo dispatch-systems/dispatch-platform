@@ -1,6 +1,7 @@
 import { Sun, SunDim } from 'lucide-react';
 import { useRef, useState, type CSSProperties, type PointerEvent } from 'react';
-import { atPoint, hex, marker } from './wheel.js';
+import { Spectrum } from './Spectrum.js';
+import { atPoint, fromHex, hex, marker } from './wheel.js';
 
 type Props = {
   name: string;
@@ -11,6 +12,7 @@ type Props = {
 export function Picker({ name, busy, reveal }: Props) {
   const [tint, setTint] = useState({ hue: 8, saturation: 0.62 });
   const [light, setLight] = useState(97);
+  const [draft, setDraft] = useState<string>();
   const pointer = useRef<number | null>(null);
   const point = marker(tint);
   const color = '#' + hex(tint, light);
@@ -41,11 +43,14 @@ export function Picker({ name, busy, reveal }: Props) {
             move(event);
           }}
           onPointerMove={move}
-          onPointerUp={end}
+          onPointerUp={(event) => {
+            move(event);
+            end(event);
+          }}
           onPointerCancel={end}
           onLostPointerCapture={end}
         >
-          <div className="shade" style={{ opacity: 1 - light / 100 }} />
+          <Spectrum brightness={light} />
           <div
             className="pin"
             style={{
@@ -59,9 +64,10 @@ export function Picker({ name, busy, reveal }: Props) {
             className="axis"
             aria-label="Hue"
             min="0"
-            max="359"
+            max="359.9"
+            step="0.1"
             disabled={busy}
-            value={Math.round(tint.hue) % 360}
+            value={(Math.round(tint.hue * 10) % 3600) / 10}
             onChange={(e) => setTint({ ...tint, hue: e.currentTarget.valueAsNumber })}
           />
           <input
@@ -70,8 +76,9 @@ export function Picker({ name, busy, reveal }: Props) {
             aria-label="Saturation"
             min="0"
             max="100"
+            step="0.1"
             disabled={busy}
-            value={Math.round(tint.saturation * 100)}
+            value={Math.round(tint.saturation * 1000) / 10}
             onChange={(e) => setTint({ ...tint, saturation: e.currentTarget.valueAsNumber / 100 })}
           />
         </div>
@@ -101,14 +108,35 @@ export function Picker({ name, busy, reveal }: Props) {
           <div className="paint" style={{ backgroundColor: color }} />
           <div className="label">
             <h2>{name}</h2>
-            <output>{color}</output>
+            <input
+              className="hex"
+              aria-label="Hex color"
+              spellCheck={false}
+              autoComplete="off"
+              disabled={busy}
+              value={draft ?? color}
+              onFocus={(event) => event.currentTarget.select()}
+              onChange={(event) => {
+                const text = event.currentTarget.value;
+                setDraft(text);
+                const selected = fromHex(text, tint);
+                if (selected) {
+                  setTint({ hue: selected.hue, saturation: selected.saturation });
+                  setLight(selected.brightness);
+                }
+              }}
+              onBlur={() => setDraft(undefined)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur();
+              }}
+            />
           </div>
         </div>
       </div>
       <button
         className="primary"
         type="button"
-        disabled={busy}
+        disabled={busy || (draft !== undefined && !fromHex(draft, tint))}
         onClick={() => reveal(color.slice(1))}
       >
         Reveal

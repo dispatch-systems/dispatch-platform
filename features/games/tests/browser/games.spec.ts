@@ -60,6 +60,15 @@ test('a member opens a game from the library, is shown how to play it once, and 
   await expect(guide).toBeHidden();
   await page.getByRole('button', { name: 'How to play' }).click();
   await expect(guide).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(guide).toBeHidden();
+
+  // A direct link to a different game keeps the library mounted.
+  await page.evaluate(() => {
+    location.hash = location.hash.replace('game=wordy', 'game=huey');
+  });
+  await expect(page.locator('iframe[title="Huey"]')).toBeVisible();
+  await expect(guide).toBeVisible();
 });
 
 test('how to play, read before the game finds the member new to it, does not open again', async ({
@@ -167,20 +176,29 @@ test('a cancelled Huey drag lets go, and a finished palette survives reopening t
   const wheel = game.getByRole('group', { name: 'Color wheel' });
   await expect(wheel).toBeVisible();
   const box = (await wheel.boundingBox())!;
-  const output = game.locator('output');
-  const prior = await output.textContent();
+  const output = game.getByRole('textbox', { name: 'Hex color' });
+  const prior = await output.inputValue();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await expect(output).not.toHaveText(prior!);
-  const held = await output.textContent();
+  await expect(output).not.toHaveValue(prior);
+  const held = await output.inputValue();
   await wheel.dispatchEvent('pointercancel', { pointerId: 1, pointerType: 'mouse' });
   await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.8);
   await page.mouse.up();
-  await expect(output).toHaveText(held!);
+  await expect(output).toHaveValue(held);
   await game.getByRole('slider', { name: 'Brightness' }).press('Home');
-  await expect(output).toHaveText('#000000');
+  await expect(output).toHaveValue('#000000');
+  const reveal = game.getByRole('button', { name: 'Reveal' });
+  await output.fill('#12a');
+  await expect(reveal).toBeDisabled();
+  await output.fill('12aaff');
+  await output.press('Enter');
+  await expect(output).toHaveValue('#12AAFF');
+  await expect(game.locator('.paint')).toHaveCSS('background-color', 'rgb(18, 170, 255)');
   for (let i = 0; i < 5; i++) {
-    await game.getByRole('button', { name: 'Reveal' }).click();
+    const chosen = await output.inputValue();
+    await reveal.click();
+    await expect(game.locator('.pair code').first()).toHaveText(chosen);
     await expect(game.getByText('Target', { exact: true })).toBeVisible();
     await game.getByRole('button', { name: i === 4 ? 'View results' : 'Next color' }).click();
   }

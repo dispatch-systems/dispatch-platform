@@ -40,6 +40,7 @@ export function GamesPage(_: { view: DspView }) {
   if (game)
     return (
       <Playing
+        key={game.id}
         game={game}
         introduced={refresh}
         close={() => {
@@ -152,7 +153,6 @@ function Playing({
         </div>
       </Header>
       <Frame
-        key={game.id}
         className="games-frame"
         path={gameFrame(game.id)}
         title={game.name}

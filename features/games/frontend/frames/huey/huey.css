@@ -73,17 +73,16 @@
   position: relative;
   aspect-ratio: 1;
   border-radius: 50%;
-  background:
-    radial-gradient(closest-side, white, transparent),
-    conic-gradient(from 60deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
   touch-action: none;
   cursor: crosshair;
 }
-.huey .shade {
+.huey .wheel canvas {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background: black;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 .huey .pin {
   position: absolute;
@@ -132,12 +131,12 @@
 .huey .light input::-webkit-slider-runnable-track {
   border-radius: 10px;
   height: 16px;
-  background: linear-gradient(90deg, black, var(--bright));
+  background: linear-gradient(90deg in srgb, black 12.5px, var(--bright) calc(100% - 12.5px));
 }
 .huey .light input::-moz-range-track {
   border-radius: 10px;
   height: 16px;
-  background: linear-gradient(90deg, black, var(--bright));
+  background: linear-gradient(90deg in srgb, black 12.5px, var(--bright) calc(100% - 12.5px));
 }
 .huey .light input::-webkit-slider-thumb {
   appearance: none;
@@ -152,8 +151,9 @@
     0 0 0 1px #1112;
 }
 .huey .light input::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
+  box-sizing: border-box;
+  width: 25px;
+  height: 25px;
   border-radius: 50%;
   background: currentColor;
   border: 4px solid white;
@@ -213,14 +213,19 @@
   overflow-wrap: anywhere;
   text-wrap: balance;
 }
-.huey output,
+.huey .hex,
 .huey code {
   font: 500 13px var(--font-mono);
   display: block;
   letter-spacing: 0.6px;
   margin-top: 6px;
 }
-.huey output {
+.huey .hex {
+  width: 9ch;
+  min-height: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
   color: #636c7d;
 }
 .huey button.primary {
@@ -346,7 +351,7 @@
   .huey h2 {
     font-size: clamp(20px, 6vw, 25px);
   }
-  .huey output {
+  .huey .hex {
     color: var(--muted-foreground);
   }
   .huey .picker {
