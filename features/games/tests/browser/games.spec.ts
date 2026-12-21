@@ -187,8 +187,10 @@ test('a cancelled Huey drag lets go, and a finished palette survives reopening t
   await expect(wheel).toBeVisible();
   const box = (await wheel.boundingBox())!;
   const output = game.getByRole('textbox', { name: 'Hex color' });
+  await expect(output).toHaveValue('#FFFFFF');
+  await expect(game.getByRole('slider', { name: 'Brightness' })).toHaveValue('100');
   const prior = await output.inputValue();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.move(box.x + box.width / 3, box.y + box.height / 2);
   await page.mouse.down();
   await expect(output).not.toHaveValue(prior);
   const held = await output.inputValue();
@@ -205,7 +207,21 @@ test('a cancelled Huey drag lets go, and a finished palette survives reopening t
   await output.press('Enter');
   await expect(output).toHaveValue('#12AAFF');
   await expect(game.locator('.paint')).toHaveCSS('background-color', 'rgb(18, 170, 255)');
+  // First request never arrives, second commits but its response is lost.
+  let posts = 0;
+  await page.route(
+    '**/huey/guess',
+    async (route) => {
+      if (++posts === 2) expect((await route.fetch()).ok()).toBe(true);
+      await route.abort();
+    },
+    { times: 2 },
+  );
+  await reveal.click();
+  await expect(game.getByRole('alert')).toBeVisible();
+  await expect(output).toHaveValue('#12AAFF');
   for (let i = 0; i < 5; i++) {
+    if (i) await expect(output).toHaveValue('#FFFFFF');
     const chosen = await output.inputValue();
     await reveal.click();
     await expect(game.locator('.pair code').first()).toHaveText(chosen);
@@ -219,9 +235,22 @@ test('a cancelled Huey drag lets go, and a finished palette survives reopening t
     await game.getByRole('button', { name: i === 4 ? 'View results' : 'Next color' }).click();
   }
   await expect(game.getByRole('img')).toHaveCount(10);
+  await game.getByRole('button', { name: /^Round 2,/ }).click();
+  await game.getByRole('button', { name: 'Report color' }).click();
+  await expect(game.getByRole('button', { name: 'Reported' })).toBeDisabled();
+  await game.getByRole('button', { name: 'Share result' }).click();
+  const share = page.getByRole('dialog', { name: 'Share result' });
+  await expect(share.getByRole('img')).toHaveAccessibleName(
+    /^🎨 Huey #\d+ · \d+\/500 \d+ · \d+ · \d+ · \d+ · \d+ 🏆 Best \d+ · 🔥 1 day$/,
+  );
+  const download = page.waitForEvent('download');
+  await share.getByRole('button', { name: 'Save image' }).click();
+  expect((await download).suggestedFilename()).toMatch(/^Huey-\d+\.png$/);
   await page.reload();
   await expect(game.getByRole('img')).toHaveCount(10);
-  await game.getByRole('button', { name: 'Leaderboard' }).click();
+  await game.getByRole('button', { name: /^Round 2,/ }).click();
+  await expect(game.getByRole('button', { name: 'Reported' })).toBeDisabled();
+  await game.getByRole('button', { name: 'Leaderboard', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Leaderboard' })).toBeVisible();
 });
 

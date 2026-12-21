@@ -109,18 +109,6 @@
   min-height: 43px;
   font-weight: 580;
 }
-.wordy-countdown {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--muted-foreground);
-}
-.wordy-countdown b {
-  color: var(--foreground);
-  font-weight: 600;
-}
 @media (max-width: 360px) {
   .wordy-actions button {
     font-size: 12px;

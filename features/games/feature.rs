@@ -5,8 +5,8 @@ mod backend;
 
 /// What its API answers with, which the app writes to TypeScript.
 pub use api::types::{
-    Game, GameLeaderboard, GameRank, GameStanding, GamesLibrary, Huey, HueyRound, Introduction,
-    Wordy, WordyGuess, WordyMark, WordyOutcome, WordyResult,
+    Game, GameLeaderboard, GameRank, GameStanding, GamesLibrary, Huey, HueyResult, HueyRound,
+    Introduction, Wordy, WordyGuess, WordyMark, WordyOutcome, WordyResult,
 };
 pub use backend::DOMAIN;
 
@@ -100,6 +100,7 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         GamesLibrary,
         Introduction,
         Huey,
+        HueyResult,
         HueyRound,
         WordyMark,
         WordyOutcome,

@@ -27,14 +27,6 @@ export function typing(typed: string, key: string) {
   return /^[a-zA-Z]$/.test(key) && typed.length < LETTERS ? typed + key.toLowerCase() : typed;
 }
 
-/** The next midnight comes from the server, including 23- and 25-hour days. */
-export function remaining(reset: number, now: number) {
-  const seconds = Math.max(0, Math.ceil((reset - now) / 1000));
-  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-    .map((part) => String(part).padStart(2, '0'))
-    .join(':');
-}
-
 /** Only the marks leave the board. No letters, names or DSP identifiers. */
 export function shareResult(day: Wordy, contrast: boolean) {
   if (!day.result) return '';

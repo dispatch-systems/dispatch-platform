@@ -1,0 +1,12 @@
+.game-countdown {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.game-countdown b {
+  color: var(--foreground);
+  font-weight: 600;
+}

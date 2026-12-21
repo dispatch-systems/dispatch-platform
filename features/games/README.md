@@ -125,6 +125,16 @@ rounds earn their sum and extend the streak. Unfinished palettes can be resumed 
   for the local pool. Its MIT notice is beside `backend/huey/colors.txt`. No list is shipped
   to the browser or fetched at runtime.
 
+Each new turn starts on white with the wheel centered and brightness at 100%. Huey rechecks
+the saved board on reconnect, tab return, Pacific midnight and an interrupted guess. A refresh
+keeps the current selection on an unchanged turn. The puzzle number counts saved palettes.
+
+Results let a player revisit each comparison. They show the best match, completion streak,
+Today / My DSP rank and time to the next puzzle. The Games page gets only the puzzle number,
+five scores and streak for sharing. It renders a PNG locally and offers compact text. Neither
+includes the prompts, hex values, identity or DSP. A device that supports sharing files can
+open its share sheet.
+
 ### Color review
 
 - The generator accepts only the pinned source CSV. For a new revision review the added

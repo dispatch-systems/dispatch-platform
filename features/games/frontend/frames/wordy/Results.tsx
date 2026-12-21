@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react';
+import { Countdown } from '../../game/Countdown.js';
 import {
   CalendarCheck2,
   ChevronRight,
   CircleCheck,
-  Clock3,
   Flame,
   Share2,
   Sparkle,
@@ -12,21 +11,8 @@ import {
 } from 'lucide-react';
 import type { Wordy } from '../../../api/generated/Wordy.js';
 import type { GameServer } from '../../game/index.js';
-import { shareResult, remaining } from './board.js';
+import { shareResult } from './board.js';
 import './results.css';
-
-function Countdown({ reset }: { reset: number }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  return (
-    <div className="wordy-countdown">
-      <Clock3 size={15} /> Next Wordy <b>{remaining(reset, now)}</b>
-    </div>
-  );
-}
 
 /** On narrow screens the title sits above the grid and the stats replace the keys. */
 export function Results({
@@ -128,7 +114,7 @@ export function Results({
             Leaderboard
           </button>
         </div>
-        <Countdown reset={day.resetsAt} />
+        <Countdown game="Wordy" reset={day.resetsAt} />
       </div>
     </>
   );

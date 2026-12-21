@@ -10,8 +10,8 @@ type Props = {
 };
 
 export function Picker({ name, busy, reveal }: Props) {
-  const [tint, setTint] = useState({ hue: 8, saturation: 0.62 });
-  const [light, setLight] = useState(97);
+  const [tint, setTint] = useState({ hue: 0, saturation: 0 });
+  const [light, setLight] = useState(100);
   const [draft, setDraft] = useState<string>();
   const pointer = useRef<number | null>(null);
   const point = marker(tint);

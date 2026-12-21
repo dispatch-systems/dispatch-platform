@@ -118,9 +118,7 @@ fn played(db: &Store, day: String, guessed: Vec<String>) -> Result<Wordy> {
     } else {
         WordyOutcome::Playing
     };
-    let tomorrow = clock::date(&day_after(&day)?)?;
-    let resets_at = clock::instant(&clock::zone(super::daily::ZONE)?, tomorrow.at(0, 0, 0, 0))
-        .ok_or_else(|| Error::new("invalid_date", 400))?;
+    let resets_at = super::daily::reset(&day)?;
     Ok(Wordy {
         number: db.wordy_number(&day)?,
         resets_at,

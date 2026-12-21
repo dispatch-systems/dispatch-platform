@@ -13,7 +13,7 @@ import { DataState, Header, Modal } from '../../../core/shell/frontend/ui/index.
 import { callGame, gameFrame, introduceGame, useGamesLibrary } from '../api/client.js';
 import type { Game } from '../api/generated/Game.js';
 import { Share } from './game/Share.js';
-import { isGameCall } from './game/calls.js';
+import { isGameCall, isPaletteScore, type PaletteScore } from './game/calls.js';
 import './games.css';
 
 // Each game's cover is the `cover.svg` in its folder.
@@ -109,7 +109,7 @@ function Playing({
   const [revision, setRevision] = useState(0);
   const [ranking, setRanking] = useState(false);
   const [puzzle, setPuzzle] = useState<number>();
-  const [sharing, setSharing] = useState('');
+  const [sharing, setSharing] = useState<string | PaletteScore>('');
   const [contrast, setContrast] = useState(() => {
     try {
       return localStorage.getItem('games.wordy.contrast') === 'true';
@@ -155,8 +155,10 @@ function Playing({
           answer(contrast);
           return;
         }
-        if ('share' in message && typeof message.share === 'string') {
-          setSharing(message.share);
+        if ('share' in message) {
+          const value = message.share;
+          if (game.id === 'huey' && isPaletteScore(value)) setSharing(value);
+          if (game.id === 'wordy' && typeof value === 'string') setSharing(value);
           return;
         }
       }
@@ -231,7 +233,7 @@ function Playing({
         heard={heard}
       />
       {/* One at a time: how to play, come by itself behind the leaderboard, waits for it. */}
-      {sharing && !ranking && <Share text={sharing} close={() => setSharing('')} />}
+      {sharing && !ranking && <Share result={sharing} close={() => setSharing('')} />}
       {HowToPlay && guided && !ranking && !sharing && (
         <Modal title="How to play" onClose={() => setGuided(false)}>
           <HowToPlay contrast={contrast} toggleContrast={toggleContrast} />

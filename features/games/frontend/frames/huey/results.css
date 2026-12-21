@@ -1,0 +1,265 @@
+.huey .results {
+  display: grid;
+  max-width: 960px;
+  margin: auto;
+  grid-template-columns: minmax(0, 1.23fr) minmax(0, 1fr);
+  gap: clamp(26px, 5vw, 64px);
+  align-items: center;
+  text-align: left;
+}
+.huey .title,
+.huey .detail,
+.huey .labels,
+.huey .stats,
+.huey .buttons {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.huey .results h2 {
+  font-size: 19px;
+  white-space: nowrap;
+  letter-spacing: -0.5px;
+}
+.huey .title span,
+.huey .rounds b,
+.huey .done,
+.huey .stats b {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.huey .title span {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 550;
+  text-align: right;
+}
+.huey .title svg,
+.huey .rounds svg,
+.huey .stats button svg:first-child {
+  color: var(--warning);
+  flex: none;
+}
+.huey .rounds {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 14px;
+}
+.huey .labels {
+  grid-column: 1/-1;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 510;
+  margin-bottom: 4px;
+}
+.huey .labels span:first-child,
+.huey .labels span:last-child,
+.huey .rounds .name {
+  display: none;
+}
+.huey .rounds button {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 4px;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  padding: 0 0 6px;
+}
+.huey .rounds .sample {
+  height: clamp(68px, 13vh, 101px);
+  width: 100%;
+  border-radius: 6px;
+}
+.huey .rounds button:hover {
+  background: var(--accent);
+}
+.huey .rounds button[aria-pressed='true'] {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  color: var(--primary);
+  background: var(--selection);
+}
+.huey .rounds button:focus-visible {
+  box-shadow: 0 0 0 2px var(--foreground);
+}
+.huey .rounds b {
+  font-weight: 650;
+  font-size: 16px;
+  min-height: 24px;
+}
+.huey .detail {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.huey .detail strong {
+  font-size: 16px;
+  color: var(--foreground);
+}
+.huey .detail .report {
+  flex: none;
+  padding-inline: 4px;
+}
+.huey .summary {
+  text-align: center;
+}
+.huey .done {
+  font-size: 16px;
+  font-weight: 620;
+}
+.huey .done svg {
+  color: var(--success);
+}
+.huey .summary .score {
+  margin: 15px 0 24px;
+}
+.huey .stats {
+  background: var(--surface);
+  padding: 15px 0;
+  gap: 0;
+  border-radius: var(--radius);
+}
+.huey .stats > * {
+  display: block;
+  flex: 1;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  font-weight: 490;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+.huey .stats > * + * {
+  border-left: 1px solid var(--border);
+}
+.huey .stats b {
+  font-size: 19px;
+  color: var(--foreground);
+  font-weight: 670;
+  letter-spacing: -0.5px;
+  min-height: 26px;
+  margin-bottom: 3px;
+}
+.huey .stats .unranked {
+  font-size: 14px;
+  gap: 1px;
+}
+.huey .stats div:first-child svg {
+  color: var(--primary);
+}
+.huey .stats div + div svg {
+  color: #e86f2a;
+}
+.huey .stats button:hover b {
+  color: var(--primary);
+}
+.huey .buttons {
+  margin: 18px 0;
+}
+.huey .results .buttons button {
+  flex: 1;
+  min-height: 46px;
+  font-size: 14px;
+  padding-inline: 5px;
+  white-space: nowrap;
+}
+@media (max-width: 820px) {
+  .huey .results {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 460px;
+    gap: clamp(14px, 3vh, 24px);
+  }
+  .huey .results h2 {
+    font-size: 17px;
+  }
+  .huey .title span {
+    font-size: 12px;
+  }
+  .huey .rounds {
+    display: block;
+    margin-top: 9px;
+  }
+  .huey .rounds .name,
+  .huey .labels span:first-child,
+  .huey .labels span:last-child {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+  .huey .labels,
+  .huey .rounds button {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr)) 33px;
+    gap: 6px;
+    align-items: center;
+    width: 100%;
+    text-align: left;
+    padding: 5px;
+    font-size: 13px;
+  }
+  .huey .labels {
+    font-size: 12px;
+    margin-bottom: 0;
+  }
+  .huey .rounds .sample {
+    height: 32px;
+  }
+  .huey .rounds button {
+    min-height: 44px;
+    margin-top: 3px;
+  }
+  .huey .rounds b {
+    font-size: 14px;
+    justify-content: end;
+  }
+  .huey .rounds b svg {
+    display: none;
+  }
+  .huey .labels span:last-child {
+    text-align: right;
+  }
+  .huey .detail {
+    margin-top: 12px;
+    padding-top: 10px;
+  }
+  .huey .detail code {
+    font-size: 12px;
+  }
+  .huey .summary .score {
+    margin: 8px 0 14px;
+    font-size: 46px;
+  }
+  .huey .buttons {
+    margin: 13px 0;
+  }
+  .huey .stats {
+    padding: 12px 0;
+  }
+  .huey .stats b {
+    font-size: 17px;
+  }
+}
+@media (max-width: 370px) {
+  .huey .results .buttons button {
+    font-size: 13px;
+    gap: 4px;
+  }
+  .huey .stats b {
+    gap: 3px;
+    font-size: 15px;
+  }
+  .huey .stats b.unranked {
+    font-size: 12px;
+  }
+  .huey .detail .report {
+    font-size: 12px;
+  }
+}

@@ -18,3 +18,19 @@ export const isGameCall = (message: unknown): message is GameCall => {
     /^[a-z0-9-]+$/.test(asked.path)
   );
 };
+
+// Only scores cross the frame boundary for a Huey share. The page draws the PNG.
+export type PaletteScore = { number: number; streak: number; scores: number[] };
+export function isPaletteScore(value: unknown): value is PaletteScore {
+  if (!value || typeof value !== 'object') return false;
+  const { number, streak, scores } = value as PaletteScore;
+  return (
+    Number.isSafeInteger(number) &&
+    number > 0 &&
+    Number.isSafeInteger(streak) &&
+    streak >= 0 &&
+    Array.isArray(scores) &&
+    scores.length === 5 &&
+    scores.every((p) => Number.isInteger(p) && p >= 0 && p <= 100)
+  );
+}
