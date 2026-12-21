@@ -2,7 +2,7 @@
 //! advance a player's turn. A retry after a lost response cannot spend either twice.
 mod hints;
 
-use super::daily::{Game, Turn, day_before, short_name, today};
+use super::daily::{self, Game, Turn, day_before, short_name, today};
 use crate::api::types::{Vault, VaultGuess, VaultStats};
 use dispatch_core::{
     Error, Result,
@@ -132,11 +132,20 @@ pub(super) fn demo_play(
 
 /// The revision is the total number of accepted guesses and hints on the shown board.
 pub fn board(db: &Store, c: &Context, action: Option<(&str, usize, Action<'_>)>) -> Result<Vault> {
+    on(db, c, today()?, action)
+}
+
+fn on(
+    db: &Store,
+    c: &Context,
+    day: String,
+    action: Option<(&str, usize, Action<'_>)>,
+) -> Result<Vault> {
     let Puzzle {
         day,
         number,
         answer,
-    } = puzzle(db, today()?)?;
+    } = puzzle(db, day)?;
     let (dsp, user) = (&c.dsp.id, &c.acting.id);
     let before = Game::Vault.guesses(db, dsp, user, &day)?;
     let mut play: Play = match before.first() {
@@ -181,11 +190,24 @@ pub fn board(db: &Store, c: &Context, action: Option<(&str, usize, Action<'_>)>)
         ensure(kept, "vault_moved", 409)?;
     }
     let points = play.points(&answer);
-    let streak = Game::Vault
-        .standing(db, dsp, user, &day_before(&day)?)?
-        .streak as usize;
+    let (streak, rank) = if points.is_some() {
+        let scores = daily::standings(Game::Vault, db, c, &day, daily::Period::Today, true)?;
+        (
+            scores.mine.streak,
+            scores.rows.iter().find(|row| row.you).map(|row| row.rank),
+        )
+    } else {
+        (
+            Game::Vault
+                .standing(db, dsp, user, &day_before(&day)?)?
+                .streak,
+            None,
+        )
+    };
     Ok(Vault {
-        streak,
+        streak: streak as usize,
+        rank,
+        resets_at: daily::resets_at(&day)?,
         day,
         number,
         limit: LIMIT,

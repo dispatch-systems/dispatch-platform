@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
-import { Delete, Lightbulb, Lock, LockOpen } from 'lucide-react';
+import { Delete, Lightbulb, Lock } from 'lucide-react';
 import type { GameServer } from '../../game/index.js';
+import { Results } from './Results.js';
 import { Attempt } from './Attempt.js';
 import { Dialog } from './Dialog.js';
 import { useVault } from './useVault.js';
@@ -12,31 +13,25 @@ function Entry({
   code,
   select,
   active,
-  won,
 }: {
   code: string;
-  select?: (at: number) => void;
-  active?: number;
-  won: boolean;
+  select: (at: number) => void;
+  active: number;
 }) {
   return (
-    <div className="vault-entry" data-won={won}>
-      {[...code].map((digit, i) =>
-        select ? (
-          <button
-            type="button"
-            key={i}
-            data-empty={digit === '-'}
-            aria-pressed={active === i}
-            aria-label={`Digit ${i + 1}${digit === '-' ? '' : ', ' + digit}`}
-            onClick={() => select(i)}
-          >
-            {digit === '-' ? '–' : digit}
-          </button>
-        ) : (
-          <b key={i}>{digit}</b>
-        ),
-      )}
+    <div className="vault-entry">
+      {[...code].map((digit, i) => (
+        <button
+          type="button"
+          key={i}
+          data-empty={digit === '-'}
+          aria-pressed={active === i}
+          aria-label={`Digit ${i + 1}${digit === '-' ? '' : ', ' + digit}`}
+          onClick={() => select(i)}
+        >
+          {digit === '-' ? '–' : digit}
+        </button>
+      ))}
     </div>
   );
 }
@@ -88,79 +83,52 @@ export function VaultGame({ server }: { server: GameServer }) {
     </div>
   );
   if (!board) return <main className="vault">{failure || <p role="status">Loading…</p>}</main>;
-  const { answer, points, guesses, limit, hints, hintLimit } = board;
+  const { answer, guesses, limit, hints, hintLimit } = board;
   const left = limit - guesses.length;
   const remaining = hintLimit - hints.length;
-  const won = !!points;
-  const outcome = won ? 'Vault opened' : 'Locked out';
-  const score = (
-    <span>
-      {points} {points === 1 ? 'point' : 'points'} · {guesses.length}/{limit} attempts ·{' '}
-      {hints.length} {hints.length === 1 ? 'hint' : 'hints'}
-    </span>
-  );
-  const leaderboard = (
-    <button
-      type="button"
-      className="primary"
-      onClick={() => {
-        close();
-        server.leaderboard();
-      }}
-    >
-      Leaderboard
-    </button>
-  );
   return (
     <main className="vault">
-      <section className="vault-board">
-        {answer && (
-          <div className="vault-summary" data-won={won}>
-            <h2>{outcome}</h2>
-            {score}
-          </div>
-        )}
-        <Entry
-          code={answer ?? code}
-          won={won}
-          active={cursor}
-          select={answer ? undefined : select}
-        />
-        {failure}
-        <div className="vault-row">
-          <strong role="status" className={!answer && left === 1 ? 'vault-last' : ''}>
-            {answer ? 'Attempts' : left === 1 ? '1 attempt left' : left + ' attempts left'}
-          </strong>
-          {(!answer || hints.length > 0) && (
-            <button
-              type="button"
-              className="text-button"
-              disabled={busy}
-              onClick={() => setPanel(hints.length ? 'history' : 'offer')}
-            >
-              <Lightbulb size={16} />
-              {hints.length ? `Hints (${hints.length})` : 'Hint'}
-            </button>
-          )}
-          {answer && !hints.length && (
-            <button type="button" className="text-button" onClick={() => setPanel('result')}>
-              Results
-            </button>
-          )}
-        </div>
-        <div className="vault-history" aria-live="polite">
-          {guesses.map((guess) => (
-            <Attempt key={guess.code} guess={guess} />
-          ))}
-        </div>
+      <section className={answer ? 'vault-finished' : 'vault-board'}>
         {answer ? (
-          <div className="vault-actions">
-            <button type="button" onClick={() => server.statistics()}>
-              Statistics
-            </button>
-            {leaderboard}
-          </div>
+          <Results board={board} server={server} retry={again} />
         ) : (
+          <>
+            <Entry code={code} active={cursor} select={select} />
+            {failure}
+          </>
+        )}
+        <div className="vault-attempts">
+          <div className="vault-row">
+            <strong role="status" className={!answer && left === 1 ? 'vault-last' : ''}>
+              {answer ? 'Attempts' : left === 1 ? '1 attempt left' : left + ' attempts left'}
+            </strong>
+            {answer && !hints.length ? (
+              <span className="muted">0 hints</span>
+            ) : (
+              <button
+                type="button"
+                className="text-button"
+                disabled={busy && !answer}
+                onClick={() => setPanel(hints.length ? 'history' : 'offer')}
+              >
+                <Lightbulb size={16} />
+                {answer
+                  ? hints.length === 1
+                    ? '1 hint'
+                    : hints.length + ' hints'
+                  : hints.length
+                    ? `Hints (${hints.length})`
+                    : 'Hint'}
+              </button>
+            )}
+          </div>
+          <div className="vault-history" aria-live="polite">
+            {guesses.map((guess) => (
+              <Attempt key={guess.code} guess={guess} />
+            ))}
+          </div>
+        </div>
+        {!answer && (
           <div className="vault-keys">
             {digits.slice(0, 9).map((digit) => (
               <button
@@ -249,42 +217,6 @@ export function VaultGame({ server }: { server: GameServer }) {
               {panel === 'roll' ? 'Open vault' : 'Got it'}
             </button>
           </div>
-        </Dialog>
-      )}
-      {answer && panel === 'result' && (
-        <Dialog title={'Vault #' + String(board.number).padStart(3, '0')} onClose={close}>
-          <div className="vault-summary" data-won={won}>
-            {won ? <LockOpen size={26} /> : <Lock size={26} />}
-            <h2>{outcome}</h2>
-            <Entry code={answer} won={won} />
-            <dl className="vault-counts">
-              <div>
-                <dt>Attempts</dt>
-                <dd>
-                  {guesses.length}/{limit}
-                </dd>
-              </div>
-              <div>
-                <dt>Hints</dt>
-                <dd>{hints.length}</dd>
-              </div>
-              <div>
-                <dt>Points</dt>
-                <dd>{points}</dd>
-              </div>
-              <div>
-                <dt>Streak</dt>
-                <dd>{board.streak}</dd>
-              </div>
-            </dl>
-          </div>
-          <div className="vault-actions">
-            <button type="button" onClick={close}>
-              Review attempts
-            </button>
-            {leaderboard}
-          </div>
-          <p className="vault-next">Next vault at midnight Pacific</p>
         </Dialog>
       )}
     </main>

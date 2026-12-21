@@ -4,7 +4,7 @@ import './attempt.css';
 export function Attempt({ guess }: { guess: VaultGuess }) {
   const { code, placed, misplaced } = guess;
   return (
-    <div className="vault-attempt">
+    <div className="vault-attempt" data-opened={placed === 4}>
       <span className="vault-tiles">
         {[...code].map((digit) => (
           <b key={digit}>{digit}</b>

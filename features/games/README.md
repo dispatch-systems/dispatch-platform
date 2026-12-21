@@ -130,8 +130,11 @@ rounds earn their sum and extend the streak. Unfinished palettes can be resumed 
 The same four distinct digits for every DSP each Pacific day, including a possible leading
 zero. Six attempts. Each gets counts of placed and misplaced digits, never which ones.
 Only a finished board includes the answer. A solve scores ten less one per miss and two
-per hint, at least one. A miss on the last attempt scores zero. A solve extends the streak.
-Ranking periods, DSP scope, attribution and removal work as in Wordy, with independent totals.
+per hint, at least one. A miss on the last attempt scores zero. Finishing by solving or
+using all six guesses extends the streak. An unfinished or skipped day breaks it at Pacific
+midnight. The final board shows the code, score, streak, today's My DSP rank and a countdown
+to that reset. Shared results include only the puzzle number, attempt count, feedback totals,
+points and hint count. Ranking periods, DSP scope and player removal work as in Wordy.
 
 - All routes require `games.play`. Under `/api/dsp/games/vault/`, `GET today` returns the
   current board. `POST guess` sends the code, day and turn. `POST hint` sends day and turn.

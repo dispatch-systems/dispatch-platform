@@ -1,4 +1,3 @@
-@import './counts.css';
 .vault {
   height: 100%;
   overflow: auto;
@@ -44,11 +43,6 @@
   background: var(--selection);
   border-color: var(--primary);
 }
-.vault-entry[data-won='true'] b {
-  background: var(--success);
-  border-color: var(--success);
-  color: var(--primary-foreground);
-}
 .vault-row {
   justify-content: space-between;
   font-size: 15px;
@@ -93,27 +87,11 @@
   padding: 7px;
 }
 .vault-error,
-.vault-last,
-.vault-summary[data-won='false'] h2 {
+.vault-last {
   color: var(--destructive);
 }
 .vault-error {
   margin-bottom: 10px;
-}
-.vault-summary,
-.vault-next {
-  text-align: center;
-  color: var(--muted-foreground);
-}
-.vault-summary {
-  margin-bottom: 18px;
-}
-.vault-summary h2 {
-  margin: 4px 0 10px;
-  color: var(--success);
-}
-.vault-summary .vault-entry {
-  margin: 16px 0;
 }
 .vault-hint + .vault-hint {
   margin-top: 14px;
@@ -122,10 +100,6 @@
 }
 .vault-hint small {
   color: var(--muted-foreground);
-}
-.vault-next {
-  margin-top: 16px;
-  font-size: 13px;
 }
 .vault dialog {
   margin: auto;

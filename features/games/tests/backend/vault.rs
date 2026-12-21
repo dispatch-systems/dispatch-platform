@@ -75,7 +75,7 @@ fn one_sixth_attempt_scores_once_and_does_not_touch_wordy() {
     }
     let solved = send(8, Action::Guess("0123")).unwrap();
     assert_eq!(solved.answer.as_deref(), Some("0123"));
-    assert_eq!(solved.points, Some(1));
+    assert_eq!((solved.points, solved.rank), (Some(1), Some(1)));
     assert_eq!(
         send(9, Action::Guess("0123")).unwrap_err().code,
         "vault_moved"
@@ -104,7 +104,8 @@ fn one_sixth_attempt_scores_once_and_does_not_touch_wordy() {
             .any(|row| row.you && row.points == 1)
     );
     let mut other = c.clone();
-    other.acting.id = "another".to_owned();
+    other.acting.id =
+        dispatch_core::testing::owner_of(&db, &c.dsp.id, "second@example.test", "Alex").unwrap();
     for (turn, code) in ["1234", "5678", "8901", "2345", "9876", "4567"]
         .iter()
         .enumerate()
@@ -119,12 +120,71 @@ fn one_sixth_attempt_scores_once_and_does_not_touch_wordy() {
             .code,
         "vault_moved"
     );
+    let lost = board(&db, &other, None).unwrap();
+    assert_eq!((lost.streak, lost.rank), (1, Some(2)));
     (crate::FEATURE.deleting.forget_member.unwrap())(&db, &c.dsp.id, &c.acting.id).unwrap();
     assert_eq!(statistics(&db, &c).unwrap().mine.played, 0);
     assert!(board(&db, &c, None).unwrap().guesses.is_empty());
     assert_eq!(statistics(&db, &other).unwrap().mine.played, 1);
-    // The other player has no membership, as after a removal on an older release.
+    // Simulate a removal on an older release without Vault's deletion hook.
+    db.dsp(&c.dsp.id)
+        .unwrap()
+        .exec(
+            "DELETE FROM memberships WHERE user_id=?",
+            [&other.acting.id],
+        )
+        .unwrap();
     let ranks = standings(Game::Vault, &db, &c, &day, Period::AllTime, false).unwrap();
     assert!(ranks.rows.is_empty());
     assert!(board(&db, &other, None).unwrap().guesses.is_empty());
+}
+
+#[test]
+fn completed_days_extend_a_streak_and_an_unfinished_day_at_midnight_breaks_it() {
+    let (_root, db, mut c) = ready();
+    c.acting.id =
+        dispatch_core::testing::owner_of(&db, &c.dsp.id, "daily@example.test", "Alex").unwrap();
+    let play = |day: &str, count: usize, solve: bool| {
+        let answer = puzzle(&db, day.to_owned()).unwrap().answer;
+        let mut codes = CODES.iter().filter(|code| **code != answer);
+        let mut shown = on(&db, &c, day.to_owned(), None).unwrap();
+        for turn in 0..count {
+            let code = if solve && turn + 1 == count {
+                answer
+            } else {
+                *codes.next().unwrap()
+            };
+            shown = on(
+                &db,
+                &c,
+                day.to_owned(),
+                Some((day, turn, Action::Guess(&digits(&code)))),
+            )
+            .unwrap();
+        }
+        shown
+    };
+    let win = play("2030-03-09", 2, true);
+    let loss = play("2030-03-10", 6, false);
+    assert_eq!((win.streak, loss.points, loss.streak), (1, Some(0), 2));
+    assert_eq!(loss.resets_at - win.resets_at, 23 * 3_600_000);
+    let next = play("2030-03-11", 6, false);
+    assert_eq!(next.streak, 3);
+    let partial = play("2030-03-12", 5, false);
+    assert_eq!(
+        (partial.streak, partial.points, partial.rank),
+        (3, None, None)
+    );
+    assert_eq!(play("2030-03-13", 0, false).streak, 0);
+    let ranks = standings(Game::Vault, &db, &c, "2030-03-13", Period::AllTime, true).unwrap();
+    assert_eq!(
+        (
+            ranks.mine.streak,
+            ranks.mine.best_streak,
+            ranks.rows[0].streak
+        ),
+        (0, 3, 0)
+    );
+    assert_eq!(play("2030-03-13", 1, true).streak, 1);
+    assert_eq!(play("2030-03-15", 1, true).streak, 1);
 }

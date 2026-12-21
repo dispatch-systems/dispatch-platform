@@ -1,3 +1,4 @@
+import type { Vault } from '../../api/generated/Vault.js';
 import type { Wordy } from '../../api/generated/Wordy.js';
 import type { Page } from '@playwright/test';
 import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
@@ -492,9 +493,7 @@ test('a dictionary refusal during reconnect still picks up a newer turn', async 
   await expect(game.getByRole('img', { name: 'z', exact: true })).toHaveCount(0);
 });
 
-test('Vault accepts guesses directly on the keypad and restores a draft and hint after a reload', async ({
-  page,
-}) => {
+async function openVault(page: Page) {
   await login(page);
   await openDsp(page, 'Northline Logistics');
   await page.getByRole('link', { name: 'Games', exact: true }).click();
@@ -503,7 +502,13 @@ test('Vault accepts guesses directly on the keypad and restores a draft and hint
   await expect(guide).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(guide).toBeHidden();
-  const game = page.frameLocator('iframe[title="Vault"]');
+  return page.frameLocator('iframe[title="Vault"]');
+}
+
+test('Vault accepts guesses directly on the keypad and restores a draft and hint after a reload', async ({
+  page,
+}) => {
+  const game = await openVault(page);
   const button = (name: string) => game.getByRole('button', { name, exact: true });
   await expect(game.getByText('6 attempts left')).toBeVisible();
   await button('Hint').click();
@@ -544,4 +549,78 @@ test('Vault accepts guesses directly on the keypad and restores a draft and hint
   await page.keyboard.press('Enter');
   expect((await guess).postDataJSON()).toMatchObject({ code: '0315', turn: 1 });
   await expect(game.locator('.vault-history .vault-tiles')).toHaveText('0315');
+});
+
+test('Vault shows the code and streak after six misses, shares only counts and starts fresh at midnight', async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date('2030-03-11T06:59:00Z') });
+  const lost: Vault = {
+    day: '2030-03-10',
+    number: 5,
+    limit: 6,
+    hintLimit: 3,
+    guesses: [
+      { code: '2468', placed: 0, misplaced: 3 },
+      { code: '6247', placed: 1, misplaced: 3 },
+      { code: '4623', placed: 1, misplaced: 2 },
+      { code: '4265', placed: 0, misplaced: 3 },
+      { code: '6421', placed: 2, misplaced: 1 },
+      { code: '6472', placed: 1, misplaced: 3 },
+    ],
+    answer: '6724',
+    points: 0,
+    streak: 4,
+    hints: [],
+    rank: 8,
+    resetsAt: Date.parse('2030-03-11T07:00:00Z'),
+    draftKey: 'member',
+  };
+  const fresh: Vault = {
+    ...lost,
+    number: 6,
+    day: '2030-03-11',
+    guesses: [],
+    answer: null,
+    points: null,
+    rank: null,
+    resetsAt: Date.parse('2030-03-12T07:00:00Z'),
+  };
+  let today = lost;
+  await page.route('**/vault/today', (route) => route.fulfill({ json: today }));
+  const game = await openVault(page);
+  await expect(game.getByRole('button', { name: "#8, today's DSP leaderboard" })).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expect(game.getByText('The code was')).toBeVisible();
+  await expect(game.getByRole('img', { name: '6724' })).toHaveText('6724');
+  await expect(game.getByText('4 days')).toBeVisible();
+  await expect(game.getByText(/Next Vault/)).toContainText(/00:00:\d\d/);
+  await expect(game.getByText(/Next Vault/)).toBeInViewport({ ratio: 1 });
+  await game.getByRole('button', { name: 'Share result' }).click();
+  const sharing = page.getByRole('dialog', { name: 'Share result' });
+  await expect(sharing.locator('pre')).toHaveText(
+    'Vault #005 · X/6 🟨🟨🟨⬛ 🟩🟨🟨🟨 🟩🟨🟨⬛ 🟨🟨🟨⬛ 🟩🟩🟨⬛ 🟩🟨🟨🟨 0 points · 0 hints',
+  );
+  today = fresh;
+  await page.clock.fastForward(61_000);
+  await expect(sharing).toBeHidden();
+  await expect(game.getByText('6 attempts left')).toBeVisible();
+  await expect(game.getByRole('img', { name: '6724' })).toHaveCount(0);
+  await page.route('**/vault/guess', (route) => {
+    today = {
+      ...fresh,
+      guesses: [{ code: '0123', placed: 4, misplaced: 0 }],
+      answer: '0123',
+      points: 10,
+      streak: 5,
+      rank: 1,
+    };
+    return route.fulfill({ json: today });
+  });
+  for (const digit of '0123') await game.getByRole('button', { name: digit, exact: true }).click();
+  await game.getByRole('button', { name: 'Unlock' }).click();
+  await expect(game.getByText('Opened in 1/6')).toBeVisible();
+  await expect(game.getByRole('img', { name: '0123' })).toHaveText('0123');
+  await expect(game.getByText('5 days')).toBeVisible();
+  await expect(game.getByText('+10')).toBeVisible();
 });

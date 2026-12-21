@@ -4,7 +4,15 @@ import type { VaultGuess } from "./VaultGuess";
 /**
  * A player's Vault board. Only a finished board discloses the combination.
  */
-export type Vault = { streak: number, day: string, number: number, limit: number, hintLimit: number, guesses: Array<VaultGuess>, hints: Array<string>, answer: string | null, points: number | null,
+export type Vault = { streak: number,
+/**
+ * Today's My DSP rank, only for a finished, ranked player.
+ */
+rank: number | null,
+/**
+ * Next Pacific midnight in Unix milliseconds.
+ */
+resetsAt: number, day: string, number: number, limit: number, hintLimit: number, guesses: Array<VaultGuess>, hints: Array<string>, answer: string | null, points: number | null,
 /**
  * Opaque local draft namespace, separate for each member at each DSP.
  */

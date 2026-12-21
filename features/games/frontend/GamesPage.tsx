@@ -169,8 +169,8 @@ function Playing({
           return;
         }
       }
-      if (message === 'leaderboard' || message === 'statistics') {
-        if (message === 'leaderboard' ? Leaderboard : Statistics) setPanel(message);
+      if (message === 'leaderboard') {
+        setPanel('leaderboard');
         return;
       }
       if (!isGameCall(message)) return;
@@ -185,7 +185,7 @@ function Playing({
           answer({ call, refused: error instanceof ApiError ? error.code : 'request_failed' }),
       );
     },
-    [game.id, contrast, Leaderboard, Statistics],
+    [game.id, contrast],
   );
   return (
     <>

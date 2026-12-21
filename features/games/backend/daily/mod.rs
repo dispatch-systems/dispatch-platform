@@ -22,6 +22,15 @@ pub(crate) fn today() -> Result<String> {
     Ok(clock::today(&clock::zone(ZONE)?).to_string())
 }
 
+/// The next Pacific midnight, including on days with a daylight saving change.
+pub(crate) fn resets_at(day: &str) -> Result<i64> {
+    let tomorrow = clock::date(day)?
+        .tomorrow()
+        .map_err(|_| Error::new("invalid_date", 400))?;
+    clock::instant(&clock::zone(ZONE)?, tomorrow.at(0, 0, 0, 0))
+        .ok_or_else(|| Error::new("invalid_date", 400))
+}
+
 /// The day before `day`, both written YYYY-MM-DD.
 pub(crate) fn day_before(day: &str) -> Result<String> {
     let before = clock::date(day)?.yesterday();

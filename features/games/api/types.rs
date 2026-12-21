@@ -176,6 +176,12 @@ pub struct HueyRound {
 #[serde(rename_all = "camelCase")]
 pub struct Vault {
     pub streak: usize,
+    /// Today's My DSP rank, only for a finished, ranked player.
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub rank: Option<i64>,
+    /// Next Pacific midnight in Unix milliseconds.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub resets_at: i64,
     pub day: String,
     pub number: usize,
     pub limit: usize,

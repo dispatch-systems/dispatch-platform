@@ -4,7 +4,7 @@ import type { Vault } from '../../../api/generated/Vault.js';
 import { GameRefused, type GameServer } from '../../game/index.js';
 import { blank, draft, remember } from './draft.js';
 
-export type Panel = 'offer' | 'history' | 'revealed' | 'result' | 'known' | 'roll';
+export type Panel = 'offer' | 'history' | 'revealed' | 'known' | 'roll';
 type Move = 'guess' | 'hint';
 
 export function useVault(server: GameServer) {
@@ -16,10 +16,14 @@ export function useVault(server: GameServer) {
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const current = useRef<Vault>(undefined);
+  const queued = useRef(false);
   const [retry, setRetry] = useState<Move | 'load'>();
   const request = useCallback(
     async (move?: Move) => {
-      if (pending.current) return;
+      if (pending.current) {
+        if (!move) queued.current = true;
+        return;
+      }
       const before = current.current;
       pending.current = true;
       setBusy(true);
@@ -46,7 +50,7 @@ export function useVault(server: GameServer) {
         } else next = await server.read<Vault>('today');
         current.current = next;
         setBoard(next);
-        server.puzzle(next.number);
+        if (before?.number !== next.number) server.puzzle(next.number);
         const rolled = before && before.day !== next.day;
         const advanced =
           !before ||
@@ -57,14 +61,9 @@ export function useVault(server: GameServer) {
           setCode(draft(next));
           select(undefined);
           if (next.answer) remember(next, blank);
+          const revealed = move === 'hint' && before && next.hints.length > before.hints.length;
           setPanel(
-            rolled
-              ? 'roll'
-              : next.answer && before
-                ? 'result'
-                : move === 'hint' && before && next.hints.length > before.hints.length
-                  ? 'revealed'
-                  : undefined,
+            rolled ? (before.answer ? undefined : 'roll') : revealed ? 'revealed' : undefined,
           );
         }
       } catch {
@@ -74,6 +73,10 @@ export function useVault(server: GameServer) {
       } finally {
         pending.current = false;
         setBusy(false);
+        if (queued.current) {
+          queued.current = false;
+          void read.current();
+        }
       }
     },
     [code, server],
@@ -98,6 +101,12 @@ export function useVault(server: GameServer) {
       window.removeEventListener('online', refresh);
     };
   }, [refresh]);
+
+  useEffect(() => {
+    if (!board?.answer) return;
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [board?.answer, refresh]);
 
   const cursor = selected ?? code.indexOf('-');
   function edit(at: number, digit: string) {

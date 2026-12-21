@@ -94,7 +94,7 @@ SELECT played, points, coalesce(max(length),0) AS best_streak,
 FROM games_wordy_players LEFT JOIN runs ON true
 WHERE dsp_id=?1 AND user_id=?2 GROUP BY dsp_id,user_id";
 
-/// Huey stores a completion streak and Vault stores a solve streak.
+/// Huey and Vault store completion streaks, including zero-point finishes.
 const STORED_STREAK: &str = "CASE WHEN solved_on>=?3 THEN streak ELSE 0 END";
 
 impl Game {
@@ -153,14 +153,14 @@ impl Game {
             // Keep writing Wordy's solve-only totals for rollback compatibility.
             match turn.points {
                 None => {}
-                Some(0) if self != Self::Huey => {
+                Some(0) if self == Self::Wordy => {
                     db.exec(
                         &format!("UPDATE {players} SET streak=0 WHERE dsp_id=? AND user_id=?"),
                         [turn.dsp, turn.user],
                     )?;
                 }
                 // Every value is read as it was before the change: the streak is a day longer
-                // when the day before was solved, and starts again otherwise.
+                // when the day before counted, and starts again otherwise.
                 Some(points) => {
                     db.exec(
                         &format!(
