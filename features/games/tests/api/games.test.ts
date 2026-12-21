@@ -166,6 +166,8 @@ test('Huey keeps one shared puzzle, reveals only guesses kept, and awards the co
   const { f, owner, member, north } = await setup();
   t.after(f.close);
   const base = '/api/dsp/games/huey';
+  const report = base + '/report';
+  assert.equal((await member.post(report, { day: '2026-01-01', turn: 0 })).status, 403);
   const board = base + '/leaderboard?period=today&scope=dsp';
   const today = base + '/today';
   const guess = base + '/guess';
@@ -184,7 +186,16 @@ test('Huey keeps one shared puzzle, reveals only guesses kept, and awards the co
   const first: Huey = await member.read(today);
   const { day } = first;
   assert.ok(first.name);
-  assert.deepEqual(first, { day, name: first.name, rounds: [] });
+  assert.ok(first.number > 0);
+  assert.ok(first.resetsAt > Date.parse(day));
+  assert.deepEqual(first, {
+    day,
+    number: first.number,
+    resetsAt: first.resetsAt,
+    result: null,
+    name: first.name,
+    rounds: [],
+  });
   assert.deepEqual(await owner.read(today), first);
   const start = { day, turn: 0, hex: '12aaff' };
   assert.equal((await member.post(guess, { ...start, hex: 'XXXXXX' })).status, 400);
@@ -196,6 +207,17 @@ test('Huey keeps one shared puzzle, reveals only guesses kept, and awards the co
   assert.deepEqual(saved, replies.find((r) => r.status === 200)!.value);
   assert.equal(saved.rounds[0]?.guess, '12AAFF');
   assert.equal(saved.rounds[0]?.name, first.name);
+  const flag = { day, turn: 0 };
+  assert.equal((await owner.post(report, flag)).status, 400);
+  assert.equal((await member.post(report, { ...flag, turn: 1 })).status, 400);
+  assert.equal((await member.post(report, { ...flag, hex: 'ABCDEF' })).status, 400);
+  assert.equal((await member.post(report, flag)).status, 200);
+  assert.equal((await member.post(report, flag)).status, 200);
+  assert.equal(saved.rounds[0]?.reported, false);
+  assert.deepEqual(await member.read(today), {
+    ...saved,
+    rounds: [{ ...saved.rounds[0], reported: true }],
+  });
   assert.deepEqual(await owner.read(today), first);
   assert.equal(
     ((await member.read(board)) as GameLeaderboard).rows.some((r) => r.you),
@@ -215,6 +237,9 @@ test('Huey keeps one shared puzzle, reveals only guesses kept, and awards the co
   const ranked: GameLeaderboard = await member.read(board);
   assert.deepEqual(ranked.mine, { points, played: 1, streak: 1, bestStreak: 1 });
   assert.equal(ranked.rows.find((r) => r.you)?.points, points);
+  assert.equal(current.number, first.number);
+  assert.deepEqual(current.result, { rank: ranked.rows.find((r) => r.you)?.rank, streak: 1 });
+  assert.deepEqual(await member.read(today), current);
   const wordy: GameLeaderboard = await member.read(
     '/api/dsp/games/wordy/leaderboard?period=all&scope=dsp',
   );

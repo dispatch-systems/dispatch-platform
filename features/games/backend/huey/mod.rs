@@ -2,9 +2,15 @@
 mod color;
 mod palette;
 
-use super::daily::{Game::Huey as SCORES, Turn, day_before, short_name, today};
-use crate::api::types::{Huey, HueyRound};
-use dispatch_core::{Result, accounts::Context, db::Store, ensure, server::http::Frame};
+use super::daily::{self, Game::Huey as SCORES, Turn, day_before, short_name, today};
+use crate::api::types::{Huey, HueyResult, HueyRound};
+use dispatch_core::{
+    Result,
+    accounts::Context,
+    db::{Store, n},
+    ensure,
+    server::http::Frame,
+};
 use palette::{Shade, palette};
 
 pub const GAME: Frame = Frame {
@@ -15,20 +21,53 @@ pub const GAME: Frame = Frame {
 pub(crate) const ROUNDS: usize = 5;
 
 // Never return a target until the guess for that round has been kept.
-fn played(day: String, colors: &[Shade], guesses: &[String]) -> Result<Huey> {
-    let rounds = guesses
+fn comparisons(colors: &[Shade], guesses: &[String]) -> Result<Vec<HueyRound>> {
+    guesses
         .iter()
         .zip(colors)
         .map(|(guess, color)| {
             Ok(HueyRound {
+                reported: false,
                 name: color.name.clone(),
                 guess: guess.clone(),
                 target: color.hex.clone(),
                 points: color::score(guess, &color.hex)?,
             })
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect()
+}
+
+fn board(
+    db: &Store,
+    c: &Context,
+    day: String,
+    colors: &[Shade],
+    mut rounds: Vec<HueyRound>,
+) -> Result<Huey> {
+    for row in db.platform.all(
+        "SELECT turn FROM games_huey_reports WHERE dsp_id=? AND user_id=? AND day=?",
+        [&c.dsp.id, &c.acting.id, &day],
+    )? {
+        if let Some(round) = rounds.get_mut(n(&row, "turn") as usize) {
+            round.reported = true;
+        }
+    }
+    let result = if rounds.len() == ROUNDS {
+        let scores = daily::standings(SCORES, db, c, &day, daily::Period::Today, true)?;
+        Some(HueyResult {
+            streak: scores.mine.streak,
+            rank: scores.rows.iter().find(|row| row.you).map(|row| row.rank),
+        })
+    } else {
+        None
+    };
     Ok(Huey {
+        number: db.platform.count(
+            "SELECT count(*) FROM games_huey_days WHERE turn=0 AND day<=?",
+            [&day],
+        )?,
+        resets_at: daily::resets_at(&day)?,
+        result,
         day,
         name: colors.get(rounds.len()).map(|c| c.name.clone()),
         rounds,
@@ -38,7 +77,8 @@ fn played(day: String, colors: &[Shade], guesses: &[String]) -> Result<Huey> {
 pub(crate) fn day(db: &Store, c: &Context) -> Result<Huey> {
     let day = today()?;
     let guesses = SCORES.guesses(db, &c.dsp.id, &c.acting.id, &day)?;
-    played(day.clone(), &palette(db, &day)?, &guesses)
+    let colors = palette(db, &day)?;
+    board(db, c, day, &colors, comparisons(&colors, &guesses)?)
 }
 
 pub(crate) fn guess(db: &Store, c: &Context, hex: &str, shown: &str, turn: usize) -> Result<Huey> {
@@ -52,11 +92,8 @@ pub(crate) fn guess(db: &Store, c: &Context, hex: &str, shown: &str, turn: usize
     let mut after = before.clone();
     after.push(hex.to_ascii_uppercase());
     let colors = palette(db, &day)?;
-    let now = played(day, &colors, &after)?;
-    let points = now
-        .name
-        .is_none()
-        .then(|| now.rounds.iter().map(|r| i64::from(r.points)).sum());
+    let rounds = comparisons(&colors, &after)?;
+    let points = (rounds.len() == ROUNDS).then(|| rounds.iter().map(|r| i64::from(r.points)).sum());
     let kept = SCORES.keep_turn(
         db,
         &Turn {
@@ -64,15 +101,28 @@ pub(crate) fn guess(db: &Store, c: &Context, hex: &str, shown: &str, turn: usize
             user: &c.acting.id,
             name: &short_name(c),
             ranked: !c.acting.platform_owner,
-            day: &now.day,
-            yesterday: &day_before(&now.day)?,
+            day: &day,
+            yesterday: &day_before(&day)?,
             before: &before,
             after: &after,
             points,
         },
     )?;
     ensure(kept, "huey_moved", 409)?;
-    Ok(now)
+    board(db, c, day, &colors, rounds)
+}
+
+/// Accept only a round this player has revealed, even if midnight passed on the comparison.
+pub(crate) fn report(db: &Store, c: &Context, day: &str, turn: usize) -> Result<()> {
+    let (dsp, user) = (&c.dsp.id, &c.acting.id);
+    let guesses = SCORES.guesses(db, dsp, user, day)?;
+    ensure(turn < guesses.len(), "invalid_input", 400)?;
+    db.platform.exec(
+        "INSERT INTO games_huey_reports(dsp_id,user_id,day,turn) VALUES (?,?,?,?) \
+         ON CONFLICT DO NOTHING",
+        rusqlite::params![dsp, user, day, turn as i64],
+    )?;
+    Ok(())
 }
 
 /// A preview player's five guesses, scored against the same palette as the visitor.
@@ -87,14 +137,10 @@ pub(super) fn demo_palette(db: &Store, day: &str, roll: usize) -> Result<(Vec<St
             format!("{:06X}", rgb ^ (offset * 0x010101))
         })
         .collect();
-    let board = played(day.to_owned(), &colors, &guesses)?;
+    let rounds = comparisons(&colors, &guesses)?;
     Ok((
         guesses,
-        board
-            .rounds
-            .iter()
-            .map(|round| i64::from(round.points))
-            .sum(),
+        rounds.iter().map(|round| i64::from(round.points)).sum(),
     ))
 }
 

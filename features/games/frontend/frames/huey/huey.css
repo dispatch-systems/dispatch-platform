@@ -8,6 +8,11 @@
   --wheel: min(38vw, 100vh - 175px, 408px);
   --apart: clamp(42px, 7vw, 96px);
 }
+.huey .content {
+  width: 100%;
+  min-width: 0;
+  text-align: center;
+}
 .huey .board {
   width: min(100%, calc(2 * var(--wheel) + var(--apart)));
   min-width: min(100%, 520px);
@@ -29,8 +34,7 @@
 }
 .huey .progress span,
 .huey small,
-.huey code,
-.huey .strip h2 {
+.huey code {
   color: var(--muted-foreground);
   font-weight: 500;
 }
@@ -93,8 +97,8 @@
   border: 4px solid white;
   box-shadow:
     0 1px 6px #1117,
-    0 0 0 1px #1113,
-    inset 0 0 0 1px #1113;
+    0 0 0 1.5px #1119,
+    inset 0 0 0 1px #1115;
   pointer-events: none;
 }
 .huey .axis {
@@ -202,6 +206,7 @@
   aspect-ratio: 1.34;
 }
 .huey .label {
+  text-align: left;
   padding: clamp(10px, 1.6vw, 20px) 10px 9px;
   min-width: 0;
 }
@@ -239,8 +244,7 @@
   text-align: center;
   color: var(--destructive);
 }
-.huey .comparison,
-.huey .results {
+.huey .comparison {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -250,9 +254,26 @@
   max-width: 640px;
   margin: auto;
 }
-.huey .comparison button,
-.huey .results button {
+.huey .comparison button {
   max-width: 300px;
+}
+.huey .comparison .report {
+  margin-top: calc(6px - clamp(18px, 4vh, 32px));
+}
+.huey .report {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 44px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  box-shadow: none;
+  border: none;
+}
+.huey .report:enabled:hover {
+  color: var(--foreground);
+  text-decoration: underline;
 }
 .huey .pair {
   width: min(100%, 500px);
@@ -278,24 +299,6 @@
   font-size: 18px;
   letter-spacing: -0.4px;
 }
-.huey .strip {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 5px;
-  width: 100%;
-}
-.huey .strip h2 {
-  font-size: 14px;
-  letter-spacing: normal;
-  grid-column: span 5;
-  text-align: left;
-  margin-bottom: 4px;
-}
-.huey .strip .sample {
-  height: clamp(55px, 11vh, 105px);
-  margin-bottom: 5px;
-}
-
 @media (max-width: 590px) {
   .huey {
     padding: 12px;
@@ -360,7 +363,6 @@
   .huey .light {
     margin-top: 12px;
   }
-  .huey .results button,
   .huey .comparison button {
     max-width: none;
   }

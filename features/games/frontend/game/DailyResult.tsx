@@ -11,7 +11,7 @@ function remaining(reset: number, now: number) {
     .join(':');
 }
 
-function Countdown({ game, reset }: { game: string; reset: number }) {
+export function Countdown({ game, reset }: { game: string; reset: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);

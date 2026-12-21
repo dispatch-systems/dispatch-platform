@@ -153,7 +153,13 @@ pub struct GameRank {
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
 pub struct Huey {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub number: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub resets_at: i64,
+    pub result: Option<HueyResult>,
     pub day: String,
     pub name: Option<String>,
     pub rounds: Vec<HueyRound>,
@@ -162,7 +168,18 @@ pub struct Huey {
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct HueyResult {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub streak: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub rank: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
 pub struct HueyRound {
+    pub reported: bool,
     pub name: String,
     pub guess: String,
     pub target: String,
