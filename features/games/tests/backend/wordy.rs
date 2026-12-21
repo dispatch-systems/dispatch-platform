@@ -484,20 +484,15 @@ fn saved_losses_rebuild_the_best_run_and_the_latest_run_separately() {
     ] {
         plays(&store, &c, day, tries, won);
     }
-    store
+    // Older releases see the one solve, even after the new release saves losses.
+    let legacy: Vec<(i64, i64, String)> = store
         .platform
-        .exec(
-            "UPDATE games_wordy_players SET streak=0, best_streak=1, solved_on='2030-03-02'",
-            [],
+        .query_as(
+            "SELECT streak,best_streak,solved_on FROM games_wordy_players WHERE dsp_id=? AND user_id=?",
+            [&c.dsp.id, &c.acting.id],
         )
         .unwrap();
-    store
-        .platform
-        .exec(
-            include_str!("../../migrations/platform/0004_wordy_completion_streaks.sql"),
-            [],
-        )
-        .unwrap();
+    assert_eq!(legacy, [(0, 1, "2030-03-02".to_owned())]);
     let mine = standings(SCORES, &store, &c, "2030-03-06", Period::Today, true)
         .unwrap()
         .mine;
@@ -505,6 +500,13 @@ fn saved_losses_rebuild_the_best_run_and_the_latest_run_separately() {
         (mine.played, mine.points, mine.streak, mine.best_streak),
         (5, 6, 1, 3)
     );
+    // A game saved by the old release during rollback uses the same play format.
+    plays(&store, &c, "2030-03-06", 6, false);
+    for period in [Period::Today, Period::Month, Period::AllTime] {
+        let board = standings(SCORES, &store, &c, "2030-03-06", period, true).unwrap();
+        assert_eq!((board.mine.streak, board.mine.best_streak), (2, 3));
+        assert_eq!(board.rows[0].streak, 2);
+    }
 }
 
 #[test]

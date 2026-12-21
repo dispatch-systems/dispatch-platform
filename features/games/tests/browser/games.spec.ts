@@ -45,13 +45,17 @@ test('a member opens a game from the library, is shown how to play it once, and 
   const game = page.frameLocator('iframe[title="Wordy"]');
   await expect(game.getByRole('button', { name: 'Enter' })).toBeVisible();
   await expect(page.locator('iframe[title="Wordy"]')).toBeFocused();
-  await page.keyboard.type('crane');
+  // A legal guess outside the answer pool leaves a second turn for the focus check.
+  await page.keyboard.type('abler');
   await page.keyboard.press('Enter');
   // The server marks the guess: each letter in its place, elsewhere, or not in the word.
-  const marked = /^[crane], (in the right place|in the word, elsewhere|not in the word)$/;
+  const marked = /^[abler], (in the right place|in the word, elsewhere|not in the word)$/;
   await expect(game.getByRole('img', { name: marked })).toHaveCount(5);
   const contrast = page.getByRole('button', { name: 'High contrast' });
   await contrast.click();
+  await page.keyboard.type('z');
+  await expect(game.getByRole('img', { name: 'z', exact: true })).toBeVisible();
+  await page.keyboard.press('Backspace');
   await expect(game.getByRole('img', { name: marked }).locator('svg')).toHaveCount(5);
 
   await page.getByRole('button', { name: 'Games' }).click();
@@ -289,6 +293,7 @@ test('a finished Wordy board reopens at Pacific midnight after the daylight savi
   await expect(game.getByText('Solved in 1/6')).toBeVisible();
   await expect(game.getByText('+6')).toBeVisible();
   await expect(game.getByText('8 days')).toBeVisible();
+  await expect(game.getByRole('button', { name: "#1, today's DSP leaderboard" })).toBeVisible();
   await expect(game.getByText(/Next Wordy/)).toContainText(/00:00:\d\d/);
   await game.getByRole('button', { name: 'Share result' }).click();
   const sharing = page.getByRole('dialog', { name: 'Share result' });

@@ -42,6 +42,7 @@ export function Results({
 }) {
   const score = day.result;
   if (!score) return null;
+  const rank = score.rank ? '#' + score.rank : 'Unranked';
   const won = day.outcome === 'solved';
   return (
     <>
@@ -96,15 +97,13 @@ export function Results({
               <span>DSP rank</span>
             </dt>
             <dd>
-              <span className={score.rank ? undefined : 'unranked'}>
-                {score.rank ? '#' + score.rank : 'Unranked'}
-              </span>
+              <span className={score.rank ? undefined : 'unranked'}>{rank}</span>
               <button
                 type="button"
                 onClick={() => server.leaderboard()}
-                aria-label="Today's DSP leaderboard"
+                aria-label={`${rank}, today's DSP leaderboard`}
               >
-                {score.rank ? '#' + score.rank : 'Unranked'}
+                {rank}
                 <ChevronRight size={15} />
               </button>
             </dd>

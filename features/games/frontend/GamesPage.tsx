@@ -198,6 +198,8 @@ function Playing({
               aria-label="High contrast"
               title="High contrast"
               aria-pressed={contrast}
+              // A mouse click should leave physical typing in the game frame.
+              onMouseDown={(event) => event.preventDefault()}
               onClick={toggleContrast}
             >
               <Contrast size={17} />

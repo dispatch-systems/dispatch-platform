@@ -52,13 +52,6 @@ pub const FEATURE: Feature = Feature {
                     name: "huey",
                     apply: Sql(include_str!("migrations/platform/0003_huey.sql")),
                 },
-                Migration {
-                    id: 4,
-                    name: "wordy_completion_streaks",
-                    apply: Sql(include_str!(
-                        "migrations/platform/0004_wordy_completion_streaks.sql"
-                    )),
-                },
             ],
         },
         OwnMigrations {

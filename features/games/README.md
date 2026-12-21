@@ -88,7 +88,8 @@ one not in it is dark.
 - A day counts as played from its first guess. Solved, it scores six points on the first guess
   down to one on the sixth; missed or left unfinished, it scores nothing.
 - A streak counts consecutive completed days, including a loss after six guesses. Only a day
-  left unfinished or skipped breaks it. The legacy `solved_on` field records the last completion.
+  left unfinished or skipped breaks it. Both current and best runs come from scored
+  plays. The stored win-only counters remain compatible with older releases.
 - Puzzles are numbered from the first shared day, including unopened days. A finished game
   shows the next Pacific midnight, score, streak and today's My DSP rank. Share result copies
   the number, attempt count or X, marks and streak. The browser remembers high contrast,
