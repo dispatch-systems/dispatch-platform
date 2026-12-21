@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { performancePolicy } from '../../../../core/shell/frontend/lib/performance-policy.js';
 import { frameHost } from '../../../../core/shell/frontend/runtime/frames.js';
 import type { GameAnswer, GameCall } from './calls.js';
 import './game.css';
@@ -33,9 +34,17 @@ export function startGame(draw: (server: GameServer) => ReactNode) {
   const call = <T>(asked: Omit<GameCall, 'call'>) =>
     new Promise<T>((resolve, reject) => {
       const id = ++calls;
-      waiting.set(id, (answer) =>
-        'refused' in answer ? reject(new GameRefused(answer.refused)) : resolve(answer.value as T),
-      );
+      // The host bounds the network request. Also release the frame if the message
+      // itself never arrives. A late answer no longer has a waiting caller.
+      const timer = setTimeout(() => {
+        waiting.delete(id);
+        reject(new GameRefused('request_timeout'));
+      }, 2 * performancePolicy.readTimeoutMs);
+      waiting.set(id, (answer) => {
+        clearTimeout(timer);
+        if ('refused' in answer) reject(new GameRefused(answer.refused));
+        else resolve(answer.value as T);
+      });
       say({ ...asked, call: id } satisfies GameCall);
     });
   createRoot(document.getElementById('root')!).render(

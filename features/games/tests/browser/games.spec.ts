@@ -261,7 +261,7 @@ test('reconnecting keeps a draft until a competing board advances the same turn'
   const enter = game.getByRole('button', { name: 'Enter' });
   await expect(enter).toBeEnabled();
   await page.context().setOffline(true);
-  await page.keyboard.type('slate');
+  for (const name of 'slate') await game.getByRole('button', { name, exact: true }).click();
   await enter.click();
   await expect(game.getByRole('button', { name: 'Retry loading' })).toBeVisible();
   await page.context().setOffline(false);
@@ -270,11 +270,59 @@ test('reconnecting keeps a draft until a competing board advances the same turn'
   const second = await page.context().newPage();
   await second.goto(page.url());
   const other = second.frameLocator('iframe[title="Wordy"]');
-  for (const name of 'crane') await other.getByRole('button', { name, exact: true }).click();
+  for (const name of 'abaft') await other.getByRole('button', { name, exact: true }).click();
   await other.getByRole('button', { name: 'Enter' }).click();
-  await expect(other.getByRole('img', { name: /^[crane], / })).toHaveCount(5);
+  await expect(other.getByRole('img', { name: /^[abaft], / })).toHaveCount(5);
   await second.close();
   await enter.click();
-  await expect(game.getByRole('img', { name: /^[crane], / })).toHaveCount(5);
+  await expect(game.getByRole('img', { name: /^[abaft], / })).toHaveCount(5);
   await expect(game.getByRole('img', { name: 'empty' })).toHaveCount(25);
+});
+
+test('a stalled guess releases the keyboard without automatically resending', async ({ page }) => {
+  await page.clock.install();
+  const game = await openWordy(page);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let writes = 0;
+  await page.route('**/wordy/guess', async (route) => {
+    writes++;
+    await held;
+    await route.abort();
+  });
+  for (const name of 'slate') await game.getByRole('button', { name, exact: true }).click();
+  const sent = page.waitForRequest('**/wordy/guess');
+  await game.getByRole('button', { name: 'Enter' }).click();
+  await sent;
+  const reread = page.waitForResponse('**/wordy/today');
+  await page.clock.fastForward(31_000);
+  await reread;
+  await expect(game.getByRole('status')).toHaveText('Try again');
+  await game.getByRole('button', { name: 'Delete' }).click();
+  await expect(game.getByRole('img', { name: /^[slat]$/ })).toHaveCount(4);
+  release();
+  expect(writes).toBe(1);
+});
+
+test.describe('on a touch screen', () => {
+  test.use({ hasTouch: true });
+
+  test('six misses fit a short phone and reveal the answer', async ({ page }) => {
+    const game = await openWordy(page);
+    await page.setViewportSize({ width: 320, height: 640 });
+    const enter = game.getByRole('button', { name: 'Enter' });
+    await expect(enter).toBeInViewport({ ratio: 1 });
+    // All six are legal guesses outside the daily answer pool.
+    const words = ['abaft', 'abeam', 'abler', 'abuts', 'acmes', 'admen'];
+    for (const [turn, word] of words.entries()) {
+      for (const letter of word)
+        await game.getByRole('button', { name: new RegExp('^' + letter + '(,|$)') }).tap();
+      await enter.tap();
+      await expect(game.getByRole('img', { name: /^[a-z], / })).toHaveCount(5 * (turn + 1));
+    }
+    await expect(enter).toBeDisabled();
+    await expect(game.getByRole('status').getByRole('img', { name: /^[a-z]{5}$/ })).toBeVisible();
+  });
 });
