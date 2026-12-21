@@ -74,9 +74,8 @@ pub(super) fn pick(used: &HashMap<String, i64>, seed: &[u8]) -> Vec<Shade> {
         fresh.extend(COLORS.iter().filter(|c| count(c) == fewest + 1));
     }
     let mut chosen: Vec<&Candidate> = Vec::new();
-    for (round, bytes) in seed.chunks_exact(4).take(ROUNDS).enumerate() {
-        let start =
-            u32::from_be_bytes(bytes.try_into().expect("four bytes")) as usize % fresh.len();
+    for (round, bytes) in seed.as_chunks::<4>().0.iter().take(ROUNDS).enumerate() {
+        let start = u32::from_be_bytes(*bytes) as usize % fresh.len();
         let mut best = None;
         for index in (0..fresh.len()).map(|i| (start + i) % fresh.len()) {
             let color = fresh[index];

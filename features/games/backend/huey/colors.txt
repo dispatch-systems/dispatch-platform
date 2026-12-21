@@ -1376,8 +1376,6 @@ F6DF9F Aspen Yellow
 5E5E5D Asphalt Grey
 A08A80 Aspiration
 A2C1C0 Aspiring Blue
-2D4F83 Assassin
-F60206 Assassin’s Red
 E1D0B2 Assateague Sand
 1C4374 Assault
 867BA9 Aster
@@ -1988,7 +1986,6 @@ E1E3DD Barely White
 D5D3C0 Barest Celadon
 C5D9DB Barest Hint of Blue
 D5D3C7 Barest Hush
-94AC02 Barf Green
 68534A Bargeboard Brown
 BCAFA2 Barista
 BB8D4E Barista’s Favourite
@@ -2258,7 +2255,6 @@ C3ACB2 Bedroom Plum
 ADB7C1 Bedside Manner
 E1B090 Bedtime Story
 F1BA55 Bee
-FFAA33 Bee Cluster
 F2CC64 Bee Hall
 735B3B Bee Master
 EBCA70 Bee Pollen
@@ -2965,7 +2961,6 @@ BEC4D3 Blue Bayou
 220099 Blue Beetle
 40638E Blue Beret
 91B8D9 Blue Beyond
-00BBEE Blue Bikini
 237FAC Blue Bird Day
 86B8CB Blue Bird Morning
 52593B Blue Black Crayfish
@@ -3136,7 +3131,6 @@ A6BCE2 Blue Lips
 0055AA Blue Lobster
 486D83 Blue Loneliness
 B2C4CD Blue Luna
-012389 Blue Lust
 007593 Blue Luxury
 5F34E7 Blue Magenta
 553592 Blue Magenta Violet
@@ -3378,11 +3372,6 @@ E09B81 Blushing Rose
 F3CACB Blushing Senorita
 D9B1D6 Blushing Sky
 E3A1B8 Blushing Tulip
-4A5A6F Bluster Blue
-4411FF Blustering Blue
-D6DFE7 Blustery Day
-6F848C Blustery Sky
-B6C5C1 Blustery Wind
 1D5BD6 Bnei Brak Bay
 7F7755 Boa
 757760 Boardman
@@ -4145,7 +4134,6 @@ DADBA0 Burgundy Grey
 7E7150 Burgundy Snail
 6C403E Burgundy Wine
 DBBC4B Buried Gold
-772200 Buried Lust
 D28B42 Buried Treasure
 D4DEE8 Burj Khalifa Fountain
 8B7753 Burlap
@@ -4238,7 +4226,6 @@ A0BCD0 Bush Viper
 7F7B73 Bushland Grey
 E5A1A0 Bussell Lace
 3E4B69 Buster
-3300CC Busty Blue
 F4FF00 Busy Bee
 B69983 Butcher Paper
 FFFF81 Butter
@@ -5653,7 +5640,6 @@ DED5C8 Chocolate Froth
 8F786C Chocolate Heart
 3C1421 Chocolate Kiss
 66433B Chocolate Lab
-993322 Chocolate Lust
 7A463A Chocolate Magma
 331100 Chocolate Melange
 976F4C Chocolate Milk
@@ -8306,7 +8292,6 @@ FCA044 Double Dragon
 6F676B Double Infinity
 4D786C Double Jeopardy
 A78C71 Double Latte
-E9DCBE Double Pearl Lusta
 ECE3CF Double Scoop
 D2C3A3 Double Spanish White
 F6D0B6 Dough Yellow
@@ -9914,7 +9899,6 @@ A9A5C2 Fife
 5A3140 Fig
 550022 Fig Balsamic
 7A634D Fig Branches
-784A65 Fig Cluster
 A98691 Fig Fruit Mauve
 556B2F Fig Leaf
 BB8610 Fig Mustard Yellow
@@ -12230,7 +12214,6 @@ D1E5B5 Green Reflection
 888866 Green Savage
 858365 Green Scene
 22FF00 Green Screen
-44AA33 Green Seduction
 77BB00 Green Serpent
 99DD22 Green Serum
 45523A Green Shade Wash
@@ -12603,7 +12586,6 @@ FBF0D6 Half Dutch White
 CCCDB9 Half Moon
 CDA894 Half Moon Bay Blush
 976F3C Half Orc Highlight
-F1EAD7 Half Pearl Lusta
 A9B8BB Half Sea Fog
 E6DBC7 Half Spanish White
 604C3D Half-Caff
@@ -13749,7 +13731,6 @@ C3CED8 Illusion Blue
 574F64 Illusionist
 E1D5C2 Illusive Dream
 92948D Illusive Green
-5533BB Illustrious Indigo
 330011 Ilvaite Black
 7A6E70 Imagery
 89687D Imaginary Mauve
@@ -15149,7 +15130,6 @@ E9EBEE Lavendar Wisp
 B56EDC Lavender
 9998A7 Lavender Ash
 9F99AA Lavender Aura
-E5D9DA Lavender Bikini
 B68FC3 Lavender Blaze
 D3B8C5 Lavender Blessing
 CEC3DD Lavender Bliss
@@ -15185,7 +15165,6 @@ DFDDE0 Lavender Lace
 A198A2 Lavender Lake
 8C9180 Lavender Leaf Green
 A5969C Lavender Lily
-8C9CC1 Lavender Lustre
 EE82ED Lavender Magenta
 687698 Lavender Mauve
 D3D3E2 Lavender Memory
@@ -15809,8 +15788,6 @@ A7ADBE Lilac Hush
 C6A1CF Lilac Lace
 DFCBDA Lilac Lane
 FF3388 Lilac Lotion
-C3B9D8 Lilac Lust
-AE98AA Lilac Lustre
 C3BABF Lilac Marble
 D6D0D6 Lilac Mauve
 E4E4E7 Lilac Mist
@@ -15957,7 +15934,6 @@ FAF0E6 Linen
 D9BCA9 Linen Cloth
 466163 Linen Grey
 EFEBE3 Linen Ruffle
-B4D6E5 Lingerie Blue
 E6DEF0 Lingering Lilac
 858381 Lingering Storm
 FF255C Lingonberry
@@ -16381,13 +16357,6 @@ A091B7 Lush Mauve
 22BB22 Lush Plains
 7B8476 Lush Sage
 54A64D Lush Un’goro Crater
-E62020 Lust
-BB3388 Lust Priestess
-CC4499 Lustful Wishes
-BECE61 Lustre Green
-F4F1EC Lustre White
-415A09 Lustrian Undergrowth
-E6DA78 Lustrous Yellow
 516582 Luxe Blue
 C3BAB0 Luxe Grey
 A8A3B1 Luxe Lilac
@@ -16977,7 +16946,6 @@ BB4477 Mauve Mystique
 C0ADA6 Mauve Nymph
 AB728D Mauve Orchid
 D9C4D0 Mauve Organdie
-BB7788 Mauve Seductress
 AF8F9C Mauve Shadows
 C4BAB6 Mauve Stone
 915F6D Mauve Taupe
@@ -18661,8 +18629,6 @@ A6D292 Nature’s Delight
 C5D4CD Nature’s Reflection
 117733 Nature’s Strength
 CBC0AD Naturel
-BA403A Naughty Hottie
-E3CCDC Naughty Marietta
 483D8B Nauseous Blue
 2E4A7D Nautical
 1A5091 Nautical Blue
@@ -19171,7 +19137,6 @@ B48395 Nuisette
 171310 Nuln Oil Gloss
 E2E6DE Numero Uno
 F8F6E9 Nun Orchid
-F9F0DE Nuptial Lingerie
 9B8F22 Nurgle’s Rot
 B8CC82 Nurgling Green
 EFD0D2 Nursery
@@ -19920,7 +19885,6 @@ CBC1AE Oyster Grey
 E4DED2 Oyster Haze
 EFEFE5 Oyster Island
 B1AB96 Oyster Linen
-EDE1D1 Oyster Lustre
 B8BCBE Oyster Mushroom
 F5E6CC Oyster Omelette Cream
 D4B5B0 Oyster Pink
@@ -20608,7 +20572,6 @@ DCE4E9 Pearl City
 F0EBE4 Pearl Drops
 EFE5D9 Pearl Dust
 377B70 Pearl Green
-EAE1C8 Pearl Lusta
 FCF7EB Pearl Necklace
 EEEFE1 Pearl Onion
 DDD6CB Pearl Oyster
@@ -21187,7 +21150,6 @@ FF99EE Pink Elephants
 F2E4E2 Pink Emulsion
 F3A09A Pink Eraser
 F56F88 Pink Explosion
-DD77FF Pink Fetish
 CC55FF Pink Fever
 FC845D Pink Fire
 F5A8B2 Pink Fit
@@ -22310,7 +22272,6 @@ C20078 Purple Anxiety
 A83A9A Purple Cactus Flower
 C4ADC9 Purple Chalk
 B67CA2 Purple Cheeks
-8800FF Purple Climax
 5A4E8F Purple Corallite
 593C50 Purple Cort
 D7CBD7 Purple Cream
@@ -22413,7 +22374,6 @@ AF9FCA Purple Rose
 75697E Purple Sage
 C2B2F0 Purple Sand
 754B8F Purple Sapphire
-522A6F Purple Seduction
 4E2E53 Purple Shade
 C8BAD4 Purple Shine
 776D90 Purple Silhouette
@@ -22525,7 +22485,6 @@ EBE6D5 Quarried Limestone
 8A9399 Quarry
 6B6869 Quarry Face
 AF9A91 Quarry Quartz
-F2EDDD Quarter Pearl Lusta
 EBE2D2 Quarter Spanish White
 1272A3 Quarterdeck
 85695B Quartersawn Oak
@@ -22996,7 +22955,6 @@ AB4D50 Red Leather
 FF0055 Red Light Neon
 D24B38 Red Lightning
 BFBAC0 Red Lilac Purple
-B4090D Red Lust
 663B43 Red Mahogany
 F95554 Red Mana
 6D3D2A Red Mane
@@ -24932,8 +24890,6 @@ D6B8A7 Sedona Pink
 686D6C Sedona Sage
 665F70 Sedona Shadow
 8E462F Sedona Stone
-FBF2BF Seduction
-A2C748 Seductive Thorns
 734F39 Seed Brown
 D7CCC6 Seed Cathedral
 E6DAC4 Seed Pearl
@@ -24982,9 +24938,6 @@ EAD7B4 Sensible Hue
 CC2266 Sensitive Scorpion
 CEC9CC Sensitive Tint
 A1B0BE Sensitivity
-DA3287 Sensual Climax
-CD68E2 Sensual Fumes
-FFD2B6 Sensual Peach
 B75E6B Sensuous
 837D7F Sensuous Grey
 E6D8D2 Sentimental
@@ -25276,7 +25229,6 @@ DACDCD Shinkansen White
 A1A9A8 Shiny Armour
 AE9F65 Shiny Gold
 CEA190 Shiny Kettle
-DBDDDB Shiny Lustre
 CCD3D8 Shiny Nickel
 3A363B Shiny Rubber
 5FA778 Shiny Shamrock
@@ -25456,7 +25408,6 @@ EDE2E0 Silica Sand
 88B2A9 Silicate Green
 CDDAD3 Silicate Light Turquoise
 5A3D4A Siliceous Red
-EBE0CA Silicone Seduction
 DCDCCF Silicone Serena
 D57B65 Silithus Brown
 BBADA1 Silk
@@ -25544,7 +25495,6 @@ D8DCC8 Silver Laurel
 859382 Silver Linden Grey
 BBBFC3 Silver Lined
 B8B1A5 Silver Lining
-A8A798 Silver Lustre
 71776E Silver Maple Green
 C8C8C0 Silver Marlin
 DBCCD3 Silver Mauve
@@ -28167,7 +28117,6 @@ DD95B4 Techno Pink
 BFB9AA Techno Taupe
 60BD8E Techno Turquoise
 FFC3C0 Technoblade Pink
-FF80F9 Technolust
 A3BAE3 Teclis Blue
 AC8067 Teddy
 9D8164 Teddy Bear
@@ -28175,7 +28124,6 @@ BCAC9F Teddy’s Taupe
 C00C20 Tedious Red
 68855A Tee Off
 A67498 Teen Queen
-326395 Teeny Bikini
 F2DBD7 Teewurst
 C1B65F Tegreen
 AD66D2 Teldrassil Purple
@@ -28316,7 +28264,6 @@ B1948F Thatch
 D6C7A6 Thatched Cottage
 EFE0C6 Thatched Roof
 E1EEEC Thawed Out
-DD0088 The Art of Seduction
 BBFFFF The Big Freeze
 214DAA The Blues Brothers
 FFC8C2 The Bluff
@@ -30137,7 +30084,6 @@ E4E2DC Wan White
 73A4C6 Wandering River
 876D5E Wandering Road
 A6A897 Wandering Willow
-426267 Wanderlust
 643530 War God
 DC571D War Paint Red
 B50038 Warlock Red
@@ -31138,7 +31084,6 @@ A8FF04 Wolf Lichen
 5C5451 Wolf’s Fur
 B5B6B7 Wolfram
 91989D Wolverine
-EF8E9F Wonder Lust
 A085A6 Wonder Violet
 635D63 Wonder Wine
 A97898 Wonder Wish
@@ -31538,7 +31483,6 @@ A3907E Zinc Blend
 84948B Zinc Blue
 5B5C5A Zinc Dust
 655B55 Zinc Grey
-8C8373 Zinc Lustre
 5A2538 Zinfandel
 5A3844 Zinfandel Red
 FBC17B Zing

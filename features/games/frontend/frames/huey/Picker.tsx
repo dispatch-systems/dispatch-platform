@@ -48,13 +48,11 @@ export function Picker({ name, busy, reveal }: Props) {
           <div className="shade" style={{ opacity: 1 - light / 100 }} />
           <div
             className="pin"
-            style={
-              {
-                left: 50 + 50 * point.x + '%',
-                top: 50 + 50 * point.y + '%',
-                backgroundColor: color,
-              } as CSSProperties
-            }
+            style={{
+              left: 50 + 50 * point.x + '%',
+              top: 50 + 50 * point.y + '%',
+              backgroundColor: color,
+            }}
           />
           <input
             type="range"
