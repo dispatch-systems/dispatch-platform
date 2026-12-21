@@ -1,0 +1,25 @@
+.vault-counts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+}
+.vault-counts div {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 0;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.vault-counts dt {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.vault-counts dd {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  color: var(--foreground);
+}

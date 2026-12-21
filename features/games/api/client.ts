@@ -3,6 +3,7 @@ import { api } from '../../../core/shell/frontend/runtime/api.js';
 import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import type { GamesLibrary } from './generated/GamesLibrary.js';
 import type { Introduction } from './generated/Introduction.js';
+import type { VaultStats } from './generated/VaultStats.js';
 import type { GameLeaderboard } from './generated/GameLeaderboard.js';
 
 // Games's endpoints, as its page calls them.
@@ -28,7 +29,7 @@ export const callGame = (id: string, path: string, body?: unknown) =>
 
 /** A daily game's leaderboard: the days it counts, and every DSP's players or the member's own DSP's. */
 export const useGameLeaderboard = (
-  game: 'wordy' | 'huey',
+  game: 'wordy' | 'huey' | 'vault',
   period: 'today' | 'month' | 'all',
   scope: 'all' | 'dsp',
   revision: number,
@@ -38,3 +39,6 @@ export const useGameLeaderboard = (
     0,
     String(revision),
   );
+
+export const useVaultStats = (revision: number) =>
+  useData<VaultStats>('/api/dsp/games/vault/stats', 0, String(revision));

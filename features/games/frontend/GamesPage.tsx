@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
-import { ArrowLeft, Trophy, CircleHelp, Contrast } from 'lucide-react';
+import { ArrowLeft, ChartNoAxesColumn, CircleHelp, Contrast, Trophy } from 'lucide-react';
 import type { DspView } from '../../../core/accounts/api/index.js';
 import { ApiError } from '../../../core/shell/frontend/runtime/api.js';
 import { useFillsWindow } from '../../../core/shell/frontend/runtime/fills.js';
@@ -34,6 +34,14 @@ const leaderboards = import.meta.glob<ComponentType<{ revision: number }>>(
   {
     eager: true,
     import: 'Leaderboard',
+  },
+);
+
+const statistics = import.meta.glob<ComponentType<{ revision: number }>>(
+  './frames/*/Statistics.tsx',
+  {
+    eager: true,
+    import: 'Statistics',
   },
 );
 
@@ -107,7 +115,8 @@ function Playing({
   const [guided, setGuided] = useState<boolean>();
   const Leaderboard = leaderboards[`${folderOf(game)}/Leaderboard.tsx`];
   const [revision, setRevision] = useState(0);
-  const [ranking, setRanking] = useState(false);
+  const Statistics = statistics[`${folderOf(game)}/Statistics.tsx`];
+  const [panel, setPanel] = useState<'leaderboard' | 'statistics'>();
   const [puzzle, setPuzzle] = useState<number>();
   const [sharing, setSharing] = useState('');
   const [contrast, setContrast] = useState(() => {
@@ -161,7 +170,7 @@ function Playing({
         }
       }
       if (message === 'leaderboard') {
-        setRanking(true);
+        setPanel('leaderboard');
         return;
       }
       if (!isGameCall(message)) return;
@@ -184,7 +193,10 @@ function Playing({
         title={
           puzzle ? (
             <>
-              {game.name} <small className="games-puzzle">#{puzzle}</small>
+              {game.name}{' '}
+              <small className="games-puzzle">
+                #{game.id === 'vault' ? String(puzzle).padStart(3, '0') : puzzle}
+              </small>
             </>
           ) : (
             game.name
@@ -206,9 +218,15 @@ function Playing({
             </button>
           )}
           {Leaderboard && (
-            <button type="button" aria-label="Leaderboard" onClick={() => setRanking(true)}>
+            <button type="button" aria-label="Leaderboard" onClick={() => setPanel('leaderboard')}>
               <Trophy size={16} aria-hidden="true" />
               <span>Leaderboard</span>
+            </button>
+          )}
+          {Statistics && (
+            <button type="button" aria-label="Statistics" onClick={() => setPanel('statistics')}>
+              <ChartNoAxesColumn size={18} />
+              <span>Statistics</span>
             </button>
           )}
           {HowToPlay && (
@@ -217,9 +235,9 @@ function Playing({
               <span>How to play</span>
             </button>
           )}
-          <button type="button" onClick={close}>
+          <button type="button" aria-label="Games" onClick={close}>
             <ArrowLeft size={16} />
-            Games
+            {Statistics ? <span>Games</span> : 'Games'}
           </button>
         </div>
       </Header>
@@ -227,18 +245,23 @@ function Playing({
         className="games-frame"
         path={gameFrame(game.id)}
         title={game.name}
-        focused={!guided && !ranking && !sharing}
+        focused={!guided && !panel && !sharing}
         heard={heard}
       />
+      {Statistics && panel === 'statistics' && (
+        <Modal title="Statistics" onClose={() => setPanel(undefined)}>
+          <Statistics revision={revision} />
+        </Modal>
+      )}
       {/* One at a time: how to play, come by itself behind the leaderboard, waits for it. */}
-      {sharing && !ranking && <Share text={sharing} close={() => setSharing('')} />}
-      {HowToPlay && guided && !ranking && !sharing && (
+      {sharing && !panel && <Share text={sharing} close={() => setSharing('')} />}
+      {HowToPlay && guided && !panel && !sharing && (
         <Modal title="How to play" onClose={() => setGuided(false)}>
           <HowToPlay contrast={contrast} toggleContrast={toggleContrast} />
         </Modal>
       )}
-      {Leaderboard && ranking && (
-        <Modal title="Leaderboard" onClose={() => setRanking(false)}>
+      {Leaderboard && panel === 'leaderboard' && (
+        <Modal title="Leaderboard" onClose={() => setPanel(undefined)}>
           <Leaderboard revision={revision} />
         </Modal>
       )}

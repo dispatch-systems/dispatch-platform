@@ -227,3 +227,26 @@ test('Huey keeps one shared puzzle, reveals only guesses kept, and awards the co
     false,
   );
 });
+
+test('Vault keeps a paid hint private and spends only one turn across competing tabs', async (t) => {
+  const { f, owner, member } = await setup();
+  t.after(f.close);
+  const base = '/api/dsp/games/vault';
+  const { day } = await owner.read(base + '/today');
+  const body = { day, turn: 0 };
+  assert.equal((await member.post(base + '/hint', body)).status, 403);
+  assert.equal((await member.get(base + '/stats')).status, 403);
+  assert.equal((await owner.post(base + '/guess', { ...body, code: '1213' })).status, 422);
+  assert.equal((await owner.post(base + '/hint', { ...body, day: '2001-01-01' })).status, 409);
+  const requests = await Promise.all([
+    owner.post(base + '/hint', body),
+    owner.post(base + '/hint', body),
+  ]);
+  assert.deepEqual(requests.map((r) => r.status).sort(), [200, 409]);
+  const today = await owner.read(base + '/today');
+  assert.equal(today.answer, null);
+  assert.equal(today.hints.length, 1);
+  assert.deepEqual(today.guesses, []);
+  assert.deepEqual(today, requests.find((r) => r.status === 200)?.value);
+  assert.equal((await owner.get(base + '/stats')).value.hints, 1);
+});
