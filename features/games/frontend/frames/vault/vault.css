@@ -127,8 +127,21 @@
   margin-top: 16px;
   font-size: 13px;
 }
-.vault .modal {
-  width: 460px;
+.vault dialog {
+  margin: auto;
+  width: min(460px, 100% - 24px);
+  max-width: none;
+  max-height: none;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
+}
+.vault dialog::backdrop {
+  background: var(--overlay);
+}
+.vault .modal-heading button {
+  font-size: 22px;
+  font-weight: 400;
 }
 @media (max-width: 480px) {
   .vault-board {

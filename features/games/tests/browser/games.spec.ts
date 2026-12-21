@@ -507,6 +507,10 @@ test('Vault accepts guesses directly on the keypad and restores a draft and hint
   const button = (name: string) => game.getByRole('button', { name, exact: true });
   await expect(game.getByText('6 attempts left')).toBeVisible();
   await button('Hint').click();
+  await expect(game.getByRole('dialog', { name: 'Use a hint?' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(game.getByRole('dialog')).toHaveCount(0);
+  await button('Hint').click();
   await button('Reveal hint').click();
   const hint = game.getByRole('dialog', { name: 'Hint 1 of 3' });
   await expect(hint).toBeVisible();

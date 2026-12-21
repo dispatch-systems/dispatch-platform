@@ -1,9 +1,8 @@
 import { useEffect } from 'react';
 import { Delete, Lightbulb, Lock, LockOpen } from 'lucide-react';
-import { Modal } from '../../../../../core/shell/frontend/ui/Modal.js';
-import '../../../../../core/shell/frontend/ui/modal.css';
 import type { GameServer } from '../../game/index.js';
 import { Attempt } from './Attempt.js';
+import { Dialog } from './Dialog.js';
 import { useVault } from './useVault.js';
 import './vault.css';
 
@@ -193,7 +192,7 @@ export function VaultGame({ server }: { server: GameServer }) {
         )}
       </section>
       {panel === 'offer' && (
-        <Modal title="Use a hint?" onClose={close} dismissible={!busy}>
+        <Dialog title="Use a hint?" onClose={close} dismissible={!busy}>
           <p>
             {remaining} {remaining === 1 ? 'hint' : 'hints'} remaining · −2 points
           </p>
@@ -205,10 +204,10 @@ export function VaultGame({ server }: { server: GameServer }) {
               Reveal hint
             </button>
           </div>
-        </Modal>
+        </Dialog>
       )}
       {panel === 'history' && (
-        <Modal title="Hints" onClose={close}>
+        <Dialog title="Hints" onClose={close}>
           {hints.map((text, i) => (
             <div className="vault-hint" key={text}>
               <small>Hint {i + 1}</small>
@@ -225,10 +224,10 @@ export function VaultGame({ server }: { server: GameServer }) {
               </button>
             )}
           </div>
-        </Modal>
+        </Dialog>
       )}
       {(panel === 'revealed' || panel === 'known' || panel === 'roll') && (
-        <Modal
+        <Dialog
           title={
             panel === 'roll'
               ? 'New vault'
@@ -250,10 +249,10 @@ export function VaultGame({ server }: { server: GameServer }) {
               {panel === 'roll' ? 'Open vault' : 'Got it'}
             </button>
           </div>
-        </Modal>
+        </Dialog>
       )}
       {answer && panel === 'result' && (
-        <Modal title={'Vault #' + String(board.number).padStart(3, '0')} onClose={close}>
+        <Dialog title={'Vault #' + String(board.number).padStart(3, '0')} onClose={close}>
           <div className="vault-summary" data-won={won}>
             {won ? <LockOpen size={26} /> : <Lock size={26} />}
             <h2>{outcome}</h2>
@@ -286,7 +285,7 @@ export function VaultGame({ server }: { server: GameServer }) {
             {leaderboard}
           </div>
           <p className="vault-next">Next vault at midnight Pacific</p>
-        </Modal>
+        </Dialog>
       )}
     </main>
   );
