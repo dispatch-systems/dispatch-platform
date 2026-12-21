@@ -126,17 +126,15 @@ fn one_sixth_attempt_scores_once_and_does_not_touch_wordy() {
     assert_eq!(statistics(&db, &c).unwrap().mine.played, 0);
     assert!(board(&db, &c, None).unwrap().guesses.is_empty());
     assert_eq!(statistics(&db, &other).unwrap().mine.played, 1);
-    // Simulate a removal on an older release without Vault's deletion hook.
-    db.dsp(&c.dsp.id)
-        .unwrap()
-        .exec(
-            "DELETE FROM memberships WHERE user_id=?",
-            [&other.acting.id],
-        )
-        .unwrap();
+    // An unfinished board left by an older release after its player lost membership.
+    let mut removed = c.clone();
+    removed.acting.id = "removed".to_owned();
+    board(&db, &removed, Some((&day, 0, Action::Guess("1234")))).unwrap();
+    assert_eq!(statistics(&db, &removed).unwrap().mine.played, 1);
     let ranks = standings(Game::Vault, &db, &c, &day, Period::AllTime, false).unwrap();
-    assert!(ranks.rows.is_empty());
-    assert!(board(&db, &other, None).unwrap().guesses.is_empty());
+    assert_eq!(ranks.rows.len(), 1);
+    assert!(board(&db, &removed, None).unwrap().guesses.is_empty());
+    assert_eq!(board(&db, &other, None).unwrap().guesses.len(), 6);
 }
 
 #[test]
