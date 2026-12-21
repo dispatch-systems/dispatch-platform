@@ -3,7 +3,7 @@
 use super::{
     daily::{Game, Turn, day_before, today},
     huey, vault,
-    wordy::{GUESSES, answer, points},
+    wordy::{EXHAUSTED, GUESSES, answer, points},
 };
 use dispatch_core::{Result, db::Store, foundation::crypto};
 
@@ -82,7 +82,12 @@ pub(crate) fn demo(db: &Store, dsp: &str, _timezone: &str) -> Result<()> {
                     points: score,
                 },
             )?;
-            let word = answer(db, day)?;
+            // Running out of daily answers must not interrupt setup of the demo DSP.
+            let word = match answer(db, day) {
+                Ok(word) => word,
+                Err(error) if error.is(EXHAUSTED) => continue,
+                Err(error) => return Err(error),
+            };
             // Every guess before the last is a word that isn't the day's: which, nobody sees.
             let mut after =
                 vec![if word == "other" { "words" } else { "other" }.to_owned(); guesses];

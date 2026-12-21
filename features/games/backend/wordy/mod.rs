@@ -7,7 +7,7 @@ pub(crate) mod storage;
 use super::daily::{Game::Wordy as SCORES, Turn, day_before, short_name, today};
 use crate::api::types::{Wordy, WordyGuess, WordyMark, WordyOutcome, WordyResult};
 use dispatch_core::{
-    Error, Result,
+    Code, Error, Result,
     accounts::Context,
     db::Store,
     ensure,
@@ -25,9 +25,9 @@ pub const GAME: Frame = Frame {
 
 /// How many guesses a day has.
 pub(crate) const GUESSES: usize = 6;
+pub(super) const EXHAUSTED: Code = Code::new("wordy_exhausted");
 
-/// The words a day's word is picked from, and every word a guess may be: SCOWL's, as
-/// `tooling/wordy-lists.ts` writes them.
+/// Only reviewed answers enter the draw. The broader guess dictionary includes retired words.
 static ANSWERS: LazyLock<Vec<&'static str>> =
     LazyLock::new(|| include_str!("answers.txt").lines().collect());
 static WORDS: LazyLock<HashSet<&'static str>> =
@@ -55,26 +55,26 @@ fn day_after(day: &str) -> Result<String> {
         .to_string())
 }
 
-/// Picks `day`'s word from the words the fewest days have had, so none comes again until
-/// every word has, and keeps it. It is picked with the server's key, so the list and the date
-/// alone tell no one what it is. Nothing is kept when the day has a word, or when another
-/// day's pick took this one meanwhile.
+/// Pick only unused answers. Keep the draw private and let the caller re-read
+/// the assignment if another request claimed the day or word in the meantime.
 fn pick(db: &Store, day: &str) -> Result<()> {
     let used = db.wordy_words_used()?;
-    let days = |word: &str| used.get(word).copied().unwrap_or(0);
-    let fewest = ANSWERS.iter().map(|word| days(word)).min().unwrap_or(0);
     let fresh: Vec<&str> = ANSWERS
         .iter()
         .copied()
-        .filter(|word| days(word) == fewest)
+        .filter(|word| !used.contains(*word))
         .collect();
+    if fresh.is_empty() {
+        // Another request may have assigned the last word to this very day.
+        return ensure(db.wordy_word(day)?.is_some(), EXHAUSTED.as_str(), 503);
+    }
     let picked = crypto::hmac(&db.key, &format!("games.wordy:{day}"));
     let index = picked
         .iter()
         .take(8)
         .fold(0u64, |index, byte| index << 8 | u64::from(*byte));
     let word = fresh[(index % fresh.len() as u64) as usize];
-    db.keep_wordy_word(day, word, fewest)
+    db.keep_wordy_word(day, word)
 }
 
 /// How `guess` compares with `answer`, letter by letter. A letter the answer holds once is

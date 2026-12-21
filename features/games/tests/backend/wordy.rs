@@ -96,7 +96,18 @@ fn a_repeated_letter_is_marked_as_often_as_the_word_holds_it() {
 
 #[test]
 fn every_word_a_day_may_pick_is_a_word_a_guess_may_be() {
-    assert!(ANSWERS.len() > 4000);
+    // Guard both reviewed pools against truncation and accidental reintroduction.
+    assert_eq!(ANSWERS.len(), 1_653);
+    assert!(WORDS.len() >= 11_194);
+    assert!(ANSWERS.windows(2).all(|pair| pair[0] < pair[1]));
+    let guesses = include_str!("../../tooling/wordy-guess-only.txt").split_whitespace();
+    for word in guesses {
+        assert!(WORDS.contains(word), "lost guess: {word}");
+        assert!(ANSWERS.binary_search(&word).is_err(), "guess only: {word}");
+    }
+    for word in include_str!("../../tooling/wordy-blocked.txt").split_whitespace() {
+        assert!(ANSWERS.binary_search(&word).is_err(), "blocked: {word}");
+    }
     for word in ANSWERS.iter() {
         assert!(WORDS.contains(word), "{word} could never be guessed");
         assert!(
@@ -107,12 +118,12 @@ fn every_word_a_day_may_pick_is_a_word_a_guess_may_be() {
 }
 
 #[test]
-fn every_day_takes_a_word_opened_or_not_and_none_comes_again_until_every_word_has() {
-    let (_root, store, _c) = ready();
+fn every_day_retires_its_word_even_when_unopened_or_the_last_available() {
+    let (_root, store, c) = ready();
     let first = clock::date("2000-01-01").unwrap();
     let days: Vec<String> = std::iter::successors(Some(first), |day| day.tomorrow().ok())
         .map(|day| day.to_string())
-        .take(ANSWERS.len() + 6)
+        .take(ANSWERS.len() + 1)
         .collect();
     // Every word but three has had its day.
     let (had, left) = ANSWERS.split_at(ANSWERS.len() - 3);
@@ -122,7 +133,7 @@ fn every_day_takes_a_word_opened_or_not_and_none_comes_again_until_every_word_ha
         .transaction(|| {
             had.iter()
                 .zip(past)
-                .try_for_each(|(word, day)| store.keep_wordy_word(day, word, 0))
+                .try_for_each(|(word, day)| store.keep_wordy_word(day, word))
         })
         .unwrap();
 
@@ -135,17 +146,33 @@ fn every_day_takes_a_word_opened_or_not_and_none_comes_again_until_every_word_ha
     // A day asked again has the word it was given.
     assert_eq!(answer(&store, &next[1]).unwrap(), skipped[1]);
 
-    // With every word used, the list starts over: again no word twice until all have come twice.
-    let again = answer(&store, &next[3]).unwrap();
-    assert!(ANSWERS.contains(&again.as_str()));
-    assert_ne!(answer(&store, &next[4]).unwrap(), again);
+    // A stale concurrent pick can neither reuse an answer nor replace an assignment.
+    store.keep_wordy_word(&next[3], &third).unwrap();
+    store.keep_wordy_word(&next[2], "furze").unwrap();
+    assert_eq!(answer(&store, &next[2]).unwrap(), third);
+    assert_eq!(
+        answer(&store, &next[3]).unwrap_err().code,
+        "wordy_exhausted"
+    );
+    assert_eq!(store.wordy_word(&next[3]).unwrap(), None);
 
-    // A pick that read the days before another day's took its word is not kept, nor is a
-    // second word for a day that has one.
-    store.keep_wordy_word(&next[5], &again, 1).unwrap();
-    assert_eq!(store.wordy_word(&next[5]).unwrap(), None);
-    store.keep_wordy_word(&next[3], left[0], 1).unwrap();
-    assert_eq!(store.wordy_word(&next[3]).unwrap(), Some(again));
+    // Demo setup must still finish without inventing or recycling a Wordy answer.
+    crate::backend::demo::demo(&store, &c.dsp.id, "UTC").unwrap();
+    assert_eq!(day(&store, &c).unwrap_err().code, "wordy_exhausted");
+}
+
+#[test]
+fn a_day_keeps_its_original_answer_and_retired_words_are_still_guesses() {
+    let (_root, store, c) = ready();
+    let old = "2030-03-01";
+    let next = "2030-03-02";
+    // An existing assignment from before the curation remains solvable.
+    store.keep_wordy_word(old, "furze").unwrap();
+    let solve = play(&store, &c, old.to_owned(), "furze", old, 0).unwrap();
+    assert_eq!(solve.outcome, WordyOutcome::Solved);
+    let guess = play(&store, &c, next.to_owned(), "furze", next, 0).unwrap();
+    assert_eq!(guess.outcome, WordyOutcome::Playing);
+    assert_eq!(guess.guesses[0].word, "furze");
 }
 
 #[test]
