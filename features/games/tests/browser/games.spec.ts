@@ -301,9 +301,12 @@ test('a stalled guess releases the keyboard without automatically resending', as
   const sent = page.waitForRequest('**/wordy/guess');
   await game.getByRole('button', { name: 'Enter' }).click();
   await sent;
+  // Keep real time from running the frame clock while we advance the host and
+  // frame together. Only the stalled write should reach its deadline.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 2_000);
   const reread = page.waitForResponse('**/wordy/today');
-  await page.clock.fastForward(31_000);
-  await reread;
+  await page.clock.runFor(29_000);
+  expect((await reread).ok()).toBe(true);
   await expect(game.getByRole('status')).toHaveText('Try again');
   await game.getByRole('button', { name: 'Delete' }).click();
   await expect(game.getByRole('img', { name: /^[slat]$/ })).toHaveCount(4);
