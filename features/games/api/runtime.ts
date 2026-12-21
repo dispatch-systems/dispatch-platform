@@ -1,22 +1,30 @@
 import { z } from 'zod/mini';
-import { count, type Replies } from '../../../core/foundation/api/runtime.js';
+import { count, text, type Replies } from '../../../core/foundation/api/runtime.js';
 import type { GamesLibrary } from './generated/GamesLibrary.js';
 import type { Introduction } from './generated/Introduction.js';
 import type { Wordy } from './generated/Wordy.js';
 import type { WordyLeaderboard } from './generated/WordyLeaderboard.js';
 
 const library = z.object({
-  games: z.array(z.object({ id: z.string(), name: z.string(), introduced: z.boolean() })),
+  games: z.array(z.object({ id: text, name: text, introduced: z.boolean() })),
 }) satisfies z.ZodMiniType<GamesLibrary>;
 const introduction = z.object({ first: z.boolean() }) satisfies z.ZodMiniType<Introduction>;
-const word = z.string().check(z.regex(/^[a-z]{5}$/));
+const word = text.check(z.regex(/^[a-z]{5}$/));
 const guess = z.object({
   word,
-  marks: z.array(z.enum(['right', 'elsewhere', 'absent'])).check(z.length(5)),
+  marks: z
+    .array(z.enum(['right', 'elsewhere', 'absent']))
+    .check(z.refine((marks) => marks.length === 5)),
 });
 const day = z
   .object({
-    day: z.iso.date(),
+    day: text.check(
+      z.refine((value) => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+        const date = new Date(value);
+        return Number.isFinite(date.getTime()) && date.toISOString().startsWith(value);
+      }),
+    ),
     limit: z.literal(6),
     guesses: z.array(guess).check(z.maxLength(6)),
     outcome: z.enum(['playing', 'solved', 'missed']),
@@ -35,8 +43,8 @@ const leaderboard = z.object({
   rows: z.array(
     z.object({
       rank: count,
-      name: z.string(),
-      dsp: z.string(),
+      name: text,
+      dsp: text,
       points: count,
       streak: count,
       you: z.boolean(),
