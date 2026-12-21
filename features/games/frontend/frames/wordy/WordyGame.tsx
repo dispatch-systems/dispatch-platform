@@ -4,6 +4,8 @@ import type { WordyMark } from '../../../api/generated/WordyMark.js';
 import type { GameServer } from '../../game/index.js';
 import { KEYS, LETTERS, letterMarks } from './board.js';
 import { useBoard } from './useBoard.js';
+import { Results } from './Results.js';
+import { Mark } from './Mark.js';
 import './wordy.css';
 
 const marked: Record<WordyMark, string> = {
@@ -17,13 +19,22 @@ function describe(letter: string, mark: WordyMark, best?: WordyMark) {
   return `${letter}, ${meaning}`;
 }
 
-export function WordyGame({ server }: { server: GameServer }) {
+export function WordyGame({ server, contrast }: { server: GameServer; contrast: boolean }) {
   const { board, press, refresh } = useBoard(server);
   const { day, typed, fresh, invalid, failed, rejected } = board;
   const playing = day?.outcome === 'playing';
+  const number = day?.number;
+  useEffect(() => {
+    if (number) server.puzzle(number);
+  }, [number, server]);
+  useEffect(() => {
+    if (!day?.result) return;
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [day?.result, refresh]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (!playing || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === 'Enter') {
         if (event.target instanceof HTMLButtonElement && !event.target.closest('.wordy-keys'))
           return;
@@ -34,7 +45,7 @@ export function WordyGame({ server }: { server: GameServer }) {
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [press]);
+  }, [playing, press]);
 
   const retry = (
     <button type="button" onClick={refresh}>
@@ -50,36 +61,19 @@ export function WordyGame({ server }: { server: GameServer }) {
   const known = letterMarks(day);
   const rows = Array.from({ length: day.limit }, (_, row) => day.guesses[row]);
   return (
-    <main className="wordy">
-      <div
-        className={`wordy-said${playing ? '' : ` ${day.outcome}`}${
-          fresh === undefined || playing ? '' : ' fresh'
-        }`}
-        role="status"
-      >
-        {failed ? (
-          retry
-        ) : day.outcome === 'solved' ? (
-          'Solved'
-        ) : day.outcome === 'missed' ? (
-          <>
-            The word was
-            <span className="wordy-answer" role="img" aria-label={day.answer ?? ''}>
-              {[...(day.answer ?? '')].map((letter, at) => (
-                <span key={at} aria-hidden="true">
-                  {letter}
-                </span>
-              ))}
-            </span>
-          </>
-        ) : invalid ? (
-          'Not a word'
-        ) : board.unsent ? (
-          'Try again'
-        ) : (
-          ''
-        )}
-      </div>
+    <main className={playing ? 'wordy' : 'wordy wordy-finished'} data-contrast={contrast}>
+      {playing ? (
+        <div className="wordy-said" role="status">
+          {failed ? retry : invalid ? 'Not a word' : board.unsent ? 'Try again' : ''}
+        </div>
+      ) : (
+        <Results
+          day={day}
+          server={server}
+          contrast={contrast}
+          retry={failed ? refresh : undefined}
+        />
+      )}
       <div className="wordy-board">
         {rows.map((guess, row) => {
           const open = !guess && row === day.guesses.length && playing;
@@ -103,51 +97,57 @@ export function WordyGame({ server }: { server: GameServer }) {
                   }
                 >
                   {word[at]}
+                  {contrast && <Mark mark={guess?.marks[at]} />}
                 </span>
               ))}
             </div>
           );
         })}
       </div>
-      <div className="wordy-keys">
-        {KEYS.map((letters, row) => (
-          <div key={letters}>
-            {row === 2 && (
-              <button
-                type="button"
-                className="wide"
-                disabled={!playing}
-                onClick={() => press('Enter')}
-              >
-                Enter
-              </button>
-            )}
-            {[...letters].map((letter) => (
-              <button
-                type="button"
-                key={letter}
-                className={known.get(letter) ?? ''}
-                disabled={!playing}
-                aria-label={known.has(letter) ? `${letter}, ${marked[known.get(letter)!]}` : letter}
-                onClick={() => press(letter)}
-              >
-                {letter}
-              </button>
-            ))}
-            {row === 2 && (
-              <button
-                type="button"
-                className="wide"
-                aria-label="Delete"
-                disabled={!playing}
-                onClick={() => press('Backspace')}
-              >
-                <Delete size={18} />
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
+      {playing && (
+        <div className="wordy-keys">
+          {KEYS.map((letters, row) => (
+            <div key={letters}>
+              {row === 2 && (
+                <button
+                  type="button"
+                  className="wide"
+
+                  onClick={() => press('Enter')}
+                >
+                  Enter
+                </button>
+              )}
+              {[...letters].map((letter) => (
+                <button
+                  type="button"
+                  key={letter}
+                  className={known.get(letter) ?? ''}
+
+                  aria-label={
+                    known.has(letter) ? `${letter}, ${marked[known.get(letter)!]}` : letter
+                  }
+                  onClick={() => press(letter)}
+                >
+                  {letter}
+                  {contrast && <Mark mark={known.get(letter)} />}
+                </button>
+              ))}
+              {row === 2 && (
+                <button
+                  type="button"
+                  className="wide"
+                  aria-label="Delete"
+
+                  onClick={() => press('Backspace')}
+                >
+                  <Delete size={18} />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </main>
   );
 }

@@ -41,12 +41,33 @@ pub struct Introduction {
 pub struct Wordy {
     /// Wordy's day, the same at every DSP, YYYY-MM-DD.
     pub day: String,
+    /// Numbered from the first shared Wordy day.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub number: i64,
+    /// Next Pacific midnight in Unix milliseconds.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub resets_at: i64,
+    pub result: Option<WordyResult>,
     /// How many guesses the day has.
     pub limit: usize,
     pub guesses: Vec<WordyGuess>,
     pub outcome: WordyOutcome,
     /// The day's word, once the member's day is over.
     pub answer: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct WordyResult {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub points: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub streak: i64,
+    /// Today's rank in the player's own DSP, absent for an unranked visit.
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub rank: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -97,7 +118,7 @@ pub struct GameLeaderboard {
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
 #[serde(rename_all = "camelCase")]
 pub struct GameStanding {
-    /// The days in a row they have solved, up to today or yesterday.
+    /// The days in a row they have completed, up to today or yesterday.
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub streak: i64,
     #[cfg_attr(feature = "ts", ts(type = "number"))]

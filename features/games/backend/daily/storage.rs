@@ -66,8 +66,34 @@ pub struct Ranked {
     pub streak: i64,
 }
 
-/// A player's streak as it stands the day after `?3`: over unless they solved that day or since.
-const STREAK: &str = "CASE WHEN solved_on>=?3 THEN streak ELSE 0 END";
+/// Older releases read and maintain Wordy's solve streaks. Count completed plays
+/// directly so losses saved on either side of a rollback count without a backfill.
+/// CROSS JOIN keeps each active day on the outside of the loop so SQLite can
+/// look up the preceding day by the complete (DSP, player, day) key.
+const WORDY_STREAK: &str = "(WITH RECURSIVE run(day) AS (
+    SELECT max(day) FROM games_wordy_plays
+    WHERE dsp_id=p.dsp_id AND user_id=p.user_id AND day>=?3 AND points IS NOT NULL
+    UNION ALL
+    SELECT d.day FROM run CROSS JOIN games_wordy_plays d
+    WHERE d.dsp_id=p.dsp_id AND d.user_id=p.user_id
+      AND d.day=date(run.day,'-1 day') AND d.points IS NOT NULL
+) SELECT count(day) FROM run)";
+
+/// Only the member's own stats need their whole history. Consecutive completed
+/// days share the same date minus their position in the sequence.
+const WORDY_STANDING: &str = "WITH completed AS (
+    SELECT day, julianday(day) - row_number() OVER (ORDER BY day) AS run
+    FROM games_wordy_plays WHERE dsp_id=?1 AND user_id=?2 AND points IS NOT NULL
+), runs AS (
+    SELECT max(day) AS last_day, count(*) AS length FROM completed GROUP BY run
+)
+SELECT played, points, coalesce(max(length),0) AS best_streak,
+       coalesce(max(length) FILTER (WHERE last_day>=?3),0) AS streak
+FROM games_wordy_players LEFT JOIN runs ON true
+WHERE dsp_id=?1 AND user_id=?2 GROUP BY dsp_id,user_id";
+
+/// Huey's stored streak already counts all completed days.
+const HUEY_STREAK: &str = "CASE WHEN solved_on>=?3 THEN streak ELSE 0 END";
 
 impl Game {
     pub(crate) fn guesses(
@@ -122,6 +148,7 @@ impl Game {
                     params![turn.dsp, turn.user, turn.name, turn.ranked],
                 )?;
             }
+            // Keep writing Wordy's solve-only totals for rollback compatibility.
             match turn.points {
                 None => {}
                 Some(0) if self == Self::Wordy => {
@@ -155,14 +182,14 @@ impl Game {
         user: &str,
         yesterday: &str,
     ) -> Result<GameStanding> {
-        let (_, players) = self.tables();
-        let row = db.platform.one(
-            &format!(
-                "SELECT played, points, best_streak, {STREAK} AS streak \
-                 FROM {players} WHERE dsp_id=?1 AND user_id=?2"
+        let sql = match self {
+            Self::Wordy => WORDY_STANDING,
+            Self::Huey => &format!(
+                "SELECT played, points, best_streak, {HUEY_STREAK} AS streak \
+                 FROM games_huey_players WHERE dsp_id=?1 AND user_id=?2"
             ),
-            params![dsp, user, yesterday],
-        )?;
+        };
+        let row = db.platform.one(sql, params![dsp, user, yesterday])?;
         Ok(row.map_or_else(GameStanding::default, |row| GameStanding {
             streak: n(&row, "streak"),
             best_streak: n(&row, "best_streak"),
@@ -173,14 +200,18 @@ impl Game {
     pub(crate) fn ranked(self, db: &Store, ranking: &Ranking<'_>) -> Result<Vec<Ranked>> {
         // A player's points: every day's they have, or those of the days asked for.
         let (plays, players) = self.tables();
+        let streak = match self {
+            Self::Wordy => WORDY_STREAK,
+            Self::Huey => HUEY_STREAK,
+        };
         let scored = match ranking.days {
             None => format!(
-                "SELECT dsp_id, user_id, name, points, {STREAK} AS streak \
+                "SELECT dsp_id, user_id, name, points, {streak} AS streak \
                  FROM {players} p WHERE ranked=1 AND dsp_id IN (SELECT key FROM json_each(?4))"
             ),
             Some(_) => format!(
                 "SELECT p.dsp_id, p.user_id, p.name, sum(coalesce(d.points,0)) AS points, \
-                 {STREAK} AS streak \
+                 {streak} AS streak \
                  FROM {plays} d JOIN {players} p USING (dsp_id,user_id) \
                  WHERE p.ranked=1 AND p.dsp_id IN (SELECT key FROM json_each(?4)) AND d.day BETWEEN ?1 AND ?2 {over} \
                  GROUP BY p.dsp_id, p.user_id",

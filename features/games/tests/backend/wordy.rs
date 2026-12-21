@@ -279,7 +279,7 @@ fn six_wrong_guesses_end_the_day_and_another_dsp_has_a_day_of_its_own() {
 }
 
 #[test]
-fn a_day_scores_by_its_guesses_and_days_solved_in_a_row_make_a_streak() {
+fn a_day_scores_by_its_guesses_and_days_completed_in_a_row_make_a_streak() {
     let (_root, store, c) = ready();
     let standing = |day: &str| {
         let mine = standings(SCORES, &store, &c, day, Period::AllTime, false)
@@ -304,14 +304,16 @@ fn a_day_scores_by_its_guesses_and_days_solved_in_a_row_make_a_streak() {
     // Solved on the last guess: one point, and a streak begun again.
     plays(&store, &c, "2030-03-04", 5, true);
     assert_eq!(standing("2030-03-04"), (4, 11, 1, 2));
-    // Missed: nothing, and the streak is over at once.
+    // All six guesses count toward the streak even when no points are earned.
     let missed = plays(&store, &c, "2030-03-05", 6, false);
     assert_eq!(missed.outcome, WordyOutcome::Missed);
-    assert_eq!(standing("2030-03-05"), (5, 11, 0, 2));
-    // A day nobody played ends a streak as a miss does.
+    let result = missed.result.unwrap();
+    assert_eq!((result.points, result.streak, result.rank), (0, 2, Some(1)));
+    assert_eq!(standing("2030-03-05"), (5, 11, 2, 2));
+    // Only a day nobody finished breaks this run.
     plays(&store, &c, "2030-03-06", 0, true);
-    assert_eq!(standing("2030-03-07"), (6, 17, 1, 2));
-    assert_eq!(standing("2030-03-08"), (6, 17, 0, 2));
+    assert_eq!(standing("2030-03-07"), (6, 17, 3, 3));
+    assert_eq!(standing("2030-03-08"), (6, 17, 0, 3));
 }
 
 #[test]
@@ -468,4 +470,54 @@ fn a_removed_members_days_and_a_deleted_dsps_go_from_the_leaderboard() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn saved_losses_rebuild_the_best_run_and_the_latest_run_separately() {
+    let (_root, store, c) = ready();
+    for (day, tries, won) in [
+        ("2030-03-01", 6, false),
+        ("2030-03-02", 0, true),
+        ("2030-03-03", 6, false),
+        ("2030-03-04", 2, false),
+        ("2030-03-05", 6, false),
+    ] {
+        plays(&store, &c, day, tries, won);
+    }
+    // Older releases see the one solve, even after the new release saves losses.
+    let legacy: Vec<(i64, i64, String)> = store
+        .platform
+        .query_as(
+            "SELECT streak,best_streak,solved_on FROM games_wordy_players WHERE dsp_id=? AND user_id=?",
+            [&c.dsp.id, &c.acting.id],
+        )
+        .unwrap();
+    assert_eq!(legacy, [(0, 1, "2030-03-02".to_owned())]);
+    let mine = standings(SCORES, &store, &c, "2030-03-06", Period::Today, true)
+        .unwrap()
+        .mine;
+    assert_eq!(
+        (mine.played, mine.points, mine.streak, mine.best_streak),
+        (5, 6, 1, 3)
+    );
+    // A game saved by the old release during rollback uses the same play format.
+    plays(&store, &c, "2030-03-06", 6, false);
+    for period in [Period::Today, Period::Month, Period::AllTime] {
+        let board = standings(SCORES, &store, &c, "2030-03-06", period, true).unwrap();
+        assert_eq!((board.mine.streak, board.mine.best_streak), (2, 3));
+        assert_eq!(board.rows[0].streak, 2);
+    }
+}
+
+#[test]
+fn numbering_counts_unopened_days_and_resets_at_pacific_midnight() {
+    let (_root, store, c) = ready();
+    let open = |day: &str| on(&store, &c, day.to_owned()).unwrap();
+    let first = open("2030-03-09");
+    assert!(first.result.is_none());
+    let hour = 3_600_000;
+    assert_eq!(open("2030-03-10").resets_at - first.resets_at, 23 * hour);
+    assert_eq!(open("2030-03-13").number, first.number + 4);
+    let fall = open("2030-11-01");
+    assert_eq!(open("2030-11-03").resets_at - fall.resets_at, 49 * hour);
 }

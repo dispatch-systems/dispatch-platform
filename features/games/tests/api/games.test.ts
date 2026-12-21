@@ -124,10 +124,10 @@ test("Wordy's leaderboard shows those who may play a player's name, DSP and scor
   const theirs = (at: GameLeaderboard) => at.rows.filter((row) => row.name === 'Jordan E.');
   for (const period of ['today', 'month', 'all']) {
     const shown: GameLeaderboard = await member.read(`${board}?period=${period}&scope=dsp`);
-    assert.deepEqual(shown.mine, { streak: 0, bestStreak: 0, played: 1, points: 0 });
+    assert.deepEqual(shown.mine, { streak: 1, bestStreak: 1, played: 1, points: 0 });
     // Nothing else of them is in a row: no email, and no ID of theirs or their DSP's.
     const { rank, ...row } = theirs(shown)[0]!;
-    assert.deepEqual(row, { name: 'Jordan E.', dsp: 'nll', points: 0, streak: 0, you: true });
+    assert.deepEqual(row, { name: 'Jordan E.', dsp: 'nll', points: 0, streak: 1, you: true });
     assert.ok(rank >= 1, `${period}: ranked ${rank}`);
   }
 

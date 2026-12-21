@@ -45,11 +45,18 @@ test('a member opens a game from the library, is shown how to play it once, and 
   const game = page.frameLocator('iframe[title="Wordy"]');
   await expect(game.getByRole('button', { name: 'Enter' })).toBeVisible();
   await expect(page.locator('iframe[title="Wordy"]')).toBeFocused();
-  await page.keyboard.type('crane');
+  // A legal guess outside the answer pool leaves a second turn for the focus check.
+  await page.keyboard.type('abler');
   await page.keyboard.press('Enter');
   // The server marks the guess: each letter in its place, elsewhere, or not in the word.
-  const marked = /^[crane], (in the right place|in the word, elsewhere|not in the word)$/;
+  const marked = /^[abler], (in the right place|in the word, elsewhere|not in the word)$/;
   await expect(game.getByRole('img', { name: marked })).toHaveCount(5);
+  const contrast = page.getByRole('button', { name: 'High contrast' });
+  await contrast.click();
+  await page.keyboard.type('z');
+  await expect(game.getByRole('img', { name: 'z', exact: true })).toBeVisible();
+  await page.keyboard.press('Backspace');
+  await expect(game.getByRole('img', { name: marked }).locator('svg')).toHaveCount(5);
 
   await page.getByRole('button', { name: 'Games' }).click();
   await expect(page.getByRole('heading', { name: 'Games', level: 1 })).toBeVisible();
@@ -65,6 +72,7 @@ test('a member opens a game from the library, is shown how to play it once, and 
   await page.keyboard.press('Escape');
   await expect(guide).toBeHidden();
 
+  await expect(contrast).toHaveAttribute('aria-pressed', 'true');
   // A direct link to a different game keeps the library mounted.
   await page.evaluate(() => {
     location.hash = location.hash.replace('game=wordy', 'game=huey');
@@ -265,6 +273,9 @@ test('a finished Wordy board reopens at Pacific midnight after the daylight savi
       json: next
         ? ({
             day: '2030-03-11',
+            number: 129,
+            resetsAt: Date.parse('2030-03-12T07:00:00Z'),
+            result: null,
             limit: 6,
             guesses: [],
             outcome: 'playing',
@@ -275,12 +286,24 @@ test('a finished Wordy board reopens at Pacific midnight after the daylight savi
             limit: 6,
             guesses: [{ word: 'crane', marks: ['right', 'right', 'right', 'right', 'right'] }],
             outcome: 'solved',
+            number: 128,
+            resetsAt: Date.parse('2030-03-11T07:00:00Z'),
+            result: { points: 6, rank: 1, streak: 8 },
             answer: 'crane',
           } satisfies Wordy),
     }),
   );
   const game = await openWordy(page);
   await expect(game.getByText('Solved')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Wordy #128' })).toBeVisible();
+  await expect(game.getByText('Solved in 1/6')).toBeVisible();
+  await expect(game.getByText('+6')).toBeVisible();
+  await expect(game.getByText('8 days')).toBeVisible();
+  await expect(game.getByRole('button', { name: "#1, today's DSP leaderboard" })).toBeVisible();
+  await expect(game.getByText(/Next Wordy/)).toContainText(/00:00:\d\d/);
+  await game.getByRole('button', { name: 'Share result' }).click();
+  const sharing = page.getByRole('dialog', { name: 'Share result' });
+  await expect(sharing.locator('pre')).toHaveText('Wordy #128 · 1/6 🟩🟩🟩🟩🟩 🔥 8-day streak');
   // A fast device hits midnight before the server. Its first read still says solved.
   const early = page.waitForResponse('**/wordy/today');
   await page.clock.fastForward(60_000);
@@ -288,6 +311,8 @@ test('a finished Wordy board reopens at Pacific midnight after the daylight savi
   await expect(game.getByText('Solved')).toBeVisible();
   next = true;
   await page.clock.fastForward(20_000);
+  await expect(sharing).toBeHidden();
+  await expect(page.getByRole('heading', { name: 'Wordy #129' })).toBeVisible();
   await expect(game.getByRole('button', { name: 'Enter' })).toBeEnabled();
   await expect(game.getByRole('img', { name: 'empty' })).toHaveCount(30);
 });
@@ -391,7 +416,46 @@ test.describe('on a touch screen', () => {
       await enter.tap();
       await expect(game.getByRole('img', { name: /^[a-z], / })).toHaveCount(5 * (turn + 1));
     }
-    await expect(enter).toBeDisabled();
+    // Results replace the keyboard. Even a loss completes the day.
+    await expect(enter).toHaveCount(0);
+    await expect(game.getByText('1 day', { exact: true })).toBeVisible();
+    const share = game.getByRole('button', { name: 'Share result' });
+    await expect(share).toBeInViewport({ ratio: 1 });
+    await share.tap();
+    const dialog = page.getByRole('dialog', { name: 'Share result' });
+    await expect(dialog.locator('pre')).toHaveText(
+      /^Wordy #\d+ · X\/6\n\n(?:[⬛🟩🟨]{5}\n){6}\n🔥 1-day streak$/u,
+    );
+    // Exercise the denied and successful paths without touching the system clipboard.
+    await page.evaluate(() => {
+      let stored: string | undefined;
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: (text: string) => {
+            if (stored === undefined) {
+              stored = '';
+              return Promise.reject(new DOMException('Blocked', 'NotAllowedError'));
+            }
+            stored = text;
+            return Promise.resolve();
+          },
+          readText: () => Promise.resolve(stored),
+        },
+      });
+    });
+    await dialog.getByRole('button', { name: 'Copy result' }).tap();
+    await dialog.getByRole('button', { name: 'Retry copy' }).tap();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      await dialog.locator('pre').textContent(),
+    );
+    await expect(dialog.getByRole('button', { name: 'Copied' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await game.getByRole('button', { name: 'Leaderboard' }).tap();
+    await expect(
+      page.getByRole('dialog', { name: 'Leaderboard' }).getByRole('button', { name: 'My DSP' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
     await expect(game.getByRole('status').getByRole('img', { name: /^[a-z]{5}$/ })).toBeVisible();
   });
 });
@@ -416,6 +480,9 @@ test('a dictionary refusal during reconnect still picks up a newer turn', async 
         limit: 6,
         guesses: [{ word: 'crane', marks: ['right', 'right', 'right', 'right', 'right'] }],
         outcome: 'solved',
+        number: 128,
+        resetsAt: Date.parse('2030-03-11T07:00:00Z'),
+        result: { points: 6, rank: 1, streak: 8 },
         answer: 'crane',
       } satisfies Wordy,
     });

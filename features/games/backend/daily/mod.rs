@@ -7,7 +7,7 @@ use storage::Ranking;
 pub(crate) use storage::{Game, Turn, forget_dsp, forget_member};
 
 /// Where the day turns, at midnight, for every DSP wherever it is.
-const ZONE: &str = "America/Los_Angeles";
+pub(super) const ZONE: &str = "America/Los_Angeles";
 
 /// The days a leaderboard counts.
 #[derive(Clone, Copy)]
