@@ -237,30 +237,31 @@ impl Game {
     }
 }
 
-// A release before Huey can remove a member during rollback. Its hook only knows
-// Wordy, but core still logs the removal. Reconcile before computing ranks, including
-// players outside the first page. Normal reads take no write lock.
+// An older release can remove a member without running Huey's deletion hook.
+// Check ranked players against their own DSP's directory before computing ranks,
+// even if the audit log expired. Unranked platform owners have no DSP membership.
 fn reconcile_removals(store: &Store, within: Option<&str>) -> Result<()> {
-    let dsps: Vec<(String,)> = store.platform.query_as(
-        "SELECT DISTINCT dsp_id FROM games_huey_players WHERE ?1 IS NULL OR dsp_id=?1",
+    let players: Vec<(String, String)> = store.platform.query_as(
+        "SELECT dsp_id,user_id FROM games_huey_players \
+         WHERE ranked=1 AND (?1 IS NULL OR dsp_id=?1) ORDER BY dsp_id",
         [within],
     )?;
-    for (dsp,) in dsps {
-        let removed: std::collections::HashSet<_> =
-            store.removed_members(&dsp)?.into_iter().collect();
-        if removed.is_empty() {
-            continue;
-        }
-        let players: Vec<(String,)> = store.platform.query_as(
-            "SELECT user_id FROM games_huey_players WHERE dsp_id=?",
-            [&dsp],
-        )?;
-        for (user,) in players {
-            if removed.contains(&user) {
-                store
-                    .platform
-                    .transaction(|| Game::Huey.forget_player(store, &dsp, &user))?;
+    for group in players.chunk_by(|a, b| a.0 == b.0) {
+        let dsp = &group[0].0;
+        let members: std::collections::HashSet<_> = store
+            .members(dsp)?
+            .into_iter()
+            .map(|member| member.user_id)
+            .collect();
+        for (_, user) in group {
+            if members.contains(user)
+                || (!store.config.environment.is_production() && user.starts_with("demo_"))
+            {
+                continue;
             }
+            store
+                .platform
+                .transaction(|| Game::Huey.forget_player(store, dsp, user))?;
         }
     }
     Ok(())
