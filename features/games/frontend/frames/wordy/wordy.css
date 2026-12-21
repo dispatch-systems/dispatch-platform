@@ -96,23 +96,24 @@
 .wordy-row.fresh.solved {
   --lift: -3px;
 }
-.wordy-row.fresh .wordy-mark {
-  animation: wordy-symbol 120ms steps(1) var(--delay) backwards;
-}
-@keyframes wordy-symbol {
-  from {
-    opacity: 0;
-  }
+/* Mounting a symbol mid-reveal follows the tile instead of restarting the delay. */
+.wordy-cell .wordy-mark {
+  opacity: var(--mark-opacity, 1);
 }
 @keyframes wordy-marked {
   0%,
   45% {
+    --mark-opacity: 0;
     border-color: var(--input);
     background: transparent;
     color: inherit;
   }
   45% {
     transform: scale(0.92);
+  }
+  55%,
+  100% {
+    --mark-opacity: 1;
   }
   75% {
     transform: translateY(var(--lift, 0));

@@ -119,7 +119,7 @@ fn every_word_a_day_may_pick_is_a_word_a_guess_may_be() {
 
 #[test]
 fn every_day_retires_its_word_even_when_unopened_or_the_last_available() {
-    let (_root, store, _c) = ready();
+    let (_root, store, c) = ready();
     let first = clock::date("2000-01-01").unwrap();
     let days: Vec<String> = std::iter::successors(Some(first), |day| day.tomorrow().ok())
         .map(|day| day.to_string())
@@ -155,6 +155,10 @@ fn every_day_retires_its_word_even_when_unopened_or_the_last_available() {
         "wordy_exhausted"
     );
     assert_eq!(store.wordy_word(&next[3]).unwrap(), None);
+
+    // Demo setup must still finish without inventing or recycling a Wordy answer.
+    crate::backend::demo::demo(&store, &c.dsp.id, "UTC").unwrap();
+    assert_eq!(day(&store, &c).unwrap_err().code, "wordy_exhausted");
 }
 
 #[test]
