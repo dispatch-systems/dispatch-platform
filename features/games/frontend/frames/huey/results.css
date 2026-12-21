@@ -172,6 +172,30 @@
   padding-inline: 5px;
   white-space: nowrap;
 }
+@media (min-width: 821px) {
+  .huey .labels span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .huey .labels span:first-child,
+  .huey .labels span:last-child {
+    display: none;
+  }
+  .huey .labels span::before {
+    content: '';
+    width: 14px;
+    height: 5px;
+    background: currentColor;
+    box-shadow: 0 7px var(--border);
+    border-radius: 1px;
+    margin-bottom: 7px;
+  }
+  .huey .labels span:nth-child(3)::before {
+    background: var(--border);
+    box-shadow: 0 7px currentColor;
+  }
+}
 @media (max-width: 820px) {
   .huey .results {
     grid-template-columns: minmax(0, 1fr);

@@ -20,15 +20,15 @@ export function usePalette(server: GameServer) {
 
   // Refreshes can overlap. A submission supersedes older reads and any wake-up
   // during the write waits until we know which turn the server kept.
-  const refresh = useCallback(async () => {
+  const read = useCallback(async () => {
     if (sending.current) {
       pending.current = true;
       return;
     }
-    const read = ++revision.current;
+    const request = ++revision.current;
     try {
       const saved = await server.read<Huey>('today');
-      if (read !== revision.current) return;
+      if (request !== revision.current) return;
       setState((before) => {
         const sameDay = before.day?.day === saved.day;
         const count = before.day?.rounds.length ?? 0;
@@ -41,15 +41,16 @@ export function usePalette(server: GameServer) {
         };
       });
     } catch {
-      if (read === revision.current) setState((before) => ({ ...before, failed: true }));
+      if (request === revision.current) setState((before) => ({ ...before, failed: true }));
     }
   }, [server]);
+  const refresh = useCallback(() => void read(), [read]);
   useRollover(refresh, day?.day);
   useEffect(() => {
     const wake = () => {
-      if (!document.hidden) void refresh();
+      if (!document.hidden) refresh();
     };
-    void refresh();
+    refresh();
     document.addEventListener('visibilitychange', wake);
     window.addEventListener('online', wake);
     return () => {
@@ -82,7 +83,7 @@ export function usePalette(server: GameServer) {
       sending.current = false;
       if (pending.current) {
         pending.current = false;
-        void refresh();
+        refresh();
       }
     }
   }
