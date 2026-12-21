@@ -22,6 +22,7 @@ export function useBoard(server: GameServer) {
   const { day, typed } = board;
   const sending = useRef(false);
   const pending = useRef(false);
+  const reading = useRef(false);
   const revision = useRef(0);
 
   // Only the latest read can replace the board. A write takes priority over an older
@@ -32,6 +33,7 @@ export function useBoard(server: GameServer) {
       return;
     }
     const read = ++revision.current;
+    reading.current = true;
     try {
       const now = await server.read<Wordy>('today');
       if (revision.current !== read) return;
@@ -40,11 +42,13 @@ export function useBoard(server: GameServer) {
       );
     } catch {
       if (revision.current === read) setBoard((before) => ({ ...before, failed: true }));
+    } finally {
+      if (revision.current === read) reading.current = false;
     }
   }, [server]);
 
   const refresh = useCallback(() => void readBoard(), [readBoard]);
-  useRollover(refresh);
+  useRollover(refresh, day?.day);
   useEffect(() => {
     const visible = () => {
       if (!document.hidden) refresh();
@@ -76,6 +80,10 @@ export function useBoard(server: GameServer) {
         setBoard((before) => ({ ...before, rejected: (before.rejected ?? 0) + 1 }));
         return;
       }
+      // A dictionary refusal says nothing about the current turn. Replace any
+      // refresh this write supersedes, even when the guess was not a word.
+      pending.current = reading.current;
+      reading.current = false;
       revision.current++;
       sending.current = true;
       const submit = async () => {

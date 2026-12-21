@@ -219,8 +219,13 @@ test('a finished Wordy board reopens at Pacific midnight after the daylight savi
   );
   const game = await openWordy(page);
   await expect(game.getByText('Solved')).toBeVisible();
-  next = true;
+  // A fast device hits midnight before the server. Its first read still says solved.
+  const early = page.waitForResponse('**/wordy/today');
   await page.clock.fastForward(60_000);
+  await early;
+  await expect(game.getByText('Solved')).toBeVisible();
+  next = true;
+  await page.clock.fastForward(20_000);
   await expect(game.getByRole('button', { name: 'Enter' })).toBeEnabled();
   await expect(game.getByRole('img', { name: 'empty' })).toHaveCount(30);
 });
@@ -325,4 +330,39 @@ test.describe('on a touch screen', () => {
     await expect(enter).toBeDisabled();
     await expect(game.getByRole('status').getByRole('img', { name: /^[a-z]{5}$/ })).toBeVisible();
   });
+});
+
+test('a dictionary refusal during reconnect still picks up a newer turn', async ({ page }) => {
+  const initial = page.waitForResponse('**/wordy/today');
+  const game = await openWordy(page);
+  const { day } = (await (await initial).json()) as Wordy;
+  const letter = game.getByRole('button', { name: 'z', exact: true });
+  for (let i = 0; i < 5; i++) await letter.click();
+  await page.context().setOffline(true);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let reads = 0;
+  await page.route('**/wordy/today', async (route) => {
+    if (++reads === 1) await held;
+    await route.fulfill({
+      json: {
+        day,
+        limit: 6,
+        guesses: [{ word: 'crane', marks: ['right', 'right', 'right', 'right', 'right'] }],
+        outcome: 'solved',
+        answer: 'crane',
+      } satisfies Wordy,
+    });
+  });
+  const reading = page.waitForRequest('**/wordy/today');
+  await page.context().setOffline(false);
+  await reading;
+  const refused = page.waitForResponse('**/wordy/guess');
+  await game.getByRole('button', { name: 'Enter' }).click();
+  expect((await refused).status()).toBe(422);
+  await expect(game.getByText('Solved')).toBeVisible();
+  release();
+  await expect(game.getByRole('img', { name: 'z', exact: true })).toHaveCount(0);
 });
