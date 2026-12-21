@@ -67,10 +67,11 @@ one not in it is dark.
 
 - The day turns at midnight Pacific time for every DSP, wherever it is. Only today is played,
   so a day missed is gone.
-- Every day takes a word, opened or not, from the first day anyone plays. A day's word comes
-  from the words in `backend/wordy/answers.txt` that the fewest days have had, so no word comes
-  again until every word has; a word added to the list is one no day has had. It is picked and
-  kept when a day is opened, after those of the days since the last that has one.
+- Every day takes a word, opened or not, from the first day anyone plays. Each assignment
+  in `games_wordy_days` permanently retires that answer across all DSPs. Existing days
+  keep their words, including ones since removed from `backend/wordy/answers.txt`.
+  Add reviewed words before the unused pool runs out. An exhausted pool returns
+  `wordy_exhausted` for unassigned days and never recycles a word.
 - It is picked with the server's key, so the list and the date tell no one what it is. It stays
   on the server until a member's day is over: the server marks each guess.
 - A guess is any word in `backend/wordy/guesses.txt`.
@@ -79,9 +80,10 @@ one not in it is dark.
   no guess: the page shows the day as it stands. The page also checks at Pacific midnight,
   on reconnect and on returning to the tab. If the answer to a guess is lost it reads the
   board again, keeping an unsubmitted word on an unchanged turn.
-- Both lists come from [SCOWL](http://wordlist.aspell.net), whose copyright notice is beside
-  them. `tooling/wordy-lists.ts` writes them, leaving out of the day's words those in
-  `tooling/wordy-blocked.txt` and the less familiar words in `tooling/wordy-guess-only.txt`.
+- The lists are based on [SCOWL](http://wordlist.aspell.net), with its copyright notice
+  beside them. `tooling/wordy-lists.ts` expands the guess dictionary only. Review daily
+  answers by hand. Keep them out of `tooling/wordy-blocked.txt` (workplace exclusions)
+  and `tooling/wordy-guess-only.txt` (valid guesses excluded from daily selection).
 
 ### Scores and the leaderboard
 
