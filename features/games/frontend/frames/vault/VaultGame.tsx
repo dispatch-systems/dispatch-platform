@@ -130,26 +130,7 @@ export function VaultGame({ server }: { server: GameServer }) {
         {answer && (
           <div className="vault-summary" data-won={won}>
             <h2>{outcome}</h2>
-            <dl className="vault-counts">
-              <div>
-                <dt>Attempts</dt>
-                <dd>
-                  {guesses.length}/{limit}
-                </dd>
-              </div>
-              <div>
-                <dt>Hints</dt>
-                <dd>{hints.length}</dd>
-              </div>
-              <div>
-                <dt>Points</dt>
-                <dd>{points}</dd>
-              </div>
-              <div>
-                <dt>Streak</dt>
-                <dd>{board.streak}</dd>
-              </div>
-            </dl>
+            {score}
           </div>
         )}
         <Entry code={answer ?? code} won={won} select={answer ? undefined : pick} />
