@@ -12,30 +12,15 @@
 .vault-tiles {
   gap: 5px;
 }
-.vault-tiles b,
-.vault-keys button {
+.vault-tiles b {
   display: grid;
   place-items: center;
   background: var(--muted);
-  border: 0;
   border-radius: 7px;
   font-size: 18px;
   font-weight: 650;
-}
-.vault-tiles b {
   width: 40px;
   height: 40px;
-}
-:is(.vault-tiles, .vault-keys) [data-mark='1'] {
-  background: var(--surface);
-  color: var(--muted-foreground);
-  text-decoration: line-through;
-  text-decoration-thickness: 1.5px;
-}
-:is(.vault-tiles, .vault-keys) [data-mark='2'] {
-  background: var(--selection);
-  color: var(--primary);
-  box-shadow: inset 0 0 0 1.5px var(--primary);
 }
 .vault-feedback {
   gap: 12px;

@@ -1,40 +1,26 @@
 import type { Vault } from '../../../api/generated/Vault.js';
 
 export const blank = '----';
-export const clear = '0000000000';
-export type Draft = { code: string; notes: string };
-
 const key = (day: Vault) => 'games.vault.' + day.draftKey;
 
-// Only unfinished typing and personal annotations are local. Never restore a code
-// from before a recorded attempt, or notes from a different day or player.
-export function draft(day: Vault): Draft {
-  const empty = { code: blank, notes: clear };
-  if (day.answer) return empty;
+// Only restore unfinished typing for this player's current attempt.
+export function draft(day: Vault): string {
+  if (day.answer) return blank;
   try {
-    const saved = localStorage.getItem(key(day))?.split(':');
-    if (!saved || saved[0] !== day.day) return empty;
-    const [, turn, code, notes] = saved;
-    return {
-      code: turn === String(day.guesses.length) && code && /^[0-9-]{4}$/.test(code) ? code : blank,
-      notes: notes && /^[012]{10}$/.test(notes) ? notes : clear,
-    };
+    const [date, turn, code] = localStorage.getItem(key(day))?.split(':') ?? [];
+    if (date === day.day && turn === String(day.guesses.length) && code && /^[0-9-]{4}$/.test(code))
+      return code;
   } catch {
-    return empty;
+    // Browser storage is optional.
   }
+  return blank;
 }
-export function remember(day: Vault, value: Draft) {
+
+export function remember(day: Vault, code: string) {
   try {
-    if (day.answer) localStorage.removeItem(key(day));
-    else
-      localStorage.setItem(
-        key(day),
-        [day.day, day.guesses.length, value.code, value.notes].join(':'),
-      );
+    if (day.answer || code === blank) localStorage.removeItem(key(day));
+    else localStorage.setItem(key(day), [day.day, day.guesses.length, code].join(':'));
   } catch {
     // The game still works when browser storage is unavailable.
   }
-}
-export function replace(value: string, index: number, digit: string) {
-  return value.slice(0, index) + digit + value.slice(index + 1);
 }

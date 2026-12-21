@@ -4,11 +4,6 @@
   gap: 12px;
   line-height: 1.5;
 }
-.vault-example {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-}
 .vault-guide .vault-tiles b {
   width: 28px;
   height: 30px;

@@ -492,7 +492,7 @@ test('a dictionary refusal during reconnect still picks up a newer turn', async 
   await expect(game.getByRole('img', { name: 'z', exact: true })).toHaveCount(0);
 });
 
-test('Vault starts blank, recalls a hint for free and keeps private notes through a reload', async ({
+test('Vault accepts guesses directly on the keypad and restores a draft and hint after a reload', async ({
   page,
 }) => {
   await login(page);
@@ -513,20 +513,31 @@ test('Vault starts blank, recalls a hint for free and keeps private notes throug
   const fact = await hint.locator('p').innerText();
   await button('Got it').click();
   await expect(game.getByText(fact)).toHaveCount(0);
-  await button('0, undecided').click();
-  await button('Digit 1').click();
   await button('0').click();
-  await button('Done').click();
+  await expect(button('Digit 1, 0')).toBeVisible();
+  await expect(game.getByRole('dialog')).toHaveCount(0);
+  await button('Unlock').click();
+  await expect(game.getByRole('alert')).toContainText('Enter four digits');
   await page.reload();
   await expect(button('Digit 1, 0')).toBeVisible();
-  await expect(button('0, out')).toBeVisible();
   await button('Hints (1)').click();
   await expect(game.getByText(fact)).toBeVisible();
   await button('Close').click();
   await expect(game.getByText('6 attempts left')).toBeVisible();
-  await button('Digit 2').click();
   for (const digit of '012') await button(digit).click();
   await button('Unlock').click();
   await expect(game.getByRole('alert')).toContainText('Use four different digits');
   await expect(game.getByText('6 attempts left')).toBeVisible();
+  await button('Digit 2, 0').click();
+  await button('3').click();
+  await button('Backspace').click();
+  await expect(button('Digit 4')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('4');
+  await expect(button('Digit 4, 4')).toBeVisible();
+  await page.keyboard.press('Backspace');
+  await button('5').click();
+  const guess = page.waitForRequest('**/api/dsp/games/vault/guess');
+  await page.keyboard.press('Enter');
+  expect((await guess).postDataJSON()).toMatchObject({ code: '0315', turn: 1 });
+  await expect(game.locator('.vault-history .vault-tiles')).toHaveText('0315');
 });

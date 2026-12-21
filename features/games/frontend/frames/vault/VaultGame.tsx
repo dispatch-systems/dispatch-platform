@@ -1,14 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Delete, Lightbulb, Lock, LockOpen } from 'lucide-react';
 import { Modal } from '../../../../../core/shell/frontend/ui/Modal.js';
 import '../../../../../core/shell/frontend/ui/modal.css';
 import type { GameServer } from '../../game/index.js';
 import { Attempt } from './Attempt.js';
-import { clear, replace } from './draft.js';
 import { useVault } from './useVault.js';
 import './vault.css';
 
-const digits = [...'0123456789'];
+const digits = [...'1234567890'];
 
 function Entry({
   code,
@@ -44,47 +43,36 @@ function Entry({
 }
 
 export function VaultGame({ server }: { server: GameServer }) {
-  const { board, input, edit, unlock, panel, setPanel, busy, error, again, hint } =
-    useVault(server);
-  const [cursor, setCursor] = useState(0);
-  const { code, notes } = input;
+  const {
+    board,
+    code,
+    cursor,
+    select,
+    enter,
+    erase,
+    unlock,
+    panel,
+    setPanel,
+    busy,
+    error,
+    again,
+    hint,
+  } = useVault(server);
   const close = () => setPanel(undefined);
-  const pick = (at: number) => {
-    if (!busy) {
-      setCursor(at);
-      setPanel('picker');
-    }
-  };
-  function enter(d: string) {
-    if (busy) return;
-    const at = panel === 'picker' ? cursor : code.indexOf('-');
-    if (at < 0) return;
-    const value = replace(code, at, d);
-    edit({ code: value });
-    const next = value.indexOf('-', at + 1);
-    if (!value.includes('-')) close();
-    else setCursor(next < 0 ? value.indexOf('-') : next);
-  }
-  function erase() {
-    const at = panel === 'picker' ? cursor : code.search(/[0-9](?=-*$)/);
-    if (at < 0) return;
-    const remove = code[at] === '-' ? Math.max(0, at - 1) : at;
-    setCursor(remove);
-    edit({ code: replace(code, remove, '-') });
-  }
-  function submit() {
-    if (code.includes('-')) pick(code.indexOf('-'));
-    else unlock();
-  }
   useEffect(() => {
-    if (!board || board.answer || busy || (panel && panel !== 'picker')) return;
+    if (!board || board.answer || busy || panel) return;
     function press(event: KeyboardEvent) {
       if (event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
       if (digits.includes(event.key)) enter(event.key);
       else if (event.key === 'Backspace') erase();
-      else if (event.key === 'Enter' && !panel && !(event.target instanceof HTMLButtonElement))
-        submit();
-      else return;
+      else if (event.key === 'Enter') {
+        if (
+          event.target instanceof HTMLButtonElement &&
+          !event.target.closest('.vault-keys, .vault-entry')
+        )
+          return;
+        if (!event.repeat) unlock();
+      } else return;
       event.preventDefault();
     }
     window.addEventListener('keydown', press);
@@ -133,7 +121,12 @@ export function VaultGame({ server }: { server: GameServer }) {
             {score}
           </div>
         )}
-        <Entry code={answer ?? code} won={won} select={answer ? undefined : pick} />
+        <Entry
+          code={answer ?? code}
+          won={won}
+          active={cursor}
+          select={answer ? undefined : select}
+        />
         {failure}
         <div className="vault-row">
           <strong role="status" className={!answer && left === 1 ? 'vault-last' : ''}>
@@ -158,67 +151,47 @@ export function VaultGame({ server }: { server: GameServer }) {
         </div>
         <div className="vault-history" aria-live="polite">
           {guesses.map((guess) => (
-            <Attempt key={guess.code} guess={guess} notes={answer ? '' : notes} />
+            <Attempt key={guess.code} guess={guess} />
           ))}
         </div>
         {answer ? (
           <div className="vault-actions">
-            <button type="button" onClick={() => server.show('statistics')}>
+            <button type="button" onClick={() => server.statistics()}>
               Statistics
             </button>
             {leaderboard}
           </div>
         ) : (
-          <>
-            <div className="vault-row">
-              <strong>Scratchpad</strong>
-              <button type="button" className="text-button" onClick={() => edit({ notes: clear })}>
-                Clear
-              </button>
-            </div>
-            <div className="vault-keys">
-              {digits.map((d, i) => (
-                <button
-                  type="button"
-                  key={d}
-                  data-mark={notes[i]}
-                  aria-label={d + ', ' + ['undecided', 'out', 'in'][Number(notes[i])]}
-                  onClick={() =>
-                    edit({ notes: replace(notes, i, String((Number(notes[i]) + 1) % 3)) })
-                  }
-                >
-                  {d}
-                </button>
-              ))}
-            </div>
-            <button type="button" className="primary vault-unlock" disabled={busy} onClick={submit}>
-              <Lock size={17} />
-              Unlock
-            </button>
-          </>
-        )}
-      </section>
-      {panel === 'picker' && (
-        <Modal title="Enter code" onClose={close}>
-          <Entry code={code} select={pick} active={cursor} won={false} />
           <div className="vault-keys">
-            {digits.map((d) => (
-              <button type="button" key={d} onClick={() => enter(d)}>
-                {d}
+            {digits.slice(0, 9).map((digit) => (
+              <button
+                type="button"
+                className="vault-digit"
+                key={digit}
+                disabled={busy}
+                onClick={() => enter(digit)}
+              >
+                {digit}
               </button>
             ))}
-          </div>
-          <div className="vault-actions">
-            <button type="button" onClick={erase}>
-              <Delete size={18} />
-              Delete
+            <button type="button" aria-label="Backspace" disabled={busy} onClick={erase}>
+              <Delete size={21} />
             </button>
-            <button type="button" className="primary" onClick={close}>
-              Done
+            <button
+              type="button"
+              className="vault-digit"
+              disabled={busy}
+              onClick={() => enter('0')}
+            >
+              0
+            </button>
+            <button type="button" className="primary" disabled={busy} onClick={unlock}>
+              <Lock size={15} />
+              Unlock
             </button>
           </div>
-        </Modal>
-      )}
+        )}
+      </section>
       {panel === 'offer' && (
         <Modal title="Use a hint?" onClose={close} dismissible={!busy}>
           <p>

@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { localDate } from '../../../../../core/shell/frontend/lib/day.js';
+import { useRollover } from '../../game/rollover.js';
 import type { Vault } from '../../../api/generated/Vault.js';
 import { GameRefused, type GameServer } from '../../game/index.js';
-import { blank, clear, draft, remember, type Draft } from './draft.js';
+import { blank, draft, remember } from './draft.js';
 
-export type Panel = 'picker' | 'offer' | 'history' | 'revealed' | 'result' | 'known' | 'roll';
+export type Panel = 'offer' | 'history' | 'revealed' | 'result' | 'known' | 'roll';
 type Move = 'guess' | 'hint';
 
 export function useVault(server: GameServer) {
   const [board, setBoard] = useState<Vault>();
-  const [input, setInput] = useState<Draft>({ code: blank, notes: clear });
+  const [code, setCode] = useState(blank);
+  const [selected, select] = useState<number>();
   const [panel, setPanel] = useState<Panel>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -31,7 +32,7 @@ export function useVault(server: GameServer) {
             next = await server.send<Vault>(move, {
               day: before.day,
               turn: before.guesses.length + before.hints.length,
-              ...(move === 'guess' ? { code: input.code } : {}),
+              ...(move === 'guess' ? { code } : {}),
             });
           } catch (e) {
             if (!(e instanceof GameRefused)) throw e;
@@ -45,7 +46,7 @@ export function useVault(server: GameServer) {
         } else next = await server.read<Vault>('today');
         current.current = next;
         setBoard(next);
-        server.show(next.number);
+        server.puzzle(next.number);
         const rolled = before && before.day !== next.day;
         const advanced =
           !before ||
@@ -53,8 +54,9 @@ export function useVault(server: GameServer) {
           before.guesses.length !== next.guesses.length ||
           before.hints.length !== next.hints.length;
         if (advanced) {
-          setInput(draft(next));
-          if (next.answer) remember(next, { code: blank, notes: '' });
+          setCode(draft(next));
+          select(undefined);
+          if (next.answer) remember(next, blank);
           setPanel(
             rolled
               ? 'roll'
@@ -74,7 +76,7 @@ export function useVault(server: GameServer) {
         setBusy(false);
       }
     },
-    [input.code, server],
+    [code, server],
   );
 
   // Recheck at Pacific midnight, on returning to the page, and after reconnecting.
@@ -83,49 +85,47 @@ export function useVault(server: GameServer) {
   useEffect(() => {
     read.current = request;
   }, [request]);
+  const refresh = useCallback(() => {
+    if (!document.hidden) void read.current();
+  }, []);
+  useRollover(refresh, board?.day);
   useEffect(() => {
-    const refresh = () => {
-      if (!document.hidden) void read.current();
-    };
-    let date = localDate('America/Los_Angeles');
-    const hour = 3600000;
-    let timer: ReturnType<typeof setTimeout>;
-    function check() {
-      const now = localDate('America/Los_Angeles');
-      if (now !== date) {
-        date = now;
-        refresh();
-      }
-      timer = setTimeout(check, hour - (Date.now() % hour));
-    }
     void read.current();
-    check();
     document.addEventListener('visibilitychange', refresh);
     window.addEventListener('online', refresh);
     return () => {
-      clearTimeout(timer);
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('online', refresh);
     };
-  }, []);
-  function edit(change: Partial<Draft>) {
-    if (!board || pending.current || board.answer) return;
-    const next = { ...input, ...change };
+  }, [refresh]);
+
+  const cursor = selected ?? code.indexOf('-');
+  function edit(at: number, digit: string) {
+    if (!board || pending.current || board.answer || at < 0) return;
+    const next = code.slice(0, at) + digit + code.slice(at + 1);
     remember(board, next);
-    setInput(next);
-    if (change.code !== undefined) {
-      setError('');
-      setRetry(undefined);
-    }
+    setCode(next);
+    select(undefined);
+    setError('');
+    setRetry(undefined);
+  }
+  function erase() {
+    const last = code.search(/[0-9](?=-*$)/);
+    edit(selected !== undefined && code[selected] !== '-' ? selected : last, '-');
   }
   function unlock() {
     if (!board || pending.current || board.answer) return;
     setRetry(undefined);
-    if (new Set(input.code).size !== 4) {
+    if (code.includes('-')) {
+      select(undefined);
+      setError('Enter four digits');
+      return;
+    }
+    if (new Set(code).size !== 4) {
       setError('Use four different digits');
       return;
     }
-    if (board.guesses.some((g) => g.code === input.code)) {
+    if (board.guesses.some((g) => g.code === code)) {
       setError('Already tried');
       return;
     }
@@ -133,8 +133,11 @@ export function useVault(server: GameServer) {
   }
   return {
     board,
-    input,
-    edit,
+    code,
+    cursor,
+    select,
+    enter: (digit: string) => edit(cursor, digit),
+    erase,
     unlock,
     panel,
     setPanel,

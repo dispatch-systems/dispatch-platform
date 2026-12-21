@@ -188,7 +188,8 @@ impl Game {
             Self::Wordy => WORDY_STANDING,
             Self::Huey | Self::Vault => &format!(
                 "SELECT played, points, best_streak, {STORED_STREAK} AS streak \
-                 FROM {} WHERE dsp_id=?1 AND user_id=?2", self.tables().1
+                 FROM {} WHERE dsp_id=?1 AND user_id=?2",
+                self.tables().1
             ),
         };
         let row = db.platform.one(sql, params![dsp, user, yesterday])?;

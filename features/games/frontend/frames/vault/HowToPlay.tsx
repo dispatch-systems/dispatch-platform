@@ -1,4 +1,4 @@
-import { Attempt, Tiles } from './Attempt.js';
+import { Attempt } from './Attempt.js';
 import './guide.css';
 
 export function HowToPlay() {
@@ -12,11 +12,6 @@ export function HowToPlay() {
         Placed means the right spot. Misplaced means the right digit in a different spot. You work
         out which digits they are.
       </p>
-      <div className="vault-example">
-        <Tiles code="603" notes="0002001000" />
-        Out, undecided, in
-      </div>
-      <p>Tap a scratchpad digit to change its mark across your attempts.</p>
       <p className="muted">
         Start at 10 points. Each miss costs 1 and each of the three optional hints costs 2. A solve
         earns at least 1 point.

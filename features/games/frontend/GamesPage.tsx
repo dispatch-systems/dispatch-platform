@@ -37,10 +37,13 @@ const leaderboards = import.meta.glob<ComponentType<{ revision: number }>>(
   },
 );
 
-const statistics = import.meta.glob<ComponentType<{ revision: number }>>('./frames/*/Statistics.tsx', {
-  eager: true,
-  import: 'Statistics',
-});
+const statistics = import.meta.glob<ComponentType<{ revision: number }>>(
+  './frames/*/Statistics.tsx',
+  {
+    eager: true,
+    import: 'Statistics',
+  },
+);
 
 /** The game the address names as open, `?game=<id>`. */
 const opened = (query: URLSearchParams) => query.get('game') ?? '';
@@ -190,7 +193,10 @@ function Playing({
         title={
           puzzle ? (
             <>
-              {game.name} <small className="games-puzzle">#{game.id === 'vault' ? String(puzzle).padStart(3, '0') : puzzle}</small>
+              {game.name}{' '}
+              <small className="games-puzzle">
+                #{game.id === 'vault' ? String(puzzle).padStart(3, '0') : puzzle}
+              </small>
             </>
           ) : (
             game.name
