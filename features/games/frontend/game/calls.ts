@@ -34,3 +34,39 @@ export function isPaletteScore(value: unknown): value is PaletteScore {
     scores.every((p) => Number.isInteger(p) && p >= 0 && p <= 100)
   );
 }
+
+// Only the color trace and totals travel to the share dialog, never puzzle text.
+export type CategoryScore = {
+  number: number;
+  history: number[][];
+  solved: number;
+  streak: number;
+  points: number;
+  contrast: boolean;
+};
+export type GameShare = string | PaletteScore | CategoryScore;
+
+export function isCategoryScore(value: unknown): value is CategoryScore {
+  if (!value || typeof value !== 'object') return false;
+  const { number, streak, points, solved, history, contrast } = value as CategoryScore;
+  return (
+    Number.isSafeInteger(number) &&
+    number > 0 &&
+    Number.isSafeInteger(streak) &&
+    streak >= 0 &&
+    Number.isInteger(solved) &&
+    solved >= 0 &&
+    solved <= 4 &&
+    [0, 25, 50, 75, 100].includes(points) &&
+    typeof contrast === 'boolean' &&
+    Array.isArray(history) &&
+    history.length >= 4 &&
+    history.length <= 7 &&
+    history.every(
+      (row) =>
+        Array.isArray(row) &&
+        row.length === 4 &&
+        row.every((level) => Number.isInteger(level) && level >= 0 && level < 4),
+    )
+  );
+}

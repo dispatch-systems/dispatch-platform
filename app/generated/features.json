@@ -998,7 +998,11 @@
         "POST /api/dsp/games/vault/guess",
         "POST /api/dsp/games/vault/hint",
         "GET /api/dsp/games/vault/stats",
-        "GET /api/dsp/games/vault/leaderboard"
+        "GET /api/dsp/games/vault/leaderboard",
+        "GET /api/dsp/games/categories/today",
+        "POST /api/dsp/games/categories/guess",
+        "GET /api/dsp/games/categories/stats",
+        "GET /api/dsp/games/categories/leaderboard"
       ],
       "exposes": [],
       "env": [],
@@ -1011,6 +1015,9 @@
         "games_introduced"
       ],
       "platform": [
+        "games_categories_days",
+        "games_categories_players",
+        "games_categories_plays",
         "games_huey_days",
         "games_huey_players",
         "games_huey_plays",

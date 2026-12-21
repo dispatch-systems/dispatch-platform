@@ -1,6 +1,7 @@
 //! What a development or preview DSP shows of its games: four made-up players with a week of days
 //! behind them, so each leaderboard has every DSP's players on it, streaks and ties among them.
 use super::{
+    categories,
     daily::{Game, Turn, day_before, today},
     huey, vault,
     wordy::{EXHAUSTED, GUESSES, answer, points},
@@ -69,6 +70,21 @@ pub(crate) fn demo(db: &Store, dsp: &str, _timezone: &str) -> Result<()> {
             )?;
             let (play, score) = vault::demo_play(db, day, guesses, solved)?;
             Game::Vault.keep_turn(
+                db,
+                &Turn {
+                    dsp,
+                    user: &user,
+                    name,
+                    ranked: true,
+                    day,
+                    yesterday: &yesterday,
+                    before: &[],
+                    after: &[play],
+                    points: score,
+                },
+            )?;
+            let (play, score) = categories::demo_play(if solved { guesses - 3 } else { 4 })?;
+            Game::Categories.keep_turn(
                 db,
                 &Turn {
                     dsp,

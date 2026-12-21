@@ -275,3 +275,27 @@ test('Vault keeps a paid hint private and spends only one turn across competing 
   assert.deepEqual(today, requests.find((r) => r.status === 200)?.value);
   assert.equal((await owner.get(base + '/stats')).value.hints, 1);
 });
+
+test('Categories rejects invalid tiles and competing submissions without exposing the solution', async (t) => {
+  const { f, owner, member } = await setup();
+  t.after(f.close);
+  const base = '/api/dsp/games/categories';
+  const { day } = await owner.read(base + '/today');
+  const guess = { day, turn: 0, tiles: [0, 1, 2, 3] };
+  assert.equal((await member.get(base + '/today')).status, 403);
+  assert.equal((await member.post(base + '/guess', guess)).status, 403);
+  assert.equal((await member.get(base + '/stats')).status, 403);
+  assert.equal((await member.get(base + '/leaderboard?period=today&scope=all')).status, 403);
+  const post = (tiles: number[]) => owner.post(base + '/guess', { ...guess, tiles });
+  assert.equal((await post([0, 1, 2])).status, 400);
+  assert.equal((await post([1, 2, 3, 16])).status, 422);
+  assert.equal((await post([1, 1, 2, 3])).status, 422);
+  assert.equal((await owner.post(base + '/guess', { ...guess, day: '2000-01-01' })).status, 409);
+  const answers = await Promise.all([post(guess.tiles), post([4, 5, 6, 7])]);
+  assert.deepEqual(answers.map((a) => a.status).sort(), [200, 409]);
+  const today = await owner.read(base + '/today');
+  assert.equal(today.turn, 1);
+  assert.equal(today.result, null);
+  assert.equal(today.groups.length, 1 - today.mistakes);
+  assert.deepEqual(today, answers.find((a) => a.status === 200)?.value);
+});

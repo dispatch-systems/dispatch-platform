@@ -5,6 +5,7 @@
 //! folder in `frontend/frames/`, that the Games page shows. `GAMES` lists them, and the
 //! library shows them in its order. A game that needs the server has a module here and routes
 //! under `/api/dsp/games/<its address>/`, which its page reaches through the Games page.
+pub(crate) mod categories;
 pub(crate) mod daily;
 pub(crate) mod demo;
 pub(crate) mod huey;
@@ -18,7 +19,7 @@ use dispatch_core::server::{cache::DataDomain, http::Frame};
 pub const DOMAIN: DataDomain = DataDomain::new("games");
 
 /// Every game, in the library's order.
-pub const GAMES: &[Frame] = &[wordy::GAME, huey::GAME, vault::GAME];
+pub const GAMES: &[Frame] = &[wordy::GAME, huey::GAME, vault::GAME, categories::GAME];
 
 /// Remove both the DSP-local guide record and the platform-wide game history.
 pub(crate) fn forget_member(

@@ -231,3 +231,54 @@ pub struct VaultStats {
     pub best: Option<usize>,
     pub hints: usize,
 }
+
+/// The tiles are in their initial shuffled order. Only solved groups are shown during play.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct Categories {
+    pub day: String,
+    pub number: usize,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub resets_at: i64,
+    pub tiles: Vec<String>,
+    pub turn: usize,
+    pub mistakes: usize,
+    pub one_away: bool,
+    pub groups: Vec<CategoryGroup>,
+    pub result: Option<CategoryResult>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct CategoryGroup {
+    pub title: String,
+    pub level: u8,
+    pub tiles: [usize; 4],
+    pub solved: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct CategoryResult {
+    pub points: usize,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub streak: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub rank: Option<i64>,
+    pub history: Vec<[u8; 4]>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryStats {
+    pub mine: GameStanding,
+    pub solved: usize,
+    pub perfect: usize,
+    pub hardest_first: usize,
+}

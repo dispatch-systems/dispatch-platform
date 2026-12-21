@@ -3,7 +3,8 @@ import { Check, Copy, Download, Image as ImageIcon, Share2 } from 'lucide-react'
 import { toClipboard } from '../../../../core/shell/frontend/runtime/clipboard.js';
 import { Modal } from '../../../../core/shell/frontend/ui/index.js';
 import { drawCard, shareText } from '../frames/huey/share.js';
-import type { PaletteScore } from './calls.js';
+import { CategoryCard, categoryText } from '../frames/categories/share.js';
+import type { CategoryScore, GameShare, PaletteScore } from './calls.js';
 
 function CopyText({ text, label }: { text: string; label: string }) {
   const [status, setStatus] = useState(label);
@@ -118,7 +119,7 @@ function PaletteShare({ result }: { result: PaletteScore }) {
   );
 }
 
-export function Share({ result, close }: { result: string | PaletteScore; close: () => void }) {
+export function Share({ result, close }: { result: GameShare; close: () => void }) {
   return (
     <Modal title="Share result" onClose={close}>
       <div className="games-share">
@@ -127,10 +128,28 @@ export function Share({ result, close }: { result: string | PaletteScore; close:
             <pre>{result}</pre>
             <CopyText text={result} label="Copy result" />
           </>
+        ) : 'history' in result ? (
+          <CategoryShare result={result} />
         ) : (
           <PaletteShare result={result} />
         )}
       </div>
     </Modal>
+  );
+}
+
+function CategoryShare({ result }: { result: CategoryScore }) {
+  const [showText, toggle] = useState(false);
+  const text = categoryText(result);
+  return (
+    <>
+      {showText ? <pre>{text}</pre> : <CategoryCard result={result} />}
+      <div className="categories-share-actions">
+        <button type="button" onClick={() => toggle(!showText)}>
+          {showText ? 'Show card' : 'Show text'}
+        </button>
+        <CopyText text={text} label="Copy result" />
+      </div>
+    </>
   );
 }

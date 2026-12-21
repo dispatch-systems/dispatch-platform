@@ -13,7 +13,7 @@ import { DataState, Header, Modal } from '../../../core/shell/frontend/ui/index.
 import { callGame, gameFrame, introduceGame, useGamesLibrary } from '../api/client.js';
 import type { Game } from '../api/generated/Game.js';
 import { Share } from './game/Share.js';
-import { isGameCall, isPaletteScore, type PaletteScore } from './game/calls.js';
+import { isGameCall, isPaletteScore, isCategoryScore, type GameShare } from './game/calls.js';
 import './games.css';
 
 // Each game's cover is the `cover.svg` in its folder.
@@ -118,10 +118,10 @@ function Playing({
   const Statistics = statistics[`${folderOf(game)}/Statistics.tsx`];
   const [panel, setPanel] = useState<'leaderboard' | 'statistics'>();
   const [puzzle, setPuzzle] = useState<number>();
-  const [sharing, setSharing] = useState<string | PaletteScore>('');
+  const [sharing, setSharing] = useState<GameShare>('');
   const [contrast, setContrast] = useState(() => {
     try {
-      return localStorage.getItem('games.wordy.contrast') === 'true';
+      return localStorage.getItem(`games.${game.id}.contrast`) === 'true';
     } catch {
       return false;
     }
@@ -131,7 +131,7 @@ function Playing({
     setContrast(!contrast);
     notify.current?.(!contrast);
     try {
-      localStorage.setItem('games.wordy.contrast', String(!contrast));
+      localStorage.setItem(`games.${game.id}.contrast`, String(!contrast));
     } catch {
       // This visit still uses the chosen colors.
     }
@@ -166,6 +166,7 @@ function Playing({
         }
         if ('share' in message) {
           const value = message.share;
+          if (game.id === 'categories' && isCategoryScore(value)) setSharing(value);
           if (game.id === 'huey' && isPaletteScore(value)) setSharing(value);
           if (game.id !== 'huey' && typeof value === 'string') setSharing(value);
           return;
@@ -206,7 +207,7 @@ function Playing({
         }
       >
         <div className="games-actions" data-game={game.id}>
-          {game.id === 'wordy' && (
+          {(game.id === 'wordy' || game.id === 'categories') && (
             <button
               type="button"
               aria-label="High contrast"

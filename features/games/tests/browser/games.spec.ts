@@ -704,3 +704,38 @@ test('Vault shows the code and streak after six misses, shares only counts and s
   await expect(game.getByText('5 days')).toBeVisible();
   await expect(game.getByText('+10')).toBeVisible();
 });
+
+test('Categories preserves a selection through shuffle and recovers a saved turn after a lost reply', async ({
+  page,
+}) => {
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Games', exact: true }).click();
+  await page.getByRole('button', { name: 'Categories' }).click();
+  await expect(page.getByRole('dialog', { name: 'How to play' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  const game = page.frameLocator('iframe[title="Categories"]');
+  const tiles = game.getByRole('button', { pressed: false });
+  await expect(tiles).toHaveCount(16);
+  const first = tiles.first();
+  await first.dispatchEvent('pointerdown', { pointerId: 5 });
+  await first.dispatchEvent('pointercancel', { pointerId: 5 });
+  await expect(game.getByRole('button', { pressed: true })).toHaveCount(0);
+  for (let i = 0; i < 4; i++) await tiles.first().click();
+  const selected = game.getByRole('button', { pressed: true });
+  const chosen = await selected.allTextContents();
+  await game.getByRole('button', { name: 'Shuffle' }).click();
+  expect((await selected.allTextContents()).sort()).toEqual(chosen.sort());
+  await page.route('**/games/categories/guess', async (route) => {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    await route.abort();
+  });
+  await game.getByRole('button', { name: 'Submit' }).click();
+  await expect(selected).toHaveCount(0);
+  await expect(game.getByText('1 of 4').or(game.getByRole('img', { name: '3' }))).toBeVisible();
+  await page.getByRole('button', { name: 'Statistics' }).click();
+  await expect(
+    page.getByRole('dialog', { name: 'Statistics' }).getByText('Played').locator('..'),
+  ).toContainText('1');
+});
