@@ -7,7 +7,7 @@ pub(crate) mod storage;
 use super::daily::{Game::Wordy as SCORES, Turn, day_before, short_name, today};
 use crate::api::types::{Wordy, WordyGuess, WordyMark, WordyOutcome, WordyResult};
 use dispatch_core::{
-    Error, Result,
+    Code, Error, Result,
     accounts::Context,
     db::Store,
     ensure,
@@ -25,6 +25,7 @@ pub const GAME: Frame = Frame {
 
 /// How many guesses a day has.
 pub(crate) const GUESSES: usize = 6;
+pub(super) const EXHAUSTED: Code = Code::new("wordy_exhausted");
 
 /// Only reviewed answers enter the draw. The broader guess dictionary includes retired words.
 static ANSWERS: LazyLock<Vec<&'static str>> =
@@ -65,7 +66,7 @@ fn pick(db: &Store, day: &str) -> Result<()> {
         .collect();
     if fresh.is_empty() {
         // Another request may have assigned the last word to this very day.
-        return ensure(db.wordy_word(day)?.is_some(), "wordy_exhausted", 503);
+        return ensure(db.wordy_word(day)?.is_some(), EXHAUSTED.as_str(), 503);
     }
     let picked = crypto::hmac(&db.key, &format!("games.wordy:{day}"));
     let index = picked

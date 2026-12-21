@@ -51,13 +51,22 @@ test('a member opens a game from the library, is shown how to play it once, and 
   await page.keyboard.press('Enter');
   // The server marks the guess: each letter in its place, elsewhere, or not in the word.
   const marked = /^[abler], (in the right place|in the word, elsewhere|not in the word)$/;
-  await expect(game.getByRole('img', { name: marked })).toHaveCount(5);
+  const tiles = game.getByRole('img', { name: marked });
+  await expect(tiles).toHaveCount(5);
+  // Finish the row and freeze any new symbol animations to catch a replay of the reveal.
+  await tiles.evaluateAll((cells) => {
+    for (const cell of cells) for (const animation of cell.getAnimations()) animation.finish();
+    document.styleSheets[0]!.insertRule(
+      'main [role="img"] svg { animation-play-state: paused !important }',
+    );
+  });
   const contrast = page.getByRole('button', { name: 'High contrast' });
   await contrast.click();
+  await expect(tiles.last().locator('svg')).toHaveCSS('opacity', '1');
   await page.keyboard.type('z');
   await expect(game.getByRole('img', { name: 'z', exact: true })).toBeVisible();
   await page.keyboard.press('Backspace');
-  await expect(game.getByRole('img', { name: marked }).locator('svg')).toHaveCount(5);
+  await expect(tiles.locator('svg')).toHaveCount(5);
 
   await page.getByRole('button', { name: 'Games' }).click();
   await expect(page.getByRole('heading', { name: 'Games', level: 1 })).toBeVisible();
