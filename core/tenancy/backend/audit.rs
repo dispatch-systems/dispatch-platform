@@ -11,7 +11,9 @@ const VISIT_WINDOW: i64 = 30 * 60 * 1000;
 // Activity older than a year is removed by the collector's periodic cleanup.
 const AUDIT_RETENTION: i64 = 365 * 24 * 60 * 60 * 1000;
 // Managing a DSP from the platform is never part of that DSP's own log.
-const PLATFORM_ONLY: [&str; 24] = [
+const PLATFORM_ONLY: [&str; 26] = [
+    "account.linked",
+    "account.unlinked",
     "dsp.created",
     "dsp.setup_retried",
     "dsp.code_changed",
@@ -383,7 +385,7 @@ const AREAS: &[(&str, &str)] = &[
     ("a.action LIKE 'schedule.%'", "'schedules'"),
     ("a.action LIKE 'connection.%'", "'connections'"),
     (
-        "a.action IN ('dsp.view_opened','dsp.owner_view_opened')",
+        "a.action IN ('dsp.view_opened','dsp.owner_view_opened','dsp.linked_view_opened')",
         "CASE WHEN ?1 IS NULL THEN 'access' ELSE 'team' END",
     ),
     (

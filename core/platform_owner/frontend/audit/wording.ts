@@ -26,7 +26,11 @@ import type {
 // Where a request for a demo stands, as New Clients names each status.
 const demoStatus: Record<string, string> = demoStatusLabels;
 
-export const views = new Set(['dsp.view_opened', 'dsp.owner_view_opened']);
+export const views = new Set([
+  'dsp.view_opened',
+  'dsp.owner_view_opened',
+  'dsp.linked_view_opened',
+]);
 
 // Each owner words its own events through the audit wording slot; the log's loader hands
 // their wording over before the log opens. The wording here is the platform's own.
@@ -95,6 +99,11 @@ const phrases: AuditPhrases = {
     strong(connectionName(e.detail) ?? title(e.detail || 'a connection')),
   ],
   'dsp.view_opened': () => ['opened this DSP'],
+  'dsp.linked_view_opened': (e) => [
+    'opened ',
+    dsp(e),
+    ...(e.detail ? [' as ', strong(e.detail)] : []),
+  ],
   'dsp.owner_view_opened': (e) => [
     'opened ',
     ...(support(e) ? ['this DSP'] : [dsp(e)]),
@@ -178,6 +187,8 @@ const phrases: AuditPhrases = {
   'dsp.deleted': (e) => ['deleted ', strong(e.detail || 'a DSP')],
   'audit.exported': () => ['exported the audit log'],
   'account.signed_in': () => ['signed in'],
+  'account.linked': (e) => ['linked their account to ', strong(e.target ?? 'a member')],
+  'account.unlinked': (e) => ['unlinked their account from ', strong(e.target ?? 'a member')],
   'account.sign_in_failed': () => ['entered a wrong password'],
   'account.locked_out': () => ['was locked out after too many sign-in attempts'],
   'account.second_factor_locked': () => [
@@ -424,6 +435,7 @@ export function notes(event: AuditEvent, platform: boolean): string[] {
         ]
       : []),
     ...(event.action === 'collection.retrying' ? ['Retrying'] : []),
+    ...(event.action === 'dsp.linked_view_opened' ? ['Platform owner access'] : []),
     ...(event.action === 'collection.failed' && Number.parseInt(fact(event, 'attempt')) > 1
       ? [`After ${Number.parseInt(fact(event, 'attempt'))} attempts`]
       : []),

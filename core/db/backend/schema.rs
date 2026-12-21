@@ -59,6 +59,7 @@ pub const TABLES: Tables = &[
             "audit",
             "outbox",
             "invitation_routes",
+            "account_links",
             "support_tickets",
             "support_messages",
             "support_attachments",
@@ -267,6 +268,13 @@ const PLATFORM: &[Migration] = &[
         id: 35,
         name: "browser_notices",
         apply: Code(browser_notices),
+    },
+    Migration {
+        id: 36,
+        name: "account_links",
+        apply: Sql(include_str!(
+            "../../accounts/migrations/platform/0036_account_links.sql"
+        )),
     },
 ];
 const JOBS: &[Migration] = &[

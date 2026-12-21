@@ -1,3 +1,4 @@
+CREATE TABLE account_links ( owner_id TEXT PRIMARY KEY, dsp_id TEXT NOT NULL, member_id TEXT NOT NULL, linked_at TEXT NOT NULL, UNIQUE (dsp_id, member_id) );
 CREATE TABLE account_passkeys ( id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, credential TEXT NOT NULL, name TEXT NOT NULL, created_at INTEGER NOT NULL );
 CREATE TABLE agent_activity ( id INTEGER PRIMARY KEY, at INTEGER NOT NULL, key_id TEXT NOT NULL, key_name TEXT NOT NULL, key_kind TEXT NOT NULL CHECK(key_kind IN ('key','app')), surface TEXT NOT NULL, dsp_id TEXT, dsp_name TEXT, outcome TEXT NOT NULL, ms INTEGER NOT NULL, bytes INTEGER NOT NULL , bypassed INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE agent_key_dsp_reads ( key_id TEXT NOT NULL REFERENCES agent_keys(id) ON DELETE CASCADE, dsp_id TEXT NOT NULL REFERENCES dsps(id), areas TEXT NOT NULL, bypass INTEGER NOT NULL CHECK(bypass IN (0,1)), PRIMARY KEY(key_id, dsp_id) );

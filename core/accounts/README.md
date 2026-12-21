@@ -65,7 +65,25 @@ A request in a DSP carries two people, the same one unless core says otherwise: 
 `actor()` for their id, `DspView.acting` in a page), whose name what they do there carries and
 whose own what they keep there is. A feature names only the second (`app/tests/rules/acting.test.ts`).
 
+The two differ in one case, a platform owner's link (`backend/links.rs`, the platform's
+`account_links`). A platform owner may link their account to the one they have at one DSP as
+one of its people, proved theirs as signing in to it is: its email and password, a wrong one
+counted and noted as one tried signing in, and its authenticator app's code where it has one. An
+account with a passkey and no app can't be linked, as a passkey answers only at its DSP's own
+address. Inside that DSP they then act as that person, with the access a platform owner has:
+what they do there is logged and shown as that person's, and what a member keeps there (their
+settings, what they have read, their scores) is that person's. Opening it is logged as that
+person's visit, marked as the platform owner's access (`dsp.linked_view_opened`). Every other
+DSP knows them as before, and so does the linked one for a session an operator issued, an
+agent's or one that only reads. A platform owner has at most one link and an account is at most
+one platform owner's; removing the account or deleting its DSP ends it, and so does Unlink, in
+the platform owner's Settings. Making and ending one asks for a recent sign-in, as the account's
+other security changes do, and each is in the platform's log alone. A view opened before a link
+was made or ended is stale, as its token covers who is acting.
+
 Work done for someone without a request of theirs, such as telling them of something new, asks
 `Store::may` whether they would hold a permission at a DSP now, signed in at the address they
 used: their account active and admitted in that address's directory, and their access built as a
 session of theirs acting there has it, the DSP's features as shown to them and the DSP active.
+At the platform's address, the DSP's person a platform owner is linked to is asked through that
+platform owner's account, and the platform owner is no longer asked as themselves there.
