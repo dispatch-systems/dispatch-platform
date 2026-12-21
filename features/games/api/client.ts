@@ -1,3 +1,4 @@
+import { performancePolicy } from '../../../core/shell/frontend/lib/performance-policy.js';
 import { api } from '../../../core/shell/frontend/runtime/api.js';
 import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import type { GamesLibrary } from './generated/GamesLibrary.js';
@@ -6,7 +7,7 @@ import type { GameLeaderboard } from './generated/GameLeaderboard.js';
 
 // Games's endpoints, as its page calls them.
 
-export const gamesLibraryUrl = '/api/dsp/games';
+const gamesLibraryUrl = '/api/dsp/games';
 /** The games, in the library's order. */
 export const useGamesLibrary = () => useData<GamesLibrary>(gamesLibraryUrl);
 
@@ -19,11 +20,21 @@ export const gameFrame = (id: string) => `/api/dsp/games/frames/${id}`;
 
 /** One of the game `id`'s own routes, called for its page: a read, or a write with `body`. */
 export const callGame = (id: string, path: string, body?: unknown) =>
-  api<unknown>(`/api/dsp/games/${id}/${path}`, body);
+  api<unknown>(
+    `/api/dsp/games/${id}/${path}`,
+    body,
+    body === undefined ? undefined : AbortSignal.timeout(performancePolicy.readTimeoutMs),
+  );
 
 /** A daily game's leaderboard: the days it counts, and every DSP's players or the member's own DSP's. */
 export const useGameLeaderboard = (
   game: 'wordy' | 'huey',
   period: 'today' | 'month' | 'all',
   scope: 'all' | 'dsp',
-) => useData<GameLeaderboard>(`/api/dsp/games/${game}/leaderboard?period=${period}&scope=${scope}`);
+  revision: number,
+) =>
+  useData<GameLeaderboard>(
+    `/api/dsp/games/${game}/leaderboard?period=${period}&scope=${scope}`,
+    0,
+    String(revision),
+  );

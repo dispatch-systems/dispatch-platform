@@ -5,6 +5,7 @@ use dispatch_core::{
     db::{Store, n, s},
 };
 use rusqlite::params;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Game {
@@ -46,8 +47,8 @@ pub struct Ranking<'a> {
     pub days: Option<(&'a str, &'a str)>,
     /// Whether only days that are over count, as on today's.
     pub over: bool,
-    /// The DSP whose players alone are ranked; none for every DSP's.
-    pub within: Option<&'a str>,
+    /// Participating DSPs keyed by ID.
+    pub within: &'a HashMap<String, String>,
     /// The day before today, which a streak must reach to still run.
     pub yesterday: &'a str,
     /// The member asking, listed wherever they stand.
@@ -175,13 +176,13 @@ impl Game {
         let scored = match ranking.days {
             None => format!(
                 "SELECT dsp_id, user_id, name, points, {STREAK} AS streak \
-                 FROM {players} p WHERE ranked=1 AND (?4='' OR dsp_id=?4)"
+                 FROM {players} p WHERE ranked=1 AND dsp_id IN (SELECT key FROM json_each(?4))"
             ),
             Some(_) => format!(
                 "SELECT p.dsp_id, p.user_id, p.name, sum(coalesce(d.points,0)) AS points, \
                  {STREAK} AS streak \
                  FROM {plays} d JOIN {players} p USING (dsp_id,user_id) \
-                 WHERE p.ranked=1 AND (?4='' OR p.dsp_id=?4) AND d.day BETWEEN ?1 AND ?2 {over} \
+                 WHERE p.ranked=1 AND p.dsp_id IN (SELECT key FROM json_each(?4)) AND d.day BETWEEN ?1 AND ?2 {over} \
                  GROUP BY p.dsp_id, p.user_id",
                 over = if ranking.over {
                     "AND d.points IS NOT NULL"
@@ -191,13 +192,13 @@ impl Game {
             ),
         };
         let (first, last) = ranking.days.unwrap_or_default();
-        let within = ranking.within.unwrap_or_default();
+        let within = serde_json::to_string(ranking.within)?;
         if self == Game::Huey {
             // Use the same period, completion and DSP filters as the board, before
             // placing players or limiting the results to the first page.
             let candidates: Vec<(String, String)> = db.platform.query_as(
                 &format!("SELECT dsp_id,user_id FROM ({scored}) ORDER BY dsp_id"),
-                [first, last, ranking.yesterday, within],
+                [first, last, ranking.yesterday, &within],
             )?;
             reconcile_removals(db, &candidates)?;
         }
@@ -250,7 +251,7 @@ impl Game {
 fn reconcile_removals(store: &Store, players: &[(String, String)]) -> Result<()> {
     for group in players.chunk_by(|a, b| a.0 == b.0) {
         let dsp = &group[0].0;
-        let members: std::collections::HashSet<_> = store
+        let members: HashSet<_> = store
             .members(dsp)?
             .into_iter()
             .map(|member| member.user_id)

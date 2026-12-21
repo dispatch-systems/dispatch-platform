@@ -79,7 +79,7 @@ pub const FEATURE: Feature = Feature {
     // A deleted DSP's players and their days go with it, and a removed member's with them.
     deleting: Deleting {
         forget: Some(backend::daily::forget_dsp),
-        forget_member: Some(backend::daily::forget_member),
+        forget_member: Some(backend::forget_member),
         ..Deleting::NONE
     },
     ..feature("games")

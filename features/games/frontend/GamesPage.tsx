@@ -25,10 +25,13 @@ const guides = import.meta.glob<ComponentType>('./frames/*/HowToPlay.tsx', {
   import: 'HowToPlay',
 });
 // A game's leaderboard is the `Leaderboard` its folder exports, when it has one.
-const leaderboards = import.meta.glob<ComponentType>('./frames/*/Leaderboard.tsx', {
-  eager: true,
-  import: 'Leaderboard',
-});
+const leaderboards = import.meta.glob<ComponentType<{ revision: number }>>(
+  './frames/*/Leaderboard.tsx',
+  {
+    eager: true,
+    import: 'Leaderboard',
+  },
+);
 
 /** The game the address names as open, `?game=<id>`. */
 const opened = (query: URLSearchParams) => query.get('game') ?? '';
@@ -99,6 +102,7 @@ function Playing({
   // Whether it is showing, none until it first has in this visit.
   const [guided, setGuided] = useState<boolean>();
   const Leaderboard = leaderboards[`${folderOf(game)}/Leaderboard.tsx`];
+  const [revision, setRevision] = useState(0);
   const [ranking, setRanking] = useState(false);
   const fresh = !!HowToPlay && !game.introduced;
   useEffect(() => {
@@ -122,8 +126,12 @@ function Playing({
       }
       if (!isGameCall(message)) return;
       const { call } = message;
+      // A board read may also confirm a write whose response was lost.
       callGame(game.id, message.path, message.body).then(
-        (value) => answer({ call, value }),
+        (value) => {
+          setRevision((before) => before + 1);
+          answer({ call, value });
+        },
         (error: unknown) =>
           answer({ call, refused: error instanceof ApiError ? error.code : 'request_failed' }),
       );
@@ -167,7 +175,7 @@ function Playing({
       )}
       {Leaderboard && ranking && (
         <Modal title="Leaderboard" onClose={() => setRanking(false)}>
-          <Leaderboard />
+          <Leaderboard revision={revision} />
         </Modal>
       )}
     </>

@@ -5,7 +5,8 @@
 //
 // `answers.txt` is what a day's word is picked from: the five-letter words of the sizes a
 // small dictionary has, American spelling, less those in `wordy-blocked.txt`, which no
-// one should meet as the day's word at work. `guesses.txt` is every word a guess may be: those
+// one should meet as the day's word at work, and less-common words in `wordy-guess-only.txt`.
+// `guesses.txt` is every word a guess may be: those
 // of the larger sizes too, in American, British and Canadian spelling. SCOWL's copyright notice
 // goes beside them, as its license asks.
 import fs from 'node:fs';
@@ -33,7 +34,9 @@ function words(kinds: string[], sizes: number[]) {
 }
 
 const blocked = new Set(
-  fs.readFileSync(path.join(here, 'wordy-blocked.txt'), 'utf8').split(/\s+/).filter(Boolean),
+  ['wordy-blocked.txt', 'wordy-guess-only.txt'].flatMap((file) =>
+    fs.readFileSync(path.join(here, file), 'utf8').split(/\s+/).filter(Boolean),
+  ),
 );
 const answers = [...words(['english', 'american'], ANSWER_SIZES)]
   .filter((word) => !blocked.has(word))

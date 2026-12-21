@@ -1,4 +1,4 @@
 import { DailyLeaderboard } from '../../game/Leaderboard.js';
-export function Leaderboard() {
-  return <DailyLeaderboard game="wordy" />;
+export function Leaderboard({ revision }: { revision: number }) {
+  return <DailyLeaderboard revision={revision} game="wordy" />;
 }

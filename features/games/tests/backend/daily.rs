@@ -56,10 +56,14 @@ fn huey_forgets_players_removed_while_running_the_wordy_only_release() {
     // Nobody opens the leaderboard before the removal ages out of the log.
     db.forget_audit(&home, &[]).unwrap();
     assert!(db.removed_members(&home).unwrap().is_empty());
+    let codes = HashMap::from([
+        (home.clone(), "home".to_owned()),
+        (away.clone(), "away".to_owned()),
+    ]);
     let all = Ranking {
         days: None,
         over: false,
-        within: None,
+        within: &codes,
         yesterday,
         dsp: &home,
         user: &kept,

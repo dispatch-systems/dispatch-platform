@@ -41,7 +41,7 @@ calls the game's own routes for it, `/api/dsp/games/<game>/<path>`, and nothing 
    - `HowToPlay.tsx`, when it has one, exports `HowToPlay`: how it is played, in a few lines.
      The Games page then has a How to play button beside the game, and shows it by itself the
      first time a member ever opens the game.
-   - `Leaderboard.tsx`, when it has one, exports `Leaderboard`, which reads the game's own
+   - `Leaderboard.tsx`, when it has one, exports `Leaderboard`, whose `revision` advances when the game receives a reply. It reads the game's own
      route for it. The Games page then has a Leaderboard button beside the game.
 2. **Its line** in `GAMES` (`backend/mod.rs`): a `Frame` whose `entry` is `games.<name>` and
    whose `title` is its name in the library. Its address is its name with `-` for `_`.
@@ -76,10 +76,12 @@ one not in it is dark.
 - A guess is any word in `backend/wordy/guesses.txt`.
 - A guess names the board it was typed on, its day and how many guesses it shows. One from a
   board that is behind (yesterday's, or one another tab or a lost answer has moved on) takes
-  no guess: the page shows the day as it stands.
+  no guess: the page shows the day as it stands. The page also checks at Pacific midnight,
+  on reconnect and on returning to the tab. If the answer to a guess is lost it reads the
+  board again, keeping an unsubmitted word on an unchanged turn.
 - Both lists come from [SCOWL](http://wordlist.aspell.net), whose copyright notice is beside
   them. `tooling/wordy-lists.ts` writes them, leaving out of the day's words those in
-  `tooling/wordy-blocked.txt`.
+  `tooling/wordy-blocked.txt` and the less familiar words in `tooling/wordy-guess-only.txt`.
 
 ### Scores and the leaderboard
 
@@ -89,7 +91,8 @@ one not in it is dark.
 - The leaderboard ranks players by their points today, this calendar month or over all time,
   every DSP's or the member's own DSP's alone. Players with the same points share a rank. It
   lists the first fifty, and the member asking wherever they stand. Today's lists a player
-  once their day is over.
+  once their day is over. Across DSPs only active DSPs with Games on are ranked. Switching
+  Games off keeps the scores for when it returns. A visibility change alone keeps it on.
 - A player is an account at a DSP, shown to every DSP's players by first name, last initial
   and their DSP's short code, and by nothing else. A platform owner looking into a DSP plays
   unranked, as their account is none of its people.

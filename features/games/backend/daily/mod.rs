@@ -62,6 +62,23 @@ pub(crate) fn standings(
 ) -> Result<GameLeaderboard> {
     let (month, yesterday) = (&day[..7], day_before(day)?);
     let (first, last) = (format!("{month}-01"), format!("{month}-31"));
+    // The caller's own DSP has already admitted them. Across DSPs, exclude an inactive
+    // DSP or one that switched Games off before assigning ranks and cutting the list.
+    let mut codes = HashMap::new();
+    if own {
+        codes.insert(c.dsp.id.clone(), c.dsp.code.clone().unwrap_or_default());
+    } else {
+        for dsp in db.served_dsps()? {
+            if db
+                .stored_features(&dsp)?
+                .features()
+                .iter()
+                .any(|id| id == "games")
+            {
+                codes.insert(dsp.id, dsp.code.unwrap_or_default());
+            }
+        }
+    }
     let ranked = game.ranked(
         db,
         &Ranking {
@@ -71,24 +88,15 @@ pub(crate) fn standings(
                 Period::AllTime => None,
             },
             over: matches!(period, Period::Today),
-            within: own.then_some(c.dsp.id.as_str()),
+            within: &codes,
             yesterday: &yesterday,
             dsp: &c.dsp.id,
             user: &c.acting.id,
         },
     )?;
-    // Each player's DSP by its short code, read once a DSP.
-    let mut codes: HashMap<String, String> = HashMap::new();
     let mut rows = Vec::with_capacity(ranked.len());
     for player in ranked {
-        let dsp = match codes.get(&player.dsp) {
-            Some(code) => code.clone(),
-            None => {
-                let code = db.find_dsp(&player.dsp)?.code.unwrap_or_default();
-                codes.insert(player.dsp.clone(), code.clone());
-                code
-            }
-        };
+        let dsp = codes[&player.dsp].clone();
         rows.push(GameRank {
             you: player.dsp == c.dsp.id && player.user == c.acting.id,
             rank: player.rank,

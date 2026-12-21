@@ -1,6 +1,7 @@
 //! Wordy's rules, against a real store in a temporary directory.
 use super::*;
 use crate::backend::daily::{Period, standings};
+use crate::backend::introduced::IntroducedStore;
 use WordyMark::{Absent, Elsewhere, Right};
 use dispatch_core::{accounts::Auth, db::s, server::operations, testing};
 
@@ -31,6 +32,7 @@ fn ready() -> (tempfile::TempDir, Store, Context) {
     // They play as one of the DSP's people.
     c.acting.platform_owner = false;
     store.set_code(&c.dsp.id, "summit").unwrap();
+    c.dsp = store.find_dsp(&c.dsp.id).unwrap();
     (root, store, c)
 }
 
@@ -318,6 +320,7 @@ fn the_leaderboard_ranks_every_dsps_players_with_ties_sharing_a_rank() {
     let north = store
         .new_dsp("Other DSP", "UTC", &glenn.acting.id, false)
         .unwrap();
+    store.enable_all_features(&north.id).unwrap();
     store.set_code(&north.id, "north").unwrap();
     let north = store.find_dsp(&north.id).unwrap();
     let maria = player(&glenn, &glenn.dsp, "Maria", "Gomez");
@@ -381,6 +384,21 @@ fn the_leaderboard_ranks_every_dsps_players_with_ties_sharing_a_rank() {
             row(4, "Lena K.", "north", 0),
         ]
     );
+    // Switching Games off keeps the scores but removes the DSP before ranks are assigned.
+    let switch = |on| {
+        store
+            .set_feature(&north.id, "games", on, &glenn.acting.id)
+            .unwrap()
+    };
+    switch(false);
+    for period in [Period::Today, Period::Month, Period::AllTime] {
+        assert_eq!(rows(&store, &glenn, day, period, false), today[..2]);
+    }
+    switch(true);
+    assert_eq!(
+        rows(&store, &glenn, next, Period::AllTime, false)[0],
+        row(1, "Devon R.", "north", 9)
+    );
     // A new month begins with nobody on it.
     assert_eq!(rows(&store, &glenn, "2030-04-01", Period::Month, false), []);
 }
@@ -407,6 +425,7 @@ fn a_removed_members_days_and_a_deleted_dsps_go_from_the_leaderboard() {
     let north = store
         .new_dsp("Other DSP", "UTC", &glenn.acting.id, false)
         .unwrap();
+    store.enable_all_features(&north.id).unwrap();
     let (maria, devon) = (
         player(&glenn, &glenn.dsp, "Maria", "Gomez"),
         player(&glenn, &north, "Devon", "Reyes"),
@@ -423,9 +442,18 @@ fn a_removed_members_days_and_a_deleted_dsps_go_from_the_leaderboard() {
     };
     assert_eq!(names(), ["Devon R.", "Glenn P.", "Maria G."]);
 
+    store
+        .introduce(&maria.dsp.id, &maria.acting.id, "wordy")
+        .unwrap();
     let deleting = &crate::FEATURE.deleting;
     (deleting.forget_member.unwrap())(&store, &maria.dsp.id, &maria.acting.id).unwrap();
     assert_eq!(names(), ["Devon R.", "Glenn P."]);
+    assert!(
+        store
+            .introduced(&maria.dsp.id, &maria.acting.id)
+            .unwrap()
+            .is_empty()
+    );
     assert!(
         SCORES
             .guesses(&store, &maria.dsp.id, &maria.acting.id, day)
@@ -434,4 +462,10 @@ fn a_removed_members_days_and_a_deleted_dsps_go_from_the_leaderboard() {
     );
     (deleting.forget.unwrap())(&store, &north.id).unwrap();
     assert_eq!(names(), ["Glenn P."]);
+    assert!(
+        SCORES
+            .guesses(&store, &north.id, &devon.acting.id, day)
+            .unwrap()
+            .is_empty()
+    );
 }

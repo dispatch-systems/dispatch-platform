@@ -22,6 +22,7 @@
 .games-leaderboard dt {
   color: var(--muted-foreground);
   font-size: 12px;
+  text-align: center;
 }
 .games-leaderboard dd {
   min-height: 26px;
