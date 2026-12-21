@@ -34,8 +34,8 @@ pub struct Ranking<'a> {
     pub days: Option<(&'a str, &'a str)>,
     /// Whether only days that are over count, as on today's.
     pub over: bool,
-    /// The DSP whose players alone are ranked; none for every DSP's.
-    pub within: Option<&'a str>,
+    /// Participating DSPs keyed by ID.
+    pub within: &'a HashMap<String, String>,
     /// The day before today, which a streak must reach to still run.
     pub yesterday: &'a str,
     /// The member asking, listed wherever they stand.
