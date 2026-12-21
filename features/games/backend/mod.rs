@@ -15,3 +15,13 @@ pub const DOMAIN: DataDomain = DataDomain::new("games");
 
 /// Every game, in the library's order.
 pub const GAMES: &[Frame] = &[wordy::GAME];
+
+/// Remove both the DSP-local guide record and the platform-wide game history.
+pub(crate) fn forget_member(
+    store: &dispatch_core::db::Store,
+    dsp: &str,
+    user: &str,
+) -> dispatch_core::Result<()> {
+    introduced::forget_member(store, dsp, user)?;
+    wordy::storage::forget_member(store, dsp, user)
+}

@@ -31,6 +31,7 @@ fn ready() -> (tempfile::TempDir, Store, Context) {
     // They play as one of the DSP's people.
     c.acting.platform_owner = false;
     store.set_code(&c.dsp.id, "summit").unwrap();
+    c.dsp = store.find_dsp(&c.dsp.id).unwrap();
     (root, store, c)
 }
 

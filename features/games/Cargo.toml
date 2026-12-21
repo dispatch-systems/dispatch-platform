@@ -20,9 +20,9 @@ ts = ["dep:ts-rs", "dispatch-core/ts"]
 dispatch-core = { path = "../../core" }
 rusqlite = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
 dispatch-core = { path = "../../core", features = ["testing"] }
-serde_json = { workspace = true }
 tempfile = { workspace = true }
