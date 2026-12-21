@@ -415,7 +415,29 @@ test.describe('on a touch screen', () => {
     await expect(dialog.locator('pre')).toHaveText(
       /^Wordy #\d+ · X\/6\n\n(?:[⬛🟩🟨]{5}\n){6}\n🔥 1-day streak$/u,
     );
+    // Exercise the denied and successful paths without touching the system clipboard.
+    await page.evaluate(() => {
+      let stored: string | undefined;
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: (text: string) => {
+            if (stored === undefined) {
+              stored = '';
+              return Promise.reject(new DOMException('Blocked', 'NotAllowedError'));
+            }
+            stored = text;
+            return Promise.resolve();
+          },
+          readText: () => Promise.resolve(stored),
+        },
+      });
+    });
     await dialog.getByRole('button', { name: 'Copy result' }).tap();
+    await dialog.getByRole('button', { name: 'Retry copy' }).tap();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      await dialog.locator('pre').textContent(),
+    );
     await expect(dialog.getByRole('button', { name: 'Copied' })).toBeVisible();
     await page.keyboard.press('Escape');
     await game.getByRole('button', { name: 'Leaderboard' }).tap();

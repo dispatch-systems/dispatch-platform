@@ -93,6 +93,9 @@
 .wordy-result dd button {
   display: none;
 }
+.wordy-result dl > div:has(.unranked) dt svg {
+  display: none;
+}
 .wordy-result dd .unranked {
   font-size: 13px;
 }
@@ -187,6 +190,9 @@
     gap: 9px;
     color: var(--muted-foreground);
     font-weight: 500;
+  }
+  .wordy-result dl > div:has(.unranked) dt svg {
+    display: block;
   }
   .wordy-result dt span {
     font-size: 14px;

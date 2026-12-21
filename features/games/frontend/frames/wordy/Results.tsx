@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
 import {
-  CalendarDays,
+  CalendarCheck2,
   ChevronRight,
   CircleCheck,
   Clock3,
   Flame,
   Share2,
-  Sparkles,
+  Sparkle,
   Trophy,
-  Zap,
+  Star,
 } from 'lucide-react';
 import type { Wordy } from '../../../api/generated/Wordy.js';
 import type { GameServer } from '../../game/index.js';
@@ -50,10 +50,10 @@ export function Results({
           {won ? (
             <>
               <Trophy size={31} />
-              <Sparkles size={18} />
+              <Sparkle size={18} />
             </>
           ) : (
-            <CalendarDays size={31} />
+            <CalendarCheck2 size={31} />
           )}
         </div>
         <strong>
@@ -76,7 +76,7 @@ export function Results({
         <dl>
           <div>
             <dt>
-              <Zap size={17} />
+              <Star size={17} />
               <span>Points</span>
             </dt>
             <dd>{score.points ? '+' + score.points : 0}</dd>
