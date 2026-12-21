@@ -10,6 +10,7 @@ import './game.css';
 
 /** A game's own routes, `/api/dsp/games/<the game>/<path>`, called for it by the Games page. */
 export type GameServer = {
+  leaderboard(): void;
   read<T>(path: string): Promise<T>;
   send<T>(path: string, body: unknown): Promise<T>;
 };
@@ -39,6 +40,10 @@ export function startGame(draw: (server: GameServer) => ReactNode) {
       say({ ...asked, call: id } satisfies GameCall);
     });
   createRoot(document.getElementById('root')!).render(
-    draw({ read: (path) => call({ path }), send: (path, body) => call({ path, body }) }),
+    draw({
+      leaderboard: () => say('leaderboard'),
+      read: (path) => call({ path }),
+      send: (path, body) => call({ path, body }),
+    }),
   );
 }

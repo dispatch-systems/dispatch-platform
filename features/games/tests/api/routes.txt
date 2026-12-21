@@ -7,3 +7,6 @@ GET /api/dsp/games/frames/{frame} Dsp("games.play") Read
 GET /api/dsp/games/wordy/today Dsp("games.play") Read
 POST /api/dsp/games/wordy/guess Dsp("games.play") Scoped(DataDomain("games"))
 GET /api/dsp/games/wordy/leaderboard Dsp("games.play") Read
+GET /api/dsp/games/huey/today Dsp("games.play") Read
+POST /api/dsp/games/huey/guess Dsp("games.play") Scoped(DataDomain("games"))
+GET /api/dsp/games/huey/leaderboard Dsp("games.play") Read

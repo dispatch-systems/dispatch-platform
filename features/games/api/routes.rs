@@ -1,7 +1,7 @@
 //! Games's endpoints, each registered with its path and access. The server checks the
 //! session and the permission before a handler runs.
 use super::types::{Game, GamesLibrary, Introduction};
-use crate::backend::{DOMAIN, GAMES, introduced::IntroducedStore, wordy};
+use crate::backend::{DOMAIN, GAMES, daily, huey, introduced::IntroducedStore, wordy};
 use dispatch_core::{
     Result,
     db::Store,
@@ -24,7 +24,26 @@ pub fn routes() -> Vec<Route> {
             Reply::of(&wordy::day(db, c)?)
         }),
         write("/api/dsp/games/wordy/guess", PLAY, guess).changes(DOMAIN),
-        read("/api/dsp/games/wordy/leaderboard", PLAY, leaderboard),
+        read("/api/dsp/games/wordy/leaderboard", PLAY, |db, c, input| {
+            leaderboard(db, c, input, daily::Game::Wordy)
+        }),
+        read("/api/dsp/games/huey/today", PLAY, |db, c, _| {
+            Reply::of(&huey::day(db, c)?)
+        }),
+        write("/api/dsp/games/huey/guess", PLAY, |db, c, input| {
+            v::fields(&input.body, &["hex", "day", "turn"])?;
+            Reply::of(&huey::guess(
+                db,
+                c,
+                v::text(&input.body, "hex", 6, 6)?,
+                v::text(&input.body, "day", 10, 10)?,
+                v::integer(&input.body, "turn", 0, huey::ROUNDS as i64)? as usize,
+            )?)
+        })
+        .changes(DOMAIN),
+        read("/api/dsp/games/huey/leaderboard", PLAY, |db, c, input| {
+            leaderboard(db, c, input, daily::Game::Huey)
+        }),
     ]
 }
 
@@ -70,13 +89,13 @@ fn guess(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     )?)
 }
 
-fn leaderboard(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
+fn leaderboard(db: &Store, c: &Member, input: &Input, game: daily::Game) -> Result<Reply> {
     v::fields(&input.query, &["period", "scope"])?;
     let period = match v::choice(&input.query, "period", &["today", "month", "all"])? {
-        "today" => wordy::Period::Today,
-        "month" => wordy::Period::Month,
-        _ => wordy::Period::AllTime,
+        "today" => daily::Period::Today,
+        "month" => daily::Period::Month,
+        _ => daily::Period::AllTime,
     };
     let own = v::choice(&input.query, "scope", &["all", "dsp"])? == "dsp";
-    Reply::of(&wordy::leaderboard(db, c, period, own)?)
+    Reply::of(&daily::leaderboard(game, db, c, period, own)?)
 }

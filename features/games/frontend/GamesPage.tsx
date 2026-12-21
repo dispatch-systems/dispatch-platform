@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ComponentType } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Trophy, CircleHelp } from 'lucide-react';
 import type { DspView } from '../../../core/accounts/api/index.js';
 import { ApiError } from '../../../core/shell/frontend/runtime/api.js';
 import { useFillsWindow } from '../../../core/shell/frontend/runtime/fills.js';
@@ -115,6 +115,10 @@ function Playing({
   }, [fresh, game.id, introduced]);
   const heard = useCallback(
     (message: unknown, answer: (message: GameAnswer) => void) => {
+      if (message === 'leaderboard') {
+        setRanking(true);
+        return;
+      }
       if (!isGameCall(message)) return;
       const { call } = message;
       callGame(game.id, message.path, message.body).then(
@@ -130,13 +134,15 @@ function Playing({
       <Header title={game.name}>
         <div className="games-actions">
           {Leaderboard && (
-            <button type="button" onClick={() => setRanking(true)}>
-              Leaderboard
+            <button type="button" aria-label="Leaderboard" onClick={() => setRanking(true)}>
+              <Trophy size={16} aria-hidden="true" />
+              <span>Leaderboard</span>
             </button>
           )}
           {HowToPlay && (
-            <button type="button" onClick={() => setGuided(true)}>
-              How to play
+            <button type="button" aria-label="How to play" onClick={() => setGuided(true)}>
+              <CircleHelp size={16} aria-hidden="true" />
+              <span>How to play</span>
             </button>
           )}
           <button type="button" onClick={close}>

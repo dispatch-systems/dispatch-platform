@@ -1,6 +1,10 @@
-//! What a development or preview DSP shows of Wordy: four made-up players with a week of days
-//! behind them, so its leaderboard has every DSP's players on it, streaks and ties among them.
-use super::{GUESSES, answer, day_before, points, storage::Turn, storage::WordyStore, today};
+//! What a development or preview DSP shows of its games: four made-up players with a week of days
+//! behind them, so each leaderboard has every DSP's players on it, streaks and ties among them.
+use super::{
+    daily::{Game, Turn, day_before, today},
+    huey,
+    wordy::{GUESSES, answer, points},
+};
 use dispatch_core::{Result, db::Store, foundation::crypto};
 
 /// The players a demo may have, as the leaderboard names them. A DSP has four of them in a row.
@@ -45,6 +49,24 @@ pub(crate) fn demo(db: &Store, dsp: &str, _timezone: &str) -> Result<()> {
             let Some((guesses, solved)) = DAY[roll(&format!("{player} {day}")) % DAY.len()] else {
                 continue;
             };
+            let user = format!("demo_{player}");
+            let yesterday = day_before(day)?;
+            let (colors, total) =
+                huey::demo_palette(db, day, roll(&format!("huey {player} {day}")))?;
+            Game::Huey.keep_turn(
+                db,
+                &Turn {
+                    dsp,
+                    user: &user,
+                    name,
+                    ranked: true,
+                    day,
+                    yesterday: &yesterday,
+                    before: &[],
+                    after: &colors,
+                    points: Some(total),
+                },
+            )?;
             let word = answer(db, day)?;
             // Every guess before the last is a word that isn't the day's: which, nobody sees.
             let mut after =
@@ -52,17 +74,20 @@ pub(crate) fn demo(db: &Store, dsp: &str, _timezone: &str) -> Result<()> {
             if solved {
                 after[guesses - 1] = word;
             }
-            db.keep_wordy_turn(&Turn {
-                dsp,
-                user: &format!("demo_{player}"),
-                name,
-                ranked: true,
-                day,
-                yesterday: &day_before(day)?,
-                before: &[],
-                after: &after,
-                points: Some(if solved { points(guesses) } else { 0 }),
-            })?;
+            Game::Wordy.keep_turn(
+                db,
+                &Turn {
+                    dsp,
+                    user: &user,
+                    name,
+                    ranked: true,
+                    day,
+                    yesterday: &yesterday,
+                    before: &[],
+                    after: &after,
+                    points: Some(if solved { points(guesses) } else { 0 }),
+                },
+            )?;
         }
     }
     Ok(())

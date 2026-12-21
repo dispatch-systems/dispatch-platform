@@ -989,7 +989,10 @@
         "GET /api/dsp/games/frames/{frame}",
         "GET /api/dsp/games/wordy/today",
         "POST /api/dsp/games/wordy/guess",
-        "GET /api/dsp/games/wordy/leaderboard"
+        "GET /api/dsp/games/wordy/leaderboard",
+        "GET /api/dsp/games/huey/today",
+        "POST /api/dsp/games/huey/guess",
+        "GET /api/dsp/games/huey/leaderboard"
       ],
       "exposes": [],
       "env": [],
@@ -1002,6 +1005,9 @@
         "games_introduced"
       ],
       "platform": [
+        "games_huey_days",
+        "games_huey_players",
+        "games_huey_plays",
         "games_wordy_days",
         "games_wordy_players",
         "games_wordy_plays"

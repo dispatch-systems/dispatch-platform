@@ -3,7 +3,7 @@
 /**
  * A player's standing over every day they have played.
  */
-export type WordyStanding = {
+export type GameStanding = {
 /**
  * The days in a row they have solved, up to today or yesterday.
  */

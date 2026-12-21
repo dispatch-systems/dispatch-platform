@@ -1,9 +1,10 @@
+import type { Huey } from '../../api/generated/Huey.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { demo, fixture } from '../../../../core/shell/tests/support/support.js';
 import type { Wordy } from '../../api/generated/Wordy.js';
 import type { GamesLibrary } from '../../api/generated/GamesLibrary.js';
-import type { WordyLeaderboard } from '../../api/generated/WordyLeaderboard.js';
+import type { GameLeaderboard } from '../../api/generated/GameLeaderboard.js';
 
 /** A server with the owner looking at Northline, and a member there no role lets play. */
 async function setup() {
@@ -120,9 +121,9 @@ test("Wordy's leaderboard shows those who may play a player's name, DSP and scor
     const played = await member.post(guess, { word, day, turn });
     assert.equal(played.status, 200, played.body);
   }
-  const theirs = (at: WordyLeaderboard) => at.rows.filter((row) => row.name === 'Jordan E.');
+  const theirs = (at: GameLeaderboard) => at.rows.filter((row) => row.name === 'Jordan E.');
   for (const period of ['today', 'month', 'all']) {
-    const shown: WordyLeaderboard = await member.read(`${board}?period=${period}&scope=dsp`);
+    const shown: GameLeaderboard = await member.read(`${board}?period=${period}&scope=dsp`);
     assert.deepEqual(shown.mine, { streak: 0, bestStreak: 0, played: 1, points: 0 });
     // Nothing else of them is in a row: no email, and no ID of theirs or their DSP's.
     const { rank, ...row } = theirs(shown)[0]!;
@@ -133,7 +134,7 @@ test("Wordy's leaderboard shows those who may play a player's name, DSP and scor
   // A platform owner looking into the DSP sees them, and plays unranked.
   const unranked = await owner.post(guess, { word: 'aurei', day, turn: 0 });
   assert.equal(unranked.status, 200, unranked.body);
-  const seen: WordyLeaderboard = await owner.read(all);
+  const seen: GameLeaderboard = await owner.read(all);
   assert.equal(seen.mine.played, 1);
   assert.deepEqual(
     seen.rows.map((row) => row.you),
@@ -144,4 +145,70 @@ test("Wordy's leaderboard shows those who may play a player's name, DSP and scor
   assert.equal((await owner.post(`/api/dsp/members/${memberId}`, { role: null })).status, 200);
   await owner.select(north.id);
   assert.deepEqual(theirs(await owner.read(all)), []);
+});
+
+test('Huey keeps one shared puzzle, reveals only guesses kept, and awards the completed palette once', async (t) => {
+  const { f, owner, member, north } = await setup();
+  t.after(f.close);
+  const base = '/api/dsp/games/huey';
+  const board = base + '/leaderboard?period=today&scope=dsp';
+  const today = base + '/today';
+  const guess = base + '/guess';
+  assert.equal((await member.get(today)).status, 403);
+  assert.equal((await member.get(board)).status, 403);
+  assert.equal(
+    (await member.post(guess, { day: '2026-01-01', turn: 0, hex: 'FF0000' })).status,
+    403,
+  );
+  const role = await owner.post('/api/dsp/roles', { name: 'Player', permissions: ['games.play'] });
+  const members = (await owner.get('/api/dsp/members')).value;
+  const id = members.find((m: { email: string }) => m.email === demo.member).id;
+  await owner.post('/api/dsp/members/' + id, { role: role.value.id });
+  await member.select(north.id);
+  await owner.select(north.id);
+  const first: Huey = await member.read(today);
+  const { day } = first;
+  assert.ok(first.name);
+  assert.deepEqual(first, { day, name: first.name, rounds: [] });
+  assert.deepEqual(await owner.read(today), first);
+  const start = { day, turn: 0, hex: '12aaff' };
+  assert.equal((await member.post(guess, { ...start, hex: 'XXXXXX' })).status, 400);
+  assert.equal((await member.post(guess, { ...start, points: 100 })).status, 400);
+  assert.equal((await member.post(guess, { ...start, day: '2000-01-01' })).status, 409);
+  const replies = await Promise.all([member.post(guess, start), member.post(guess, start)]);
+  assert.deepEqual(replies.map((r) => r.status).sort(), [200, 409]);
+  const saved: Huey = await member.read(today);
+  assert.deepEqual(saved, replies.find((r) => r.status === 200)!.value);
+  assert.equal(saved.rounds[0]?.guess, '12AAFF');
+  assert.equal(saved.rounds[0]?.name, first.name);
+  assert.deepEqual(await owner.read(today), first);
+  assert.equal(
+    ((await member.read(board)) as GameLeaderboard).rows.some((r) => r.you),
+    false,
+  );
+  let current = saved;
+  for (let turn = 1; turn < 5; turn++) {
+    const answer = await member.post(guess, { ...start, turn });
+    assert.equal(answer.status, 200, answer.body);
+    current = answer.value;
+    assert.equal(current.rounds.length, turn + 1);
+  }
+  assert.equal(current.name, null);
+  assert.equal(new Set(current.rounds.map((r) => r.target)).size, 5);
+  assert.equal((await member.post(guess, { ...start, turn: 5 })).status, 409);
+  const points = current.rounds.reduce((sum, r) => sum + r.points, 0);
+  const ranked: GameLeaderboard = await member.read(board);
+  assert.deepEqual(ranked.mine, { points, played: 1, streak: 1, bestStreak: 1 });
+  assert.equal(ranked.rows.find((r) => r.you)?.points, points);
+  const wordy: GameLeaderboard = await member.read(
+    '/api/dsp/games/wordy/leaderboard?period=all&scope=dsp',
+  );
+  assert.equal(wordy.mine.played, 0);
+  assert.equal((await owner.post('/api/dsp/members/' + id, { role: null })).status, 200);
+  await owner.select(north.id);
+  const after: GameLeaderboard = await owner.read(board);
+  assert.equal(
+    after.rows.some((r) => r.name === 'Jordan E.'),
+    false,
+  );
 });

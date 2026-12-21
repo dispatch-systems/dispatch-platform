@@ -2,7 +2,7 @@ import { api } from '../../../core/shell/frontend/runtime/api.js';
 import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import type { GamesLibrary } from './generated/GamesLibrary.js';
 import type { Introduction } from './generated/Introduction.js';
-import type { WordyLeaderboard } from './generated/WordyLeaderboard.js';
+import type { GameLeaderboard } from './generated/GameLeaderboard.js';
 
 // Games's endpoints, as its page calls them.
 
@@ -21,6 +21,9 @@ export const gameFrame = (id: string) => `/api/dsp/games/frames/${id}`;
 export const callGame = (id: string, path: string, body?: unknown) =>
   api<unknown>(`/api/dsp/games/${id}/${path}`, body);
 
-/** Wordy's leaderboard: the days it counts, and every DSP's players or the member's own DSP's. */
-export const useWordyLeaderboard = (period: 'today' | 'month' | 'all', scope: 'all' | 'dsp') =>
-  useData<WordyLeaderboard>(`/api/dsp/games/wordy/leaderboard?period=${period}&scope=${scope}`);
+/** A daily game's leaderboard: the days it counts, and every DSP's players or the member's own DSP's. */
+export const useGameLeaderboard = (
+  game: 'wordy' | 'huey',
+  period: 'today' | 'month' | 'all',
+  scope: 'all' | 'dsp',
+) => useData<GameLeaderboard>(`/api/dsp/games/${game}/leaderboard?period=${period}&scope=${scope}`);
