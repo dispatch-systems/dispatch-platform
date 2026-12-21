@@ -7,7 +7,7 @@ import type { WordyLeaderboard } from './generated/WordyLeaderboard.js';
 
 // Games's endpoints, as its page calls them.
 
-export const gamesLibraryUrl = '/api/dsp/games';
+const gamesLibraryUrl = '/api/dsp/games';
 /** The games, in the library's order. */
 export const useGamesLibrary = () => useData<GamesLibrary>(gamesLibraryUrl);
 

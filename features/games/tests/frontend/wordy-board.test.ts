@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mutationAffects } from '../../../../core/shell/frontend/runtime/data-policy.js';
+import { installFeatures } from '../../../../core/shell/frontend/runtime/slots.js';
+import { feature } from '../../frontend/feature.js';
 import type { WordyGuess } from '../../api/generated/WordyGuess.js';
 import { letterMarks, typing } from '../../frontend/frames/wordy/board.js';
 
@@ -29,4 +32,11 @@ test('typing fills five letters and no more, and takes the last one back', () =>
   assert.equal(typed, 'crane');
   assert.equal(typing(typed, 'Backspace'), 'cran');
   assert.equal(typing('', 'Backspace'), '');
+});
+
+test('a Wordy guess leaves unrelated dashboard reads alone', () => {
+  installFeatures([feature]);
+  const guess = '/api/dsp/games/wordy/guess';
+  assert.equal(mutationAffects(guess, '/api/dsp/games/wordy/today'), true);
+  assert.equal(mutationAffects(guess, '/api/dsp/timecards'), false);
 });

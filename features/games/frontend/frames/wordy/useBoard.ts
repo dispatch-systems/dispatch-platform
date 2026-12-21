@@ -26,7 +26,7 @@ export function useBoard(server: GameServer) {
 
   // Only the latest read can replace the board. A write takes priority over an older
   // read, and any wake-up during it waits until we know what happened to the guess.
-  const refresh = useCallback(async () => {
+  const readBoard = useCallback(async () => {
     if (sending.current) {
       pending.current = true;
       return;
@@ -43,16 +43,16 @@ export function useBoard(server: GameServer) {
     }
   }, [server]);
 
+  const refresh = useCallback(() => void readBoard(), [readBoard]);
   useRollover(refresh);
   useEffect(() => {
     const visible = () => {
-      if (!document.hidden) void refresh();
+      if (!document.hidden) refresh();
     };
-    void refresh();
+    refresh();
     document.addEventListener('visibilitychange', visible);
     window.addEventListener('online', visible);
     return () => {
-      revision.current++;
       document.removeEventListener('visibilitychange', visible);
       window.removeEventListener('online', visible);
     };
@@ -105,13 +105,13 @@ export function useBoard(server: GameServer) {
           sending.current = false;
           if (pending.current) {
             pending.current = false;
-            void refresh();
+            refresh();
           }
         }
       };
       void submit();
     },
-    [day, server, typed],
+    [day, refresh, server, typed],
   );
 
   return { board, press, refresh };

@@ -45,3 +45,8 @@
     gap: 4px;
   }
 }
+@media (max-width: 350px) {
+  .games-actions button {
+    padding-inline: 5px;
+  }
+}

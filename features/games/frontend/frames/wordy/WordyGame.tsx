@@ -12,6 +12,11 @@ const marked: Record<WordyMark, string> = {
   absent: 'not in the word',
 };
 
+function describe(letter: string, mark: WordyMark, best?: WordyMark) {
+  const meaning = mark === 'absent' && best !== 'absent' ? 'extra copy' : marked[mark];
+  return `${letter}, ${meaning}`;
+}
+
 export function WordyGame({ server }: { server: GameServer }) {
   const { board, press, refresh } = useBoard(server);
   const { day, typed, fresh, invalid, failed, rejected } = board;
@@ -32,7 +37,7 @@ export function WordyGame({ server }: { server: GameServer }) {
   }, [press]);
 
   const retry = (
-    <button type="button" onClick={() => void refresh()}>
+    <button type="button" onClick={refresh}>
       Retry loading
     </button>
   );
@@ -93,7 +98,7 @@ export function WordyGame({ server }: { server: GameServer }) {
                   className={`wordy-cell ${guess?.marks[at] ?? (word[at] ? 'typed' : '')}`}
                   aria-label={
                     guess
-                      ? `${guess.word[at]}, ${guess.marks[at] === 'absent' && known.get(guess.word[at]!) !== 'absent' ? 'extra copy' : marked[guess.marks[at]!]}`
+                      ? describe(guess.word[at]!, guess.marks[at]!, known.get(guess.word[at]!))
                       : (word[at] ?? 'empty')
                   }
                 >
