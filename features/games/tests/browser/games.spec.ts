@@ -221,12 +221,14 @@ test('a cancelled Huey drag lets go, and a finished palette survives reopening t
   await reveal.click();
   await expect(game.getByRole('alert')).toBeVisible();
   await expect(output).toHaveValue('#12AAFF');
+  const comparisons: string[][] = [];
   for (let i = 0; i < 5; i++) {
     if (i) await expect(output).toHaveValue('#FFFFFF');
     const chosen = await output.inputValue();
     await reveal.click();
     await expect(game.locator('.pair code').first()).toHaveText(chosen);
     await expect(game.getByText('Target', { exact: true })).toBeVisible();
+    comparisons.push(await game.locator('.pair code').allTextContents());
     const report = game.getByRole('button', { name: 'Report color' });
     await expect(report).toBeEnabled();
     if (i === 0 || i === 4) {
@@ -236,6 +238,15 @@ test('a cancelled Huey drag lets go, and a finished palette survives reopening t
     await game.getByRole('button', { name: i === 4 ? 'View results' : 'Next color' }).click();
   }
   await expect(game.getByRole('img')).toHaveCount(10);
+  for (const [i, colors] of comparisons.entries()) {
+    const row = game.getByRole('button', { name: new RegExp('^Round ' + (i + 1) + ',') });
+    await row.click();
+    await expect(row.locator('code')).toHaveText(colors);
+    const guess = await row.getByRole('img', { name: 'Your guess ' + colors[0] }).boundingBox();
+    const answer = await row.getByRole('img', { name: 'Answer ' + colors[1] }).boundingBox();
+    expect(guess!.y).toBe(answer!.y);
+    expect(guess!.x + guess!.width).toBeCloseTo(answer!.x, 1);
+  }
   await game.getByRole('button', { name: /^Round 2,/ }).click();
   await game.getByRole('button', { name: 'Report color' }).click();
   await expect(game.getByRole('button', { name: 'Reported' })).toBeDisabled();

@@ -19,7 +19,6 @@ export function Results({ day, result, total, server, reportButton }: Props) {
   const scores = rounds.map((round) => round.points);
   const best = Math.max(...scores);
   const [turn, setTurn] = useState(() => scores.indexOf(best));
-  const selected = rounds[turn]!;
   const rank = result.rank ? '#' + result.rank : 'Unranked';
   return (
     <div className="results">
@@ -33,9 +32,9 @@ export function Results({ day, result, total, server, reportButton }: Props) {
         </div>
         <div className="rounds">
           <div className="labels">
-            <span>Round</span>
-            <span>Guess</span>
-            <span>Target</span>
+            <span>Color name</span>
+            <span>Your guess</span>
+            <span>Answer</span>
             <span>Pts</span>
           </div>
           {rounds.map((round, i) => (
@@ -44,34 +43,38 @@ export function Results({ day, result, total, server, reportButton }: Props) {
               type="button"
               aria-pressed={turn === i}
               onClick={() => setTurn(i)}
-              aria-label={`Round ${i + 1}, ${round.name}, ${round.points} points${round.points === best ? ', best match' : ''}`}
+              aria-label={`Round ${i + 1}, ${round.name}, ${round.points} points${round.points === best ? ', best match' : ''}, your guess #${round.guess}, answer #${round.target}`}
             >
-              <span className="name">{round.name}</span>
-              {(['guess', 'target'] as const).map((key) => (
+              <span className="name">
+                <small>Round {i + 1}</small>
+                {round.name}
+              </span>
+              <span className="swatches">
                 <span
-                  className="sample"
-                  key={key}
                   role="img"
-                  aria-label={`${key} #${round[key]}`}
-                  style={{ backgroundColor: '#' + round[key] }}
+                  aria-label={`Your guess #${round.guess}`}
+                  style={{ backgroundColor: '#' + round.guess }}
                 />
-              ))}
+                <span
+                  role="img"
+                  aria-label={`Answer #${round.target}`}
+                  style={{ backgroundColor: '#' + round.target }}
+                />
+              </span>
               <b>
                 {round.points === best && <Trophy size={14} aria-hidden="true" />}
                 {round.points}
               </b>
+              {turn === i && (
+                <>
+                  <code>#{round.guess}</code>
+                  <code>#{round.target}</code>
+                </>
+              )}
             </button>
           ))}
         </div>
-        <div className="detail">
-          <div aria-live="polite">
-            <strong>{selected.name}</strong> · {selected.points}/100
-            <code>
-              #{selected.guess} → #{selected.target}
-            </code>
-          </div>
-          {reportButton(turn)}
-        </div>
+        {reportButton(turn)}
       </section>
       <section className="summary">
         <div className="done">
