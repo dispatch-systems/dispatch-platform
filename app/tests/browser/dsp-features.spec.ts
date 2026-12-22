@@ -1,5 +1,12 @@
 import type { Locator } from '@playwright/test';
-import { test, expect, login } from '../../../core/shell/tests/support/fixtures.js';
+import type { BetaMember, DspBetaTesters } from '../../../core/platform_owner/api/index.js';
+import {
+  test,
+  expect,
+  atHome,
+  login,
+  openDsp,
+} from '../../../core/shell/tests/support/fixtures.js';
 
 // A feature's row in the Features tab's list, which opens its panel.
 const item = (pane: Locator, name: string) =>
@@ -45,6 +52,7 @@ test('the platform switches a DSP’s features, their parts and connections, and
     'Driver Profilesneeds an associates source',
     'Daily Performanceneeds a daily performance source',
     'Vansneeds a vans source',
+    'Schedulesneeds a schedules source',
     'Timecard · Meal Breaksneeds a meal-break source',
   ]);
   await off.getByRole('button', { name: 'Switch off', exact: true }).click();
@@ -56,6 +64,7 @@ test('the platform switches a DSP’s features, their parts and connections, and
     'Driver Profiles',
     'Daily Performance',
     'Vans',
+    'Schedules',
   ])
     await expect(item(pane, name)).toContainText('Off');
   await expect(item(pane, 'Uniform Inventory')).toContainText('On');
@@ -135,6 +144,7 @@ test('a feature switched back on brings its parts as they were, and a part the c
   const context = await browser.newContext();
   const member = await context.newPage();
   await login(member, 'member@dispatch.test');
+  await atHome(member);
   await expect(member.getByRole('link', { name: 'Timecard', exact: true })).toHaveCount(0);
 
   // Switched back on, the feature brings its parts back as they were.
@@ -295,19 +305,79 @@ test('the platform puts a feature in beta at a DSP, and only the testers it adds
   await refresh();
   await expect(memberLink).toBeVisible();
 
-  // Removed, they leave the list at once, and lose it again.
+  // Removed, they leave the list at once and stay gone while another's removal still saves,
+  // though the testers are read again meanwhile, and lose it again. The DSP has one member, so
+  // what is read here gains a second tester, Morgan Lane, whose removal the test answers; and
+  // the reading asked for before either removal, answered between them, a third, Riley Stone,
+  // who shows once it has drawn.
+  const reading = '**/api/platform/dsps/*/beta-testers';
   const removing = '**/beta-testers/*/remove';
-  let release = () => {};
-  const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route(removing, async (route) => {
-    await held;
-    await route.continue();
+  let jordan: BetaMember | undefined;
+  let late = false;
+  let morgan = true;
+  let asked = () => {};
+  const waiting = new Promise<void>((resolve) => (asked = resolve));
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  await page.route(reading, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const stale = late;
+    late = false;
+    const response = await route.fetch();
+    const read = (await response.json()) as DspBetaTesters;
+    jordan ??= read.members.find((each) => each.name === 'Jordan Ellis')!;
+    const another = (id: string, name: string): BetaMember => ({ ...jordan!, id, name });
+    if (stale) {
+      asked();
+      await answered;
+    }
+    await route.fulfill({
+      response,
+      json: {
+        members: [
+          ...read.members,
+          ...(morgan ? [another('usr_morgan', 'Morgan Lane')] : []),
+          ...(stale ? [another('usr_riley', 'Riley Stone')] : []),
+        ],
+      } satisfies DspBetaTesters,
+    });
   });
+  let first = () => {};
+  const firstHeld = new Promise<void>((resolve) => (first = resolve));
+  let second = () => {};
+  const secondHeld = new Promise<void>((resolve) => (second = resolve));
+  await page.route(removing, async (route) => {
+    if (!route.request().url().includes('usr_morgan')) {
+      await firstHeld;
+      return route.continue();
+    }
+    await secondHeld;
+    await route.fulfill({ json: { members: [] } satisfies DspBetaTesters });
+  });
+  const readAgain = () =>
+    page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await readAgain();
+  await expect(testers).toContainText('Morgan Lane');
+  late = true;
+  await readAgain();
+  await waiting;
   await testers.getByRole('button', { name: 'Remove Jordan Ellis' }).click();
   await expect(testers).not.toContainText('Jordan Ellis');
-  release();
-  await page.unroute(removing);
+  await testers.getByRole('button', { name: 'Remove Morgan Lane' }).click();
+  await expect(testers).not.toContainText('Morgan Lane');
+  first();
   await expect(page.getByText('Jordan Ellis removed from beta testers')).toBeVisible();
+  answer();
+  await expect(testers).toContainText('Riley Stone');
+  await expect(testers).not.toContainText('Jordan Ellis');
+  await expect(testers).not.toContainText('Morgan Lane');
+  // The last removal done, the testers are read again, as they are.
+  morgan = false;
+  second();
+  await expect(page.getByText('Morgan Lane removed from beta testers')).toBeVisible();
+  await expect(testers).not.toContainText('Riley Stone');
+  await page.unroute(removing);
+  await page.unroute(reading);
   await expect(testers).not.toContainText('Jordan Ellis');
   await refresh();
   await expect(memberLink).toHaveCount(0);
@@ -353,13 +423,40 @@ test('a part reaches no more people than its feature, the list finds a feature b
   await expect(timecard).toBeVisible();
   // From the DSPs table too, over the tab last open.
   const address = page.url();
-  await pane.getByRole('tab', { name: 'Details', exact: true }).click();
+  await pane.getByRole('tab', { name: 'Beta testers', exact: true }).click();
   await pane.getByRole('button', { name: 'All DSPs', exact: true }).click();
   await page.goto(address);
   await expect(timecard).toBeVisible();
   const sight = pane.getByRole('radiogroup', { name: 'Who sees Timecard' });
   const meals = pane.getByRole('combobox', { name: 'Who sees Meal Breaks tab' });
   await expect(meals).toHaveValue('shown');
+  // A change shows at once, every control left as it was while it saves.
+  const saving = '**/api/platform/dsps/*/features/visibility';
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(saving, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await meals.selectOption('hidden');
+  await expect(meals).toHaveValue('hidden');
+  await expect(meals).toBeEnabled();
+  await expect(sight.getByRole('radio', { name: 'Beta testers' })).toBeEnabled();
+  await expect(pane.getByRole('switch', { name: 'Meal Breaks tab', exact: true })).toBeEnabled();
+  release();
+  await page.unroute(saving);
+  await expect(page.getByText('Meal Breaks tab hidden from Northline Logistics')).toBeVisible();
+  await expect(meals).toHaveValue('hidden');
+  await meals.selectOption('shown');
+  await expect(page.getByText('Meal Breaks tab shown to Northline Logistics')).toBeVisible();
+  // One the server refuses goes back to what it saved, though reading it again finds no change.
+  await page.route(saving, (route) =>
+    route.fulfill({ status: 409, json: { error: 'not_now', message: 'Not now' } }),
+  );
+  await meals.selectOption('beta');
+  await expect(page.getByText('Not now')).toBeVisible();
+  await expect(meals).toHaveValue('shown');
+  await page.unroute(saving);
   // In beta, the feature takes its parts there, and what a part was shown to waits for it.
   await sight.getByRole('radio', { name: 'Beta testers' }).click();
   await expect(meals).toHaveValue('beta');
@@ -375,4 +472,43 @@ test('a part reaches no more people than its feature, the list finds a feature b
   await expect(item(pane, 'Home Page')).toHaveCount(0);
   await meals.selectOption('shown');
   await expect(meals).toHaveValue('shown');
+});
+
+test('Conduct offers to back signed copies up only while something keeps the DSP’s files', async ({
+  page,
+  dispatch,
+}) => {
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page
+    .getByRole('navigation', { name: 'Primary navigation' })
+    .getByRole('button', { name: 'Settings', exact: true })
+    .click();
+  const settings = page.getByRole('navigation', { name: 'Settings', exact: true });
+  await settings.getByRole('link', { name: 'Conduct', exact: true }).click();
+  const backup = page.getByRole('region', { name: 'Backup', exact: true });
+  const copies = backup.getByRole('switch', {
+    name: 'Back up signed copies to Documents in Google Drive',
+  });
+  // Switched on, it's saved, and says the backup is failing: Documents has no account yet.
+  await expect(copies).not.toBeChecked();
+  await copies.click();
+  await expect(copies).toBeChecked();
+  await expect(backup.getByRole('status')).toBeVisible();
+  await page.reload();
+  await expect(copies).toBeChecked();
+
+  // With Documents off there's nowhere to back them up, so Conduct's Settings doesn't offer to.
+  const platform = await dispatch.client();
+  const north = platform.session.dsps.find(
+    (dsp: { name: string }) => dsp.name === 'Northline Logistics',
+  );
+  const off = await platform.post(`/api/platform/dsps/${north.id}/features`, {
+    feature: 'documents',
+    enabled: false,
+  });
+  expect(off.status).toBe(200);
+  await page.reload();
+  await expect(page.getByRole('region', { name: 'Categories', exact: true })).toBeVisible();
+  await expect(backup).toHaveCount(0);
 });

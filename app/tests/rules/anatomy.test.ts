@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { features as frontends } from '../../frontend/features.js';
 import { featureManifest, textOf } from './support/manifests.js';
 import { holds } from './support/holds.js';
 import {
@@ -44,7 +45,7 @@ const collectorPieces = [
 
 /**
  * Whether a collector's api/ holds only generated/: it serves no endpoints, but the TypeScript
- * of its types that features answer with is written there (enforcement.md, section 2).
+ * of its types that features answer with is written there.
  */
 const generatedOnly = (dir: string) => entries(`${dir}/api`).every((name) => name === 'generated');
 
@@ -53,6 +54,24 @@ const hasRustTest = (directory: string) =>
   filesIn(directory).some((file) => file.endsWith('.rs') && testAttributes(lexFile(file)).length);
 /** Whether a Rust file holds a test. */
 const isRustTest = (file: string) => isFile(file) && testAttributes(lexFile(file)).length > 0;
+/**
+ * Whether an owner's frontend draws a screen of its own: a page, a sidebar of pages, a tab of
+ * another's page, a card, section or integration on Connections, a section of Settings or an
+ * action in the account menu. A switch alone is the DSPs page's to draw.
+ */
+const hasScreen = (name: string) => {
+  const frontend = frontends.find((each) => each.name === name);
+  return [
+    frontend?.routes,
+    frontend?.sidebars,
+    frontend?.pageTabs,
+    frontend?.connectionPieces,
+    frontend?.connectionSections,
+    frontend?.connectionIntegrations,
+    frontend?.settingsSections,
+    frontend?.accountActions,
+  ].some((screens) => screens?.length);
+};
 
 test('every feature has its crate, manifest and README, and a backend, an API or a frontend', () => {
   const missing = features().flatMap(({ dir }) => [
@@ -67,14 +86,23 @@ test('every feature has its crate, manifest and README, and a backend, an API or
 });
 
 // Its screens and routes check permissions; a feature that can be switched on with none
-// would have nothing to check them against. Every DSP has a mandatory one, switched or not.
-test('an optional feature declares a permission', () => {
-  const unchecked = features().flatMap((owner) => {
-    const manifest = featureManifest(owner);
-    return manifest?.switch && !manifest.mandatory && !manifest.permissions.length
-      ? [`${owner.dir} is optional and has no permission`]
-      : [];
-  });
+// would have nothing to check them against, unless it depends on a feature that declares one,
+// whose permissions it checks. Every DSP has a mandatory one, switched or not.
+test('an optional feature declares a permission, or depends on a feature that does', () => {
+  const manifests = features().flatMap((owner) => featureManifest(owner) ?? []);
+  const guarded = new Set(
+    manifests.filter((manifest) => manifest.permissions.length).map((manifest) => manifest.name),
+  );
+  const unchecked = manifests.flatMap((manifest) =>
+    manifest.switch &&
+    !manifest.mandatory &&
+    !manifest.permissions.length &&
+    !manifest.dependsOn.some((dependency) => guarded.has(dependency))
+      ? [
+          `${manifest.owner.dir} is optional and has no permission, nor depends on a feature with one`,
+        ]
+      : [],
+  );
   holds('anatomy', 'switch without permission', unchecked);
 });
 
@@ -86,12 +114,10 @@ test('an optional piece arrives with its companions', () => {
       out.push(`${dir} has backend/ and no test in tests/backend/`);
     if (isDirectory(`${dir}/api`) && !isDirectory(`${dir}/tests/api`))
       out.push(`${dir} has api/ and no tests/api/`);
-    if (isDirectory(`${dir}/frontend`)) {
-      if (!isFile(`${dir}/frontend/feature.ts`))
-        out.push(`${dir} has frontend/ and no frontend/feature.ts`);
-      if (!isDirectory(`${dir}/tests/browser`))
-        out.push(`${dir} has frontend/ and no tests/browser/`);
-    }
+    if (isDirectory(`${dir}/frontend`) && !isFile(`${dir}/frontend/feature.ts`))
+      out.push(`${dir} has frontend/ and no frontend/feature.ts`);
+    if (hasScreen(owner.name) && !isDirectory(`${dir}/tests/browser`))
+      out.push(`${dir} has a screen in frontend/ and no tests/browser/`);
     // Tables arrive with the migrations that create them, and migrations with their
     // declaration in the manifest.
     const manifest = featureManifest(owner);
@@ -198,7 +224,10 @@ test("each tab sits in its feature's frontend/tabs/, and each folder there is a 
   }
   // Tabs are a feature's page's own.
   for (const file of files)
-    if (/(^|\/)tabs\//.test(file) && !/^features\/[a-z_]+\/frontend\/tabs\//.test(file))
+    if (
+      /(^|\/)tabs\//.test(file) &&
+      !/^features\/(?:custom\/[a-z0-9]+\/)?[a-z0-9_]+\/frontend\/tabs\//.test(file)
+    )
       misplaced.push(
         `${file.slice(0, file.indexOf('tabs/') + 4)} is outside a feature's frontend/`,
       );

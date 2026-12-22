@@ -1,43 +1,40 @@
-import type { DspSummary } from '../../../accounts/api/index.js';
-import { setDspFeature } from '../../api/client.js';
-import type { DspFeatures } from '../../api/index.js';
 import {
   featureCatalog,
   featureLabel,
   subsOf,
   type FeatureEntry,
 } from '../../../shell/frontend/runtime/features.js';
-import { useAction } from '../../../shell/frontend/runtime/useAction.js';
 import { Modal } from '../../../shell/frontend/ui/index.js';
 import { capabilityLabel, previewSwitch, sideEffects, switchLabel } from './switches.js';
 
 // Asked only when a switch takes other features with it: names them, one line each with
-// why, then acts. A switch that changes nothing else never comes here.
+// why, then hands back what the switch changes, to be made. A switch that changes nothing else
+// never comes here.
 export function FeatureSwitchDialog({
-  dsp,
   feature,
   on,
   enabled,
+  catalog = featureCatalog,
   onClose,
-  onDone,
+  onConfirm,
 }: {
-  dsp: DspSummary;
   feature: FeatureEntry;
   on: boolean;
   enabled: readonly string[];
+  catalog?: readonly FeatureEntry[];
   onClose: () => void;
-  /** Called with the switch's answer: every feature now on. */
-  onDone: (answer: DspFeatures) => void;
+  /** Called once it's asked for, with every switch it changes. */
+  onConfirm: (changes: { feature: string; enabled: boolean }[]) => void;
 }) {
-  const preview = previewSwitch(enabled, feature.id, on);
-  const entry = (id: string) => featureCatalog.find((f) => f.id === id)!;
+  const preview = previewSwitch(enabled, feature.id, on, catalog);
+  const entry = (id: string) => catalog.find((f) => f.id === id)!;
   // The capabilities the page lacks a provider of, when one must be chosen first.
   const unmet = preview
     ? []
     : feature.requires.filter(
-        (c) => !featureCatalog.some((f) => f.provides?.includes(c) && enabled.includes(f.id)),
+        (c) => !catalog.some((f) => f.provides?.includes(c) && enabled.includes(f.id)),
       );
-  const others = sideEffects(feature, preview ?? []);
+  const others = sideEffects(feature, preview ?? [], catalog);
   // The capability two features have in common, or the first one either supplies or needs.
   const shared = (
     a: { provides?: readonly string[]; requires: readonly string[] },
@@ -55,21 +52,15 @@ export function FeatureSwitchDialog({
       return 'has no other tab on';
     if (on && change.enabled) {
       // The feature, or a part of a page on with it, that needs what comes on.
-      const parts = feature.kind === 'page' ? subsOf(feature.id) : [];
+      const parts = feature.kind === 'page' ? subsOf(feature.id, catalog) : [];
       const needing =
         [feature, ...parts].find((f) => f.requires.some((c) => other.provides?.includes(c))) ??
         feature;
-      return `${featureLabel(needing.id)} needs ${capabilityLabel(shared(needing, other))}`;
+      return `${featureLabel(needing.id, catalog)} needs ${capabilityLabel(shared(needing, other))}`;
     }
     if (on) return `one ${capabilityLabel(shared(feature, other)).replace(/^an? /, '')} at a time`;
     return `needs ${capabilityLabel(shared(other, feature))}`;
   };
-  const save = useAction(
-    async () => {
-      onDone(await setDspFeature(dsp.id, feature.id, on));
-    },
-    { success: `${switchLabel(feature)} switched ${on ? 'on' : 'off'}` },
-  );
   return (
     <Modal title={`Switch ${on ? 'on' : 'off'} ${switchLabel(feature)}?`} onClose={onClose}>
       {preview ? (
@@ -78,7 +69,7 @@ export function FeatureSwitchDialog({
           <ul className="dsp-switch-effects">
             {others.map((change) => (
               <li key={change.feature}>
-                <strong>{featureLabel(change.feature)}</strong>
+                <strong>{featureLabel(change.feature, catalog)}</strong>
                 <span>{why(change)}</span>
               </li>
             ))}
@@ -87,11 +78,7 @@ export function FeatureSwitchDialog({
             <button type="button" onClick={onClose}>
               Cancel
             </button>
-            <button
-              className={on ? 'primary' : 'danger'}
-              disabled={save.busy}
-              onClick={() => void save.run()}
-            >
+            <button className={on ? 'primary' : 'danger'} onClick={() => onConfirm(preview)}>
               Switch {on ? 'on' : 'off'}
             </button>
           </div>

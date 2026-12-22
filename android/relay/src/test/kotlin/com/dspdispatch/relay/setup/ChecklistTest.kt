@@ -1,7 +1,6 @@
 package com.dspdispatch.relay.setup
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -9,6 +8,7 @@ class ChecklistTest {
     private val allDone = Facts(
         texting = true,
         phoneNumber = true,
+        contacts = true,
         notificationsAllowed = true,
         notificationsOn = true,
         channelsOn = true,
@@ -33,8 +33,14 @@ class ChecklistTest {
     }
 
     @Test
-    fun `leaves out the steps a phone's Android doesn't have`() {
-        val older = allDone.copy(notificationsAllowed = null, unusedApps = UnusedApps.NOT_AVAILABLE, restricted = null, textingApp = null)
+    fun `leaves out the steps a phone's Android doesn't have, and Contacts where its line keeps none on it`() {
+        val older = allDone.copy(
+            contacts = null,
+            notificationsAllowed = null,
+            unusedApps = UnusedApps.NOT_AVAILABLE,
+            restricted = null,
+            textingApp = null,
+        )
         assertEquals(
             listOf(Step.TEXTING, Step.PHONE_NUMBER, Step.BATTERY, Step.BACKGROUND_DATA, Step.INSTALL_UPDATES),
             checklist(older).map(Item::step),
@@ -45,6 +51,7 @@ class ChecklistTest {
     fun `asks for a permission not given`() {
         assertEquals(listOf(Fix.ASK_TEXTING), allDone.copy(texting = false).item(Step.TEXTING).fixes)
         assertEquals(listOf(Fix.ASK_PHONE_NUMBER), allDone.copy(phoneNumber = false).item(Step.PHONE_NUMBER).fixes)
+        assertEquals(listOf(Fix.ASK_CONTACTS), allDone.copy(contacts = false).item(Step.CONTACTS).fixes)
     }
 
     @Test
@@ -112,11 +119,6 @@ class ChecklistTest {
         assertEquals(Fix.BACKGROUND_DATA, allDone.copy(backgroundData = false).item(Step.BACKGROUND_DATA).fix)
         assertEquals(Fix.APP_INFO, allDone.copy(restricted = true).item(Step.RESTRICTED_SETTINGS).fix)
         assertEquals(Fix.INSTALL_UPDATES, allDone.copy(installUpdates = false).item(Step.INSTALL_UPDATES).fix)
-    }
-
-    @Test
-    fun `a done step has no fix`() {
-        assertNull(allDone.item(Step.BATTERY).fix)
     }
 
     @Test

@@ -20,7 +20,7 @@ what was decided.
   people roles.
 - **Its page**, `driver-match`, is a page of Settings, under Features (its `parent` is
   Settings' sidebar), not of the app's sidebar. It is listed while the DSP has a feature on
-  whose data names people, for those who hold `driver_match.manage`: the questions the backend
+  whose data names people besides its own members, for those who hold `driver_match.manage`: the questions the backend
   sends, asked one at a time, then everyone, by role or a source lacking them, with their
   photo, from core's `/api/dsp/people/{code}/photo`, and their title or role: as a list, a row
   each with their ID in each source or the source lacking them, sortable and a hundred a page,
@@ -33,7 +33,9 @@ what was decided.
   minutes. It was a tab of Settings once: a link to `settings?tab=driver-match` opens it.
 - **API**, all behind `driver_match.manage`: `GET /api/dsp/driver-match` (the sources on, the
   questions waiting, as pairs that may be one person or name variants to confirm, by people's
-  codes, and everyone), `…/counts` (how many questions wait), `…/people/{code}` (one person's
+  codes, everyone still there and whoever a question names, and how many have left), `…/left`
+  (everyone who has left, whom the page reads only for the Inactive and Offboarded filters and to
+  merge someone: most a DSP has ever named have left), `…/counts` (how many questions wait), `…/people/{code}` (one person's
   IDs, what they appear in, their days and history), and the decisions `POST …/merge` (two codes become one), `…/split` (one ID moves to a new
   person), `…/apart` (two people are kept apart), `…/confirm` (a match by a name or a
   contact was right), `…/role` (a person is given a role, or with `null` has theirs from
@@ -42,18 +44,23 @@ what was decided.
   (`person_changed`), as is splitting a person's only ID (`person_single_id`).
 - **Codes:** six letters and digits that can't be mistaken for one another, unique across the
   platform (`driver_codes`). A person keeps their code for good; merged, both keep the code
-  merged into.
+  merged into. Drawn at random, but for a development or preview DSP's demo data: its people's
+  codes come from the DSP's ID and their first ID, so a demo made afresh under the same DSP ID
+  gives them the same codes.
 - **Matching:** after every collection that finishes and whenever the people a feature names change
   outside one, as a feature whose data names people being switched on (it hears
-  `collection.succeeded` and `people.changed`); and hourly to catch up anything missed. Every ID the
+  `collection.succeeded` and `people.changed`); hourly to catch up anything missed; and as a
+  development or preview DSP's demo data is made, for the features whose demo data follows. Every ID the
   DSP's data holds gets a code, source by source in their order. A new ID joins someone by, in turn:
   another ID its source says is the same person's, as their account in another workspace, when one
   person holds those and their names agree (`account`); an email address or phone number only the
   two of them have, among every person of either source, when their names agree; a name nobody else
   carries; the same name written another way, as without a second surname or by a middle name. A
-  nickname, as Alex for Alexander, joins nobody: it suggests a pair to decide. Email addresses are
-  compared in lower case and phone numbers by their ten digits; a number that isn't North American
-  is shown but matches nobody. A contact two people of one source share, as a family's phone, joins
+  nickname, as Alex for Alexander, joins nobody: it suggests a pair to decide. Nor does a name a
+  source's people wrote themselves (`.self_named()`), as a login's: only a contact joins them, and a
+  name they share with someone suggests a pair. Email addresses are compared in lower case and
+  phone numbers by their ten digits; a number that isn't North American is shown but matches
+  nobody. A contact two people of one source share, as a family's phone, joins
   nobody but suggests a rehire. What counts as one name written two ways, and which first names are
   short for others, is `backend/names.rs`: no other owner matches names.
 - **Names:** a person is shown by the name their first source writes, in the sources' order,
@@ -83,9 +90,13 @@ what was decided.
   A list of people the DSP can reach may list one person twice, as an account in each of two
   workspaces under different addresses, so its knowing both keeps no pair apart. The one
   holding fewer IDs joins the other, whose code both keep. Then the IDs a name written another
-  way joined to someone. Nobody who has left, offboarded or not, is asked about.
+  way joined to someone. An offboarded ID can be reviewed against an active one from
+  the same roster when only those two people share a public phone number. A manager decides.
+  The suggested merge retains the current code and prefers the active ID within that source.
+  Keeping them apart suppresses the question and leaves the number shared. A link with
+  `?phone=<code>` opens that person's phone comparisons, otherwise their profile.
 - **Photos:** a person's photo is the first a kind of data holds under one of their IDs, their
-  IDs in the sources' order and each ID's kinds in the order their data is read
+  IDs in the sources' order (offboarded IDs last within a source), and each ID's kinds in read order
   (`backend/photos.rs`). The page, a person's photo and the directory answer by that one rule,
   so every feature showing people shows the same photo.
 - **Added numbers:** a phone number someone at the DSP adds to a person, as a driver's new or
@@ -140,11 +151,12 @@ the guide: what to declare, and what each part tells Driver Match.
 Each order decides more than where something is listed, so a new kind or source takes its
 place here with its reason.
 
-| Source            | Order | Why there                                                                       |
-| ----------------- | ----- | ------------------------------------------------------------------------------- |
-| Paycom (`paycom`) | 10    | A payroll's legal name is the name a person is shown by.                        |
-| Amazon (`amazon`) | 20    | Shown by when no payroll knows them.                                            |
-| Slack (`slack`)   | 30    | A list of people the DSP can reach: shown by only when nothing else knows them. |
+| Source                | Order | Why there                                                                         |
+| --------------------- | ----- | --------------------------------------------------------------------------------- |
+| Paycom (`paycom`)     | 10    | A payroll's legal name is the name a person is shown by.                          |
+| Amazon (`amazon`)     | 20    | Shown by when no payroll knows them.                                              |
+| Slack (`slack`)       | 30    | A list of people the DSP can reach: shown by only when nothing else knows them.   |
+| Dispatch (`dispatch`) | 40    | The DSP's members, by their accounts: shown by only when nothing else knows them. |
 
 A person is shown by the first source's name, and listed with their sources in this order.
 
@@ -158,6 +170,7 @@ A person is shown by the first source's name, and listed with their sources in t
 | Weekly Scorecard (`weekly_scorecard`)   | 50    | Often adds a middle name.                                                                 |
 | Daily Performance (`daily_performance`) | 60    |                                                                                           |
 | Slack (`slack`)                         | 70    |                                                                                           |
+| Dispatch (`members`)                    | 80    | A member's account name, as they or whoever invited them wrote it.                        |
 | DVIC (`dvic`)                           | 90    | Sometimes writes only a last initial, so its spellings are read after every other kind's. |
 
 An ID's spellings are read kind by kind in this order, and the first is the one it is shown

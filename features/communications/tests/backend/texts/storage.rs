@@ -9,7 +9,7 @@ use crate::backend::{
     inbox,
     model::ConversationKind,
     phone::{
-        model::{Direction, Outgoing, Status},
+        model::{By, Direction, Outgoing, Status},
         storage::{
             DeviceStore, FileStore, Kept, Reported, ReportedFile, StatusReport, TextStore as _,
         },
@@ -28,8 +28,8 @@ use std::sync::Arc;
 
 /// Puts the DSP's database back as the build before migration 9 left it: the phone side's texts
 /// and files as Communications' migration 7 makes them, with nothing filing keeps on them; and the
-/// copy, and how far it read, as migrations 4 and 6 make them. The files have migration 16's
-/// columns too, as the phone side reports them now.
+/// copy, and how far it read, as migrations 4 and 6 make them. Include the later file, GIF and automation
+/// columns used by today's phone reports and outbox, independent of filing.
 fn before_filing(db: &Store, dsp: &str) {
     let database = db.dsp(dsp).unwrap();
     database
@@ -37,12 +37,12 @@ fn before_filing(db: &Store, dsp: &str) {
         .execute_batch("DROP TABLE phones_files; DROP TABLE phones_texts;")
         .unwrap();
     drop(database);
-    migrate(db, dsp, &[4, 6, 7, 16, 19]);
+    migrate(db, dsp, &[4, 6, 7, 16, 19, 28]);
 }
 /// The text a phone reported from `number` at `at`, saying `body`, with `pictures` pictures whose
 /// bytes haven't come: its ID, and its pictures'.
 fn reported(db: &Store, dsp: &str, number: &str, body: &str, at: i64, pictures: usize) -> Kept {
-    let phone = db.phones_devices(dsp).unwrap().remove(0).id;
+    let phone = db.phones_devices(dsp, None).unwrap().remove(0).id;
     let text = Reported {
         client_id: format!("sms-{number}-{at}"),
         direction: Direction::In,
@@ -93,13 +93,13 @@ fn read_to_now(db: &Db) {
 /// The conversation the number `number`'s texts are filed in as itself, made if it's new.
 fn number(db: &Store, dsp: &str, number: &str) -> String {
     let filed = Filed::Number(number.into());
-    db.open_communications_text(dsp, &filed).unwrap().id
+    db.open_communications_text(dsp, None, &filed).unwrap().id
 }
 /// The text `id` as the page reads it.
 async fn message(state: &Arc<State>, dsp: &str, id: &str) -> Message {
     let (shared, dsp, id) = (state.clone(), dsp.to_owned(), id.to_owned());
     state
-        .read(move |db| reading::message(db, &shared, &dsp, &id))
+        .read(move |db| reading::message(db, &shared, &dsp, None, &id))
         .await
         .unwrap()
 }
@@ -107,7 +107,7 @@ async fn message(state: &Arc<State>, dsp: &str, id: &str) -> Message {
 async fn standing(state: &Arc<State>, dsp: &str, id: &str) -> (ConversationState, Option<i64>) {
     let (shared, dsp, id) = (state.clone(), dsp.to_owned(), id.to_owned());
     let shown = state
-        .read(move |db| reading::one(db, &shared, &dsp, &id))
+        .read(move |db| reading::one(db, &shared, &dsp, None, &id))
         .await
         .unwrap();
     (shown.state, shown.waiting_since)
@@ -121,7 +121,7 @@ async fn a_done_from_before_migration_6_still_covers_its_texts_once_theyre_filed
     // number in the copy; that conversation was marked done at 7:00 as Done was kept before
     // migration 6, on the conversation alone. Migrations 6, 9 and 10 then run over it, as an
     // upgrade does.
-    let (at_dsp, done_at) = (dsp.clone(), at(zone, day, 7, 0));
+    let (at_dsp, done_at, done_zone) = (dsp.clone(), at(&zone, day, 7, 0), zone.clone());
     let texts = state
         .run(move |db| {
             before_filing(db, &at_dsp);
@@ -133,7 +133,7 @@ async fn a_done_from_before_migration_6_still_covers_its_texts_once_theyre_filed
                 ("Any van?", 6, 30),
                 ("Van 214 is flat", 7, 30),
             ] {
-                let written = at(zone, day, hour, minute);
+                let written = at(&done_zone, day, hour, minute);
                 let text = reported(db, &at_dsp, "+12065550101", body, written, 0);
                 copied(&database, &text.id, &conversation, None, false, "[]");
                 texts.push(text.id);
@@ -159,7 +159,7 @@ async fn a_done_from_before_migration_6_still_covers_its_texts_once_theyre_filed
     assert_eq!(avery.driver, theirs);
     assert_eq!(
         standing(&state, &dsp, &avery.id).await,
-        (ConversationState::Waiting, Some(at(zone, day, 7, 30)))
+        (ConversationState::Waiting, Some(at(&zone, day, 7, 30)))
     );
 }
 
@@ -190,12 +190,12 @@ async fn texts_filed_before_migration_9_read_as_they_did_their_done_block_and_se
                 0,
             );
             let outgoing = Outgoing {
-                phone: None,
                 to: "+14255550134".into(),
                 body: "Van 214 instead".into(),
                 files: Vec::new(),
                 gif: None,
-                by: owner,
+                by: By::Member(owner),
+                line: None,
             };
             let answer = db.phones_send(&at_dsp, &outgoing, now() - 8 * minute)?.id;
             // a text from 0101, no work phone yet, its number's conversation marked done;
@@ -205,7 +205,7 @@ async fn texts_filed_before_migration_9_read_as_they_did_their_done_block_and_se
                 &at_dsp,
                 "+12065550101",
                 "Which van?",
-                at(zone, day, 6, 30),
+                at(&zone, day, 6, 30),
                 0,
             );
             // and a number that texted, was blocked, and texted again while it was.
@@ -218,7 +218,7 @@ async fn texts_filed_before_migration_9_read_as_they_did_their_done_block_and_se
                 now() - 3 * minute,
                 0,
             );
-            db.block_communications_number(&at_dsp, "+18885550142", Some("me"))?;
+            db.block_communications_number(&at_dsp, None, "+18885550142", Some("me"))?;
             let blocked = reported(db, &at_dsp, "+18885550142", "Never mind", now() - minute, 0);
 
             let database = db.dsp(&at_dsp)?;
@@ -290,12 +290,12 @@ async fn texts_filed_before_migration_9_read_as_they_did_their_done_block_and_se
     // sent while it was.
     let (shared, at_dsp, unblocked) = (state.clone(), dsp.clone(), spam.clone());
     state
-        .run(move |db| contacts::block(db, &shared, &at_dsp, &unblocked, None))
+        .run(move |db| contacts::block(db, &shared, &at_dsp, None, &unblocked, "me", false))
         .await
         .unwrap();
     let (shared, at_dsp) = (state.clone(), dsp.clone());
     let waiting = state
-        .read(move |db| inbox::waiting(db, &shared, &at_dsp))
+        .read(move |db| inbox::waiting(db, &shared, &at_dsp, None))
         .await
         .unwrap();
     let latest: Vec<_> = waiting
@@ -315,7 +315,7 @@ async fn texts_the_copy_never_read_before_migration_9_are_filed_by_the_next_upke
     let (pictured, picture, failed, failing_in, unread) = state
         .run(move |db| {
             before_filing(db, &at_dsp);
-            let phone = db.phones_devices(&at_dsp)?.remove(0).id;
+            let phone = db.phones_devices(&at_dsp, None)?.remove(0).id;
             let owner = testing::a_user(db);
             // Read by the copy: a text with a picture whose bytes hadn't come, and a question
             // with its answer, sent, in another conversation.
@@ -331,12 +331,12 @@ async fn texts_the_copy_never_read_before_migration_9_are_filed_by_the_next_upke
                 0,
             );
             let outgoing = Outgoing {
-                phone: None,
                 to: "+14255550188".into(),
                 body: "4410".into(),
                 files: Vec::new(),
                 gif: None,
-                by: owner,
+                by: By::Member(owner),
+                line: None,
             };
             let answer = db.phones_send(&at_dsp, &outgoing, now() - 7 * minute)?.id;
             let database = db.dsp(&at_dsp)?;

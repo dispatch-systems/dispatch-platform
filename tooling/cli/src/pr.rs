@@ -2,9 +2,13 @@
 //! rules: they become the squash commit on `main`, and the release notes take its Summary. Both
 //! come from `pr-body.md` in the checkout's scratch folder, whose first line is `# <title>`;
 //! `--skeleton --title` starts that file with the title and the sections its type needs, and
-//! `--check` checks all of it, and that `dispatchdev check` passed on the committed tree,
-//! without pushing.
-use crate::{REPOSITORY, Result, Runner, build::Environment, check, preview, require, workspace};
+//! `--check` checks all of it, running `dispatchdev check` when it hasn't passed on the committed
+//! tree, without pushing. The agent docs' PR opens the same way, without that check: they hold
+//! nothing it checks.
+use crate::{
+    Result, Runner, build::Environment, change::Repository, check, github, preview, require,
+    workspace,
+};
 use std::{io::Write, os::unix::fs::OpenOptionsExt, path::Path};
 
 const TYPES: &[&str] = &[
@@ -72,6 +76,10 @@ pub fn sections(title: &str) -> Result<&'static [&'static str]> {
         _ => &["Summary", "Why", "Change", "Risk", "Verification", "Review"],
     })
 }
+/// The body of the PR of the checkout at `root`: `pr-body.md` in its scratch folder.
+pub fn body_path(root: &Path) -> Result<std::path::PathBuf> {
+    Ok(workspace::checkout_scratch(root)?.join("pr-body.md"))
+}
 /// The text of the body's section `name`, trimmed, if it has one.
 pub fn section<'a>(body: &'a str, name: &str) -> Option<&'a str> {
     let heading = format!("## {name}");
@@ -93,12 +101,18 @@ pub fn section<'a>(body: &'a str, name: &str) -> Option<&'a str> {
 /// The Review section's first line while the change's review is still to come: `review record`
 /// replaces it, and `merge` treats it as not reviewed.
 pub const PENDING: &str = "Under review";
-/// Whether `line` opens a Review section: the line `review record` writes, `Tier light · not
-/// reviewed` for a change that needs none, `Not reviewed:` and why for one merged without a
-/// review, or `PENDING` until its review is recorded.
-fn review_line(line: &str) -> bool {
+/// The Review section's first line for a light change, which needs no review.
+pub const LIGHT: &str = "Tier light · not reviewed";
+/// The line `body`'s Review section opens with, if it has one.
+pub fn review_line(body: &str) -> Option<&str> {
+    section(body, "Review").and_then(|review| review.lines().next())
+}
+/// Whether `line` opens a Review section: the line `review record` writes, `LIGHT` for a change
+/// that needs none, `Not reviewed:` and why for one merged without a review, or `PENDING` until
+/// its review is recorded.
+fn opens_review(line: &str) -> bool {
     line == PENDING
-        || line == "Tier light · not reviewed"
+        || line == LIGHT
         || ["Tier standard · ", "Tier sensitive · "]
             .iter()
             .any(|start| line.starts_with(start))
@@ -116,9 +130,40 @@ pub fn with_review_line(body: &str, line: &str) -> Result<String> {
     let (before, rest) = body.split_at(at);
     let rest = rest.trim_start_matches('\n');
     let rest = match rest.lines().next() {
-        Some(first) if review_line(first) => &rest[first.len()..],
+        Some(first) if opens_review(first) => &rest[first.len()..],
         _ => rest,
     };
+    let rest = rest.trim_start_matches('\n');
+    Ok(match rest.is_empty() {
+        true => format!("{before}\n{line}\n"),
+        false => format!("{before}\n{line}\n\n{rest}"),
+    })
+}
+/// The line `pr` opens the Verification section with for a change approved as showing nothing
+/// new, so the user sees the claim in the PR.
+pub fn unchanged_line(why: &str) -> String {
+    format!("UI unchanged: {why}")
+}
+/// `body` as its PR shows it, with what the preview's `approval` claims.
+pub fn shown(body: &str, approval: &preview::Approval) -> Result<String> {
+    match approval {
+        preview::Approval::Unchanged(why) => with_line(body, "Verification", &unchanged_line(why)),
+        _ => Ok(body.to_owned()),
+    }
+}
+/// `body` with its section `name` opening with `line`, unless the section holds it already.
+pub fn with_line(body: &str, name: &str, line: &str) -> Result<String> {
+    if section(body, name).is_some_and(|text| text.lines().any(|each| each.trim() == line)) {
+        return Ok(body.to_owned());
+    }
+    let heading = format!("## {name}\n");
+    let at = body
+        .match_indices(&heading)
+        .find(|(at, _)| *at == 0 || body[..*at].ends_with('\n'))
+        .ok_or_else(|| format!("The PR body has no ## {name} section."))?
+        .0
+        + heading.len();
+    let (before, rest) = body.split_at(at);
     let rest = rest.trim_start_matches('\n');
     Ok(match rest.is_empty() {
         true => format!("{before}\n{line}\n"),
@@ -186,9 +231,7 @@ pub fn check_body(title: &str, body: &str) -> Result<()> {
         )?;
     }
     require(
-        section(body, "Review")
-            .and_then(|review| review.lines().next())
-            .is_some_and(review_line),
+        review_line(body).is_some_and(opens_review),
         "Review opens with `Under review` until `dispatchdev review record` writes its line, \
          `Tier light · not reviewed`, or `Not reviewed:` and why.",
     )?;
@@ -232,7 +275,7 @@ pub fn titled(text: &str) -> (Option<&str>, &str) {
 /// `dispatchdev pr --skeleton --title <title>`: the body's title and sections, in the checkout's
 /// scratch folder, where `pr` reads it from.
 pub fn start_body(root: &Path, title: &str) -> Result<()> {
-    let body = workspace::checkout_scratch(root)?.join("pr-body.md");
+    let body = body_path(root)?;
     let wanted = skeleton(title, &body)?;
     println!("Wrote {}: {}.", body.display(), wanted.join(", "));
     println!(
@@ -242,11 +285,55 @@ pub fn start_body(root: &Path, title: &str) -> Result<()> {
     Ok(())
 }
 
-/// Opens the checkout's PR, or updates the one open, from its scratch folder's `pr-body.md`,
-/// once its title and body follow the rules and `dispatchdev check` passed on the committed
-/// tree; with `only_check`, says whether they do and pushes nothing.
+/// `dispatchdev pr`: publishes the checkout's PR, then says what's next.
 pub fn run(root: &Path, only_check: bool, env: &Environment, runner: &dyn Runner) -> Result<()> {
-    let body = workspace::checkout_scratch(root)?.join("pr-body.md");
+    let Some(published) = publish(root, only_check, env, runner)? else {
+        return Ok(());
+    };
+    let checked = published.repository == Repository::Platform;
+    let mut next = vec![];
+    if checked {
+        next.push(format!(
+            "Its checks run on GitHub ({}/checks): fix what they find and run `dispatchdev pr` \
+             again",
+            published.url
+        ));
+    }
+    if published.pending {
+        next.push(
+            "`dispatchdev review prepare --pass 1` judges how deep its review goes".to_owned(),
+        );
+    }
+    next.push(
+        match checked {
+            true => "Once they pass and its review is done, `dispatchdev merge` merges it",
+            false => "Once its review is done, `dispatchdev merge` merges it",
+        }
+        .to_owned(),
+    );
+    println!("{}", workspace::next(&next));
+    Ok(())
+}
+
+/// A PR as `publish` left it.
+pub struct Published {
+    pub url: String,
+    pub repository: Repository,
+    /// Whether its review is still to come: only then does it need starting.
+    pending: bool,
+}
+
+/// Opens the checkout's PR, or updates the one open, from its scratch folder's `pr-body.md`,
+/// once its title and body follow the rules and, on the platform, `dispatchdev check` passes on
+/// the committed tree, which it runs unless it passed there already; with `only_check`, says
+/// whether they do and pushes nothing.
+pub fn publish(
+    root: &Path,
+    only_check: bool,
+    env: &Environment,
+    runner: &dyn Runner,
+) -> Result<Option<Published>> {
+    let body = body_path(root)?;
     let text = std::fs::read_to_string(&body).map_err(|_| {
         format!(
             "{} is missing: `dispatchdev pr --skeleton --title \"<title>\"` starts it.",
@@ -256,11 +343,7 @@ pub fn run(root: &Path, only_check: bool, env: &Environment, runner: &dyn Runner
     let (title, text) = titled(&text);
     let title = title.ok_or_else(|| format!("{} doesn't start with # <title>.", body.display()))?;
     check_body(title, text)?;
-    let git = |args: &[&str]| {
-        let mut command = vec!["git"];
-        command.extend_from_slice(args);
-        workspace::text(runner, &command, Some(root))
-    };
+    let git = |args: &[&str]| workspace::git(runner, root, args);
     let branch = git(&["branch", "--show-current"])?;
     require(
         !branch.is_empty() && branch != "main",
@@ -270,44 +353,36 @@ pub fn run(root: &Path, only_check: bool, env: &Environment, runner: &dyn Runner
         git(&["status", "--porcelain"])?.is_empty(),
         "Commit the change before opening its PR.",
     )?;
-    match check::passed(root, env, runner)? {
-        Some(true) => {}
-        Some(false) => {
-            return Err(
-                "`dispatchdev check` hasn't passed on this commit's tree: run it first.".into(),
-            );
-        }
-        None => {
-            return Err(
-                "This checkout keeps no record of `dispatchdev check` passing: unset \
-                        CARGO_TARGET_DIR, RUSTFLAGS and CARGO_BUILD_*, then run it."
-                    .into(),
-            );
-        }
+    let repository = Repository::of(root, runner)?;
+    if repository == Repository::Platform {
+        checked(root, env, runner)?;
     }
-    let gh = |args: &[&str]| {
-        let mut command = vec!["gh"];
-        command.extend_from_slice(args);
-        workspace::text(runner, &command, Some(root))
+    let gh = |args: &[&str]| github::call(runner, root, args);
+    // The branch's open PR, as its number and address.
+    let listed = || {
+        gh(&[
+            "pr",
+            "list",
+            "--repo",
+            repository.name(),
+            "--head",
+            &branch,
+            "--state",
+            "open",
+            "--json",
+            "number,url",
+            "--jq",
+            ".[0] | select(.) | \"\\(.number) \\(.url)\"",
+        ])
     };
-    let open = gh(&[
-        "pr",
-        "list",
-        "--repo",
-        REPOSITORY,
-        "--head",
-        &branch,
-        "--state",
-        "open",
-        "--json",
-        "number,url",
-        "--jq",
-        ".[0] | select(.) | \"\\(.number) \\(.url)\"",
-    ])?;
+    let open = listed()?;
+    let approval = preview::approval(root, runner)?;
     // A change to what a page shows opens its PR only once the user approved how it looks.
     if open.is_empty() {
-        match preview::approval(root, runner)? {
-            preview::Approval::None | preview::Approval::Approved => {}
+        match &approval {
+            preview::Approval::None
+            | preview::Approval::Approved
+            | preview::Approval::Unchanged(_) => {}
             preview::Approval::Missing => {
                 return Err(
                     "This change alters what a page shows: show the user first with \
@@ -326,41 +401,96 @@ pub fn run(root: &Path, only_check: bool, env: &Environment, runner: &dyn Runner
             }
         }
     }
+    let text = shown(text, &approval)?;
+    let text = text.as_str();
     if only_check {
-        println!("The title, the body and `dispatchdev check` pass: `dispatchdev pr` pushes it.");
-        return Ok(());
+        println!(
+            "The title{} pass: `dispatchdev pr` pushes it.",
+            match repository {
+                Repository::Platform => ", the body and `dispatchdev check`",
+                Repository::AgentDocs => " and the body",
+            }
+        );
+        return Ok(None);
     }
     git(&["push", "-q", "--force-with-lease", "-u", "origin", &branch])?;
     let url = match open.split_once(' ') {
+        // Setting the title and body is the same however often it's done.
         Some((number, url)) => {
             gh(&[
-                "pr", "edit", number, "--repo", REPOSITORY, "--title", title, "--body", text,
+                "pr",
+                "edit",
+                number,
+                "--repo",
+                repository.name(),
+                "--title",
+                title,
+                "--body",
+                text,
             ])?;
             println!("Updated #{number}: {url}");
             url.to_owned()
         }
+        // A try whose answer was lost may have opened it: GitHub is asked before another.
         None => {
-            let url = gh(&[
-                "pr", "create", "--repo", REPOSITORY, "--base", "main", "--head", &branch,
-                "--title", title, "--body", text,
-            ])?;
+            let opened = || -> Result<Option<String>> {
+                Ok(listed()?.split_once(' ').map(|(_, url)| url.to_owned()))
+            };
+            let url = github::once(
+                runner,
+                root,
+                &[
+                    "pr",
+                    "create",
+                    "--repo",
+                    repository.name(),
+                    "--base",
+                    "main",
+                    "--head",
+                    &branch,
+                    "--title",
+                    title,
+                    "--body",
+                    text,
+                ],
+                &opened,
+            )?;
             println!("Opened {url}");
             url
         }
     };
-    // Only a review still to come needs starting; a recorded or skipped one is done.
-    let pending = section(text, "Review").and_then(|review| review.lines().next()) == Some(PENDING);
-    let mut next = vec![format!(
-        "Its checks run on GitHub ({url}/checks): fix what they find and run `dispatchdev pr` again"
-    )];
-    if pending {
-        next.push(
-            "`dispatchdev review prepare --pass 1` judges how deep its review goes".to_owned(),
-        );
+    // A recorded or skipped review is done.
+    let pending = review_line(text) == Some(PENDING);
+    Ok(Some(Published {
+        url,
+        repository,
+        pending,
+    }))
+}
+/// `dispatchdev check` passed on the committed tree, run now unless it passed there already.
+fn checked(root: &Path, env: &Environment, runner: &dyn Runner) -> Result<()> {
+    match check::passed(root, env, runner)? {
+        Some(true) => Ok(()),
+        Some(false) => {
+            check::here(root, "pr", runner)?;
+            let plan = check::plan(root, runner)?;
+            require(
+                check::execute(root, &plan, env, runner)?,
+                "A check failed: the PR waits for `dispatchdev check` to pass.",
+            )?;
+            // It passed on the tree it started with: a commit made while it ran isn't that one.
+            require(
+                check::passed(root, env, runner)? == Some(true),
+                "The checkout changed while `dispatchdev check` ran: `dispatchdev pr` checks it \
+                 as it is now.",
+            )
+        }
+        None => Err(
+            "This checkout keeps no record of `dispatchdev check` passing: unset \
+             CARGO_TARGET_DIR, RUSTFLAGS and CARGO_BUILD_*, then run it."
+                .into(),
+        ),
     }
-    next.push("Once they pass and its review is done, `dispatchdev merge` merges it".to_owned());
-    println!("{}", workspace::next(&next));
-    Ok(())
 }
 
 #[cfg(test)]
@@ -472,6 +602,22 @@ mod tests {
                 "{to}"
             );
         }
+    }
+    #[test]
+    fn a_line_opens_its_section_once() {
+        let body = "## Verification\n\nRan it.\n\n## Review\n\nUnder review\n";
+        let line = unchanged_line("a refactor");
+        let written = with_line(body, "Verification", &line).unwrap();
+        assert_eq!(
+            section(&written, "Verification"),
+            Some("UI unchanged: a refactor\n\nRan it.")
+        );
+        assert_eq!(with_line(&written, "Verification", &line).unwrap(), written);
+        assert_eq!(
+            with_line("## Risk\n\nx\n\n## Verification\n", "Verification", &line).unwrap(),
+            "## Risk\n\nx\n\n## Verification\n\nUI unchanged: a refactor\n"
+        );
+        assert!(with_line("## Risk\n\nx\n", "Verification", &line).is_err());
     }
     #[test]
     fn the_review_line_replaces_the_one_the_section_opened_with() {

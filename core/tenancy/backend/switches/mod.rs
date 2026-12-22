@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     Result,
+    accounts::api::types::Dsp,
     db::{Store, iso},
     ensure,
 };
@@ -19,29 +20,84 @@ pub struct SwitchedFeatures {
     pub changed: Vec<(&'static Feature, bool)>,
 }
 
-impl Store {
+/// A DSP's features as stored: each one's row, and the custom ID that selects the custom
+/// features it owns.
+pub struct StoredFeatures {
+    owner: Option<String>,
+    /// Each stored feature: whether it is on, shown to the DSP's members, and in beta there.
+    rows: Vec<(String, bool, bool, bool)>,
+}
+impl StoredFeatures {
+    /// The catalog's features this DSP may have: every DSP's, and its own custom ones.
+    pub(super) fn offered(&self) -> impl Iterator<Item = &'static Feature> + '_ {
+        catalog()
+            .iter()
+            .filter(|f| f.owner.is_none_or(|of| Some(of) == self.owner.as_deref()))
+    }
+    pub(super) fn row(&self, id: &str) -> Option<&(String, bool, bool, bool)> {
+        self.rows.iter().find(|(feature, ..)| feature == id)
+    }
     /// The DSP's features, in catalog order: what is switched on, less the tabs of a
     /// page that is off.
-    pub fn features(&self, dsp: &str) -> Result<Vec<String>> {
-        Ok(effective(&self.switches(dsp)?))
+    pub fn features(&self) -> Vec<String> {
+        effective(&self.switches())
     }
     /// Every feature switched on, in catalog order: the mandatory ones whatever is stored. A
     /// feature without a row of its own is at its default, which is how a DSP made before the
     /// feature existed reads.
-    pub(super) fn switches(&self, dsp: &str) -> Result<Vec<String>> {
-        let stored: BTreeMap<String, bool> = self
-            .platform
-            .query_as(
-                "SELECT feature,enabled FROM dsp_features WHERE dsp_id=?",
-                [dsp],
-            )?
-            .into_iter()
-            .collect();
-        Ok(catalog()
-            .iter()
-            .filter(|f| f.mandatory || stored.get(f.id).copied().unwrap_or(f.default))
+    pub(super) fn switches(&self) -> Vec<String> {
+        self.offered()
+            .filter(|f| {
+                f.mandatory
+                    || self
+                        .row(f.id)
+                        .map_or(f.default, |(_, enabled, ..)| *enabled)
+            })
             .map(|f| f.id.to_owned())
-            .collect())
+            .collect()
+    }
+}
+
+impl Store {
+    /// The DSP's custom ID, which selects the custom features it owns, retained while a
+    /// deletion finishes.
+    pub(crate) fn feature_owner(&self, dsp: &str) -> Result<Option<String>> {
+        let found: Option<(Option<String>,)> = self.platform.one_as(
+            "SELECT custom_id FROM dsps WHERE id=?1 \
+             UNION ALL SELECT custom_id FROM dsp_deletions WHERE dsp_id=?1 LIMIT 1",
+            [dsp],
+        )?;
+        Ok(found.and_then(|(owner,)| owner))
+    }
+    pub(crate) fn owns_feature(&self, dsp: &str, owner: Option<&str>) -> Result<bool> {
+        Ok(owner.is_none() || self.feature_owner(dsp)?.as_deref() == owner)
+    }
+
+    /// The DSP's features, in catalog order: what is switched on, less the tabs of a
+    /// page that is off.
+    pub fn features(&self, dsp: &str) -> Result<Vec<String>> {
+        Ok(self.stored(dsp)?.features())
+    }
+    pub(super) fn switches(&self, dsp: &str) -> Result<Vec<String>> {
+        Ok(self.stored(dsp)?.switches())
+    }
+    /// What `dsp` has stored of its features, for a caller that holds its row: one read, for
+    /// all that is told from it.
+    pub fn stored_features(&self, dsp: &Dsp) -> Result<StoredFeatures> {
+        self.stored_for(&dsp.id, dsp.custom_id.clone())
+    }
+    /// The same for a caller with its id alone, one being deleted among them.
+    pub fn stored(&self, dsp: &str) -> Result<StoredFeatures> {
+        self.stored_for(dsp, self.feature_owner(dsp)?)
+    }
+    fn stored_for(&self, dsp: &str, owner: Option<String>) -> Result<StoredFeatures> {
+        Ok(StoredFeatures {
+            owner,
+            rows: self.platform.query_as(
+                "SELECT feature,enabled,shown,beta FROM dsp_features WHERE dsp_id=?",
+                [dsp],
+            )?,
+        })
     }
     /// Keeps what every DSP had: a feature or part that was mandatory when the server last
     /// started, and is optional now, is switched on, once, for every DSP there is, so making
@@ -90,9 +146,9 @@ impl Store {
                 self.platform.exec(
                     "INSERT INTO dsp_features(dsp_id,feature,enabled,changed_at) \
                      SELECT DISTINCT dsp_id,?1,1,?2 FROM dsp_features WHERE enabled=1 \
-                     AND feature IN (SELECT value FROM json_each(?3)) \
+                     AND feature IN (SELECT value FROM json_each(?3)) AND (?4 IS NULL OR dsp_id IN (SELECT id FROM dsps WHERE custom_id=?4)) \
                      ON CONFLICT(dsp_id,feature) DO NOTHING",
-                    params![page.id, iso(), serde_json::to_string(&parts)?],
+                    params![page.id, iso(), serde_json::to_string(&parts)?, page.owner],
                 )?;
             }
             let made_optional: Vec<&Feature> = catalog()
@@ -102,6 +158,7 @@ impl Store {
             if !made_optional.is_empty() {
                 for row in self.platform.all("SELECT id FROM dsps", [])? {
                     for feature in &made_optional {
+                        if !self.owns_feature(crate::db::s(&row, "id"), feature.owner)? { continue; }
                         self.platform.exec(
                             "INSERT INTO dsp_features(dsp_id,feature,enabled,changed_at) \
                              VALUES (?,?,1,?) ON CONFLICT(dsp_id,feature) DO UPDATE SET \
@@ -118,8 +175,8 @@ impl Store {
                 if was != feature.default {
                     self.platform.exec(
                         "INSERT OR IGNORE INTO dsp_features(dsp_id,feature,enabled,changed_at) \
-                         SELECT id,?1,?2,?3 FROM dsps",
-                        params![feature.id, was, iso()],
+                         SELECT id,?1,?2,?3 FROM dsps WHERE (?4 IS NULL OR custom_id=?4)",
+                        params![feature.id, was, iso(), feature.owner],
                     )?;
                 }
             }
@@ -150,11 +207,7 @@ impl Store {
             "SELECT changed_at FROM dsp_features WHERE dsp_id=? AND feature=? AND enabled=1",
             [dsp, id],
         )?;
-        Ok(found.and_then(|(at,)| {
-            chrono::DateTime::parse_from_rfc3339(&at)
-                .ok()
-                .map(|at| at.timestamp_millis())
-        }))
+        Ok(found.and_then(|(at,)| crate::db::millis(&at)))
     }
     /// Switches every feature on for a development or preview DSP, so its demo shows every
     /// page, but those that read a provider live (`live_readers`): nothing reads a provider for
@@ -176,6 +229,9 @@ impl Store {
             "INSERT OR IGNORE INTO dsp_features(dsp_id,feature,enabled,changed_at) VALUES (?,?,?,?)"
         };
         for feature in catalog() {
+            if !self.owns_feature(dsp, feature.owner)? {
+                continue;
+            }
             self.platform
                 .exec(sql, params![dsp, feature.id, on(feature), iso()])?;
         }
@@ -195,13 +251,46 @@ impl Store {
         enabled: bool,
         actor: &str,
     ) -> Result<SwitchedFeatures> {
+        self.switch_feature(dsp, id, enabled, actor, false)
+    }
+    /// `set_feature`, as an agent's session on Dev asks it: refused when it would switch on a
+    /// feature that reads a provider live, as those reads go on until someone switches it off,
+    /// on an account Dev may share with Production.
+    pub fn set_feature_as_agent(
+        &self,
+        dsp: &str,
+        id: &str,
+        enabled: bool,
+        actor: &str,
+    ) -> Result<SwitchedFeatures> {
+        self.switch_feature(dsp, id, enabled, actor, true)
+    }
+    fn switch_feature(
+        &self,
+        dsp: &str,
+        id: &str,
+        enabled: bool,
+        actor: &str,
+        agent: bool,
+    ) -> Result<SwitchedFeatures> {
         let feature = find(id).ok_or_else(|| crate::Error::new("feature_not_found", 404))?;
+        ensure(
+            self.owns_feature(dsp, feature.owner)?,
+            "feature_not_found",
+            404,
+        )?;
         ensure(!feature.mandatory, "feature_mandatory", 409)?;
         self.platform.transaction(|| {
             self.find_dsp(dsp)?;
             let plan = plan::plan(self.switches(dsp)?, feature, enabled)?;
             let changed = plan.changed;
+            ensure(
+                !agent || !changed.iter().any(|(f, on)| *on && reads_live(f)),
+                "agent_live_reads_refused",
+                403,
+            )?;
             for (f, on) in &changed {
+                ensure(self.owns_feature(dsp, f.owner)?, "feature_not_found", 404)?;
                 self.platform.exec(
                     "INSERT INTO dsp_features(dsp_id,feature,enabled,changed_by,changed_at) \
                      VALUES (?1,?2,?3,?4,?5) ON CONFLICT(dsp_id,feature) DO UPDATE SET \
@@ -227,9 +316,7 @@ impl Store {
                 )?;
             }
             if !changed.is_empty() {
-                // Open views sign the DSP revision, so members pick up the change.
-                self.platform
-                    .exec("UPDATE dsps SET revision=revision+1 WHERE id=?", [dsp])?;
+                self.expire_views(dsp)?;
                 self.readers_moved();
             }
             Ok(SwitchedFeatures {

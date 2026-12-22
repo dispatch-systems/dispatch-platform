@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ArrowRight, ChevronDown } from 'lucide-react';
 import type {
+  IntegrationWords,
   ListedIntegration,
   SettingsContext,
 } from '../../../../core/shell/frontend/runtime/slots.js';
@@ -13,6 +14,7 @@ import { IntegrationNotes, IntegrationSteps } from './IntegrationNotes.js';
 
 export function IntegrationCard({
   integration,
+  words,
   context,
   on,
   locked,
@@ -21,6 +23,7 @@ export function IntegrationCard({
   open,
 }: {
   integration: ListedIntegration;
+  words: IntegrationWords;
   /** What its summary is drawn with, for the workspace. */
   context: SettingsContext & { account: string };
   on: boolean;
@@ -56,7 +59,7 @@ export function IntegrationCard({
           onChange={(event) => switchTo(event.target.checked)}
         />
       </header>
-      <p>{integration.description}</p>
+      <p>{words.description}</p>
       {on && (
         <footer>
           <div className="slack-integration-summary">{integration.summary?.(context)}</div>
@@ -80,11 +83,11 @@ export function IntegrationCard({
         <div className="slack-integration-details">
           <section>
             <h4>How it works</h4>
-            <IntegrationSteps steps={integration.steps} />
+            <IntegrationSteps steps={words.steps} />
           </section>
           <section>
             <h4>What Dispatch sees</h4>
-            <IntegrationNotes notes={integration.sees} />
+            <IntegrationNotes notes={words.sees} />
           </section>
         </div>
       )}

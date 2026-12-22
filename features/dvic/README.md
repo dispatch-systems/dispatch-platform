@@ -28,7 +28,6 @@ All endpoints use the existing authenticated DSP context and CSRF rules.
 | Endpoint                                                            | Permission     | Purpose                                                                                                   |
 | ------------------------------------------------------------------- | -------------- | --------------------------------------------------------------------------------------------------------- |
 | `GET /api/dsp/dvic/status`                                          | `dvic.view`    | Recent jobs, report inventory, checked weeks, days covered, exception count                               |
-| `GET /api/dsp/dvic/inspections?from=2026-09-01&to=2026-09-30`       | `dvic.view`    | Exceptions by actual inspection date; optional `driver`, `limit` (1–500), `after` cursor                  |
 | `GET /api/dsp/dvic/summary?from=2026-09-20&to=2026-09-26`           | `dvic.view`    | Complete counts and repeat drivers, and a 25-driver page; optional `q`, `vehicles`, `offset`              |
 | `GET /api/dsp/dvic/day?date=2026-09-26`                             | `dvic.view`    | A 100-inspection page ordered by share of minimum, start and identity; optional `q`, `vehicles`, `offset` |
 | `GET /api/dsp/dvic/inspection?from=2026-09-20&to=2026-09-26&id=...` | `dvic.view`    | One inspection and its 50 most recent related records, with the complete related count                    |
@@ -68,11 +67,9 @@ Example schedule body, every day at 6:00 PM, its first rule:
 }
 ```
 
-No schedule is created automatically. A scheduled run checks current/previous
-publication weeks and at most two older weeks in a rolling 26-week lookback. It
-prioritizes never-checked weeks, then least recently checked weeks older than seven
-days. Missing/empty reports stay eligible for later checks. Manual sync can target
-older publication weeks explicitly. DVIC's schedule is set on Settings' Collectors page,
+No schedule is created automatically. A scheduled run checks the current and previous
+publication weeks, as a manual sync does unless told otherwise, and never reaches back
+for older ones. Manual sync can target older publication weeks explicitly. DVIC's schedule is set on Settings' Collectors page,
 behind `dvic.manage` (its keeper's `schedules`), and runs only while DVIC is on; the DVIC
 page's Collection settings button opens Collectors on DVIC, which shows what it collects
 under it from `frontend/collected.ts` (the `collected` slot). It has no Settings page of its
@@ -130,13 +127,6 @@ release an update replaced, so a hidden driver stays out once hidden. A release 
 migration 2 ignores the table: if one ever collects for the DSP again, rerun `dvic-hide` for
 each listed driver to remove what it stored.
 
-## Release order
-
-The `feat/dvic-schema` commit widens the jobs/schedules CHECK constraints without
-queueing the new values. Release that preparation first. `feat/dvic-collection` adds
-the collector on top and must ship in a subsequent release, so the rollback target
-already accepts DVIC job/schedule values. The feature is off by default.
-
 ## Verification
 
 A native collector run against a private copy of Dev data read 14 real workbooks
@@ -165,3 +155,14 @@ DVIC is on for the DSP, as the DVIC short inspections tool does.
 
 Its inspections' drivers are Driver Match's `dvic` kind of data, each inspection showing
 them driving. It sometimes writes only a last initial, so its spellings are read last.
+
+## Widget
+
+`dvic.latest`, Latest DVIC, which a member with `dvic.view` adds to their Home page while the
+Day tab is on: who was short on the latest collected day, the day DVIC opens on, each driver once
+at their shortest, shortest first. It is added at two cells by two and resizes to any size up to
+four by four: the count in one column, with the drivers' names under it from two rows; the drivers
+as rows fit from two columns, each one's time and van from three by two, and a bar of their share
+of the minimum from four by three. A day nobody was short shows its 0 beside a bar for each day
+before it from two rows, from DVIC's week summary. It opens DVIC on that day (`?day=`), whether
+or not anyone was short.

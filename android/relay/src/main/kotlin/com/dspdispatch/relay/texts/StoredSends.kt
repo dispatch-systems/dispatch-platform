@@ -22,10 +22,19 @@ abstract class StoredSends : Sends {
     protected abstract suspend fun handed(id: String, attempt: Long, parts: Int, joined: Boolean, mms: Boolean, at: Long)
 
     @Transaction
-    override suspend fun handed(send: Send, parts: Int, joined: Boolean, at: Long, mms: Boolean) {
+    override suspend fun handed(send: Send, parts: Int, joined: Boolean, at: Long, mms: Boolean, automated: Boolean) {
         handed(send.id, send.attempt, parts, joined, mms, at)
-        if (!mms) keep(SmsParts(send.id, send.attempt, at, parts))
+        if (!mms) keep(SmsParts(send.id, send.attempt, at, parts, automated, pending = true))
     }
+
+    @Query("UPDATE sms_parts SET at = :at, pending = 0 WHERE pending")
+    abstract override suspend fun stampSms(at: Long)
+
+    @Query("SELECT * FROM sms_parts WHERE at >= :since")
+    abstract override suspend fun recentSms(since: Long): List<SmsParts>
+
+    @Query("SELECT EXISTS (SELECT 1 FROM sends WHERE slow AND finished > :after)")
+    abstract override suspend fun slowed(after: Long): Boolean
 
     @Query("SELECT COALESCE(SUM(parts), 0) FROM sms_parts WHERE at >= :since")
     abstract override suspend fun smsParts(since: Long): Int
@@ -54,7 +63,8 @@ abstract class StoredSends : Sends {
     private suspend fun end(send: Send, outcome: SendStatus, at: Long, error: String?) {
         val kept = find(send.id, send.attempt) ?: return
         if (kept.outcome != null) return
-        update(kept.copy(outcome = outcome, finished = at))
+        val slow = !kept.mms && (error == Failure.NOT_SENT || error == Failure.NO_RESULT)
+        update(kept.copy(outcome = outcome, finished = at, slow = slow))
         keepStatus(kept.status(outcome, at, error))
     }
 

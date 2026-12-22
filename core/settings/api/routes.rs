@@ -77,7 +77,12 @@ pub(crate) fn sections(
     let mut seen: Vec<(Declared, OnPage)> = declared
         .into_iter()
         .filter(|(feature, section)| visible(c, *feature, section))
-        .map(|(feature, section)| ((feature, section), declared::page(feature, section)))
+        .map(|(feature, section)| {
+            (
+                (feature, section),
+                declared::page(registry(), feature, section),
+            )
+        })
         .collect();
     seen.sort_by(
         |((_, a), (page_a, _, group_a, at_a)), ((_, b), (page_b, _, group_b, at_b))| {
@@ -91,7 +96,7 @@ pub(crate) fn sections(
     let mut sections = Vec::with_capacity(seen.len());
     for ((feature, section), (page, label, group, order)) in seen {
         let member = (section.scope == Scope::Member).then(|| c.actor());
-        let record = records.of(section, member);
+        let record = records.of(section, member)?;
         let shown = match view(db, c, &mut lists, feature, section, page.clone(), record) {
             Ok(shown) => shown,
             Err(error) => {
@@ -145,7 +150,7 @@ pub(crate) fn save_as(
 ) -> Result<SettingsSaved> {
     let (feature, section) = declared
         .into_iter()
-        .find(|(feature, section)| section.id == id && shown(c, *feature, section))
+        .find(|(feature, section)| section.accepts(id) && shown(c, *feature, section))
         .ok_or_else(|| Error::new("not_found", 404))?;
     ensure(c.allows(section.permission), "permission_denied", 403)?;
     let body: SettingsSave =
@@ -161,7 +166,7 @@ pub(crate) fn save_as(
     )?;
     Ok(match saved {
         Saved::Saved { .. } => {
-            let (page, ..) = declared::page(feature, section);
+            let (page, ..) = declared::page(registry(), feature, section);
             let member = (section.scope == Scope::Member).then(|| c.actor());
             let record = store::record(db, &c.dsp.id, section, member)?;
             SettingsSaved::Section {
@@ -181,8 +186,9 @@ fn visible(c: &Context, feature: Option<&Feature>, section: &Section) -> bool {
 /// Whether the DSP has `section` as the member sees it: core's always, a feature's while it,
 /// and its part, are on and not hidden from them.
 fn shown(c: &Context, feature: Option<&Feature>, section: &Section) -> bool {
-    feature.is_none_or(|feature| c.has(feature.switch.id))
-        && section.part.is_none_or(|part| c.has(part))
+    feature.is_none_or(|feature| {
+        feature.belongs_to(c.dsp.custom_id.as_deref()) && c.has(feature.switch.id)
+    }) && section.part.is_none_or(|part| c.has(part))
 }
 
 /// `section` as the member sees it, on `page`, by its `record`, its fields' options from
@@ -210,6 +216,7 @@ fn view(
         .collect::<Result<_>>()?;
     Ok(SettingsSection {
         id: section.id.to_owned(),
+        record: section.record().id.to_owned(),
         page,
         label: section.label.to_owned(),
         order: section.order,

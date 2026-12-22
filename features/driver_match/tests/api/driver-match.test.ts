@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from '../../../../core/shell/tests/support/support.js';
-import type { DriverMatch, PersonDetails } from '../../api/index.js';
+import type { DriverMatch, Person, PersonDetails } from '../../api/index.js';
 import { seedDriverMatch } from '../support/driver-match.js';
 
 test('Driver Match answers only to its own permission, and its decisions to their shape', async (t) => {
@@ -13,6 +13,7 @@ test('Driver Match answers only to its own permission, and its decisions to thei
   // A member's role holds no Driver Match permission.
   assert.equal((await member.get('/api/dsp/driver-match')).status, 403);
   assert.equal((await member.get('/api/dsp/driver-match/counts')).status, 403);
+  assert.equal((await member.get('/api/dsp/driver-match/left')).status, 403);
   // The owner in two tabs, one on each DSP: opening a DSP clears every kept read, so both are
   // open before anything is read.
   const owner = await f.client();
@@ -72,6 +73,30 @@ test('Driver Match answers only to its own permission, and its decisions to thei
   await give({ code: here.code, role: 'offboarded' });
   const offboarded = await owner.read(directory);
   assert.deepEqual([offboarded.role, offboarded.title], ['offboarded', null]);
+  // Whoever left is read apart from the page, which counts them.
+  const { people, left }: DriverMatch = await owner.read('/api/dsp/driver-match');
+  const gone: Person[] = await owner.read('/api/dsp/driver-match/left');
+  assert(!people.some((person) => person.code === here.code));
+  assert(gone.some((person) => person.code === here.code));
+  assert.equal(left.offboarded, gone.filter((person) => person.role === 'offboarded').length);
   await give({ code: here.code, role: null });
   assert.equal((await owner.read(directory)).role, before.role);
+});
+
+test("a login is someone's in the directory, and no member or Driver Match page reads its sign-in address", async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const north = await seedDriverMatch(f);
+  const address = 'member@dispatch.test';
+  // Every member reads the directory; the login is someone's there, without its address.
+  const member = await f.client(address);
+  await member.select(north.id);
+  const people: { ids: Record<string, string[]> }[] = await member.read('/api/dsp/people');
+  assert(people.some((person) => (person.ids.dispatch ?? []).length > 0));
+  assert(!JSON.stringify(people).includes(address));
+  // Nor does Driver Match's page show it to those who manage it.
+  const owner = await f.client();
+  await owner.select(north.id);
+  for (const read of ['/api/dsp/driver-match', '/api/dsp/driver-match/left'])
+    assert(!JSON.stringify(await owner.read(read)).includes(address));
 });

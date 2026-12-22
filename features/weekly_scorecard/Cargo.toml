@@ -19,18 +19,17 @@ ts = ["dep:ts-rs", "dispatch-core/ts"]
 [dependencies]
 dispatch-core = { path = "../../core" }
 dispatch-cortex = { path = "../../collectors/cortex" }
-chrono = { workspace = true }
-chrono-tz = { workspace = true }
+jiff = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }
 # Its answers keep the order their fields are written in.
 serde_json = { workspace = true, features = ["preserve_order"] }
-tempfile = { workspace = true }
 ts-rs = { workspace = true, optional = true }
 dispatch-weekly-scorecard-contract = { path = "contract" }
 
 [dev-dependencies]
 dispatch-core = { path = "../../core", features = ["testing"] }
+tempfile = { workspace = true }
 
 [[test]]
 name = "weekly_scorecard"

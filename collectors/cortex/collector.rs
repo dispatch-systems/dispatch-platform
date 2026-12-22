@@ -1,5 +1,5 @@
 //! Cortex: meal evidence, the weekly_scorecard, daily routes, short DVIC inspections, the
-//! DSP's associates and its vans from Amazon Logistics.
+//! DSP's associates, its vans and its drivers' shifts from Amazon Logistics.
 //! Its storage was added to DSPs that already existed, which is the path every later
 //! provider takes.
 mod collections;
@@ -9,7 +9,9 @@ pub use connection::performance;
 #[cfg(feature = "operator-probes")]
 mod probes;
 
-pub use collections::{associates, daily_performance, dvic, meals, routes, vans, weekly_scorecard};
+pub use collections::{
+    associates, daily_performance, dvic, meals, routes, shifts, vans, weekly_scorecard,
+};
 /// Measures a day's routes read by a method, with the rows the feature keeping them shapes
 /// them into, which only the app's registry holds: the app's tests run it.
 #[cfg(feature = "operator-probes")]
@@ -26,7 +28,7 @@ use dispatch_core::{
             Collected, Driver, Pending,
             browseros::{self, NetworkPolicy},
             egress::HostPolicy,
-            http::RequestHosts,
+            http::{RequestHosts, SignedIn},
         },
         metrics::{Counted, Counts},
         registry,
@@ -122,7 +124,7 @@ const MIGRATIONS: &[Migrations] = &[Migrations {
 }];
 
 /// What it reads, meal breaks first.
-static COLLECTIONS: [Collection; 7] = [
+static COLLECTIONS: [Collection; 8] = [
     Collection {
         job_kind: meals::JOB_KIND,
         schedule: "meal_break",
@@ -179,6 +181,14 @@ static COLLECTIONS: [Collection; 7] = [
         counted: Counted::Rows,
         unconnected: "schedule_vans_required",
     },
+    Collection {
+        job_kind: shifts::JOB_KIND,
+        schedule: "shifts",
+        label: "Schedules",
+        unit: "shift",
+        counted: Counted::Rows,
+        unconnected: "schedule_shifts_required",
+    },
 ];
 
 pub struct Cortex;
@@ -219,6 +229,10 @@ impl Collector for Cortex {
                 id: "vans",
                 label: "a vans source",
             },
+            Capability {
+                id: "shifts",
+                label: "a schedules source",
+            },
         ]
     }
     fn collections(&self) -> &'static [Collection] {
@@ -229,6 +243,8 @@ impl Collector for Cortex {
             associates::JOB_KIND
         } else if vans::Request::is(request) {
             vans::JOB_KIND
+        } else if shifts::Request::is(request) {
+            shifts::JOB_KIND
         } else if dvic::Request::is(request) {
             dvic::JOB_KIND
         } else if daily_performance::Request::is(request) {
@@ -297,6 +313,25 @@ impl Collector for Cortex {
             )
         })
     }
+    // Routes and meals read Cortex with a page wherever their reads without one fall back:
+    // starting the browser then would read the day again. Every other collection reads over
+    // HTTP, but where its station's scope or API must be found again.
+    fn resumes(&self, job_kind: &str) -> bool {
+        job_kind != routes::JOB_KIND && job_kind != meals::JOB_KIND
+    }
+    fn resumed<'a>(
+        &self,
+        session: SignedIn,
+        profile: &'a Path,
+        fixture: Option<&'a str>,
+    ) -> Pending<'a, Box<dyn Driver>> {
+        Box::pin(async move {
+            Ok(
+                Box::new(connection::Driver::resumed(&session, profile, fixture)?)
+                    as Box<dyn Driver>,
+            )
+        })
+    }
     fn fixture(&self, _: &str, request: &Value) -> Result<Collected> {
         if let Some(request) = associates::Request::parse(request)? {
             return Ok(Collected {
@@ -310,37 +345,34 @@ impl Collector for Cortex {
                 scope: None,
             });
         }
+        if let Some(request) = shifts::Request::parse(request)? {
+            return Ok(Collected {
+                data: serde_json::to_value(shifts::fixture(&request)?)?,
+                scope: None,
+            });
+        }
         if let Some(request) = dvic::Request::parse(request)? {
-            let scope = match request.scope_request() {
-                CollectionRequest::Discover(discovery) => {
-                    discovery.scope("area-fixture", "company-fixture")?
-                }
-                CollectionRequest::Scoped(scope) => scope,
-            };
+            let scope = request
+                .scope_request()
+                .scope("area-fixture", "company-fixture")?;
             return Ok(Collected {
                 data: serde_json::to_value(dvic::fixture(&request)?)?,
                 scope: Some(serde_json::to_value(scope)?),
             });
         }
         if let Some(request) = weekly_scorecard::Request::parse(request)? {
-            let scope = match request.scope_request() {
-                CollectionRequest::Discover(discovery) => {
-                    discovery.scope("area-fixture", "company-fixture")?
-                }
-                CollectionRequest::Scoped(scope) => scope,
-            };
+            let scope = request
+                .scope_request()
+                .scope("area-fixture", "company-fixture")?;
             return Ok(Collected {
                 data: serde_json::to_value(weekly_scorecard::fixture(&request)?)?,
                 scope: Some(serde_json::to_value(scope)?),
             });
         }
         if let Some(request) = daily_performance::Request::parse(request)? {
-            let scope = match request.scope_request() {
-                CollectionRequest::Discover(discovery) => {
-                    discovery.scope("area-fixture", "company-fixture")?
-                }
-                CollectionRequest::Scoped(scope) => scope,
-            };
+            let scope = request
+                .scope_request()
+                .scope("area-fixture", "company-fixture")?;
             return Ok(Collected {
                 data: serde_json::to_value(daily_performance::fixture(&request)?)?,
                 scope: Some(serde_json::to_value(scope)?),
@@ -350,7 +382,7 @@ impl Collector for Cortex {
             let capture = routes::fixture(&request)?;
             let scope = serde_json::to_value(&capture.scope)?;
             return Ok(Collected {
-                data: serde_json::to_value(capture)?,
+                data: capture.carried()?,
                 scope: Some(scope),
             });
         }
@@ -360,32 +392,23 @@ impl Collector for Cortex {
                 scope: None,
             });
         }
-        let scope = match serde_json::from_value(request.clone())? {
-            CollectionRequest::Scoped(scope) => scope,
-            CollectionRequest::Discover(discovery) => {
-                discovery.scope("area-demo", "provider-demo")?
-            }
-        };
+        let scope = serde_json::from_value::<CollectionRequest>(request.clone())?
+            .scope("area-demo", "provider-demo")?;
         Ok(Collected {
             data: serde_json::to_value(meals::fixture(&scope))?,
             scope: Some(serde_json::to_value(scope)?),
         })
     }
     fn progress(&self, request: &Value) -> &'static str {
-        if associates::Request::is(request) {
-            "Collecting the roster"
-        } else if vans::Request::is(request) {
-            "Collecting vans"
-        } else if dvic::Request::is(request) {
-            "Collecting DVIC"
-        } else if daily_performance::Request::is(request) {
-            "Collecting daily performance"
-        } else if weekly_scorecard::Request::is(request) {
-            "Collecting weekly scorecard"
-        } else if routes::Request::is(request) {
-            "Collecting routes"
-        } else {
-            "Collecting meal breaks"
+        match self.job_kind_for(request) {
+            associates::JOB_KIND => "Collecting the roster",
+            vans::JOB_KIND => "Collecting vans",
+            shifts::JOB_KIND => "Collecting schedules",
+            dvic::JOB_KIND => "Collecting DVIC",
+            daily_performance::JOB_KIND => "Collecting daily performance",
+            weekly_scorecard::JOB_KIND => "Collecting weekly scorecard",
+            routes::JOB_KIND => "Collecting routes",
+            _ => "Collecting meal breaks",
         }
     }
     fn counts(&self, data: &Value) -> Counts {
@@ -433,7 +456,8 @@ impl Collector for Cortex {
                     })
                 })
                 .or_else(|| data["associates"].as_array().map(Vec::len))
-                .or_else(|| data["vans"].as_array().map(Vec::len)),
+                .or_else(|| data["vans"].as_array().map(Vec::len))
+                .or_else(|| data["assignments"].as_array().map(Vec::len)),
             ..Counts::default()
         }
     }
@@ -449,6 +473,7 @@ pub(crate) mod codes {
     pub const CORTEX_SOURCE_CHANGED: Code = Code::new("cortex_source_changed");
     pub const ROUTES_MOVE_UNANSWERED: Code = Code::new("routes_move_unanswered");
     pub const CORTEX_CONTENT_INCOMPLETE: Code = Code::new("cortex_content_incomplete");
+    pub const CORTEX_THROTTLED: Code = Code::new("cortex_throttled");
     pub const CORTEX_SCOPE_MISMATCH: Code = Code::new("cortex_scope_mismatch");
     pub const CORTEX_TIMEZONE_MISMATCH: Code = Code::new("cortex_timezone_mismatch");
     pub const CORTEX_SOURCE_TOO_LARGE: Code = Code::new("cortex_source_too_large");
@@ -467,6 +492,7 @@ pub(crate) mod codes {
         CORTEX_SOURCE_CHANGED,
         DVIC_SOURCE_CHANGED,
         CORTEX_CONTENT_INCOMPLETE,
+        CORTEX_THROTTLED,
         PERFORMANCE_API_UNREADABLE,
     ];
 }

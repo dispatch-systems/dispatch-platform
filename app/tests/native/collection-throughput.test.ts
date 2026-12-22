@@ -4,6 +4,7 @@ import {
   paycomFixture,
   credentials,
 } from '../../../collectors/paycom/tests/support/browseros-paycom-fixture.js';
+import { jobSucceeded } from '../../../core/collection/tests/support/collect.js';
 import { until } from '../../../core/shell/tests/support/support.js';
 
 const native = { skip: process.env.DISPATCH_TEST_NATIVE !== '1', timeout: 120000 };
@@ -94,12 +95,7 @@ test(
     await f.start();
     owner = await f.client();
     await owner.select(dsp.id);
-    let job: any;
-    await until(async () => {
-      job = (await owner.read('/api/dsp/jobs')).find((j: { id: string }) => j.id === id);
-      assert(!['failed', 'cancelled'].includes(job.status), JSON.stringify(job));
-      return job.status === 'succeeded';
-    }, 30000);
+    const job = await jobSucceeded(owner, '/api/dsp/jobs', id, 30000);
     assert.equal(job.attempt, 2);
     assert.equal(job.metrics[0].outcome, 'interrupted');
     assert.equal(job.metrics[1].pageReads.resumed, 4);
@@ -178,12 +174,7 @@ test(
     assert(seededPublication);
     const id = (await owner.post('/api/dsp/jobs', { requestId: 'data-ready', date: '2026-01-10' }))
       .value.id;
-    let job: any;
-    await until(async () => {
-      job = (await owner.read('/api/dsp/jobs')).find((j: { id: string }) => j.id === id);
-      assert(!['failed', 'cancelled'].includes(job.status), JSON.stringify(job));
-      return job.status === 'succeeded';
-    }, 20000);
+    const job = await jobSucceeded(owner, '/api/dsp/jobs', id, 20000);
     assert.equal(f.state.hydrated, 2);
     // The response still holds the 8-hour table the page replaces, so the one
     // comparison fails and no employee is read without rendering.

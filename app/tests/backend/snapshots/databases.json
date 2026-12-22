@@ -30,10 +30,28 @@
       [24, "feature_beta", "code"],
       [25, "dsp_deletions", "3206680874336991"],
       [26, "dsp_backups", "9f2912085a4f823e"],
-      [27, "feature_defaults", "code"]
+      [27, "feature_defaults", "code"],
+      [28, "deleted_dsp_code", "code"],
+      [29, "dsp_custom_ids", "code"],
+      [30, "demo_requests", "6f4b91d7e19f6b43"],
+      [31, "deleted_demo_requests", "code"],
+      [32, "demo_messages", "869dc0f0e0ea99fa"],
+      [33, "demo_conversations", "code"],
+      [34, "audit_by_action", "833e73c38b86b616"],
+      [35, "browser_notices", "code"],
+      [36, "account_links", "ef555e99deb64094"]
     ],
     "owned": [
-      ["slack", 1, "slack_teams", "35ab8bb0ffb56fd6"]
+      ["communications", 1, "communications_audit_receipts", "55c598a8cf07aeae"],
+      ["slack", 1, "slack_teams", "35ab8bb0ffb56fd6"],
+      ["games", 1, "wordy_days", "a2cc0d8d995e35c5"],
+      ["games", 2, "wordy_plays", "e65d0f370edd791d"],
+      ["games", 3, "huey", "efdb56cc1034c346"],
+      ["games", 4, "vault", "00188fafd2de3d60"],
+      ["games", 5, "huey_reports", "783c48047094962d"],
+      ["games", 6, "categories", "a3746e97dcc850dc"],
+      ["games", 7, "slice", "68e602b09f850448"],
+      ["games", 8, "pin_city", "b718ba6c7776c1c9"]
     ]
   },
   {
@@ -47,7 +65,11 @@
       [4, "dvic_kind", "311993998eedd13c"],
       [5, "open_kinds", "13830dde50ae8243"],
       [6, "live_reads", "df1f39254c9fffb2"],
-      [7, "live_days_stopping", "code"]
+      [7, "live_days_stopping", "code"],
+      [8, "jobs_completed", "5d59505e155be78c"],
+      [9, "one_active_provider", "0110c9109b27e8df"],
+      [10, "jobs_by_kind", "59a06530ca511802"],
+      [11, "jobs_platform_owner", "code"]
     ]
   },
   {
@@ -68,7 +90,10 @@
       [11, "documents_people", "fb130ca99f140d80"],
       [12, "accounts", "3b90671344bd46dd"],
       [13, "schedule_rules", "75f9e9840423f306"],
-      [14, "beta_testers", "784fce94ff618581"]
+      [14, "beta_testers", "784fce94ff618581"],
+      [15, "member_preferences", "9459cf4571edc91a"],
+      [16, "browser_notices", "code"],
+      [17, "invitations_platform_owner", "code"]
     ],
     "owned": [
       ["driver_match", 1, "open_sources", "02b0e6057d57f3fb"],
@@ -79,6 +104,7 @@
       ["documents", 1, "documents_shared_files", "2f535ad4e09b9f2d"],
       ["documents", 2, "documents_full_access", "code"],
       ["documents", 3, "documents_outside_names", "code"],
+      ["documents", 4, "documents_grant_generation", "code"],
       ["communications", 1, "communications", "03c747841d5a3ef6"],
       ["communications", 2, "communications_groups", "6924efa62282f4c3"],
       ["communications", 3, "communications_grouped", "code"],
@@ -98,6 +124,23 @@
       ["communications", 17, "communications_days", "code"],
       ["communications", 18, "communications_push", "897c8ba4892c8da2"],
       ["communications", 19, "communications_gifs", "code"],
+      ["communications", 20, "communications_incoming_indexes", "335900985ea6cf10"],
+      ["communications", 21, "communications_outgoing_indexes", "d784644800b9f04c"],
+      ["communications", 22, "communications_origins", "0632ef4d6ba8579b"],
+      ["communications", 23, "phones_lines", "code"],
+      ["communications", 24, "communications_lines", "code"],
+      ["communications", 25, "communications_picked_dropped", "be9a490899e9c216"],
+      ["communications", 26, "communications_work_phones_refiled", "139a19322a43b16c"],
+      ["communications", 27, "phones_contacts", "2f44f3bba59fc70d"],
+      ["communications", 28, "communications_automated_texts", "code"],
+      ["communications", 29, "phones_files_live", "898c239e0452d983"],
+      ["communications", 30, "communications_automated_chat", "code"],
+      ["communications", 31, "communications_pending_audit", "code"],
+      ["communications", 32, "phones_sms_pauses", "1c10594405e37e95"],
+      ["automations", 1, "automations", "3c0191c6ef0448ed"],
+      ["automations", 2, "delivery", "code"],
+      ["automations", 3, "manual_runs", "code"],
+      ["automations", 4, "next_week_name", "code"],
       ["slack", 1, "slack", "8ca8fd50f814a724"],
       ["slack", 2, "slack_new_connections", "code"],
       ["slack", 3, "slack_members", "a3cacf7486f2ded9"],
@@ -108,7 +151,16 @@
       ["slack", 8, "slack_workspaces_added", "code"],
       ["slack", 9, "slack_install_links_by_workspace", "c02a5b6288a083bc"],
       ["slack", 10, "slack_install_pages", "code"],
-      ["slack", 11, "slack_logos", "b75a1f564d324b29"]
+      ["slack", 11, "slack_logos", "b75a1f564d324b29"],
+      ["slack", 12, "slack_member_pictures", "a463c1404333eeaf"],
+      ["conduct", 1, "conduct", "310bff4c6d9f57d4"],
+      ["conduct", 2, "conduct_backups", "9ff3abe01501a3fe"],
+      ["conduct", 3, "conduct_requests", "3bd801964443c98f"],
+      ["conduct", 4, "conduct_backup_replaced", "ece93656ada2b2d7"],
+      ["conduct", 5, "conduct_signed_by", "code"],
+      ["games", 1, "games", "e128bab4c867828c"],
+      ["games", 2, "introduced", "10ffe8eb84455b41"],
+      ["games", 3, "wordy_plays_moved", "9730545b514c7d42"]
     ]
   },
   {
@@ -119,6 +171,10 @@
       [1, "baseline", "a9424b780613b6ee"],
       [2, "employee_timecard_syncs", "21d5410af8708ea4"],
       [3, "employee_history_index", "84322bbfe8d97d08"]
+    ],
+    "owned": [
+      ["timecard", 1, "people_summaries", "code"],
+      ["timecard", 2, "payload_compatibility", "b7192b5e0baacb55"]
     ]
   },
   {
@@ -168,7 +224,8 @@
       [9, "work_phones_phone", "bd38247ffc31e0e2"],
       [10, "itinerary_work_phone", "code"],
       [11, "drop_work_phones", "cd651d6b1c0ee073"],
-      [12, "days_untold", "a6a4e6203e9c7879"]
+      [12, "days_untold", "a6a4e6203e9c7879"],
+      [13, "old_days", "code"]
     ]
   },
   {
@@ -198,7 +255,8 @@
     "migrations": [
       [1, "baseline", "7883df84ca01f041"],
       [2, "drop_settings", "c8a26bc3352c0fed"],
-      [3, "photo_etags", "code"]
+      [3, "photo_etags", "code"],
+      [4, "unserved_photos", "6d32f79035f197e2"]
     ]
   },
   {
@@ -208,6 +266,14 @@
     "migrations": [
       [1, "baseline", "93bafd1b9d28c0d8"],
       [2, "drop_settings", "10dd5a5c583894dc"]
+    ]
+  },
+  {
+    "name": "shifts",
+    "user_version": 1,
+    "cache_size": -512,
+    "migrations": [
+      [1, "baseline", "e21234263bfb2eb5"]
     ]
   }
 ]

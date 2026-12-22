@@ -3,22 +3,24 @@ import type { Listing } from '../../api/client.js';
 
 // The list's sections, each defined once, in the order the switch shows them: its stable ID, kept
 // in each member's browser as the section they chose; whether the DSP has it; which conversations
-// are its own, and whether the groups are; whether it lists every section's too; where it says
+// are its own, and whether the groups are; which other sections' it lists too; where it says
 // older answered ones of its own are left to read, as it pages; where its own are read and
 // searched; and whether it shows one workspace's or every one's. How each shows is
 // page/section-views.tsx's, keyed by the same IDs.
 
-export type SectionModel = {
+type SectionModel = {
   /** Whether the DSP has it, as the overview and each update say. */
-  offered: (inbox: Pick<Communications, 'routes' | 'texting' | 'workspaces'>) => boolean;
+  offered: (
+    inbox: Pick<Communications, 'conversations' | 'phones' | 'routes' | 'workspaces'>,
+  ) => boolean;
   /** Whether `conversation` is its own: every conversation is one section's, but a blocked
    * number's. */
   holds: (conversation: Conversation) => boolean;
   /** Whether the groups are its own. */
   groups: boolean;
-  /** Whether it lists every section's conversations and the groups besides its own, the latest
-   * written in first, as Recents does; else its own, those waiting first. */
-  everything: boolean;
+  /** The other sections whose conversations it lists among its own, the latest written in first,
+   * as Recents does Today's Routes'; with none, its own, those waiting first. */
+  also: readonly string[];
   /** Where the overview says whether older answered rows of its own are left to read; none for
    * one read whole, by its own read. */
   more?: 'more' | 'moreTexts' | 'moreWork';
@@ -31,14 +33,19 @@ export type SectionModel = {
 
 export const SECTIONS = [
   {
-    // Recents: every section's conversations and the groups, always; its own, the numbers that
-    // text the DSP's phones, but those blocked. By the ID it shipped with as Messaging, which
-    // members' browsers keep.
+    // Recents: the DSP's texts, its own, the numbers that text its phones, but those blocked, and
+    // Today's Routes' among them; never Slack's, which only Slack lists. While the DSP has a
+    // phone, route data or a text kept, or no workspace, so the page still has a list. By the ID
+    // it shipped with as Messaging, which members' browsers keep.
     id: 'messaging',
-    offered: () => true,
+    offered: (inbox) =>
+      inbox.phones.length > 0 ||
+      inbox.routes ||
+      inbox.workspaces.length === 0 ||
+      inbox.conversations.some((conversation) => conversation.kind !== 'slack'),
     holds: (conversation) => conversation.kind === 'number' && !conversation.blocked,
     groups: false,
-    everything: true,
+    also: ['routes'],
     more: 'moreTexts',
     listing: () => ({ kind: 'number' }),
     workspaces: false,
@@ -51,7 +58,7 @@ export const SECTIONS = [
     offered: (inbox) => inbox.routes,
     holds: (conversation) => conversation.kind === 'work',
     groups: false,
-    everything: false,
+    also: [],
     more: 'moreWork',
     listing: () => ({ kind: 'work' }),
     workspaces: false,
@@ -62,7 +69,7 @@ export const SECTIONS = [
     offered: (inbox) => inbox.workspaces.length > 0,
     holds: (conversation) => conversation.kind === 'slack',
     groups: true,
-    everything: false,
+    also: [],
     more: 'more',
     listing: (team) => ({ team }),
     workspaces: true,
@@ -79,9 +86,16 @@ export const sectionOf = (conversation: Conversation): Section | undefined =>
   SECTIONS.find((each) => each.holds(conversation))?.id;
 /** The section the groups are its own of. */
 export const groupsSection = SECTIONS.find((each: Defined) => each.groups)!.id;
-/** Whether `section` lists what's `of` a section, its own or every one's. */
+/** The sections whose conversations `section` lists: its own, then the others'. */
+export const listedIn = (section: Section): readonly Section[] => [
+  section,
+  ...SECTIONS.filter((each) => sectionNamed(section).also.includes(each.id)).map((each) => each.id),
+];
+/** Whether `section` lists other sections' among its own, as Recents does. */
+export const mixes = (section: Section) => sectionNamed(section).also.length > 0;
+/** Whether `section` lists what's `of` a section, its own or another it lists too. */
 export const lists = (section: Section, of: Section | undefined) =>
-  of !== undefined && (of === section || sectionNamed(section).everything);
+  of !== undefined && listedIn(section).includes(of);
 /** The section a page opens on with none chosen: the first of those `offered` listing a
  * conversation, or a group, in `inbox`; with none, the first offered. */
 export function openingSection(

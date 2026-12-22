@@ -4,11 +4,11 @@ use crate as cortex;
 use crate::{
     connection::{
         Driver,
+        gate::{self, Turn},
         performance::{Api, Found, mismatched},
     },
     discovery::Scope,
 };
-use chrono::NaiveDate;
 use dispatch_core::{
     Error, Result,
     collection::{
@@ -23,6 +23,7 @@ use dispatch_core::{
     manifest::registry,
 };
 use futures_util::{StreamExt, stream};
+use jiff::civil::DateTime;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -142,19 +143,11 @@ fn listing(
             .iter()
             .map(|v| v.as_i64().ok_or_else(invalid))
             .collect::<Result<_>>()?;
-        let converted = parts
-            .iter()
-            .map(|n| u32::try_from(*n).map_err(|_| invalid()))
-            .collect::<Result<Vec<_>>>()?;
-        let modified_at = NaiveDate::from_ymd_opt(
-            i32::try_from(parts[0]).map_err(|_| invalid())?,
-            converted[1],
-            converted[2],
-        )
-        .and_then(|date| date.and_hms_opt(converted[3], converted[4], converted[5]))
-        .ok_or_else(invalid)?
-        .and_utc()
-        .timestamp_millis();
+        let part = |place: usize| i8::try_from(parts[place]).map_err(|_| invalid());
+        let year = i16::try_from(parts[0]).map_err(|_| invalid())?;
+        let created = DateTime::new(year, part(1)?, part(2)?, part(3)?, part(4)?, part(5)?, 0)
+            .map_err(|_| invalid())?;
+        let modified_at = dispatch_core::foundation::clock::utc(created);
         ensure(
             seen.insert(url.path().to_owned()),
             "dvic_listing_invalid",
@@ -174,12 +167,14 @@ fn listing(
 }
 
 /// Reports downloaded at once: two weeks' fourteen downloaded fourteen at a time in about
-/// a third of the time four at a time took.
+/// a third of the time four at a time took. Weeks listed at once at most, as many in flight
+/// as the account's gate admits.
 const DOWNLOADS: usize = 14;
 
-/// One week's listing, as the overview page asks for it.
+/// One week's listing, as the overview page asks for it, at the account's gate.
 async fn list_week(
     http: &Http,
+    turn: &Turn,
     api: &Api,
     station: &str,
     week: &str,
@@ -195,14 +190,13 @@ async fn list_week(
         .append_pair("timeFrame", "Weekly")
         .append_pair("from", week)
         .append_pair("to", week);
-    let data = http
-        .json(
-            url.as_str(),
-            &format!("{origin}/performance"),
-            2 * 1024 * 1024,
-        )
-        .await
-        .map_err(refusal)?;
+    let referer = format!("{origin}/performance");
+    let data = turn
+        .ask("/performance/api/getData", || {
+            http.json_with_status(url.as_str(), &referer, 2 * 1024 * 1024)
+        })
+        .await?
+        .map_err(|error| refusal(error.refusal))?;
     listing(data, week, &api.dsp, station, origin, metrics)
 }
 /// One listed report, downloaded only when DVIC lacks it or it changed, and read.
@@ -295,10 +289,12 @@ impl Driver {
         self.dvic_read(request, scope, listing, started_at, run)
             .await
     }
-    /// Every week's listing, read together, in the weeks' order.
+    /// Every week's listing, read together as the account's gate admits, in the weeks'
+    /// order.
     async fn dvic_listing(
         &self,
         http: &Http,
+        turn: &Turn,
         api: &Api,
         request: &Request,
         run: &Run<'_>,
@@ -306,13 +302,35 @@ impl Driver {
         let weeks: Vec<_> = request
             .weeks
             .iter()
-            .map(|week| list_week(http, api, &request.station, week, &self.origin, run.metrics))
+            .map(|week| async move {
+                list_week(
+                    http,
+                    turn,
+                    api,
+                    &request.station,
+                    week,
+                    &self.origin,
+                    run.metrics,
+                )
+                .await
+                // A week that failed fails the listing: the weeks not yet asked for are not.
+                .inspect_err(|_| turn.stop())
+            })
             .collect();
         let lists: Vec<_> = stream::iter(weeks).buffered(DOWNLOADS).collect().await;
-        let mut listed = Vec::new();
+        let (mut listed, mut failure) = (Vec::new(), None::<Error>);
         for list in lists {
-            listed.extend(list?);
+            match list {
+                Ok(list) => listed.extend(list),
+                // The week that failed the listing names why, not the weeks it stopped.
+                Err(error) if failure.as_ref().is_none_or(gate::stopped) => failure = Some(error),
+                Err(_) => {}
+            }
         }
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        turn.finished();
         Ok(listed)
     }
     /// Where the reports are, which DVIC already holds, and every week's listing.
@@ -332,7 +350,7 @@ impl Driver {
         };
         let job = run.job.to_owned();
         let station = request.station.clone();
-        let company = api.company_id.clone();
+        let company = scope.provider.clone();
         // DVIC keeps the reports; only those it lacks or that changed are downloaded.
         let known = run
             .state
@@ -348,8 +366,9 @@ impl Driver {
         run.progress(10, "Checking DVIC reports".into()).await?;
         let listed = loop {
             // The browser's cookies as they are now: the overview may have renewed them.
-            let http = Http::signed_in(&self.browser, &self.origin, &cortex::HOSTS).await?;
-            match self.dvic_listing(&http, &api, request, run).await {
+            let http = self.http().await?;
+            let turn = Turn::of(&self.origin, &scope.provider, gate::job(run));
+            match self.dvic_listing(&http, &turn, &api, request, run).await {
                 Ok(listed) => break listed,
                 // Nothing answers where the API last answered, or it answers as to no one
                 // signed in: the overview names it again, or shows the sign-out itself.
@@ -382,7 +401,7 @@ impl Driver {
     ) -> Result<(Capture, Scope)> {
         let Listing { api, known, listed } = listing;
         // Nothing after the listing needs the browser: reports download without its session.
-        self.browser.close().await;
+        self.close_browser().await;
         let downloads = reports(&self.origin)?;
         ensure(
             listed.len() <= dvic::MAX_REPORTS,
@@ -428,7 +447,7 @@ impl Driver {
             version: 1,
             collection: Collection::Dvic,
             station: request.station.clone(),
-            company_id: api.company_id,
+            company_id: scope.provider.clone(),
             dsp_code: api.dsp,
             weeks: request.weeks.clone(),
             started_at,

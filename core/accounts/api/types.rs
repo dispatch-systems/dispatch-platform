@@ -20,9 +20,19 @@ pub struct PublicUser {
     pub last_name: String,
     pub platform_owner: bool,
 }
+/// The name a DSP knows every platform owner by, never their own.
+pub const PLATFORM_SUPPORT: &str = "Platform support";
 impl PublicUser {
     pub fn name(&self) -> String {
         format!("{} {}", self.first_name, self.last_name)
+    }
+    /// A platform owner's account as a DSP knows it, its `name` `PLATFORM_SUPPORT`.
+    pub fn as_support(&self) -> Self {
+        Self {
+            first_name: "Platform".to_owned(),
+            last_name: "support".to_owned(),
+            ..self.clone()
+        }
     }
 }
 impl FromRow for PublicUser {
@@ -53,6 +63,9 @@ pub struct Dsp {
     pub created_at: String,
     /// Its short code, which names its address, in lowercase: none until it is set up.
     pub code: Option<String>,
+    /// The ID its custom features are owned by, which names their folder: none until the
+    /// platform owner gives it one.
+    pub custom_id: Option<String>,
 }
 impl FromRow for Dsp {
     fn from_row(row: &Row<'_>) -> Result<Self> {
@@ -66,6 +79,7 @@ impl FromRow for Dsp {
             revision: row.get("revision")?,
             created_at: row.get("created_at")?,
             code: row.get("code")?,
+            custom_id: row.get("custom_id")?,
         })
     }
 }
@@ -75,6 +89,9 @@ impl FromRow for Dsp {
 #[cfg_attr(feature = "ts", ts(export_to = "core/accounts/api/generated/"))]
 #[serde(rename_all = "camelCase")]
 pub struct DspSummary {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub custom_features: Option<Vec<String>>,
     #[serde(flatten)]
     pub dsp: Dsp,
     pub profile: DspProfile,
@@ -90,18 +107,6 @@ pub struct DspSummary {
     pub features: Vec<String>,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub members: i64,
-    /// The query's own columns, which earlier releases sent along. No dashboard reads
-    /// them; they stay until a release has shipped without a reader that could.
-    #[serde(flatten)]
-    #[cfg_attr(feature = "ts", ts(skip))]
-    pub legacy: DspSummaryLegacy,
-}
-#[derive(Clone, Debug, Serialize)]
-pub struct DspSummaryLegacy {
-    pub member_role: Option<String>,
-    pub owner_email: Option<String>,
-    pub platform_email: Option<String>,
-    pub invite_email: Option<String>,
 }
 /// One queued email as platform Diagnostics lists it. What it was for is known only for
 /// mail queued since the outbox recorded it; an invitation's row lasts as long as the
@@ -196,12 +201,62 @@ pub struct RoleSummary {
     pub name: String,
     pub owner: bool,
 }
+/// How a member arranged the app's sidebar in a DSP: its pages by id in their order, and those
+/// hidden. A page it doesn't name is listed where the app lists it; one named that the member
+/// no longer has keeps its place.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "core/accounts/api/generated/"))]
+#[serde(default, deny_unknown_fields)]
+pub struct SidebarArrangement {
+    pub order: Vec<String>,
+    pub hidden: Vec<String>,
+}
+/// One of a member's preferences in a DSP as their last save kept it: the revision that save
+/// made, and its value, none when this release can't read it, as one a newer release kept.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "core/accounts/api/generated/"))]
+pub struct KeptPreference {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub revision: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional, type = "unknown"))]
+    pub value: Option<serde_json::Value>,
+}
+/// What saving a preference answers: the revision it made; or, when it was made from another
+/// revision than the one kept, what is kept now, to make the change again on.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "core/accounts/api/generated/"))]
+#[serde(tag = "outcome", rename_all = "camelCase")]
+pub enum PreferenceSaved {
+    Saved {
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        revision: i64,
+    },
+    Stale {
+        current: KeptPreference,
+    },
+}
 /// What opening a DSP answers with: the signed view token and what the role may do.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "core/accounts/api/generated/"))]
+#[serde(rename_all = "camelCase")]
 pub struct DspView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub custom: Option<CustomFeatures>,
     pub dsp: Dsp,
+    /// Who the session acts as here: whose name what they do carries, and who a page means
+    /// by "you".
+    pub acting: PublicUser,
+    /// The name of the role the person a platform owner is linked to holds here, sent only to
+    /// that platform owner: `role` is the access they have.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub acting_role: Option<String>,
     pub role: RoleSummary,
     /// What the role may do, within the DSP's features.
     pub permissions: Vec<String>,
@@ -213,6 +268,9 @@ pub struct DspView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub roles: Option<Vec<RoleSummary>>,
+    /// The member's own preferences here, by id: each they have saved, of the features they
+    /// have here and core's.
+    pub preferences: BTreeMap<String, KeptPreference>,
 }
 #[derive(Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -222,6 +280,13 @@ pub struct SessionResponse {
     pub user: PublicUser,
     pub csrf: String,
     pub dsps: Vec<DspSummary>,
+    /// Private platform slots and labels, sent only to a verified platform owner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub platform_frontend: Option<String>,
+    /// Whether a custom feature this account sees loads outside sources, which the policy of a
+    /// page loaded before signing in leaves out: the page loads again once they're in.
+    pub custom_sources: bool,
     pub development: bool,
     pub environment: Environment,
     pub release: String,
@@ -286,6 +351,21 @@ pub struct RuntimeSource {
     pub commit: Option<String>,
 }
 
+/// A platform owner's own account at one DSP, as their Settings shows it: inside that DSP what
+/// they do is this person's.
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "core/accounts/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct AccountLink {
+    pub dsp_id: String,
+    pub dsp_name: String,
+    pub name: String,
+    pub email: String,
+    /// The role the DSP gives the account.
+    pub role: String,
+}
+
 #[derive(Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "core/accounts/api/generated/"))]
@@ -317,4 +397,55 @@ text_enum! {
         Active => "active",
         Disabled => "disabled",
     }
+}
+
+/// One DSP's code-built features; absent from every other DSP's view.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "core/accounts/api/generated/"))]
+pub struct CustomFeatures {
+    pub catalog: Vec<CustomFeature>,
+    pub permissions: Vec<CustomPermission>,
+    pub frontends: Vec<CustomFrontend>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "core/accounts/api/generated/"))]
+#[serde(rename_all = "lowercase")]
+pub enum CustomKind {
+    Page,
+    Sub,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "core/accounts/api/generated/"))]
+pub struct CustomFeature {
+    pub id: String,
+    pub label: String,
+    pub place: u16,
+    pub kind: CustomKind,
+    pub permissions: Vec<String>,
+    pub requires: Vec<String>,
+    pub page: Option<String>,
+    pub tab: bool,
+    pub connects: bool,
+}
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "core/accounts/api/generated/"))]
+pub struct CustomPermission {
+    pub id: String,
+    pub label: String,
+    pub group: Option<String>,
+    pub implied: Vec<String>,
+    pub under: Option<String>,
+}
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "core/accounts/api/generated/"))]
+pub struct CustomFrontend {
+    pub name: String,
+    pub url: String,
+    pub styles: Vec<String>,
+    pub place: u16,
 }

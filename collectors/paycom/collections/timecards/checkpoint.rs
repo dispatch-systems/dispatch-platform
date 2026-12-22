@@ -10,6 +10,7 @@ use dispatch_core::{
     ensure,
     foundation::crypto,
 };
+use jiff::ToSpan;
 use rusqlite::params;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -201,14 +202,16 @@ impl Checkpoint {
         let records = records.to_vec();
         let job = self.job.clone();
         let owner = self.owner.clone();
-        let state = self.state.clone();
         let dsp = self
             .state
-            .run_bookkeeping(move |db| {
+            .read(move |db| Ok(db.guard(&job, &owner)?.id))
+            .await?;
+        let job = self.job.clone();
+        let owner = self.owner.clone();
+        let dsp = self
+            .state
+            .run_live_staging(dsp, move |db| {
                 let dsp = db.guard(&job, &owner)?;
-                state
-                    .read_cache
-                    .invalidate_tenant(&dsp.id, dispatch_core::server::cache::DataDomain::LIVE);
                 let row = db.job_row(&job, None)?;
                 let storage = db.collector(&dsp.id, PROVIDER)?;
                 // Save resume data and visible results with one transaction per driver.
@@ -247,16 +250,15 @@ impl Checkpoint {
 }
 fn validate_page(employee: &Value, period: &Value, records: &[Value]) -> Result<()> {
     ensure(records.len() == 14, "invalid_checkpoint", 502)?;
-    let start = chrono::NaiveDate::parse_from_str(s(period, "start"), "%Y-%m-%d")
+    let start = dispatch_core::foundation::clock::date(s(period, "start"))
         .map_err(|_| dispatch_core::Error::new("invalid_checkpoint", 502))?;
     for (index, record) in records.iter().enumerate() {
         ensure(
             record["employeeCode"] == employee["code"]
                 && s(record, "date")
                     == start
-                        .checked_add_signed(chrono::Duration::days(index as i64))
-                        .ok_or_else(|| dispatch_core::Error::new("invalid_checkpoint", 502))?
-                        .format("%Y-%m-%d")
+                        .checked_add((index as i64).days())
+                        .map_err(|_| dispatch_core::Error::new("invalid_checkpoint", 502))?
                         .to_string(),
             "invalid_checkpoint",
             502,

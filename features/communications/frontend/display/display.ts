@@ -8,9 +8,6 @@ import { useSettings } from '../../../../core/settings/api/client.js';
 // phone, the choices that apply on one, kept as `phone_<choice>`. Sizes go by the text size; the
 // rest are classes of the page's own (`data-*`), which each part's stylesheet draws.
 
-/** Its section of Settings, as Communications' backend declares it. */
-export const section = 'communications.display';
-
 /** What a member has before choosing anything, as the backend declares it. */
 export const defaults: MessageDisplay = {
   text_size: 15,
@@ -109,8 +106,12 @@ export function screenDefaults(screen: Screen): Partial<Display> {
   return Object.fromEntries(phoneChoices.map((choice) => [choice, own[choice]]));
 }
 
-/** The member's own, as Settings read them; the defaults until it has. */
-export const ownDisplay = (settings: SettingsAnswer | undefined): MessageDisplay => {
+/** The member's own of the line's Display section `section`, as Settings read them; the defaults
+ * until it has. */
+export const ownDisplay = (
+  settings: SettingsAnswer | undefined,
+  section: string,
+): MessageDisplay => {
   const kept = settings?.sections.find((each) => each.id === section)?.values;
   return { ...defaults, ...(kept as Partial<MessageDisplay> | undefined) };
 };
@@ -124,15 +125,15 @@ const watchPhone = (changed: () => void) => {
   return () => query.removeEventListener('change', changed);
 };
 /** Whether this is a phone, as it changes. */
-export const usePhone = () =>
-  useSyncExternalStore(watchPhone, () => matchMedia(phoneQuery).matches);
+const usePhone = () => useSyncExternalStore(watchPhone, () => matchMedia(phoneQuery).matches);
 /** The screen this is. */
 export const thisScreen = (): Screen => (matchMedia(phoneQuery).matches ? 'phone' : 'desktop');
 
-/** The member's own on this screen, read with Settings, which a save there updates at once. */
-export function useDisplay() {
+/** The member's own of the line's Display section `section` on this screen, read with Settings,
+ * which a save there updates at once. */
+export function useDisplay(section: string) {
   const { data } = useSettings();
-  return onScreen(ownDisplay(data), usePhone() ? 'phone' : 'desktop');
+  return onScreen(ownDisplay(data, section), usePhone() ? 'phone' : 'desktop');
 }
 
 /** What the page draws by, for the parts that read it as they draw: the thread, the box. */
@@ -164,7 +165,7 @@ export const lookOf = (display: Display) =>
 const spacing = { compact: 0.67, comfortable: 1, spacious: 1.33 };
 const line = { tight: 1.3, normal: 1.42, relaxed: 1.62 };
 /** The list's width, by its choice. */
-export const listWidths = { narrow: 300, medium: 340, wide: 400 };
+const listWidths = { narrow: 300, medium: 340, wide: 400 };
 const radius = { round: '1.3em', soft: '0.75em', square: '0.3em' };
 
 /** The list's and the profile's widths as drawn: as chosen at 14px, growing with the text. */

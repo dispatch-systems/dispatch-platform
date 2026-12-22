@@ -21,20 +21,20 @@ use super::{
     conversations, files,
     files::{File, FileStore},
     gifs::{self, Sending},
-    live,
+    live, model,
     people::People,
     sender::{self, Identity},
     storage::{
         DOMAIN,
         conversations::{Conversation as StoredConversation, ConversationStore},
-        messages::Sent,
+        messages::{Author, Sent},
         replies::{Noted, ReplyStore},
     },
     text,
 };
 use crate::{
     api::types::{CommunicationsUpload, Conversation, Message, MessageGif},
-    integrations::messages::{ID, incoming},
+    integrations::messages::ID,
 };
 use dispatch_core::{
     Error, Result, State,
@@ -63,6 +63,20 @@ const EVENT: &str = "dispatch_reply";
 /// How a failure is reported.
 const FAILED: &str = "communications_reply_failed";
 
+/// Admission to a Slack method can wait behind another request or a cooldown.
+/// Check the dispatcher's access again immediately before each external call.
+fn dispatcher(state: &Arc<State>, c: &Context, access: Dsp, team: &str) -> Bot {
+    let (caller, workspace) = (c.clone(), team.to_owned());
+    Bot::new(state, &c.dsp.id, team).before_call(move |db| {
+        let current = access.revalidate(db, &caller)?;
+        ensure(
+            kit::workspaces_on(db, &current.dsp.id, ID)?.contains(&workspace),
+            "communications_off",
+            409,
+        )
+    })
+}
+
 /// Opens a direct message with the workspace `team`'s member `user`, for the member `c` to
 /// message them first: their conversation, made if it's new.
 pub async fn open(
@@ -90,7 +104,7 @@ pub async fn open(
         .await?;
     let channel = match kept {
         Some(kept) => kept.channel,
-        None => opened(&Bot::new(state, &c.dsp.id, team), user).await?,
+        None => opened(&dispatcher(state, c, access, team), user).await?,
     };
     let (shared, c, team, user) = (state.clone(), c.clone(), team.to_owned(), user.to_owned());
     state
@@ -133,14 +147,14 @@ pub async fn send(
     let (dsp, at, by, chosen, gif) = (
         c.dsp.id.clone(),
         id.to_owned(),
-        c.auth.user.id.clone(),
+        c.acting.id.clone(),
         photos.to_vec(),
         gif.cloned(),
     );
     // Its photos, and its note, are claimed for it, so another message can't take them as it
     // goes.
     let until = now() + SENDING_MS;
-    let (asked, name) = (written.to_owned(), sender::name(&c.auth.user));
+    let (asked, name) = (written.to_owned(), sender::name(&c.acting));
     let (conversation, uploads, noted, earlier) = state
         .run_scoped(c.dsp.id.clone(), DOMAIN, move |db| {
             begin(db, &dsp, &at, (&by, &name), (&asked, gif), &chosen, until)
@@ -183,9 +197,7 @@ fn begin(
     chosen: &[String],
     until: i64,
 ) -> Result<(StoredConversation, Vec<File>, Noted, bool)> {
-    let conversation = db
-        .communications_conversation(dsp, id)?
-        .ok_or_else(|| Error::new("communications_conversation_not_found", 404))?;
+    let conversation = conversations::found(db, dsp, id)?;
     ensure(
         kit::workspaces_on(db, dsp, ID)?.contains(&conversation.team),
         "communications_off",
@@ -241,13 +253,13 @@ async fn deliver(
     (noted, earlier): (Noted, bool),
 ) -> Result<Message> {
     let dsp = c.dsp.id.as_str();
-    let bot = Bot::new(state, dsp, &conversation.team);
+    let bot = dispatcher(state, c, access, &conversation.team);
     let channel = &conversation.channel;
     if earlier
         && let Some(ts) = posted(&bot, channel, EVENT, &noted.id, noted.posting_since).await?
     {
         let message = keep(state, dsp, &noted, &ts).await?;
-        live::stopped(state, dsp, &conversation.id, &c.auth.user.id);
+        live::stopped(state, dsp, None, &conversation.id, &c.acting.id);
         return Ok(message);
     }
     let mut shown = Vec::new();
@@ -257,7 +269,7 @@ async fn deliver(
         let slack_id = bot.upload(&upload.name, upload.size as u64, bytes).await?;
         shown.push((upload.id.clone(), slack_id, upload.name.clone()));
     }
-    let identity = sender::identity(state, dsp, &conversation.team, &c.auth.user).await;
+    let identity = sender::identity(state, dsp, &conversation.team, &c.acting).await;
     let noted = Noted {
         name: identity.name.clone(),
         photos: shown
@@ -283,20 +295,20 @@ async fn deliver(
     let posted = post(&bot, &args, !shown.is_empty()).await?;
     let ts = posted["ts"].as_str().unwrap_or_default();
     let message = keep(state, &c.dsp.id, &noted, ts).await?;
-    live::stopped(state, &c.dsp.id, &conversation.id, &c.auth.user.id);
+    live::stopped(state, &c.dsp.id, None, &conversation.id, &c.acting.id);
     Ok(message)
 }
 /// Keeps the message `noted` as Slack took it, `ts`, waiting its turn at the database rather
 /// than turned away: the message, as the page reads it.
 async fn keep(state: &Arc<State>, dsp: &str, noted: &Noted, ts: &str) -> Result<Message> {
-    let at = incoming::millis(ts).ok_or_else(|| Error::new("slack_refused", 502))?;
+    let at = model::millis(ts).ok_or_else(|| Error::new("slack_refused", 502))?;
     let (shared, of, noted, ts) = (state.clone(), dsp.to_owned(), noted.clone(), ts.to_owned());
     let message = State::patiently(state.run_scoped(dsp, DOMAIN, move |db| {
         let sent = Sent {
             ts: &ts,
             text: &noted.text,
             at,
-            by: &noted.by,
+            by: Author::Member(&noted.by),
             name: &noted.name,
             photos: &noted.photos,
             gif: noted.gif.as_ref(),
@@ -410,7 +422,7 @@ pub(crate) async fn posted(
         let page = bot
             .call(
                 "conversations.history",
-                &json!({"channel": channel, "oldest": incoming::ts(since - 60_000),
+                &json!({"channel": channel, "oldest": model::ts(since - 60_000),
                     "include_all_metadata": true, "limit": 200, "cursor": cursor}),
             )
             .await?;
@@ -539,7 +551,7 @@ pub async fn upload(
     state
         .run_scoped(c.dsp.id.clone(), DOMAIN, move |db| {
             let c = access.revalidate(db, &c)?;
-            let (dsp, by, size) = (&c.dsp.id, &c.auth.user.id, arrived.size);
+            let (dsp, by, size) = (&c.dsp.id, &c.acting.id, arrived.size);
             let id = files::BYTES.keep(db, dsp, &arrived, || {
                 db.add_communications_upload(dsp, by, &name, &mime, size, &arrived.sha256)
             })?;

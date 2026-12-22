@@ -10,11 +10,22 @@ import { startPreview } from '../dev/dev-server.js';
 import { demo, until } from '../../core/shell/tests/support/support.js';
 
 test('parallel worktree previews isolate ports, files, fixtures and browser sessions, and sign in without a limit', async (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-preview-test-'));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dispatch-preview-test-'));
   const worktrees = ['first', 'second'].map((name) => {
     const cwd = path.join(root, name);
     fs.mkdirSync(path.join(cwd, 'app/frontend'), { recursive: true });
-    fs.writeFileSync(path.join(cwd, 'vite.config.ts'), 'export default {};');
+    fs.writeFileSync(
+      path.join(cwd, 'vite.config.ts'),
+      `export default { server: { fs: { allow: [${JSON.stringify(cwd)}] } } };`,
+    );
+    for (const owner of ['n1', 's2']) {
+      const dir = path.join(cwd, `features/custom/${owner}/probe/frontend`);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, 'feature.ts'),
+        `export const label = '${owner} private feature';`,
+      );
+    }
     fs.writeFileSync(path.join(cwd, 'app/frontend/index.html'), `<h1>${name} worktree</h1>`);
     fs.writeFileSync(
       path.join(cwd, 'app/frontend/entry.js'),
@@ -184,9 +195,20 @@ test('parallel worktree previews isolate ports, files, fixtures and browser sess
     ).status,
     200,
   );
-  assert.equal(jar.size, 3);
+  // Beside the sessions, the browser's mark of the accounts it signed in to.
+  assert.equal([...jar.keys()].filter((name) => !name.endsWith('dispatch_browser')).length, 3);
   const member = await request(memberOrigin, '/api/session');
   assert.equal(member.value.user.platformOwner, false);
+  const cookie = [...jar].map(([name, value]) => `${name}=${value}`).join('; ');
+  for (const [code, status] of [
+    ['n1', 200],
+    ['s2', 404],
+  ] as const) {
+    const source = `/@fs${fs.realpathSync(worktrees[1]!)}/features/custom/${code}/probe/frontend/feature.ts`;
+    const answer = await fetch(memberOrigin + source, { headers: { cookie } });
+    assert.equal(answer.status, status);
+    if (status === 200) assert.match(await answer.text(), /n1 private feature/);
+  }
   assert.equal((await request(first.origin, '/api/session')).value.user.platformOwner, true);
   assert.notEqual(owner.value.user.id, member.value.user.id);
   assert.equal((await request(first.origin, '/api/auth/logout', {})).status, 403);
@@ -213,7 +235,6 @@ test('parallel worktree previews isolate ports, files, fixtures and browser sess
       env: {
         ...process.env,
         NODE_ENV: 'development',
-        DISPATCH_STANDALONE: '1',
         DISPATCH_ENVIRONMENT: 'preview',
         DISPATCH_STATE_ROOT: first.root,
         DISPATCH_PROVIDER_MODE: 'fixture',
@@ -283,6 +304,18 @@ test('parallel worktree previews isolate ports, files, fixtures and browser sess
   await first.close();
   assert.equal(fs.existsSync(first.root), false);
   assert.equal((await request(memberOrigin, '/api/session')).status, 200);
+  // Started again at its address with its entry, as `dispatchdev preview` restarts it, the link
+  // it printed signs in on the new one.
+  const again = await startPreview({
+    cwd: worktrees[0],
+    host: '127.0.0.1',
+    port: Number(new URL(first.origin).port),
+    entry: first.previewUrl.split('/__preview/')[1],
+  });
+  previews.push(again);
+  assert.equal(again.previewUrl, first.previewUrl);
+  assert.equal((await fetch(first.previewUrl, { redirect: 'manual' })).status, 303);
+  await again.close();
   await second.close();
   assert.equal(fs.existsSync(second.root), false);
 });
@@ -292,4 +325,5 @@ test('preview configuration refuses public wildcard bindings and invalid ports',
     await assert.rejects(startPreview({ host }), /must name one address/);
   for (const port of [-1, 65536, 1.5, NaN])
     await assert.rejects(startPreview({ port }), /must be an integer/);
+  await assert.rejects(startPreview({ entry: 'guessable' }), /must be a random UUID/);
 });

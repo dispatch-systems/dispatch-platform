@@ -1,11 +1,11 @@
 use crate::collection::registry::Provider;
 use crate::{
-    Error, Result,
+    Code, Error, Result,
     accounts::{
         Auth, Context,
         api::{
             requests::DspSetupRequest,
-            types::{Dsp, DspProfile, DspSummary, DspSummaryLegacy, Member},
+            types::{Dsp, DspProfile, DspSummary, Member},
         },
     },
     collection::api::types::ConnectionStatus,
@@ -26,8 +26,8 @@ use std::collections::HashMap;
 /// Marks a DSP's database as holding its people: set when it is made, and once theirs move
 /// into it.
 pub(crate) const DIRECTORY: &str = "accounts.directory";
-const INSERT_DSP: &str = "INSERT INTO dsps(id,name,environment,status,timezone,permanent,created_at) \
-    VALUES (?,?,?,'provisioning',?,?,?)";
+const INSERT_DSP: &str = "INSERT INTO dsps(id,name,environment,status,timezone,permanent,created_at,\
+    custom_id) VALUES (?,?,?,'provisioning',?,?,?,?)";
 // Who owns a DSP, from its directory: an active owner, else whoever holds the newest open
 // owner invitation.
 const OWNER_EMAIL: &str = "SELECT MIN(u.email) FROM memberships o JOIN users u ON u.id=o.user_id \
@@ -89,6 +89,12 @@ impl Store {
             .one_as("SELECT * FROM dsps WHERE id=?", [id])?
             .ok_or_else(|| Error::new("dsp_not_found", 404))
     }
+    /// Open views sign the DSP revision, so moving it on makes members pick up a change at once.
+    pub(crate) fn expire_views(&self, dsp: &str) -> Result<()> {
+        self.platform
+            .exec("UPDATE dsps SET revision=revision+1 WHERE id=?", [dsp])?;
+        Ok(())
+    }
     /// The DSP of this environment whose address has short code `code`, if any has.
     pub fn dsp_at(&self, code: &str) -> Result<Option<Dsp>> {
         self.platform.one_as(
@@ -96,11 +102,20 @@ impl Store {
             params![code.to_ascii_lowercase(), self.config.environment],
         )
     }
+    /// The DSP of this environment whose custom ID is `owner`, which owns the custom features
+    /// in `features/custom/<owner>/`.
+    pub fn dsp_owning(&self, owner: &str) -> Result<Option<Dsp>> {
+        self.platform.one_as(
+            "SELECT * FROM dsps WHERE custom_id=? AND environment=?",
+            params![owner, self.config.environment],
+        )
+    }
     /// Gives a DSP the short code `code`, which then names its address: letters and digits,
     /// free, and not kept for the platform's own addresses. Its abbreviation is the code.
     pub fn set_code(&self, id: &str, code: &str) -> Result<String> {
         let code = code.trim().to_ascii_lowercase();
         ensure(short_code(&code), "invalid_short_code", 400)?;
+        self.ensure_not_deleting(id)?;
         ensure(
             !self.config.reserved_code(&code)
                 && self.platform.count(
@@ -116,6 +131,52 @@ impl Store {
         )?;
         self.set_profile(id, json!({"abbreviation": code.to_ascii_uppercase()}))?;
         Ok(code)
+    }
+    /// Gives a DSP the custom ID `owner` in place of the random one it was made with, so it owns
+    /// the custom features in `features/custom/<owner>/`: letters and digits, as a short code
+    /// is, and free. Never in Production, where a DSP's ID stays the one it was made with; off
+    /// it, the demo DSPs and tests take known IDs, and a Dev DSP the ID of the Production DSP it
+    /// stands in for. Refused as `custom_feature_transfer_required` while a custom feature
+    /// belongs to the ID it has, which would leave that feature's data.
+    pub fn set_custom_id(&self, id: &str, owner: &str) -> Result<String> {
+        ensure(
+            !self.config.environment.is_production(),
+            "custom_id_fixed",
+            403,
+        )?;
+        let owner = owner.trim().to_ascii_lowercase();
+        ensure(short_code(&owner), "invalid_custom_id", 400)?;
+        self.ensure_not_deleting(id)?;
+        let before = self.find_dsp(id)?.custom_id;
+        let owns = |owner: Option<&str>| {
+            registry()
+                .features
+                .iter()
+                .any(|feature| feature.owner.is_some() && feature.owner == owner)
+        };
+        ensure(
+            before.as_deref() == Some(owner.as_str()) || !owns(before.as_deref()),
+            "custom_feature_transfer_required",
+            409,
+        )?;
+        ensure(
+            self.platform.count(
+                "SELECT count(*) FROM dsps WHERE custom_id=? AND id<>?",
+                [owner.as_str(), id],
+            )? == 0,
+            "custom_id_taken",
+            409,
+        )?;
+        self.platform.exec(
+            "UPDATE dsps SET custom_id=?,revision=revision+1 WHERE id=?",
+            [owner.as_str(), id],
+        )?;
+        // Its custom features' tables and collectors, which it has from now on.
+        if owns(Some(owner.as_str())) {
+            self.migrate_dsp(id)?;
+            self.open_collectors(id)?;
+        }
+        Ok(owner)
     }
     /// Whether `code` is free for a DSP to take as its short code.
     pub fn code_available(&self, code: &str) -> Result<bool> {
@@ -203,12 +264,22 @@ impl Store {
         Ok(dsps.into_iter().map(|(id,)| id).collect())
     }
     pub fn new_dsp(&self, name: &str, timezone: &str, actor: &str, permanent: bool) -> Result<Dsp> {
+        self.new_dsp_as(&crypto::id("dsp")?, name, timezone, actor, permanent)
+    }
+    /// The same, under the ID `id`, as the development fixtures give theirs.
+    pub fn new_dsp_as(
+        &self,
+        id: &str,
+        name: &str,
+        timezone: &str,
+        actor: &str,
+        permanent: bool,
+    ) -> Result<Dsp> {
         ensure(
-            timezone.parse::<chrono_tz::Tz>().is_ok(),
+            crate::foundation::clock::zone(timezone).is_ok(),
             "invalid_timezone",
             400,
         )?;
-        let id = crypto::id("dsp")?;
         self.platform.exec(
             INSERT_DSP,
             params![
@@ -217,19 +288,20 @@ impl Store {
                 self.config.environment,
                 timezone,
                 permanent,
-                iso()
+                iso(),
+                crypto::custom_id()?
             ],
         )?;
-        self.seed_features(&id)?;
-        self.provision(&id)?;
-        self.audit(Some(actor), Some(&id), "dsp.created", "")?;
-        self.find_dsp(&id)
+        self.seed_features(id)?;
+        self.provision(id)?;
+        self.audit(Some(actor), Some(id), "dsp.created", "")?;
+        self.find_dsp(id)
     }
     pub fn provision(&self, id: &str) -> Result<()> {
         let dsp = self.find_dsp(id)?;
         ensure(
             [DspStatus::Provisioning, DspStatus::Failed].contains(&dsp.status),
-            "dsp_already_initialized",
+            Code::DspAlreadyInitialized.as_str(),
             409,
         )?;
         let result = (|| {
@@ -240,9 +312,8 @@ impl Store {
             drop(people);
             self.initialize_collectors(id)?;
             for provider in Provider::all() {
-                provider.collector().provision(self, id, &dsp.timezone)?;
+                provider.collector().provision(self, id)?;
             }
-            self.initialize_schedules(id)?;
             self.platform
                 .exec("UPDATE dsps SET status='active' WHERE id=?", [id])?;
             Ok(())
@@ -270,31 +341,25 @@ impl Store {
         for dsp in rows {
             // A DSP still being provisioned, or that failed to be, has no directory yet.
             let opened = [DspStatus::Active, DspStatus::Suspended].contains(&dsp.status);
-            let mut legacy = DspSummaryLegacy {
-                member_role: None,
-                owner_email: None,
-                platform_email: dsp.permanent.then(|| platform_email.clone()).flatten(),
-                invite_email: None,
-            };
+            let (mut owner_email, mut invite_email, mut member_role) = (None, None, None);
             let mut members = 0;
             if opened {
                 let people = self.dsp(&dsp.id)?;
                 let owner: Option<(Option<String>,)> = people.one_as(OWNER_EMAIL, [&dsp.id])?;
-                legacy.owner_email = owner.and_then(|(email,)| email);
+                owner_email = owner.and_then(|(email,)| email);
                 let invite: Option<(String,)> =
                     people.one_as(INVITE_EMAIL, params![dsp.id, now()])?;
-                legacy.invite_email = invite.map(|(email,)| email);
+                invite_email = invite.map(|(email,)| email);
                 members =
                     people.count("SELECT count(*) FROM memberships WHERE dsp_id=?", [&dsp.id])?;
                 if !platform {
-                    legacy.member_role = self.grant(&a.user.id, &dsp.id)?.map(|grant| grant.name);
+                    member_role = self.grant(&a.user.id, &dsp.id)?.map(|grant| grant.name);
                 }
             }
-            let owner = legacy
-                .owner_email
+            let owner = owner_email
                 .as_deref()
-                .or(legacy.platform_email.as_deref());
-            let invite = legacy.invite_email.as_deref();
+                .or(platform_email.as_deref().filter(|_| dsp.permanent));
+            let invite = invite_email.as_deref();
             let owner_status = if owner.is_some() {
                 OwnerStatus::Active
             } else if invite.is_some() {
@@ -304,16 +369,25 @@ impl Store {
             };
             // A member's list never names what is hidden from them, nor what is in beta there
             // unless they test it.
+            let stored = self.stored_features(&dsp)?;
             let features = if platform {
-                self.features(&dsp.id)?
+                stored.features()
             } else {
                 let tester = opened && self.beta_tester(&dsp.id, &a.user.id)?;
-                self.shown_features(&dsp.id, tester)?
+                stored.shown(tester)
             };
+            let private: Vec<_> = crate::tenancy::catalog::catalog()
+                .iter()
+                .filter(|feature| {
+                    feature.owner.is_some() && feature.owner == dsp.custom_id.as_deref()
+                })
+                .map(|feature| feature.id.to_owned())
+                .collect();
             let mut summary = DspSummary {
+                custom_features: (!private.is_empty()).then_some(private),
                 features,
                 members,
-                profile: profile_default(),
+                profile: DspProfile::default(),
                 owner_email: owner.or(invite).map(str::to_owned),
                 owner_status,
                 connections: std::collections::BTreeMap::new(),
@@ -322,12 +396,11 @@ impl Store {
                 role: if platform {
                     Some("platform_owner".to_owned())
                 } else {
-                    legacy.member_role.clone()
+                    member_role
                 },
                 dsp,
-                legacy,
             };
-            if [DspStatus::Active, DspStatus::Suspended].contains(&summary.dsp.status) {
+            if opened {
                 let id = &summary.dsp.id;
                 summary.profile = self.profile(id)?;
                 for provider in Provider::all() {
@@ -341,7 +414,13 @@ impl Store {
                     }
                 }
                 // The latest collection any keeper knows of.
-                for keeper in registry().keepers() {
+                let owner = self.feature_owner(id)?;
+                for keeper in registry()
+                    .features
+                    .iter()
+                    .filter(|feature| feature.belongs_to(owner.as_deref()))
+                    .flat_map(|feature| feature.keeps)
+                {
                     let collected = keeper.last_collected(self, id)?;
                     summary.last_collection = summary.last_collection.take().max(collected);
                 }
@@ -378,8 +457,7 @@ impl Store {
                 "dsp.ai_support_hidden"
             };
             self.audit(Some(actor), Some(id), action, "")?;
-            self.platform
-                .exec("UPDATE dsps SET revision=revision+1 WHERE id=?", [id])?;
+            self.expire_views(id)?;
             Ok(())
         })?;
         Ok(profile)
@@ -416,7 +494,7 @@ impl Store {
             !name.trim().is_empty()
                 && name.len() <= 256
                 && !name.chars().any(char::is_control)
-                && timezone.parse::<chrono_tz::Tz>().is_ok()
+                && crate::foundation::clock::zone(timezone).is_ok()
                 && (abbreviation.is_empty()
                     || crate::foundation::validate::token(abbreviation, 32))
                 && (station.is_empty()
@@ -502,7 +580,7 @@ impl Store {
         ensure(
             !name.trim().is_empty()
                 && name.chars().count() <= 100
-                && timezone.parse::<chrono_tz::Tz>().is_ok()
+                && crate::foundation::clock::zone(timezone).is_ok()
                 && station_code.is_none_or(|code| {
                     (3..=8).contains(&code.len())
                         && code
@@ -655,7 +733,7 @@ impl Store {
                 Some(&name.0),
                 &[(
                     "role",
-                    Some(self.role(dsp, &current.id)?.name),
+                    Some(current.name),
                     next.as_ref().map(|next| next.name.clone()),
                 )],
                 Some(("member", user)),
@@ -663,8 +741,7 @@ impl Store {
             if next.is_none() {
                 self.delete_account(dsp, user)?;
             }
-            self.platform
-                .exec("UPDATE dsps SET revision=revision+1 WHERE id=?", [dsp])?;
+            self.expire_views(dsp)?;
             Ok(())
         })
     }
@@ -678,26 +755,36 @@ impl Store {
         people.exec("DELETE FROM sessions WHERE user_id=?", [user])?;
         people.exec("DELETE FROM resets WHERE user_id=?", [user])?;
         settings::forget_member(&people, user)?;
+        people.exec("DELETE FROM member_preferences WHERE user_id=?", [user])?;
+        // Where a release before kept how they arranged the sidebar.
+        people.exec(
+            "DELETE FROM settings WHERE key=?",
+            [format!("sidebar:{user}")],
+        )?;
         // Every invitation must name an existing sender, so the ones they sent go too.
         people.exec("DELETE FROM invitations WHERE created_by=?", [user])?;
         people.exec("DELETE FROM users WHERE id=?", [user])?;
+        self.forget_linked_member(dsp, user)?;
+        // What a feature keeps of them outside the DSP's own database goes with them.
+        let owner = self.feature_owner(dsp)?;
+        for forget in registry()
+            .features
+            .iter()
+            .filter(|f| f.belongs_to(owner.as_deref()))
+            .filter_map(|f| f.deleting.forget_member)
+        {
+            forget(self, dsp, user)?;
+        }
         Ok(())
     }
 }
-pub fn profile_default() -> DspProfile {
-    DspProfile::default()
-}
-
 /// Fails unless the platform lists the DSP, for an operator command run beside the
 /// server: it reads the platform's database read-only and changes nothing.
 pub fn ensure_listed(config: &Config, id: &str) -> Result<()> {
     let path = config.platform().join("accounts.sqlite");
     ensure(path.is_file(), "platform_not_initialized", 404)?;
     db::private_file(&path, false)?;
-    let platform = db::Db(rusqlite::Connection::open_with_flags(
-        path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )?);
+    let platform = db::Db(db::read_only(path)?);
     ensure(
         platform
             .one("SELECT id FROM dsps WHERE id=?", [id])?
@@ -706,3 +793,7 @@ pub fn ensure_listed(config: &Config, id: &str) -> Result<()> {
         404,
     )
 }
+
+#[cfg(test)]
+#[path = "../tests/backend/dsps.rs"]
+mod tests;

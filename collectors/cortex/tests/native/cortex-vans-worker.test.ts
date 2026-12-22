@@ -7,20 +7,28 @@ import type { AddressInfo } from 'node:net';
 import { fixture, until } from '../../../../core/shell/tests/support/support.js';
 import { collectNow } from '../../../../core/collection/tests/support/collect.js';
 import { fileContainsAny } from '../../../../core/shell/tests/support/files.js';
+import { connectCortex } from '../support/connect.js';
 
 // What only the collected vans carry, so any copy of them outside their database shows.
 const NAME = 'VanMarker 214';
 const PLATE = 'VANMARK01';
 
 // The real Rust driver against a staged Cortex: a vans job starts from the session the
-// connection's sign-in kept, checked over HTTP with no page rendered, reads the company list
+// connection's sign-in saved, checked over HTTP with no browser started, reads the company list
 // once, in that check, reads the fleet's two pages over HTTP with every status, and leaves
-// nothing outside Vans' database.
+// nothing outside Vans' database; a roster job reads the company list once too.
 test(
-  'Cortex BrowserOS collects the fleet from the saved session, rendering no page, in two pages, reading the companies once',
+  'Cortex BrowserOS collects the fleet in two pages and the roster from the saved session, starting no browser, reading the companies once',
   { skip: process.env.DISPATCH_TEST_NATIVE !== '1', timeout: 300000 },
   async (t) => {
-    const seen = { companies: 0, consoles: 0, fleet: [] as URL[], landings: 0, signIns: 0 };
+    const seen = {
+      companies: 0,
+      consoles: 0,
+      fleet: [] as URL[],
+      landings: 0,
+      roster: [] as URL[],
+      signIns: 0,
+    };
     const van = (vin: string, name: string, status: string) => ({
       vin,
       dspVehicleId: name,
@@ -106,6 +114,20 @@ test(
               },
             });
       }
+      if (url.pathname === '/workforce/api/v1/fetchDSPAssociates') {
+        if (!authenticated) {
+          res.writeHead(401);
+          return res.end();
+        }
+        seen.roster.push(url);
+        const listed = url.searchParams.get('operationalStatuses') === 'ACTIVE,INACTIVE';
+        const row = { transporter_id: 'A1', full_name: 'Roster One', operational_status: 'ACTIVE' };
+        return json({
+          tableData: {
+            'dsp-associates-table-data': { rows: listed ? [JSON.stringify(row)] : [] },
+          },
+        });
+      }
       res.writeHead(404);
       res.end();
     });
@@ -123,39 +145,25 @@ test(
     });
     t.after(f.close);
     const owner = await f.client();
-    const dsp = owner.session.dsps.find((d: any) => d.name === 'Northline Logistics');
-    await owner.select(dsp.id);
-    assert.equal(
-      (
-        await owner.post('/api/dsp/profile', {
-          name: 'Northline Logistics',
-          abbreviation: 'NLL',
-          stationCode: 'TST1',
-          timezone: 'America/Los_Angeles',
-        })
-      ).status,
-      200,
-    );
-    await owner.select(dsp.id);
-    const saved = await owner.post('/api/dsp/connections/cortex', {
-      username: 'fixture@example.test',
-      password: 'fixture-password',
-    });
-    assert.equal(saved.value.status, 'ready', saved.body);
+    const dsp = await connectCortex(owner, 'America/Los_Angeles');
     const collect = (requestId: string) => collectNow(owner, 'vans', requestId, 120000);
     // The first job may go on in the browser the connection signed in with.
     await collect('fleet-1');
     assert.ok(seen.landings > 0, 'The sign-in on the page rendered the console');
 
-    // The next job's new browser starts from the session its profile kept, checked over HTTP:
-    // the console page read once with no page rendered and no sign-in, and the check's
-    // company list serving the collection too.
+    // The next job starts from the session the sign-in saved, checked over HTTP with no
+    // browser: the console page read once with no sign-in, and the check's company list
+    // serving the collection too.
     const before = { ...seen, fleet: seen.fleet.length };
-    await collect('fleet-2');
+    const [queued] = await collect('fleet-2');
     assert.equal(seen.signIns, before.signIns);
     assert.equal(seen.landings, before.landings);
     assert.equal(seen.consoles, before.consoles + 1);
     assert.equal(seen.companies, before.companies + 1);
+    // Vans lists no jobs of its own: the platform's list holds every DSP's.
+    const job = (await owner.read('/api/platform/jobs')).find((j: any) => j.id === queued.id);
+    assert.equal(job.metrics.at(-1).savedSession, 'browserless');
+    assert.equal(job.metrics.at(-1).memorySamples, 0, 'No browser ran to be measured');
     const pages = seen.fleet.slice(before.fleet);
     assert.deepEqual(
       pages.map((url) => [
@@ -179,6 +187,26 @@ test(
       { vin: '3C6LRVDG0ME000301', name: 'Rental 301', status: 'INACTIVE', listed: 1 },
       { vin: '7FCTGAAA1NN000214', name: NAME, status: 'ACTIVE', listed: 1 },
     ]);
+
+    // A roster job also reads the company list in its check alone, then the company's roster
+    // and everyone it offboarded, the two asked for together, so in either order.
+    const roster = { ...seen, roster: seen.roster.length };
+    await collectNow(owner, 'associates', 'roster-1', 120000);
+    assert.equal(seen.signIns, roster.signIns);
+    assert.equal(seen.companies, roster.companies + 1);
+    assert.deepEqual(
+      seen.roster
+        .slice(roster.roster)
+        .map((url) => [
+          url.searchParams.get('companyId'),
+          url.searchParams.get('operationalStatuses'),
+        ])
+        .sort(([, a], [, b]) => String(a).localeCompare(String(b))),
+      [
+        ['company-1', 'ACTIVE,INACTIVE'],
+        ['company-1', 'OFFBOARDED'],
+      ],
+    );
 
     // Everything collected lives in Vans' database alone: no browser run is left, and no
     // other file holds any of it, in any encoding a browser stores text.

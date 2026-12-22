@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /** A crate of the Rust workspace: its directory, its package's name and its features. */
-export type WorkspaceCrate = { dir: string; name: string; features: string[] };
+type WorkspaceCrate = { dir: string; name: string; features: string[] };
 
 /** Each [table] of a Cargo.toml with the keys written under it; enough for names and features. */
 function tables(text: string) {
@@ -41,7 +41,7 @@ export function workspaceCrates(root: string): WorkspaceCrate[] {
       [''],
     );
   const members = [...list.matchAll(/"([^"]+)"/g)].flatMap(([, member]) => matching(member!));
-  return members
+  return [...new Set(members)]
     .filter((dir) => fs.existsSync(path.join(root, dir, 'Cargo.toml')))
     .map((dir) => {
       const text = read(`${dir}/Cargo.toml`);

@@ -1,5 +1,5 @@
 //! A whole read of a day that another feature collected itself, saved into historical route
-//! data as the standard collection saves its own: staged one itinerary at a time, then the
+//! data as the standard collection saves its own: staged a few itineraries at a time, then the
 //! day's read if it was collected later than the one the day has.
 use super::{
     COLLECTION, DOMAIN, RoutesStore,
@@ -60,7 +60,7 @@ impl Drop for Saving {
 /// data under `key`, as the standard collection saves a job's: its two lists and every
 /// itinerary they list, checked whole against what a job reading that day in its mode asks of
 /// the DSP's station, in the scope its days were read in, before anything is written, then
-/// staged one itinerary at a time. It becomes the day's read only if it was collected (its
+/// staged a few itineraries at a time. It becomes the day's read only if it was collected (its
 /// `finished_at`) later than the one the day has, replacing it whole, but for the phones the one it
 /// replaces stored for its itineraries that it shows none for (`work_phones`); an earlier read
 /// changes nothing and is swept. Once it's the day's read it tells Driver Match of its drivers
@@ -75,7 +75,8 @@ impl Drop for Saving {
 /// snapshot of another day than it was then (`routes_day_not_available`); a DSP without a station
 /// (`routes_station_required`); a capture that isn't one of its station's day in that scope
 /// as listed (`routes_scope_mismatch`, `routes_capture_invalid`, `routes_source_too_large`);
-/// and saving while Routes is off for the DSP (`routes_off`).
+/// saving while Routes is off for the DSP (`routes_off`); and publishing while the DSP is not
+/// active (`dsp_unavailable`).
 pub async fn save_day(state: &Arc<State>, dsp: &str, key: &str, capture: Capture) -> Result<bool> {
     save_keeping(state, dsp, key, capture, Stored::default()).await
 }
@@ -128,7 +129,7 @@ pub(super) async fn save_keeping(
         let staged = stage_capture(state, dsp, key, request, capture, on.clone()).await?;
         let (d, k) = (dsp.to_owned(), key.to_owned());
         let current = state
-            .run_scoped(dsp, DOMAIN, move |db| {
+            .run_serving(dsp, DOMAIN, move |db| {
                 on(db)?;
                 publish_day(&*db.routes_db(&d)?, &k, &staged, stored)
             })

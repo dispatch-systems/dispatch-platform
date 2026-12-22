@@ -1,10 +1,15 @@
 //! What a routes collection reads from Cortex: a day's route list, the newer routes
 //! page's list and every itinerary, each kept as Amazon sent it.
 use crate::discovery::{CollectionRequest, Discovery, Scope};
-use chrono::NaiveDate;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use dispatch_core::{Error, Result, db::now, ensure, text_enum};
+use flate2::{read::GzDecoder, write::GzEncoder};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::{
+    io::{Read, Write},
+    sync::Arc,
+};
 
 pub const JOB_KIND: &str = "cortex.routes.collect";
 /// Itineraries a day may list, well above any station seen.
@@ -68,8 +73,7 @@ impl Request {
         if !Self::is(value) {
             return Ok(None);
         }
-        let request: Self =
-            serde_json::from_value(value.clone()).map_err(|_| Error::new("invalid_input", 400))?;
+        let request: Self = dispatch_core::foundation::wire::request(value)?;
         request.validate()?;
         Ok(Some(request))
     }
@@ -110,14 +114,96 @@ impl Request {
     }
 }
 
-/// One driver's itinerary as the detail API answered, kept as the JSON text it came
-/// as: a day holds tens of megabytes, which parsed trees would multiply.
+/// One driver's itinerary as the detail API answered.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ItineraryCapture {
     pub id: String,
     pub transporter_id: String,
-    pub detail: String,
+    pub detail: Detail,
+}
+/// An itinerary's response, kept gzip-compressed, as Amazon sent it or as it is stored: a
+/// day's are tens of megabytes as text and a few compressed, so each is text only while
+/// something reads it. Outside this process it is its JSON text; a job carries it to its
+/// keeper compressed (`Capture::carried`), and it reads from either.
+#[derive(Clone, Debug)]
+pub struct Detail {
+    /// Shared, so a reader that keeps a settled route's for its next read copies nothing.
+    gzip: Arc<[u8]>,
+    /// How long its text is.
+    bytes: usize,
+}
+impl Detail {
+    /// `text`, compressed here.
+    pub fn of_text(text: &str) -> Result<Self> {
+        let mut encoder = GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(text.as_bytes())?;
+        Ok(Self {
+            gzip: encoder.finish()?.into(),
+            bytes: text.len(),
+        })
+    }
+    /// A response already compressed, whose text is `bytes` long.
+    pub fn of_gzip(gzip: Vec<u8>, bytes: usize) -> Self {
+        Self {
+            gzip: gzip.into(),
+            bytes,
+        }
+    }
+    /// How long its text is.
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+    /// It compressed, as it is stored.
+    pub fn gzip(&self) -> &[u8] {
+        &self.gzip
+    }
+    /// Its JSON text, no longer than it says it is. One that does not inflate fails as any
+    /// stored response that does not (`operation_failed`).
+    pub fn text(&self) -> Result<String> {
+        let mut text = Vec::new();
+        GzDecoder::new(&*self.gzip)
+            .take(self.bytes as u64 + 1)
+            .read_to_end(&mut text)?;
+        ensure(text.len() == self.bytes, "routes_capture_invalid", 502)?;
+        String::from_utf8(text).map_err(|_| Error::new("routes_capture_invalid", 502))
+    }
+}
+impl Serialize for Detail {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        let text = self.text().map_err(serde::ser::Error::custom)?;
+        serializer.serialize_str(&text)
+    }
+}
+impl<'de> Deserialize<'de> for Detail {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Read {
+            Text(String),
+            Carried(Carried),
+        }
+        match Read::deserialize(deserializer)? {
+            Read::Text(text) => Self::of_text(&text).map_err(serde::de::Error::custom),
+            Read::Carried(Carried { gzip, bytes }) => STANDARD
+                .decode(gzip)
+                .map(|gzip| Self::of_gzip(gzip, bytes))
+                .map_err(serde::de::Error::custom),
+        }
+    }
+}
+/// A response as a job carries it: compressed as it is held, in base64, and how long its
+/// text is.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Carried {
+    gzip: String,
+    bytes: usize,
 }
 /// A day's routes as collected, before they are stored: the two lists and every
 /// itinerary, each as Amazon sent it.
@@ -133,6 +219,46 @@ pub struct Capture {
     pub summaries: Value,
     pub route_summaries: Value,
     pub itineraries: Vec<ItineraryCapture>,
+}
+impl Capture {
+    /// The capture as a job carries it to its keeper, within this process: as it serializes,
+    /// but with each itinerary's response compressed as it is held, never inflated to its text
+    /// only to be compressed again where it's read.
+    pub fn carried(self) -> Result<Value> {
+        let details: Vec<Value> = self
+            .itineraries
+            .iter()
+            .map(|itinerary| {
+                serde_json::to_value(Carried {
+                    gzip: STANDARD.encode(itinerary.detail.gzip()),
+                    bytes: itinerary.detail.bytes(),
+                })
+            })
+            .collect::<std::result::Result<_, _>>()?;
+        // Everything else as it serializes, each response left out for the one above.
+        let none = Detail::of_text("")?;
+        let listed = Self {
+            itineraries: self
+                .itineraries
+                .into_iter()
+                .map(|itinerary| ItineraryCapture {
+                    detail: none.clone(),
+                    ..itinerary
+                })
+                .collect(),
+            ..self
+        };
+        let mut carried = serde_json::to_value(listed)?;
+        for (itinerary, detail) in carried["itineraries"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .zip(details)
+        {
+            itinerary["detail"] = detail;
+        }
+        Ok(carried)
+    }
 }
 /// Only what validation reads of an itinerary: whose it is and how many stops and
 /// tasks it has, without building the rest of its tree.
@@ -184,9 +310,17 @@ impl Capture {
         let mut total = add_capture_bytes(0, serde_json::to_vec(&self.summaries)?.len())?;
         total = add_capture_bytes(total, serde_json::to_vec(&self.route_summaries)?.len())?;
         for itinerary in &self.itineraries {
-            total = add_capture_bytes(total, itinerary.detail.len())?;
+            total = add_capture_bytes(total, itinerary.detail.bytes())?;
         }
         Ok(())
+    }
+    /// The capture, once `validate` passes it against `request`, checked away from the threads
+    /// serving requests: the checks inflate and read every itinerary.
+    pub async fn checked(self, request: &Request) -> Result<Self> {
+        let request = request.clone();
+        tokio::task::spawn_blocking(move || self.validate(&request).map(|()| self))
+            .await
+            .map_err(|_| Error::new("routes_capture_invalid", 502))?
     }
     pub fn validate(&self, request: &Request) -> Result<()> {
         request.validate()?;
@@ -225,7 +359,7 @@ impl Capture {
                 "routes_scope_mismatch",
                 502,
             )?;
-            let outline: Outline = serde_json::from_str(&captured.detail)
+            let outline: Outline = serde_json::from_str(&captured.detail.text()?)
                 .map_err(|_| Error::new("routes_capture_invalid", 502))?;
             let stops = outline.details.stops.unwrap_or_default();
             ensure(
@@ -273,12 +407,8 @@ pub(super) fn fixture_in(request: &Request, scope: &Scope) -> Result<Capture> {
     request.scope_request().validate_scope(scope)?;
     let started_at = now();
     let scope = scope.clone();
-    let midnight = NaiveDate::parse_from_str(&request.date, "%Y-%m-%d")
-        .map_err(|_| Error::new("invalid_date", 400))?
-        .and_hms_opt(8, 0, 0)
-        .unwrap()
-        .and_utc()
-        .timestamp_millis();
+    let day = dispatch_core::foundation::clock::date(&request.date)?;
+    let midnight = dispatch_core::foundation::clock::utc(day.at(8, 0, 0, 0));
     let hour = 3_600_000;
     let drivers = [
         ("driver-1", "Fixture", "Driver", "CX101", "12065550190"),
@@ -367,7 +497,8 @@ pub(super) fn fixture_in(request: &Request, scope: &Scope) -> Result<Capture> {
             ItineraryCapture {
                 id: id.clone(),
                 transporter_id: (*transporter).into(),
-                detail: json!({"itineraryDetails":{"itineraryId":id,"transporterId":transporter,"transporterName":"Fixture Driver",
+                detail: Detail::of_text(
+                    &json!({"itineraryDetails":{"itineraryId":id,"transporterId":transporter,"transporterName":"Fixture Driver",
                     "serviceAreaId":scope.service_area_id,"companyId":scope.provider,"localDate":[2026,9,25],"routeCode":route,
                     "executionStatus":"COMPLETE","progressStatus":"ON_TIME","itineraryStartTime":midnight + 10 * 60_000,
                     "plannedDepartureTime":midnight,"sessionEndTime":midnight + 8 * hour,"routeCreationTime":midnight - 6 * hour,
@@ -382,6 +513,8 @@ pub(super) fn fixture_in(request: &Request, scope: &Scope) -> Result<Capture> {
                     "addresses":addresses,"transporters":[transporters[i].clone()],"companies":companies,
                     "itineraryPartners":null,"routePauseStatus":null})
                 .to_string(),
+                )
+                .expect("a fixture itinerary compresses"),
             }
         })
         .collect();

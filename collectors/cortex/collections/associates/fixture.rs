@@ -25,15 +25,20 @@ pub fn fixture(request: &Request) -> Result<Capture> {
     let started_at = now();
     let mut associates = Vec::new();
     let mut photos = Vec::new();
-    for (index, (id, name, status, roles)) in ROSTER.iter().enumerate() {
+    let extra = super::super::extra_drivers();
+    let drivers = extra
+        .iter()
+        .map(|(id, name)| (id.as_str(), name.as_str(), "ACTIVE", "Driver"));
+    for (index, (id, name, status, roles)) in ROSTER.into_iter().chain(drivers).enumerate() {
+        let missing = matches!(name, "Devon Hill" | "Pat Baker");
         let address = format!("/workforce/api/v1/fetchDAPhoto?associate={id}");
         let email = format!("{}@example.com", name.to_lowercase().replace(' ', "."));
         let row = json!({
             "transporter_id": id,
             "full_name": name,
             "email_address": email,
-            "personal_phone_number": format!("+1612555{:04}", 100 + index),
-            "work_phone_number": if index % 3 == 0 { String::new() } else { format!("+1651555{:04}", 100 + index) },
+            "personal_phone_number": if missing { String::new() } else { format!("+1612555{:04}", 100 + index) },
+            "work_phone_number": if missing || index % 3 == 0 { String::new() } else { format!("+1651555{:04}", 100 + index) },
             "operational_status": status,
             "roles": roles,
             "qualifications": if index % 2 == 0 { "CDV, EDV" } else { "CDV" },
@@ -60,6 +65,7 @@ pub fn fixture(request: &Request) -> Result<Capture> {
         associates,
         photos,
         photos_unchanged: Vec::new(),
+        photos_unserved: Vec::new(),
         photos_waiting: 0,
     };
     capture.validate(request)?;

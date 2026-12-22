@@ -6,7 +6,7 @@ use crate::{
     Result, artifact,
     io::{self, System},
     management, releases, require,
-    updater::{Environment, GH},
+    updater::{self, Environment, GH},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -31,7 +31,6 @@ struct Options {
     email: String,
     first: String,
     last: String,
-    provider: String,
     sandbox: Option<PathBuf>,
     archive: Option<PathBuf>,
     commit: Option<String>,
@@ -47,8 +46,7 @@ impl Options {
     }
     fn validate(&self) -> Result<()> {
         require(
-            self.root.file_name().and_then(|s| s.to_str())
-                == Some(if self.production { "public" } else { "live" }),
+            self.root.file_name().and_then(|s| s.to_str()) == Some(self.environment().root_name()),
             "Real environment root required",
         )?;
         let canonical = |address: &str| {
@@ -91,11 +89,6 @@ impl Options {
                 && self.first.chars().count() <= 100
                 && self.last.chars().count() <= 100,
             "Owner email, first and last names required",
-        )?;
-        require(
-            matches!(self.provider.as_str(), "native" | "fixture")
-                && (!self.production || self.provider == "native"),
-            "Invalid setup provider",
         )?;
         if let Some(path) = &self.sandbox {
             let metadata = path.symlink_metadata()?;
@@ -144,7 +137,6 @@ fn parse(args: &[String]) -> Result<Options> {
                 "--owner-email",
                 "--first-name",
                 "--last-name",
-                "--provider",
                 "--sandbox-executable",
                 "--artifact",
                 "--commit",
@@ -182,7 +174,6 @@ fn parse(args: &[String]) -> Result<Options> {
         email: required("--owner-email")?,
         first: required("--first-name")?,
         last: required("--last-name")?,
-        provider: values.get("--provider").cloned().unwrap_or("native".into()),
         sandbox: path("--sandbox-executable")?,
         archive: path("--artifact")?,
         commit: values.get("--commit").cloned(),
@@ -192,7 +183,7 @@ fn parse(args: &[String]) -> Result<Options> {
 pub fn run(args: &[String], system: &dyn System) -> Result<()> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!(
-            "host setup <dev|production> --root PATH --origin HTTPS_ORIGIN --invite-origin HTTPS_ORIGIN --dsp-origin 'https://{{code}}.DOMAIN' --owner-email EMAIL --first-name NAME --last-name NAME [--provider native|fixture] [--sandbox-executable PATH] [--artifact ARCHIVE --commit SHA --version VERSION]"
+            "host setup <dev|production> --root PATH --origin HTTPS_ORIGIN --invite-origin HTTPS_ORIGIN --dsp-origin 'https://{{code}}.DOMAIN' --owner-email EMAIL --first-name NAME --last-name NAME [--sandbox-executable PATH] [--artifact ARCHIVE --commit SHA --version VERSION]"
         );
         return Ok(());
     }
@@ -261,29 +252,7 @@ fn prepare(options: &Options, system: &dyn System) -> Result<transaction::Journa
                 && git(&["status", "--porcelain"])?.is_empty(),
             "Clean Dev checkout on main required",
         )?;
-        let origin = git(&["remote", "get-url", "origin"])?;
-        require(
-            crate::REPOSITORIES.iter().any(|name| {
-                origin == format!("https://github.com/{name}.git")
-                    || origin == format!("git@github.com:{name}.git")
-            }),
-            "Unexpected repository origin",
-        )?;
-        require(
-            git(&[
-                "ls-tree",
-                "-r",
-                "--name-only",
-                "HEAD",
-                "--",
-                "config",
-                "data",
-                "dsps",
-                ".platform.lock",
-            ])?
-            .is_empty(),
-            "Dev source must not contain private environment paths",
-        )?;
+        updater::check_checkout(&git)?;
         git(&["fetch", "origin", "main"])?;
         let commit = git(&["rev-parse", "HEAD"])?;
         require(
@@ -349,7 +318,6 @@ fn prepare(options: &Options, system: &dyn System) -> Result<transaction::Journa
     )?;
     let mut env: BTreeMap<String, String> = [
         ("NODE_ENV", "production"),
-        ("DISPATCH_STANDALONE", "1"),
         (
             "DISPATCH_ENVIRONMENT",
             if options.production {
@@ -359,7 +327,7 @@ fn prepare(options: &Options, system: &dyn System) -> Result<transaction::Journa
             },
         ),
         ("DISPATCH_TRUSTED_PROXY", "cloudflare"),
-        ("DISPATCH_PROVIDER_MODE", &options.provider),
+        ("DISPATCH_PROVIDER_MODE", "native"),
         ("PORT", "5180"),
     ]
     .into_iter()

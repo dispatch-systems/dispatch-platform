@@ -1,5 +1,188 @@
 {
+  "automations": {
+    "directory": "features/automations",
+    "owner": null,
+    "collectors": [],
+    "depends_on": [],
+    "frontend": true,
+    "keeps": [],
+    "migrations": {},
+    "permissions": [
+      "automations.view",
+      "automations.manage"
+    ],
+    "slots": {
+      "audit": {
+        "areas": [
+          [
+            "automations.",
+            "schedules"
+          ]
+        ],
+        "names": false,
+        "subjects": []
+      },
+      "cached": [],
+      "commands": null,
+      "demo": true,
+      "domains": [
+        "automations"
+      ],
+      "integrations": [],
+      "live": [],
+      "maintenance": [
+        60
+      ],
+      "on": [],
+      "people": [],
+      "routes": [
+        "GET /api/dsp/automations",
+        "GET /api/dsp/automations/preview",
+        "GET /api/dsp/automations/{id}/runs",
+        "GET /api/dsp/automations/{id}/runs/{run}",
+        "POST /api/dsp/automations",
+        "POST /api/dsp/automations/test",
+        "POST /api/dsp/automations/test/employee",
+        "POST /api/dsp/automations/{id}/prepare",
+        "GET /api/dsp/automations/{id}/review",
+        "POST /api/dsp/automations/{id}/run",
+        "POST /api/dsp/automations/{id}/save",
+        "POST /api/dsp/automations/{id}/switch",
+        "POST /api/dsp/automations/{id}/delete"
+      ],
+      "exposes": [],
+      "env": [],
+      "settings": []
+    },
+    "switch": "automations",
+    "mandatory": false,
+    "tables": {
+      "dsp": [
+        "automations",
+        "automations_reviews",
+        "automations_runs",
+        "automations_texts"
+      ]
+    },
+    "subfeatures": []
+  },
+  "cjf87gqd_hr_line": {
+    "directory": "features/custom/cjf87gqd/hr_line",
+    "owner": "cjf87gqd",
+    "collectors": [],
+    "depends_on": [
+      "communications"
+    ],
+    "frontend": true,
+    "keeps": [],
+    "migrations": {},
+    "permissions": [
+      "cjf87gqd_hr_line.use",
+      "cjf87gqd_hr_line.phones"
+    ],
+    "slots": {
+      "audit": {
+        "areas": [
+          [
+            "cjf87gqd_hr_line.phones.",
+            "connections"
+          ]
+        ],
+        "names": false,
+        "subjects": []
+      },
+      "cached": [],
+      "commands": null,
+      "demo": false,
+      "domains": [],
+      "integrations": [],
+      "live": [],
+      "maintenance": [],
+      "on": [],
+      "people": [],
+      "routes": [
+        "GET /api/dsp/cjf87gqd-hr-line",
+        "GET /api/dsp/cjf87gqd-hr-line/waiting",
+        "GET /api/dsp/cjf87gqd-hr-line/updates",
+        "GET /api/dsp/cjf87gqd-hr-line/conversations",
+        "GET /api/dsp/cjf87gqd-hr-line/conversations/{id}",
+        "GET /api/dsp/cjf87gqd-hr-line/conversations/{id}/window",
+        "POST /api/dsp/cjf87gqd-hr-line/conversations/{id}/messages",
+        "POST /api/dsp/cjf87gqd-hr-line/conversations/{id}/messages/{message}/retry",
+        "POST /api/dsp/cjf87gqd-hr-line/conversations/{id}/done",
+        "POST /api/dsp/cjf87gqd-hr-line/conversations/{id}/typing",
+        "POST /api/dsp/cjf87gqd-hr-line/conversations/{id}/contact",
+        "POST /api/dsp/cjf87gqd-hr-line/conversations/{id}/block",
+        "POST /api/dsp/cjf87gqd-hr-line/conversations/{id}/unblock",
+        "POST /api/dsp/cjf87gqd-hr-line/texts/conversations",
+        "GET /api/dsp/cjf87gqd-hr-line/texts/contacts",
+        "GET /api/dsp/cjf87gqd-hr-line/texts/files/{id}",
+        "GET /api/dsp/cjf87gqd-hr-line/texts/files/{id}/preview",
+        "POST /api/dsp/cjf87gqd-hr-line/texts/files/{id}/fetch",
+        "POST /api/dsp/cjf87gqd-hr-line/texts/uploads",
+        "GET /api/dsp/cjf87gqd-hr-line/push",
+        "POST /api/dsp/cjf87gqd-hr-line/push",
+        "POST /api/dsp/cjf87gqd-hr-line/push/remove",
+        "GET /api/dsp/cjf87gqd-hr-line/phones",
+        "POST /api/dsp/cjf87gqd-hr-line/phones/pairing",
+        "GET /api/dsp/cjf87gqd-hr-line/phones/pairing/{id}",
+        "POST /api/dsp/cjf87gqd-hr-line/phones/{id}/rename",
+        "POST /api/dsp/cjf87gqd-hr-line/phones/{id}/remove"
+      ],
+      "exposes": [],
+      "env": [],
+      "settings": [
+        "cjf87gqd_hr_line.display"
+      ]
+    },
+    "switch": "cjf87gqd_hr_line",
+    "mandatory": false,
+    "tables": {},
+    "subfeatures": []
+  },
+  "cjf87gqd_legacy_tracker": {
+    "directory": "features/custom/cjf87gqd/legacy_tracker",
+    "owner": "cjf87gqd",
+    "collectors": [],
+    "depends_on": [
+      "conduct"
+    ],
+    "frontend": true,
+    "keeps": [],
+    "migrations": {},
+    "permissions": [],
+    "slots": {
+      "audit": {
+        "areas": [],
+        "names": false,
+        "subjects": []
+      },
+      "cached": [],
+      "commands": null,
+      "demo": false,
+      "domains": [],
+      "integrations": [],
+      "live": [],
+      "maintenance": [],
+      "on": [],
+      "people": [],
+      "routes": [
+        "GET /api/dsp/cjf87gqd-legacy-tracker"
+      ],
+      "exposes": [],
+      "env": [],
+      "settings": [
+        "cjf87gqd_legacy_tracker.general"
+      ]
+    },
+    "switch": "cjf87gqd_legacy_tracker",
+    "mandatory": false,
+    "tables": {},
+    "subfeatures": []
+  },
   "communications": {
+    "directory": "features/communications",
+    "owner": null,
     "collectors": [],
     "depends_on": [
       "slack"
@@ -41,7 +224,9 @@
         60,
         60,
         60,
+        60,
         3600,
+        60,
         60,
         3600,
         3600
@@ -54,69 +239,137 @@
       ],
       "people": [],
       "routes": [
+        "GET /api/dsp/dispatch-phone",
         "GET /api/dsp/communications",
+        "GET /api/dsp/dispatch-phone/waiting",
         "GET /api/dsp/communications/waiting",
+        "GET /api/dsp/dispatch-phone/updates",
         "GET /api/dsp/communications/updates",
+        "GET /api/dsp/dispatch-phone/conversations",
         "GET /api/dsp/communications/conversations",
+        "POST /api/dsp/dispatch-phone/conversations",
         "POST /api/dsp/communications/conversations",
+        "GET /api/dsp/dispatch-phone/conversations/{id}",
         "GET /api/dsp/communications/conversations/{id}",
+        "GET /api/dsp/dispatch-phone/conversations/{id}/window",
+        "GET /api/dsp/communications/conversations/{id}/window",
+        "GET /api/dsp/dispatch-phone/conversations/{id}/profile",
         "GET /api/dsp/communications/conversations/{id}/profile",
+        "POST /api/dsp/dispatch-phone/conversations/{id}/messages",
         "POST /api/dsp/communications/conversations/{id}/messages",
+        "GET /api/dsp/dispatch-phone/gifs",
         "GET /api/dsp/communications/gifs",
+        "GET /api/dispatch-phone/gifs/fixture/gifs/{list}",
         "GET /api/communications/gifs/fixture/gifs/{list}",
+        "POST /api/dispatch-phone/gifs/fixture/gifs/share/{slug}",
         "POST /api/communications/gifs/fixture/gifs/share/{slug}",
+        "GET /api/dispatch-phone/gifs/fixture/media/{name}",
         "GET /api/communications/gifs/fixture/media/{name}",
+        "POST /api/dsp/dispatch-phone/conversations/{id}/done",
         "POST /api/dsp/communications/conversations/{id}/done",
+        "POST /api/dsp/dispatch-phone/conversations/{id}/typing",
         "POST /api/dsp/communications/conversations/{id}/typing",
+        "POST /api/dsp/dispatch-phone/conversations/{id}/messages/{message}/retry",
         "POST /api/dsp/communications/conversations/{id}/messages/{message}/retry",
+        "POST /api/dsp/dispatch-phone/conversations/{id}/contact",
         "POST /api/dsp/communications/conversations/{id}/contact",
+        "POST /api/dsp/dispatch-phone/conversations/{id}/person",
         "POST /api/dsp/communications/conversations/{id}/person",
+        "POST /api/dsp/dispatch-phone/conversations/{id}/person/remove",
         "POST /api/dsp/communications/conversations/{id}/person/remove",
+        "POST /api/dsp/dispatch-phone/conversations/{id}/block",
         "POST /api/dsp/communications/conversations/{id}/block",
+        "POST /api/dsp/dispatch-phone/conversations/{id}/unblock",
         "POST /api/dsp/communications/conversations/{id}/unblock",
+        "POST /api/dsp/dispatch-phone/texts/conversations",
         "POST /api/dsp/communications/texts/conversations",
+        "GET /api/dsp/dispatch-phone/texts/contacts",
         "GET /api/dsp/communications/texts/contacts",
+        "GET /api/dsp/dispatch-phone/texts/people",
         "GET /api/dsp/communications/texts/people",
+        "GET /api/dsp/dispatch-phone/texts/files/{id}",
         "GET /api/dsp/communications/texts/files/{id}",
+        "GET /api/dsp/dispatch-phone/texts/files/{id}/preview",
         "GET /api/dsp/communications/texts/files/{id}/preview",
+        "POST /api/dsp/dispatch-phone/texts/files/{id}/fetch",
         "POST /api/dsp/communications/texts/files/{id}/fetch",
+        "POST /api/dsp/dispatch-phone/texts/uploads",
         "POST /api/dsp/communications/texts/uploads",
+        "GET /api/dsp/dispatch-phone/routes",
         "GET /api/dsp/communications/routes",
+        "GET /api/dsp/dispatch-phone/quick-replies",
         "GET /api/dsp/communications/quick-replies",
+        "POST /api/dsp/dispatch-phone/quick-replies",
         "POST /api/dsp/communications/quick-replies",
-        "POST /api/dsp/communications/conversations/{id}/driver",
+        "GET /api/dsp/dispatch-phone/contacts",
         "GET /api/dsp/communications/contacts",
+        "GET /api/dsp/dispatch-phone/groups/choices",
         "GET /api/dsp/communications/groups/choices",
+        "POST /api/dsp/dispatch-phone/groups",
         "POST /api/dsp/communications/groups",
+        "GET /api/dsp/dispatch-phone/groups/{id}",
         "GET /api/dsp/communications/groups/{id}",
+        "GET /api/dsp/dispatch-phone/groups/{id}/people",
         "GET /api/dsp/communications/groups/{id}/people",
+        "POST /api/dsp/dispatch-phone/groups/{id}/messages",
         "POST /api/dsp/communications/groups/{id}/messages",
+        "POST /api/dsp/dispatch-phone/groups/{id}/done",
         "POST /api/dsp/communications/groups/{id}/done",
+        "POST /api/dsp/dispatch-phone/uploads",
         "POST /api/dsp/communications/uploads",
+        "GET /api/dsp/dispatch-phone/files/{id}",
         "GET /api/dsp/communications/files/{id}",
+        "GET /api/dsp/dispatch-phone/files/{id}/preview",
         "GET /api/dsp/communications/files/{id}/preview",
+        "GET /api/dsp/dispatch-phone/workspaces/{team}/logo",
         "GET /api/dsp/communications/workspaces/{team}/logo",
+        "GET /api/dsp/dispatch-phone/push",
         "GET /api/dsp/communications/push",
+        "POST /api/dsp/dispatch-phone/push",
         "POST /api/dsp/communications/push",
+        "POST /api/dsp/dispatch-phone/push/remove",
         "POST /api/dsp/communications/push/remove",
+        "GET /dispatch-phone/initials/1/{name}",
         "GET /communications/initials/1/{name}",
+        "GET /api/dsp/dispatch-phone/phones",
         "GET /api/dsp/communications/phones",
+        "POST /api/dsp/dispatch-phone/phones/pairing",
         "POST /api/dsp/communications/phones/pairing",
+        "GET /api/dsp/dispatch-phone/phones/pairing/{id}",
         "GET /api/dsp/communications/phones/pairing/{id}",
+        "POST /api/dsp/dispatch-phone/phones/{id}/rename",
         "POST /api/dsp/communications/phones/{id}/rename",
+        "POST /api/dsp/dispatch-phone/phones/{id}/remove",
         "POST /api/dsp/communications/phones/{id}/remove",
+        "POST /api/dispatch-phone/phone/pair",
         "POST /api/communications/phone/pair",
+        "GET /api/dispatch-phone/phone/app",
         "GET /api/communications/phone/app",
+        "GET /api/dispatch-phone/phone/app/download",
         "GET /api/communications/phone/app/download",
+        "GET /api/dispatch-phone/phone/outbox",
         "GET /api/communications/phone/outbox",
+        "POST /api/dispatch-phone/phone/texts",
         "POST /api/communications/phone/texts",
+        "POST /api/dispatch-phone/phone/files/{id}",
         "POST /api/communications/phone/files/{id}",
+        "GET /api/dispatch-phone/phone/files/{id}",
         "GET /api/communications/phone/files/{id}",
+        "POST /api/dispatch-phone/phone/files/{id}/preview",
         "POST /api/communications/phone/files/{id}/preview",
+        "POST /api/dispatch-phone/phone/files/{id}/gone",
         "POST /api/communications/phone/files/{id}/gone",
-        "POST /api/communications/phone/statuses"
+        "POST /api/dispatch-phone/phone/statuses",
+        "POST /api/communications/phone/statuses",
+        "POST /api/communications/phone/contacts"
       ],
-      "exposes": [],
+      "exposes": [
+        {
+          "name": "automated_texts",
+          "contract": "dispatch_communications_contract::AutomatedTexts",
+          "about": "Queues automated texts and private Slack messages once per key, paces delivery and reports each outcome."
+        }
+      ],
       "env": [
         [
           "VAPID_PRIVATE_KEY"
@@ -137,6 +390,8 @@
     "mandatory": false,
     "tables": {
       "dsp": [
+        "communications_automated_chat",
+        "communications_automated_texts",
         "communications_blocked",
         "communications_changes",
         "communications_contacts",
@@ -147,26 +402,113 @@
         "communications_group_people",
         "communications_group_uploads",
         "communications_groups",
+        "communications_line_blocked",
+        "communications_line_contacts",
+        "communications_line_push",
         "communications_live_days",
         "communications_messages",
-        "communications_picked",
+        "communications_origin_builds",
+        "communications_origin_control",
+        "communications_origin_state",
         "communications_push",
         "communications_refiling",
         "communications_replies",
+        "communications_slack_origins",
         "communications_text_conversations",
+        "communications_text_origins",
         "phones_attempts",
         "phones_change",
+        "phones_contacts",
         "phones_devices",
         "phones_files",
         "phones_pairings",
+        "phones_sms_pauses",
         "phones_texts"
+      ],
+      "platform": [
+        "communications_audit_receipts"
       ]
     },
     "subfeatures": [
       "communications.gifs"
     ]
   },
+  "conduct": {
+    "directory": "features/conduct",
+    "owner": null,
+    "collectors": [],
+    "depends_on": [],
+    "frontend": true,
+    "keeps": [],
+    "migrations": {},
+    "permissions": [
+      "conduct.use",
+      "conduct.manage"
+    ],
+    "slots": {
+      "audit": {
+        "areas": [],
+        "names": false,
+        "subjects": []
+      },
+      "cached": [
+        "conduct.overview"
+      ],
+      "commands": null,
+      "demo": true,
+      "domains": [
+        "conduct"
+      ],
+      "integrations": [],
+      "live": [],
+      "maintenance": [
+        60
+      ],
+      "on": [],
+      "people": [],
+      "routes": [
+        "GET /api/dsp/conduct",
+        "GET /api/dsp/conduct/writeups",
+        "GET /api/dsp/conduct/context",
+        "GET /api/dsp/conduct/categories/{id}/impact",
+        "POST /api/dsp/conduct/writeups",
+        "GET /api/dsp/conduct/writeups/{id}",
+        "POST /api/dsp/conduct/writeups/{id}",
+        "POST /api/dsp/conduct/writeups/{id}/sign",
+        "POST /api/dsp/conduct/writeups/{id}/delete",
+        "POST /api/dsp/conduct/writeups/{id}/copy",
+        "GET /api/dsp/conduct/writeups/{id}/copy",
+        "POST /api/dsp/conduct/categories",
+        "POST /api/dsp/conduct/categories/{id}",
+        "POST /api/dsp/conduct/categories/{id}/retire",
+        "POST /api/dsp/conduct/categories/{id}/restore",
+        "GET /api/dsp/conduct/backup"
+      ],
+      "exposes": [],
+      "env": [],
+      "settings": [
+        "conduct.categories",
+        "conduct.backup"
+      ]
+    },
+    "switch": "conduct",
+    "mandatory": false,
+    "tables": {
+      "dsp": [
+        "conduct_backup_folders",
+        "conduct_backup_replaced",
+        "conduct_backups",
+        "conduct_categories",
+        "conduct_copies",
+        "conduct_requests",
+        "conduct_writeups"
+      ]
+    },
+    "subfeatures": []
+  },
   "daily_performance": {
+    "directory": "features/daily_performance",
+    "owner": null,
     "collectors": [
       "cortex"
     ],
@@ -247,6 +589,8 @@
     "subfeatures": []
   },
   "documents": {
+    "directory": "features/documents",
+    "owner": null,
     "collectors": [],
     "depends_on": [],
     "frontend": true,
@@ -299,7 +643,7 @@
         "POST /api/dsp/documents/connect",
         "POST /api/dsp/documents/connect/finish",
         "POST /api/dsp/documents/disconnect",
-        "GET /api/dsp/documents/folder",
+        "GET /api/dsp/documents/folder/read",
         "POST /api/dsp/documents/new",
         "POST /api/dsp/documents/upload",
         "GET /api/dsp/documents/items/{id}/download",
@@ -346,6 +690,8 @@
     "subfeatures": []
   },
   "driver_match": {
+    "directory": "features/driver_match",
+    "owner": null,
     "collectors": [],
     "depends_on": [],
     "frontend": true,
@@ -377,7 +723,7 @@
       },
       "cached": [],
       "commands": null,
-      "demo": false,
+      "demo": true,
       "domains": [],
       "integrations": [],
       "live": [],
@@ -397,6 +743,7 @@
       "people": [],
       "routes": [
         "GET /api/dsp/driver-match",
+        "GET /api/dsp/driver-match/left",
         "GET /api/dsp/driver-match/counts",
         "GET /api/dsp/driver-match/people/{code}",
         "POST /api/dsp/driver-match/merge",
@@ -434,6 +781,8 @@
     "subfeatures": []
   },
   "driver_profiles": {
+    "directory": "features/driver_profiles",
+    "owner": null,
     "collectors": [
       "cortex"
     ],
@@ -455,6 +804,10 @@
         {
           "id": 3,
           "name": "photo_etags"
+        },
+        {
+          "id": 4,
+          "name": "unserved_photos"
         }
       ]
     },
@@ -487,9 +840,7 @@
       "people": [
         "driver_profiles"
       ],
-      "routes": [
-        "POST /api/dsp/driver-profiles/jobs/{id}/cancel"
-      ],
+      "routes": [],
       "exposes": [
         {
           "name": "amazon_roster",
@@ -506,12 +857,15 @@
       "driver_profiles": [
         "associates",
         "photos",
-        "roster_runs"
+        "roster_runs",
+        "unserved_photos"
       ]
     },
     "subfeatures": []
   },
   "dvic": {
+    "directory": "features/dvic",
+    "owner": null,
     "collectors": [
       "cortex"
     ],
@@ -571,7 +925,6 @@
       ],
       "routes": [
         "GET /api/dsp/dvic/status",
-        "GET /api/dsp/dvic/inspections",
         "GET /api/dsp/dvic/summary",
         "GET /api/dsp/dvic/day",
         "GET /api/dsp/dvic/inspection",
@@ -605,7 +958,98 @@
       "dvic.week"
     ]
   },
+  "games": {
+    "directory": "features/games",
+    "owner": null,
+    "collectors": [],
+    "depends_on": [],
+    "frontend": true,
+    "keeps": [],
+    "migrations": {},
+    "permissions": [
+      "games.play"
+    ],
+    "slots": {
+      "audit": {
+        "areas": [],
+        "names": false,
+        "subjects": []
+      },
+      "cached": [],
+      "commands": null,
+      "demo": true,
+      "domains": [
+        "games"
+      ],
+      "integrations": [],
+      "live": [],
+      "maintenance": [],
+      "on": [],
+      "people": [],
+      "routes": [
+        "GET /api/dsp/games",
+        "POST /api/dsp/games/introduced",
+        "GET /api/dsp/games/frames/{frame}",
+        "GET /api/dsp/games/wordy/today",
+        "POST /api/dsp/games/wordy/guess",
+        "GET /api/dsp/games/wordy/leaderboard",
+        "GET /api/dsp/games/huey/today",
+        "POST /api/dsp/games/huey/guess",
+        "POST /api/dsp/games/huey/report",
+        "GET /api/dsp/games/huey/leaderboard",
+        "GET /api/dsp/games/vault/today",
+        "POST /api/dsp/games/vault/guess",
+        "POST /api/dsp/games/vault/hint",
+        "GET /api/dsp/games/vault/stats",
+        "GET /api/dsp/games/vault/leaderboard",
+        "GET /api/dsp/games/categories/today",
+        "POST /api/dsp/games/categories/guess",
+        "GET /api/dsp/games/categories/stats",
+        "GET /api/dsp/games/categories/leaderboard",
+        "GET /api/dsp/games/slice/today",
+        "POST /api/dsp/games/slice/cut",
+        "GET /api/dsp/games/slice/leaderboard",
+        "GET /api/dsp/games/pin-city/today",
+        "POST /api/dsp/games/pin-city/pin",
+        "GET /api/dsp/games/pin-city/leaderboard"
+      ],
+      "exposes": [],
+      "env": [],
+      "settings": []
+    },
+    "switch": "games",
+    "mandatory": false,
+    "tables": {
+      "dsp": [
+        "games_introduced"
+      ],
+      "platform": [
+        "games_categories_days",
+        "games_categories_players",
+        "games_categories_plays",
+        "games_huey_days",
+        "games_huey_players",
+        "games_huey_plays",
+        "games_huey_reports",
+        "games_pin_city_days",
+        "games_pin_city_players",
+        "games_pin_city_plays",
+        "games_slice_days",
+        "games_slice_players",
+        "games_slice_plays",
+        "games_vault_days",
+        "games_vault_players",
+        "games_vault_plays",
+        "games_wordy_days",
+        "games_wordy_players",
+        "games_wordy_plays"
+      ]
+    },
+    "subfeatures": []
+  },
   "home": {
+    "directory": "features/home",
+    "owner": null,
     "collectors": [],
     "depends_on": [],
     "frontend": true,
@@ -638,6 +1082,8 @@
     "subfeatures": []
   },
   "live_route_data": {
+    "directory": "features/live_route_data",
+    "owner": null,
     "collectors": [],
     "depends_on": [
       "cortex",
@@ -677,6 +1123,8 @@
     "subfeatures": []
   },
   "routes": {
+    "directory": "features/routes",
+    "owner": null,
     "collectors": [
       "cortex"
     ],
@@ -734,6 +1182,10 @@
         {
           "id": 12,
           "name": "days_untold"
+        },
+        {
+          "id": 13,
+          "name": "old_days"
         }
       ],
       "routelive": [
@@ -824,6 +1276,7 @@
         "driver_days",
         "drivers",
         "itineraries",
+        "package_days",
         "route_days_noted",
         "route_days_untold",
         "route_publications",
@@ -854,6 +1307,8 @@
     "subfeatures": []
   },
   "settings": {
+    "directory": "features/settings",
+    "owner": null,
     "collectors": [],
     "depends_on": [],
     "frontend": true,
@@ -891,7 +1346,72 @@
     "tables": {},
     "subfeatures": []
   },
+  "shifts": {
+    "directory": "features/shifts",
+    "owner": null,
+    "collectors": [
+      "cortex"
+    ],
+    "depends_on": [],
+    "frontend": true,
+    "keeps": [
+      "cortex.shifts.collect"
+    ],
+    "migrations": {
+      "shifts": [
+        {
+          "id": 1,
+          "name": "baseline"
+        }
+      ]
+    },
+    "permissions": [
+      "shifts.collect"
+    ],
+    "slots": {
+      "audit": {
+        "areas": [],
+        "names": false,
+        "subjects": []
+      },
+      "cached": [],
+      "commands": null,
+      "demo": false,
+      "domains": [
+        "shifts"
+      ],
+      "integrations": [],
+      "live": [
+        "shifts.collect"
+      ],
+      "maintenance": [],
+      "on": [],
+      "people": [],
+      "routes": [],
+      "exposes": [
+        {
+          "name": "scheduled_shifts",
+          "contract": "dispatch_shifts_contract::ScheduledShifts",
+          "about": "Who is scheduled on a day, on a shift, a backup or off, when Schedules last read it, and a read of it now."
+        }
+      ],
+      "env": [],
+      "settings": []
+    },
+    "switch": "shifts",
+    "mandatory": false,
+    "tables": {
+      "shifts": [
+        "shift_assignments",
+        "shift_changes",
+        "shift_runs"
+      ]
+    },
+    "subfeatures": []
+  },
   "slack": {
+    "directory": "features/slack",
+    "owner": null,
     "collectors": [],
     "depends_on": [],
     "frontend": true,
@@ -1001,6 +1521,7 @@
         "slack_integrations",
         "slack_integrations_off",
         "slack_logos",
+        "slack_member_pictures",
         "slack_members",
         "slack_workspaces"
       ],
@@ -1011,6 +1532,8 @@
     "subfeatures": []
   },
   "team": {
+    "directory": "features/team",
+    "owner": null,
     "collectors": [],
     "depends_on": [],
     "frontend": true,
@@ -1035,7 +1558,9 @@
       "live": [],
       "maintenance": [],
       "on": [],
-      "people": [],
+      "people": [
+        "members"
+      ],
       "routes": [
         "GET /api/dsp/members",
         "POST /api/dsp/members/invite",
@@ -1057,6 +1582,8 @@
     "subfeatures": []
   },
   "timecard": {
+    "directory": "features/timecard",
+    "owner": null,
     "collectors": [
       "cortex",
       "paycom"
@@ -1126,7 +1653,9 @@
         "timecard.view",
         "collections.run"
       ],
-      "maintenance": [],
+      "maintenance": [
+        3600
+      ],
       "on": [],
       "people": [
         "timecards",
@@ -1188,6 +1717,13 @@
       "paycom": [
         "employee_timecard_syncs",
         "employees",
+        "paycom_employee_sync_payload_refs",
+        "paycom_payloads",
+        "paycom_people",
+        "paycom_people_collected_days",
+        "paycom_people_state",
+        "paycom_people_workdays",
+        "paycom_timecard_payload_refs",
         "publications",
         "settings",
         "timecard_sources",
@@ -1201,6 +1737,8 @@
     ]
   },
   "uniforms": {
+    "directory": "features/uniforms",
+    "owner": null,
     "collectors": [],
     "depends_on": [],
     "frontend": true,
@@ -1260,6 +1798,8 @@
     "subfeatures": []
   },
   "vans": {
+    "directory": "features/vans",
+    "owner": null,
     "collectors": [
       "cortex"
     ],
@@ -1307,9 +1847,7 @@
       "maintenance": [],
       "on": [],
       "people": [],
-      "routes": [
-        "POST /api/dsp/vans/jobs/{id}/cancel"
-      ],
+      "routes": [],
       "exposes": [
         {
           "name": "amazon_fleet",
@@ -1331,6 +1869,8 @@
     "subfeatures": []
   },
   "weekly_scorecard": {
+    "directory": "features/weekly_scorecard",
+    "owner": null,
     "collectors": [
       "cortex"
     ],

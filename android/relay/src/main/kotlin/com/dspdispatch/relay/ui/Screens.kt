@@ -117,7 +117,7 @@ private fun SwitchCard(@StringRes label: Int, on: Boolean, set: (Boolean) -> Uni
     }
 }
 
-/** The DSP, and the phone's name at it. */
+/** The DSP, and the line the phone serves there and its name. */
 @Composable
 internal fun DspLine(paired: Paired) = Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
     Box(
@@ -128,7 +128,7 @@ internal fun DspLine(paired: Paired) = Row(Modifier.padding(vertical = 12.dp), v
     }
     Column(Modifier.padding(start = 10.dp)) {
         Text(paired.dsp, fontWeight = FontWeight.SemiBold)
-        Text(paired.phoneName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(paired.serves, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -213,6 +213,19 @@ private fun ScanButton(scan: () -> Unit, pairing: Boolean, problem: Int?) = Colu
     }
 }
 
+/** Asks before pairing with the DSP at [address], which a link named. */
+@Composable
+fun PairScreen(address: String, pair: () -> Unit, cancel: () -> Unit) = Page {
+    BackHandler(onBack = cancel)
+    Top()
+    Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.Center, Alignment.CenterHorizontally) {
+        Text(stringResource(R.string.pair_phone), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(address, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Button(pair, Modifier.fillMaxWidth().height(48.dp)) { Text(stringResource(R.string.pair)) }
+    OutlinedButton(cancel, Modifier.fillMaxWidth().padding(top = 12.dp).height(48.dp)) { Text(stringResource(R.string.cancel)) }
+}
+
 /** The scanner, filling the screen, with a way back. */
 @Composable
 fun ScanScreen(read: (String) -> Unit, back: () -> Unit) = Page {
@@ -244,7 +257,7 @@ private fun time(at: Long) = DateFormat.getTimeFormat(LocalContext.current).form
 @Preview
 @Composable
 private fun ConnectedPreview() = ConnectedScreen(
-    Paired("https://bh.dispatch.test", "Blue Heron Logistics", "phone_1", "Dispatch", 0),
+    Paired("https://bh.dispatch.test", "Blue Heron Logistics", "phone_1", "Dispatch", 0, line = "Dispatch Phone"),
     Link.Connected(0),
     Today(received = 42, sent = 37, waiting = 0, latest = 0),
     Item(Step.BATTERY, false, listOf(Fix.BATTERY_REQUEST)),

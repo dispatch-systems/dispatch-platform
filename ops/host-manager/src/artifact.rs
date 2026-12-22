@@ -332,14 +332,14 @@ pub fn unpack(archive: &Path, destination: &Path) -> Result<()> {
     }
     Ok(())
 }
-pub fn unpack_actions(
+/// Takes the one package out of `download`, the zip GitHub serves an artifact as, into
+/// `package`, unopened: the download must be the size and digest GitHub records for it.
+pub fn extract_actions(
     download: &Path,
     expected_size: u64,
     expected_digest: &str,
-    directory: &Path,
     package: &Path,
-    commit: &str,
-) -> Result<Manifest> {
+) -> Result<()> {
     require(
         expected_size > 0 && expected_size <= MAX_BYTES,
         "Invalid artifact size",
@@ -368,6 +368,5 @@ pub fn unpack_actions(
         "Package is too large or truncated",
     )?;
     out.flush()?;
-    unpack(package, &directory.join("candidate"))?;
-    verify(&directory.join("candidate"), Some(commit))
+    Ok(())
 }

@@ -1,6 +1,5 @@
 import { Fragment, useCallback, type ReactNode } from 'react';
 import type { Communications, Conversation } from '../../api/index.js';
-import { searchConversations } from '../../api/client.js';
 import { Loading } from '../../../../core/shell/frontend/ui/index.js';
 import { PartyFace } from '../conversations/party.js';
 import { dayOf } from '../shared/format.js';
@@ -8,6 +7,7 @@ import { ListEmpty, ListHead, Rows } from '../shared/List.js';
 import { ListRow } from '../shared/ListRow.js';
 import { More } from '../shared/More.js';
 import { useFound } from '../shared/useFound.js';
+import { useLine } from '../line.js';
 import type { Draft } from '../slack/groups/GroupDraft.js';
 import { GroupDraftRow, GroupRow } from '../slack/groups/GroupRow.js';
 import { ConversationRow } from './ConversationRow.js';
@@ -15,21 +15,22 @@ import { atPreviousDays, byDay, byState, responded, type Headed } from './headin
 import { latestFirst, readsNext, rows as listed, type Row } from './inbox.js';
 import {
   groupsSection,
+  listedIn,
   lists,
+  mixes,
   sectionNamed,
   sectionOf,
-  SECTIONS,
   type Section,
 } from './sections.js';
 import type { Listing } from './listing.js';
 
 // Messages: a section's conversations, and in Slack's the groups, of every workspace or the one
-// chosen, those waiting on an answer, then those answered; in Recents every section's, each face
-// marked with where it is, those answered under the day each was last written in, and the latest
-// written in first under each heading, the days before today under Previous days, shown as it's
-// pressed, and read on only while they are; or the conversations found by a name typed, misspelt or
-// not, or by a number, in Recents in every section, the latest written in first. A conversation
-// listed under a group is the group's row.
+// chosen, those waiting on an answer, then those answered; in Recents its own and Today's Routes',
+// each face marked with where it is, those answered under the day each was last written in, and
+// the latest written in first under each heading, the days before today under Previous days, shown
+// as it's pressed, and read on only while they are; or the conversations found by a name typed,
+// misspelt or not, or by a number, in Recents in each section it lists, the latest written in
+// first. A conversation listed under a group is the group's row.
 // The message being written to a group is at the top while it's written, and what's open at the
 // top while the list doesn't show it, as one New message or Contacts opened before it holds a
 // message.
@@ -71,27 +72,29 @@ export function ConversationList({
   olderFailed: boolean;
   /** Whether Recents shows the days before today. */
   previousDays: boolean;
-  showPreviousDays: (shown: boolean) => void;
+  /** Shows or hides them as Previous days is pressed: without it, there's no Previous days. */
+  showPreviousDays?: (shown: boolean) => void;
 }) {
-  const model = sectionNamed(section);
-  // What Search searches: the section's own, or in Recents every section the DSP has.
-  const searched = (
-    model.everything
-      ? SECTIONS.filter((each) => each.offered(inbox)).map((each) => each.id)
-      : [section]
-  ).join(' ');
+  const { texting } = useLine();
+  const mixed = mixes(section);
+  // What Search searches: the section's own, and in Recents each other it lists that the DSP has.
+  const searched = listedIn(section)
+    .filter((each) => each === section || sectionNamed(each).offered(inbox))
+    .join(' ');
   const search = useCallback(
     () =>
       Promise.all(
         searched
           .split(' ')
-          .map((each) => searchConversations(typed, sectionNamed(each as Section).listing(team))),
+          .map((each) =>
+            texting.searchConversations(typed, sectionNamed(each as Section).listing(team)),
+          ),
       ).then((found) =>
         found.length > 1
           ? found.flatMap((each) => each.conversations).sort(latestFirst)
           : found[0]!.conversations,
       ),
-    [typed, searched, team],
+    [texting, typed, searched, team],
   );
   const { found, failed } = useFound(
     typed ? search : undefined,
@@ -103,12 +106,12 @@ export function ConversationList({
     <Rows>
       {rows.map((each) =>
         each.kind === 'group' ? (
-          <GroupRow key={each.row.id} group={each.row} channel={model.everything} {...listing} />
+          <GroupRow key={each.row.id} group={each.row} channel={mixed} {...listing} />
         ) : (
           <ConversationRow
             key={each.row.id}
             conversation={each.row}
-            channel={model.everything}
+            channel={mixed}
             below={below?.(each.row)}
             {...listing}
           />
@@ -133,9 +136,9 @@ export function ConversationList({
   const headed = byState(
     shown,
     waitingPeople,
-    model.everything ? (answered) => byDay(answered, listing) : responded,
+    mixed ? (answered) => byDay(answered, listing) : responded,
   );
-  const { current, previous, any } = model.everything
+  const { current, previous, any } = mixed
     ? atPreviousDays(headed, dayOf(listing.now, listing.timeZone), previousDays, listing.open)
     : { current: headed, previous: [], any: false };
   const headings = (shownHere: readonly Headed[]) =>
@@ -168,7 +171,7 @@ export function ConversationList({
           list([pinned])
         ))}
       {headings(current)}
-      {any && (
+      {any && showPreviousDays && (
         <button
           className="previous-days"
           aria-expanded={previousDays}

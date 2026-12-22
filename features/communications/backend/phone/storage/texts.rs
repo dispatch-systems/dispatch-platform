@@ -7,15 +7,18 @@ use super::{
     files::{FileStore, ReportedFile},
     next_change,
 };
-use crate::backend::gifs;
+use crate::backend::origins::{self, Transport};
 use crate::backend::phone::{
     LIMITS,
-    model::{Direction, EXPIRY_MS, Origin, Outgoing, PHONE_OFFLINE, PHONE_REMOVED, Status, Text},
+    model::{
+        By, Direction, EXPIRY_MS, Origin, Outgoing, PHONE_OFFLINE, PHONE_REMOVED, Status, Text,
+    },
     numbers::normal,
 };
+use crate::backend::{gifs, lines::On};
 use dispatch_core::{
     Error, Result,
-    db::{Db, Store, n, s},
+    db::{Db, Store, n, now, s},
     ensure,
     foundation::crypto,
 };
@@ -85,18 +88,19 @@ pub trait TextStore {
     /// phone that had it. Answers whether it moved.
     fn phones_status(&self, dsp: &str, device: &str, report: &StatusReport) -> Result<bool>;
     fn phones_text(&self, dsp: &str, id: &str) -> Result<Option<Text>>;
-    /// Queues `outgoing` from the phone it names, else the one that last texted its number, else
-    /// the one seen last, one online at `at` before any offline: refused as `invalid_input` for a
-    /// number that isn't one, or a text with nothing in it or past `LIMITS`.
+    /// Queues `outgoing` from the phone that last texted its number, else the one seen last, one
+    /// online at `at` before any offline: refused as `invalid_input` for a number that isn't one,
+    /// or a text with nothing in it or past `LIMITS`.
     fn phones_send(&self, dsp: &str, outgoing: &Outgoing, at: i64) -> Result<Text>;
     /// Queues again the text `id`, one Dispatch sent that failed, as a new attempt from the phone
-    /// a new text to its number would go from: refused as `phones_none` while none is paired.
+    /// a new text to its number would go from, or an automation's from the phone it named:
+    /// refused as `phones_none` while none is paired, or once that one is removed.
     fn phones_retry(&self, dsp: &str, id: &str, at: i64) -> Result<Text>;
-    /// The texts Dispatch queued that wait past their expiry at `at` on a phone offline then: not
-    /// checked in within `ONLINE_MS`.
-    fn phones_expired(&self, dsp: &str, at: i64) -> Result<Vec<String>>;
+    /// The texts Dispatch queued that wait past their expiry at `at` on a phone of a line `on`,
+    /// offline then: not checked in within `ONLINE_MS`.
+    fn phones_expired(&self, dsp: &str, on: &On, at: i64) -> Result<Vec<String>>;
     /// Fails each of `phones_expired` as `PHONE_OFFLINE`: those it failed.
-    fn phones_expire(&self, dsp: &str, at: i64) -> Result<Vec<String>>;
+    fn phones_expire(&self, dsp: &str, on: &On, at: i64) -> Result<Vec<String>>;
     /// Has the demo's stand-in phone say the text it was given delivered, at once.
     fn phones_stand_in_delivered(&self, dsp: &str, id: &str, at: i64) -> Result<()>;
 }
@@ -178,7 +182,7 @@ impl TextStore for Store {
         let db = self.dsp(dsp)?;
         let rows = db.all(
             "SELECT * FROM phones_texts WHERE device_id=? AND origin='dispatch' \
-             AND status='waiting' ORDER BY at,rowid LIMIT ?",
+             AND status='waiting' ORDER BY automation IS NOT NULL,at,rowid LIMIT ?",
             params![device, MOST_TEXTS as i64],
         )?;
         drop(db);
@@ -189,7 +193,7 @@ impl TextStore for Store {
         let db = self.dsp(dsp)?;
         db.transaction(|| {
             let found = db.one(
-                "SELECT status,attempt,error,device_id=?2 AS current FROM phones_texts t \
+                "SELECT status,attempt,error,at,device_id=?2 AS current FROM phones_texts t \
                  WHERE id=?1 AND origin='dispatch' AND (device_id=?2 OR EXISTS (\
                  SELECT 1 FROM phones_attempts a WHERE a.text_id=t.id AND a.device_id=?2 \
                  AND a.attempt=?3))",
@@ -211,6 +215,13 @@ impl TextStore for Store {
             };
             if !moves {
                 return Ok(false);
+            }
+            // A late delivery receipt for an earlier send says nothing about whether
+            // the phone has recovered. Only a fresh attempt can clear its pause.
+            if report.status == Status::Failed {
+                pause(&db, device, now().max(n(&found, "at")))?;
+            } else if latest && from == Some(Status::Waiting) {
+                db.exec("DELETE FROM phones_sms_pauses WHERE device_id=?", [device])?;
             }
             let change = next_change(&db)?;
             db.exec(
@@ -237,28 +248,28 @@ impl TextStore for Store {
     }
     fn phones_send(&self, dsp: &str, outgoing: &Outgoing, at: i64) -> Result<Text> {
         let to = normal(&outgoing.to).ok_or_else(|| Error::new("invalid_input", 400))?;
+        let (member, automation) = match &outgoing.by {
+            By::Member(user) => (Some(user), None),
+            By::Automation { id, name, phone } => (None, Some((id, name, phone))),
+        };
         ensure(
             (!outgoing.body.trim().is_empty()
                 || !outgoing.files.is_empty()
                 || outgoing.gif.is_some())
                 && !(outgoing.gif.is_some() && !outgoing.files.is_empty())
                 && outgoing.body.chars().count() <= LIMITS.body
-                && outgoing.files.len() <= LIMITS.files,
+                && outgoing.files.len() <= LIMITS.files
+                && (member.is_some() || outgoing.files.is_empty()),
             "invalid_input",
             400,
         )?;
         let id = crypto::id("text")?;
         let db = self.dsp(dsp)?;
         db.transaction(|| {
-            let device = match &outgoing.phone {
-                Some(phone) => db
-                    .one(
-                        "SELECT id FROM phones_devices WHERE id=? AND removed_at IS NULL",
-                        [phone],
-                    )?
-                    .map(|found| s(&found, "id").to_owned())
-                    .ok_or_else(|| Error::new("phones_not_found", 404))?,
-                None => sender(&db, &to, at)?,
+            let line = outgoing.line.as_deref();
+            let device = match automation {
+                Some((_, _, phone)) => chosen(&db, line, phone)?,
+                None => sender(&db, line, &to, at)?,
             };
             let change = next_change(&db)?;
             db.exec(
@@ -271,10 +282,18 @@ impl TextStore for Store {
                     to,
                     outgoing.body,
                     at,
-                    outgoing.by,
+                    member,
                     change
                 ],
             )?;
+            // Its automation, under the name its texts are shown by, kept apart as their columns
+            // came later than the text's own (migrations 9 and 28).
+            if let Some((automation, name, _)) = automation {
+                db.exec(
+                    "UPDATE phones_texts SET automation=?,sender_name=? WHERE id=?",
+                    params![automation, name, id],
+                )?;
+            }
             // Its GIF, kept apart as its column came later than the text's own (migration 19).
             if let Some(gif) = &outgoing.gif {
                 db.exec(
@@ -285,7 +304,7 @@ impl TextStore for Store {
             for file in &outgoing.files {
                 let attached = db.exec(
                     "UPDATE phones_files SET text_id=? WHERE id=? AND text_id IS NULL AND added_by=?",
-                    params![id, file, outgoing.by],
+                    params![id, file, member],
                 )?;
                 ensure(attached == 1, "phones_file_not_found", 404)?;
             }
@@ -300,44 +319,56 @@ impl TextStore for Store {
         db.transaction(|| {
             let found = db
                 .one(
-                    "SELECT number FROM phones_texts WHERE id=? AND origin='dispatch' \
-                     AND status='failed'",
+                    "SELECT t.number,t.automation,t.device_id,d.line FROM phones_texts t \
+                     JOIN phones_devices d ON d.id=t.device_id \
+                     WHERE t.id=? AND t.origin='dispatch' AND t.status='failed'",
                     [id],
                 )?
                 .ok_or_else(|| Error::new("phones_text_not_found", 404))?;
-            // A new attempt, from the phone a new text to its number would go from; the one
-            // before kept by the phone that had it, whose delivery report of it still counts.
-            let device = sender(&db, s(&found, "number"), at)?;
+            // A new attempt, from the phone of its line a new text to its number would go from,
+            // or, of an automation's, from the phone it named and no other; the one before kept
+            // by the phone that had it, whose delivery report still counts.
+            let line = found["line"].as_str();
+            let device = if found["automation"].is_null() {
+                sender(&db, line, s(&found, "number"), at)?
+            } else {
+                chosen(&db, line, s(&found, "device_id"))?
+            };
             db.exec(
                 "INSERT INTO phones_attempts (text_id,attempt,device_id) \
                  SELECT id,attempt,device_id FROM phones_texts WHERE id=?",
                 [id],
             )?;
             let change = next_change(&db)?;
-            db.exec(
-                "UPDATE phones_texts SET device_id=?1, status='waiting', status_at=?2, \
+            origins::change(&db, Transport::Text, id, None, || {
+                db.exec(
+                    "UPDATE phones_texts SET device_id=?1, status='waiting', status_at=?2, \
                  attempt=?3, error=NULL, change=?3 WHERE id=?4",
-                params![device, at, change, id],
-            )?;
+                    params![device, at, change, id],
+                )
+            })?;
             Ok(())
         })?;
         drop(db);
         self.phones_text(dsp, id)?
             .ok_or_else(|| Error::new("phones_text_not_found", 404))
     }
-    fn phones_expired(&self, dsp: &str, at: i64) -> Result<Vec<String>> {
+    fn phones_expired(&self, dsp: &str, on: &On, at: i64) -> Result<Vec<String>> {
         let expired: Vec<(String,)> = self.dsp(dsp)?.query_as(
-            "SELECT t.id FROM phones_devices d JOIN phones_texts t ON t.device_id=d.id \
-             WHERE t.status='waiting' AND t.origin='dispatch' AND t.status_at<=? \
-             AND coalesce(d.last_seen_at,0)<? ORDER BY t.at,t.id",
-            [at - EXPIRY_MS, at - ONLINE_MS],
+            &format!(
+                "SELECT t.id FROM phones_devices d JOIN phones_texts t ON t.device_id=d.id \
+                 WHERE t.status='waiting' AND t.origin='dispatch' AND t.status_at<=?1 \
+                 AND coalesce(d.last_seen_at,0)<?2 AND {} ORDER BY t.at,t.id",
+                On::includes("d.line", 3)
+            ),
+            params![at - EXPIRY_MS, at - ONLINE_MS, on.json()],
         )?;
         Ok(expired.into_iter().map(|(id,)| id).collect())
     }
-    fn phones_expire(&self, dsp: &str, at: i64) -> Result<Vec<String>> {
+    fn phones_expire(&self, dsp: &str, on: &On, at: i64) -> Result<Vec<String>> {
         let db = self.dsp(dsp)?;
         db.transaction(|| {
-            let expired = self.phones_expired(dsp, at)?;
+            let expired = self.phones_expired(dsp, on, at)?;
             for id in &expired {
                 let change = next_change(&db)?;
                 db.exec(
@@ -363,21 +394,52 @@ impl TextStore for Store {
     }
 }
 
-/// The phone a text to `to` goes from at `at`, of the DSP's paired ones: the one that last texted
-/// it, else the one seen last, one online before any offline; refused as `phones_none` with none.
-fn sender(db: &Db, to: &str, at: i64) -> Result<String> {
+/// Start the pause when Dispatch hears of a failure, even for an old handoff.
+/// Store the deadline with the report so a retry or a restart cannot shorten it.
+fn pause(db: &Db, device: &str, at: i64) -> Result<()> {
+    let previous = db.one_as::<(i64, i64)>(
+        "SELECT failed_at,until FROM phones_sms_pauses WHERE device_id=?",
+        [device],
+    )?;
+    let delay = match previous {
+        Some((failed, until)) if failed >= at - 180_000 => ((until - failed) * 2).min(120_000),
+        _ => 30_000,
+    };
+    db.exec(
+        "INSERT INTO phones_sms_pauses(device_id,failed_at,until) VALUES (?,?,?) \
+         ON CONFLICT(device_id) DO UPDATE SET failed_at=excluded.failed_at,until=excluded.until",
+        params![device, at, at + delay],
+    )?;
+    Ok(())
+}
+
+/// The phone a text to `to` goes from at `at`, of the line `line`'s paired ones (Dispatch
+/// Phone's own for none), never another line's: the one that last texted it, else the one seen
+/// last, one online before any offline; refused as `phones_none` with none.
+fn sender(db: &Db, line: Option<&str>, to: &str, at: i64) -> Result<String> {
     let found = db
         .one(
             "SELECT d.id FROM phones_devices d \
              LEFT JOIN phones_texts t ON t.device_id=d.id AND t.number=?1 \
-             WHERE d.removed_at IS NULL \
+             WHERE d.removed_at IS NULL AND d.line IS ?3 \
              GROUP BY d.id ORDER BY coalesce(d.last_seen_at,0)>=?2 DESC, \
              max(t.at) IS NULL, max(t.at) DESC, \
              coalesce(d.last_seen_at,0) DESC, d.paired_at LIMIT 1",
-            params![to, at - ONLINE_MS],
+            params![to, at - ONLINE_MS, line],
         )?
         .ok_or_else(|| Error::new("phones_none", 409))?;
     Ok(s(&found, "id").to_owned())
+}
+
+/// The phone `id` an automation's text goes from, first and tried again, one paired on the line
+/// `line`: refused as `phones_none` once it's removed.
+fn chosen(db: &Db, line: Option<&str>, id: &str) -> Result<String> {
+    let found = db.one(
+        "SELECT id FROM phones_devices WHERE id=?1 AND removed_at IS NULL AND line IS ?2",
+        params![id, line],
+    )?;
+    ensure(found.is_some(), "phones_none", 409)?;
+    Ok(id.to_owned())
 }
 
 /// Fails the texts Dispatch queued that still wait on the phone `device`, which was removed:
@@ -422,6 +484,7 @@ fn texts(db: &Store, dsp: &str, rows: Vec<Value>) -> Result<Vec<Text>> {
                 body: s(row, "body").into(),
                 at: n(row, "at"),
                 sent_by: row["sent_by"].as_str().map(str::to_owned),
+                automation: row["automation"].as_str().map(str::to_owned),
                 status: parse_status(s(row, "status")),
                 status_at: row["status_at"].as_i64(),
                 error: row["error"].as_str().map(str::to_owned),

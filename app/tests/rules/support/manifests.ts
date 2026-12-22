@@ -1,6 +1,16 @@
+import { featureDirectory } from '../../../../tooling/shared/features.js';
 import { closing, includes, lexFile, literalAt, rust, type Lexed } from './rust.js';
 import { readCrate } from './cargo.js';
-import { collectors, features, files, isFile, isTestFile, ownerOf, type Owner } from './repo.js';
+import {
+  root,
+  collectors,
+  features,
+  files,
+  isFile,
+  isTestFile,
+  ownerOf,
+  type Owner,
+} from './repo.js';
 
 /** A span of a file's source, as offsets into it. */
 export type Span = { file: string; start: number; end: number };
@@ -450,14 +460,40 @@ function readDeclared(owner: Owner): Set<string> {
   if (owner.layer !== 'feature') return new Set();
   const names = featureManifest(owner)?.dependsOn ?? [];
   const dirs = names.map((name) =>
-    isFile(`features/${name}/feature.rs`) || !isFile(`collectors/${name}/collector.rs`)
-      ? `features/${name}`
+    isFile(`${featureDirectory(root, name)}/feature.rs`) ||
+    !isFile(`collectors/${name}/collector.rs`)
+      ? featureDirectory(root, name)
       : `collectors/${name}`,
   );
   const kinds = new Set(kept(owner).flatMap(({ jobKind }) => (jobKind ? [jobKind] : [])));
   for (const collection of collections())
     if (kinds.has(collection.jobKind)) dirs.push(collection.owner.dir);
   return new Set(dirs);
+}
+/**
+ * What `dir` is installed with, from what each folder `declares`: what it declares, and what each
+ * of those declares, all the way down, as the registry wants each dependency registered.
+ */
+export function closure(dir: string, declares: (dir: string) => Iterable<string>) {
+  const reached = new Set<string>();
+  const visit = (each: string) => {
+    for (const next of declares(each))
+      if (!reached.has(next)) {
+        reached.add(next);
+        visit(next);
+      }
+  };
+  visit(dir);
+  return reached;
+}
+/** What an owner's tests install it with, and so may name: the closure of what it declares. */
+export function installedWith(owner: Owner): Set<string> {
+  // The owner's own declarations first, as the MCP's are its Cargo.toml's, then each one's.
+  return closure(owner.dir, (dir) => {
+    if (dir === owner.dir) return declared(owner);
+    const each = [...features(), ...collectors()].find((other) => other.dir === dir);
+    return each ? declared(each) : [];
+  });
 }
 /** The features and collectors the MCP's Cargo.toml lists, by folder. */
 function mcpDeclared(): Set<string> {

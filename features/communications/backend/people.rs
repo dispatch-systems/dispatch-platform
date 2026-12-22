@@ -79,13 +79,12 @@ impl People {
     pub fn routed(&self, source: Source, id: &str) -> Correspondent {
         with(self.everyone.holding(source, id), id)
     }
-    /// A work phone nobody had, `number`, by its last four digits.
-    pub fn work_phone(&self, number: &str) -> Correspondent {
-        let digits: String = number.chars().filter(char::is_ascii_digit).collect();
-        with(
-            None,
-            &format!("Work phone {}", &digits[digits.len().saturating_sub(4)..]),
-        )
+    /// A work phone nobody had, `number`: the person it was added to, else by the name the DSP
+    /// saved for it, `contact`, else by the number. Unlike a number's, it isn't anyone's whom
+    /// Driver Match has it for otherwise, as a work phone passes from driver to driver.
+    pub fn work_phone(&self, number: &str, contact: Option<&str>) -> Correspondent {
+        let name = contact.map_or_else(|| shown(number), str::to_owned);
+        with(self.everyone.added(number), &name)
     }
     /// The person the DSP's member `user` is, by their email address, if any: their code and
     /// their photo's version.
@@ -101,8 +100,18 @@ impl People {
     }
     /// Who at the DSP sent `message`, as the person their email address is, if any.
     pub fn sender(&self, message: &Message) -> Option<Sender> {
-        let user = message.sent_by.as_ref()?;
-        Some(self.sent_by(user, message.sender_name.as_deref().unwrap_or_default()))
+        let name = message.sender_name.as_deref().unwrap_or_default();
+        if let Some(user) = &message.sent_by {
+            return Some(self.sent_by(user, name));
+        }
+        Some(Sender {
+            user_id: None,
+            phone_id: None,
+            automation_id: Some(message.automation.clone()?),
+            name: name.to_owned(),
+            code: None,
+            photo: None,
+        })
     }
     /// The DSP's member `user`, who sent a message under the name `name`, as the person their
     /// email address is, if any.
@@ -111,6 +120,7 @@ impl People {
         Sender {
             user_id: Some(user.to_owned()),
             phone_id: None,
+            automation_id: None,
             name: name.to_owned(),
             code,
             photo,

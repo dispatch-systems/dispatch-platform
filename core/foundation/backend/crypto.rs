@@ -10,6 +10,7 @@ use argon2::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
+use std::{collections::HashSet, sync::LazyLock};
 use subtle::ConstantTimeEq;
 pub fn random<const N: usize>() -> Result<[u8; N]> {
     let mut out = [0; N];
@@ -19,8 +20,30 @@ pub fn random<const N: usize>() -> Result<[u8; N]> {
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
+/// Whether `value` is `length` digits of hexadecimal as `hex` writes them, in lowercase.
+pub fn is_hex(value: &str, length: usize) -> bool {
+    value.len() == length
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
 pub fn id(prefix: &str) -> Result<String> {
     Ok(format!("{prefix}_{}", hex(&random::<16>()?)))
+}
+/// A DSP's custom ID: eight lowercase letters and digits, the first a letter, with no `l`, `o`,
+/// `0` or `1` to misread.
+pub fn custom_id() -> Result<String> {
+    const LETTERS: &[u8; 24] = b"abcdefghijkmnpqrstuvwxyz";
+    const ALPHABET: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
+    let random = random::<8>()?;
+    Ok(random
+        .into_iter()
+        .enumerate()
+        .map(|(index, byte)| match index {
+            0 => LETTERS[usize::from(byte) % LETTERS.len()],
+            _ => ALPHABET[usize::from(byte & 31)],
+        } as char)
+        .collect())
 }
 pub fn token() -> Result<String> {
     Ok(B64.encode(random::<32>()?))
@@ -45,10 +68,14 @@ pub fn s256(value: &str) -> String {
     B64.encode(Sha256::digest(value))
 }
 pub fn sign(key: &[u8], value: &str) -> String {
+    B64.encode(hmac(key, value))
+}
+/// HMAC-SHA256 of `value` under `key`.
+pub fn hmac(key: &[u8], value: &str) -> Vec<u8> {
     let mut mac =
         <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC supports any key length");
     mac.update(value.as_bytes());
-    B64.encode(mac.finalize().into_bytes())
+    mac.finalize().into_bytes().to_vec()
 }
 pub fn equal(a: &str, b: &str) -> bool {
     bool::from(a.as_bytes().ct_eq(b.as_bytes()))
@@ -64,28 +91,20 @@ pub fn hash_password(value: &str) -> Result<String> {
         .map(|h| h.to_string())
         .map_err(|_| Error::new("password_failed", 500))
 }
+/// Common passwords of 15 characters or more, in lowercase, one a line: those of SecLists'
+/// `xato-net-10-million-passwords-1000000.txt` (MIT, `COMMON-PASSWORDS-LICENSE.txt`), with the
+/// few Dispatch refused before it. Kept local so password material, even a derived prefix,
+/// never leaves Dispatch.
+static COMMON_PASSWORDS: LazyLock<HashSet<&str>> =
+    LazyLock::new(|| include_str!("common-passwords.txt").lines().collect());
 fn compromised_password(value: &str) -> bool {
-    // Kept local so password material (including a derived prefix) never leaves Dispatch.
-    const COMMON: &[&str] = &[
-        "123456789012345",
-        "1234567890123456",
-        "111111111111111",
-        "aaaaaaaaaaaaaaa",
-        "abcdefghijklmno",
-        "administrator123",
-        "changemechangeme",
-        "correcthorsebatterystaple",
-        "iloveyouiloveyou",
-        "letmeinletmeinletmein",
-        "passwordpassword",
-        "password123456",
-        "qwertyqwertyqwerty",
-        "qwertyuiopasdfgh",
-        "thisisapassword",
-        "welcome123456789",
-    ];
     let folded = value.trim().to_lowercase();
-    COMMON.contains(&folded.as_str())
+    COMMON_PASSWORDS.contains(folded.as_str()) || repeated(&folded)
+}
+/// Whether `value` is one short run over and over, as `aaaaaaaaaaaaaaa` or `abcabcabcabcabc`.
+fn repeated(value: &str) -> bool {
+    let chars: Vec<char> = value.chars().collect();
+    (1..=chars.len() / 2).any(|run| chars[run..].iter().zip(&chars).all(|(a, b)| a == b))
 }
 pub fn check_password(value: &str, encoded: &str) -> bool {
     PasswordHash::new(encoded).is_ok_and(|h| {

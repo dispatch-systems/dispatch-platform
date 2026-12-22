@@ -1,27 +1,38 @@
 //! `dispatchdev test [--all | --owner <owner>] [--keep]`: the tests a change needs, or one
-//! owner's, built in a folder of the run's own and deleted when it ends, so a worktree keeps no
+//! owner's, built in a folder the run holds and deletes when it ends, so a worktree keeps no
 //! test build and several can test at once. Each command runs below Dev (`workspace::logged`).
 use crate::{
     Result, Runner, check, require,
     slot::{self, Slot},
-    test_selection::{self, Workspace},
-    workspace,
+    test_selection, workspace,
 };
+use fs2::FileExt;
 use serde::Serialize;
 use serde_json::Value;
 use std::{
     ffi::OsStr,
     fs,
+    io::{Read, Write},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 
-/// Where a run builds: a folder per run inside the checkout, so the compiler's path policy
-/// covers it, ignored by Git.
+/// Where runs build: a folder each inside the checkout, so the compiler's path policy covers
+/// it, ignored by Git.
 const BUILDS: &str = ".test-build";
+/// The lock in `BUILDS` every live run of a checkout shares: the run that can take it alone at
+/// its end is the last.
+const RUNS: &str = "runs";
+/// What runs made in the checkout for the browser tests' packaging, a line each, in `BUILDS`.
+/// The last run to end deletes it, so no run's end takes from under another what it tests with;
+/// what a killed run made goes when the next run ends.
+const MADE: &str = "made";
+/// What the browser tests' packaging makes in the checkout.
+const PACKAGED: [&str; 2] = ["target/release", ".build"];
 
 /// Packages the runtime for the browser tests with the debug backend, which the run's own Rust
-/// builds share or the build cache holds, where a release build takes minutes. The checks on
-/// GitHub test the release build.
+/// builds share or the build cache holds, where a release build takes minutes. A PR's checks do
+/// the same; main's test the release build.
 pub const PACKAGE: &str = "npm run build -- --debug";
 /// What a checkout from before the debug package runs instead: the release build, through the
 /// build cache in the checkout.
@@ -65,10 +76,36 @@ pub fn steps(commands: &[String]) -> Vec<Step> {
 fn builds(command: &str) -> bool {
     command.starts_with("cargo ") || [BUILD, FIXTURE, PACKAGE, RELEASE_PACKAGE].contains(&command)
 }
+/// Whether a step only builds, and so runs no tests: a build alone, where `cargo test` builds
+/// and runs them. Every other step waits its turn for the test slot.
+fn only_builds(command: &str) -> bool {
+    [BUILD, FIXTURE, PACKAGE, RELEASE_PACKAGE].contains(&command)
+        || command.starts_with("cargo build")
+}
+/// How far past its cores, as a multiple of them, a machine's load goes before its tests can
+/// fail for the load: their builds and time limits are sized for a machine that keeps up.
+const LOADED: f64 = 1.5;
+/// A line saying a machine with `cores` cores is loaded beyond what its tests are judged under,
+/// by its 1-minute `load` average; None when it isn't.
+fn loaded(load: f64, cores: usize) -> Option<String> {
+    (load > LOADED * cores as f64).then(|| {
+        format!(
+            "This machine's load is {load:.1} on {cores} cores: a test may fail for the load, \
+             not the code. The PR's checks are the judge."
+        )
+    })
+}
+/// This machine's 1-minute load average and its cores.
+fn load() -> Option<(f64, usize)> {
+    let mut averages = [0.0; 1];
+    let read = unsafe { libc::getloadavg(averages.as_mut_ptr(), 1) };
+    let cores = std::thread::available_parallelism().ok()?.get();
+    (read == 1).then_some((averages[0], cores))
+}
 /// Every file the checkout changed from where it left `origin/main`, committed or not, deleted
 /// files aside.
 pub fn changed(root: &Path, runner: &dyn Runner) -> Result<Vec<String>> {
-    let git = |args: &[&str]| workspace::text(runner, &[&["git"][..], args].concat(), Some(root));
+    let git = |args: &[&str]| workspace::git(runner, root, args);
     let base = git(&["merge-base", "origin/main", "HEAD"])?;
     let mut files: Vec<String> = git(&["diff", "--name-only", "--diff-filter=d", "-z", &base])?
         .split('\0')
@@ -80,18 +117,10 @@ pub fn changed(root: &Path, runner: &dyn Runner) -> Result<Vec<String>> {
     files.dedup();
     Ok(files)
 }
-/// The tests the change touches: those it changes and those watching a source it changes.
-pub fn affected(root: &Path, runner: &dyn Runner) -> Result<Vec<String>> {
-    Ok(selected(root, &changed(root, runner)?).0)
-}
 /// The commands for the tests `changed` touches, and a note naming the changed tests
 /// `dispatchdev check` runs instead.
 fn selected(root: &Path, changed: &[String]) -> (Vec<String>, Vec<String>) {
-    let plan = fs::read_to_string(root.join("tooling/ci/test-plan.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or(Value::Null);
-    let workspace = Workspace::read(root).unwrap_or_default();
+    let (plan, workspace) = test_selection::read(root);
     let commands = test_selection::affected(changed, &plan, &workspace)
         .into_iter()
         .filter(|command| !command.starts_with("cargo clippy"))
@@ -162,7 +191,13 @@ pub fn owner(root: &Path, given: &str) -> Result<(String, String)> {
         ("core", "core"),
     ]
     .into_iter()
-    .filter(|(_, home)| root.join(home).join(given).is_dir())
+    .filter(|(kind, home)| {
+        if *kind == "feature" {
+            crate::workspace::has_feature(root, given)
+        } else {
+            root.join(home).join(given).is_dir()
+        }
+    })
     .map(|(kind, _)| kind)
     .collect();
     match kinds.as_slice() {
@@ -274,33 +309,153 @@ pub fn label(command: &str) -> String {
         .collect();
     format!("{} ({tests} test files)", kept.join(" "))
 }
-/// Removes the folders of runs that ended without cleaning up, killed or interrupted, each named
-/// for its run's process.
-fn sweep(builds: &Path) {
-    let Ok(entries) = fs::read_dir(builds) else {
-        return;
+/// Holds the build folder `folder`, unless another run does or it isn't a folder: by a lock on
+/// it, which the system lets go of however its run ends. A symbolic link is never followed: a
+/// commit can carry one there that leads out of the checkout.
+fn hold(folder: &Path) -> Option<fs::File> {
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(folder)
+        .ok()?;
+    lock.try_lock_exclusive().ok()?;
+    // The run that held it may have deleted it since it was opened: the path is another folder
+    // then, or none.
+    let same = fs::symlink_metadata(folder).ok()?.ino() == lock.metadata().ok()?.ino();
+    same.then_some(lock)
+}
+/// The run's build folder in `builds`, held: the lowest-numbered no run holds, emptied of what a
+/// killed or kept run left in it, with the other numbered ones no run holds removed. Numbered, a
+/// run builds where the one before it did: the compiler cache keys a compile by the paths it
+/// names, and serves a run what an earlier one compiled only at the same ones. `builds` itself
+/// stays once made, so no run ending takes it from under one starting.
+fn claim(builds: &Path) -> Result<(PathBuf, fs::File)> {
+    fs::create_dir_all(builds)?;
+    require(
+        fs::symlink_metadata(builds)?.is_dir(),
+        &format!(
+            "{} is a link, not the checkout's own folder: remove it.",
+            builds.display()
+        ),
+    )?;
+    let mut number = 0;
+    let (build, lock) = loop {
+        number += 1;
+        let folder = builds.join(number.to_string());
+        match fs::create_dir(&folder) {
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+                return Err(error.into());
+            }
+            _ => {}
+        }
+        if let Some(lock) = hold(&folder) {
+            break (folder, lock);
+        }
     };
-    for entry in entries.filter_map(|entry| entry.ok()) {
-        let pid = entry
+    for entry in fs::read_dir(&build)? {
+        let entry = entry?;
+        match entry.file_type()?.is_dir() {
+            true => fs::remove_dir_all(entry.path())?,
+            false => fs::remove_file(entry.path())?,
+        }
+    }
+    for entry in fs::read_dir(builds)?.filter_map(|entry| entry.ok()) {
+        let numbered = entry
             .file_name()
             .to_str()
-            .and_then(|name| name.parse::<i32>().ok())
-            .filter(|pid| *pid > 0);
-        if let Some(pid) = pid
-            && unsafe { libc::kill(pid, 0) } != 0
-            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+            .is_some_and(|name| name.parse::<u32>().is_ok());
+        // Held while it goes, so no run starting now takes it.
+        if numbered
+            && entry.path() != build
+            && let Some(_held) = hold(&entry.path())
         {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
+    Ok((build, lock))
 }
-/// A run's build folder in a checkout, and what the browser tests' packaging makes there, all
-/// deleted when the run ends.
+/// A file in `builds` of the checkout's runs. A symbolic link is never followed.
+fn open(builds: &Path, name: &str, options: &mut fs::OpenOptions) -> std::io::Result<fs::File> {
+    options
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(builds.join(name))
+}
+/// Joins the checkout's live runs in `builds`: holds their shared lock, and records what of the
+/// packaging's isn't in the checkout `root` yet. It waits only while the last run before it
+/// deletes what they made.
+fn join(root: &Path, builds: &Path) -> Result<fs::File> {
+    let runs = open(
+        builds,
+        RUNS,
+        fs::OpenOptions::new().read(true).write(true).create(true),
+    )?;
+    runs.lock_shared()?;
+    let missing: String = PACKAGED
+        .iter()
+        .filter(|path| !root.join(path).exists())
+        .map(|path| format!("{path}\n"))
+        .collect();
+    if !missing.is_empty() {
+        open(
+            builds,
+            MADE,
+            fs::OpenOptions::new().append(true).create(true),
+        )?
+        .write_all(missing.as_bytes())?;
+    }
+    Ok(runs)
+}
+/// Leaves the checkout's live runs, letting go of `runs`. The last of them deletes what they
+/// made, and answers how much it deleted; with `keep`, what they made is the checkout's own at
+/// once, so no run ending after it deletes it.
+fn leave(root: &Path, builds: &Path, runs: fs::File, keep: bool) -> Result<u64> {
+    // A run kept: what the runs made is the checkout's own from now, whichever run ends last.
+    // The record goes while this run still shares the lock, so no run's cleanup has read it yet.
+    if keep {
+        let cleared = fs::remove_file(builds.join(MADE));
+        drop(runs);
+        return match cleared {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(0),
+        };
+    }
+    drop(runs);
+    let last = open(builds, RUNS, fs::OpenOptions::new().read(true))?;
+    if last.try_lock_exclusive().is_err() {
+        return Ok(0);
+    }
+    let mut made = String::new();
+    match open(builds, MADE, fs::OpenOptions::new().read(true)) {
+        Ok(mut record) => {
+            record.read_to_string(&mut made)?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error.into()),
+    }
+    let mut freed = 0;
+    for path in PACKAGED
+        .iter()
+        .filter(|path| made.lines().any(|line| line == **path))
+        .map(|path| root.join(path))
+        .filter(|path| path.exists())
+    {
+        freed += workspace::size(&crate::Native, &path).unwrap_or(0);
+        fs::remove_dir_all(&path)?;
+    }
+    match fs::remove_file(builds.join(MADE)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(freed),
+    }
+}
+/// A run's build folder in a checkout, deleted when the run ends, and what the browser tests'
+/// packaging makes there, deleted when the last run side by side with it ends.
 pub struct Run {
     root: PathBuf,
-    builds: PathBuf,
     pub build: PathBuf,
-    made: Vec<PathBuf>,
+    /// Holds the build folder until the run ends.
+    _held: fs::File,
+    /// Shares the checkout's runs' lock until the run ends.
+    runs: fs::File,
     binary: PathBuf,
     tmp: PathBuf,
     /// The checkout's package build can take the debug backend.
@@ -312,20 +467,13 @@ impl Run {
     /// A run in `root`, its temporary files in `tmp`.
     pub fn start(root: &Path, tmp: &Path) -> Result<Self> {
         let builds = root.join(BUILDS);
-        sweep(&builds);
-        let build = builds.join(std::process::id().to_string());
-        fs::create_dir_all(&build)?;
+        let (build, held) = claim(&builds)?;
         Ok(Self {
             root: root.to_owned(),
-            // What the browser tests' packaging makes in the checkout, if it isn't there already.
-            made: ["target/release", ".build"]
-                .iter()
-                .map(|path| root.join(path))
-                .filter(|path| !path.exists())
-                .collect(),
+            runs: join(root, &builds)?,
             binary: build.join("debug/dispatch-backend"),
-            builds,
             build,
+            _held: held,
             tmp: tmp.to_owned(),
             debug_package: fs::read_to_string(root.join("tooling/build/build.ts"))
                 .is_ok_and(|build| build.contains("'--debug'")),
@@ -347,17 +495,18 @@ impl Run {
             PACKAGE if !self.debug_package => (RELEASE_PACKAGE, false),
             command => (command, true),
         };
-        // A step that builds waits its turn, and passes its slot on to what it starts.
-        let slot = if builds(&step.command) {
-            let env = std::env::vars().collect();
-            Slot::take(&self.root, &label(&step.command), &env, &crate::Native)?
-        } else {
-            None
+        // A step that runs tests waits its turn for the test slot, and one that builds for a
+        // build slot, in that order, and passes them on to what it starts.
+        let (vars, what) = (std::env::vars().collect(), label(&step.command));
+        let test = match only_builds(&step.command) {
+            true => None,
+            false => Slot::test(&self.root, &what, &vars, &crate::Native)?,
         };
-        let mut own: Vec<(&str, &OsStr)> = vec![("TMPDIR", self.tmp.as_os_str())];
-        if let Some(slot) = &slot {
-            own.push((slot::HELD, slot.path.as_os_str()));
-        }
+        let build = match builds(&step.command) {
+            true => Slot::take(&self.root, &what, &vars, &crate::Native)?,
+            false => None,
+        };
+        let mut own = slot::passed_on(&self.tmp, test.iter().chain(&build));
         if isolated {
             own.extend([
                 ("CARGO_TARGET_DIR", self.build.as_os_str()),
@@ -384,16 +533,20 @@ impl Run {
     }
     /// Deletes everything the run made, and answers how much that was.
     pub fn end(self) -> Result<u64> {
-        let mut freed: u64 = 0;
-        for path in
-            std::iter::once(self.build).chain(self.made.into_iter().filter(|path| path.exists()))
-        {
-            freed += workspace::size(&crate::Native, &path).unwrap_or(0);
-            fs::remove_dir_all(&path)?;
-        }
-        let _ = fs::remove_dir(&self.builds);
-        Ok(freed)
+        let freed = workspace::size(&crate::Native, &self.build).unwrap_or(0);
+        fs::remove_dir_all(&self.build)?;
+        Ok(freed + leave(&self.root, &self.root.join(BUILDS), self.runs, false)?)
     }
+    /// Keeps everything the run made, and answers its build folder.
+    pub fn keep(self) -> Result<PathBuf> {
+        leave(&self.root, &self.root.join(BUILDS), self.runs, true)?;
+        Ok(self.build)
+    }
+}
+/// A step's line: whether it passed, how long it took, and what it ran.
+pub fn line(ok: bool, took: std::time::Duration, label: &str) {
+    let took = workspace::duration(took);
+    println!("{}  {took:>7}  {label}", if ok { "ok  " } else { "FAIL" });
 }
 /// Prints a failed command's lines that say why, and where its whole output is.
 pub fn explain(log: &Path) {
@@ -411,23 +564,26 @@ pub fn run_commands(root: &Path, commands: &[String], keep: bool) -> Result<bool
     // Each run's logs apart, so runs side by side never write over each other's.
     let logs = scratch.join("test").join(std::process::id().to_string());
     fs::create_dir_all(&logs)?;
+    let _signal_log = crate::signals::run_log(logs.join("1.log"));
+    if let Some(line) = load().and_then(|(load, cores)| loaded(load, cores)) {
+        println!("{line}");
+    }
     let run = Run::start(root, &scratch)?;
     let mut passed = true;
     for (index, step) in steps(commands).iter().enumerate() {
         let log = logs.join(format!("{}.log", index + 1));
         let (ok, took) = run.step(step, &log, &[])?;
-        let took = workspace::duration(took);
+        line(ok, took, &label(&step.command));
         if ok {
-            println!("ok    {took:>7}  {}", label(&step.command));
             continue;
         }
-        println!("FAIL  {took:>7}  {}", label(&step.command));
         explain(&log);
         passed = false;
         break;
     }
+    crate::signals::finish();
     if keep {
-        println!("Kept the build in {}.", run.build.display());
+        println!("Kept the build in {}.", run.keep()?.display());
         return Ok(passed);
     }
     let freed = run.end()?;
@@ -464,7 +620,7 @@ pub struct Plan {
     pub notes: Vec<String>,
 }
 pub fn plan(root: &Path, tests: Tests<'_>, runner: &dyn Runner) -> Result<Plan> {
-    let git = |args: &[&str]| workspace::text(runner, &[&["git"][..], args].concat(), Some(root));
+    let git = |args: &[&str]| workspace::git(runner, root, args);
     let mut plan = Plan {
         scope: String::new(),
         head: git(&["rev-parse", "HEAD"])?,
@@ -514,8 +670,7 @@ impl Plan {
         }
         for step in &self.steps {
             // A build alone, or a step that also runs tests, as `cargo test` does.
-            let build = [BUILD, FIXTURE, PACKAGE, RELEASE_PACKAGE].contains(&step.command.as_str())
-                || step.command.starts_with("cargo build");
+            let build = only_builds(&step.command);
             println!("{} {}", if build { "Build:" } else { "Run:" }, step.command);
         }
         if self.steps.is_empty() {
@@ -630,62 +785,15 @@ mod tests {
         );
     }
     #[test]
-    fn a_run_builds_in_its_own_folder_and_deletes_it_unless_kept() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("run-test-checkout");
-        fs::create_dir_all(&root).unwrap();
-        let command = |text: &str| vec![text.to_owned()];
-        // Each command sees its run's folder and no incremental builds; the folder goes after.
-        let wrote = "echo \"$CARGO_TARGET_DIR $CARGO_INCREMENTAL\" > seen && touch \"$CARGO_TARGET_DIR/built\"";
-        assert!(run_commands(&root, &command(wrote), false).unwrap());
-        let seen = fs::read_to_string(root.join("seen")).unwrap();
-        let (folder, incremental) = seen.trim().split_once(' ').unwrap();
-        assert!(
-            folder.starts_with(root.join(BUILDS).to_str().unwrap()),
-            "{folder}"
-        );
-        assert_eq!(incremental, "0");
-        assert!(!root.join(BUILDS).exists(), "the run's build is deleted");
-        // A failure stops the run, and still deletes what it built.
-        assert!(
-            !run_commands(
-                &root,
-                &[wrote.to_owned(), "exit 1".into(), "touch never".into()],
-                false
+    fn a_run_on_a_machine_loaded_past_its_cores_says_its_results_may_be_the_load() {
+        assert_eq!(loaded(6.0, 4), None);
+        assert_eq!(
+            loaded(35.2, 10).as_deref(),
+            Some(
+                "This machine's load is 35.2 on 10 cores: a test may fail for the load, not the \
+                 code. The PR's checks are the judge."
             )
-            .unwrap()
         );
-        assert!(!root.join("never").exists() && !root.join(BUILDS).exists());
-        // Kept, it stays for the next run of the same change; a dead run's is swept then.
-        assert!(run_commands(&root, &command("true"), true).unwrap());
-        let kept = root.join(BUILDS).join(std::process::id().to_string());
-        assert!(kept.is_dir());
-        let dead = root.join(BUILDS).join("4194999");
-        fs::create_dir_all(&dead).unwrap();
-        assert!(run_commands(&root, &command("true"), false).unwrap());
-        assert!(!dead.exists() && !root.join(BUILDS).exists());
-        let _ = fs::remove_dir_all(workspace::scratch("run-test-checkout"));
-    }
-    #[test]
-    fn a_new_run_preserves_another_live_process_build() {
-        use std::process::{Command, Stdio};
-        let temp = tempfile::tempdir().unwrap();
-        let mut child = Command::new("cat")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
-        let build = temp.path().join(BUILDS).join(child.id().to_string());
-        fs::create_dir_all(&build).unwrap();
-        fs::write(build.join("active"), "keep").unwrap();
-        let result = run_commands(temp.path(), &["true".into()], false);
-        let preserved = build.join("active").exists();
-        drop(child.stdin.take());
-        child.wait().unwrap();
-        assert!(result.unwrap());
-        assert!(preserved, "another live process owns this build");
-        assert!(run_commands(temp.path(), &["true".into()], false).unwrap());
-        assert!(!build.exists(), "the ended process's build can be swept");
     }
     #[test]
     fn an_old_python3_stops_the_tests_and_verify_before_anything_runs() {

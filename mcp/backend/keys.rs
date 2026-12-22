@@ -26,6 +26,9 @@ use std::collections::{BTreeMap, HashMap};
 const MOST_KEYS: i64 = 50;
 /// The furthest a key's expiry may be set, short of never.
 const LONGEST: i64 = 5 * 366 * 86_400_000;
+/// The furthest a key that may change something may be set to expire: it acts for the
+/// platform owner, so it always ends on its own.
+const LONGEST_CHANGING: i64 = 90 * 86_400_000;
 /// A key as listed, with whether a connected app can still renew its access: a refresh
 /// token neither expired nor exchanged. `?1` is the time now.
 const LISTED: &str = "SELECT k.*,EXISTS(SELECT 1 FROM oauth_tokens t WHERE t.key_id=k.id \
@@ -98,20 +101,37 @@ pub fn client_label(user_agent: &str) -> String {
     }
 }
 
-/// An RFC 3339 expiry as the database keeps it, between a minute from now and five years.
-fn expiry(value: Option<&str>) -> Result<Option<String>> {
+/// An RFC 3339 expiry as the database keeps it, between a minute from now and five years, or
+/// 90 days for a key that may change something (`changing`), which never goes without one.
+fn expiry(value: Option<&str>, changing: bool) -> Result<Option<String>> {
     let Some(value) = value else {
+        ensure(!changing, "changing_key_expiry", 400)?;
         return Ok(None);
     };
-    let when = chrono::DateTime::parse_from_rfc3339(value)
-        .map_err(|_| Error::new("invalid_expiry", 400))?
-        .timestamp_millis();
+    let when = dispatch_core::db::millis(value).ok_or_else(|| Error::new("invalid_expiry", 400))?;
     ensure(
         when > now() + 60_000 && when <= now() + LONGEST,
         "invalid_expiry",
         400,
     )?;
+    ensure(
+        !changing || when <= now() + LONGEST_CHANGING,
+        "changing_key_expiry",
+        400,
+    )?;
     Ok(Some(at(when)))
+}
+
+/// Whether a key with `tools` may change something.
+fn changing(tools: &BTreeMap<String, ToolLevel>) -> bool {
+    tools.values().any(|level| *level == ToolLevel::Change)
+}
+
+/// Whether `after` lets a key change with a tool `before` didn't let it change with.
+fn gains_change(before: &BTreeMap<String, ToolLevel>, after: &BTreeMap<String, ToolLevel>) -> bool {
+    after
+        .iter()
+        .any(|(tool, level)| *level == ToolLevel::Change && before.get(tool) != Some(level))
 }
 
 pub trait KeyStore {
@@ -178,7 +198,7 @@ impl KeyStore for Store {
 
     fn create_agent_key(&self, user: &str, input: &AgentKeyRequest) -> Result<AgentKeyCreated> {
         check_agent_key(self, None, input, &[])?;
-        let expires = expiry(input.expires_at.as_deref())?;
+        let expires = expiry(input.expires_at.as_deref(), changing(&input.tools))?;
         let token = token::new(token::Kind::Key, self.config.environment)?;
         let id = crypto::id("agentkey")?;
         self.platform.transaction(|| {
@@ -228,11 +248,17 @@ impl KeyStore for Store {
             )?;
         }
         check_agent_key(self, Some(&before), input, &[])?;
-        // An expiry left as it was stays, even one that is close or already past.
-        let expires = if input.expires_at == before.expires_at {
+        // An expiry left as it was stays, even one that is close or already past, unless a key
+        // may change with a tool it couldn't before: then it needs one within 90 days. An app
+        // never expires, and is ended with its owner's password instead.
+        let gains = before.kind == AgentKeyKind::Key && gains_change(&before.tools, &input.tools);
+        let expires = if input.expires_at == before.expires_at && !gains {
             before.expires_at.clone()
         } else {
-            expiry(input.expires_at.as_deref())?
+            expiry(
+                input.expires_at.as_deref(),
+                before.kind == AgentKeyKind::Key && changing(&input.tools),
+            )?
         };
         let reach = |all: bool, dsps: &[String]| {
             if all {
@@ -402,12 +428,13 @@ impl KeyStore for Store {
     fn agent_whoami(&self, caller: &Caller) -> Result<AgentWhoami> {
         let mut dsps = vec![];
         for dsp in &caller.dsps {
-            let zone: chrono_tz::Tz = dsp.timezone.parse().unwrap_or(chrono_tz::UTC);
+            let zone = dispatch_core::foundation::clock::zone(&dsp.timezone)
+                .unwrap_or(jiff::tz::TimeZone::UTC);
             dsps.push(AgentWhoamiDsp {
                 id: dsp.id.clone(),
                 name: dsp.name.clone(),
                 timezone: dsp.timezone.clone(),
-                today: dispatch_core::foundation::clock::today(zone).to_string(),
+                today: dispatch_core::foundation::clock::today(&zone).to_string(),
             });
         }
         Ok(AgentWhoami {

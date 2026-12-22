@@ -1,5 +1,5 @@
 // Generated from backend feature, collector and permission catalogs.
-// Run `npm run contracts:generate` after changing them.
+// Run `dispatchdev generate` after changing them.
 export const pages = [
   "home",
   "timecard",
@@ -12,11 +12,15 @@ export const pages = [
   "daily_performance",
   "documents",
   "communications",
+  "automations",
   "team",
   "settings",
   "slack",
   "vans",
-  "live_route_data"
+  "live_route_data",
+  "conduct",
+  "shifts",
+  "games"
 ] as const;
 export const subfeatures = [
   "timecard.daily",
@@ -42,11 +46,15 @@ export const features = [
   "daily_performance",
   "documents",
   "communications",
+  "automations",
   "team",
   "settings",
   "slack",
   "vans",
   "live_route_data",
+  "conduct",
+  "shifts",
+  "games",
   "timecard.daily",
   "timecard.meal_breaks",
   "timecard.employees",
@@ -63,6 +71,7 @@ export const featureCatalog = [
     "permissions": [],
     "requires": [],
     "kind": "page",
+    "place": 10,
     "mandatory": true
   },
   {
@@ -76,7 +85,8 @@ export const featureCatalog = [
     "requires": [
       "timecards"
     ],
-    "kind": "page"
+    "kind": "page",
+    "place": 20
   },
   {
     "id": "uniforms",
@@ -87,7 +97,8 @@ export const featureCatalog = [
       "uniforms.manage"
     ],
     "requires": [],
-    "kind": "page"
+    "kind": "page",
+    "place": 30
   },
   {
     "id": "routes",
@@ -100,7 +111,8 @@ export const featureCatalog = [
     "requires": [
       "routes"
     ],
-    "kind": "page"
+    "kind": "page",
+    "place": 40
   },
   {
     "id": "dvic",
@@ -113,7 +125,8 @@ export const featureCatalog = [
     "requires": [
       "dvic"
     ],
-    "kind": "page"
+    "kind": "page",
+    "place": 50
   },
   {
     "id": "weekly_scorecard",
@@ -126,7 +139,8 @@ export const featureCatalog = [
     "requires": [
       "weekly_scorecard"
     ],
-    "kind": "page"
+    "kind": "page",
+    "place": 60
   },
   {
     "id": "driver_profiles",
@@ -137,7 +151,8 @@ export const featureCatalog = [
     "requires": [
       "associates"
     ],
-    "kind": "page"
+    "kind": "page",
+    "place": 70
   },
   {
     "id": "driver_match",
@@ -147,6 +162,7 @@ export const featureCatalog = [
     ],
     "requires": [],
     "kind": "page",
+    "place": 75,
     "mandatory": true
   },
   {
@@ -160,7 +176,8 @@ export const featureCatalog = [
     "requires": [
       "daily_performance"
     ],
-    "kind": "page"
+    "kind": "page",
+    "place": 80
   },
   {
     "id": "documents",
@@ -170,18 +187,31 @@ export const featureCatalog = [
     ],
     "requires": [],
     "kind": "page",
+    "place": 90,
     "connects": true
   },
   {
     "id": "communications",
-    "label": "Communications",
+    "label": "Dispatch Phone",
     "permissions": [
       "communications.use",
       "phones.manage"
     ],
     "requires": [],
     "kind": "page",
+    "place": 95,
     "connects": true
+  },
+  {
+    "id": "automations",
+    "label": "Automations",
+    "permissions": [
+      "automations.view",
+      "automations.manage"
+    ],
+    "requires": [],
+    "kind": "page",
+    "place": 97
   },
   {
     "id": "team",
@@ -189,6 +219,7 @@ export const featureCatalog = [
     "permissions": [],
     "requires": [],
     "kind": "page",
+    "place": 100,
     "mandatory": true
   },
   {
@@ -197,6 +228,7 @@ export const featureCatalog = [
     "permissions": [],
     "requires": [],
     "kind": "page",
+    "place": 110,
     "mandatory": true
   },
   {
@@ -207,6 +239,7 @@ export const featureCatalog = [
     ],
     "requires": [],
     "kind": "page",
+    "place": 120,
     "connects": true
   },
   {
@@ -218,7 +251,8 @@ export const featureCatalog = [
     "requires": [
       "vans"
     ],
-    "kind": "page"
+    "kind": "page",
+    "place": 130
   },
   {
     "id": "live_route_data",
@@ -229,7 +263,41 @@ export const featureCatalog = [
     "requires": [
       "routes"
     ],
-    "kind": "page"
+    "kind": "page",
+    "place": 140
+  },
+  {
+    "id": "conduct",
+    "label": "Conduct",
+    "permissions": [
+      "conduct.use",
+      "conduct.manage"
+    ],
+    "requires": [],
+    "kind": "page",
+    "place": 150
+  },
+  {
+    "id": "shifts",
+    "label": "Schedules",
+    "permissions": [
+      "shifts.collect"
+    ],
+    "requires": [
+      "shifts"
+    ],
+    "kind": "page",
+    "place": 180
+  },
+  {
+    "id": "games",
+    "label": "Games",
+    "permissions": [
+      "games.play"
+    ],
+    "requires": [],
+    "kind": "page",
+    "place": 190
   },
   {
     "id": "timecard.daily",
@@ -310,46 +378,57 @@ export const featureCatalog = [
       "daily_performance",
       "weekly_scorecard",
       "associates",
-      "vans"
+      "vans",
+      "shifts"
     ]
   }
 ] as const;
 export const permissions = [
-  "uniforms.view",
-  "uniforms.adjust",
-  "uniforms.manage",
-  "timecard.view",
-  "timecard.manage",
+  "automations.manage",
+  "automations.view",
   "collections.run",
-  "routes.view",
-  "routes.collect",
-  "routes.manage",
-  "dvic.view",
-  "dvic.collect",
-  "dvic.manage",
-  "weekly_scorecard.view",
-  "weekly_scorecard.collect",
-  "weekly_scorecard.manage",
-  "driver_profiles.collect",
-  "driver_match.manage",
-  "members.invite",
-  "members.manage",
-  "roles.manage",
-  "settings.manage",
-  "connections.manage",
   "communications.use",
-  "daily_performance.view",
+  "conduct.manage",
+  "conduct.use",
+  "connections.manage",
   "daily_performance.collect",
   "daily_performance.manage",
+  "daily_performance.view",
   "documents.use",
-  "slack.manage",
-  "vans.collect",
+  "driver_match.manage",
+  "driver_profiles.collect",
+  "dvic.collect",
+  "dvic.manage",
+  "dvic.view",
+  "games.play",
   "live_route_data.manage",
-  "phones.manage"
+  "members.invite",
+  "members.manage",
+  "phones.manage",
+  "roles.manage",
+  "routes.collect",
+  "routes.manage",
+  "routes.view",
+  "settings.manage",
+  "shifts.collect",
+  "slack.manage",
+  "timecard.manage",
+  "timecard.view",
+  "uniforms.adjust",
+  "uniforms.manage",
+  "uniforms.view",
+  "vans.collect",
+  "weekly_scorecard.collect",
+  "weekly_scorecard.manage",
+  "weekly_scorecard.view"
 ] as const;
 export const permissionLabels = {
+  "automations.manage": "Create and change automations",
+  "automations.view": "View Automations",
   "collections.run": "Run Collections",
-  "communications.use": "Use Communications",
+  "communications.use": "Use Dispatch Phone",
+  "conduct.manage": "Manage Conduct",
+  "conduct.use": "Use Conduct",
   "connections.manage": "Manage DSP Connections",
   "daily_performance.collect": "Collect Daily Performance",
   "daily_performance.manage": "Manage Daily Performance",
@@ -360,6 +439,7 @@ export const permissionLabels = {
   "dvic.collect": "Collect DVIC",
   "dvic.manage": "Manage DVIC",
   "dvic.view": "View DVIC",
+  "games.play": "Play Games",
   "live_route_data.manage": "Manage Live Route Data",
   "members.invite": "Invite Members",
   "members.manage": "Manage Members",
@@ -369,6 +449,7 @@ export const permissionLabels = {
   "routes.manage": "Manage Routes",
   "routes.view": "View Routes",
   "settings.manage": "Manage DSP Settings",
+  "shifts.collect": "Collect Schedules",
   "slack.manage": "Manage Slack",
   "timecard.manage": "Manage Timecard",
   "timecard.view": "View Timecard",
@@ -448,10 +529,17 @@ export const permissionGroups = [
     ]
   ],
   [
-    "Communications",
+    "Dispatch Phone",
     [
       "communications.use",
       "phones.manage"
+    ]
+  ],
+  [
+    "Automations",
+    [
+      "automations.view",
+      "automations.manage"
     ]
   ],
   [
@@ -473,6 +561,25 @@ export const permissionGroups = [
     ]
   ],
   [
+    "Conduct",
+    [
+      "conduct.use",
+      "conduct.manage"
+    ]
+  ],
+  [
+    "Schedules",
+    [
+      "shifts.collect"
+    ]
+  ],
+  [
+    "Games",
+    [
+      "games.play"
+    ]
+  ],
+  [
     "Team",
     [
       "members.invite",
@@ -489,6 +596,12 @@ export const permissionGroups = [
   ]
 ] as const;
 export const impliedPermissions = {
+  "automations.manage": [
+    "automations.view"
+  ],
+  "conduct.manage": [
+    "conduct.use"
+  ],
   "daily_performance.collect": [
     "daily_performance.view"
   ],
@@ -532,6 +645,7 @@ export const schedulingPermissions = [
   "driver_profiles.collect",
   "dvic.manage",
   "routes.manage",
+  "shifts.collect",
   "timecard.manage",
   "vans.collect",
   "weekly_scorecard.manage"

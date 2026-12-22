@@ -1,4 +1,4 @@
-use super::{Environment, Updater};
+use super::{BRANCH, Environment, Updater};
 use crate::{Result, artifact, io, management, releases, require};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -6,13 +6,6 @@ use std::time::Duration;
 /// How many attempts in a row, ten seconds apart on Dev's timer, fail before waiting for Dev
 /// stops: past one that a moment's network trouble explains.
 const FAILED_ATTEMPTS: u64 = 3;
-/// What the checks say about a commit Dev could install.
-enum Checked {
-    /// A passed run and the build it published.
-    Passed(Value, Value),
-    /// The run still deciding, or the one that failed, if there is one.
-    Pending(Value),
-}
 
 impl Updater<'_> {
     /// Wait until Dev runs `commit`, or a later commit of its branch that contains it, and
@@ -54,7 +47,11 @@ impl Updater<'_> {
     fn live(&self, commit: &str) -> Result<Option<Value>> {
         let status = io::read_json(&self.status_file)?;
         let installed = io::text(&status, "commit");
-        if status["status"] != "ready"
+        // Waiting on a later commit's checks, Dev still serves the commit its status names.
+        let serving = ["ready", "waiting_for_checks", "checks_failed"]
+            .iter()
+            .any(|state| status["status"] == *state);
+        if !serving
             || !artifact::hex(&installed, 40)
             || self
                 .git(&["merge-base", "--is-ancestor", commit, &installed])
@@ -88,15 +85,17 @@ impl Updater<'_> {
     }
     pub(super) fn update_dev(&self) -> Result<()> {
         self.clean_checkout()?;
-        let branch = self.tracked_branch()?;
+        let branch = BRANCH;
         let tracked = format!("origin/{branch}");
         self.git(&["fetch", "origin", branch])?;
-        let commit = self.git(&["rev-parse", &tracked])?;
+        let head = self.git(&["rev-parse", &tracked])?;
         let current = self.git(&["rev-parse", "HEAD"])?;
-        if commit == current {
+        if head == current {
             return Ok(());
         }
-        let current_manifest = artifact::verify(&self.active, Some(&current))?;
+        // Its manifest alone, for the status to name: hashing the runtime's files at every check
+        // that waits cost more than the rest of the check, and activation verifies them anyway.
+        let current_manifest = artifact::manifest(&self.active)?;
         let waiting = |run: &Value| {
             self.status(
                 if run["status"] == "completed" {
@@ -108,21 +107,22 @@ impl Updater<'_> {
                 json!({"commit":current}),
             )
         };
-        let (run, record) = match self.validated_build(branch, &commit)? {
-            Checked::Passed(run, record) => (run, record),
-            Checked::Pending(run) => return waiting(&run),
+        let runs = self.push_runs(branch)?;
+        let Some((commit, run, record)) = self.newest_build(&runs, branch, &current)? else {
+            let head_run =
+                releases::latest_run(&runs["workflow_runs"], &head, "push", Some(branch), false);
+            return waiting(head_run.unwrap_or(&Value::Null));
         };
         let temp = tempfile::Builder::new()
             .prefix("update-")
             .tempdir_in(&self.runtime)?;
-        releases::download_run(self.system, &record, temp.path(), &commit, None)?;
+        releases::download_run(self.system, &record, temp.path(), &commit)?;
+        // The branch may have moved on during the download; one rewritten to leave the commit
+        // out is what activation refuses.
         self.git(&["fetch", "origin", branch])?;
-        if self.git(&["rev-parse", &tracked])? != commit {
-            return waiting(&Value::Null);
-        }
-        // A rerun can revoke validation during a download, even when the head stays put.
-        match self.validated_build(branch, &commit)? {
-            Checked::Passed(again, _) if again == run => {}
+        // A run can fail, or be run again, during a download, and its build goes with it.
+        match self.published(&self.push_runs(branch)?, branch, &commit)? {
+            Some((_, again)) if again == record => {}
             _ => return waiting(&Value::Null),
         }
         self.activate(&temp.path().join("candidate"), &commit)?;
@@ -136,28 +136,76 @@ impl Updater<'_> {
         );
         Ok(())
     }
-    /// The passed push run of `commit` on `branch` and the build it published, or the run still
-    /// deciding. The push run tests exactly the commit the branch moved to, so its run decides;
-    /// a commit without one waits.
-    fn validated_build(&self, branch: &str, commit: &str) -> Result<Checked> {
-        let runs = io::github(
+    /// The branch's latest push runs of the checks, newest first, whatever they have come to:
+    /// one request, however many commits Dev has yet to install. A commit whose run is older
+    /// than these waits for a newer one to install.
+    fn push_runs(&self, branch: &str) -> Result<Value> {
+        io::github(
             self.system,
-            &format!(
-                "actions/workflows/checks.yml/runs?event=push&branch={branch}&head_sha={commit}&per_page=20"
-            ),
-        )?;
+            &format!("actions/workflows/checks.yml/runs?event=push&branch={branch}&per_page=20"),
+        )
+    }
+    /// The newest commit of `branch` after `current` with a published build, its run and that
+    /// build: the branch's newest need not be it, so a merge doesn't wait for the checks of
+    /// those that follow it.
+    fn newest_build(
+        &self,
+        runs: &Value,
+        branch: &str,
+        current: &str,
+    ) -> Result<Option<(String, Value, Value)>> {
+        let newest = self.git(&["rev-list", "--first-parent", &format!("origin/{branch}")])?;
+        for commit in newest.lines().take_while(|commit| *commit != current) {
+            if let Some((run, record)) = self.published(runs, branch, commit)? {
+                return Ok(Some((commit.to_owned(), run, record)));
+            }
+        }
+        Ok(None)
+    }
+    /// The latest push run of `commit` on `branch` among `runs` and the build it published. The
+    /// push run tests exactly the commit the branch moved to, and its `publish` job publishes
+    /// the build once every suite but the browser one passed, so Dev installs it while that
+    /// suite still runs; a commit without a run, or a build yet, waits, and a failed run's
+    /// build stays where it is.
+    fn published(
+        &self,
+        runs: &Value,
+        branch: &str,
+        commit: &str,
+    ) -> Result<Option<(Value, Value)>> {
         let Some(run) =
             releases::latest_run(&runs["workflow_runs"], commit, "push", Some(branch), false)
         else {
-            return Ok(Checked::Pending(Value::Null));
+            return Ok(None);
         };
-        if !releases::passed(run) {
-            return Ok(Checked::Pending(run.clone()));
+        let passed = releases::passed(run);
+        // A run going again still holds the build of the attempt before it, the one that may
+        // have failed: only once it passed is that build its own.
+        let first = run["status"] != "completed" && run["run_attempt"].as_u64().unwrap_or(1) == 1;
+        if !passed && !first {
+            return Ok(None);
         }
-        let record = self
-            .build(run, &format!("dispatch-{branch}-{commit}"))?
-            .ok_or("Verified Dev build unavailable")?;
-        Ok(Checked::Passed(run.clone(), record))
+        let Some(record) = self.build(run, &format!("dispatch-{branch}-{commit}"))? else {
+            // A passed run published its build: nothing else can supply one that is gone.
+            require(!passed, "Verified Dev build unavailable")?;
+            return Ok(None);
+        };
+        // In a run still going the build's name says nothing of who uploaded it. Its publish
+        // job's success does: the job fails when another took the name first.
+        if !passed && !self.job_passed(run, "publish")? {
+            return Ok(None);
+        }
+        Ok(Some((run.clone(), record)))
+    }
+    /// Whether the job `name` of `run` ended in success.
+    fn job_passed(&self, run: &Value, name: &str) -> Result<bool> {
+        let id = run["id"].as_u64().ok_or("Invalid workflow id")?;
+        let jobs = io::github(self.system, &format!("actions/runs/{id}/jobs?per_page=100"))?;
+        Ok(jobs["jobs"]
+            .as_array()
+            .ok_or("Missing jobs")?
+            .iter()
+            .any(|job| job["name"] == name && job["conclusion"] == "success"))
     }
     /// The unexpired build `name` that `run` published.
     fn build(&self, run: &Value, name: &str) -> Result<Option<Value>> {

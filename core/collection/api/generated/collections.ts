@@ -1,5 +1,5 @@
 // Generated from the collectors' collections.
-// Run `npm run contracts:generate` after changing them.
+// Run `dispatchdev generate` after changing them.
 export const collections = [
   {
     "kind": "paycom.collect",
@@ -63,6 +63,14 @@ export const collections = [
     "schedule": "vans",
     "label": "Vans",
     "unit": "van",
+    "counted": "rows"
+  },
+  {
+    "kind": "cortex.shifts.collect",
+    "provider": "cortex",
+    "schedule": "shifts",
+    "label": "Schedules",
+    "unit": "shift",
     "counted": "rows"
   }
 ] as const;

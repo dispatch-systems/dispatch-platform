@@ -6,7 +6,7 @@
 use super::*;
 use crate::api::types::Today;
 use crate::backend::support::{self, DRIVERS, phoned, route, routed, texted, van};
-use crate::backend::{conversations, texts::reading};
+use crate::backend::{conversations, model, texts::reading};
 use crate::integrations::messages::incoming;
 use dispatch_core::{db::now, foundation::clock, manifest::people::PersonRole};
 use dispatch_slack::kit::{self, Bot};
@@ -23,7 +23,7 @@ const DAY: i64 = 24 * HOUR;
 /// The conversation the member `user` started.
 async fn started(state: &Arc<State>, bot: &Bot, user: &str) -> String {
     let event = json!({"type": "message", "channel_type": "im", "channel": format!("D{user}"),
-        "user": user, "text": "Van won't start", "ts": incoming::ts(now() - 1)});
+        "user": user, "text": "Van won't start", "ts": model::ts(now() - 1)});
     incoming::heard(state, &bot.dsp, TEAM, &event)
         .await
         .unwrap();
@@ -36,8 +36,8 @@ async fn started(state: &Arc<State>, bot: &Bot, user: &str) -> String {
 async fn days(state: &Arc<State>, dsp: &str) -> (String, String) {
     let dsp = dsp.to_owned();
     let zone = state.read(move |db| Ok(db.find_dsp(&dsp)?.timezone));
-    let today = clock::today(zone.await.unwrap().parse().unwrap());
-    (today.to_string(), today.pred_opt().unwrap().to_string())
+    let today = clock::today(&clock::zone(&zone.await.unwrap()).unwrap());
+    (today.to_string(), today.yesterday().unwrap().to_string())
 }
 /// The route today the Slack conversation `id`'s read has.
 async fn today_of(state: &Arc<State>, dsp: &str, id: &str) -> Option<Today> {
@@ -167,7 +167,7 @@ async fn their_slack_and_own_numbers_conversations_come_with_the_van_they_drive_
             let van = |today: Option<Today>| today.and_then(|today| today.van);
             Ok((
                 van(conversations::opened(db, &shared, &dsp, &slack, None)?.today),
-                van(reading::opened(db, &shared, &dsp, &number, None)?.today),
+                van(reading::opened(db, &shared, &dsp, None, &number, None)?.today),
             ))
         })
     };
@@ -205,7 +205,7 @@ async fn only_a_route_live_route_data_holds_today_has_them_working_and_their_num
         state.read(move |db| {
             Ok((
                 conversations::opened(db, &shared, &dsp, &slack, None)?.working,
-                reading::opened(db, &shared, &dsp, &number, None)?.working,
+                reading::opened(db, &shared, &dsp, None, &number, None)?.working,
             ))
         })
     };

@@ -7,21 +7,26 @@ locally the whole suite in sequence:
 
 | Job              | `npm run check:ci -- …`                    | What it proves                                                                            |
 | ---------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------- |
-| build            | `build`                                    | The runtime packages: the release backend and worker, and the dashboard.                  |
+| build            | `build [--debug]`                          | The runtime packages: the backend and worker, a PR's the debug ones, and the dashboard.   |
 | checks           | `checks`                                   | Source privacy/secrets, types, formatting, the linter and dashboard logic.                |
 | browser ×6       | `browser <n>/6 [spec]`                     | The browser suite against the packaged runtime.                                           |
-| smoke            | `smoke`                                    | The package's manifest, build paths and budgets, and that it starts, signs in and serves. |
+| smoke            | `smoke`                                    | The package's manifest, build paths, budgets, commit and inventory; it starts and serves. |
 | core-lint        | `core lint`                                | Rust formatting, lints and compile-only operator probes.                                  |
-| core             | `core tests`                               | The Rust tests, through nextest (`nextest.py`), and the doctests.                         |
+| core             | `core tests unit`                          | The Rust tests inside the crates, through nextest (`nextest.py`), and the doctests.       |
+| core-integration | `core tests integration`                   | The Rust tests in the crates' `[[test]]` programs, through nextest.                       |
 | debug            |                                            | The debug backend and worker, built once for api and the collectors.                      |
-| api              | `api`                                      | The API tests, the Python tooling tests, the npm audit.                                   |
+| api ×2           | `api <n>/2`                                | The API tests, and in the first shard the Python tooling tests and `npm-audit.py`.        |
 | scaffold-lint    | `scaffold lint`                            | What every generator writes builds, lints and keeps the rules.                            |
 | scaffold         | `scaffold tests`                           | What every generator writes passes its Rust tests and its agent tools' tests.             |
 | collectors ×6    | `npm run test:browseros -- --shard <name>` | The native collectors with a real browser.                                                |
-| rust-advisories  |                                            | `cargo audit`, denying yanked crates but those `cargo-audit.py` allows.                   |
+| collectors-host  | `npm run test:browseros -- --shard host`   | The Rust probe of that browser's isolation on the runner.                                 |
+| android          |                                            | The Android apps' unit tests, lint and debug builds, when the change touches them.        |
+| rust-advisories  |                                            | `cargo audit`, denying every warning but those `cargo-audit.py` allows.                   |
 | relay-dev        |                                            | Outside a PR, Dev's relay app, signed, for the build to pack (`relay.py`).                |
 | relay-production |                                            | In a release's run that names its app version, Production's relay app, signed.            |
+| tools            |                                            | The CI and host tools and the assessment fixture, built where their cache lacks them.     |
 | changes          |                                            | Which suites the change can reach (`changes.py`).                                         |
+| publish          |                                            | Outside a PR, publishes the package once every suite but the browser one passed.          |
 | platform         |                                            | The gate: the one required check.                                                         |
 
 On a PR, `changes.py` skips a suite when every file the change touches is of a kind it never
@@ -29,24 +34,42 @@ reads: the Android apps, Markdown outside `services/`, or, for core and the coll
 `frontend/` folder's code but the owners' manifests, and for core alone, any other TypeScript or
 CSS but the generated API bindings and CI's own scripts; the Android apps' job runs only for them and
 for CI's own files, on a push to `main` too. Anything it can't read runs every suite. core,
-scaffold and their -lint jobs, the longest, decide for themselves instead of waiting for it, and
-pass without running when not needed; the gate accepts any other suite skipped only where
+core-integration, scaffold and their -lint jobs, the longest, decide for themselves instead of
+waiting for it, and pass without running when not needed; the gate accepts any other suite skipped only where
 `changes` said so, and its summary names each job's result and what the change touched.
 
-The debug backend and worker are built once a run: by the `debug` job, when `changes` finds the
-change reaches what they compile from, and saved for api and the collectors to restore through
+The `debug` job builds the debug backend and worker when `changes` finds the change reaches
+what they compile from, and saves them for api and the collectors to restore through
 `dispatchdev build`'s exact-input cache. Otherwise `debug` skips, and they restore the build
-`main`'s own run saved, without waiting for one. The capacity shard, which also compiles the
-host's tests, restores Cargo's dependency cache too.
+`main`'s own run saved, without waiting for one. The `collectors-host` job, which also compiles
+its probe, restores Cargo's dependency cache too.
 
-The gate passes only when every job passed, the relay apps' builds wherever they ran, and the
-package carries the run's own commit and a complete inventory (`ci-verify.py`, which runs
-`dispatch-host ci verify`). Outside a PR it then attests the package and publishes it as `dispatch-main-<sha>` for 90 days: the Dev updater
-installs `main`'s, which carries Dev's app. A release dispatches its own run on a temporary branch
+The Rust tests run as two jobs, each compiling only the test programs it runs: `core` those
+inside the crates' libraries and executables (`--lib --bins`), `core-integration` their
+`[[test]]` programs (`--test '*'`). Both select every crate, so each crate compiles with the
+features a run of them all gives it; `npm run check:ci -- core tests` runs both at once. The API
+tests run as two shards, which Node deals the files between (`--test-shard`).
+
+A PR's package carries those debug executables (`build --debug`), not the release ones: they
+compile in a fifth of the time, and the package only feeds the PR's browser and smoke tests,
+which `main`'s run of the merged commit repeats on the release build Dev installs. The build job
+restores them when the PR's earlier run or `main` saved a build of the same Rust inputs, and
+otherwise compiles them itself, beside the `debug` job rather than after it, so the browser
+suite starts sooner. Only `main`'s runs, a dispatched run and a release's compile the release
+executables.
+
+The gate passes only when every job passed, the relay apps' builds wherever they ran. `smoke`
+is the one that finds the package to carry the run's own commit and a complete inventory
+(`ci-verify.py`, which runs `dispatch-host ci verify`), before it runs anything of the
+package. Outside a PR, where `build` attests the package, `publish` then publishes it, once every suite but the browser one passed, as
+`dispatch-main-<sha>` for 90 days: the Dev updater installs `main`'s, which carries Dev's app,
+without waiting for the browser suite, the last to end, so Dev can serve a commit whose browser
+tests then fail. A release takes its own run's only once that whole run passed. A release dispatches its own run on a temporary branch
 at its commit, which builds or carries Production's app beside Dev's, and stamps its version into
 that run's package ([Android apps](../../android/README.md#releases)). Once `main`'s push run of
 the commit passed, the release names it (`tested-run`), and its run skips checks, core-lint,
-core, debug, api, collectors, scaffold-lint, scaffold and browser, the suites that tested the source there, and keeps build and
+core, core-integration, debug, api, collectors, collectors-host, scaffold-lint, scaffold and
+browser, the suites that tested the source there, and keeps build and
 smoke, which test its own package; the gate accepts them skipped only once GitHub answers that the
 named run is `main`'s passed push run of the same commit.
 
@@ -54,6 +77,8 @@ A PR's newer push cancels its older run; each commit of `main` keeps its own. A 
 isn't the change's own gets its failed jobs run again: `gh run rerun <id> --failed`.
 `caches.yml` refills `main`'s caches on every push to it and each Monday, and `security.yml`
 audits the dependencies nightly and runs CodeQL on each push to `main`; neither gates a merge.
+A nightly audit that fails opens one issue labelled `main-advisory`, or comments on the one open,
+and the next nightly that passes closes it (`advisory-issue.py`): look there before fixing one.
 
 `dispatchdev` (`tooling/cli/`) holds what runs on a developer's machine, and `dispatchdev help`
 lists it. `start` makes a change's worktree beside the clone, `pr` checks its PR's title and
@@ -69,10 +94,14 @@ and packs the relay app's APKs CI signed, from the folder `DISPATCH_RELAY_APPS` 
 `dashboard/relay/` ([Releases](../../android/README.md#releases)), which `npm run build` copies into
 the package.
 `dispatchdev test` runs the tests a change touches, committed or not, or `--all` of the Rust and
-API tests, one at a time, a line each. Each run builds in a folder of its own under
+API tests, one at a time, a line each. Each run builds in a folder it holds under
 `.test-build/`, without incremental data, and deletes it when it ends, with the release build
 and package it made for the browser tests (`--keep` keeps them), so worktrees hold no test
-builds and several can test at once. Its commands, like `check`'s and `verify`'s, run in
+builds and several can build at once. Their tests run one run at a time across every worktree:
+another waits for the test slot, saying what holds it, and a run on a machine loaded past one
+and a half times its cores says first that a test may fail for the load. The folders are numbered, so a run builds where the one
+before it did, and sccache, which keys a compile by its paths, serves it that run's compiles.
+Its commands, like `check`'s and `verify`'s, run in
 systemd scopes of one slice, `app-dispatchdev.slice`, which shares a low CPU weight and a
 memory ceiling between them, so Dev keeps priority. They are the first the out-of-memory killer
 ends, before the agents' sessions, and stop when the session that started them ends.
@@ -83,17 +112,20 @@ in progress, committed or not: `generate --check`, what a generator left to writ
 TypeScript, the changed files' format and lint, then its own tests as `test --owner` runs them.
 `dispatchdev check` stops a branch that isn't ready to push, on `main` or with changes not yet
 committed, then runs the rule checks (`npm run check:rules`, everything a push can fail on
-without a build), the TypeScript linter and clippy side by side; clippy builds in the
-checkout's own `target`, so a run after a small change takes seconds. A clippy pass is kept, in the repository's shared Git
+without a build), the TypeScript linter and clippy side by side, with the operator probes
+compiled after clippy as CI's lint job compiles them; clippy builds in the checkout's own
+`target`, so a run after a small change takes seconds. A clippy pass is kept, in the repository's shared Git
 folder, for the Rust inputs it ran on, so clippy passes again without running until one of them
 changes, and a whole pass is kept for the committed tree it ran on, so the same tree passes
 again at once; `--plan` only names them.
 
 Caches: only `main`'s reach every branch, since a PR's run saves caches only that PR reads.
-`caches.yml` refreshes them on every push to `main`: the release executables keyed by their
-Rust inputs, which the build job restores instead of compiling when a branch's Rust is `main`'s
-(`main`'s run of the `debug` job saves the debug ones; a PR whose Rust isn't builds its release
-executables without LTO and saves them for its own later pushes whose Rust is the same), the CI
+`main`'s run of the build job saves the release executables it compiles, keyed by their Rust
+inputs, which the build job outside a PR restores instead of compiling when the commit's Rust
+is that of an earlier one (`main`'s run of the `debug` job saves the debug ones, a PR's its
+own, for its later pushes whose Rust is the same). `caches.yml` refreshes the rest on every
+push to `main`: Cargo's release dependencies, compiled there only when they changed and each
+Monday, the CI
 and host tools, the assessment fixture, the Playwright browser, the
 BrowserOS package and the installed packages, which every job restores through
 `.github/actions/setup-packages` instead of running `npm ci` (on a miss, `npm ci` installs from
@@ -150,6 +182,7 @@ them without executing them.
 pushes and the required `checks` job. It downloads the checksum-pinned Gitleaks release in
 `tooling/security/gitleaks.json`, checks for private paths, emails and known identifiers,
 and requires exact hashes for reviewed binary assets. Findings show locations and rules,
-never matched values. The scan excludes private ignored state and does not cover Git history
-or external exports; review prose and images manually. Do not broaden policy exceptions to
-silence a finding.
+never matched values. The scan excludes private ignored state and external exports; review
+prose and images manually. Git history gets the secret scan alone, nightly in
+`security.yml`'s audit (`scan.py --history`), whose findings name the commit. Do not broaden
+policy exceptions to silence a finding.

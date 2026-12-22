@@ -160,6 +160,8 @@ struct Fake {
     bad_health: Cell<bool>,
     /// `/usr/local/bin/gh` is missing, as an OS update once left it.
     no_gh: Cell<bool>,
+    /// GitHub attests to no build Dev downloads, as for one its build job didn't make.
+    unattested: Cell<bool>,
     elapsed: Cell<Duration>,
     root: RefCell<Option<(PathBuf, Environment)>>,
 }
@@ -207,6 +209,10 @@ impl System for Fake {
             return Ok(vec![]);
         }
         if args.starts_with(&["/usr/local/bin/gh", "attestation", "verify"]) {
+            return Ok(vec![]);
+        }
+        if args.starts_with(&["gh", "attestation", "verify"]) {
+            require(!self.unattested.get(), "no attestations found")?;
             return Ok(vec![]);
         }
         if args[0] == "gh" {
@@ -303,10 +309,19 @@ impl System for Fake {
         self.elapsed.set(self.elapsed.get() + d);
     }
 }
-fn runs_url(commit: &str) -> String {
+/// Main's latest push runs of the checks.
+fn runs_url() -> String {
     format!(
-        "repos/{REPOSITORY}/actions/workflows/checks.yml/runs?event=push&branch=main&head_sha={commit}&per_page=20"
+        "repos/{REPOSITORY}/actions/workflows/checks.yml/runs?event=push&branch=main&per_page=20"
     )
+}
+/// What workflow run `run` uploaded.
+fn artifacts_url(run: u64) -> String {
+    format!("repos/{REPOSITORY}/actions/runs/{run}/artifacts")
+}
+/// The jobs of workflow run `run`.
+fn jobs_url(run: u64) -> String {
+    format!("repos/{REPOSITORY}/actions/runs/{run}/jobs?per_page=100")
 }
 fn git(root: &Path, args: &[&str]) -> String {
     let mut all = vec![
@@ -394,7 +409,7 @@ impl Fixture {
         system.root.replace(Some((root.clone(), environment)));
         if environment == Environment::Dev {
             // Unless a test runs the checks on it, a commit on main has no run yet.
-            system.reply(&runs_url(&new), vec![json!({"workflow_runs":[]})]);
+            system.reply(&runs_url(), vec![json!({"workflow_runs":[]})]);
         }
         let updater = Updater::new(&root, environment, &system).unwrap();
         let old_manifest = artifact(&updater.active, &old, "0.1.0", false);
@@ -443,7 +458,7 @@ impl Fixture {
         json!({"id":17,"head_sha":self.new,"head_branch":"main","event":"push","status":"completed","conclusion":"success","head_repository":{"full_name":REPOSITORY},"run_attempt":1})
     }
     fn run_url(&self) -> String {
-        runs_url(&self.new)
+        runs_url()
     }
     fn package(&self) -> Vec<u8> {
         let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
@@ -458,7 +473,10 @@ impl Fixture {
     }
     /// The candidate as the build `name` of workflow run `run`, artifact `id`.
     fn publish(&self, run: u64, name: &str, id: u64) {
-        let data = self.package();
+        self.publish_package(run, name, id, &self.package());
+    }
+    /// `data` as the package of the build `name` of workflow run `run`, artifact `id`.
+    fn publish_package(&self, run: u64, name: &str, id: u64, data: &[u8]) {
         let mut zip = zip::ZipWriter::new(Cursor::new(vec![]));
         zip.start_file(
             "dispatch-dev.tar.gz",
@@ -466,13 +484,11 @@ impl Fixture {
         )
         .unwrap();
         use std::io::Write;
-        zip.write_all(&data).unwrap();
+        zip.write_all(data).unwrap();
         let bytes = zip.finish().unwrap().into_inner();
         let record = json!({"id":id,"name":name,"expired":false,"size_in_bytes":bytes.len(),"digest":format!("sha256:{}",artifact::hash(&bytes))});
-        self.system.reply(
-            &format!("repos/{REPOSITORY}/actions/runs/{run}/artifacts"),
-            vec![json!({"artifacts":[record]})],
-        );
+        self.system
+            .reply(&artifacts_url(run), vec![json!({"artifacts":[record]})]);
         self.system.bodies.borrow_mut().insert(
             format!("repos/{REPOSITORY}/actions/artifacts/{id}/zip"),
             bytes,
@@ -745,11 +761,92 @@ fn dev_download_installs_only_with_still_current_validation() {
     }
 }
 #[test]
-fn a_pending_or_failed_push_run_keeps_the_old_runtime() {
+fn a_push_run_installs_once_it_published_its_build_while_its_last_suite_still_runs() {
+    let f = Fixture::new(Environment::Dev);
+    f.dev_download();
+    let mut run = f.run();
+    run["status"] = json!("in_progress");
+    run["conclusion"] = Value::Null;
+    f.system
+        .reply(&f.run_url(), vec![json!({"workflow_runs":[run]})]);
+    f.system.reply(
+        &jobs_url(17),
+        vec![json!({"jobs":[{"name":"publish","conclusion":"success"}]})],
+    );
+    f.updater().run_locked().unwrap();
+    assert_eq!(git(&f.root, &["rev-parse", "HEAD"]), f.new);
+    assert_eq!(
+        artifact::verify(&f.updater().active, Some(&f.new)).unwrap(),
+        f.new_manifest
+    );
+}
+#[test]
+fn a_push_run_yet_to_publish_its_build_or_failed_keeps_the_old_runtime() {
+    for case in ["unpublished", "name taken", "rerun", "failed"] {
+        let f = Fixture::new(Environment::Dev);
+        let mut run = f.run();
+        run["status"] = json!("in_progress");
+        run["conclusion"] = Value::Null;
+        match case {
+            "unpublished" => f
+                .system
+                .reply(&artifacts_url(17), vec![json!({"artifacts":[]})]),
+            // Another job uploaded under the build's name, which fails the publish job's own.
+            "name taken" => {
+                f.dev_download();
+                f.system.reply(
+                    &jobs_url(17),
+                    vec![json!({"jobs":[{"name":"publish","conclusion":"failure"}]})],
+                );
+            }
+            // It runs again, still holding the build of the attempt that failed.
+            "rerun" => {
+                f.dev_download();
+                run["run_attempt"] = json!(2);
+            }
+            // The suite that failed it ended after its build was published.
+            _ => {
+                f.dev_download();
+                run["status"] = json!("completed");
+                run["conclusion"] = json!("failure");
+            }
+        }
+        f.system
+            .reply(&f.run_url(), vec![json!({"workflow_runs":[run]})]);
+        f.updater().run_locked().unwrap();
+        f.assert_old();
+        assert!(f.system.actions().is_empty(), "{case}");
+        assert_eq!(
+            io::read_json(&f.updater().status_file).unwrap()["status"],
+            if case == "failed" {
+                "checks_failed"
+            } else {
+                "waiting_for_checks"
+            },
+            "{case}"
+        );
+    }
+}
+#[test]
+fn a_passed_commit_installs_while_a_later_one_is_pending_or_failed() {
     for failed in [false, true] {
         let f = Fixture::new(Environment::Dev);
-        f.dev_download();
+        // Another merge lands on main, and its checks have yet to pass.
+        let later = git(
+            &f.root,
+            &[
+                "commit-tree",
+                &format!("{}^{{tree}}", f.new),
+                "-p",
+                &f.new,
+                "-m",
+                "later",
+            ],
+        );
+        git(&f.root, &["update-ref", "refs/remotes/origin/main", &later]);
         let mut run = f.run();
+        run["id"] = json!(18);
+        run["head_sha"] = json!(later);
         if failed {
             run["conclusion"] = json!("failure");
         } else {
@@ -757,18 +854,31 @@ fn a_pending_or_failed_push_run_keeps_the_old_runtime() {
             run["conclusion"] = Value::Null;
         }
         f.system
-            .reply(&f.run_url(), vec![json!({"workflow_runs":[run]})]);
-        f.updater().run_locked().unwrap();
-        f.assert_old();
-        assert!(f.system.actions().is_empty());
+            .reply(&artifacts_url(18), vec![json!({"artifacts":[]})]);
+        f.dev_download();
+        f.system
+            .reply(&f.run_url(), vec![json!({"workflow_runs":[run, f.run()]})]);
+        let u = f.updater();
+        u.run_locked().unwrap();
+        assert_eq!(git(&f.root, &["rev-parse", "HEAD"]), f.new);
         assert_eq!(
-            io::read_json(&f.updater().status_file).unwrap()["status"],
+            artifact::verify(&u.active, Some(&f.new)).unwrap(),
+            f.new_manifest
+        );
+        // The next check finds no build after the one it installed, and waits.
+        let installed = f.system.actions();
+        u.run_locked().unwrap();
+        assert_eq!(f.system.actions(), installed);
+        assert_eq!(
+            io::read_json(&u.status_file).unwrap()["status"],
             if failed {
                 "checks_failed"
             } else {
                 "waiting_for_checks"
             }
         );
+        // Waiting on the later one, Dev still serves the commit it installed.
+        assert_eq!(u.wait(&f.new, 20).unwrap()["commit"], json!(f.new));
     }
 }
 #[test]
@@ -789,7 +899,7 @@ fn only_a_push_run_on_main_with_its_build_installs() {
     // A passed run whose build expired is an error, not a wait: nothing else can supply it.
     let f = Fixture::new(Environment::Dev);
     f.system.reply(
-        &format!("repos/{REPOSITORY}/actions/runs/17/artifacts"),
+        &artifacts_url(17),
         vec![
             json!({"artifacts":[{"id":42,"name":format!("dispatch-main-{}", f.new),"expired":true}]}),
         ],
@@ -799,6 +909,18 @@ fn only_a_push_run_on_main_with_its_build_installs() {
     let error = f.updater().run_locked().unwrap_err().to_string();
     assert!(error.contains("build unavailable"), "{error}");
     f.assert_old();
+    // A package under the build's name that GitHub doesn't attest to is refused unopened: any
+    // job of the run could have uploaded it.
+    let f = Fixture::new(Environment::Dev);
+    let name = format!("dispatch-main-{}", f.new);
+    f.publish_package(17, &name, 42, b"not an archive");
+    f.system
+        .reply(&f.run_url(), vec![json!({"workflow_runs":[f.run()]})]);
+    f.system.unattested.set(true);
+    let error = f.updater().run_locked().unwrap_err().to_string();
+    assert!(error.contains("no attestations found"), "{error}");
+    f.assert_old();
+    assert!(f.system.actions().is_empty());
 }
 #[test]
 fn dev_adopts_the_updater_of_each_build_it_installs_and_only_then() {
@@ -908,13 +1030,15 @@ fn a_failing_dev_update_says_why_until_one_gets_through() {
 }
 #[test]
 fn dev_follows_main_and_refuses_other_branches() {
-    let f = Fixture::new(Environment::Dev);
-    git(&f.root, &["checkout", "-q", "-B", "feature"]);
-    f.dev_download();
-    f.system
-        .reply(&f.run_url(), vec![json!({"workflow_runs":[f.run()]})]);
-    assert!(f.updater().run_locked().is_err());
-    f.assert_old();
+    for branch in ["feature", "dev"] {
+        let f = Fixture::new(Environment::Dev);
+        git(&f.root, &["checkout", "-q", "-B", branch]);
+        f.dev_download();
+        f.system
+            .reply(&f.run_url(), vec![json!({"workflow_runs":[f.run()]})]);
+        assert!(f.updater().run_locked().is_err(), "{branch}");
+        f.assert_old();
+    }
 }
 #[test]
 fn production_download_rechecks_publication_and_records_failed_release() {
@@ -1552,26 +1676,6 @@ fn production_rolls_back_only_to_an_older_verified_runtime_and_never_while_its_u
         assert_eq!(artifact::manifest(&u.active).unwrap(), active, "{mode}");
         assert_eq!(f.system.actions(), actions, "{mode}");
     }
-}
-
-#[test]
-fn isolated_production_service_preserves_activation_and_rollback() {
-    let f = Fixture::new(Environment::Production);
-    let file = f.root.join("config/updater.json");
-    let mut config: Value = io::read_json(&file).unwrap();
-    config["systemService"] = json!(true);
-    fs::write(file, config.to_string()).unwrap();
-    let u = f.updater();
-    f.system.fail_start.set(true);
-    assert!(u.activate(&f.candidate, &f.new).is_err());
-    assert_eq!(artifact::verify(&u.active, None).unwrap(), f.old_manifest);
-    let calls = f.system.calls.borrow();
-    let actions: Vec<_> = calls
-        .iter()
-        .filter(|call| call[0] == "sudo")
-        .map(|call| call[3].as_str())
-        .collect();
-    assert_eq!(actions, ["stop", "start", "stop", "start"]);
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Reads the roster over plain HTTP with the browser's session: the company the DSP's code
-//! names, then every associate in one request and everyone offboarded in another, then the
-//! photos the DSP lacks, each from where the application redirects its address, shrunk as it
+//! names, from the list the start's session check read when it had one, then every associate
+//! in one request and everyone offboarded in another, then the photos the DSP lacks, each from
+//! where the application redirects its address, asked at the account's gate, shrunk as it
 //! comes; one due a refresh only if Amazon changed it. Nothing after the roster needs a page,
 //! so the browser closes as soon as it is in.
 use super::capture::{
@@ -11,13 +12,17 @@ use super::shrink::shrink;
 use crate as cortex;
 use crate::connection::{
     Driver,
-    companies::{COMPANIES, company, refusal},
+    companies::{company, refusal},
+    gate::{self, Turn},
 };
 use dispatch_core::{
     Error, Result,
-    collection::browser::{
-        Run,
-        http::{FIXTURE, Http, Refusal},
+    collection::{
+        browser::{
+            Run,
+            http::{FIXTURE, Http, Refusal},
+        },
+        metrics::Recorder,
     },
     db::now,
     ensure,
@@ -25,15 +30,20 @@ use dispatch_core::{
 };
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Mutex};
 use tokio::sync::Semaphore;
 
 /// Where S3 serves the photos the application redirects to.
 pub const PHOTO_HOST: &str = "amazon-flex-da-photo-prod-usamazon.s3.amazonaws.com";
+/// Where the application sends the photo of an associate Amazon holds none of: its
+/// placeholder, on Amazon's image host.
+const PLACEHOLDER_HOST: &str = "m.media-amazon.com";
+const PLACEHOLDER: &str = "/associate_photo_placeholder.png";
 const ROSTER: &str = "/workforce/api/v1/fetchDSPAssociates";
 /// As much as one reply may hold. A hundred associates are 60 KB.
 const LIMIT: usize = 16 * 1024 * 1024;
-/// Photo downloads at once, bounding the requests a roster holds in flight.
+/// Photo downloads at once, bounding the requests a roster holds in flight; the redirects
+/// among them go to Cortex no more at once than the account's gate admits.
 const LANES: usize = 16;
 /// What one collection keeps of the photos the DSP lacks, as the capture holds them: about
 /// 3,600 shrunk ones. A roster lacking more brings the rest next time.
@@ -125,6 +135,13 @@ fn roster_address(origin: &str, company: &str, statuses: &str) -> String {
     format!("{origin}{ROSTER}?{}", query.finish())
 }
 
+/// One of the roster's lists, asked for once `turn` admits it.
+async fn list(http: &Http, turn: &Turn, address: &str, referer: &str) -> Result<Value> {
+    turn.ask(ROSTER, || http.json_with_status(address, referer, LIMIT))
+        .await?
+        .map_err(|error| refusal(error.refusal))
+}
+
 /// The photos Driver Profiles holds for the company: only the rest are downloaded, and those
 /// due a refresh only if Amazon changed them.
 async fn kept_photos(run: &Run<'_>, company: &str) -> Result<KeptPhotos> {
@@ -158,26 +175,183 @@ enum Missed {
     Refused(&'static str),
     /// This photo alone.
     Skipped(&'static str),
+    /// Amazon serves no photo at this address: its placeholder.
+    Unserved(&'static str),
+    /// Cortex refused this address with a 403, which `Refusals` tells apart from a session
+    /// Amazon ended.
+    Forbidden,
+}
+
+/// The addresses Cortex refuses with a 403, counted as its redirects answer. Amazon refuses
+/// some offboarded associates' addresses alone, but a session it ended refuses every one: as
+/// many refused in a row as are asked at once are that. Any other answer from Cortex makes
+/// the refusals before it their addresses' own.
+#[derive(Default)]
+struct Refusals(Mutex<Refused>);
+#[derive(Default)]
+struct Refused {
+    /// Refused in a row since Cortex last answered otherwise.
+    run: Vec<String>,
+    /// Refused with Cortex answering otherwise after.
+    alone: Vec<String>,
+    /// A run long enough to be a session Amazon ended.
+    ended: bool,
+}
+impl Refusals {
+    /// Cortex answered for an address otherwise than with a 403.
+    fn answered(&self) {
+        let mut refused = self.0.lock().expect("photo refusals");
+        let run = std::mem::take(&mut refused.run);
+        refused.alone.extend(run);
+    }
+    /// Cortex refused `address` with a 403: false once that ends the session.
+    fn refused(&self, address: &str) -> bool {
+        let mut refused = self.0.lock().expect("photo refusals");
+        if refused.ended {
+            return false;
+        }
+        refused.run.push(address.to_owned());
+        if refused.run.len() >= LANES {
+            refused.ended = true;
+            refused.run.clear();
+        }
+        !refused.ended
+    }
+    /// The addresses Cortex refused alone; with `whole`, a read that ran to its end or to the
+    /// photos it can hold, the last run of refusals too, which no session's end followed.
+    fn alone(self, whole: bool) -> Vec<String> {
+        let refused = self.0.into_inner().expect("photo refusals");
+        let mut alone = refused.alone;
+        if whole && !refused.ended {
+            alone.extend(refused.run);
+        }
+        alone
+    }
+}
+
+/// What the photos asked for came to, as they answer.
+#[derive(Default)]
+struct Tally {
+    photos: Vec<(usize, Photo)>,
+    held: usize,
+    unchanged: Vec<String>,
+    unserved: Vec<String>,
+    /// Whether a refusal ended the read.
+    refused: bool,
+}
+impl Tally {
+    /// Counts the answer for `address`, the `index`th asked for: false once no more are asked,
+    /// for a session Amazon refuses or the photos the capture can hold.
+    fn add(
+        &mut self,
+        index: usize,
+        address: &str,
+        fetched: std::result::Result<Option<Photo>, Missed>,
+        metrics: &Recorder,
+    ) -> bool {
+        match fetched {
+            Ok(Some(photo)) => {
+                self.held += photo.data.len();
+                self.photos.push((index, photo));
+            }
+            Ok(None) => self.unchanged.push(address.to_owned()),
+            Err(Missed::Unserved(label)) => {
+                metrics.detail(label);
+                self.unserved.push(address.to_owned());
+            }
+            // Its address is the refusals' to keep or not.
+            Err(Missed::Forbidden) => metrics.detail("photo_forbidden"),
+            Err(Missed::Skipped(label)) => metrics.detail(label),
+            Err(Missed::Refused(label)) => {
+                metrics.detail(label);
+                self.refused = true;
+                return false;
+            }
+        }
+        self.held < PHOTOS_BUDGET
+    }
+}
+/// The photos to ask for: active associates' first, then the rest, each address once, with
+/// the ETag of the version kept when it is due a refresh. None that stands, nor an
+/// offboarded associate's Amazon lately served nothing at.
+fn wanted<'a>(
+    associates: &'a [Associate],
+    kept: &'a KeptPhotos,
+) -> Vec<(&'a str, Option<&'a str>)> {
+    let mut wanted: Vec<(&str, Option<&str>)> = Vec::new();
+    for active in [true, false] {
+        for associate in associates {
+            if let Some(address) = &associate.photo
+                && (associate.status == "ACTIVE") == active
+                && !kept.standing.contains(address)
+                // An address Amazon lately served nothing at waits only while the roster lists
+                // whoever it names as offboarded.
+                && !(associate.status == "OFFBOARDED" && kept.unserved.contains(address))
+                && !wanted.iter().any(|(wanted, _)| wanted == address)
+            {
+                wanted.push((address, kept.versions.get(address).map(String::as_str)));
+            }
+        }
+    }
+    wanted
+}
+/// What a roster's photos are asked for with: the application's session and the photo
+/// host's, the account's gate, the refusals so far, and where the roster's page is.
+struct Asking<'a> {
+    http: &'a Http,
+    downloads: &'a Http,
+    turn: &'a Turn,
+    refusals: &'a Refusals,
+    origin: &'a str,
+    referer: &'a str,
 }
 /// One photo's bytes and the ETag they were served under, or None when the photo host still
-/// serves the version `etag` names: where the application redirects its address, then the
+/// serves the version `etag` names: where the application redirects its address, asked at
+/// the account's gate and again once a throttle has cooled while the turn lasts, then the
 /// photo from there, which carries none of Amazon's cookies.
 async fn photo(
-    http: &Http,
-    downloads: &Http,
-    origin: &str,
-    referer: &str,
+    asking: &Asking<'_>,
     address: &str,
     etag: Option<&str>,
 ) -> std::result::Result<Option<(Vec<u8>, Option<String>)>, Missed> {
-    let source = http
-        .location(&format!("{origin}{address}"), referer)
+    let Asking {
+        http,
+        downloads,
+        turn,
+        refusals,
+        origin,
+        referer,
+    } = *asking;
+    let url = format!("{origin}{address}");
+    let answered = turn
+        .ask("/workforce photo", || http.location(&url, referer))
         .await
-        .map_err(|refusal| match refusal {
-            Refusal::Unavailable => Missed::Refused("photo_unavailable"),
-            Refusal::Unreadable(label @ "http_signed_out") => Missed::Refused(label),
-            Refusal::Unreadable(label) => Missed::Skipped(label),
-        })?;
+        .map_err(|_| Missed::Refused("photo_throttled"))?;
+    let source = match answered {
+        Err(error) if error.status == Some(403) => {
+            return Err(match refusals.refused(address) {
+                true => Missed::Forbidden,
+                false => Missed::Refused("http_signed_out"),
+            });
+        }
+        Err(error) => {
+            return Err(match error.refusal {
+                Refusal::Unavailable => Missed::Refused("photo_unavailable"),
+                Refusal::Unreadable(label @ "http_signed_out") => Missed::Refused(label),
+                Refusal::Unreadable(label) => {
+                    refusals.answered();
+                    Missed::Skipped(label)
+                }
+            });
+        }
+        Ok(source) => {
+            refusals.answered();
+            source
+        }
+    };
+    if source.host_str() == Some(PLACEHOLDER_HOST) && source.path().ends_with(PLACEHOLDER) {
+        return Err(Missed::Unserved("photo_placeholder"));
+    }
     let fixture = url::Url::parse(origin)
         .is_ok_and(|base| base.host_str() == Some(FIXTURE) && base.origin() == source.origin());
     if !fixture && (source.scheme() != "https" || source.host_str() != Some(PHOTO_HOST)) {
@@ -217,15 +391,8 @@ impl Driver {
         request.validate()?;
         let started_at = now();
         run.progress(15, "Finding the DSP's company".into()).await?;
-        let http = Http::signed_in(&self.browser, &self.origin, &cortex::HOSTS).await?;
-        let companies = http
-            .json(
-                &format!("{}{COMPANIES}", self.origin),
-                &format!("{}/workforce", self.origin),
-                LIMIT,
-            )
-            .await
-            .map_err(refusal)?;
+        let http = self.http().await?;
+        let companies = self.company_list(&http).await?;
         let (company_id, company_code) = company(&companies, &request.dsp_abbreviation)?;
         run.progress(30, "Reading the roster".into()).await?;
         let referer = page(
@@ -234,46 +401,25 @@ impl Driver {
             "da_console_associates",
             "da-console-associates-tab",
         );
-        let listed = http
-            .json(
-                &roster_address(&self.origin, &company_id, "ACTIVE,INACTIVE"),
-                &referer,
-                LIMIT,
-            )
-            .await
-            .map_err(refusal)?;
-        run.progress(40, "Reading who was offboarded".into())
-            .await?;
-        let offboarded = http
-            .json(
-                &roster_address(&self.origin, &company_id, "OFFBOARDED"),
-                &page(
-                    &self.origin,
-                    &company_id,
-                    "da_console_offboarded",
-                    "da-console-offboarded-tab",
-                ),
-                LIMIT,
-            )
-            .await
-            .map_err(refusal)?;
-        self.browser.close().await;
+        let offboarded_referer = page(
+            &self.origin,
+            &company_id,
+            "da_console_offboarded",
+            "da-console-offboarded-tab",
+        );
+        let turn = Turn::of(&self.origin, &company_id, gate::job(run));
+        // Who is listed and who was offboarded, asked for together.
+        let listed = roster_address(&self.origin, &company_id, "ACTIVE,INACTIVE");
+        let offboarded = roster_address(&self.origin, &company_id, "OFFBOARDED");
+        let (listed, offboarded) = tokio::try_join!(
+            list(&http, &turn, &listed, &referer),
+            list(&http, &turn, &offboarded, &offboarded_referer)
+        )?;
+        // It exits while the photos come, rather than holding them up.
+        self.stop_browser();
         let associates = everyone(roster(&listed)?, rows(&offboarded)?)?;
         let kept = kept_photos(run, &company_id).await?;
-        // Active associates' photos first, then the rest; each address once, with the ETag of
-        // the version kept when it is due a refresh.
-        let mut wanted: Vec<(&str, Option<&str>)> = Vec::new();
-        for active in [true, false] {
-            for associate in &associates {
-                if let Some(address) = &associate.photo
-                    && (associate.status == "ACTIVE") == active
-                    && !kept.standing.contains(address)
-                    && !wanted.iter().any(|(wanted, _)| wanted == address)
-                {
-                    wanted.push((address, kept.versions.get(address).map(String::as_str)));
-                }
-            }
-        }
+        let wanted = wanted(&associates, &kept);
         let total = wanted.len();
         if total > 0 {
             run.progress(50, format!("Downloading photos (0/{total})"))
@@ -281,16 +427,22 @@ impl Driver {
         }
         let downloads = Http::detached(&self.origin, &cortex::PHOTO_HOSTS)?;
         let shrinking = Semaphore::new(SHRINKING);
-        let (http, downloads, shrinking) = (&http, &downloads, &shrinking);
-        let (origin, referer) = (self.origin.as_str(), referer.as_str());
+        let refusals = Refusals::default();
+        let asking = &Asking {
+            http: &http,
+            downloads: &downloads,
+            turn: &turn,
+            refusals: &refusals,
+            origin: &self.origin,
+            referer: &referer,
+        };
+        let shrinking = &shrinking;
         let mut fetching = stream::iter(0..total)
             .map(|index| {
                 let (address, etag) = wanted[index];
                 async move {
                     let fetched = async {
-                        let Some((bytes, etag)) =
-                            photo(http, downloads, origin, referer, address, etag).await?
-                        else {
+                        let Some((bytes, etag)) = photo(asking, address, etag).await? else {
                             return Ok(None);
                         };
                         let photo = keep(shrinking, address, bytes, etag).await;
@@ -300,22 +452,11 @@ impl Driver {
                 }
             })
             .buffer_unordered(LANES);
-        let (mut photos, mut unchanged, mut held, mut done) = (Vec::new(), Vec::new(), 0, 0);
-        while held < PHOTOS_BUDGET
-            && let Some((index, fetched)) = fetching.next().await
-        {
+        let (mut tally, mut done) = (Tally::default(), 0);
+        while let Some((index, fetched)) = fetching.next().await {
             done += 1;
-            match fetched {
-                Ok(Some(photo)) => {
-                    held += photo.data.len();
-                    photos.push((index, photo));
-                }
-                Ok(None) => unchanged.push(wanted[index].0.to_owned()),
-                Err(Missed::Skipped(label)) => run.metrics.detail(label),
-                Err(Missed::Refused(label)) => {
-                    run.metrics.detail(label);
-                    break;
-                }
+            if !tally.add(index, wanted[index].0, fetched, run.metrics) {
+                break;
             }
             if done % LANES == 0 && done < total {
                 run.progress(
@@ -326,6 +467,17 @@ impl Driver {
             }
         }
         drop(fetching);
+        if done == total {
+            turn.finished();
+        }
+        let Tally {
+            mut photos,
+            unchanged,
+            mut unserved,
+            refused,
+            ..
+        } = tally;
+        unserved.extend(refusals.alone(!refused));
         photos.sort_by_key(|(index, _)| *index);
         run.progress(95, "Validating the roster".into()).await?;
         let capture = Capture {
@@ -335,9 +487,10 @@ impl Driver {
             company_code,
             started_at,
             finished_at: now().max(started_at),
-            photos_waiting: total - photos.len() - unchanged.len(),
+            photos_waiting: total - photos.len() - unchanged.len() - unserved.len(),
             photos: photos.into_iter().map(|(_, photo)| photo).collect(),
             photos_unchanged: unchanged,
+            photos_unserved: unserved,
             associates,
         };
         capture.validate(request)?;

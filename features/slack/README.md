@@ -1,5 +1,7 @@
 # Slack
 
+Custom integrations request OAuth scopes only for their owning DSP. Their event types must already be subscribed by shared features: Slack subscriptions belong to the whole app. Startup rejects a custom integration that adds a global event type.
+
 Dispatch's app in a DSP's Slack workspaces. A DSP adds it to as many workspaces as it uses, and
 each workspace belongs to that DSP alone: everything Slack sends names its workspace, and that
 alone decides the DSP it reaches. On its own, the app shows, on its Home tab, which DSP the
@@ -72,7 +74,7 @@ Each is a folder of its own, `integrations/<name>/`, holding all of it:
 - `frontend/`: its card, section, calls and audit wording.
 - `migrations/` and `tests/`.
 
-Slack's manifest lists each one's integration, upkeep, migration and tables. `integrations/mod.rs` lists each folder. `dispatchdev new integration <name>` writes a new one, listed in each of these places. Another feature's integration through Slack takes the same shape in its own `integrations/`, using `kit` once it acts in Slack: the bot, which calls Slack and downloads and uploads files there; what Slack keeps of the DSP's workspaces, their logos and their members, to read, with which workspaces an integration works in and since when; linking channels to folders; and the queue for work that mustn't be lost, whose claims and outcomes evict only the cached reads that depend on what its owner says they change (`Queue::CHANGES`). Another feature's screens use Slack's through `frontend/index.ts`: its mark (`SlackLogo`), a workspace's logo (`WorkspaceLogo`), and finishing an install Slack sent the browser back from (`useSlackReturn`) on a page that started one with `connectSlack({ page })`.
+Slack's manifest lists each one's integration, upkeep, migration and tables. `integrations/mod.rs` lists each folder. `dispatchdev new integration <name>` writes a new one, listed in each of these places. Another feature's integration through Slack takes the same shape in its own `integrations/`, using `kit` once it acts in Slack: the bot, which calls Slack and downloads and uploads files there; what Slack keeps of the DSP's workspaces, their logos and their members, to read (a member's picture through Driver Match's directory), with which workspaces an integration works in and since when; linking channels to folders; and the queue for work that mustn't be lost, whose claims and outcomes evict only the cached reads that depend on what its owner says they change (`Queue::CHANGES`). Another feature's screens use Slack's through `frontend/index.ts`: its mark (`SlackLogo`), a workspace's logo (`WorkspaceLogo`), and finishing an install Slack sent the browser back from (`useSlackReturn`) on a page that started one with `connectSlack({ page })`.
 
 - **Import Files,** Slack's own integration (`slack.import_files`, `integrations/import_files/`): the files
   and photos posted in the channels a workspace links to folders are saved there, where the DSP
@@ -145,6 +147,16 @@ Slack's manifest lists each one's integration, upkeep, migration and tables. `in
   behind its own permission, as Communications does. Wherever it shows, `WorkspaceLogo` from
   `frontend/index.ts` draws it, or the first letters of the workspace's name in its tone without
   one.
+- **Member pictures:** the picture each member set on their profile (`is_custom_image`), as
+  Slack describes them when their workspace's members are read or it tells of a change, after
+  Driver Match has heard of any new member: the one 192 pixels square (`image_192`), downloaded
+  as a logo is, from Slack's own servers alone, a PNG, JPEG or GIF of up to 256 KB, and again
+  only once Slack gives it at another address. A member back on Slack's own picture loses theirs,
+  and one that fails to download stays as it was until the next reading. Slack's people name
+  each picture's version, and serve it as the photo of the person Driver Match knows them as
+  (`.photos`), only while the member is kept; a new picture clears the DSP's cached people
+  without telling Driver Match, as it changes nobody's person. A member's goes with them, and
+  their workspace's with it.
 - **Connecting:** New on DSP Connections lists Slack, which asks for an optional name and opens
   Connect Slack and Copy install link. Connect Slack sends the browser to Slack, which asks which workspace and for
   the app's permissions, and sends it back to Settings' Connections at the address it started
@@ -183,7 +195,7 @@ Slack's manifest lists each one's integration, upkeep, migration and tables. `in
   install link. A link that no longer works, a
   workspace another DSP has, or an install cancelled at Slack ends on a page of its own, which
   says so in a line.
-- **Disconnecting** a workspace forgets it, its members, its logo, its integrations, what
+- **Disconnecting** a workspace forgets it, its members and their pictures, its logo, its integrations, what
   Import Files and Sync Canvases linked, chose and noticed there, any reconnect of it started and not
   finished (every table Slack declares in the DSP's database that keeps rows by `team_id`, an
   integration's too), and its tokens, frees it for any DSP, and then has Slack remove the app
@@ -256,7 +268,15 @@ Slack's manifest lists each one's integration, upkeep, migration and tables. `in
   token Slack says expired is renewed and the call made again, once, unless another call has
   renewed it meanwhile. When Slack asks Dispatch to slow down, it waits as long as Slack
   says, up to half a minute, or two minutes for a bot working in the background (`patient`),
-  and tries again, twice at most. Every call is logged by its method
+  and tries again, twice at most. A deadline-bound post returns a new 429 to its queue.
+  Background DM opens return both new and active cooldowns to the queue so messages to
+  existing channels can proceed.
+  All bots in a workspace share each method's Retry-After. Background DM opens and posts
+  each start at least two seconds apart. Dispatcher replies go first when waiting, and posts
+  to the same channel stay a second apart. Reconnecting does not reset these limits.
+  Timers live in one server process. A restart loses them, and separate servers do not
+  coordinate. Durable queue claims, retries and checks for already posted messages survive.
+  Every call is logged by its method
   and how long Slack took (`slack.api`), and each refusal with Slack's reason (`slack.refused`),
   never what was sent.
 - **Adding to what the app does:** another feature adds what it does through Slack as an
@@ -312,7 +332,8 @@ Slack's manifest lists each one's integration, upkeep, migration and tables. `in
   the name the workspace it adds is to have, and the page it comes back to, migration 10) and
   `slack_install_links` (each with the workspace it's for, none for adding one, migration 9) and
   `slack_logos` (migration 11: each workspace's logo, with the address it came from and its
-  version, the start of its picture's SHA-256), in each DSP's own
+  version, the start of its picture's SHA-256) and `slack_member_pictures` (migration 12: each
+  member's own picture, kept the same way), in each DSP's own
   database; `slack_teams`, which DSP each workspace belongs to, in the platform's;
   each workspace's tokens, encrypted in the DSP's secrets as `slack-<team>.enc`.
 - **Upkeep:** hourly, each working workspace of each active DSP with Slack on is asked for, as
@@ -320,10 +341,11 @@ Slack's manifest lists each one's integration, upkeep, migration and tables. `in
   Slack has them, reads its members, and marks it broken if Slack no longer honours its tokens, so its card offers to
   reconnect it. Import Files saves the files due every minute, and catches up hourly. Sync
   Canvases syncs the canvases due every minute, and lists its channels' every ten minutes.
-- **Fixture mode** never calls Slack: installing comes straight back with `fixture:<team>` as the
+- **Fixture mode** never calls Slack: installing comes straight back with `fixture:<team>:<scopes>` as the
   code, the first of its workspaces (Operations, Drivers, Managers) that no DSP has yet, or the
-  one being reconnected; a code that lists what the admin approved,
-  `fixture:<team>:<scope>,<scope>`, gives a workspace that needs updating. Its tokens name their
+  one being reconnected. Its code lists the scopes requested for that DSP; supplying fewer
+  granted scopes gives a workspace that needs updating. The short `fixture:<team>` code grants
+  all registered scopes for tests that choose a workspace directly. Its tokens name their
   workspace; one whose ID holds `GONE` is refused. Each workspace has the same channels,
   `general`, `dispatch`, `photos`, `random` and the private `managers`, the bot in `general` and
   `managers` to start, and what it joins and leaves is kept for the server's run. Its members are
@@ -343,7 +365,8 @@ Slack's manifest lists each one's integration, upkeep, migration and tables. `in
   with `fixture::posted`, and an integration's fixture lists among a conversation's messages, as
   Slack would, with `kit::fixture_history`. Operations has a logo of its own, a box on orange, at
   an address on Slack's servers that fixture mode's Slack answers itself, and Drivers and Managers
-  Slack's own. A dependant's tests read what the bot posted, connect a workspace, read its
+  Slack's own; Morgan's profile has a picture of their own, a figure on teal, answered the same
+  way. A dependant's tests read what the bot posted, connect a workspace, read its
   members, switch an integration and disconnect it through `dispatch_slack::testing`, behind
   Slack's `testing` feature. It answers each method Dispatch calls, and an integration's own
   answer a method only that integration calls; any other fails, so a call nothing answers shows in

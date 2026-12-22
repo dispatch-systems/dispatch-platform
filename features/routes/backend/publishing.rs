@@ -2,9 +2,15 @@
 //! tasks and packages as `rows` flattens them, and every response whole, compressed; then
 //! making it the day's read. A day being staged has its rows added under a publication of its
 //! own; live route data's one day is kept in place, read by read.
+//!
+//! Three quarters of a day's rows would be the tasks its drivers delivered or picked up, which
+//! its responses hold too, compressed. A staged day writes no row for those (`let_go`): it
+//! names the itineraries that hold each package in `package_days`, and its reads take those
+//! tasks from the stored response (`reads::stored_tasks`). Its undelivered and removed tasks
+//! are rows, which what other features read of a day's drivers is made of.
 use super::{
     rows::TaskRow,
-    shaping::{PreparedItinerary, flag, integer, number, stamp, text},
+    shaping::{PreparedItinerary, flag, integer, list_text, number, stamp, text},
     staging::Staged,
     work_phones::Stored,
 };
@@ -31,10 +37,10 @@ pub(super) enum Writes {
 /// left inactive, each of the new one's itineraries that shows no work phone keeps the one its
 /// most recent store had for it, none if none: `stored`'s, where it stores the itinerary, else the
 /// last read's (`work_phones`), and what the new one sent of the drivers and addresses the days
-/// share is written over them. A day collected no later is left inactive itself, changing none of
-/// them. Either way `sweep_routes` deletes what's inactive in small steps; only flags, the new
-/// read's kept phones and the day's shared rows change here, so the platform lock is held for
-/// moments. Answers whether it is the day's read now.
+/// share is written over them. A day collected no later is left inactive itself, changing nothing
+/// a read shows. Either way `sweep_routes` deletes what's inactive in small steps; only flags, the
+/// new read's kept phones, its drivers and the few addresses `share_ahead` left change here, so
+/// the platform lock is held for moments. Answers whether it is the day's read now.
 pub(super) fn publish_day(db: &Db, job: &str, staged: &Staged, stored: Stored) -> Result<bool> {
     db.transaction(|| {
         let row = db
@@ -64,27 +70,23 @@ pub(super) fn publish_day(db: &Db, job: &str, staged: &Staged, stored: Stored) -
         if later.is_some() {
             return Ok(false);
         }
+        let in_scope = params![
+            staged.day,
+            staged.station,
+            staged.service_area_id,
+            staged.provider
+        ];
         // The phones the day's read it replaces stored, after those `stored` keeps.
         let mut kept = stored;
         for replaced in db.all(
             &format!("SELECT id FROM route_publications WHERE {scope}"),
-            params![
-                staged.day,
-                staged.station,
-                staged.service_area_id,
-                staged.provider
-            ],
+            in_scope,
         )? {
             kept = kept.or(Stored::of(db, s(&replaced, "id"))?);
         }
         db.exec(
             &format!("UPDATE route_publications SET active=0 WHERE {scope}"),
-            params![
-                staged.day,
-                staged.station,
-                staged.service_area_id,
-                staged.provider
-            ],
+            in_scope,
         )?;
         db.exec(
             "UPDATE route_publications SET active=1 WHERE id=?",
@@ -244,10 +246,6 @@ const DRIVER_COLUMNS: &[&str] = &[
     "person_type",
     "company_id",
 ];
-/// What the route list sends of a driver it assigns: their phone and company come with their
-/// itinerary.
-const ASSIGNED_COLUMNS: &[&str] = &["first_name", "last_name", "initials", "person_type"];
-
 fn list(items: impl IntoIterator<Item = String>) -> String {
     items.into_iter().collect::<Vec<_>>().join(",")
 }
@@ -276,17 +274,22 @@ fn statement(write: Writes, insert: &str, table: &str, key: &[&str], columns: &[
 /// The statement writing a row the days share over the one there, in place, as `share` does from
 /// staging: inserted when its `key` is new, and otherwise its `columns` written and the days it
 /// was seen widened, only where that changes something.
-fn shared(table: &str, key: &str, columns: &[&str]) -> String {
-    let seen = ["first_seen_day", "last_seen_day"];
-    let widened = [
-        format!("min({table}.first_seen_day,excluded.first_seen_day)"),
-        format!("max({table}.last_seen_day,excluded.last_seen_day)"),
-    ];
+pub(super) fn shared(table: &str, key: &str, columns: &[&str]) -> String {
     let all: Vec<&str> = std::iter::once(key)
         .chain(columns.iter().copied())
-        .chain(seen)
+        .chain(["first_seen_day", "last_seen_day"])
         .collect();
     let values = vec!["?"; all.len()].join(",");
+    format!(
+        "INSERT INTO {table}({}) VALUES ({values}) {}",
+        all.join(","),
+        shared_update(table, key, columns),
+    )
+}
+/// The same no-op suppression for in-place rows and staged publication merges.
+fn shared_update(table: &str, key: &str, columns: &[&str]) -> String {
+    let seen = ["first_seen_day", "last_seen_day"];
+    let widened = widened_seen(table, "excluded.first_seen_day", "excluded.last_seen_day");
     let set = columns
         .iter()
         .map(|c| format!("{c}=excluded.{c}"))
@@ -297,25 +300,24 @@ fn shared(table: &str, key: &str, columns: &[&str]) -> String {
         .map(|c| format!("excluded.{c}"))
         .chain(widened.iter().cloned());
     format!(
-        "INSERT INTO {table}({}) VALUES ({values}) ON CONFLICT({key}) DO UPDATE SET {} \
-         WHERE ({}) IS NOT ({})",
-        all.join(","),
+        "ON CONFLICT({key}) DO UPDATE SET {} WHERE ({}) IS NOT ({})",
         list(set),
         list(now),
         list(then),
     )
 }
-/// A driver's kinds of person, as their row keeps them.
-fn person_type(person: &Value) -> String {
-    person["personType"]
-        .as_array()
-        .map(|v| Value::Array(v.clone()).to_string())
-        .unwrap_or_else(|| "[]".into())
+/// Prospective seen values, shared by the upsert and the read-only live proof. Keep the
+/// SQLite NULL/type/collation behavior in one place instead of approximating min/max in Rust.
+pub(super) fn widened_seen(table: &str, first: &str, last: &str) -> [String; 2] {
+    [
+        format!("min({table}.first_seen_day,{first})"),
+        format!("max({table}.last_seen_day,{last})"),
+    ]
 }
 
 /// What a read sends of a row the days share, as its statement takes it: staged under
 /// `publication`, or in place with `day`, the day it was seen.
-fn shared_row(
+pub(super) fn shared_row(
     write: Writes,
     publication: &str,
     day: &str,
@@ -332,7 +334,7 @@ fn shared_row(
     rusqlite::params_from_iter(row)
 }
 /// The key a planned route's row is stored under.
-fn route_id(route: &Value) -> String {
+pub(super) fn route_id(route: &Value) -> String {
     text(&route["routeId"]).unwrap_or_else(|| text(&route["rmsRouteId"]).unwrap_or_default())
 }
 /// The day's planned routes, inside the caller's transaction. Answers the rows written.
@@ -384,59 +386,52 @@ pub(super) fn write_routes(
     }
     Ok(written)
 }
-/// Deletes the planned routes live route data's day holds that `routes` no longer lists. Answers
-/// the rows deleted.
-pub(super) fn prune_routes(db: &Db, publication: &str, routes: &[Value]) -> Result<usize> {
-    let kept: Vec<String> = routes.iter().map(route_id).collect();
-    db.exec(
-        "DELETE FROM routes WHERE publication_id=?1 AND route_id NOT IN (SELECT value FROM json_each(?2))",
-        params![publication, serde_json::to_string(&kept)?],
-    )
+
+/// The exact upsert values used by both the writer and the live no-change proof. Assignment
+/// rows omit phone/company; itinerary rows include them. Nullable names always overwrite.
+pub(super) struct DriverWrite {
+    pub id: String,
+    pub first: Option<String>,
+    pub last: Option<String>,
+    rest: Vec<SqlValue>,
 }
-/// The drivers the provider's routes on the day's route list assign who have none of
-/// `itineraries`, the read's, written over the rows of the drivers live route data names where
-/// they changed, inside the caller's transaction: a driver assigned to a route is known before
-/// their itinerary is read, which names them from then on. Their work phone is left as it was:
-/// before a driver signs in, the list shows the last phone they had. Answers the rows written.
-pub(super) fn write_assigned(
-    db: &Db,
-    day: &str,
-    provider: &str,
-    route_summaries: &Value,
-    itineraries: &[PreparedItinerary],
-) -> Result<usize> {
-    let routes = route_summaries["rmsRouteSummaries"].as_array();
-    let assigned: std::collections::BTreeSet<String> = routes
-        .into_iter()
-        .flatten()
-        .filter(|route| text(&route["companyId"]).as_deref() == Some(provider))
-        .flat_map(|route| route["transporters"].as_array().into_iter().flatten())
-        .filter_map(|transporter| text(&transporter["transporterId"]))
-        .filter(|id| !itineraries.iter().any(|i| i.transporter_id == *id))
-        .collect();
-    let mut upsert =
-        db.0.prepare_cached(&shared("drivers", "transporter_id", ASSIGNED_COLUMNS))?;
-    let mut written = 0;
-    for person in route_summaries["transporters"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        let Some(id) = text(&person["transporterId"]).filter(|id| assigned.contains(id)) else {
-            continue;
-        };
-        written += upsert.execute(params![
+impl DriverWrite {
+    pub(super) fn new(id: String, person: &Value, rest: Vec<SqlValue>) -> Self {
+        Self {
             id,
-            text(&person["firstName"]),
-            text(&person["lastName"]),
-            text(&person["initials"]),
-            person_type(person),
-            day,
-            day
-        ])?;
+            first: text(&person["firstName"]),
+            last: text(&person["lastName"]),
+            rest,
+        }
     }
-    Ok(written)
+    pub(super) fn sent(self) -> Vec<SqlValue> {
+        let mut sent = vec![self.id.into(), self.first.into(), self.last.into()];
+        sent.extend(self.rest);
+        sent
+    }
+    pub(super) fn itinerary(itinerary: &PreparedItinerary) -> Option<Self> {
+        let person = &itinerary.person;
+        if person.is_null() {
+            return None;
+        }
+        let company = itinerary
+            .columns
+            .iter()
+            .find(|(c, _)| c == "company_id")
+            .and_then(|(_, v)| v.as_str().map(str::to_owned));
+        Some(Self::new(
+            itinerary.transporter_id.clone(),
+            person,
+            vec![
+                text(&person["initials"]).into(),
+                text(&person["workPhoneNumber"]).into(),
+                list_text(&person["personType"]).into(),
+                company.into(),
+            ],
+        ))
+    }
 }
+
 /// A stored response, compressed, inside the caller's transaction. Answers the rows written.
 pub(super) fn write_raw(
     db: &Db,
@@ -458,6 +453,7 @@ pub(super) fn write_raw(
 /// One shaped itinerary's rows under `publication`, inside the caller's transaction: what it sends
 /// of the drivers and addresses the days share is written apart (`write_shared`). Answers the rows
 /// written. Its compressed response is stored beside them by staging, and kept by a reprocess.
+/// Staged, a task it lets go has no row: its package is named for the day instead.
 pub(super) fn write_itinerary(
     db: &Db,
     write: Writes,
@@ -476,6 +472,14 @@ pub(super) fn write_itinerary(
     let mut write_day = prepare("INSERT", "driver_days", ITINERARY_KEY, DAY_COLUMNS)?;
     let mut write_break = prepare("INSERT", "breaks", BREAK_KEY, BREAK_COLUMNS)?;
     let mut write_unknown = prepare("INSERT", "unknown_stops", UNKNOWN_KEY, UNKNOWN_COLUMNS)?;
+    // Only a staged day lets rows go: live route data holds no lookup of packages.
+    let mut name_package = match write {
+        Writes::Staged => Some(connection.prepare_cached(
+            "INSERT OR IGNORE INTO package_days(tracking_id,publication_id,itinerary_id) \
+             VALUES (?,?,?)",
+        )?),
+        Writes::InPlace => None,
+    };
     let mut columns = vec!["publication_id", "day", "itinerary_id"];
     columns.extend(itinerary.columns.iter().map(|(c, _)| c.as_str()));
     let mut bound: Vec<Value> = vec![json!(publication), json!(day), json!(itinerary.id)];
@@ -500,6 +504,14 @@ pub(super) fn write_itinerary(
         ])?;
     }
     for (task, active) in tasks(itinerary) {
+        if let Some(name_package) = &mut name_package
+            && let_go(task, active)
+        {
+            if let Some(tracking) = &task.tracking_id {
+                written += name_package.execute(params![tracking, publication, itinerary.id])?;
+            }
+            continue;
+        }
         written += write_task.execute(params![
             publication,
             day,
@@ -639,29 +651,21 @@ pub(super) fn write_shared(
         ];
         written += write_address.execute(shared_row(write, publication, day, sent))?;
     }
-    let person = &itinerary.person;
-    if !person.is_null() {
-        let company = itinerary
-            .columns
-            .iter()
-            .find(|(c, _)| c == "company_id")
-            .and_then(|(_, v)| v.as_str().map(str::to_owned));
-        let sent = vec![
-            itinerary.transporter_id.clone().into(),
-            text(&person["firstName"]).into(),
-            text(&person["lastName"]).into(),
-            text(&person["initials"]).into(),
-            text(&person["workPhoneNumber"]).into(),
-            person_type(person).into(),
-            company.into(),
-        ];
-        written += write_driver.execute(shared_row(write, publication, day, sent))?;
+    if let Some(driver) = DriverWrite::itinerary(itinerary) {
+        written += write_driver.execute(shared_row(write, publication, day, driver.sent()))?;
     }
     Ok(written)
 }
+/// Whether a staged day writes no row for a task: one on the route that its driver delivered
+/// or picked up. An undelivered drop-off and a task removed from the route keep theirs.
+fn let_go(task: &TaskRow, active: i64) -> bool {
+    active == 1
+        && (task.task_type.as_deref() == Some("PICK_UP")
+            || task.task_state.as_deref() == Some("DELIVERED"))
+}
 /// An itinerary's tasks with whether each is active: its active ones, then those removed from it
 /// that it doesn't also hold active, since within one itinerary the active row wins.
-fn tasks(itinerary: &PreparedItinerary) -> impl Iterator<Item = (&TaskRow, i64)> {
+pub(super) fn tasks(itinerary: &PreparedItinerary) -> impl Iterator<Item = (&TaskRow, i64)> {
     let active: std::collections::HashSet<&str> =
         itinerary.tasks.iter().map(|t| t.id.as_str()).collect();
     let removed = itinerary.inactive.iter();
@@ -672,92 +676,73 @@ fn tasks(itinerary: &PreparedItinerary) -> impl Iterator<Item = (&TaskRow, i64)>
         .map(|t| (t, 1))
         .chain(removed.map(|t| (t, 0)))
 }
-/// Deletes what live route data's day holds of an itinerary that its read no longer does: stops
-/// and tasks gone from it, and breaks and unknown stops past their count. Answers the rows
-/// deleted.
-pub(super) fn prune_itinerary(
+/// How many addresses one step of `share_ahead` takes.
+const SHARED_STEP: i64 = 1000;
+
+/// Shares the next of the addresses `publication`'s read sent, after the ID `after`, before `day`
+/// becomes its read, so publishing it has few to write: those new to the DSP, and those that only
+/// widen the days they were seen, which no read shows. One held with other words waits for `share`.
+/// All stay staged, since another day may be published over them before this one is, and `share`
+/// writes what then differs. Answers the last ID it took, none once no more are left.
+pub(super) fn share_ahead(
     db: &Db,
     publication: &str,
-    itinerary: &PreparedItinerary,
-) -> Result<usize> {
-    let stops: Vec<&str> = itinerary.stops.iter().map(|s| s.id.as_str()).collect();
-    let tasks: Vec<&str> = tasks(itinerary).map(|(t, _)| t.id.as_str()).collect();
-    let planned = itinerary.breaks.iter().filter(|b| b.planned).count();
-    let taken = itinerary.breaks.len() - planned;
-    let id = &itinerary.id;
-    Ok(db.exec(
-        "DELETE FROM stops WHERE publication_id=?1 AND itinerary_id=?2 \
-         AND stop_id NOT IN (SELECT value FROM json_each(?3))",
-        params![publication, id, serde_json::to_string(&stops)?],
-    )? + db.exec(
-        "DELETE FROM tasks WHERE publication_id=?1 AND itinerary_id=?2 \
-         AND task_id NOT IN (SELECT value FROM json_each(?3))",
-        params![publication, id, serde_json::to_string(&tasks)?],
-    )? + db.exec(
-        "DELETE FROM breaks WHERE publication_id=?1 AND itinerary_id=?2 \
-         AND ordinal>=CASE planned WHEN 1 THEN ?4 ELSE ?3 END",
-        params![publication, id, taken as i64, planned as i64],
-    )? + db.exec(
-        "DELETE FROM unknown_stops WHERE publication_id=?1 AND itinerary_id=?2 AND ordinal>=?3",
-        params![publication, id, itinerary.unknown_stops.len() as i64],
-    )?)
+    day: &str,
+    after: &str,
+) -> Result<Option<String>> {
+    let last = db.one_as::<(Option<String>,)>(
+        "SELECT max(address_id) FROM (SELECT address_id FROM staged_addresses \
+         WHERE publication_id=? AND address_id>? ORDER BY address_id LIMIT ?)",
+        params![publication, after, SHARED_STEP],
+    )?;
+    let Some((Some(last),)) = last else {
+        return Ok(None);
+    };
+    let of = |table: &str| {
+        let columns = ADDRESS_COLUMNS.iter().map(|c| format!("{table}.{c}"));
+        columns.collect::<Vec<_>>().join(",")
+    };
+    let step = format!(
+        "publication_id=?1 AND address_id>?2 AND address_id<=?3 AND NOT EXISTS (SELECT 1 \
+         FROM addresses held WHERE held.address_id=staged_addresses.address_id \
+         AND ({}) IS NOT ({}))",
+        of("held"),
+        of("staged_addresses"),
+    );
+    db.exec(
+        &merged("addresses", "address_id", ADDRESS_COLUMNS, "?4", &step),
+        params![publication, after, last, day],
+    )?;
+    Ok(Some(last))
 }
-/// Deletes the itineraries live route data's day holds that its read no longer lists, with every
-/// row and response of theirs. Answers the rows deleted.
-pub(super) fn prune_itineraries(db: &Db, publication: &str, listed: &[String]) -> Result<usize> {
-    let listed = serde_json::to_string(listed)?;
-    let mut deleted = 0;
-    for table in [
-        "itineraries",
-        "stops",
-        "tasks",
-        "driver_days",
-        "breaks",
-        "unknown_stops",
+
+/// The staged rows of `table` that `rows` picks, written over the ones the days share as seen on
+/// `day`.
+fn merged(table: &str, key: &str, columns: &[&str], day: &str, rows: &str) -> String {
+    let all = std::iter::once(key).chain(columns.iter().copied());
+    let names = all.clone().chain(["first_seen_day", "last_seen_day"]);
+    let selected = all.chain([day, day]);
+    format!(
+        "INSERT INTO {table}({}) SELECT {} FROM staged_{table} WHERE {rows} {}",
+        names.collect::<Vec<_>>().join(","),
+        selected.collect::<Vec<_>>().join(","),
+        shared_update(table, key, columns),
+    )
+}
+
+/// Writes what `publication`'s read sent of the drivers and addresses the days share over them,
+/// where they differ, as its day's read, `day`, now is, widening the days each was seen; then
+/// drops it from staging. Inside the caller's transaction.
+pub(super) fn share(db: &Db, publication: &str, day: &str) -> Result<()> {
+    for (table, key, columns) in [
+        ("addresses", "address_id", ADDRESS_COLUMNS),
+        ("drivers", "transporter_id", DRIVER_COLUMNS),
     ] {
-        deleted += db.exec(
-            &format!(
-                "DELETE FROM {table} WHERE publication_id=?1 \
-                 AND itinerary_id NOT IN (SELECT value FROM json_each(?2))"
-            ),
-            params![publication, listed],
+        db.exec(
+            &merged(table, key, columns, "?2", "publication_id=?1"),
+            params![publication, day],
         )?;
     }
-    deleted += db.exec(
-        "DELETE FROM route_raw WHERE publication_id=?1 AND name LIKE 'itinerary:%' \
-         AND substr(name,11) NOT IN (SELECT value FROM json_each(?2))",
-        params![publication, listed],
-    )?;
-    Ok(deleted)
-}
-/// Writes what `publication`'s read sent of the drivers and addresses the days share over
-/// them, as its day's read, `day`, now is, widening the days each was seen; then drops it from
-/// staging. Inside the caller's transaction.
-pub(super) fn share(db: &Db, publication: &str, day: &str) -> Result<()> {
-    db.exec(
-        "INSERT INTO addresses(address_id,address1,address2,address3,city,state,postal_code,\
-         latitude,longitude,first_seen_day,last_seen_day) \
-         SELECT address_id,address1,address2,address3,city,state,postal_code,latitude,longitude,?2,?2 \
-         FROM staged_addresses WHERE publication_id=?1 \
-         ON CONFLICT(address_id) DO UPDATE SET address1=excluded.address1,address2=excluded.address2,\
-         address3=excluded.address3,city=excluded.city,state=excluded.state,postal_code=excluded.postal_code,\
-         latitude=excluded.latitude,longitude=excluded.longitude,\
-         first_seen_day=min(first_seen_day,excluded.first_seen_day),\
-         last_seen_day=max(last_seen_day,excluded.last_seen_day)",
-        params![publication, day],
-    )?;
-    db.exec(
-        "INSERT INTO drivers(transporter_id,first_name,last_name,initials,work_phone,person_type,company_id,\
-         first_seen_day,last_seen_day) \
-         SELECT transporter_id,first_name,last_name,initials,work_phone,person_type,company_id,?2,?2 \
-         FROM staged_drivers WHERE publication_id=?1 \
-         ON CONFLICT(transporter_id) DO UPDATE SET \
-         first_name=excluded.first_name,last_name=excluded.last_name,initials=excluded.initials,\
-         work_phone=excluded.work_phone,person_type=excluded.person_type,company_id=excluded.company_id,\
-         first_seen_day=min(first_seen_day,excluded.first_seen_day),\
-         last_seen_day=max(last_seen_day,excluded.last_seen_day)",
-        params![publication, day],
-    )?;
     for table in ["staged_addresses", "staged_drivers"] {
         db.exec(
             &format!("DELETE FROM {table} WHERE publication_id=?"),
@@ -780,3 +765,7 @@ fn sql_value(value: &Value) -> rusqlite::types::Value {
         other => Sql::Text(other.to_string()),
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/backend/publishing.rs"]
+mod tests;

@@ -45,7 +45,7 @@ pub mod kit {
     pub use crate::backend::members::member;
     pub use crate::backend::slack::Bytestream;
     pub use crate::backend::storage::{members::Member, workspaces::Workspace};
-    pub use crate::backend::work::{Queue, dsps, due, failed, pass, retried};
+    pub use crate::backend::work::{Queue, dsps, due, failed, pass, retried, try_item};
 }
 /// What a dependant's tests use of Slack, behind its `testing` feature: connecting one of a
 /// DSP's fixture workspaces, reading its members, switching an integration there, what the bot
@@ -85,6 +85,7 @@ pub const FEATURE: Feature = Feature {
                 "slack_connect_requests",
                 "slack_install_links",
                 "slack_logos",
+                "slack_member_pictures",
             ],
         ),
     ],
@@ -164,6 +165,13 @@ pub const FEATURE: Feature = Feature {
                     name: "slack_logos",
                     apply: Sql(include_str!("migrations/dsp/0011_slack_logos.sql")),
                 },
+                Migration {
+                    id: 12,
+                    name: "slack_member_pictures",
+                    apply: Sql(include_str!(
+                        "migrations/dsp/0012_slack_member_pictures.sql"
+                    )),
+                },
             ],
         },
     ],
@@ -187,6 +195,7 @@ pub const FEATURE: Feature = Feature {
         integrations::import_files::INTEGRATION,
         integrations::sync_canvases::INTEGRATION,
     ],
+    integration_events: Some(backend::app::EVENTS),
     audit: Audit {
         areas: &[("slack.", Connections)],
         ..Audit::NONE
@@ -208,6 +217,7 @@ pub const FEATURE: Feature = Feature {
     deleting: Deleting {
         revoke: Some(backend::connection::revoke),
         forget: Some(backend::storage::workspaces::forget_dsp),
+        forgotten: Some(|_, dsp| backend::bot::pacing::forgotten(dsp)),
         ..Deleting::NONE
     },
     ..feature("slack")

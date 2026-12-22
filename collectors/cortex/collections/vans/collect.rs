@@ -6,7 +6,8 @@ use super::capture::{Capture, Collection, MAX_VANS, Request, Van};
 use crate as cortex;
 use crate::connection::{
     Driver,
-    companies::{COMPANIES, company, refusal},
+    companies::{refusal, sole_company},
+    gate::{self, Turn},
 };
 use dispatch_core::{
     Error, Result,
@@ -31,21 +32,6 @@ fn changed() -> Error {
     Error::new(cortex::codes::CORTEX_SOURCE_CHANGED.as_str(), 502)
 }
 
-/// The DSP's company, when it is the only one the sign-in sees: the fleet answers for the
-/// account and takes no company to scope it by, so an account seeing several could answer
-/// with another DSP's vans.
-pub(crate) fn sole_company(reply: &Value, code: &str) -> Result<(String, String)> {
-    let found = company(reply, code)?;
-    ensure(
-        reply["records"]
-            .as_array()
-            .is_some_and(|records| records.len() == 1),
-        cortex::codes::CORTEX_PROVIDER_AMBIGUOUS.as_str(),
-        502,
-    )?;
-    Ok(found)
-}
-
 /// The list's address, from where `key` left off.
 fn address(origin: &str, key: Option<&str>) -> String {
     let mut query = url::form_urlencoded::Serializer::new(String::new());
@@ -56,19 +42,23 @@ fn address(origin: &str, key: Option<&str>) -> String {
     format!("{origin}{VEHICLES}?{}", query.finish())
 }
 
-/// Every van the fleet lists, each VIN once, page after page, and how many rows named no VIN.
-/// A fleet naming no van would say every van left: it is a page that failed instead.
-pub(crate) async fn fleet(http: &Http, origin: &str) -> Result<(Vec<Van>, usize)> {
+/// Every van the fleet lists, each VIN once, page after page as `turn` admits each, and how
+/// many rows named no VIN. A fleet naming no van would say every van left: it is a page that
+/// failed instead.
+pub(crate) async fn fleet(http: &Http, turn: &Turn, origin: &str) -> Result<(Vec<Van>, usize)> {
     let referer = format!("{origin}/fleet-management/");
     let mut seen = BTreeSet::new();
     let mut vans = Vec::new();
     let mut unread = 0;
     let mut key: Option<String> = None;
     for _ in 0..MAX_PAGES {
-        let reply = http
-            .json(&address(origin, key.as_deref()), &referer, LIMIT)
-            .await
-            .map_err(refusal)?;
+        let page = address(origin, key.as_deref());
+        let reply = turn
+            .ask("/fleet-management/api/vehicles", || {
+                http.json_with_status(&page, &referer, LIMIT)
+            })
+            .await?
+            .map_err(|error| refusal(error.refusal))?;
         let rows = reply["data"]["vehicles"].as_array().ok_or_else(changed)?;
         for row in rows {
             match Van::read(row.clone())? {
@@ -108,22 +98,15 @@ impl Driver {
         let started_at = now();
         run.progress(15, "Checking the DSP's company".into())
             .await?;
-        let http = Http::signed_in(&self.browser, &self.origin, &cortex::HOSTS).await?;
-        self.browser.close().await;
-        let companies = match self.companies.take() {
-            Some(companies) => companies,
-            None => http
-                .json(
-                    &format!("{}{COMPANIES}", self.origin),
-                    &format!("{}/workforce", self.origin),
-                    LIMIT,
-                )
-                .await
-                .map_err(refusal)?,
-        };
+        let http = self.http().await?;
+        // It exits while the fleet is read, rather than holding it up.
+        self.stop_browser();
+        let companies = self.company_list(&http).await?;
         let (company_id, company_code) = sole_company(&companies, &request.dsp_abbreviation)?;
         run.progress(40, "Reading the fleet".into()).await?;
-        let (vans, unread) = fleet(&http, &self.origin).await?;
+        let turn = Turn::of(&self.origin, &company_id, gate::job(run));
+        let (vans, unread) = fleet(&http, &turn, &self.origin).await?;
+        turn.finished();
         // Amazon sending rows without a VIN would otherwise show only as names missing later.
         if unread > 0 {
             run.metrics.detail("vans_row_without_vin");

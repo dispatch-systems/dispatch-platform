@@ -2,13 +2,13 @@
 use crate::{
     Result, State,
     accounts::{
-        SessionLifetime,
+        SessionLifetime, SignIn,
         api::requests::{LoginRequest, PasswordRequest, ResetRequest},
     },
     db::Store,
     foundation::validate as v,
     server::http::{
-        input::{Input, Reply},
+        input::{Input, Reply, known_browser_cookie},
         route::{Grant, Public, Route, Session, User, async_post, write},
     },
 };
@@ -42,24 +42,23 @@ async fn login(state: Arc<State>, input: Input, _: Public) -> Result<Reply> {
     } else {
         SessionLifetime::Standard
     };
-    let user_agent = input.header("user-agent").to_owned();
-    let raw = state
-        .login(
-            login.email,
-            login.password,
-            input.ip,
-            user_agent,
-            lifetime,
-            input.site,
-        )
-        .await?;
-    Ok(Reply::signed_in(&raw, state.config.development, lifetime))
+    let development = state.config.development;
+    let sign_in = SignIn {
+        email: login.email,
+        password: login.password,
+        user_agent: input.header("user-agent").to_owned(),
+        browser: input.known_browser(development).to_owned(),
+        ip: input.ip,
+    };
+    let signed = state.login(sign_in, lifetime, input.site).await?;
+    Ok(Reply::signed_in(&signed.session, development, lifetime)
+        .cookie(known_browser_cookie(&signed.browser, development)))
 }
 
 fn logout(db: &Store, user: &User, _: &Input) -> Result<Reply> {
     db.people(user)?
         .exec("DELETE FROM sessions WHERE hash=?", [&user.hash])?;
-    Ok(Reply::signed_out(user.state.config.development))
+    Ok(Reply::signed_out(&user.state.config))
 }
 
 // Hashing a password waits outside the database, so the session is read first.
@@ -70,12 +69,11 @@ async fn change_password(state: Arc<State>, input: Input, access: Session) -> Re
     state
         .change_password(auth, request.current_password, request.password, ip)
         .await?;
-    Ok(Reply::signed_out(state.config.development))
+    Ok(Reply::signed_out(&state.config))
 }
 
 async fn forgot_password(state: Arc<State>, input: Input, _: Public) -> Result<Reply> {
     let started = std::time::Instant::now();
-    let jitter = u16::from_le_bytes(crate::foundation::crypto::random::<2>()?) % 50;
     let result = async {
         let b = &input.body;
         v::fields(b, &["email"])?;
@@ -100,10 +98,7 @@ async fn forgot_password(state: Arc<State>, input: Input, _: Public) -> Result<R
         Ok(Reply::status(serde_json::json!({"ok":true}), 202))
     }
     .await;
-    let floor = std::time::Duration::from_millis(300 + u64::from(jitter));
-    if let Some(remaining) = floor.checked_sub(started.elapsed()) {
-        tokio::time::sleep(remaining).await;
-    }
+    crate::accounts::refused_after(started).await?;
     result
 }
 

@@ -26,15 +26,13 @@ test('templates fill values and keep or drop sections, and refuse a name without
   assert.throws(() => render('{{#on}}x{{/off}}', { on: true, off: true }), /closes on/);
 });
 
-test('with no flags, a feature is a crate with a switch, a view permission and a browser test', async () => {
+test('with no flags, a feature is a crate with a switch and a view permission, and no screen to test', async () => {
   const plan = await feature('parking');
   assert.deepEqual(writes(plan, 'features/parking'), [
     'Cargo.toml',
     'README.md',
     'feature.rs',
     'frontend/feature.ts',
-    'frontend/platform-slots.ts',
-    'tests/browser/parking.spec.ts',
   ]);
   const cargo = file(plan, 'features/parking/Cargo.toml');
   assert.match(cargo, /^name = "dispatch-parking"$/m);
@@ -74,19 +72,11 @@ test('with no flags, a feature is a crate with a switch, a view permission and a
     ])
     .map((match) => Number(match[1]));
   assert(place % 10 === 0 && places.every((other) => other < place), `${place} follows ${places}`);
-  // The DSPs page shows its switch with the icon its frontend gives, which a browser test sees.
-  assert.match(
+  // The DSPs page shows its switch with the icon its manifest gives, as it has no page.
+  assert.match(file(plan, 'features/parking/frontend/feature.ts'), /^ {2}icon: LayoutGrid,$/m);
+  assert.doesNotMatch(
     file(plan, 'features/parking/frontend/feature.ts'),
-    /platformSlots: \(\) => import\('.\/platform-slots.js'\),/,
-  );
-  assert.doesNotMatch(file(plan, 'features/parking/frontend/feature.ts'), /from 'react'|can\(/);
-  assert.match(
-    file(plan, 'features/parking/frontend/platform-slots.ts'),
-    /switch: \{ id: 'parking', icon: LayoutGrid \},/,
-  );
-  assert.match(
-    file(plan, 'features/parking/tests/browser/parking.spec.ts'),
-    /getByRole\('switch', \{ name: 'Parking', exact: true \}\)\)\.toBeChecked\(\)/,
+    /from 'react'|can\(|platformSlots/,
   );
 
   // The workspace's members cover it already, so Cargo.toml is no change, and the frontend's
@@ -98,7 +88,10 @@ test('with no flags, a feature is a crate with a switch, a view permission and a
   // The registry's list has it by name, there while the app's Cargo feature of its name is on,
   // as it is by default.
   const list = file(plan, 'app/backend/features.rs');
-  assert.match(list, /\n {4}#\[cfg\(feature = "parking"\)\]\n {4}&dispatch_parking::FEATURE,\n/);
+  assert.match(
+    list,
+    /\n {4}#\[cfg\(feature = "parking"\)\]\n {4}&dispatch_parking::FEATURE\.registered\(None, "parking"\),\n/,
+  );
   const listed = [...list.matchAll(/feature = "(\w+)"\)\]\n {4}&/g)].map((match) => match[1]!);
   assert.deepEqual(listed, [...listed].sort());
   const app = file(plan, 'app/backend/Cargo.toml');
@@ -114,26 +107,25 @@ test('with no flags, a feature is a crate with a switch, a view permission and a
   );
   // With no switch, it has nothing to show in the frontend.
   assert(
-    !writes(await feature('lobby', '--mandatory'), 'features/lobby').includes(
+    !writes(await feature('lobby', '--mandatory', '--api'), 'features/lobby').includes(
       'frontend/feature.ts',
     ),
   );
 });
 
 test('--mandatory makes a feature every DSP has and, with nothing to gate, no permission', async () => {
-  const plan = await feature('lobby', '--mandatory');
+  // A tab of another's page, which needs no permission of its own.
+  const plan = await feature('lobby', '--mandatory', '--tab-of', 'uniforms');
   const manifest = file(plan, 'features/lobby/feature.rs');
   assert.match(
     manifest,
     /^pub const FEATURE: Feature = Feature \{\n {4}place: \d+,\n {4}switch: mandatory\("lobby", "Lobby"\),\n {4}\.\.feature\("lobby"\)\n\};$/m,
   );
   assert.doesNotMatch(manifest, /optional|perm/);
-  // With no API or frontend either, it keeps an empty backend/ and its manifest's test: a
-  // feature has a backend, an API or a frontend.
-  assert(file(plan, 'features/lobby/backend/mod.rs'));
-  assert.match(manifest, /#\[cfg\(test\)\]\n#\[path = "tests\/backend\/feature.rs"\]\nmod tests;/);
-  assert.match(file(plan, 'features/lobby/tests/backend/feature.rs'), /assert!\(switch\.mandatory/);
   assert.match(file(plan, 'features/lobby/README.md'), /Mandatory/);
+  // Alone, with no switch to show, it would be nothing: a feature has a backend, an API or a
+  // frontend.
+  await refused(/--mandatory alone makes a feature with nothing in it/, 'lobby', '--mandatory');
   // An endpoint still needs a permission to check.
   const gated = file(await feature('lobby', '--mandatory', '--api'), 'features/lobby/feature.rs');
   assert.match(gated, /switch: mandatory\("lobby", "Lobby"\),/);
@@ -306,7 +298,13 @@ test("--keeps tells one collector's collection from another's of the same name",
     fs.mkdirSync(path.dirname(path.join(copy, name)), { recursive: true });
     fs.writeFileSync(path.join(copy, name), content);
   }
-  const { plan } = await planFeature(copy, ['yard_checks', '--keeps', 'yard.dvic']);
+  const { plan } = await planFeature(copy, [
+    'yard_checks',
+    '--keeps',
+    'yard.dvic',
+    '--tables',
+    'yard_checks',
+  ]);
   assert.match(
     file(plan, 'features/yard_checks/backend/keeper.rs'),
     /use dispatch_yard::dvic::JOB_KIND;/,
@@ -356,10 +354,10 @@ test("--keeps writes the keeper of a collector's collection, tested with its fix
   assert.match(keeper, /use dispatch_fleet::shifts::JOB_KIND;/);
   assert.match(keeper, /"fleet_log.collect"/);
   assert.match(keeper, /fn storages\(&self\)/);
-  assert.match(
-    file(plan, 'features/fleet_log/tests/backend/keeper.rs'),
-    /dispatch_fleet::COLLECTOR\s*\.fixture\(/,
-  );
+  // Its test reads back what the keeper kept from the fixture's run.
+  const keeperTest = file(plan, 'features/fleet_log/tests/backend/keeper.rs');
+  assert.match(keeperTest, /dispatch_fleet::COLLECTOR\s*\.fixture\(/);
+  assert.match(keeperTest, /let kept = store\.fleet_log_items\(&dsp\)\.unwrap\(\);\n\s*assert_eq!/);
   assert.match(
     file(plan, 'features/fleet_log/migrations/fleet_log/0001_baseline.sql'),
     /storage_identity/,
@@ -383,9 +381,21 @@ test("--keeps writes the keeper of a collector's collection, tested with its fix
     planFeature(copy, ['fleet_log', '--tables', 'fleet_log']),
     /--tables takes dsp/,
   );
+  // What each run brings is stored in a table, which its test reads back.
+  await assert.rejects(
+    planFeature(copy, ['fleet_log', '--keeps', 'fleet.shifts']),
+    /--keeps stores what each run brings in its table: add --tables/,
+  );
   // What it collects is said in its frontend, which a mandatory feature with no screen lacks.
   await assert.rejects(
-    planFeature(copy, ['fleet_log', '--keeps', 'fleet.shifts', '--mandatory']),
+    planFeature(copy, [
+      'fleet_log',
+      '--keeps',
+      'fleet.shifts',
+      '--tables',
+      'fleet_log',
+      '--mandatory',
+    ]),
     /add --page, or leave out --mandatory/,
   );
 });
@@ -398,7 +408,6 @@ test('--page and --tab-of write frontend/feature.ts, the screen and a browser te
       'frontend/ParkingPage.tsx',
       'frontend/feature.ts',
       'frontend/index.ts',
-      'frontend/platform-slots.ts',
       'tests/browser/parking.spec.ts',
     ],
   );
@@ -466,25 +475,16 @@ test('--page and --tab-of write frontend/feature.ts, the screen and a browser te
 
 test('--settings declares a section its backend reads, which Settings draws: no screen of its own', async () => {
   const plan = await feature('notes', '--settings', '--icon', 'Truck');
-  // Its frontend is its switch's alone, and so is its browser test.
+  // Its frontend is its switch's alone, with no screen for a browser test.
   assert.deepEqual(
     writes(plan, 'features/notes').filter((name) => /^(backend|frontend|tests)\//.test(name)),
-    [
-      'backend/mod.rs',
-      'backend/settings.rs',
-      'frontend/feature.ts',
-      'frontend/platform-slots.ts',
-      'tests/backend/settings.rs',
-      'tests/browser/notes.spec.ts',
-    ],
+    ['backend/mod.rs', 'backend/settings.rs', 'frontend/feature.ts', 'tests/backend/settings.rs'],
   );
   const frontend = file(plan, 'features/notes/frontend/feature.ts');
   assert.doesNotMatch(frontend, /settingsSections/);
-  assert.doesNotMatch(file(plan, 'features/notes/tests/browser/notes.spec.ts'), /'Settings'/);
-  assert.match(file(plan, 'features/notes/frontend/platform-slots.ts'), /icon: Truck \}/);
-  // With no page of its own, its manifest gives the icon its page of Settings shows.
+  // With no page of its own, its manifest gives the icon its switch and its page of Settings show.
   assert.match(frontend, /^import \{ Truck \} from 'lucide-react';$/m);
-  assert.match(frontend, /^ {2}\/\/ The icon its page of Settings shows\.\n {2}icon: Truck,$/m);
+  assert.match(frontend, /^ {2}icon: Truck,$/m);
   assert.match(
     plan.notes.join('\n'),
     /`dispatchdev shot --dsp dev --page settings --tab notes` shows its page of Settings\./,
@@ -542,15 +542,57 @@ test('--no-backend writes a frontend-only feature, and refuses the pieces that n
     'frontend/FrontPage.tsx',
     'frontend/feature.ts',
     'frontend/index.ts',
-    'frontend/platform-slots.ts',
     'tests/browser/front.spec.ts',
   ]);
   const manifest = file(plan, 'features/front/feature.rs');
   assert.doesNotMatch(manifest, /mod backend|mod tests/);
   assert.match(manifest, /switch: optional\(/);
-  assert.match(file(plan, 'app/backend/features.rs'), /&dispatch_front::FEATURE,/);
-  await refused(/add --page, --sidebar or --tab-of/, 'front', '--no-backend');
-  await refused(/add --page, --sidebar or --tab-of/, 'front', '--settings', '--no-backend');
+  assert.match(
+    file(plan, 'app/backend/features.rs'),
+    /&dispatch_front::FEATURE\.registered\(None, "front"\),/,
+  );
+  await refused(/add --page, --sidebar, --tab-of or --widget/, 'front', '--no-backend');
+  await refused(
+    /add --page, --sidebar, --tab-of or --widget/,
+    'front',
+    '--settings',
+    '--no-backend',
+  );
+  // A widget alone is a frontend of its own: what draws it, at every size to four by four, behind
+  // its view permission, its id named for it, opening nothing, with a test that places it.
+  const widget = await feature('front', '--widget', 'late_das', '--no-backend');
+  assert.deepEqual(
+    writes(widget, 'features/front').filter((each) => /widget/i.test(each)),
+    ['frontend/widgets/LateDasWidget.tsx', 'tests/browser/late-das-widget.spec.ts'],
+  );
+  assert.match(
+    file(widget, 'features/front/frontend/feature.ts'),
+    /widgets: \[\s*\{\s*id: 'front\.late_das',\s*label: 'Late Das',[\s\S]*sizes: sizesUpTo\(\{ columns: 4, rows: 4 \}, \{ columns: 2, rows: 2 \}\),\s*permission: \(\{ view \}\) => can\(view, 'front\.view'\),/,
+  );
+  assert.match(
+    file(widget, 'features/front/frontend/feature.ts'),
+    /^import \{ sizesUpTo, type FrontendFeature \} from /m,
+  );
+  assert.doesNotMatch(file(widget, 'features/front/frontend/widgets/LateDasWidget.tsx'), /href=/);
+  assert.match(
+    file(widget, 'features/front/tests/browser/late-das-widget.spec.ts'),
+    /placeWidgets\(owner, dsp\.id, \[\{ id: 'front\.late_das', columns: 2, rows: 2 \}\]\)/,
+  );
+  assert(widget.changes.get('app/tests/rules/widgets.txt')?.endsWith('\nfront.late_das\n'));
+  // With a page, it opens it.
+  const opening = await feature('front', '--widget', 'today', '--page');
+  assert.match(
+    file(opening, 'features/front/frontend/widgets/TodayWidget.tsx'),
+    /href=\{dspHash\(view\.dsp\.id, 'front'\)\}/,
+  );
+  await refused(/is not a name/, 'front', '--widget', 'Late-DAs', '--no-backend');
+  await refused(
+    /--part is the part of the feature a widget goes with/,
+    'front',
+    '--page',
+    '--part',
+    'x',
+  );
   for (const piece of [['--api'], ['--settings'], ['--tables', 'dsp'], ['--keeps', 'cortex.dvic']])
     await refused(
       new RegExp(`Rust logic that ${piece[0]} needs`),
@@ -578,7 +620,6 @@ test('--sidebar writes a sidebar of pages, each a page under it, and refuses ids
       'frontend/SwapsPage.tsx',
       'frontend/feature.ts',
       'frontend/index.ts',
-      'frontend/platform-slots.ts',
       'tests/browser/rota.spec.ts',
     ],
   );
@@ -641,5 +682,58 @@ test("listing a feature keeps on the features the MCP's tools need", async () =>
   assert.deepEqual(
     links(file(await feature('parking', '--page'), 'app/backend/Cargo.toml')),
     before,
+  );
+});
+
+test('--custom separates the owner folder from prefixed identities and fixes import depth', async () => {
+  const plan = await feature(
+    'fuel_log',
+    '--custom',
+    'dsp42',
+    '--page',
+    '--api',
+    '--tables',
+    'dsp',
+    '--settings',
+  );
+  const dir = 'features/custom/dsp42/fuel_log';
+  assert.match(file(plan, `${dir}/feature.rs`), /custom\("dsp42_fuel_log", "Fuel Log", &\[\]\)/);
+  assert.match(file(plan, `${dir}/feature.rs`), /perm\("dsp42_fuel_log.view"/);
+  assert.match(file(plan, `${dir}/frontend/feature.ts`), /name: 'dsp42_fuel_log'/);
+  assert.match(file(plan, `${dir}/frontend/feature.ts`), /id: 'dsp42-fuel-log'/);
+  assert.match(file(plan, `${dir}/Cargo.toml`), /path = "\.\.\/\.\.\/\.\.\/\.\.\/core"/);
+  assert.match(
+    file(plan, `${dir}/api/types.rs`),
+    /features\/custom\/dsp42\/fuel_log\/api\/generated\//,
+  );
+  assert.match(
+    file(plan, 'app/backend/features.rs'),
+    /FEATURE.registered\(Some\("dsp42"\), "dsp42_fuel_log"\)/,
+  );
+  assert.match(
+    file(plan, 'app/backend/Cargo.toml'),
+    /path = "\.\.\/\.\.\/features\/custom\/dsp42\/fuel_log"/,
+  );
+  assert.match(file(plan, 'Cargo.toml'), /"features\/custom\/dsp42\/fuel_log"/);
+  assert.match(file(plan, `${dir}/tests/backend/storage.rs`), /set_custom_id\(&dsp, "dsp42"\)/);
+  // Only the DSP with its custom ID has it: before the screenshot, its note gives one the ID and
+  // switches the feature on, by the name its switch has, and the screenshot is of that DSP.
+  const notes = plan.notes.join('\n');
+  assert.match(notes, /`dispatchdev dev custom-id <dsp> dsp42`/);
+  assert.match(notes, /`dispatchdev dev feature <dsp> dsp42_fuel_log on`/);
+  assert.match(notes, /shot --dsp <id> --page dsp42-fuel-log/);
+  for (const code of ['x', 'DSP42', '../dsp42', 'fs_cl', 'abcdefghijklmnopq'])
+    await refused(/custom ID/, 'fuel_log', '--custom', code);
+  await refused(/optional/, 'fuel_log', '--custom', 'dsp42', '--mandatory');
+  await refused(/contracts/, 'fuel_log', '--custom', 'dsp42', '--contract', 'fuel');
+  const numeric = await feature('fuel_log', '--custom', '12', '--api', '--tables', 'dsp');
+  assert.match(file(numeric, 'features/custom/12/fuel_log/feature.rs'), /custom\("12_fuel_log"/);
+  assert.match(
+    file(numeric, 'features/custom/12/fuel_log/backend/storage.rs'),
+    /fn dsp_12_fuel_log_items/,
+  );
+  assert.match(
+    file(numeric, 'features/custom/12/fuel_log/migrations/dsp/0001_12_fuel_log.sql'),
+    /CREATE TABLE IF NOT EXISTS dsp_12_fuel_log_items/,
   );
 });

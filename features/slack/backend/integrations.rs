@@ -32,6 +32,15 @@ pub fn declared() -> impl Iterator<Item = (&'static Feature, &'static Integratio
     registry().integrations(SLACK)
 }
 
+/// Integrations belonging to this DSP, including its disabled features for cleanup.
+pub fn for_dsp(
+    db: &Store,
+    dsp: &str,
+) -> Result<impl Iterator<Item = (&'static Feature, &'static Integration)>> {
+    let owner = db.find_dsp(dsp)?.custom_id;
+    Ok(declared().filter(move |(feature, _)| feature.belongs_to(owner.as_deref())))
+}
+
 /// Switches the integration `id` on or off in the DSP's workspace `team`, for a member who
 /// manages Slack, and records it in the activity log as `<integration> in <workspace>`. An
 /// integration whose feature the DSP doesn't have is as good as none.
@@ -44,9 +53,9 @@ pub fn switch(db: &Store, c: &Context, team: &str, id: &str, on: bool) -> Result
     let workspace = workspace.ok_or_else(|| Error::new("slack_workspace_not_found", 404))?;
     ensure(!workspace.broken, "slack_connection_broken", 409)?;
     let switched = if on {
-        db.turn_on_slack_integration(&c.dsp.id, team, id, &c.auth.user.id)?
+        db.turn_on_slack_integration(&c.dsp.id, team, id, &c.acting.id)?
     } else {
-        db.turn_off_slack_integration(&c.dsp.id, team, id, &c.auth.user.id)?
+        db.turn_off_slack_integration(&c.dsp.id, team, id, &c.acting.id)?
     };
     if switched {
         let named = workspace.label.as_deref().unwrap_or(&workspace.name);

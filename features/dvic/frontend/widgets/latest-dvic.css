@@ -1,0 +1,118 @@
+/* Latest DVIC on Home, in the widget kit's frame (core's ui/widget.css): what it adds to it. */
+.dvic-latest {
+  --widget-value-width: 110px;
+}
+/* A day nobody was short: its 0, centred, or above the days before it. */
+.dvic-latest-quiet {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+.dvic-latest-quiet[data-days] {
+  align-items: stretch;
+  justify-content: flex-start;
+}
+.dvic-latest-quiet[data-days] .widget-zero {
+  justify-content: flex-start;
+}
+.dvic-latest-days {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dvic-latest-days li {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--muted-foreground);
+}
+.dvic-latest-days li[data-latest] {
+  color: var(--foreground);
+  font-weight: 600;
+}
+/* Each day's bar rises from the foot of its track, its count just above it. */
+.dvic-latest-track {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  max-width: 30px;
+  margin-top: 16px;
+}
+.dvic-latest-track i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--height);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--muted-foreground) 40%, transparent);
+}
+.dvic-latest-track i[data-zero] {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--series-1);
+}
+.dvic-latest-track b {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--height) + 4px);
+  font-weight: inherit;
+  text-align: center;
+}
+/* One column: its 0 over the days before it, across, the latest at the foot; the oldest that
+   don't fit wrap out of sight, whole. */
+.dvic-latest-days[data-across] {
+  flex-direction: column-reverse;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  justify-content: space-evenly;
+  gap: 5px;
+  overflow: hidden;
+}
+.dvic-latest-days[data-across] li {
+  flex: none;
+  width: 100%;
+  flex-direction: row;
+  gap: 6px;
+}
+.dvic-latest-days[data-across] small {
+  order: -1;
+  width: 26px;
+}
+.dvic-latest-days[data-across] .dvic-latest-track {
+  flex: 1;
+  height: 8px;
+  max-width: none;
+  margin: 0 20px 0 0;
+}
+.dvic-latest-days[data-across] .dvic-latest-track i {
+  top: 0;
+  width: var(--height);
+  height: auto;
+}
+.dvic-latest-days[data-across] .dvic-latest-track i[data-zero] {
+  width: 10px;
+  top: 1px;
+  height: 3px;
+}
+.dvic-latest-days[data-across] .dvic-latest-track b {
+  left: auto;
+  right: -20px;
+  bottom: auto;
+  top: -3px;
+  width: 16px;
+  text-align: left;
+}

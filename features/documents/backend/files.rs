@@ -7,80 +7,190 @@ use super::{
     description::{Described, extension, known},
     drive::{self, Download, Item},
     google::{FOLDER, folder_url},
-    mirror,
-    storage::{Connection, DocumentsStore},
+    grant::{self, Grant},
+    storage::{Connection, DocumentsStore, Record},
     team,
     tree::{Row, Tree},
 };
 use crate::api::types::{
-    AddedFiles, DocumentsFolder, DocumentsItem, FolderStep, MovedItem, NewKind,
+    AddedFiles, DocumentsFolder, DocumentsFolderRead, DocumentsItem, FolderStep, MovedItem, NewKind,
 };
 use dispatch_core::{
     Error, Result, State,
     accounts::Context,
     ensure,
+    foundation::crypto,
     server::http::{route::Dsp, upload::Upload},
 };
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
-fn not_found() -> Error {
+pub(super) fn not_found() -> Error {
     Error::new("documents_item_not_found", 404)
 }
 /// `answer`, taking the file `id` out of the DSP's copy when Google said it's gone.
-fn gone<T>(dsp: &str, root: &str, id: &str, answer: Result<T>) -> Result<T> {
-    if answer
+async fn gone<T: Send>(
+    state: &Arc<State>,
+    owner: &Grant,
+    id: &str,
+    answer: Result<T>,
+) -> Result<T> {
+    let id = id.to_owned();
+    let missing = answer
         .as_ref()
-        .is_err_and(|error| error.code == "documents_item_not_found")
-    {
-        mirror::of(dsp).remove(root, id);
-    }
+        .is_err_and(|error| error.code == "documents_item_not_found");
+    owner
+        .read(state, move |_, owner| {
+            if missing {
+                owner.mirror.remove(&owner.connection.folder_id, &id);
+            }
+            Ok(())
+        })
+        .await?;
     answer
+}
+async fn confirmed(state: &Arc<State>, owner: &Grant, item: Item) -> Result<()> {
+    owner
+        .read(state, move |_, owner| {
+            owner.mirror.put(&owner.connection.folder_id, item);
+            Ok(())
+        })
+        .await
+}
+/// Files of `tree` as the page shows them to `owner`'s DSP.
+fn described<'a>(
+    owner: &'a Grant,
+    tree: &'a Tree,
+    records: &'a BTreeMap<String, Record>,
+    names: &'a BTreeMap<String, String>,
+) -> Described<'a> {
+    Described {
+        owner: &owner.key,
+        tree,
+        records,
+        names,
+        account: &owner.connection.account.email,
+    }
+}
+/// Records the file `item` the member just made, audited as `action`, and answers it as the
+/// page shows it.
+async fn made(
+    state: &Arc<State>,
+    owner: &Grant,
+    item: Item,
+    action: &'static str,
+) -> Result<DocumentsItem> {
+    let (id, title) = (item.id.clone(), item.name.clone());
+    let (records, names) = owner
+        .run_member(state, move |db, c| {
+            db.record_documents_change(&c.dsp.id, &id, c.actor())?;
+            c.audit(db, action, &title)?;
+            known(db, &c.dsp.id, &[id])
+        })
+        .await?;
+    // A file just made holds nothing, so an empty tree counts it right.
+    let empty = Tree::new(&owner.connection.folder_id, Vec::new());
+    owner
+        .read(state, move |_, owner| {
+            Ok(described(owner, &empty, &records, &names).item(&Row::from(item), false))
+        })
+        .await
 }
 
 /// The folder `id` of the DSP's Documents, or its main folder, with what it holds; with
-/// `query`, everything inside it whose name holds its words.
-pub async fn folder(
+/// `query`, everything inside it whose name holds its words. The complete projection,
+/// including current provenance names and thumbnail capability registration, even when the
+/// conditional response will omit its items.
+async fn projected_folder(
     state: &Arc<State>,
     c: &Context,
     id: Option<String>,
     query: Option<String>,
-) -> Result<DocumentsFolder> {
-    let (connection, tree) = access::tree(state, &c.dsp.id).await?;
-    let at = id.clone().unwrap_or_else(|| tree.root().to_owned());
-    ensure(tree.is_folder(&at), "documents_item_not_found", 404)?;
-    let path: Vec<FolderStep> = tree
-        .path(&at)
-        .into_iter()
-        .map(|step| FolderStep {
-            id: step.id.to_string(),
-            name: step.name.to_string(),
+) -> Result<(Connection, DocumentsFolder)> {
+    let owner = grant::capture_member(state, c.clone(), Dsp("documents.use"), None).await?;
+    let tree = access::tree_for(state, &owner).await?;
+    owner
+        .read(state, move |db, owner| {
+            let connection = &owner.connection;
+            let at = id.clone().unwrap_or_else(|| tree.root().to_owned());
+            ensure(tree.is_folder(&at), "documents_item_not_found", 404)?;
+            let path: Vec<FolderStep> = tree
+                .path(&at)
+                .into_iter()
+                .map(|step| FolderStep {
+                    id: step.id.to_string(),
+                    name: step.name.to_string(),
+                })
+                .collect();
+            let (shown, searched) = match query.as_deref().map(str::trim) {
+                Some(words) if !words.is_empty() => (tree.search(&at, words), true),
+                _ => (tree.children(&at), false),
+            };
+            let ids: Vec<String> = shown.iter().map(|row| row.id.to_string()).collect();
+            let (records, names) = known(db, &owner.key.dsp, &ids)?;
+            let described = described(owner, &tree, &records, &names);
+            let folder = DocumentsFolder {
+                grant_generation: connection.generation.clone(),
+                name: path
+                    .last()
+                    .map_or_else(|| connection.folder_name.clone(), |step| step.name.clone()),
+                url: folder_url(&at),
+                id,
+                path,
+                items: shown
+                    .into_iter()
+                    .map(|row| described.item(row, searched))
+                    .collect(),
+            };
+            Ok((connection.clone(), folder))
         })
-        .collect();
-    let (shown, searched) = match query.as_deref().map(str::trim) {
-        Some(words) if !words.is_empty() => (tree.search(&at, words), true),
-        _ => (tree.children(&at), false),
-    };
-    let ids: Vec<String> = shown.iter().map(|row| row.id.to_string()).collect();
-    let dsp = c.dsp.id.clone();
-    let (records, names) = state.read(move |db| known(db, &dsp, &ids)).await?;
-    let described = Described {
-        dsp: &c.dsp.id,
-        tree: &tree,
-        records: &records,
-        names: &names,
-        account: &connection.account.email,
-    };
-    Ok(DocumentsFolder {
-        name: path
-            .last()
-            .map_or_else(|| connection.folder_name.clone(), |step| step.name.clone()),
-        url: folder_url(&at),
-        id,
-        path,
-        items: shown
-            .into_iter()
-            .map(|row| described.item(row, searched))
-            .collect(),
+        .await
+}
+
+/// A versioned, unambiguously framed hash of the actual response and its DSP/root/query
+/// scope. Struct field order and array order are deterministic; no runtime ages are included.
+fn folder_revision(
+    dsp: &str,
+    root: &str,
+    query: Option<&str>,
+    folder: &DocumentsFolder,
+) -> Result<String> {
+    let query = query.map(str::trim).filter(|query| !query.is_empty());
+    Ok(crypto::sha(serde_json::to_vec(&(
+        "documents-folder-read-v1",
+        dsp,
+        root,
+        query,
+        folder,
+    ))?))
+}
+
+/// A complete folder read, or permission to reuse the supplied exact revision. Neither
+/// answer bypasses projection, an awaited refresh error, or the final current access check.
+pub async fn folder_read(
+    state: &Arc<State>,
+    c: Context,
+    access: Dsp,
+    id: Option<String>,
+    query: Option<String>,
+    since: Option<String>,
+) -> Result<DocumentsFolderRead> {
+    let (connection, folder) = projected_folder(state, &c, id, query.clone()).await?;
+    let revision = folder_revision(&c.dsp.id, &connection.folder_id, query.as_deref(), &folder)?;
+    // Check after all async work, for full and unchanged alike. A revision grants no access.
+    state
+        .read(move |db| {
+            let c = access.revalidate(db, &c)?;
+            let current = db
+                .documents_connection(&c.dsp.id)?
+                .ok_or_else(|| Error::new("documents_not_connected", 409))?;
+            ensure(!current.broken, "google_connection_broken", 409)?;
+            ensure(current == connection, "documents_not_connected", 409)
+        })
+        .await?;
+    Ok(DocumentsFolderRead {
+        grant_generation: folder.grant_generation.clone(),
+        folder: (since.as_deref() != Some(revision.as_str())).then_some(folder),
+        revision,
     })
 }
 
@@ -92,9 +202,10 @@ pub async fn create(
     parent: Option<String>,
     kind: NewKind,
     name: String,
+    expected: Option<String>,
 ) -> Result<DocumentsItem> {
-    let dsp = c.dsp.id.clone();
-    let (_, tree) = access::tree(state, &dsp).await?;
+    let owner = grant::capture_member(state, c, access, expected).await?;
+    let tree = access::tree_for(state, &owner).await?;
     let parent = parent.unwrap_or_else(|| tree.root().to_owned());
     ensure(tree.is_folder(&parent), "documents_item_not_found", 404)?;
     let mime = match kind {
@@ -103,27 +214,15 @@ pub async fn create(
         NewKind::Sheet => drive::SHEET,
         NewKind::Slides => drive::SLIDES,
     };
-    let (connection, made) = make(state, &dsp, &parent, mime, &name).await?;
-    let (id, title) = (made.id.clone(), made.name.clone());
-    let at = dsp.clone();
-    let (records, names) = state
-        .run(move |db| {
-            let c = access.revalidate(db, &c)?;
-            db.record_documents_change(&at, &id, c.actor())?;
-            c.audit(db, "documents.created", &title)?;
-            known(db, &at, &[id])
-        })
-        .await?;
-    // A file just made holds nothing, so an empty tree counts it right.
-    let empty = Tree::new(&connection.folder_id, Vec::new());
-    Ok(Described {
-        dsp: &dsp,
-        tree: &empty,
-        records: &records,
-        names: &names,
-        account: &connection.account.email,
-    }
-    .item(&Row::from(made), false))
+    let item = make(state, &owner, &parent, mime, &name).await?;
+    made(state, &owner, item, "documents.created").await
+}
+
+/// A streamed file with its name and media type.
+pub struct FileUpload {
+    pub name: String,
+    pub mime: String,
+    pub body: Upload,
 }
 
 /// Uploads a file named `name`, of `mime`, into the folder `parent`, or the main one.
@@ -132,102 +231,94 @@ pub async fn upload(
     c: Context,
     access: Dsp,
     parent: Option<String>,
-    name: String,
-    mime: String,
-    upload: Upload,
+    file: FileUpload,
+    expected: Option<String>,
 ) -> Result<DocumentsItem> {
-    let dsp = c.dsp.id.clone();
-    let (_, tree) = access::tree(state, &dsp).await?;
+    let FileUpload {
+        name,
+        mime,
+        body: upload,
+    } = file;
+    let owner = grant::capture_member(state, c, access, expected).await?;
+    let tree = access::tree_for(state, &owner).await?;
     let parent = parent.unwrap_or_else(|| tree.root().to_owned());
     ensure(tree.is_folder(&parent), "documents_item_not_found", 404)?;
-    let (connection, made) = put(state, &dsp, &parent, &name, &mime, upload).await?;
-    let (id, title) = (made.id.clone(), made.name.clone());
-    let at = dsp.clone();
-    let (records, names) = state
-        .run(move |db| {
-            let c = access.revalidate(db, &c)?;
-            db.record_documents_change(&at, &id, c.actor())?;
-            c.audit(db, "documents.uploaded", &title)?;
-            known(db, &at, &[id])
-        })
-        .await?;
-    let empty = Tree::new(&connection.folder_id, Vec::new());
-    Ok(Described {
-        dsp: &dsp,
-        tree: &empty,
-        records: &records,
-        names: &names,
-        account: &connection.account.email,
-    }
-    .item(&Row::from(made), false))
+    let item = put(state, &owner, &parent, &name, &mime, upload).await?;
+    made(state, &owner, item, "documents.uploaded").await
 }
 
 /// Makes a folder, Doc, Sheet or Slides named `name`, of `mime`, in the folder `parent` of the
-/// DSP's Drive, and puts it in the copy: the connection, and what Google made.
-pub(crate) async fn make(
+/// DSP's Drive, and puts it in the copy: what Google made.
+pub(super) async fn make(
     state: &Arc<State>,
-    dsp: &str,
+    owner: &Grant,
     parent: &str,
     mime: &str,
     name: &str,
-) -> Result<(Connection, Item)> {
-    let (connection, made) = on_drive!(state, dsp, |google, token| google.create(
+) -> Result<Item> {
+    let made = on_drive!(state, owner, |google, token| google.create(
         token,
         name,
         mime,
         Some(parent)
     ))?;
-    mirror::of(dsp).put(&connection.folder_id, made.clone());
-    Ok((connection, made))
+    confirmed(state, owner, made.clone()).await?;
+    Ok(made)
 }
 /// Streams `upload`, named `name`, of `mime`, into the folder `parent` of the DSP's Drive, and
-/// puts it in the copy: the connection, and the file Google made.
-pub(crate) async fn put(
+/// puts it in the copy: the file Google made.
+pub(super) async fn put(
     state: &Arc<State>,
-    dsp: &str,
+    owner: &Grant,
     parent: &str,
     name: &str,
     mime: &str,
     upload: Upload,
-) -> Result<(Connection, Item)> {
+) -> Result<Item> {
     let length = upload.length;
-    let (_, session) = on_drive!(state, dsp, |google, token| google
-        .start_upload(token, name, mime, parent, length))?;
+    let (drive, session) = on_drive!(
+        state,
+        owner,
+        drive,
+        drive
+            .google
+            .start_upload(&drive.access, name, mime, parent, length)
+    )?;
     // The bytes go once, with the token that just started the upload.
-    let drive = access::open(state, dsp, false).await?;
+    owner.admit(state).await?;
     let made = drive
         .google
         .finish_upload(&drive.access, &session, upload)
         .await?;
-    mirror::of(dsp).put(&drive.connection.folder_id, made.clone());
-    Ok((drive.connection, made))
+    confirmed(state, owner, made.clone()).await?;
+    Ok(made)
 }
 
 /// Writes the page `html` as a Doc named `name` in the folder `parent` of the DSP's Drive, and
 /// puts it in the copy: the Doc Google made.
-pub(crate) async fn write(
+pub(super) async fn write(
     state: &Arc<State>,
-    dsp: &str,
+    owner: &Grant,
     parent: &str,
     name: &str,
     html: &str,
 ) -> Result<Item> {
-    let (connection, made) = on_drive!(state, dsp, |google, token| google
+    let made = on_drive!(state, owner, |google, token| google
         .write(token, name, parent, html))?;
-    mirror::of(dsp).put(&connection.folder_id, made.clone());
+    confirmed(state, owner, made.clone()).await?;
     Ok(made)
 }
 /// Writes the page `html` over the Doc `id`, named `name`, and puts it in the copy as it is now.
-pub(crate) async fn rewrite(
+pub(super) async fn rewrite(
     state: &Arc<State>,
-    dsp: &str,
+    owner: &Grant,
     id: &str,
     name: &str,
     html: &str,
 ) -> Result<Item> {
-    let (connection, written) = on_drive!(state, dsp, |google, token| google
+    let written = on_drive!(state, owner, |google, token| google
         .rewrite(token, id, name, html))?;
-    mirror::of(dsp).put(&connection.folder_id, written.clone());
+    confirmed(state, owner, written.clone()).await?;
     Ok(written)
 }
 
@@ -240,18 +331,21 @@ pub async fn add(
     access: Dsp,
     ids: Vec<String>,
     parent: Option<String>,
+    expected: Option<String>,
 ) -> Result<AddedFiles> {
-    let dsp = c.dsp.id.clone();
-    let (_, tree) = access::tree(state, &dsp).await?;
+    let owner = grant::capture_member(state, c, access, expected).await?;
+    let tree = access::tree_for(state, &owner).await?;
     let parent = parent.unwrap_or_else(|| tree.root().to_owned());
     ensure(tree.is_folder(&parent), "documents_item_not_found", 404)?;
-    let drive = access::open(state, &dsp, false).await?;
-    drive.google.grant(&drive.access, &ids)?;
+    let drive = access::open_for(state, &owner, false).await?;
+    drive.google.grant(&drive.access, &ids).await?;
     let mut added = Vec::new();
     // Whether it made a shortcut to a file someone else owns, to share with the team, and
     // those the account may not share on.
     let mut shortcuts = false;
     let mut unshared = Vec::new();
+    // Every pick goes in the copy of the connection captured above, and the sharing after
+    // them asks as it: a disconnect meanwhile never fills its replacement's copy.
     for id in &ids {
         // One the account that holds Documents doesn't reach: the member couldn't bring it.
         let item = match drive.google.get(&drive.access, id).await {
@@ -266,7 +360,7 @@ pub async fn add(
         }
         let inside = item.parents.iter().any(|folder| tree.is_folder(folder));
         if inside {
-            mirror::of(&dsp).put(&drive.connection.folder_id, item.clone());
+            confirmed(state, &owner, item.clone()).await?;
             added.push(item);
             continue;
         }
@@ -286,73 +380,76 @@ pub async fn add(
                 if !item.capabilities.can_share {
                     unshared.push(item.name.clone());
                 }
+                owner.admit(state).await?;
                 let made = drive.google.shortcut(&drive.access, &item, &parent).await?;
                 (made, Some(item))
             }
             moved => (moved?, None),
         };
         // The shortcut first, then the file it stands for, which stays beside it.
-        let mirror = mirror::of(&dsp);
-        mirror.put(&drive.connection.folder_id, item.clone());
-        if let Some(file) = file {
-            mirror.put(&drive.connection.folder_id, file);
-        }
+        let confirmation = item.clone();
+        owner
+            .read(state, move |_, owner| {
+                match file {
+                    Some(file) => owner
+                        .mirror
+                        .put_many(&owner.connection.folder_id, [confirmation, file]),
+                    None => owner.mirror.put(&owner.connection.folder_id, confirmation),
+                }
+                Ok(())
+            })
+            .await?;
         added.push(item);
     }
     let named: Vec<(String, String)> = added
         .iter()
         .map(|item| (item.id.clone(), item.name.clone()))
         .collect();
-    let at = dsp.clone();
-    state
-        .run(move |db| {
-            let c = access.revalidate(db, &c)?;
+    owner
+        .run_member(state, move |db, c| {
             for (id, name) in &named {
-                db.record_documents_change(&at, id, c.actor())?;
+                db.record_documents_change(&c.dsp.id, id, c.actor())?;
                 c.audit(db, "documents.added", name)?;
             }
             Ok(())
         })
         .await?;
     if shortcuts {
-        team::share_soon(state, &dsp);
+        team::share_soon(state, &owner);
     }
-    let (connection, tree) = access::tree(state, &dsp).await?;
+    let tree = access::tree_for(state, &owner).await?;
     let ids: Vec<String> = added.iter().map(|item| item.id.clone()).collect();
-    let at = dsp.clone();
-    let (records, names) = state.read(move |db| known(db, &at, &ids)).await?;
-    let described = Described {
-        dsp: &dsp,
-        tree: &tree,
-        records: &records,
-        names: &names,
-        account: &connection.account.email,
-    };
-    let items = added
-        .into_iter()
-        .map(|item| match tree.get(&item.id) {
-            Some(row) => described.item(row, false),
-            None => described.item(&Row::from(item), false),
+    owner
+        .read(state, move |db, owner| {
+            let (records, names) = known(db, &owner.key.dsp, &ids)?;
+            let described = described(owner, &tree, &records, &names);
+            let items = added
+                .into_iter()
+                .map(|item| match tree.get(&item.id) {
+                    Some(row) => described.item(row, false),
+                    None => described.item(&Row::from(item), false),
+                })
+                .collect();
+            Ok(AddedFiles { items, unshared })
         })
-        .collect();
-    Ok(AddedFiles { items, unshared })
+        .await
 }
 
 /// The file `id`, to save, as Google sends it.
 pub async fn download(state: &Arc<State>, c: &Context, id: String) -> Result<Download> {
-    let (connection, tree) = access::tree(state, &c.dsp.id).await?;
+    let owner = grant::capture_member(state, c.clone(), Dsp("documents.use"), None).await?;
+    let tree = access::tree_for(state, &owner).await?;
     let item = tree
         .get(&id)
         .filter(|item| !item.folder())
         .ok_or_else(not_found)?;
-    let answer = on_drive!(state, &c.dsp.id, |google, token| google.download(
+    let answer = on_drive!(state, &owner, |google, token| google.download(
         token,
         item.target.as_deref().unwrap_or(&item.id),
         &item.name,
         item.mime.as_str()
     ));
-    let (_, download) = gone(&c.dsp.id, &connection.folder_id, &id, answer)?;
-    Ok(download)
+    gone(state, &owner, &id, answer).await
 }
 
 /// Google's picture of what the file `id` holds, `size` pixels on its longest side, by the
@@ -363,19 +460,34 @@ pub async fn picture(
     id: String,
     size: u32,
 ) -> Result<drive::Picture> {
-    let shown = shown(&c.dsp.id, &id).ok_or_else(not_found)?;
-    let drive = access::open(state, &c.dsp.id, false).await?;
+    let owner = grant::capture_member(state, c.clone(), Dsp("documents.use"), None).await?;
+    let id_for_cache = id.clone();
+    let shown = owner
+        .read(state, move |_, owner| {
+            shown(&owner.key, &id_for_cache).ok_or_else(not_found)
+        })
+        .await?;
+    let drive = access::open_for(state, &owner, false).await?;
     let link = if shown.given.elapsed() < PICTURE_LINK_LASTS {
         shown.link
     } else {
-        // The file was shown from a copy older than its link lasts: Google gives a new one.
         let answer = drive.google.get(&drive.access, &id).await;
-        let item = gone(&c.dsp.id, &drive.connection.folder_id, &id, answer)?;
+        let item = gone(state, &owner, &id, answer).await?;
         let link = item.thumbnail_link.clone().ok_or_else(not_found)?;
-        mirror::of(&c.dsp.id).put(&drive.connection.folder_id, item);
+        let observed_link = link.clone();
+        owner
+            .read(state, move |_, owner| {
+                super::cache::observed(&owner.key, &id, &observed_link, item.seen);
+                owner.mirror.put(&owner.connection.folder_id, item);
+                Ok(())
+            })
+            .await?;
         link
     };
-    drive.google.picture(&drive.access, &link, size).await
+    owner.admit(state).await?;
+    let picture = drive.google.picture(&drive.access, &link, size).await?;
+    access::current(state, &owner).await?;
+    Ok(picture)
 }
 
 /// Gives the file or folder `id` the name `name`.
@@ -385,9 +497,10 @@ pub async fn rename(
     access: Dsp,
     id: String,
     name: String,
+    expected: Option<String>,
 ) -> Result<DocumentsItem> {
-    let dsp = c.dsp.id.clone();
-    let (_, tree) = access::tree(state, &dsp).await?;
+    let owner = grant::capture_member(state, c, access, expected).await?;
+    let tree = access::tree_for(state, &owner).await?;
     let item = tree.get(&id).ok_or_else(not_found)?;
     let before = item.name.to_string();
     // A file keeps its extension, so renaming never changes what kind of file it is.
@@ -395,35 +508,31 @@ pub async fn rename(
         let same = extension(&name, item.mime.as_str()) == Some(kept);
         ensure(same, "documents_extension_kept", 400)?;
     }
-    let answer = on_drive!(state, &dsp, |google, token| google
+    let answer = on_drive!(state, &owner, |google, token| google
         .rename(token, &id, &name));
-    let (connection, renamed) = gone(&dsp, tree.root(), &id, answer)?;
-    mirror::of(&dsp).put(&connection.folder_id, renamed.clone());
+    let renamed = gone(state, &owner, &id, answer).await?;
+    confirmed(state, &owner, renamed.clone()).await?;
     let after = renamed.name.clone();
-    let at = dsp.clone();
-    let (records, names) = state
-        .run(move |db| {
-            let c = access.revalidate(db, &c)?;
-            db.record_documents_change(&at, &id, c.actor())?;
+    let (records, names) = owner
+        .run_member(state, move |db, c| {
+            db.record_documents_change(&c.dsp.id, &id, c.actor())?;
             db.audit_with(
                 Some(c.actor()),
-                Some(&at),
+                Some(&c.dsp.id),
                 "documents.renamed",
                 &after,
                 None,
                 &[("name", Some(before), Some(after.clone()))],
             )?;
-            known(db, &at, &[id])
+            known(db, &c.dsp.id, &[id])
         })
         .await?;
-    Ok(Described {
-        dsp: &dsp,
-        tree: &tree,
-        records: &records,
-        names: &names,
-        account: &connection.account.email,
-    }
-    .item(&Row::from(renamed), false))
+    let captured_tree = tree.clone();
+    owner
+        .read(state, move |_, owner| {
+            Ok(described(owner, &captured_tree, &records, &names).item(&Row::from(renamed), false))
+        })
+        .await
 }
 
 /// Moves the file or folder `id`, and whatever it holds, into the folder `into`, or the main
@@ -434,9 +543,11 @@ pub async fn move_to(
     access: Dsp,
     id: String,
     into: Option<String>,
+    expected: Option<String>,
 ) -> Result<MovedItem> {
-    let dsp = c.dsp.id.clone();
-    let (connection, tree) = access::tree(state, &dsp).await?;
+    let owner = grant::capture_member(state, c, access, expected).await?;
+    let connection = owner.connection.clone();
+    let tree = access::tree_for(state, &owner).await?;
     let root = connection.folder_id;
     let into = into.unwrap_or_else(|| root.clone());
     let row = tree.get(&id).ok_or_else(not_found)?;
@@ -445,15 +556,15 @@ pub async fn move_to(
     ensure(!inside, "documents_move_inside", 409)?;
     let name = row.shown().name.to_string();
     // Someone may have moved it in Drive since the copy last heard: Google says where it is now.
-    let answer = on_drive!(state, &dsp, |google, token| google.get(token, &id));
-    let (_, now) = gone(&dsp, &root, &id, answer)?;
+    let answer = on_drive!(state, &owner, |google, token| google.get(token, &id));
+    let now = gone(state, &owner, &id, answer).await?;
     let Some(from) = now
         .parents
         .iter()
         .find(|parent| tree.is_folder(parent))
         .cloned()
     else {
-        mirror::of(&dsp).put(&root, now);
+        confirmed(state, &owner, now).await?;
         return Err(not_found());
     };
     let moved = if from == into {
@@ -461,23 +572,20 @@ pub async fn move_to(
     } else {
         // Drive keeps a file in one folder, and only its owner moves it to another.
         ensure(now.owned_by_me, "documents_cannot_move", 409)?;
-        let answer = on_drive!(state, &dsp, |google, token| google
-            .move_into(token, &now, &into));
-        let (_, moved) = answer?;
-        mirror::of(&dsp).put(&root, moved.clone());
+        let moved = on_drive!(state, &owner, |google, token| google
+            .move_into(token, &now, &into))?;
+        confirmed(state, &owner, moved.clone()).await?;
         let named = |folder: &str| match tree.get(folder) {
             Some(row) => row.name.to_string(),
             None => "Documents".to_owned(),
         };
         let (before, after) = (named(&from), named(&into));
-        let at = dsp.clone();
         let title = name.clone();
-        state
-            .run(move |db| {
-                let c = access.revalidate(db, &c)?;
+        owner
+            .run_member(state, move |db, c| {
                 db.audit_with(
                     Some(c.actor()),
-                    Some(&at),
+                    Some(&c.dsp.id),
                     "documents.moved",
                     &title,
                     None,
@@ -487,53 +595,73 @@ pub async fn move_to(
             .await?;
         moved
     };
-    let (connection, tree) = access::tree(state, &dsp).await?;
-    let at = dsp.clone();
-    let (records, names) = state.read(move |db| known(db, &at, &[id])).await?;
-    let described = Described {
-        dsp: &dsp,
-        tree: &tree,
-        records: &records,
-        names: &names,
-        account: &connection.account.email,
-    };
-    let item = match tree.get(&moved.id) {
-        Some(row) => described.item(row, false),
-        None => described.item(&Row::from(moved), false),
-    };
-    Ok(MovedItem {
-        item,
-        from: (from != root).then_some(from),
-    })
+    let tree = access::tree_for(state, &owner).await?;
+    owner
+        .read(state, move |db, owner| {
+            let (records, names) = known(db, &owner.key.dsp, &[id])?;
+            let described = described(owner, &tree, &records, &names);
+            let item = match tree.get(&moved.id) {
+                Some(row) => described.item(row, false),
+                None => described.item(&Row::from(moved), false),
+            };
+            Ok(MovedItem {
+                item,
+                from: (from != root).then_some(from),
+            })
+        })
+        .await
 }
 
 /// Moves the file or folder `id`, and whatever it holds, to the account's trash.
-pub async fn trash(state: &Arc<State>, c: Context, access: Dsp, id: String) -> Result<()> {
-    let dsp = c.dsp.id.clone();
-    let (connection, tree) = access::tree(state, &dsp).await?;
-    let root = connection.folder_id;
-    let row = tree.get(&id).ok_or_else(not_found)?;
+pub async fn trash(
+    state: &Arc<State>,
+    c: Context,
+    access: Dsp,
+    id: String,
+    expected: Option<String>,
+) -> Result<()> {
+    let owner = grant::capture_member(state, c, access, expected).await?;
+    let tree = access::tree_for(state, &owner).await?;
+    let name = discard(state, &owner, &tree, &id).await?;
+    owner
+        .run_member(state, move |db, c| c.audit(db, "documents.trashed", &name))
+        .await
+}
+/// Moves the file or folder `id` of `tree`, and whatever it holds, to the account's trash, and
+/// takes it out of the DSP's copy: its name, for the activity log.
+pub(super) async fn discard(
+    state: &Arc<State>,
+    owner: &Grant,
+    tree: &Tree,
+    id: &str,
+) -> Result<String> {
+    let row = tree.get(id).ok_or_else(not_found)?;
     let name = row.name.to_string();
     // A shortcut's file stops being shared with the team as the shortcut goes.
     let shortcut = row.target.is_some();
     // Someone may have moved it out of Documents in Drive since the copy last heard: Google
     // says where it is now.
-    let answer = on_drive!(state, &dsp, |google, token| google.get(token, &id));
-    let (_, now) = gone(&dsp, &root, &id, answer)?;
+    let answer = on_drive!(state, owner, |google, token| google.get(token, id));
+    let now = gone(state, owner, id, answer).await?;
     if !now.parents.iter().any(|parent| tree.is_folder(parent)) {
-        mirror::of(&dsp).put(&root, now);
+        confirmed(state, owner, now).await?;
         return Err(not_found());
     }
-    let answer = on_drive!(state, &dsp, |google, token| google.trash(token, &id));
-    gone(&dsp, &root, &id, answer)?;
-    mirror::of(&dsp).remove(&root, &id);
-    if shortcut {
-        team::share_soon(state, &dsp);
-    }
-    state
-        .run(move |db| {
-            let c = access.revalidate(db, &c)?;
-            c.audit(db, "documents.trashed", &name)
+    let answer = on_drive!(state, owner, |google, token| google.trash(token, id));
+    gone(state, owner, id, answer).await?;
+    let removed = id.to_owned();
+    owner
+        .read(state, move |_, owner| {
+            owner.mirror.remove(&owner.connection.folder_id, &removed);
+            Ok(())
         })
-        .await
+        .await?;
+    if shortcut {
+        team::share_soon(state, owner);
+    }
+    Ok(name)
 }
+
+#[cfg(test)]
+#[path = "../tests/backend/folder_reads.rs"]
+mod tests;

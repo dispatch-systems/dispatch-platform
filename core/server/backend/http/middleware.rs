@@ -20,17 +20,30 @@ use std::{net::SocketAddr, sync::Arc, time::Duration};
 const BODY_LIMIT: usize = 64 * 1024;
 const BODY_TIMEOUT: Duration = Duration::from_secs(15);
 
-// The error code of a failed request, carried to the request log.
+// A failed request's error code, and the limiter behind a busy refusal, carried to the
+// request log.
 #[derive(Clone)]
-struct Failure(String);
+struct Failure {
+    code: String,
+    admission_origin: Option<&'static str>,
+}
 
 pub fn failure(error: Error) -> Response {
     let code = error.code.clone();
-    noted(error.into_response(), &code)
+    let admission_origin = error.admission_origin();
+    let mut response = error.into_response();
+    response.extensions_mut().insert(Failure {
+        code,
+        admission_origin,
+    });
+    response
 }
 /// A response a handler made itself, with the error code the request log should carry.
 pub fn noted(mut response: Response, code: &str) -> Response {
-    response.extensions_mut().insert(Failure(code.to_owned()));
+    response.extensions_mut().insert(Failure {
+        code: code.to_owned(),
+        admission_origin: None,
+    });
     response
 }
 
@@ -68,13 +81,22 @@ pub async fn pipeline(
         let mut context = trace.lock().unwrap_or_else(|poison| poison.into_inner());
         context.request_id = Some(request_id.clone());
         context.route = Some(route);
+        // Any request carrying a genuine agent's session is marked, whichever route it reaches
+        // and whether or not that route asks who is signed in.
+        context.agent_session =
+            crate::accounts::browser::agent_request(request.headers(), &state.key, &state.config);
     }
     let agent = request.uri().path().starts_with("/api/v1/");
+    let mut custom_audience = super::assets::Audience::default();
     let mut response = match admit(&state, &request) {
         Ok(site) => {
-            request.extensions_mut().insert(site);
+            let (mut parts, body) = request.into_parts();
+            parts.extensions.insert(site);
+            let audience = super::assets::audience(&state, &parts).await;
+            parts.extensions.insert(audience.clone());
+            custom_audience = audience;
             observability::REQUEST_TRACE
-                .scope(trace.clone(), next.run(request))
+                .scope(trace.clone(), next.run(Request::from_parts(parts, body)))
                 .await
         }
         Err(error) => failure(error),
@@ -88,25 +110,36 @@ pub async fn pipeline(
         400.. => "warn",
         _ => "info",
     };
-    let error = response.extensions().get::<Failure>().map(|f| f.0.clone());
+    let failure = response.extensions().get::<Failure>();
+    let error = failure.map(|f| f.code.clone());
+    let admission_origin = failure.and_then(|f| f.admission_origin);
     let context = trace.lock().unwrap_or_else(|poison| poison.into_inner());
-    observability::event(
-        level,
-        "http.request",
-        json!({
-            "requestId":request_id,
-            "method":method.as_str(),
-            "route":context.route.unwrap_or(route),
-            "actorId":context.actor,
-            "dspId":context.tenant,
-            "account":context.account,
-            "client":client,
-            "bulk":context.bulk,
-            "status":status,
-            "elapsedMs":started.elapsed().as_millis(),
-            "error":error
-        }),
-    );
+    let mut fields = json!({
+        "requestId":request_id,
+        "method":method.as_str(),
+        "route":context.route.unwrap_or(route),
+        "actorId":context.actor,
+        "dspId":context.tenant,
+        "account":context.account,
+        "client":client,
+        "bulk":context.bulk,
+        "status":status,
+        "elapsedMs":started.elapsed().as_millis(),
+        "error":error
+    });
+    if let Some(origin) = admission_origin {
+        fields["admissionOrigin"] = json!(origin);
+    }
+    if context.agent_session {
+        fields["agentSession"] = json!(true);
+    }
+    observability::event(level, "http.request", fields);
+    // Nothing shows the dashboard's pages in a frame but its own, and of those only a
+    // feature's frame.
+    let framed = response
+        .extensions()
+        .get::<super::frame::Framed>()
+        .is_some();
     let headers = response.headers_mut();
     headers.insert("x-request-id", request_id.parse().unwrap());
     if state.config.origin.starts_with("https://") {
@@ -118,7 +151,10 @@ pub async fn pipeline(
     for (name, value) in [
         ("x-content-type-options", "nosniff"),
         ("referrer-policy", "same-origin"),
-        ("x-frame-options", "DENY"),
+        (
+            "x-frame-options",
+            if framed { "SAMEORIGIN" } else { "DENY" },
+        ),
         ("cross-origin-resource-policy", "same-origin"),
         (
             "permissions-policy",
@@ -142,8 +178,12 @@ pub async fn pipeline(
     let development = state.config.development;
     // What features' pages load from outside (`page_sources`), beside the dashboard's own.
     let outside = |loads| {
-        registry()
-            .page_origins(loads)
+        let origins: std::collections::BTreeSet<_> = registry()
+            .page_sources()
+            .filter(|(feature, each)| each.loads == loads && custom_audience.sees(feature.owner))
+            .map(|(_, each)| each.origin)
+            .collect();
+        origins
             .iter()
             .map(|origin| format!(" {origin}"))
             .collect::<String>()
@@ -171,7 +211,7 @@ fn agent_challenge(state: &State, response: &mut Response) {
     let code = response
         .extensions()
         .get::<Failure>()
-        .map(|failure| failure.0.clone());
+        .map(|failure| failure.code.clone());
     let headers = response.headers_mut();
     match status {
         401 => {
@@ -307,6 +347,10 @@ pub fn head(state: &State, parts: &Parts, pattern: &'static str) -> Result<Input
         query: Value::Object(query),
         ip,
         site,
+        owner: parts
+            .extensions
+            .get::<super::input::FeatureOwner>()
+            .map(|owner| owner.0),
         trace,
         pattern,
     })
@@ -336,3 +380,7 @@ pub async fn bytes(body: Body) -> Result<Bytes> {
         .map_err(|_| Error::new("request_timeout", 408))?
         .map_err(|_| Error::new("request_too_large", 413))
 }
+
+#[cfg(test)]
+#[path = "../../tests/backend/http/middleware.rs"]
+mod tests;

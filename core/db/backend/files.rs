@@ -81,6 +81,19 @@ pub fn private_file(path: &Path, create: bool) -> Result<()> {
     }
     check_metadata(path, fs::symlink_metadata(path))
 }
+/// Whether `path` is there, a private file as `private_file` passes one: what a connection
+/// already open to it asks before each use, having checked its folders when it opened.
+pub fn private_file_there(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|stat| private(&stat))
+}
+/// A file of its own, the service's alone to read: no link to another, and none to it.
+fn private(stat: &fs::Metadata) -> bool {
+    stat.is_file()
+        && !stat.file_type().is_symlink()
+        && stat.nlink() == 1
+        && stat.uid() == unsafe { libc::geteuid() }
+        && stat.mode() & 0o077 == 0
+}
 fn check_metadata(path: &Path, metadata: std::io::Result<fs::Metadata>) -> Result<()> {
     match metadata {
         // SQLite removes its -wal, -shm and -journal files when a connection closes.
@@ -88,11 +101,7 @@ fn check_metadata(path: &Path, metadata: std::io::Result<fs::Metadata>) -> Resul
         // file is already gone, which is the same as not found.
         Ok(s) if s.nlink() == 0 => Ok(()),
         Ok(s) => {
-            let safe = s.is_file()
-                && !s.file_type().is_symlink()
-                && s.nlink() == 1
-                && s.uid() == unsafe { libc::geteuid() }
-                && s.mode() & 0o077 == 0;
+            let safe = private(&s);
             if !safe {
                 crate::foundation::observability::event(
                     "error",
@@ -112,6 +121,23 @@ fn check_metadata(path: &Path, metadata: std::io::Result<fs::Metadata>) -> Resul
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e.into()),
     }
+}
+/// The SQLite database `path`, opened to read alone.
+pub fn read_only(path: impl AsRef<Path>) -> Result<rusqlite::Connection> {
+    Ok(rusqlite::Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?)
+}
+/// The lock file `path`, made private when it isn't there yet and opened for its caller to
+/// lock, never through a link.
+pub fn lock_file(path: &Path) -> Result<fs::File> {
+    private_file(path, true)?;
+    Ok(OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?)
 }
 pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     private_file(path, false)?;

@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import { hashQuery } from '../../../../core/shell/frontend/runtime/navigation.js';
 import type { DocumentsItem, FolderStep, NewKind } from '../../api/client.js';
 
@@ -48,15 +48,6 @@ export function useFolder() {
     () => hashQuery().get('folder') ?? undefined,
   );
 }
-/** `value`, once it stops changing for a moment. */
-export function useSettled(value: string, ms = 150) {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), ms);
-    return () => clearTimeout(timer);
-  }, [value, ms]);
-  return settled;
-}
 
 export const LAYOUT = 'documents.layout';
 export type Layout = 'list' | 'grid';
@@ -86,7 +77,7 @@ export type Pending = {
   confirmed?: number;
   counted?: boolean;
 };
-export const SETTLING_MS = 30_000;
+const SETTLING_MS = 30_000;
 /** Something Google moved, and the folder it was in: `null` for the top. */
 export type Moved = { item: DocumentsItem; from: string | null };
 /** What the page's own drags carry, beside a link: the IDs of what's dragged. */
@@ -98,14 +89,15 @@ export const look = (item: DocumentsItem) =>
   making(item) ? ' documents-making' : item.unavailable ? ' documents-unavailable' : '';
 
 /** Folders first, by name; then files, the most recently changed first: as the server sorts. */
-export function arranged(items: DocumentsItem[]) {
+function arranged(items: DocumentsItem[]) {
   const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
   return [...items].sort(
     (a, b) =>
       Number(b.kind === 'folder') - Number(a.kind === 'folder') ||
       (a.kind === 'folder'
         ? order(a.name.toLowerCase(), b.name.toLowerCase())
-        : order(b.modifiedAt, a.modifiedAt)),
+        : order(b.modifiedAt, a.modifiedAt)) ||
+      order(a.id, b.id),
   );
 }
 /** What a reading of a folder or a search answers with, and the `moment` it was asked for. */

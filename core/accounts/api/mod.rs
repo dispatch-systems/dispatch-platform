@@ -3,6 +3,7 @@ pub mod requests;
 pub mod types;
 pub(crate) mod routes {
     pub mod invitations;
+    pub mod preferences;
     pub mod security;
     pub mod sign_in;
 }
@@ -12,22 +13,31 @@ pub(crate) mod routes {
 pub fn typescript(cfg: &ts_rs::Config) -> crate::Typescript {
     crate::typescript!(
         cfg,
+        types::AccountLink,
         types::AccountSession,
+        types::CustomFeatures,
+        types::CustomFeature,
+        types::CustomKind,
+        types::CustomPermission,
+        types::CustomFrontend,
         types::AuthenticatorSetup,
         types::Dsp,
         types::DspInvitation,
         types::DspProfile,
         types::DspSummary,
         types::DspView,
+        types::KeptPreference,
         types::MailMessage,
         types::Member,
         types::PasskeySummary,
+        types::PreferenceSaved,
         types::PublicUser,
         types::Role,
         types::RoleSummary,
         types::RuntimeSource,
         types::SecurityStatus,
         types::SessionResponse,
+        types::SidebarArrangement,
     )
 }
 
@@ -36,5 +46,6 @@ pub fn routes() -> Vec<crate::server::http::Route> {
     let mut all = routes::sign_in::routes();
     all.extend(routes::security::routes());
     all.extend(routes::invitations::routes());
+    all.extend(routes::preferences::routes());
     all
 }

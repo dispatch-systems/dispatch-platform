@@ -1,10 +1,11 @@
+import { featureDirectory } from '../shared/features.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
 // `dispatchdev list <what>` and `dispatchdev explain <owner>`: what the product has, read from
 // what `dispatchdev generate` writes (app/generated/features.json, the catalog's snapshots,
 // the people data) and the slot catalogue, so the answer is the build's, not a guess from the
-// source. Each answers rows of plain values: a line each, or with --json the rows as JSON.
+// source; the widgets, which only the frontend declares, from each feature's manifest. Each answers rows of plain values: a line each, or with --json the rows as JSON.
 
 const FEATURES = 'app/generated/features.json';
 const SNAPSHOTS = 'app/tests/backend/snapshots';
@@ -38,10 +39,14 @@ export type Row = Record<string, string | number | boolean | string[] | null>;
 const read = (root: string, file: string) => fs.readFileSync(path.join(root, file), 'utf8');
 const json = <T>(root: string, file: string): T => JSON.parse(read(root, file)) as T;
 /** Where a contract's crate is, from its type's path: a feature's contract crate, or core. */
-const contractDir = (contract: string) => {
+const contractDir = (root: string, contract: string) => {
   const crate = contract.split('::')[0]!;
   const feature = /^dispatch_(\w+)_contract$/.exec(crate)?.[1];
-  return feature ? `features/${feature}/contract` : crate === 'dispatch_core' ? 'core' : crate;
+  return feature
+    ? `${featureDirectory(root, feature)}/contract`
+    : crate === 'dispatch_core'
+      ? 'core'
+      : crate;
 };
 const features = (root: string) => json<Record<string, Feature>>(root, FEATURES);
 const pages = (root: string) => {
@@ -76,6 +81,36 @@ export function frontendSlots(source: string) {
   return [...(body ?? '').matchAll(/^ {2}(?:get )?([a-zA-Z]+)\s*[:,(]/gm)]
     .map(([, key]) => key!)
     .filter((key) => key !== 'name');
+}
+/** The widgets a frontend manifest declares, each with its id, its label and the steps it draws. */
+export function declaredWidgets(source: string) {
+  const text = (key: string, entry: string) =>
+    new RegExp(`\\b${key}: (['"])(.*?)\\1`).exec(entry)?.[2] ?? '';
+  const list = /\n {2}widgets: \[([\s\S]*?)\n {2}\],/.exec(source)?.[1] ?? '';
+  return list
+    .split(/\n {4}\{/)
+    .slice(1)
+    .map((entry) => ({
+      id: text('id', entry),
+      label: text('label', entry),
+      sizes: sizesOf(entry),
+    }));
+}
+/**
+ * The sizes a widget's entry declares, the one it is added at first: each it lists, or every
+ * one to the most that `sizesUpTo(most, first)` names.
+ */
+function sizesOf(entry: string) {
+  const listed = [...entry.matchAll(/\{ columns: (\d+), rows: (\d+) \}/g)].map(
+    ([, columns, rows]) => `${columns}×${rows}`,
+  );
+  if (!/\bsizes: sizesUpTo\(/.test(entry)) return listed;
+  const [most, first] = listed;
+  const [columns, rows] = most!.split('×').map(Number);
+  const every = Array.from({ length: columns! }, (_, column) =>
+    Array.from({ length: rows! }, (_, row) => `${column + 1}×${row + 1}`),
+  ).flat();
+  return [first!, ...every.filter((size) => size !== first)];
 }
 /** Whether a backend slot holds something: a non-empty list, object or value. */
 const filled = (value: unknown): boolean =>
@@ -128,7 +163,7 @@ export const LISTS: Record<string, { about: string; rows: (root: string) => Row[
             name: exposed.name,
             feature: name,
             contract: exposed.contract,
-            in: contractDir(exposed.contract),
+            in: contractDir(root, exposed.contract),
             about: exposed.about,
           }),
         ),
@@ -149,7 +184,7 @@ export const LISTS: Record<string, { about: string; rows: (root: string) => Row[
         .map(([event, { kind, heardBy }]) => ({
           event,
           type: kind,
-          in: contractDir(kind),
+          in: contractDir(root, kind),
           heardBy,
         }));
     },
@@ -199,6 +234,20 @@ export const LISTS: Record<string, { about: string; rows: (root: string) => Row[
         `${SNAPSHOTS}/catalog-permissions.json`,
       ).permissions.map(([id, label]) => ({ id, label })),
   },
+  widgets: {
+    about: 'every widget a member adds to their Home page, with the sizes in cells it draws',
+    rows: (root) =>
+      Object.keys(features(root)).flatMap((name) => {
+        const manifest = `${featureDirectory(root, name)}/frontend/feature.ts`;
+        if (!fs.existsSync(path.join(root, manifest))) return [];
+        return declaredWidgets(read(root, manifest)).map((widget) => ({
+          id: widget.id,
+          label: widget.label,
+          feature: name,
+          sizes: widget.sizes,
+        }));
+      }),
+  },
   pages: {
     about: 'every page and tab, with the permissions that show it',
     rows: (root) =>
@@ -215,9 +264,9 @@ export const LISTS: Record<string, { about: string; rows: (root: string) => Row[
 export function explain(root: string, name: string): Row {
   const all = features(root);
   const feature = all[name];
-  const folder = ['features', 'collectors']
-    .map((owner) => `${owner}/${name}`)
-    .find((dir) => fs.existsSync(path.join(root, dir)));
+  const folder = [featureDirectory(root, name), `collectors/${name}`].find((dir) =>
+    fs.existsSync(path.join(root, dir)),
+  );
   if (!folder)
     throw new Error(`No feature or collector ${name}: dispatchdev list features names them`);
   const manifest = `${folder}/frontend/feature.ts`;

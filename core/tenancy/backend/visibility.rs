@@ -1,5 +1,8 @@
 //! Per-DSP visibility and beta permissions, independent of whether features run.
-use super::catalog::{Kind, catalog, find};
+use super::{
+    catalog::{Kind, find},
+    switches::StoredFeatures,
+};
 use crate::{
     Result,
     db::{Store, iso},
@@ -36,18 +39,17 @@ pub(crate) fn visibility(shown: bool, beta: bool) -> Visibility {
         (false, false) => Visibility::Hidden,
     }
 }
-impl Store {
+impl StoredFeatures {
     /// What one of the DSP's people sees of its features: what it has, less what the platform
     /// owner hides from its members and, unless they are one of its beta testers, what is in
     /// beta there; a page's parts go with it. Either keeps running.
-    pub fn shown_features(&self, dsp: &str, tester: bool) -> Result<Vec<String>> {
-        let unshown = self.unshown_features(dsp)?;
+    pub fn shown(&self, tester: bool) -> Vec<String> {
+        let unshown = self.unshown();
         let seen = |id: &str| match unshown.iter().find(|(u, _)| u == id) {
             None => true,
             Some((_, visibility)) => tester && *visibility == Visibility::Beta,
         };
-        Ok(self
-            .features(dsp)?
+        self.features()
             .into_iter()
             .filter(|id| {
                 seen(id)
@@ -56,13 +58,13 @@ impl Store {
                         _ => true,
                     }
             })
-            .collect())
+            .collect()
     }
     /// What a beta tester holds besides their role's: every permission of what they see that
     /// is in beta, a page's parts' with the page's, and what each of those includes.
-    pub fn beta_permissions(&self, dsp: &str, seen: &[String]) -> Result<Vec<String>> {
+    pub fn beta_permissions(&self, seen: &[String]) -> Vec<String> {
         let beta: Vec<String> = self
-            .unshown_features(dsp)?
+            .unshown()
             .into_iter()
             .filter(|(_, visibility)| *visibility == Visibility::Beta)
             .map(|(id, _)| id)
@@ -80,24 +82,23 @@ impl Store {
             })
             .flat_map(|f| f.permissions.iter().map(|p| (*p).to_owned()))
             .collect();
-        Ok(super::roles::granting(&held))
+        super::roles::granting(&held)
     }
     /// The optional features and parts the DSP's members don't all see, each hidden from them
     /// or in beta there, in catalog order.
-    fn unshown_features(&self, dsp: &str) -> Result<Vec<(String, Visibility)>> {
-        let rows: Vec<(String, bool)> = self.platform.query_as(
-            "SELECT feature,beta FROM dsp_features WHERE dsp_id=? AND shown=0",
-            [dsp],
-        )?;
-        Ok(catalog()
-            .iter()
+    fn unshown(&self) -> Vec<(String, Visibility)> {
+        self.offered()
             .filter(|f| !f.mandatory && f.kind != Kind::Connection)
-            .filter_map(|f| {
-                rows.iter()
-                    .find(|(id, _)| id == f.id)
-                    .map(|(_, beta)| (f.id.to_owned(), visibility(false, *beta)))
+            .filter_map(|f| match self.row(f.id) {
+                Some((_, _, false, beta)) => Some((f.id.to_owned(), visibility(false, *beta))),
+                _ => None,
             })
-            .collect())
+            .collect()
+    }
+}
+impl Store {
+    fn unshown_features(&self, dsp: &str) -> Result<Vec<(String, Visibility)>> {
+        Ok(self.stored(dsp)?.unshown())
     }
     /// What the DSP's members don't all see, by who sees it.
     fn dsp_visibility(&self, dsp: &str) -> Result<FeatureVisibility> {
@@ -126,6 +127,11 @@ impl Store {
         actor: &str,
     ) -> Result<FeatureVisibility> {
         let feature = find(id).ok_or_else(|| crate::Error::new("feature_not_found", 404))?;
+        ensure(
+            self.owns_feature(dsp, feature.owner)?,
+            "feature_not_found",
+            404,
+        )?;
         ensure(!feature.mandatory, "feature_mandatory", 409)?;
         ensure(feature.kind != Kind::Connection, "invalid_input", 400)?;
         self.platform.transaction(|| {
@@ -163,9 +169,7 @@ impl Store {
                     Some(&feature.name()),
                     &[],
                 )?;
-                // Open views sign the DSP revision, so members lose or regain it at once.
-                self.platform
-                    .exec("UPDATE dsps SET revision=revision+1 WHERE id=?", [dsp])?;
+                self.expire_views(dsp)?;
             }
             self.dsp_visibility(dsp)
         })

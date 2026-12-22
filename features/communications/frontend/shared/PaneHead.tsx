@@ -8,8 +8,9 @@ import './pane-head.css';
 // The head of what's open, a conversation or a group: the way back to the list, on a phone; who
 // it's with, by their face and name, what's said of them, and while it waits how long, which opens
 // their profile or its people where there's one; what else can be done with it; and while it
-// waits, Done, by its word, or once it's answered, Next waiting while another does, on a phone
-// under who it's with where there isn't room beside them. Each names its key.
+// waits, Done, by its word, or once it's answered, Next waiting while another does. Each names its
+// key. On a phone, who it's with keeps the head's line, and how long it waits and Done, or Next
+// waiting, are a line of their own under what shows under the head.
 
 export function PaneHead({
   face,
@@ -25,6 +26,8 @@ export function PaneHead({
   done,
   next,
   actions,
+  phone,
+  under,
 }: {
   /** Whom it's with, by their face; none until it's read. */
   face?: ReactNode;
@@ -43,74 +46,91 @@ export function PaneHead({
   /** What opens their profile; none where there's no profile to open. */
   opens?: Partial<OpensProfile>;
   back: () => void;
-  /** Done, while it waits. */
-  done: { busy: boolean; run: () => void };
+  /** Done, while it waits: it shows as done at once. */
+  done: () => void;
   /** Opens the one waiting longest of the section shown, while another waits. */
   next?: () => void;
   /** What else can be done with it, before Done. */
   actions?: ReactNode;
+  /** Whether one pane shows at a time, as on a phone. */
+  phone: boolean;
+  /** What shows under the head, as whom it's with's other conversations. */
+  under?: ReactNode;
 }) {
+  const wait = waitingSince !== null && <Wait since={waitingSince} now={now} words />;
+  const turn = waits ? (
+    <button
+      onClick={done}
+      aria-label="Done"
+      aria-keyshortcuts={KEYS.done}
+      title={`Done (${KEYS.done})`}
+    >
+      <Check size={15} />
+      <span>Done</span>
+    </button>
+  ) : (
+    next && (
+      <button
+        onClick={next}
+        aria-label="Next waiting"
+        aria-keyshortcuts={KEYS.waiting}
+        title={`Next waiting (${KEYS.waiting})`}
+      >
+        <span>Next waiting</span>
+        <ArrowRight size={15} />
+      </button>
+    )
+  );
+  // Beside who it's with, but on a phone, where they're a line of their own.
+  const waitBeside = !phone && wait;
+  const turnBeside = !phone && turn;
   const shown = name !== undefined && (
     <>
       {face}
       <span>
         <strong>{name}</strong>
-        {(about || waitingSince !== null) && (
+        {(about || waitBeside) && (
           <small>
             {about && (
               <span className="about">
                 {about}
-                {waitingSince !== null && ' ·'}
+                {waitBeside && ' ·'}
               </span>
             )}
-            {waitingSince !== null && <Wait since={waitingSince} now={now} words />}
+            {waitBeside}
           </small>
         )}
       </span>
     </>
   );
   return (
-    <header className="thread-head">
-      <button className="icon-button back" aria-label="Back" onClick={back}>
-        <ArrowLeft size={18} />
-      </button>
-      {shown &&
-        (opens ? (
-          <button ref={who} className={open ? 'who open' : 'who'} {...opens}>
-            {shown}
-          </button>
-        ) : (
-          <div className="who">{shown}</div>
-        ))}
-      {(actions || waits || next) && (
-        <div className="actions">
-          {actions}
-          {waits ? (
-            <button
-              disabled={done.busy}
-              onClick={done.run}
-              aria-label="Done"
-              aria-keyshortcuts={KEYS.done}
-              title={`Done (${KEYS.done})`}
-            >
-              <Check size={15} />
-              <span>Done</span>
+    <>
+      <header className="thread-head">
+        <button className="icon-button back" aria-label="Back" onClick={back}>
+          <ArrowLeft size={18} />
+        </button>
+        {shown &&
+          (opens ? (
+            <button ref={who} className={open ? 'who open' : 'who'} {...opens}>
+              {shown}
             </button>
           ) : (
-            next && (
-              <button
-                onClick={next}
-                aria-label="Next waiting"
-                aria-keyshortcuts={KEYS.waiting}
-                title={`Next waiting (${KEYS.waiting})`}
-              >
-                <span>Next waiting</span>
-                <ArrowRight size={15} />
-              </button>
-            )
-          )}
+            <div className="who">{shown}</div>
+          ))}
+        {(actions || turnBeside) && (
+          <div className="actions">
+            {actions}
+            {turnBeside}
+          </div>
+        )}
+      </header>
+      {under}
+      {phone && (wait || turn) && (
+        <div className="thread-turn">
+          {wait}
+          {turn}
         </div>
       )}
-    </header>
+    </>
   );
 }

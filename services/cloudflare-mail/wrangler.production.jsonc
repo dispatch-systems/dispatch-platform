@@ -10,19 +10,25 @@
   "send_email": [
     {
       "name": "EMAIL",
-      "allowed_sender_addresses": ["no-reply@dispatch.test"],
+      "allowed_sender_addresses": ["no-reply@dispatch.test", "contact@dispatch.test"],
     },
   ],
   "vars": {
     "DISPATCH_ENVIRONMENT": "production",
     "DISPATCH_ORIGIN": "https://dispatch.test",
     "MAIL_FROM": "no-reply@dispatch.test",
+    // Where an owner's own messages come from and answers to them arrive, and who reads what
+    // arrives there that the platform doesn't take.
+    "REPLIES_FROM": "contact@dispatch.test",
+    "REPLIES_FORWARD_TO": "inbox@example.test",
   },
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
   },
+  // REPLIES_SECRET signs the answers passed to the platform, and is required only of a Worker
+  // with a replies address: mail:configure leaves it out of one without.
   "secrets": {
-    "required": ["MAIL_TOKEN"],
+    "required": ["MAIL_TOKEN", "REPLIES_SECRET"],
   },
 }

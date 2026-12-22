@@ -23,7 +23,7 @@ let policy: Policy = dispatch_core::settings::read(db, dsp, &POLICY)?;
 ```
 
 - **Fields** are `toggle`, `choice` (fixed options), `pick` (options the feature lists as it's
-  read: one indexed query), `many` (several, `.ordered()` when their order is the member's),
+  read: one indexed query), `many` (several, kept in their options' order),
   `number` (`.unit`, `.presets`, `.none` for a labelled none), `text` (`.code` for uppercase
   letters and digits, `.locked` once set; empty only until set, when its default is), `days`
   (days of the week, kept `mon` to `sun`, read as `Vec<Weekday>`), `time` and `timezone`. Each field's id is the serde name its feature reads it by; every field reads
@@ -44,7 +44,11 @@ let policy: Policy = dispatch_core::settings::read(db, dsp, &POLICY)?;
 - **What else:** `.custom()` for one its owner's own component draws (the frontend's
   `settingsSections`), `.warn(..)` for words to confirm before a save that loses something,
   `.saved(..)` for what else a save does in the same write, `.kept(..)` for values kept in the
-  feature's own tables. Each of these is handed only the DSP being read or saved.
+  feature's own tables. Each of these is handed only the DSP being read or saved. `.shares(..)`
+  keeps another section's record as its own, so a save of either is a save of both, whichever
+  feature is off: each member's own, with the same fields, of a feature its own depends on, as
+  HR Line's Display section shares Dispatch Phone's. Settings answers each with that record's id
+  (`record`), and a save puts what it saved in each section with it.
 - `Registry::check` refuses, at startup, a section not named `<feature>.<what>` with its
   `what` snake_case (a `:` would read as a member's own record), under a permission its
   feature doesn't declare, on a page or with a part that doesn't exist, with no fields unless
@@ -60,9 +64,28 @@ component saying what it shows them.
 
 Each section's record is a row of the DSP's own `settings` table: `section:<id>`, or a member's
 own `section:<id>:<user>`, holding `{revision, values, at, by}`. A section `kept` elsewhere keeps
-only its revision here. One at revision 0 with no values is a section its feature had nothing
-to carry over into: its defaults hold, as for one with no record. `settings::read` is one keyed
-lookup; Settings reads all of a member's records of a DSP in one query.
+only its revision here. One at revision 0 with no values is one a release before kept where it
+had nothing to move from before Settings: its defaults hold, as for one with no record.
+`settings::read` is one keyed lookup; Settings reads all of a member's records of a DSP in one
+query.
+
+A section may declare `.aliases(&[...])` for an identity-only transition. Typed reads, the
+bulk listing and saves accept one record at either spelling. A save uses the running
+declaration's key; even a no-op may move that key, preserving the original JSON and revision.
+Two records in a family fail with `settings_identity_conflict` without choosing or merging
+their values. Startup normalizes all members' records, including disabled features, in one
+DSP transaction before owner carry-over. Custom feature aliases apply only to their owning DSP.
+
+A feature's raw DSP setting uses `StoredKey::new(id, aliases)`, declared in `settings_keys`,
+with `settings::read_key` and `write_key`. This is a separate namespace from section revision
+envelopes. Startup and writes move keys with their payload intact; callers retain their own
+revision and audit contracts. An absent row remains absent until an actual save.
+
+The generated section identity families also normalize known reply IDs to the receiving
+browser bundle's spelling before validation results enter any cache. Request scope is captured
+at admission, so a response completing after a DSP change never resolves against the new
+DSP's custom aliases. This compatibility does not rename feature IDs, Settings page addresses,
+physical tables or browser storage, and does not retrofit untouched pre-bridge browser tabs.
 
 `settings::save` takes any of a section's fields, refuses one it hasn't or a value its kind
 doesn't hold (`invalid_input`) and a revision another save passed
@@ -73,18 +96,6 @@ reference `setting:<id>`, under the log's Settings area. Saving what's already k
 nothing. A save wakes the scheduler only when it retimes the DSP's schedules, as the DSP
 profile's timezone does: retiming them marks the work, and the server wakes the scheduler once
 the work is done.
-
-`settings::carry_over` is how a feature moves values it kept itself into its declared section, once,
-from its `upgrade_storage`: field by field, each value checked as a save checks it but not against
-the options a field lists as it's read, kept at revision 1 while the section has no record, never
-saved nor carried over, and not recorded in the log. A value its field refuses now, or one for a
-field the section hasn't, stays behind and reads as the default; the others move still. With nothing
-to move (none, the defaults themselves, or only values its fields refuse now) it keeps a record of
-no values at revision 0, so the defaults keep applying as the section declares them, and the first
-save is at revision 0 still. It never stops a DSP opening: a failure reading the old values or
-keeping them is noted in the server's log as `settings.carry_over_failed` (its DSP, section and
-error code, never values) and tried again as the DSP next opens. Once the section has a record, it
-costs each start one keyed read of it, and the old values aren't read.
 
 ## API
 

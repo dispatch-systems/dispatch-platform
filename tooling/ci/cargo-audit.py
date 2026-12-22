@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """`cargo audit --deny warnings`, less the yanked crate versions and advisories listed here:
 `cargo-audit.py` runs the audit and fails on any vulnerability or warning, a yanked crate
-included, unless that exact version, or that advisory on that exact version, is allowed below
-with why it stays. An allowed entry the audit no longer finds fails it too, so each entry leaves
-with the dependency that needed it."""
+included, unless that exact version, or that advisory on that exact version, a vulnerability's
+or a warning's, is allowed below with why it stays. An allowed entry the audit no longer finds
+fails it too, so each entry leaves with the dependency that needed it."""
 import json
 import subprocess
 import sys
@@ -19,8 +19,15 @@ WEBAUTHN_RSA = (
     "verifies authenticators' RS256 signatures with their public keys, and Dispatch holds no RSA "
     "private key. Goes once rsa releases a fix or webauthn-rs moves off it."
 )
+CHRONO = (
+    "chrono is declared unmaintained, with no vulnerability named and no release to move to. "
+    "Dispatch's own crates keep their times with jiff; rmcp, which the MCP server is built on, "
+    "still builds chrono for its own types and has schemars build it for theirs. Goes once rmcp "
+    "releases without it."
+)
 ALLOWED_ADVISORIES = {
     ("RUSTSEC-2023-0071", "rsa", "0.10.0-rc.19"): WEBAUTHN_RSA,
+    ("RUSTSEC-2026-0543", "chrono", "0.4.45"): CHRONO,
 }
 
 
@@ -42,6 +49,9 @@ def problems(report, allowed=ALLOWED_YANKED, advisories=ALLOWED_ADVISORIES):
                 seen.add(package)
                 continue
             advisory = (warning.get("advisory") or {}).get("id", "")
+            if (advisory, *package) in advisories:
+                seen_advisories.add((advisory, *package))
+                continue
             found.append(f"{kind}: {package[0]} {package[1]} {advisory}".strip())
     found += [
         f"{name} {version} is allowed yanked but no longer found: remove it from ALLOWED_YANKED"

@@ -1,25 +1,23 @@
 use super::*;
 use crate::{accounts::api::types::DspInvitation, manifest::registry};
 impl Store {
-    /// Invites `email` to the DSP in `role`: the platform owner may, and a member holding the
-    /// permission a feature declares to invite with, as Team's Invite Members. The invitation
-    /// is the DSP's own, kept in its directory; the platform keeps only which DSP its token is
-    /// for.
-    pub fn invite(&self, a: &Auth, dsp: &str, email: &str, role: &str) -> Result<String> {
-        let c = match registry().inviting() {
-            Some(inviting) => self.context(a, dsp, inviting)?,
+    /// Invites `email` to the DSP in `role`, as who is acting in `c`: the platform owner may,
+    /// and a member holding the permission a feature declares to invite with, as Team's Invite
+    /// Members. The invitation is the DSP's own, kept in its directory; the platform keeps only
+    /// which DSP its token is for.
+    pub fn invite(&self, c: &Context, email: &str, role: &str) -> Result<String> {
+        match registry().inviting() {
+            Some(inviting) => ensure(c.allows(inviting), "permission_denied", 403)?,
             // With no feature to invite through, only the platform owner, as themselves, does.
-            None => {
-                ensure(
-                    a.user.platform_owner && a.preview.is_none(),
-                    "permission_denied",
-                    403,
-                )?;
-                self.context(a, dsp, crate::tenancy::roles::ACCESS)?
-            }
-        };
+            None => ensure(
+                c.auth.user.platform_owner && c.auth.preview.is_none(),
+                "permission_denied",
+                403,
+            )?,
+        }
+        let dsp = c.dsp.id.as_str();
         let role = self.role(dsp, role)?;
-        self.ensure_assignable(&c, &role)?;
+        self.ensure_assignable(c, &role)?;
         ensure(self.config.mail_available(), "email_unavailable", 503)?;
         let people = self.dsp(dsp)?;
         ensure(
@@ -32,7 +30,7 @@ impl Store {
             409,
         )?;
         self.reserve_quota(
-            &format!("mail:actor:{}", a.user.id),
+            &format!("mail:actor:{}", c.actor()),
             self.config.security.mail_actor_hourly,
             3600000,
         )?;
@@ -62,6 +60,7 @@ impl Store {
         )?;
         let raw = crypto::token()?;
         let hash = crypto::sha(&raw);
+        let asker = c.asker();
         self.across(&people, || {
             // A resend replaces the outstanding grant rather than accumulating links.
             people.exec(
@@ -69,8 +68,8 @@ impl Store {
                 [dsp, email],
             )?;
             people.exec(
-                "INSERT INTO invitations(hash,dsp_id,email,role,role_id,expires_at,created_by) \
-                 VALUES (?,?,?,?,?,?,?)",
+                "INSERT INTO invitations(hash,dsp_id,email,role,role_id,expires_at,created_by,\
+                 platform_owner_id) VALUES (?,?,?,?,?,?,?,?)",
                 params![
                     hash,
                     dsp,
@@ -78,7 +77,8 @@ impl Store {
                     role.legacy(),
                     role.id,
                     now() + INVITATION_TTL,
-                    a.user.id
+                    asker.id,
+                    asker.platform_owner
                 ],
             )?;
             self.platform.exec(
@@ -86,7 +86,7 @@ impl Store {
                 [hash.as_str(), dsp],
             )?;
             self.audit_with(
-                Some(&a.user.id),
+                Some(c.actor()),
                 Some(dsp),
                 "member.invited",
                 &role.name,
@@ -106,8 +106,6 @@ impl Store {
         )
     }
     /// Withdraws a DSP's open invitation to an address; an accepted one stays.
-    /// Revokes what is outstanding of `email`'s invitations to the member's DSP, and logs it,
-    /// as every invitation's events are.
     pub fn revoke_invitation(&self, c: &Context, email: &str) -> Result<()> {
         let people = self.dsp(&c.dsp.id)?;
         self.across(&people, || {
@@ -221,14 +219,15 @@ impl Store {
         }))
     }
     /// An outstanding invitation never outlives the authority that issued it: an active
-    /// platform owner's, or the DSP's own member's while they may still invite to its role.
+    /// platform owner's, sent as themselves or as the person there they are linked to, or the
+    /// DSP's own member's while they may still invite to its role.
     fn inviter_authorized(&self, dsp: &str, hash: &str) -> Result<bool> {
         let people = self.dsp(dsp)?;
-        let row: Option<(String, String)> = people.one_as(
-            "SELECT created_by,role_id FROM invitations WHERE hash=?",
+        let row: Option<(String, String, Option<String>)> = people.one_as(
+            "SELECT created_by,role_id,platform_owner_id FROM invitations WHERE hash=?",
             [hash],
         )?;
-        let Some((actor, role)) = row else {
+        let Some((actor, role, platform_owner)) = row else {
             return Ok(false);
         };
         if let Some(owner) = UserRow::find(&self.platform, "id", &actor)?
@@ -241,6 +240,13 @@ impl Store {
         };
         if !user.active() {
             return Ok(false);
+        }
+        let asker = Asker {
+            id: &actor,
+            platform_owner: platform_owner.as_deref(),
+        };
+        if self.asked_as_platform_owner(dsp, asker)? {
+            return Ok(true);
         }
         let Some(grant) = self.grant(&actor, dsp)? else {
             return Ok(false);
@@ -258,16 +264,17 @@ impl Store {
                     .iter()
                     .all(|permission| grant.permissions.contains(permission))))
     }
+    /// Mails `to` the invitation `raw` to the DSP named `dsp` in `role`, as from `inviter`.
     pub fn invitation_mail(
         &self,
-        a: &Auth,
+        inviter: &PublicUser,
         to: &str,
         dsp: &str,
         role: &str,
         raw: &str,
         onboarding: bool,
     ) -> Result<()> {
-        let inviter = a.user.name();
+        let inviter = inviter.name();
         let hash = crypto::sha(raw);
         let dsp_id = self
             .invitation_dsp(&hash)?
@@ -303,7 +310,7 @@ impl Store {
         if self.platform_owner(&sender)? {
             return Ok(self
                 .support_visible(dsp)
-                .then(|| "Platform support".to_owned()));
+                .then(|| PLATFORM_SUPPORT.to_owned()));
         }
         self.actor_name(dsp, &sender)
     }

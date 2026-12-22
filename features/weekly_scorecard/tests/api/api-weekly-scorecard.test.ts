@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { jobSucceeded } from '../../../../core/collection/tests/support/collect.js';
 import { fixture, until } from '../../../../core/shell/tests/support/support.js';
 
 const cortex = { username: 'fixture@example.test', password: 'fixture-password' };
@@ -55,13 +56,8 @@ test('a scorecard week is collected on request, stored per dataset and listed, a
   // Its jobs are the scorecard's own: listed by its routes, never the timecard's.
   const jobOf = async (id: string) =>
     (await owner.read('/api/dsp/weekly-scorecard/jobs')).find((j: any) => j.id === id);
-  await until(async () => {
-    const job = await jobOf(queued.value.id);
-    assert.notEqual(job.status, 'failed', JSON.stringify(job));
-    return job.status === 'succeeded';
-  });
+  const job = await jobSucceeded(owner, '/api/dsp/weekly-scorecard/jobs', queued.value.id);
   assert.ok(!(await owner.read('/api/dsp/jobs')).some((j: any) => j.id === queued.value.id));
-  const job = await jobOf(queued.value.id);
   assert.equal(job.metrics.at(-1).rows, 19);
   const weeks = (await owner.get('/api/dsp/weekly-scorecard/weeks')).value;
   for (const retired of ['weeks', 'jobs', 'schedules'])
@@ -76,26 +72,15 @@ test('a scorecard week is collected on request, stored per dataset and listed, a
     2,
   );
   assert.equal(week.publication.datasets.find((d: any) => d.table === 'pickup_failures').rows, 0);
-  const stored = f.database(
+  const identity = f.database(
     `dsps/${dsp.id}/data/weekly_scorecard/weekly_scorecard.sqlite`,
-    (db) => ({
-      identity: db
+    (db) =>
+      db
         .prepare('SELECT provider,source FROM storage_identity')
         .all()
         .map((r) => ({ ...r })),
-      returns: db
-        .prepare(
-          "SELECT tracking_id,impact,json_extract(row,'$.rts_reason_code') reason FROM returns_to_station ORDER BY row_index",
-        )
-        .all()
-        .map((r) => ({ ...r })),
-    }),
   );
-  assert.deepEqual(stored.identity, [{ provider: 'cortex', source: 'weekly-scorecard-v1' }]);
-  assert.deepEqual(stored.returns, [
-    { tracking_id: 'TBA000000000001', impact: 1, reason: 'BUSINESS CLOSED' },
-    { tracking_id: 'TBA000000000002', impact: 0, reason: 'CUSTOMER UNAVAILABLE' },
-  ]);
+  assert.deepEqual(identity, [{ provider: 'cortex', source: 'weekly-scorecard-v1' }]);
   // The scorecard's permissions are its own: viewing the timecard grants none of them.
   const member = await f.client('member@dispatch.test');
   await member.select(dsp.id);

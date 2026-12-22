@@ -27,6 +27,7 @@ export const errors: Readonly<Record<string, string>> = {
   agent_key_revoked: 'This key was revoked. Make a new one instead.',
   agent_key_not_found: 'This key no longer exists. Refresh the page.',
   invalid_expiry: 'Choose an expiry between tomorrow and five years from now.',
+  changing_key_expiry: 'A key that can change something must expire within 90 days.',
 };
 const api = wordedApi(errors);
 
@@ -64,7 +65,7 @@ const oauthApps = '/api/platform/oauth/apps';
 export const useOAuthApps = () => useData<OAuthAllowedApps>(oauthApps);
 export const allowOAuthApp = (choice: OAuthAppChoice) => api<OAuthAllowedApps>(oauthApps, choice);
 /** One page of the calls agents made, newest first; `next` reads the page after it. */
-export const agentActivityUrl = (filter: AgentActivityFilter, before?: string) => {
+const agentActivityUrl = (filter: AgentActivityFilter, before?: string) => {
   const query = new URLSearchParams();
   if (filter.key) query.set('key', filter.key);
   if (filter.outcome) query.set('outcome', filter.outcome);

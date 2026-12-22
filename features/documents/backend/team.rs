@@ -9,6 +9,7 @@ use super::{
     access::{self, on_drive},
     drive::{Refused, Share},
     google::{self, Google},
+    grant::{self, Grant},
     storage::{DocumentsStore, Person, SharedFile, Sharing},
 };
 use crate::api::types::{GoogleSignIn, MySharing, SharingState};
@@ -21,10 +22,7 @@ use dispatch_core::{
     server::{http::route::Dsp, mail::templates},
 };
 use serde_json::json;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::{Arc, LazyLock, Mutex},
-};
+use std::{collections::BTreeSet, sync::Arc};
 
 /// The kind of email Dispatch sends a member who needs a Google account.
 pub const GOOGLE_ACCOUNT_MAIL: &str = "documents.google_account";
@@ -78,42 +76,35 @@ fn moving(person: &Person) -> bool {
     person.sharing == Sharing::Shared && person.shared.is_none()
 }
 
-/// A turn at sharing each DSP's folder, so two syncs never share or email at once.
-static TURNS: LazyLock<Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>> =
-    LazyLock::new(Default::default);
-fn turn(dsp: &str) -> Arc<tokio::sync::Mutex<()>> {
-    TURNS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .entry(dsp.to_owned())
-        .or_default()
-        .clone()
-}
-
-/// Shares the main folder with everyone on the team who uses Documents, and takes it back
-/// from those who left. Answers who the folder is shared with afterwards.
+/// Captures the current grant once; queued callbacks use sync_for with their existing owner.
 pub async fn sync(state: &Arc<State>, dsp: &str) -> Result<Vec<Share>> {
-    let turn = turn(dsp);
-    let _held = turn.lock().await;
+    let owner = grant::capture(state, dsp, None).await?;
+    sync_for(state, &owner).await
+}
+pub(super) async fn sync_for(state: &Arc<State>, owner: &Grant) -> Result<Vec<Share>> {
+    let _held = owner.mirror.sharing.lock().await;
+    sync_held(state, owner).await
+}
+async fn sync_held(state: &Arc<State>, owner: &Grant) -> Result<Vec<Share>> {
     let (drive, mut shares) = on_drive!(
         state,
-        dsp,
+        owner,
         drive,
         drive
             .google
-            .shares(&drive.access, &drive.connection.folder_id)
+            .shares(&drive.access, &owner.connection.folder_id)
     )?;
-    let at = dsp.to_owned();
-    let (wanted, people, name) = state
-        .read(move |db| {
+    let (wanted, people, name) = owner
+        .read(state, |db, owner| {
+            let dsp = &owner.key.dsp;
             Ok((
-                members(db, &at)?,
-                db.documents_people(&at)?,
-                db.find_dsp(&at)?.name,
+                members(db, dsp)?,
+                db.documents_people(dsp)?,
+                db.find_dsp(dsp)?.name,
             ))
         })
         .await?;
-    let folder = drive.connection.folder_id.clone();
+    let folder = owner.connection.folder_id.clone();
     let shared_with = |shares: &[Share], email: &str| {
         shares
             .iter()
@@ -149,23 +140,27 @@ pub async fn sync(state: &Arc<State>, dsp: &str) -> Result<Vec<Share>> {
         } else {
             // A share at an address they moved on from goes.
             if let Some((_, old)) = person.shared.clone() {
-                if let Err(error) = access::active(state, dsp).await {
+                if let Err(error) = drive.google.unshare(&drive.access, &folder, &old).await {
                     stopped = Some(error);
                     break;
                 }
-                drive.google.unshare(&drive.access, &folder, &old).await?;
                 shares.retain(|share| share.id != old);
                 person.shared = None;
             }
-            if let Err(error) = access::active(state, dsp).await {
-                // Only the share at their old address was taken back, if any.
-                if before.is_some_and(|before| before != &person) {
-                    changed.push(person);
+            let sharing = match drive.google.share(&drive.access, &folder, &target).await {
+                Ok(sharing) => sharing,
+                Err(error) => {
+                    // Only the share at their old address was taken back, if any: someone not
+                    // shared with yet isn't saved, so the minute's check still finds them
+                    // missing and shares with them.
+                    if before.is_some_and(|before| before != &person) {
+                        changed.push(person);
+                    }
+                    stopped = Some(error);
+                    break;
                 }
-                stopped = Some(error);
-                break;
-            }
-            match drive.google.share(&drive.access, &folder, &target).await? {
+            };
+            match sharing {
                 Ok(id) => {
                     shares.push(Share {
                         id: id.clone(),
@@ -203,30 +198,29 @@ pub async fn sync(state: &Arc<State>, dsp: &str) -> Result<Vec<Share>> {
             break;
         }
         if let Some((_, id)) = &person.shared {
-            if let Err(error) = access::active(state, dsp).await {
+            if let Err(error) = drive.google.unshare(&drive.access, &folder, id).await {
                 stopped = Some(error);
                 break;
             }
-            drive.google.unshare(&drive.access, &folder, id).await?;
             shares.retain(|share| &share.id != id);
         }
         gone.push(person);
     }
-    let at = dsp.to_owned();
     let origin = state.config.origin.clone();
     let dev = state.config.environment.is_preview();
     // What Google made is kept, the DSP disabled meanwhile or not: the next sync once it's
     // enabled goes on from there.
-    state
-        .run(move |db| {
+    owner
+        .run_finished(state, move |db, owner| {
+            let dsp = &owner.key.dsp;
             for person in &changed {
-                db.save_documents_person(&at, person)?;
+                db.save_documents_person(dsp, person)?;
             }
             for person in &gone {
-                db.remove_documents_person(&at, &person.user)?;
+                db.remove_documents_person(dsp, &person.user)?;
             }
             for user in &mail {
-                email(db, &at, user, &name, &origin, dev);
+                email(db, dsp, user, &name, &origin, dev);
             }
             Ok(())
         })
@@ -234,7 +228,8 @@ pub async fn sync(state: &Arc<State>, dsp: &str) -> Result<Vec<Share>> {
     if let Some(error) = stopped {
         return Err(error);
     }
-    share_files(state, dsp, &drive, &addresses).await?;
+    share_files(state, &drive, &addresses).await?;
+    access::current(state, owner).await?;
     Ok(shares)
 }
 
@@ -244,20 +239,21 @@ pub async fn sync(state: &Arc<State>, dsp: &str) -> Result<Vec<Share>> {
 /// made stay, so someone the file's owner shared it with keeps it.
 async fn share_files(
     state: &Arc<State>,
-    dsp: &str,
     drive: &access::Drive,
     addresses: &[String],
 ) -> Result<()> {
-    let (_, tree) = access::tree(state, dsp).await?;
+    let owner = &drive.owner;
+    let tree = access::tree_for(state, owner).await?;
     let targets = tree.targets();
-    let account = drive.connection.account.email.to_lowercase();
+    let account = owner.connection.account.email.to_lowercase();
     let wanted: BTreeSet<String> = addresses
         .iter()
         .map(|email| email.to_lowercase())
         .filter(|email| *email != account)
         .collect();
-    let at = dsp.to_owned();
-    let made = state.read(move |db| db.documents_shared_files(&at)).await?;
+    let made = owner
+        .read(state, |db, owner| db.documents_shared_files(&owner.key.dsp))
+        .await?;
     for file in &targets {
         let missing: Vec<&String> = wanted
             .iter()
@@ -270,7 +266,9 @@ async fn share_files(
         if missing.is_empty() {
             continue;
         }
-        access::active(state, dsp).await?;
+        // Admitted first: what Google refuses below only passes the file over, and a grant no
+        // longer current must end the sharing instead.
+        owner.admit(state).await?;
         // Its owner may not let the account see who has it, or share it on.
         let Ok(shares) = drive.google.shares(&drive.access, file).await else {
             continue;
@@ -285,7 +283,8 @@ async fn share_files(
             if has {
                 continue;
             }
-            access::active(state, dsp).await?;
+            // Admitted first, as above: what Google refuses only passes the address over.
+            owner.admit(state).await?;
             let share = match drive.google.share(&drive.access, file, email).await {
                 Ok(Ok(share)) => share,
                 Err(error) if error.code == "google_connection_broken" => return Err(error),
@@ -298,11 +297,15 @@ async fn share_files(
                 email: email.clone(),
                 share,
             };
-            let (at, kept) = (dsp.to_owned(), shared.clone());
-            if let Err(error) = state
-                .run(move |db| db.save_documents_shared_file(&at, &kept))
+            let kept = shared.clone();
+            if let Err(error) = owner
+                .run_finished(state, move |db, owner| {
+                    db.save_documents_shared_file(&owner.key.dsp, &kept)
+                })
                 .await
             {
+                // Existing compensation is attempted only while the original grant remains
+                // current. Never use a replacement grant to undo an old external effect.
                 drive
                     .google
                     .unshare(&drive.access, &shared.file, &shared.share)
@@ -315,7 +318,8 @@ async fn share_files(
         if targets.contains(&shared.file) && wanted.contains(&shared.email) {
             continue;
         }
-        access::active(state, dsp).await?;
+        // Admitted first, as above: a busy Google only leaves the share for the next sync.
+        owner.admit(state).await?;
         match drive
             .google
             .unshare(&drive.access, &shared.file, &shared.share)
@@ -328,9 +332,10 @@ async fn share_files(
             // Google may be busy: it's kept, and the next sync tries again.
             Err(_) => continue,
         }
-        let at = dsp.to_owned();
-        state
-            .run(move |db| db.remove_documents_shared_file(&at, &shared))
+        owner
+            .run_finished(state, move |db, owner| {
+                db.remove_documents_shared_file(&owner.key.dsp, &shared)
+            })
             .await?;
     }
     Ok(())
@@ -382,7 +387,7 @@ fn email(db: &Store, dsp: &str, user: &str, name: &str, origin: &str, dev: bool)
 /// Google, a moment after they're given Use Documents. The platform owner isn't one of the
 /// DSP's members, so the folder is never shared with them.
 pub fn mine(db: &Store, c: &Context) -> Result<Option<MySharing>> {
-    if c.auth.user.platform_owner {
+    if c.acting.platform_owner {
         return Ok(None);
     }
     let person = db
@@ -392,7 +397,7 @@ pub fn mine(db: &Store, c: &Context) -> Result<Option<MySharing>> {
     let Some(person) = person else {
         return Ok(Some(MySharing {
             state: SharingState::Pending,
-            email: c.auth.user.email.clone(),
+            email: c.acting.email.clone(),
             linked: false,
         }));
     };
@@ -407,25 +412,36 @@ pub fn mine(db: &Store, c: &Context) -> Result<Option<MySharing>> {
             .shared
             .map(|(email, _)| email)
             .or_else(|| person.linked.clone())
-            .unwrap_or_else(|| c.auth.user.email.clone()),
+            .unwrap_or_else(|| c.acting.email.clone()),
         linked: person.linked.is_some(),
     }))
 }
 
 /// Shares the folder now, rather than within the minute, for a member Documents hasn't asked
 /// Google about yet: unless it's already sharing for the DSP.
-pub fn nudge(state: &Arc<State>, dsp: &str) {
-    if turn(dsp).try_lock().is_err() {
-        return;
-    }
-    share_soon(state, dsp);
-}
-/// Shares the folder, and the files Documents holds shortcuts to, at the DSP's next turn:
-/// once a shortcut comes or goes.
-pub fn share_soon(state: &Arc<State>, dsp: &str) {
+pub fn nudge(state: &Arc<State>, dsp: &str, generation: String) {
     let (state, dsp) = (Arc::clone(state), dsp.to_owned());
     tokio::spawn(async move {
-        if let Err(error) = sync(&state, &dsp).await {
+        let Ok(owner) = grant::capture(&state, &dsp, Some(generation)).await else {
+            return;
+        };
+        let Ok(_held) = Arc::clone(&owner.mirror.sharing).try_lock_owned() else {
+            return;
+        };
+        if let Err(error) = sync_held(&state, &owner).await {
+            observability::event(
+                "warn",
+                "documents_share_failed",
+                json!({"error": error.code}),
+            );
+        }
+    });
+}
+/// Every callback retains the grant that requested sharing, including while queued.
+pub(super) fn share_soon(state: &Arc<State>, owner: &Grant) {
+    let (state, owner) = (Arc::clone(state), owner.clone());
+    tokio::spawn(async move {
+        if let Err(error) = sync_for(&state, &owner).await {
             observability::event(
                 "warn",
                 "documents_share_failed",
@@ -478,20 +494,20 @@ pub async fn finish_link(
     let verifier = state
         .run(move |db| db.finish_documents_sign_in(&dsp, &actor, &sign_in))
         .await?;
+    let owner = grant::capture_member(state, c, access, None).await?;
     let google = Google::of(&state.config)?;
     let email = google
         .linked_email(&state.config.origin, &code, &verifier)
         .await?;
-    let c = state
-        .run(move |db| {
-            let c = access.revalidate(db, &c)?;
+    let c = owner
+        .run_member(state, move |db, c| {
             db.link_documents_google(&c.dsp.id, c.actor(), &email)?;
             c.audit(db, "documents.linked", &email)?;
             Ok(c)
         })
         .await?;
-    sync(state, &c.dsp.id).await?;
-    state.read(move |db| mine(db, &c)).await
+    sync_for(state, &owner).await?;
+    owner.read(state, move |db, _| mine(db, &c)).await
 }
 
 #[cfg(test)]

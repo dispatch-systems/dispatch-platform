@@ -2,7 +2,7 @@
 //! as every Communications test installs it, a phone paired to it, and the texts and pictures they
 //! make.
 use crate::backend::phone::{
-    model::{Direction, Outgoing},
+    model::{By, Direction, Outgoing},
     storage::{Device, DeviceStore, Pairing, Reported, ReportedFile},
 };
 use dispatch_core::{
@@ -22,7 +22,8 @@ pub fn store() -> (impl Drop, Store, String) {
 /// A phone paired by a code the DSP's owner made, with the key `key`.
 pub fn paired(db: &Store, dsp: &str, key: &str, number: &str) -> Device {
     let owner = testing::a_user(db);
-    db.phones_new_pairing(dsp, &owner, CODE, 1_000).unwrap();
+    db.phones_new_pairing(dsp, None, &owner, CODE, 1_000)
+        .unwrap();
     let pairing = Pairing {
         number,
         model: "Pixel 8a",
@@ -51,12 +52,12 @@ pub fn reported(id: &str, number: &str, at: i64, files: usize) -> Reported {
 /// A text `by` sends to `to`, from whichever phone it goes from, with the pictures `files`.
 pub fn outgoing(to: &str, files: Vec<String>, by: &str) -> Outgoing {
     Outgoing {
-        phone: None,
         to: to.into(),
         body: "On my way".into(),
         files,
         gif: None,
-        by: by.into(),
+        by: By::Member(by.into()),
+        line: None,
     }
 }
 /// Where the DSP's pictures' bytes are kept, made private as the phone side makes it.

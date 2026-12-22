@@ -4,20 +4,33 @@ use std::sync::Mutex;
 
 #[test]
 fn repository_transports_keep_the_same_identity_and_refuse_other_authorities() {
-    let (user, host, project) = ("git", "github.com", REPOSITORY);
-    for url in [
-        format!("https://{host}/{project}.git"),
-        format!("ssh://{user}@{host}/{project}.git"),
-        format!("{user}@{host}:{project}.git"),
-    ] {
-        assert_eq!(repository(&url), Some(project));
+    let (user, host) = ("git", "github.com");
+    for repository in [Repository::Platform, Repository::AgentDocs] {
+        let project = repository.name();
+        for url in [
+            format!("https://{host}/{project}"),
+            format!("https://{host}/{project}.git"),
+            format!("ssh://{user}@{host}/{project}.git"),
+            format!("{user}@{host}:{project}.git"),
+        ] {
+            assert_eq!(Repository::at(&url), Some(repository), "{url}");
+        }
+        for url in [
+            format!("https://{host}.example.test/{project}"),
+            format!("ssh://someone@{host}/{project}"),
+            format!("someone@{host}:{project}.git"),
+            format!("https://{host}/{project}-fork"),
+            "/tmp/another-repository".into(),
+        ] {
+            assert_eq!(Repository::at(&url), None, "{url}");
+        }
     }
-    for url in [
-        format!("https://{host}.example.test/{project}"),
-        format!("ssh://someone@{host}/{project}"),
-        "/tmp/another-repository".into(),
-    ] {
-        assert_eq!(repository(&url), None);
+    // Every name the platform answers to names it.
+    for name in dispatch_shared::REPOSITORIES {
+        assert_eq!(
+            Repository::at(&format!("https://{host}/{name}")),
+            Some(Repository::Platform)
+        );
     }
 }
 
@@ -28,6 +41,12 @@ struct Fixture {
     worktree: PathBuf,
     name: String,
     head: String,
+}
+/// A test that failed before `finish` ran leaves its scratch folder: it goes with the fixture.
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(workspace::scratch(&self.name).unwrap());
+    }
 }
 impl Fixture {
     fn new() -> Self {
@@ -240,7 +259,7 @@ fn merged_cleanup_preserves_new_commits_and_a_moved_remote() {
 fn cleanup_plans_without_mutating_and_refuses_foreign_or_dirty_worktrees() {
     let fixture = Fixture::new();
     let github = fixture.reviewer("MERGED");
-    let scratch = workspace::scratch(&fixture.name);
+    let scratch = workspace::scratch(&fixture.name).unwrap();
     assert!(!scratch.exists());
     let plan = finish_plan(&fixture.root, &fixture.name, false, &github).unwrap();
     assert!(plan.can_finish(), "{:?}", plan.blockers);
@@ -312,6 +331,12 @@ fn cleanup_uses_a_remote_lease_and_allows_explicit_closed_abandonment() {
         )
         .is_err()
     );
+    // A change no command moved home since its scratch folder was kept in /tmp.
+    let left = PathBuf::from(format!("/tmp/dispatch-{}", fixture.name));
+    fs::create_dir(&left).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&left, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(left.join("decisions.md"), "approved").unwrap();
     finish(
         &fixture.root,
         &fixture.name,
@@ -319,6 +344,7 @@ fn cleanup_uses_a_remote_lease_and_allows_explicit_closed_abandonment() {
         &fixture.reviewer("CLOSED"),
     )
     .unwrap();
+    assert!(!left.exists());
     assert!(!fixture.worktree.exists());
     assert!(fixture.git(&["branch", "--list", &fixture.name]).is_empty());
     assert!(
@@ -326,4 +352,113 @@ fn cleanup_uses_a_remote_lease_and_allows_explicit_closed_abandonment() {
             .git(&["ls-remote", "origin", &fixture.name])
             .is_empty()
     );
+}
+
+#[test]
+fn finishing_brings_a_clone_on_main_up_to_origins_and_leaves_any_other() {
+    /// What merged since the clone last looked: a commit on origin's `main` alone.
+    fn merged(fixture: &Fixture) -> String {
+        let tree = fixture.git(&["rev-parse", "HEAD^{tree}"]);
+        let merged = fixture.git(&[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit-tree",
+            &tree,
+            "-p",
+            &fixture.head,
+            "-m",
+            "merged",
+        ]);
+        fixture.git(&["push", "-q", "origin", &format!("{merged}:refs/heads/main")]);
+        merged
+    }
+    let finished = |fixture: &Fixture| {
+        finish(
+            &fixture.root,
+            &fixture.name,
+            false,
+            &fixture.reviewer("MERGED"),
+        )
+        .unwrap();
+        assert!(!fixture.worktree.exists());
+        fixture.git(&["rev-parse", "HEAD"])
+    };
+    let fixture = Fixture::new();
+    let on_main = merged(&fixture);
+    assert_eq!(finished(&fixture), on_main);
+    // A clone with something uncommitted, a new file or a staged one, or on another branch,
+    // stays where it is, and the change is finished all the same.
+    for staged in [false, true] {
+        let fixture = Fixture::new();
+        merged(&fixture);
+        fs::write(fixture.root.join("begun"), "keep").unwrap();
+        if staged {
+            fixture.git(&["add", "begun"]);
+        }
+        // Whatever the clone's configuration hides of new files.
+        fixture.git(&["config", "status.showUntrackedFiles", "no"]);
+        assert_eq!(finished(&fixture), fixture.head, "staged: {staged}");
+        assert!(fixture.root.join("begun").exists());
+    }
+    let fixture = Fixture::new();
+    merged(&fixture);
+    fixture.git(&["switch", "-qc", "elsewhere"]);
+    assert_eq!(finished(&fixture), fixture.head);
+    assert_eq!(fixture.git(&["rev-parse", "main"]), fixture.head);
+
+    /// Another session switching the clone to a branch of its own while `finish` fetches.
+    struct Switching<'a>(&'a Fixture, Github);
+    impl Runner for Switching<'_> {
+        fn command(&self, args: &[&str], cwd: Option<&Path>, timeout: u64) -> Result<Vec<u8>> {
+            let done = self.1.command(args, cwd, timeout)?;
+            if args.get(1) == Some(&"fetch") {
+                self.0.git(&["switch", "-qc", "elsewhere"]);
+            }
+            Ok(done)
+        }
+    }
+    let fixture = Fixture::new();
+    merged(&fixture);
+    let switching = Switching(&fixture, fixture.reviewer("MERGED"));
+    finish(&fixture.root, &fixture.name, false, &switching).unwrap();
+    for branch in ["main", "elsewhere"] {
+        assert_eq!(
+            fixture.git(&["rev-parse", branch]),
+            fixture.head,
+            "{branch}"
+        );
+    }
+}
+
+#[test]
+fn finishing_stops_the_dev_server_preview_left_running() {
+    use std::os::unix::process::ExitStatusExt;
+    let fixture = Fixture::new();
+    let github = fixture.reviewer("MERGED");
+    let scratch = workspace::scratch(&fixture.name).unwrap();
+    fs::create_dir_all(&scratch).unwrap();
+    let mut server = std::process::Command::new("sleep");
+    server.arg("30");
+    let server = preview::detached(&mut server, &scratch.join("dev-server.log")).unwrap();
+    let pid = server.id() as i32;
+    let ended = std::thread::spawn(move || {
+        let mut server = server;
+        server.wait().unwrap()
+    });
+    preview::keep(
+        &scratch,
+        pid,
+        "127.0.0.1",
+        4101,
+        "0b7a2c1e-5d4f-4e3a-9c8b-7a6f5e4d3c2b",
+        &Native,
+    )
+    .unwrap();
+    let plan = finish_plan(&fixture.root, &fixture.name, false, &github).unwrap();
+    assert_eq!(plan.dev_server, Some(pid));
+    finish(&fixture.root, &fixture.name, false, &github).unwrap();
+    assert_eq!(ended.join().unwrap().signal(), Some(libc::SIGTERM));
+    assert!(!scratch.exists());
 }

@@ -1,5 +1,5 @@
-use super::{Clone, valid_name};
-use crate::{REPOSITORY, Result, Runner, dev, require, workspace};
+use super::{Clone, Repository, valid_name};
+use crate::{Result, Runner, dev, github, preview, require, review, workspace};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -32,7 +32,8 @@ pub struct FinishPlan {
     pub remote_head: Option<String>,
     pub worktree_present: bool,
     pub ignored: Vec<String>,
-    /// The worktree's running dev server, which `finish` stops first.
+    /// The worktree's running dev server, which `finish` stops first: the session `preview`
+    /// started, else one started by hand.
     pub dev_server: Option<i32>,
     pub scratch_entries: Vec<String>,
     pub blockers: Vec<String>,
@@ -96,26 +97,6 @@ fn inventory(path: &Path) -> Result<Vec<String>> {
     Ok(entries)
 }
 
-fn repository(url: &str) -> Option<&str> {
-    let repository = if let Some(repository) = url.strip_prefix("https://github.com/") {
-        repository
-    } else if let Some(ssh) = url.strip_prefix("ssh://") {
-        let (user, host) = ssh.split_once('@')?;
-        if user != "git" {
-            return None;
-        }
-        host.strip_prefix("github.com/")?
-    } else {
-        let (authority, repository) = url.split_once(':')?;
-        let (user, host) = authority.split_once('@')?;
-        if user != "git" || host != "github.com" {
-            return None;
-        }
-        repository
-    };
-    Some(repository.strip_suffix(".git").unwrap_or(repository))
-}
-
 pub fn finish_plan(
     from: &Path,
     name: &str,
@@ -126,21 +107,20 @@ pub fn finish_plan(
     let clone = Clone::of(from, runner)?;
     let fetch_url = clone.git(runner, &["remote", "get-url", "origin"])?;
     let push_url = clone.git(runner, &["remote", "get-url", "--push", "origin"])?;
-    for url in [&fetch_url, &push_url] {
-        require(
-            repository(url)
-                .is_some_and(|repository| dispatch_shared::REPOSITORIES.contains(&repository)),
-            "Origin must name Dispatch's GitHub repository; inspect its fetch and push URLs before cleanup.",
+    let repository = Repository::at(&fetch_url)
+        .filter(|fetched| Repository::at(&push_url) == Some(*fetched))
+        .ok_or(
+            "Origin must name Dispatch's GitHub repository, the platform's or the agent docs', \
+             to fetch from and to push to; inspect both URLs before cleanup.",
         )?;
-    }
-    let pulls: Vec<Pull> = serde_json::from_str(&workspace::text(
+    let pulls: Vec<Pull> = serde_json::from_str(&github::call(
         runner,
+        &clone.root,
         &[
-            "gh",
             "pr",
             "list",
             "--repo",
-            REPOSITORY,
+            repository.name(),
             "--head",
             name,
             "--state",
@@ -148,7 +128,6 @@ pub fn finish_plan(
             "--json",
             "number,state,headRefOid,headRefName,isCrossRepository",
         ],
-        Some(&clone.root),
     )?)?;
     let pull = pulls
         .into_iter()
@@ -167,7 +146,7 @@ pub fn finish_plan(
         (reference == branch).then(|| head.to_owned())
     });
     let worktree = clone.worktrees.join(name);
-    let scratch = workspace::scratch(name);
+    let scratch = workspace::current_scratch(name)?;
     let mut plan = FinishPlan {
         name: name.to_owned(),
         root: clone.root.clone(),
@@ -232,10 +211,14 @@ pub fn finish_plan(
                     if !status.is_empty() { plan.blockers.push("The worktree holds uncommitted changes: commit or drop them first.".into()); }
                     let ignored = workspace::text(runner, &["git", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], Some(&real))?;
                     plan.ignored = ignored.split('\0').filter(|name| !name.is_empty()).map(str::to_owned).collect();
-                    plan.dev_server = dev::status(&real, runner)
-                        .ok()
-                        .filter(|status| status.running)
-                        .and_then(|status| status.process.map(|process| process.pid));
+                    plan.dev_server = preview::server(&plan.scratch, runner)
+                        .map(|server| server.pid)
+                        .or_else(|| {
+                            dev::running(&real, runner)
+                                .ok()
+                                .flatten()
+                                .map(|process| process.pid)
+                        });
                 }
                 _ => plan.blockers.push("The directory is not this branch's registered worktree: inspect it before cleanup.".into()),
             }
@@ -290,7 +273,7 @@ pub fn finish(from: &Path, name: &str, abandon: bool, runner: &dyn Runner) -> Re
         )?;
     }
     if plan.dev_server.is_some() {
-        dev::stop(&plan.worktree, runner)?;
+        preview::stop(&plan.worktree, &plan.scratch, runner)?;
     }
     if plan.worktree_present {
         clone.git(
@@ -312,11 +295,51 @@ pub fn finish(from: &Path, name: &str, abandon: bool, runner: &dyn Runner) -> Re
                 .is_symlink(),
             "Scratch changed into a symlink: preserve it.",
         )?;
+        // A review pass never taken left its reviewer's checkout there, which git knows of.
+        review::discard(&clone.root, &plan.scratch, runner)?;
         fs::remove_dir_all(&plan.scratch)?;
     }
+    workspace::forget_left_in_tmp(name, &plan.scratch)?;
     println!(
         "Finished {name}: its worktree, branches and scratch folder are gone{}.",
         if abandon { ", unmerged" } else { "" }
     );
+    println!("{}", updated(&clone, runner));
     Ok(())
+}
+
+/// Brings the clone up to `origin/main`, and says so, or why it was left as it is. A merge on
+/// GitHub doesn't move the clone, which is where every session reads the agent docs from, and
+/// where a checkout without the CLI runs it from. Only a clone on `main` with nothing
+/// uncommitted, a new file included, moves, and only forward; the cleanup is done by now, so
+/// nothing here fails it.
+fn updated(clone: &Clone, runner: &dyn Runner) -> String {
+    let at = clone.root.display();
+    let moved = || -> Result<Option<String>> {
+        // Fetched first: the clone is looked at once the network is done with, just before it
+        // moves, so what another session did to it meanwhile is seen.
+        clone.git(runner, &["fetch", "-q", "origin", "main"])?;
+        let on = clone.git(runner, &["branch", "--show-current"])?;
+        if on != "main" {
+            return Ok(Some(match on.is_empty() {
+                true => "it is on no branch".to_owned(),
+                false => format!("it is on {on}"),
+            }));
+        }
+        // A new file counts, whatever the clone's configuration hides of them.
+        let changed = clone.git(
+            runner,
+            &["status", "--porcelain", "--untracked-files=normal"],
+        )?;
+        if !changed.is_empty() {
+            return Ok(Some("it holds uncommitted changes".to_owned()));
+        }
+        clone.git(runner, &["merge", "-q", "--ff-only", "origin/main"])?;
+        Ok(None)
+    };
+    match moved() {
+        Ok(None) => format!("Its clone, {at}, is at origin's main."),
+        Ok(Some(why)) => format!("Left its clone, {at}, where it is: {why}."),
+        Err(error) => format!("Couldn't bring its clone, {at}, up to origin's main: {error}"),
+    }
 }

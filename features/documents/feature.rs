@@ -6,9 +6,9 @@ mod backend;
 /// What its API answers with, which the app writes to TypeScript.
 pub use api::types::{
     AccountKind, AddedFiles, ConnectionStatus, DocumentsAccount, DocumentsConnection,
-    DocumentsFolder, DocumentsItem, DocumentsOverview, DriveFile, DriveStorage, FolderStep,
-    GoogleConnected, GoogleSignIn, ItemKind, MovedItem, MySharing, NewKind, PickerKeys,
-    PickerSetup, SharingState,
+    DocumentsFolder, DocumentsFolderRead, DocumentsItem, DocumentsOverview, DriveFile,
+    DriveStorage, FolderStep, GoogleConnected, GoogleSignIn, ItemKind, MovedItem, MySharing,
+    NewKind, PickerKeys, PickerSetup, SharingState,
 };
 
 use dispatch_core::{
@@ -80,6 +80,11 @@ pub const FEATURE: Feature = Feature {
                 name: "documents_outside_names",
                 apply: Code(backend::storage::add_outside_names),
             },
+            Migration {
+                id: 4,
+                name: "documents_grant_generation",
+                apply: Code(backend::storage::add_grant_generation),
+            },
         ],
     }],
     // Google's sign-in client, and its file picker's keys.
@@ -132,6 +137,7 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         DocumentsItem,
         FolderStep,
         DocumentsFolder,
+        DocumentsFolderRead,
         SharingState,
         MySharing,
         DriveStorage,

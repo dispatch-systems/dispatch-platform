@@ -1,0 +1,1305 @@
+/* Conduct: its lists, a driver's ladders, the writeup form, and the notice as it prints. */
+
+/* Lists */
+.conduct-toolbar {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.conduct-toolbar select {
+  width: auto;
+  min-width: 150px;
+}
+.conduct-row {
+  cursor: pointer;
+}
+.conduct-row-link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+.conduct-row-link:hover {
+  background: none;
+}
+.conduct-nowrap {
+  white-space: nowrap;
+}
+.conduct-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.conduct-note {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.conduct-small {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+.conduct-toolbar .conduct-status,
+.conduct-row-details {
+  display: none;
+}
+/* On a phone each row stacks what its columns held, so no list scrolls sideways: its headings
+   stay for a screen reader alone. */
+@media (max-width: 600px) {
+  .conduct-toolbar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .conduct-toolbar .search,
+  .conduct-toolbar .conduct-status {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+  .conduct-toolbar .conduct-status {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+  }
+  .conduct-toolbar select {
+    order: 1;
+    width: 100%;
+    min-width: 0;
+  }
+  .conduct-toolbar .conduct-status-wide {
+    display: none;
+  }
+  .conduct-status button {
+    padding: 0 12px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .conduct-stacked,
+  .conduct-stacked tbody {
+    display: block;
+  }
+  .conduct-stacked thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .conduct-stacked tbody tr {
+    display: grid;
+    align-items: center;
+    column-gap: 10px;
+    padding: 14px 0;
+  }
+  .conduct-stacked td:nth-child(n) {
+    padding: 0;
+  }
+  .conduct-stacked td:empty,
+  .conduct-stacked td:has(> .conduct-chips:empty) {
+    display: none;
+  }
+  .conduct-writeups tbody tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'person date'
+      'category date'
+      'tier status';
+  }
+  .conduct-writeups td:nth-child(1) {
+    grid-area: date;
+    align-self: start;
+    text-align: right;
+    font-size: 12.5px;
+    line-height: 30px;
+    color: var(--muted-foreground);
+  }
+  .conduct-writeups td:nth-child(2) {
+    grid-area: person;
+  }
+  .conduct-writeups td:nth-child(3) {
+    grid-area: category;
+    padding-left: 40px;
+    font-size: 12.5px;
+    color: var(--muted-foreground);
+  }
+  .conduct-writeups td:nth-child(4) {
+    grid-area: tier;
+    margin-top: 10px;
+    padding-left: 40px;
+  }
+  .conduct-writeups td:nth-child(5) {
+    display: none;
+  }
+  .conduct-writeups td:nth-child(6) {
+    grid-area: status;
+    justify-self: end;
+    margin-top: 10px;
+  }
+  .conduct-drivers tbody tr {
+    row-gap: 8px;
+  }
+  .conduct-drivers td:nth-child(2),
+  .conduct-drivers td:nth-child(5),
+  .conduct-row-details {
+    padding-left: 40px;
+  }
+  .conduct-drivers td:nth-child(3),
+  .conduct-drivers td:nth-child(4) {
+    display: none;
+  }
+  .conduct-row-details {
+    display: block;
+    font-size: 12.5px;
+    color: var(--muted-foreground);
+  }
+  .conduct-pager {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    margin-top: 14px;
+  }
+}
+
+/* A tier, colored by how far up it is */
+.conduct-tier,
+.conduct-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.conduct-tier-verbal {
+  background: var(--slate-surface);
+  color: var(--slate);
+}
+.conduct-tier-written {
+  background: var(--warning-surface);
+  border-color: var(--warning-border);
+  color: var(--warning);
+}
+.conduct-tier-final {
+  background: color-mix(in srgb, var(--destructive) 10%, var(--card));
+  border-color: color-mix(in srgb, var(--destructive) 25%, var(--card));
+  color: var(--destructive);
+}
+.conduct-tier-category {
+  font-weight: 400;
+}
+.conduct-state-waiting {
+  background: var(--selection);
+  color: var(--primary);
+}
+.conduct-state-signed {
+  background: color-mix(in srgb, var(--success) 12%, var(--card));
+  color: var(--success);
+}
+
+/* Who marked a writeup signed: by their initials in a list, named on hover or focus */
+.conduct-signed {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: default;
+}
+.conduct-signer {
+  width: 22px;
+  height: 22px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+.conduct-signer-card {
+  display: none;
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  z-index: 5;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  font-size: 12.5px;
+  white-space: nowrap;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
+}
+.conduct-signed:hover .conduct-signer-card,
+.conduct-signed:focus-visible .conduct-signer-card {
+  display: block;
+}
+.conduct-member {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.conduct-member-avatar {
+  width: 24px;
+  height: 24px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+.conduct-marked-by {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.conduct-marked-by-name {
+  color: var(--foreground);
+}
+
+/* Someone */
+.conduct-person {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.conduct-avatar {
+  width: 30px;
+  height: 30px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.conduct-avatar-large {
+  width: 84px;
+  height: 84px;
+  font-size: 28px;
+}
+
+/* Going back, and headings within a page */
+.conduct-back {
+  min-height: 0;
+  margin-bottom: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 450;
+}
+.conduct-back:hover {
+  background: none;
+  color: var(--foreground);
+}
+.conduct-section-title {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.conduct-subtitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+/* What a writeup or its form does most, among its heading's other actions. On a phone they
+   stay at the foot of the screen, and the page ends clear of them. */
+.conduct-actions-main {
+  display: contents;
+}
+.conduct-writeup-text {
+  display: none;
+}
+@media (max-width: 600px) {
+  .conduct-actions-main {
+    position: fixed;
+    z-index: 10;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: grid;
+    grid-auto-columns: 1fr;
+    grid-auto-flow: column;
+    gap: 10px;
+    padding: 12px 18px calc(12px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--border);
+    background: var(--background);
+  }
+  .conduct-actions-main button {
+    min-height: 46px;
+  }
+  .conduct-writeup,
+  .conduct-compose {
+    padding-bottom: 84px;
+  }
+  /* A writeup's heading comes apart: Edit beside the name, and Delete after everything else. */
+  .conduct-writeup {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 12px;
+  }
+  .conduct-writeup > * {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .conduct-writeup > .page-heading,
+  .conduct-writeup .heading-actions {
+    display: contents;
+  }
+  .conduct-writeup .page-heading > :first-child {
+    grid-row: 1;
+    grid-column: 1;
+  }
+  .conduct-writeup .heading-actions > button {
+    grid-row: 1;
+    grid-column: 2;
+    align-self: start;
+  }
+  .conduct-writeup .heading-actions > .conduct-writeup-delete {
+    grid-row: auto;
+    grid-column: 1 / -1;
+    order: 1;
+    justify-self: center;
+    margin-top: 22px;
+    border: 0;
+  }
+  .conduct-writeup-text {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    margin-top: 18px;
+  }
+  .conduct-writeup-text .detail-list {
+    padding: 0 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+  }
+  .conduct-writeup-text .detail-list > div:nth-child(n) {
+    align-items: center;
+    padding: 11px 0;
+  }
+  .conduct-writeup-text .conduct-section-title {
+    font-size: 13px;
+  }
+  .conduct-writeup-text p {
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .conduct-writeup > .conduct-paper {
+    margin-top: 20px;
+  }
+}
+
+/* A driver: their totals beside a card for each category, its ladder and its writeups */
+.conduct-driver {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+.conduct-driver-card {
+  position: sticky;
+  top: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  text-align: center;
+}
+.conduct-driver-card h1 {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.4px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.conduct-driver-card .primary {
+  width: 100%;
+}
+.conduct-driver-card .detail-list {
+  width: 100%;
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.conduct-driver-card .detail-list > div {
+  align-items: center;
+  padding: 11px 0;
+}
+.conduct-driver-card .detail-list > div:first-child {
+  padding-top: 0;
+}
+.conduct-driver-card .detail-list > div:last-child {
+  padding-bottom: 0;
+}
+.conduct-driver-card dd {
+  font-weight: 600;
+}
+.conduct-awaiting {
+  color: var(--primary);
+}
+.conduct-categories {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.conduct-category {
+  --tier: var(--border);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--tier);
+  border-radius: 12px;
+  background: var(--card);
+}
+.conduct-category-verbal {
+  --tier: var(--slate);
+}
+.conduct-category-written {
+  --tier: var(--warning);
+}
+.conduct-category-final {
+  --tier: var(--destructive);
+}
+.conduct-category > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  padding: 18px 22px;
+}
+.conduct-category h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.conduct-category header p {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.conduct-category table {
+  table-layout: fixed;
+}
+.conduct-category th {
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.conduct-category th:first-child,
+.conduct-category td:first-child {
+  padding-left: 22px;
+}
+.conduct-category th:nth-child(1) {
+  width: 18%;
+}
+.conduct-category th:nth-child(2) {
+  width: 36%;
+}
+.conduct-category th:nth-child(3) {
+  width: 22%;
+}
+.conduct-category tr + tr td {
+  border-top: 1px solid var(--border);
+}
+.conduct-category > .form-actions {
+  margin: 0;
+  padding: 12px 22px;
+  border-top: 1px solid var(--border);
+}
+.conduct-steps {
+  display: flex;
+  flex: 0 1 340px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.conduct-steps li {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.conduct-steps li::before {
+  content: '';
+  position: relative;
+  z-index: 1;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--muted);
+  border-radius: 50%;
+  background: var(--card);
+}
+.conduct-steps li + li::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  right: 50%;
+  left: -50%;
+  height: 2px;
+  background: var(--muted);
+}
+.conduct-steps .reached {
+  color: var(--foreground);
+}
+.conduct-steps .reached::before {
+  border-color: var(--tier);
+  background: var(--tier);
+}
+.conduct-steps .reached + .reached::after {
+  background: var(--tier);
+}
+.conduct-steps .conduct-step-current::before {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--tier) 25%, transparent);
+}
+@media (max-width: 900px) {
+  .conduct-driver {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .conduct-driver-card {
+    position: static;
+  }
+  .conduct-category > header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 18px;
+  }
+  .conduct-steps {
+    flex-basis: auto;
+  }
+}
+/* On a phone the driver's photo and name share a line above their totals, two by two, and each
+   writeup in a category is a row of its own: its date over its supervisor, its tier, and its
+   signature. */
+@media (max-width: 600px) {
+  .conduct-driver-card {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 16px 14px;
+    padding: 0;
+    border: 0;
+    text-align: left;
+  }
+  .conduct-driver-card .conduct-avatar-large {
+    width: 56px;
+    height: 56px;
+    font-size: 19px;
+  }
+  .conduct-driver-card h1 {
+    font-size: 23px;
+  }
+  .conduct-driver-card .primary {
+    grid-column: 1 / -1;
+    order: 1;
+    min-height: 46px;
+  }
+  .conduct-driver-card .detail-list {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: 1fr 1fr;
+    gap: 1px;
+    overflow: hidden;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--border);
+  }
+  .conduct-driver-card .detail-list > div:nth-child(n) {
+    flex-direction: column;
+    justify-content: flex-start;
+    align-items: flex-start;
+    gap: 3px;
+    padding: 11px 14px;
+    border: 0;
+    background: var(--card);
+  }
+  .conduct-driver-card .detail-list > div:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .conduct-driver-card dd {
+    text-align: left;
+  }
+  .conduct-category > header {
+    padding: 16px;
+  }
+  .conduct-category tbody {
+    border-top: 1px solid var(--border);
+  }
+  .conduct-category tbody tr {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      'date tier status'
+      'supervisor tier status';
+    padding: 12px 16px;
+  }
+  .conduct-category tr + tr td {
+    border-top: 0;
+  }
+  .conduct-category td:nth-child(1) {
+    grid-area: date;
+    padding-left: 0;
+    font-weight: 500;
+  }
+  .conduct-category td:nth-child(2) {
+    grid-area: tier;
+  }
+  .conduct-category td:nth-child(3) {
+    grid-area: supervisor;
+    font-size: 12.5px;
+    color: var(--muted-foreground);
+  }
+  .conduct-category td:nth-child(4) {
+    grid-area: status;
+  }
+  .conduct-category > .conduct-pager {
+    padding: 12px 16px;
+  }
+}
+
+/* Forms */
+.conduct-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.conduct-label {
+  font-size: 13px;
+  font-weight: 500;
+}
+.conduct-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.conduct-coached {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  margin-top: 2px;
+  font-size: 13.5px;
+}
+.conduct-coached input {
+  accent-color: var(--primary);
+}
+.conduct-tiers {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  overflow: hidden;
+  border: 1px solid var(--input);
+  border-radius: var(--radius);
+}
+.conduct-tiers button {
+  flex-direction: column;
+  gap: 1px;
+  min-height: 46px;
+  border: 0;
+  border-right: 1px solid var(--input);
+  border-radius: 0;
+}
+.conduct-tiers button:last-child {
+  border-right: 0;
+}
+.conduct-tiers button.selected {
+  background: var(--selection);
+  box-shadow: inset 0 0 0 2px var(--primary);
+  color: var(--primary);
+  font-weight: 600;
+}
+.conduct-tiers small {
+  font-size: 10.5px;
+  font-weight: 550;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--primary);
+}
+.conduct-history {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 12.5px;
+}
+.conduct-history > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.conduct-finals {
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.conduct-finals label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  font-size: 13.5px;
+}
+.conduct-finals input[type='radio'] {
+  accent-color: var(--primary);
+}
+.conduct-finals .conduct-suspension {
+  width: 130px;
+  min-height: 32px;
+  padding: 4px 9px;
+}
+.conduct-compose {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  align-items: start;
+  gap: 28px;
+  margin-top: 4px;
+}
+.conduct-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.conduct-fields textarea {
+  resize: vertical;
+}
+.conduct-preview,
+.conduct-paper {
+  overflow: hidden;
+  padding: 18px;
+  border-radius: 10px;
+  background: var(--muted);
+}
+.conduct-preview {
+  position: sticky;
+  top: 12px;
+}
+@media (max-width: 1300px) {
+  .conduct-compose {
+    grid-template-columns: 1fr;
+  }
+  .conduct-preview {
+    position: static;
+  }
+}
+.conduct-tiers.conduct-compose-switch {
+  display: none;
+}
+/* On a phone Date and Supervisor still share a line, and the form and its preview take turns:
+   the preview stays laid out while it's out of sight, so its lettering fits when it shows. */
+@media (max-width: 600px) {
+  .conduct-pair {
+    grid-template-columns: 1fr;
+  }
+  .conduct-fields > .conduct-pair + .conduct-pair {
+    grid-template-columns: 1fr 1fr;
+  }
+  .conduct-tiers.conduct-compose-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    margin-bottom: 16px;
+  }
+  .conduct-compose {
+    gap: 0;
+  }
+  .conduct-compose[data-showing='preview'] > .conduct-fields {
+    display: none;
+  }
+  .conduct-compose[data-showing='write'] > .conduct-preview {
+    height: 0;
+    padding-block: 0;
+    visibility: hidden;
+  }
+}
+
+/* Dialogs */
+.conduct-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.conduct-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.conduct-step input {
+  width: 72px;
+}
+.conduct-sign-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 13px;
+}
+.conduct-photo {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.conduct-photo input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.conduct-photo-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 22px;
+  border: 1.5px dashed var(--input);
+  border-radius: var(--radius);
+  color: var(--muted-foreground);
+  font-size: 13px;
+  cursor: pointer;
+}
+.conduct-photo:focus-within .conduct-photo-pick {
+  outline: 2px solid var(--ring);
+}
+.conduct-photo-take,
+.conduct-photo-phone {
+  display: none;
+}
+/* On a phone marking a writeup signed is a sheet from the foot of the screen, and the camera
+   and the phone's own photos are a button each. */
+@media (max-width: 600px) {
+  .modal-backdrop:has(.conduct-sign) {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .modal:has(> .conduct-sign) {
+    width: 100%;
+    padding: 20px 18px calc(18px + env(safe-area-inset-bottom));
+    border-bottom: 0;
+    border-radius: 20px 20px 0 0;
+  }
+  .conduct-sign .form-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    margin-top: 4px;
+  }
+  .conduct-sign .form-actions button {
+    min-height: 46px;
+  }
+  .conduct-photo-picks {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 10px;
+  }
+  .conduct-photo {
+    display: contents;
+  }
+  .conduct-photo > .conduct-label {
+    grid-column: 1 / -1;
+  }
+  .conduct-photo-pick {
+    flex-direction: row;
+    grid-row: 2;
+    grid-column: 2;
+    justify-content: center;
+    min-height: 46px;
+    padding: 0 12px;
+    border: 1px solid var(--input);
+    color: var(--foreground);
+    font-size: 14px;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+  .conduct-photo-take > .conduct-photo-pick {
+    grid-column: 1;
+  }
+  .conduct-photo-wide {
+    display: none;
+  }
+  .conduct-photo-phone {
+    display: inline;
+  }
+}
+.conduct-retire {
+  margin-right: auto;
+}
+
+/* The signed copy */
+.conduct-copy-section {
+  margin-top: 26px;
+}
+.conduct-copy img {
+  display: block;
+  max-width: min(100%, 760px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+/* Settings */
+.conduct-categories-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.conduct-categories-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.conduct-retired td:first-child {
+  color: var(--muted-foreground);
+}
+/* On a phone a category's row is its name over the tier it starts at and how it steps down,
+   beside how many writeups it has and what changes it. */
+@media (max-width: 600px) {
+  .conduct-category-table tbody tr {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    gap: 4px 10px;
+    padding: 12px 8px;
+  }
+  .conduct-category-table td:nth-child(1) {
+    grid-column: 1 / 3;
+  }
+  .conduct-category-table td:nth-child(2) {
+    grid-row: 2;
+    grid-column: 1;
+  }
+  .conduct-category-table td:nth-child(3) {
+    grid-row: 2;
+    grid-column: 2 / 4;
+    font-size: 12.5px;
+    color: var(--muted-foreground);
+  }
+  .conduct-category-table td:nth-child(4) {
+    grid-row: 1 / 3;
+    grid-column: 3;
+  }
+  .conduct-category-table td:nth-child(5) {
+    grid-row: 1 / 3;
+    grid-column: 4;
+  }
+}
+.conduct-backup-failing {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+  color: var(--destructive);
+}
+.conduct-backup-failing svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* The notice: a letter page, white in either theme, laid out in points as the DSP's own form
+   is (Notice.tsx places each part). Its lettering is the form's own, Arial Narrow, Arial and
+   Snell Roundhand, wherever the computer has them, and otherwise a free font of the same size
+   that comes with Conduct. */
+@font-face {
+  font-family: 'Conduct Narrow';
+  font-weight: 400;
+  font-style: normal;
+  src:
+    local('Arial Narrow'),
+    local('ArialNarrow'),
+    url(./notice/fonts/LiberationSansNarrow-Regular.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Conduct Narrow';
+  font-weight: 700;
+  font-style: normal;
+  src:
+    local('Arial Narrow Bold'),
+    local('ArialNarrow-Bold'),
+    url(./notice/fonts/LiberationSansNarrow-Bold.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Conduct Narrow';
+  font-weight: 400;
+  font-style: italic;
+  src:
+    local('Arial Narrow Italic'),
+    local('ArialNarrow-Italic'),
+    url(./notice/fonts/LiberationSansNarrow-Italic.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Conduct Sans';
+  src:
+    local('Arial'),
+    local('ArialMT'),
+    url(./notice/fonts/LiberationSans-Regular.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Conduct Script';
+  src:
+    local('Snell Roundhand'),
+    local('SnellRoundhand'),
+    url(./notice/fonts/PinyonScript-Regular.ttf) format('truetype');
+  /* Either script sits on the same baseline. */
+  ascent-override: 80%;
+  descent-override: 20%;
+  line-gap-override: 0%;
+}
+.conduct-notice {
+  position: relative;
+  width: 612pt;
+  height: 792pt;
+  margin: 0 auto;
+  overflow: hidden;
+  background: #fff;
+  color: #000;
+  box-shadow: 0 1px 3px #0002;
+  font:
+    11.04pt/12.7pt 'Conduct Narrow',
+    sans-serif;
+}
+.conduct-notice-text {
+  position: absolute;
+  margin: 0;
+  font-size: 11.04pt;
+  font-weight: 400;
+  line-height: 12.7pt;
+  white-space: nowrap;
+}
+.conduct-notice h2 {
+  text-align: center;
+}
+.conduct-notice-bold {
+  font-weight: 700;
+}
+.conduct-notice-filled,
+.conduct-notice-answer {
+  font-family: 'Conduct Sans', sans-serif;
+}
+.conduct-notice-filled {
+  font-size: calc(12pt * var(--fit, 1));
+  line-height: 12pt;
+}
+.conduct-notice-rule {
+  position: absolute;
+  height: 0;
+  border-top: 0.75pt solid #000;
+}
+.conduct-notice-box {
+  position: absolute;
+  width: 7.6pt;
+  height: 7.6pt;
+  border: 0.6pt solid #000;
+  box-sizing: border-box;
+  font-family: 'Conduct Sans', sans-serif;
+  font-size: 11pt;
+  line-height: 7pt;
+  text-align: center;
+}
+.conduct-notice-note {
+  font-family: 'Conduct Sans', sans-serif;
+  font-size: 8pt;
+  line-height: 8pt;
+}
+.conduct-notice-italic,
+.conduct-notice-fine {
+  font-style: italic;
+}
+.conduct-notice-fine {
+  font-size: 10.08pt;
+  line-height: 11.55pt;
+}
+.conduct-notice-fine b {
+  font-style: normal;
+}
+.conduct-notice-answer {
+  position: absolute;
+  height: 75.2pt;
+  overflow: hidden;
+  font-size: calc(10.3pt * var(--fit, 1));
+  line-height: calc(18.8pt * var(--fit, 1));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.conduct-preview .conduct-notice-answer[data-overflow] {
+  outline: 1.5pt solid #d33;
+}
+.conduct-notice-answer mark {
+  border-radius: 2px;
+  background: #fff1c7;
+  color: inherit;
+}
+.conduct-notice-signature {
+  font-family: 'Conduct Script', cursive;
+  font-size: calc(22.4pt * var(--fit, 1));
+  line-height: 22.4pt;
+}
+
+/* Printing: the notice alone, filling a letter page with no margin of the browser's own, so it
+   prints no address, title or page number of its own either. Until then it's laid out out of
+   sight, so its lettering fits as it will print. */
+.conduct-print {
+  position: fixed;
+  top: 0;
+  left: -200vw;
+  visibility: hidden;
+  pointer-events: none;
+}
+@media print {
+  @page {
+    size: letter;
+    margin: 0;
+  }
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    background: #fff;
+  }
+  body > :not(.conduct-print) {
+    display: none !important;
+  }
+  .conduct-print {
+    position: static;
+    visibility: visible;
+  }
+  .conduct-print .conduct-notice {
+    /* A hair under the page, so rounding never spills it onto a second. */
+    height: 791pt;
+    margin: 0;
+    box-shadow: none;
+  }
+}
+
+.conduct-fields,
+fieldset.conduct-field {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.conduct-driver-picker {
+  position: relative;
+}
+.conduct-driver-options {
+  position: absolute;
+  z-index: 5;
+  top: 100%;
+  left: 0;
+  right: 0;
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--popover);
+  box-shadow: 0 8px 20px #0002;
+}
+.conduct-driver-options button {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  border: 0;
+  border-radius: 0;
+}
+.conduct-driver-options [aria-selected='true'] {
+  background: var(--selection);
+}
+.conduct-template {
+  padding: 12px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius);
+  line-height: 2;
+  white-space: pre-wrap;
+  cursor: text;
+}
+.conduct-template:focus-within {
+  border-color: var(--ring);
+}
+.conduct-template [contenteditable] {
+  outline: none;
+}
+/* Wording with nothing in it keeps a width, so it can still be clicked and typed into. */
+.conduct-template [data-conduct-wording]:empty {
+  display: inline-block;
+  min-width: 4px;
+}
+.conduct-template [data-conduct-blank] {
+  margin: 0 3px;
+  padding: 3px 8px;
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.conduct-template [data-conduct-blank]:focus {
+  border-color: var(--ring);
+}
+.conduct-template [data-conduct-blank][data-empty] {
+  background: var(--warning-surface);
+}
+.conduct-template [data-conduct-blank]:empty::before {
+  content: attr(data-name);
+  color: var(--muted-foreground);
+}
+.conduct-paper-width {
+  min-width: 0;
+  width: 100%;
+}
+.conduct-paper-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+.conduct-paper-full {
+  overflow: auto;
+  padding: 8px;
+}
+.conduct-photo-preview {
+  display: grid;
+  place-items: center;
+  height: 280px;
+  overflow: hidden;
+  background: var(--muted);
+  border-radius: var(--radius);
+}
+.conduct-photo-preview img {
+  max-width: 250px;
+  max-height: 250px;
+  object-fit: contain;
+}
+.conduct-copy-open {
+  border: 0;
+  background: none;
+  padding: 0;
+  max-width: 100%;
+}
+.conduct-copy-large {
+  display: block;
+  max-width: 100%;
+  max-height: 80dvh;
+  object-fit: contain;
+  margin: auto;
+}

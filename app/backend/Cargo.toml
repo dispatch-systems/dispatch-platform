@@ -21,18 +21,24 @@ test = false
 [features]
 # The product is every feature. A build may leave one out, with every feature that declares
 # it. A test that needs the whole product asks for `default`. A feature's own lists the features its crate uses.
-# Every feature: written from features/ by `npm run contracts:generate`, to the blank line.
+# Every feature: written from features/ by `dispatchdev generate`, to the blank line.
 default = [
+    "automations",
+    "cjf87gqd_hr_line",
+    "cjf87gqd_legacy_tracker",
     "communications",
+    "conduct",
     "daily_performance",
     "documents",
     "driver_match",
     "driver_profiles",
     "dvic",
+    "games",
     "home",
     "live_route_data",
     "routes",
     "settings",
+    "shifts",
     "slack",
     "team",
     "timecard",
@@ -40,16 +46,22 @@ default = [
     "vans",
     "weekly_scorecard",
 ]
+automations = ["dep:dispatch-automations"]
+cjf87gqd_hr_line = ["dep:dispatch-cjf87gqd-hr-line", "communications"]
+cjf87gqd_legacy_tracker = ["dep:dispatch-cjf87gqd-legacy-tracker", "conduct"]
 communications = ["dep:dispatch-communications", "slack"]
+conduct = ["dep:dispatch-conduct"]
 daily_performance = ["dep:dispatch-daily-performance"]
 documents = ["dep:dispatch-documents"]
 driver_match = ["dep:dispatch-driver-match", "dispatch-mcp/driver_match"]
 driver_profiles = ["dep:dispatch-driver-profiles"]
 dvic = ["dep:dispatch-dvic", "dispatch-mcp/dvic"]
+games = ["dep:dispatch-games"]
 home = ["dep:dispatch-home"]
 live_route_data = ["dep:dispatch-live-route-data", "routes"]
 routes = ["dep:dispatch-routes"]
 settings = ["dep:dispatch-settings"]
+shifts = ["dep:dispatch-shifts"]
 slack = ["dep:dispatch-slack"]
 team = ["dep:dispatch-team"]
 timecard = ["dep:dispatch-timecard"]
@@ -67,17 +79,23 @@ dispatch-host = { path = "../../ops/host-manager" }
 # What the MCP has of the features, each turned on with the app's own of its name.
 dispatch-mcp = { path = "../../mcp", default-features = false }
 dispatch-paycom = { path = "../../collectors/paycom" }
-# Every feature: written from features/ by `npm run contracts:generate`, to the blank line.
+# Every feature: written from features/ by `dispatchdev generate`, to the blank line.
+dispatch-automations = { path = "../../features/automations", optional = true }
+dispatch-cjf87gqd-hr-line = { path = "../../features/custom/cjf87gqd/hr_line", optional = true }
+dispatch-cjf87gqd-legacy-tracker = { path = "../../features/custom/cjf87gqd/legacy_tracker", optional = true }
 dispatch-communications = { path = "../../features/communications", optional = true }
+dispatch-conduct = { path = "../../features/conduct", optional = true }
 dispatch-daily-performance = { path = "../../features/daily_performance", optional = true }
 dispatch-documents = { path = "../../features/documents", optional = true }
 dispatch-driver-match = { path = "../../features/driver_match", optional = true }
 dispatch-driver-profiles = { path = "../../features/driver_profiles", optional = true }
 dispatch-dvic = { path = "../../features/dvic", optional = true }
+dispatch-games = { path = "../../features/games", optional = true }
 dispatch-home = { path = "../../features/home", optional = true }
 dispatch-live-route-data = { path = "../../features/live_route_data", optional = true }
 dispatch-routes = { path = "../../features/routes", optional = true }
 dispatch-settings = { path = "../../features/settings", optional = true }
+dispatch-shifts = { path = "../../features/shifts", optional = true }
 dispatch-slack = { path = "../../features/slack", optional = true }
 dispatch-team = { path = "../../features/team", optional = true }
 dispatch-timecard = { path = "../../features/timecard", optional = true }
@@ -93,16 +111,22 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 tokio = { workspace = true }
 
 [dev-dependencies]
+dispatch-routes-contract = { path = "../../features/routes/contract" }
 # Core's test support, and the TypeScript of every crate's API types for the export test.
 dispatch-core = { path = "../../core", features = ["testing", "ts"] }
 dispatch-mcp = { path = "../../mcp", default-features = false, features = ["testing", "ts"] }
 dispatch-paycom = { path = "../../collectors/paycom", features = ["ts"] }
-# Every feature: written from features/ by `npm run contracts:generate`, to the blank line.
+# Every feature: written from features/ by `dispatchdev generate`, to the blank line.
+dispatch-automations = { path = "../../features/automations", features = ["ts"] }
+dispatch-cjf87gqd-legacy-tracker = { path = "../../features/custom/cjf87gqd/legacy_tracker", features = ["ts"] }
 dispatch-communications = { path = "../../features/communications", features = ["ts"] }
+dispatch-conduct = { path = "../../features/conduct", features = ["ts"] }
 dispatch-daily-performance = { path = "../../features/daily_performance", features = ["ts"] }
 dispatch-documents = { path = "../../features/documents", features = ["ts"] }
 dispatch-driver-match = { path = "../../features/driver_match", features = ["ts"] }
 dispatch-dvic = { path = "../../features/dvic", features = ["ts"] }
+dispatch-games = { path = "../../features/games", features = ["ts"] }
+dispatch-home = { path = "../../features/home", features = ["ts"] }
 dispatch-routes = { path = "../../features/routes", features = ["ts"] }
 dispatch-slack = { path = "../../features/slack", features = ["ts"] }
 dispatch-timecard = { path = "../../features/timecard", features = ["ts"] }
@@ -110,8 +134,7 @@ dispatch-uniforms = { path = "../../features/uniforms", features = ["ts"] }
 dispatch-weekly-scorecard = { path = "../../features/weekly_scorecard", features = ["ts"] }
 
 base64 = { workspace = true }
-chrono = { workspace = true }
-chrono-tz = { workspace = true }
+jiff = { workspace = true }
 reqwest = { workspace = true }
 rusqlite = { workspace = true }
 schemars = { workspace = true }
@@ -133,4 +156,9 @@ path = "../../app/tests/backend/integration/browseros_host.rs"
 [[test]]
 name = "browseros_worker"
 path = "../../app/tests/backend/integration/browseros_worker.rs"
+
+[[test]]
+name = "directory_cache"
+path = "../../app/tests/backend/integration/directory_cache.rs"
+required-features = ["default"]
 

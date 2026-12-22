@@ -260,7 +260,6 @@ impl Tree {
     pub fn get(&self, id: &str) -> Option<&Row> {
         self.places.get(id).map(|place| &self.rows[*place as usize])
     }
-    /// Whether `id` is the main folder or a folder inside it.
     /// The files the shortcuts in Documents stand for.
     pub fn targets(&self) -> BTreeSet<String> {
         self.rows
@@ -274,6 +273,7 @@ impl Tree {
             .iter()
             .any(|row| row.target.as_deref() == Some(id))
     }
+    /// Whether `id` is the main folder or a folder inside it.
     pub fn is_folder(&self, id: &str) -> bool {
         id == &*self.root || self.get(id).is_some_and(Row::folder)
     }
@@ -331,23 +331,32 @@ impl Tree {
         found
     }
 
-    /// Puts in a file Dispatch made or changed, as Google answered: one Google moved out of
-    /// the main folder goes.
-    pub fn put(&mut self, item: Item) {
-        let row = Row::from(item);
-        match self.places.get(&row.id) {
-            Some(place) => self.rows[*place as usize] = row,
-            None => {
-                self.linked.remove(&row.id);
-                self.rows.push(row);
+    /// Puts in confirmed changes, rebuilding the tree once: a file Google moved out of the
+    /// main folder goes. The last observation
+    /// of an ID wins, including IDs first seen in this batch.
+    pub fn put_many(&mut self, items: impl IntoIterator<Item = Item>) {
+        let mut changed = false;
+        for item in items {
+            changed = true;
+            let row = Row::from(item);
+            match self.places.get(&row.id) {
+                Some(place) => self.rows[*place as usize] = row,
+                None => {
+                    self.linked.remove(&row.id);
+                    self.places
+                        .insert(Arc::clone(&row.id), self.rows.len() as u32);
+                    self.rows.push(row);
+                }
             }
         }
-        self.regrow();
+        if changed {
+            self.regrow();
+        }
     }
     /// Takes out the file `id`, and anything inside it.
     pub fn remove(&mut self, id: &str) {
-        if let Some(place) = self.places.get(id) {
-            self.rows.remove(*place as usize);
+        if let Some(place) = self.places.get(id).copied() {
+            self.rows.remove(place as usize);
             self.regrow();
         }
     }

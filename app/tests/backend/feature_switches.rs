@@ -103,7 +103,8 @@ fn a_new_dsp_starts_with_only_what_every_dsp_has_and_a_demo_dsp_with_all_but_liv
             .filter(|role| !role.owner)
             .all(|role| role.permissions.is_empty())
     );
-    // A demo has every feature but those that read a provider live, which only a switch starts.
+    // A demo has every feature but those that read a provider live, which only a switch starts,
+    // and the custom features of other DSPs' custom IDs.
     db.enable_all_features(&dsp.id).unwrap();
     let reads_live = |id: &str| {
         let mut features = dispatch_core::manifest::registry().features.iter();
@@ -111,7 +112,11 @@ fn a_new_dsp_starts_with_only_what_every_dsp_has_and_a_demo_dsp_with_all_but_liv
     };
     let all: Vec<_> = catalog()
         .iter()
-        .filter(|f| !reads_live(f.id))
+        .filter(|f| {
+            !reads_live(f.id)
+                && f.owner
+                    .is_none_or(|owner| dsp.custom_id.as_deref() == Some(owner))
+        })
         .map(|f| f.id.to_owned())
         .collect();
     assert_eq!(db.features(&dsp.id).unwrap(), all);
@@ -235,8 +240,9 @@ fn a_hidden_feature_keeps_running_out_of_its_members_sight() {
         db.set_feature(&dsp, feature, true, &owner).unwrap();
     }
     let shown = |db: &Store| -> Vec<String> {
-        db.shown_features(&dsp, false)
+        db.stored(&dsp)
             .unwrap()
+            .shown(false)
             .into_iter()
             .filter(|id| !find(id).is_some_and(|f| f.mandatory))
             .collect()
@@ -299,8 +305,9 @@ fn a_page_in_beta_is_its_testers_alone_with_its_parts_and_their_permissions() {
         db.set_feature(&dsp, feature, true, &owner).unwrap();
     }
     let seen = |db: &Store, tester: bool| -> Vec<String> {
-        db.shown_features(&dsp, tester)
+        db.stored(&dsp)
             .unwrap()
+            .shown(tester)
             .into_iter()
             .filter(|id| !find(id).is_some_and(|f| f.mandatory))
             .collect()
@@ -322,7 +329,7 @@ fn a_page_in_beta_is_its_testers_alone_with_its_parts_and_their_permissions() {
         .unwrap();
     assert_eq!(seen(&db, false), ["paycom", "cortex"]);
     assert_eq!(seen(&db, true), everything);
-    let mut held = db.beta_permissions(&dsp, &seen(&db, true)).unwrap();
+    let mut held = db.stored(&dsp).unwrap().beta_permissions(&seen(&db, true));
     held.sort();
     let mut owned: Vec<String> = catalog()
         .iter()
@@ -339,8 +346,9 @@ fn a_page_in_beta_is_its_testers_alone_with_its_parts_and_their_permissions() {
     db.set_visibility(&dsp, "timecard", Visibility::Shown, &owner)
         .unwrap();
     assert!(
-        db.beta_permissions(&dsp, &seen(&db, true))
+        db.stored(&dsp)
             .unwrap()
+            .beta_permissions(&seen(&db, true))
             .is_empty()
     );
 }

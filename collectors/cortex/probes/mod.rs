@@ -168,7 +168,7 @@ pub async fn measure_route_method<R: serde::Serialize>(
             sent.load(std::sync::atomic::Ordering::Relaxed),
             received.load(std::sync::atomic::Ordering::Relaxed),
         );
-        let pid = driver.browser.process_id();
+        let pid = driver.browser()?.process_id();
         let sampling = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
         let sampling_guard = Sampling(sampling.clone());
         let sampler = {
@@ -188,11 +188,8 @@ pub async fn measure_route_method<R: serde::Serialize>(
             })
         };
         // Today is read as it stands; a past day as completed.
-        let zone: chrono_tz::Tz = scope
-            .timezone
-            .parse()
-            .map_err(|_| Error::new("invalid_timezone", 400))?;
-        let today = dispatch_core::foundation::clock::today(zone).to_string();
+        let zone = dispatch_core::foundation::clock::zone(&scope.timezone)?;
+        let today = dispatch_core::foundation::clock::today(&zone).to_string();
         let request = crate::routes::Request {
             collection: crate::routes::Collection::Routes,
             mode: if scope.date >= today {
@@ -211,7 +208,7 @@ pub async fn measure_route_method<R: serde::Serialize>(
         let metrics = Recorder::new(&json!({}));
         let started = Instant::now();
         let capture = tokio::time::timeout(Duration::from_secs(600),
-            driver.collect_routes_with(&request, &method, &metrics, |_, _| async { Ok(()) }))
+            driver.collect_routes_with(&request, &method, &metrics, |_, _| async { Ok(()) }, &|| Box::pin(async { Ok(()) })))
             .await.map_err(|_| Error::new("benchmark_deadline", 504)).and_then(|result| result);
         let collect_ms = started.elapsed().as_millis();
         let browser_cpu_usec = cgroup_cpu_usec(&cgroup) - cpu_before;
@@ -235,7 +232,8 @@ pub async fn measure_route_method<R: serde::Serialize>(
             .itineraries
             .iter()
             .map(|i| {
-                let text = serde_json::from_str::<Value>(&i.detail)
+                let text = (i.detail.text().ok())
+                    .and_then(|text| serde_json::from_str::<Value>(&text).ok())
                     .map(|v| digest(&canonical(&v).to_string()))
                     .unwrap_or_default();
                 (i.id.clone(), text)
@@ -314,7 +312,7 @@ pub async fn measure_route_method<R: serde::Serialize>(
         Ok(())
     }
     .await;
-    driver.browser.close().await;
+    driver.close_browser().await;
     result
 }
 

@@ -5,9 +5,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ServerTest {
-    private val production = Server(production = true, productionDomain = "dispatch.test")
-    private val dev = Server(production = false, productionDomain = "dispatch.test")
-    private val debug = Server(production = false, productionDomain = "dispatch.test", local = true)
+    private val production = Server(domain = "dispatch.test")
+    private val dev = Server(domain = "dev.test")
+    private val debug = Server(domain = "dev.test", local = true)
 
     @Test
     fun productionPairsOnlyWithProductionsDsps() {
@@ -19,17 +19,27 @@ class ServerTest {
     }
 
     @Test
-    fun devPairsOnlyWithDspsElsewhere() {
-        assertTrue(dev.accepts("https://bh.elsewhere.test"))
-        assertTrue(dev.accepts("https://bh.dev.other.test"))
+    fun devPairsOnlyWithDevsDsps() {
+        assertTrue(dev.accepts("https://bh.dev.test"))
         assertFalse(dev.accepts("https://bh.dispatch.test"))
+        assertFalse(dev.accepts("https://bh.elsewhere.test"))
+        assertFalse(dev.accepts("https://bh.dev.test.elsewhere.test"))
+    }
+
+    @Test
+    fun aBuildWithNoDomainPairsWithNoDsp() {
+        val unnamed = Server(domain = "", local = true)
+        assertFalse(unnamed.accepts("https://bh."))
+        assertFalse(unnamed.accepts("https://bh.dev.test"))
+        assertTrue(unnamed.accepts("http://bh.localhost:5180"))
     }
 
     @Test
     fun onlyADebugBuildPairsWithADevelopmentServer() {
         assertTrue(debug.accepts("http://bh.localhost:5180"))
         assertTrue(debug.accepts("http://bh.localhost"))
-        assertTrue(debug.accepts("https://bh.elsewhere.test"))
+        assertTrue(debug.accepts("https://bh.dev.test"))
+        assertFalse(debug.accepts("https://bh.elsewhere.test"))
         assertFalse(debug.accepts("http://bh.elsewhere.test"))
         assertFalse(debug.accepts("http://localhost:5180"))
         assertFalse(debug.accepts("http://bh.localhost:5180/api"))
@@ -42,6 +52,7 @@ class ServerTest {
         for (server in listOf(production, dev)) {
             assertFalse(server.accepts("https://dispatch.test"))
             assertFalse(server.accepts("https://bh.com"))
+            assertFalse(server.accepts("https://dev.test"))
             assertFalse(server.accepts("https://a.b.dispatch.test"))
             assertFalse(server.accepts("https://b.dispatch.test"))
             assertFalse(server.accepts("https://bh-2.dispatch.test"))

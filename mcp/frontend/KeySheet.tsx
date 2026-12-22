@@ -7,13 +7,17 @@ import type {
   AgentKeyRequest,
   AgentTool,
 } from '../api/index.js';
-import { Badge, Modal } from '../../core/shell/frontend/ui/index.js';
+import { Badge, Modal, SaveChangesDialog } from '../../core/shell/frontend/ui/index.js';
 import { useAction } from '../../core/shell/frontend/runtime/useAction.js';
 import { createAgentKey, updateAgentKey } from '../api/client.js';
 import {
   blankKey,
-  expiryChoices,
+  changes,
+  gainsChange,
+  withinChangingLimit,
+  expiryChoicesFor,
   expiryOf,
+  lastChangingDay,
   knownApp,
   lastUsedText,
   requestOf,
@@ -55,12 +59,22 @@ export function KeySheet({
   const noun = existing?.kind === 'app' ? 'app' : 'key';
   const start = existing ? requestOf(existing) : blankKey(tools);
   const [form, setForm] = useState<AgentKeyRequest>(start);
-  const [expiry, setExpiry] = useState<ExpiryChoice | 'keep'>(existing ? 'keep' : '90');
+  const [chosen, setExpiry] = useState<ExpiryChoice | 'keep'>(existing ? 'keep' : '90');
   const [date, setDate] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [revoking, setRevoking] = useState(false);
   const set = (change: Partial<AgentKeyRequest>) =>
     setForm((current) => ({ ...current, ...change }));
+  // A key that may change something ends within 90 days. One that already could keeps the
+  // expiry it has, and so does one given another such tool whose expiry is already within them.
+  const changing = existing?.kind !== 'app' && changes(form.tools);
+  const keeps =
+    !changing ||
+    (existing !== undefined &&
+      (!gainsChange(existing.tools, form.tools) || withinChangingLimit(existing.expiresAt)));
+  const choices = expiryChoicesFor(changing);
+  const expiry =
+    (chosen === 'keep' && keeps) || choices.some(([choice]) => choice === chosen) ? chosen : '90';
   const expiresAt = expiry === 'keep' ? (existing?.expiresAt ?? null) : expiryOf(expiry, date);
   const request = { ...form, name: form.name.trim(), expiresAt };
   const dirty =
@@ -69,7 +83,7 @@ export function KeySheet({
   const ready =
     request.name.length > 0 &&
     (request.allDsps || request.dsps.length > 0) &&
-    (expiry !== 'date' || Boolean(date));
+    (expiry !== 'date' || (Boolean(date) && (!changing || date <= lastChangingDay())));
   const leave = () => (dirty ? setConfirming(true) : close());
   const save = useAction(
     async () => {
@@ -148,8 +162,10 @@ export function KeySheet({
                 value={expiry}
                 onChange={(event) => setExpiry(event.target.value as ExpiryChoice | 'keep')}
               >
-                {existing && <option value="keep">No change · {day(existing.expiresAt)}</option>}
-                {expiryChoices.map(([choice, label]) => (
+                {existing && keeps && (
+                  <option value="keep">No change · {day(existing.expiresAt)}</option>
+                )}
+                {choices.map(([choice, label]) => (
                   <option key={choice} value={choice}>
                     {label}
                     {days(choice)}
@@ -162,6 +178,7 @@ export function KeySheet({
                 type="date"
                 aria-label="Expiry date"
                 required
+                max={changing ? lastChangingDay() : undefined}
                 value={date}
                 onChange={(event) => setDate(event.target.value)}
               />
@@ -190,26 +207,14 @@ export function KeySheet({
         )}
       </form>
       {confirming && (
-        <Modal title="Save changes?" dismissible={false} onClose={() => {}}>
-          <p>
-            {existing ? `This ${noun} has unsaved changes.` : 'This key hasn’t been created yet.'}
-          </p>
-          <div className="form-actions">
-            <button type="button" onClick={close}>
-              Discard changes
-            </button>
-            <button
-              type="button"
-              className="primary"
-              disabled={!ready || save.busy}
-              onClick={async () => {
-                if (!(await save.run())) setConfirming(false);
-              }}
-            >
-              Save changes
-            </button>
-          </div>
-        </Modal>
+        <SaveChangesDialog
+          saveable={ready && !save.busy}
+          discard={close}
+          save={save.run}
+          stay={() => setConfirming(false)}
+        >
+          {existing ? `This ${noun} has unsaved changes.` : 'This key hasn’t been created yet.'}
+        </SaveChangesDialog>
       )}
       {revoking && existing && (
         <RevokeDialog

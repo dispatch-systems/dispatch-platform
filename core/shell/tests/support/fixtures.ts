@@ -2,6 +2,8 @@ import { test as base, expect, type Page } from '@playwright/test';
 import { built, demo, fixture, type FixtureOptions } from './support.js';
 
 export type Dispatch = Awaited<ReturnType<typeof fixture>>;
+/** The server of the test now running: a worker runs one test at a time. */
+let serving: Dispatch | undefined;
 export const test = base.extend<{
   /** Set with `test.use`, or override in `test.extend`, to change the server under test. */
   dispatchOptions: Pick<FixtureOptions, 'seed' | 'env'>;
@@ -26,6 +28,10 @@ export const test = base.extend<{
         }),
       );
     await use(page);
+    // A request still on its way as the test ends is let go here, where a test's own handler
+    // would otherwise read an answer the closing browser has thrown away, and fail a test that
+    // had passed.
+    if (!page.isClosed()) await page.unrouteAll({ behavior: 'ignoreErrors' });
   },
   dispatch: async ({ dispatchOptions }, use) => {
     const app = await fixture({
@@ -33,9 +39,11 @@ export const test = base.extend<{
       ...built,
       env: { ...built.env, ...dispatchOptions.env },
     });
+    serving = app;
     try {
       await use(app);
     } finally {
+      serving = undefined;
       await app.close();
     }
   },
@@ -44,6 +52,7 @@ export const test = base.extend<{
   },
 });
 export { demo, expect };
+export { expectEverySize } from './widget-sizes.js';
 
 /** Fill and submit the sign-in form the page already shows. */
 export async function signIn(page: Page, email = demo.email) {
@@ -52,18 +61,67 @@ export async function signIn(page: Page, email = demo.email) {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 /**
- * Open the app and sign in, as the platform owner at the admin's address unless another
- * seeded account is named: the demo member at their DSP's own.
+ * Open the app signed in, as the platform owner at the admin's address unless another seeded
+ * account is named: the demo member at their DSP's own. The session is one the test's server
+ * gave for their password, placed in the browser: only a test about signing in fills the form,
+ * with `signIn`.
  */
 export async function login(page: Page, email = demo.email) {
-  await page.goto('/');
-  if (email === demo.member) await page.goto(dspAddress(page, demo.memberDsp));
-  await signIn(page, email);
+  const { headers } = await serving!.client(email);
+  const address = headers.origin ?? serving!.env.DISPATCH_ORIGIN;
+  const held = headers.cookie!;
+  const cut = held.indexOf('=');
+  await page.context().addCookies([
+    {
+      name: held.slice(0, cut),
+      value: held.slice(cut + 1),
+      url: address,
+      httpOnly: true,
+      sameSite: 'Strict',
+    },
+  ]);
+  await page.goto(address);
 }
 /** The address of the DSP whose short code is `code`, beside the admin's the page is at. */
 export function dspAddress(page: Page, code: string) {
   const admin = new URL(page.url());
   return `${admin.protocol}//${code}.localhost:${admin.port}/`;
+}
+/**
+ * Waits for the app to have drawn `drawn`, a page as the app marks it (`dsp:<page>` or
+ * `platform:<page>`), whatever the page shows.
+ */
+export async function atPage(page: Page, drawn: string) {
+  await expect(page.locator('html')).toHaveAttribute('data-app-ready', drawn);
+}
+/** Waits for a DSP's Home page, whatever it shows. */
+export const atHome = (page: Page) => atPage(page, 'dsp:overview');
+
+/**
+ * Places widgets on `client`'s Home page in `dspId`, as arranging it would keep them: each by its
+ * id, at its column and row from the top left (0, 0 unless given), `columns` by `rows`. A page
+ * loaded after shows them, with no trip through the editor.
+ */
+export async function placeWidgets(
+  client: Awaited<ReturnType<Dispatch['client']>>,
+  dspId: string,
+  widgets: readonly { id: string; columns: number; rows: number; x?: number; y?: number }[],
+) {
+  const view = await client.select(dspId);
+  const saved = await client.post('/api/dsp/preferences/home.layout', {
+    revision: view.preferences['home.layout']?.revision ?? 0,
+    value: {
+      widgets: widgets.map(({ id, columns, rows, x = 0, y = 0 }) => ({
+        id,
+        x,
+        y,
+        w: columns,
+        h: rows,
+      })),
+    },
+  });
+  expect(saved.status, saved.body).toBe(200);
+  expect(saved.value.outcome, saved.body).toBe('saved');
 }
 /** From the platform's DSP list, choose a DSP and enter its view from its pane. */
 export async function openDsp(page: Page, name: string) {

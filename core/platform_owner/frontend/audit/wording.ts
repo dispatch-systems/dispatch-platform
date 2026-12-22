@@ -1,5 +1,4 @@
 import type { AuditChange, AuditEvent } from '../../api/index.js';
-import type { Permission } from '../../../accounts/api/index.js';
 import { errorLabel } from '../../../shell/frontend/runtime/api.js';
 import {
   calendarDay,
@@ -8,9 +7,15 @@ import {
   timeOfDay,
   title,
 } from '../../../shell/frontend/lib/format.js';
-import { permissionLabels } from '../../../shell/frontend/runtime/permissions.js';
-import { featureCatalog, featureLabel } from '../../../shell/frontend/runtime/features.js';
+import { featureCatalog } from '../../../shell/frontend/runtime/features.js';
+import {
+  platformFeatureLabel as featureLabel,
+  platformPermissionLabel,
+} from '../../../shell/frontend/runtime/slots.js';
 import { collections } from '../../../collection/api/generated/collections.js';
+import type { BackupRuleInput } from '../../../backups/api/index.js';
+import { keepText, ruleText } from '../dsps/backupRules.js';
+import { statusLabels as demoStatusLabels } from '../clients/statuses.js';
 import type {
   AuditPart,
   AuditPhrases,
@@ -18,7 +23,14 @@ import type {
   AuditWords,
 } from '../../../shell/frontend/runtime/slots.js';
 
-export const views = new Set(['dsp.view_opened', 'dsp.owner_view_opened']);
+// Where a request for a demo stands, as New Clients names each status.
+const demoStatus: Record<string, string> = demoStatusLabels;
+
+export const views = new Set([
+  'dsp.view_opened',
+  'dsp.owner_view_opened',
+  'dsp.linked_view_opened',
+]);
 
 // Each owner words its own events through the audit wording slot; the log's loader hands
 // their wording over before the log opens. The wording here is the platform's own.
@@ -30,6 +42,7 @@ export function installWording(wording: readonly AuditWording[]) {
 // A sentence is built from parts so the feed and the export share one wording.
 type Part = AuditPart;
 const strong = (value: string): Part => ({ strong: value });
+const dsp = (e: AuditEvent) => strong(e.dspName ?? 'a DSP');
 const day = (value: string) =>
   /^\d{4}-\d{2}-\d{2}$/.test(value) ? calendarMonthDay(value) : value;
 // Earlier schedule events stored the schedule's id where its name belongs.
@@ -49,7 +62,18 @@ const phrases: AuditPhrases = {
   'role.created': (e) => ['created ', ...named('role', e.detail)],
   'role.updated': (e) => ['updated ', ...named('role', e.target ?? e.detail)],
   'role.deleted': (e) => ['deleted ', ...named('role', e.detail)],
-  'collection.cancelled': () => ['cancelled a collection'],
+  'collection.cancelled': (e) => {
+    if (e.target) return ['cancelled scheduled collection ', strong(e.target)];
+    const name = collected(e);
+    const date = fact(e, 'date');
+    const through = fact(e, 'through');
+    return [
+      'cancelled ',
+      ...(name ? ['the ', strong(`${name} collection`)] : ['a collection']),
+      ...(date ? [' for ', strong(day(date))] : []),
+      ...(date && through ? [' to ', strong(day(through))] : []),
+    ];
+  },
   'collection.started': (e) => ['started collecting ', strong(e.detail)],
   'schedule.created': (e) => ['created ', ...named('schedule', e.detail)],
   'schedule.updated': (e) => ['updated ', ...named('schedule', e.target ?? e.detail)],
@@ -68,62 +92,43 @@ const phrases: AuditPhrases = {
   'connection.disabled': (e) => [
     'disconnected ',
     strong(connectionName(e.detail) ?? title(e.detail || 'a connection')),
+    ...(fact(e, 'login') === 'deleted' ? [' and deleted its saved login'] : []),
   ],
   'connection.verification_submitted': (e) => [
     'submitted verification for ',
     strong(connectionName(e.detail) ?? title(e.detail || 'a connection')),
   ],
   'dsp.view_opened': () => ['opened this DSP'],
+  'dsp.linked_view_opened': (e) => [
+    'opened ',
+    dsp(e),
+    ...(e.detail ? [' as ', strong(e.detail)] : []),
+  ],
   'dsp.owner_view_opened': (e) => [
     'opened ',
-    ...(support(e) ? ['this DSP'] : [strong(e.dspName ?? 'a DSP')]),
+    dsp(e),
     ...(e.detail ? [' as ', strong(e.detail)] : []),
   ],
   'dsp.support_visibility_changed': (e) => [
     e.detail === 'shown' ? 'showed Platform support to ' : 'hid Platform support from ',
-    strong(e.dspName ?? 'a DSP'),
+    dsp(e),
   ],
-  'dsp.feature_enabled': (e) => [
-    'enabled ',
-    strong(featureLabel(e.detail)),
-    ' for ',
-    strong(e.dspName ?? 'a DSP'),
-  ],
-  'dsp.feature_disabled': (e) => [
-    'disabled ',
-    strong(featureLabel(e.detail)),
-    ' for ',
-    strong(e.dspName ?? 'a DSP'),
-  ],
-  'dsp.feature_hidden': (e) => [
-    'hid ',
-    strong(featureLabel(e.detail)),
-    ' from ',
-    strong(e.dspName ?? 'a DSP'),
-  ],
-  'dsp.feature_shown': (e) => [
-    'showed ',
-    strong(featureLabel(e.detail)),
-    ' to ',
-    strong(e.dspName ?? 'a DSP'),
-  ],
-  'dsp.feature_beta': (e) => [
-    'put ',
-    strong(featureLabel(e.detail)),
-    ' in beta at ',
-    strong(e.dspName ?? 'a DSP'),
-  ],
+  'dsp.feature_enabled': (e) => ['enabled ', strong(featureLabel(e.detail)), ' for ', dsp(e)],
+  'dsp.feature_disabled': (e) => ['disabled ', strong(featureLabel(e.detail)), ' for ', dsp(e)],
+  'dsp.feature_hidden': (e) => ['hid ', strong(featureLabel(e.detail)), ' from ', dsp(e)],
+  'dsp.feature_shown': (e) => ['showed ', strong(featureLabel(e.detail)), ' to ', dsp(e)],
+  'dsp.feature_beta': (e) => ['put ', strong(featureLabel(e.detail)), ' in beta at ', dsp(e)],
   'dsp.beta_tester_added': (e) => [
     'added ',
     strong(e.target ?? 'a member'),
     ' as a beta tester at ',
-    strong(e.dspName ?? 'a DSP'),
+    dsp(e),
   ],
   'dsp.beta_tester_removed': (e) => [
     'removed ',
     strong(e.target ?? 'a member'),
     ' as a beta tester at ',
-    strong(e.dspName ?? 'a DSP'),
+    dsp(e),
   ],
   'dsp.backup_schedule_changed': (e) => [
     e.detail === 'on'
@@ -131,32 +136,65 @@ const phrases: AuditPhrases = {
       : e.detail === 'off'
         ? 'turned off backups for '
         : 'changed the backup schedule of ',
-    strong(e.dspName ?? 'a DSP'),
+    dsp(e),
   ],
-  'dsp.backup_requested': (e) => ['backed up ', strong(e.dspName ?? 'a DSP')],
-  'dsp.backup_downloaded': (e) => ['downloaded a backup of ', strong(e.dspName ?? 'a DSP')],
-  'dsp.ai_support_hidden': (e) => ['hid AI Support from ', strong(e.dspName ?? 'a DSP')],
-  'dsp.ai_support_shown': (e) => ['showed AI Support to ', strong(e.dspName ?? 'a DSP')],
-  'dsp.code_changed': (e) => [
-    'gave ',
-    strong(e.dspName ?? 'a DSP'),
-    ' the short code ',
-    strong(e.detail.toUpperCase()),
+  'dsp.backup_requested': (e) => ['backed up ', dsp(e)],
+  'dsp.backup_downloaded': (e) => ['downloaded a backup of ', dsp(e)],
+  'dsp.ai_support_hidden': (e) => ['hid AI Support from ', dsp(e)],
+  'dsp.ai_support_shown': (e) => ['showed AI Support to ', dsp(e)],
+  'support.change_approved': (e) => [
+    'approved the change for AI Support ticket ',
+    strong(e.target ?? 'a ticket'),
   ],
+  'support.change_declined': (e) => [
+    'declined the change for AI Support ticket ',
+    strong(e.target ?? 'a ticket'),
+  ],
+  'support.resumed': (e) => ['resumed AI Support ticket ', strong(e.target ?? 'a ticket')],
+  'support.reopened': (e) => ['reopened AI Support ticket ', strong(e.target ?? 'a ticket')],
+  'support.browser_opened': (e) => [
+    'let AI Support see Dispatch as ',
+    strong(e.detail),
+    ' for ',
+    strong(e.target ?? 'a ticket'),
+  ],
+  'dsp.code_changed': (e) => ['gave ', dsp(e), ' the short code ', strong(e.detail.toUpperCase())],
+  'dsp.custom_id_changed': (e) => ['gave ', dsp(e), ' the custom ID ', strong(e.detail)],
   'dsp.settings_updated': () => ['updated DSP settings'],
   // A section of a DSP's Settings, by its label; its changes say what each field became.
   'settings.changed': (e) => ['changed ', strong(e.target ?? (e.detail || 'settings'))],
   'dsp.profile_completed': () => ['completed the DSP profile'],
+  'demo_request.deleted': (e) => ['deleted the demo request from ', strong(e.target ?? 'a DSP')],
+  'demo_request.replied': (e) => ['replied to the demo request from ', strong(e.target ?? 'a DSP')],
+  'demo_request.status_changed': (e) => [
+    'marked the demo request from ',
+    strong(e.target ?? 'a DSP'),
+    ' as ',
+    strong(demoStatus[e.detail] ?? e.detail),
+  ],
   'mail.retried': (e) => ['retried an email', ...(e.target ? [' to ', strong(e.target)] : [])],
   'mail.discarded': (e) => ['discarded an email', ...(e.target ? [' to ', strong(e.target)] : [])],
-  'dsp.created': (e) => ['created ', strong(e.dspName ?? 'a DSP')],
-  'dsp.removed': (e) => ['removed ', strong(e.dspName ?? 'a DSP')],
-  'dsp.restored': (e) => ['restored ', strong(e.dspName ?? 'a DSP')],
-  'dsp.suspended': (e) => ['disabled ', strong(e.dspName ?? 'a DSP')],
-  'dsp.resumed': (e) => ['enabled ', strong(e.dspName ?? 'a DSP')],
+  'dsp.created': (e) => ['created ', dsp(e)],
+  'dsp.setup_retried': (e) => [
+    'retried setting up ',
+    dsp(e),
+    ...(e.changes.some((change) => change.field === 'error') ? [', which failed again'] : []),
+  ],
+  'dsp.removed': (e) => ['removed ', dsp(e)],
+  'dsp.restored': (e) => ['restored ', dsp(e)],
+  'dsp.suspended': (e) => ['disabled ', dsp(e)],
+  'dsp.resumed': (e) => ['enabled ', dsp(e)],
   'dsp.deleted': (e) => ['deleted ', strong(e.detail || 'a DSP')],
   'audit.exported': () => ['exported the audit log'],
   'account.signed_in': () => ['signed in'],
+  'account.linked': (e) => ['linked their account to ', strong(e.target ?? 'a member')],
+  'account.unlinked': (e) => ['unlinked their account from ', strong(e.target ?? 'a member')],
+  'account.sign_in_failed': () => ['entered a wrong password'],
+  'account.locked_out': () => ['was locked out after too many sign-in attempts'],
+  'account.second_factor_locked': () => [
+    'was locked until a password reset, after too many wrong codes',
+  ],
+  'account.password_reset_requested': () => ['asked for a password reset link'],
   'account.password_changed': () => ['changed their password'],
   'account.password_reset': () => ['reset their password'],
   'account.passkey_added': () => ['added a passkey'],
@@ -167,6 +205,13 @@ const phrases: AuditPhrases = {
     e.detail === 'authenticator'
       ? 'verified their identity with an authenticator app'
       : 'verified their identity with a passkey',
+  ],
+  'account.second_factor_failed': (e) => [
+    e.detail === 'authenticator'
+      ? 'entered a wrong authenticator code'
+      : e.detail === 'passkey'
+        ? 'was refused with a passkey'
+        : 'entered a wrong recovery code',
   ],
   'account.recovery_codes_created': () => ['created new recovery codes'],
   'account.recovery_code_used': () => ['used a recovery code'],
@@ -196,6 +241,10 @@ export const facts = new Set([
   'automatic',
   'reason',
   'openUntil',
+  'login',
+  'error',
+  'verified',
+  'ticket',
 ]);
 const fact = (event: AuditEvent, field: string) =>
   event.changes.find((change) => change.field === field)?.to ?? '';
@@ -238,6 +287,7 @@ const failures: Record<string, (provider: string) => string> = {
 };
 // These sentences already say what `detail` holds.
 const spoken = new Set([
+  'demo_request.status_changed',
   'role.created',
   'role.updated',
   'role.deleted',
@@ -255,6 +305,7 @@ const spoken = new Set([
   'dsp.owner_view_opened',
   'dsp.support_visibility_changed',
   'dsp.code_changed',
+  'dsp.custom_id_changed',
   'dsp.feature_enabled',
   'dsp.feature_disabled',
   'dsp.feature_hidden',
@@ -262,6 +313,7 @@ const spoken = new Set([
   'dsp.feature_beta',
   'dsp.ai_support_hidden',
   'dsp.ai_support_shown',
+  'support.browser_opened',
   'settings.changed',
 ]);
 export const isSpoken = (action: string) =>
@@ -293,6 +345,7 @@ const fields: Record<string, string> = {
   collection: 'Collects',
   cadence: 'Repeats',
   interval: 'Every',
+  backupRules: 'Rules',
   time: 'Time',
   enabled: 'Status',
   cause: 'With',
@@ -318,18 +371,39 @@ function ownerValue(field: string, value: string) {
   return undefined;
 }
 export function changeValue(field: string, value: string) {
-  if (field === 'permission') return permissionLabels[value as Permission] ?? title(value);
+  if (field === 'permission') return platformPermissionLabel(value) ?? title(value);
   if (field === 'enabled') return value === 'true' ? 'On' : 'Off';
   if (field === 'collection')
     return scheduleLabel(value) ?? ownerValue(field, value) ?? title(value);
   if (field === 'cadence') return title(value);
   if (field === 'interval') return `${value} min`;
+  if (field === 'backupRules') return backupRulesText(value);
   const read = ownerValue(field, value);
   if (read !== undefined) return read;
   if (field === 'time' && /^\d{2}:\d{2}$/.test(value)) return clockTime(value);
   if (field === 'expires' && value !== 'never') return calendarDay(value);
   return value;
 }
+// A DSP's backup rules as the log keeps them, each as the Backups tab reads it.
+function backupRulesText(value: string) {
+  const rules = JSON.parse(value) as BackupRuleInput[];
+  return rules
+    .map((rule) => {
+      const without = rule.skipped.map(backupContent);
+      const left = without.length ? `, without ${without.join(', ')}` : '';
+      return `${ruleText(rule)}, ${keepText(rule).toLowerCase()}${left}`;
+    })
+    .join('; ');
+}
+// What a backup can leave out, as its Backups tab names it.
+const backupContent = (id: string) =>
+  id === 'logins'
+    ? 'saved logins'
+    : id === 'pictures'
+      ? 'pictures'
+      : id.startsWith('feature.')
+        ? featureLabel(id.slice('feature.'.length))
+        : (connectionName(id) ?? id);
 export function changeText(change: AuditChange) {
   const value = (side: string | null) => (side === null ? '' : changeValue(change.field, side));
   if (change.field === 'permission')
@@ -361,6 +435,7 @@ export function notes(event: AuditEvent, platform: boolean): string[] {
         ]
       : []),
     ...(event.action === 'collection.retrying' ? ['Retrying'] : []),
+    ...(event.action === 'dsp.linked_view_opened' ? ['Platform owner access'] : []),
     ...(event.action === 'collection.failed' && Number.parseInt(fact(event, 'attempt')) > 1
       ? [`After ${Number.parseInt(fact(event, 'attempt'))} attempts`]
       : []),

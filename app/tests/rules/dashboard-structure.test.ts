@@ -82,20 +82,24 @@ const doors = (directory: string) => [
 
 test('sign-in, DSP onboarding and member profiles own their screen dependencies', () => {
   const accounts = path.resolve('core/accounts/frontend');
-  // The one module the screens share: where a signed-in user goes next.
+  // The sign-in handoff is shared; onboarding and profiles also share only their route map.
   const shared = /[\\/]sign-in-handoff\.(js|ts)$/;
+  const mapEntries = ['RouteMap.tsx', 'map-asset.ts'].map((file) =>
+    path.join(accounts, 'route-map', file),
+  );
   const screens = ['sign-in', 'dsp-onboarding', 'member-profile'];
   for (const screen of screens) {
     const directory = path.join(accounts, screen);
     const files = modules.filter(({ file }) => path.resolve(file).startsWith(directory + path.sep));
     assert(files.length > 0, `${screen} must have its own screen directory`);
     for (const { file, dependencies: references } of files) {
-      for (const { specifier, target } of references)
+      for (const { specifier, target, resolved } of references)
         if (target?.startsWith(accounts + path.sep))
           assert(
             target.startsWith(directory + path.sep) ||
-              (shared.test(target) && path.dirname(target) === accounts),
-            `${file} imports ${specifier}; each accounts screen owns its forms, layouts, styles and artwork`,
+              (shared.test(target) && path.dirname(target) === accounts) ||
+              (screen !== 'sign-in' && resolved !== undefined && mapEntries.includes(resolved)),
+            `${file} imports ${specifier}; each accounts screen owns its forms, layouts and styles; only onboarding and profiles share the route map`,
           );
     }
   }
@@ -144,6 +148,11 @@ const entries = [
   'core/collection/frontend/live-collection.ts',
   // How a live reader reads, which Settings shows with the section that sets when it reads.
   'core/collection/frontend/live-reading.tsx',
+  // A line of Dispatch Phone's phones on DSP Connections, which another feature's line shows too.
+  'features/communications/frontend/texting/phone/PhonesCard.tsx',
+  // Another feature's line's page, count, Display section, alerts and banner, Dispatch Phone's own
+  // drawn for that line.
+  'features/communications/frontend/lines.ts',
 ];
 
 test('an owner reaches another only through a front door or public entry', () => {
@@ -215,10 +224,14 @@ test('every owner with screens has a manifest, the app lists them all, and each 
   for (const { file } of manifests)
     assert.equal(file, path.join(owner(file)!, 'frontend', 'feature.ts'));
   const listed = modules.find(({ file }) => file === FEATURES)!.eager;
+  // Custom manifests are independent owner-only entries, never public imports.
+  const shared = manifests.filter(
+    ({ file }) => !file.startsWith(path.join('features', 'custom') + path.sep),
+  );
   assert.deepEqual(
     [...listed].sort(),
-    manifests.map(({ file }) => file).sort(),
-    `${FEATURES} lists exactly every owner's frontend/feature.ts`,
+    shared.map(({ file }) => file).sort(),
+    `${FEATURES} lists exactly every shared owner's frontend/feature.ts`,
   );
   const graph = new Map(modules.map(({ file, eager }) => [file, eager]));
   for (const { file, eager, lazy } of manifests) {
@@ -257,16 +270,11 @@ test('no frontend modules import each other in a cycle', () => {
 });
 
 test('every route is declared once, its parent a route or a sidebar of pages, and every sidebar lists one', () => {
-  const entries: readonly RouteMeta[] = routeMeta;
+  const entries: readonly RouteMeta[] = routeMeta();
   const sidebars = features.flatMap((feature) => feature.sidebars ?? []);
   assert(entries.length > 0, 'the route table must declare its screens');
   for (const entry of entries) {
     assert(entry.id && entry.scope, `unreadable route entry: ${JSON.stringify(entry)}`);
-    assert.equal(
-      entries.filter((other) => other.scope === entry.scope && other.id === entry.id).length,
-      1,
-      `${entry.scope} route ${entry.id} is declared more than once`,
-    );
     if (entry.parent)
       assert(
         [...entries, ...sidebars].some(

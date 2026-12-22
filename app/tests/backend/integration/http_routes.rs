@@ -34,9 +34,16 @@ const OUTSIDE_THE_API: &[&str] = &[
     // signature, made with the app's signing secret, which the feature checks before anything.
     "/slack/events",
     "/slack/interactions",
+    // The public site's own requests for a demo, which no page of Dispatch's sends: each must
+    // carry the site's signature, made with the secret the two share, checked before anything.
+    "/demo-requests",
+    // The mail Worker's own: each answer to an owner's reply to one of those requests, signed
+    // with the secret the platform sends mail through the Worker with.
+    "/demo-replies",
     // The image of someone's initials, which Slack fetches to show beside a message they sent:
     // two letters, and nothing a session or a DSP holds.
     "/communications/initials/1/{name}",
+    "/dispatch-phone/initials/1/{name}",
 ];
 
 /// Every owner that registers routes, with the folder its `tests/api/routes.txt` is in: each
@@ -74,7 +81,7 @@ fn owners() -> Vec<(String, Vec<Route>)> {
         registry
             .features
             .iter()
-            .map(|feature| (format!("features/{}", feature.name), (feature.routes)())),
+            .map(|feature| (feature.directory(), (feature.routes)())),
     );
     owners
 }

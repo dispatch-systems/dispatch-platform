@@ -14,6 +14,7 @@ export { Modal } from './Modal.js';
 export { PageBadge } from './PageBadge.js';
 export { Pagination } from './Pagination.js';
 export { Popover, openContextMenu } from './Popover.js';
+export { SaveChangesDialog } from './SaveChangesDialog.js';
 export { SearchInput } from './SearchInput.js';
 export { SidebarHead } from './SidebarHead.js';
 export { RecoveryCodes } from './RecoveryCodes.js';
@@ -29,5 +30,7 @@ export {
 } from './useDataTable.js';
 export { useFocusTrap } from './useFocusTrap.js';
 export { ViewSwitch, type ViewOption } from './ViewSwitch.js';
+export { useKeptView } from './useKeptView.js';
+export { useNarrow } from './useNarrow.js';
 
 export { PageBoundary } from './PageBoundary.js';

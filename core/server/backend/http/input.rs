@@ -9,6 +9,9 @@ use axum::{
 use serde_json::{Value, json};
 
 #[derive(Clone)]
+pub(super) struct FeatureOwner(pub &'static str);
+
+#[derive(Clone)]
 pub struct Input {
     pub path: String,
     pub method: Method,
@@ -18,6 +21,8 @@ pub struct Input {
     pub ip: String,
     /// Which of the server's addresses the request came to.
     pub site: crate::foundation::config::Site,
+    /// Assigned by the registered route, never by a request header.
+    pub(super) owner: Option<&'static str>,
     pub trace: crate::foundation::observability::RequestTrace,
     // The registered pattern, whose `{name}` segments name the path parameters.
     pub(super) pattern: &'static str,
@@ -44,37 +49,19 @@ impl Input {
             .map_or("", |(_, segment)| segment)
     }
     pub fn session_token(&self, development: bool) -> &str {
-        let prefix = if development {
-            "dispatch_session="
-        } else {
-            "__Host-dispatch_session="
-        };
-        let mut values = self
-            .headers
-            .get_all("cookie")
-            .iter()
-            .filter_map(|header| header.to_str().ok())
-            .flat_map(|header| header.split(';'))
-            .map(str::trim)
-            .filter_map(|part| part.strip_prefix(prefix));
-        let first = values.next().unwrap_or("");
-        if values.next().is_some() { "" } else { first }
+        self.only_cookie("dispatch_session", development)
+    }
+    /// The browser's cookie of the accounts it has signed in to (`accounts::known_browsers`).
+    pub fn known_browser(&self, development: bool) -> &str {
+        self.only_cookie("dispatch_browser", development)
     }
     /// A support investigation's separate, read-only identity. Duplicate cookies are refused.
     pub fn support_read_token(&self, development: bool) -> &str {
-        let prefix = if development {
-            "dispatch_support_read="
-        } else {
-            "__Host-dispatch_support_read="
-        };
-        let mut values = self
-            .headers
-            .get_all("cookie")
-            .iter()
-            .filter_map(|header| header.to_str().ok())
-            .flat_map(|header| header.split(';'))
-            .map(str::trim)
-            .filter_map(|part| part.strip_prefix(prefix));
+        self.only_cookie("dispatch_support_read", development)
+    }
+    /// The value of the one cookie called `name`: empty when there is none, or more than one.
+    fn only_cookie(&self, name: &'static str, development: bool) -> &str {
+        let mut values = cookies(&self.headers, name, development);
         let first = values.next().unwrap_or("");
         if values.next().is_some() { "" } else { first }
     }
@@ -84,6 +71,10 @@ impl Input {
         config: &crate::foundation::config::Config,
     ) -> Result<Option<&str>> {
         crate::accounts::browser::token(&self.headers, config)
+    }
+    /// An agent's session on Dev, refused as an observation one is when malformed.
+    pub fn agent_token(&self, config: &crate::foundation::config::Config) -> Result<Option<&str>> {
+        crate::accounts::browser::write_token(&self.headers, config)
     }
 }
 
@@ -99,16 +90,26 @@ enum Payload {
     Download(String, String, Option<u64>, axum::body::Body),
     /// A picture the page shows, with its content type.
     Picture(String, Bytes),
+    /// A frame's page, as `Frame::page` made it.
+    Frame(Response),
 }
 
 pub struct Reply {
     value: Payload,
     status: u16,
-    cookie: Option<String>,
+    cookies: Vec<String>,
     /// Whether the browser keeps it: see [`Reply::kept`].
     kept: bool,
 }
 impl Reply {
+    fn new(value: Payload, status: u16) -> Self {
+        Self {
+            value,
+            status,
+            cookies: Vec::new(),
+            kept: false,
+        }
+    }
     pub fn json(value: Value) -> Self {
         Self::status(value, 200)
     }
@@ -117,41 +118,22 @@ impl Reply {
         Self::of_status(value, 200)
     }
     pub fn of_status<T: serde::Serialize>(value: &T, status: u16) -> Result<Self> {
-        Ok(Self {
-            value: Payload::Encoded(Bytes::from(serde_json::to_vec(value)?)),
-            status,
-            cookie: None,
-            kept: false,
-        })
+        let encoded = Bytes::from(serde_json::to_vec(value)?);
+        Ok(Self::new(Payload::Encoded(encoded), status))
     }
     pub fn ok() -> Self {
         Self::json(json!({"ok":true}))
     }
     pub fn status(value: Value, status: u16) -> Self {
-        Self {
-            value: Payload::Value(value),
-            status,
-            cookie: None,
-            kept: false,
-        }
+        Self::new(Payload::Value(value), status)
     }
     /// JSON already serialized by a trusted response producer, never raw request input.
     pub fn encoded(value: Bytes) -> Self {
-        Self {
-            value: Payload::Encoded(value),
-            status: 200,
-            cookie: None,
-            kept: false,
-        }
+        Self::new(Payload::Encoded(value), 200)
     }
     /// A document made by the server, never request input, that a client saves as `name`.
     pub fn file(content_type: &'static str, name: &'static str, body: String) -> Self {
-        Self {
-            value: Payload::File(content_type, name, body),
-            status: 200,
-            cookie: None,
-            kept: false,
-        }
+        Self::new(Payload::File(content_type, name, body), 200)
     }
     /// A file a client saves as `name`, streamed as `body` arrives: of `content_type`, and
     /// `length` bytes when that is known.
@@ -161,59 +143,36 @@ impl Reply {
         length: Option<u64>,
         body: axum::body::Body,
     ) -> Self {
-        Self {
-            value: Payload::Download(content_type.to_owned(), name.to_owned(), length, body),
-            status: 200,
-            cookie: None,
-            kept: false,
-        }
+        let payload = Payload::Download(content_type.to_owned(), name.to_owned(), length, body);
+        Self::new(payload, 200)
     }
     /// A picture of `content_type` for the page to show, which the browser keeps: its address
     /// names the version, so a new picture comes at a new one. Kept apart for each view of a
     /// DSP, since the view decides who may see it.
     pub fn picture(content_type: &str, body: Bytes) -> Self {
-        Self {
-            value: Payload::Picture(content_type.to_owned(), body),
-            status: 200,
-            cookie: None,
-            kept: false,
-        }
+        Self::new(Payload::Picture(content_type.to_owned(), body), 200)
+    }
+    /// A frame's page, under its own rules.
+    pub(super) fn frame(page: Response) -> Self {
+        Self::new(Payload::Frame(page), 200)
     }
     /// A `302 Found` to `location`, which the server built from what it validated.
     pub fn redirect(location: String) -> Self {
-        Self {
-            value: Payload::Redirect(location),
-            status: 302,
-            cookie: None,
-            kept: false,
-        }
+        Self::new(Payload::Redirect(location), 302)
     }
     /// `{"ok":true}` that also starts the browser's session.
     pub fn signed_in(raw: &str, development: bool, lifetime: SessionLifetime) -> Self {
-        let secure = if development { "" } else { "; Secure" };
-        let name = if development {
-            "dispatch_session"
-        } else {
-            "__Host-dispatch_session"
-        };
-        Self::ok().cookie(format!(
-            "{name}={raw}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{secure}",
-            lifetime.seconds()
-        ))
+        Self::ok().cookie(session_cookie(raw, lifetime.seconds(), development))
     }
-    /// `{"ok":true}` that also ends the browser's session.
-    pub fn signed_out(development: bool) -> Self {
-        let (name, secure) = if development {
-            ("dispatch_session", "")
-        } else {
-            ("__Host-dispatch_session", "; Secure")
-        };
-        Self::ok().cookie(format!(
-            "{name}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}"
-        ))
+    /// `{"ok":true}` that also ends the browser's session, and an agent's on Dev.
+    pub fn signed_out(config: &crate::foundation::config::Config) -> Self {
+        Self::ok()
+            .cookie(session_cookie("", 0, config.development))
+            .cookie(crate::accounts::browser::expire_agent(config))
     }
+    /// Sets `cookie`, beside any other this reply sets.
     pub fn cookie(mut self, cookie: String) -> Self {
-        self.cookie = Some(cookie);
+        self.cookies.push(cookie);
         self
     }
     /// Kept by the browser, as its address names the version of what it answers, so another
@@ -280,11 +239,12 @@ impl IntoResponse for Reply {
                 body,
             )
                 .into_response(),
+            Payload::Frame(page) => page,
         };
-        if let Some(cookie) = self.cookie
-            && let Ok(value) = cookie.parse()
-        {
-            response.headers_mut().insert("set-cookie", value);
+        for cookie in self.cookies {
+            if let Ok(value) = cookie.parse() {
+                response.headers_mut().append("set-cookie", value);
+            }
         }
         if self.kept {
             let headers = response.headers_mut();
@@ -299,6 +259,45 @@ impl IntoResponse for Reply {
         }
         response
     }
+}
+
+/// A cookie's name in the browser: outside development, `__Host-` keeps it to this address.
+fn cookie_name(name: &str, development: bool) -> String {
+    if development {
+        name.to_owned()
+    } else {
+        format!("__Host-{name}")
+    }
+}
+/// The value of each cookie called `name` that the request sent.
+pub(super) fn cookies<'a>(
+    headers: &'a HeaderMap,
+    name: &'static str,
+    development: bool,
+) -> impl Iterator<Item = &'a str> {
+    let prefix = format!("{}=", cookie_name(name, development));
+    headers
+        .get_all("cookie")
+        .iter()
+        .filter_map(|header| header.to_str().ok())
+        .flat_map(|header| header.split(';'))
+        .map(str::trim)
+        .filter_map(move |part| part.strip_prefix(prefix.as_str()))
+}
+/// The browser's session cookie, holding `raw` for `seconds`; outside development it is
+/// sent over HTTPS alone.
+fn session_cookie(raw: &str, seconds: i64, development: bool) -> String {
+    let name = cookie_name("dispatch_session", development);
+    let secure = if development { "" } else { "; Secure" };
+    format!("{name}={raw}; Path=/; HttpOnly; SameSite=Strict; Max-Age={seconds}{secure}")
+}
+
+/// The browser's cookie of the accounts it has signed in to, `value`, kept for 400 days, as
+/// long as browsers keep any; outside development it is sent over HTTPS alone.
+pub fn known_browser_cookie(value: &str, development: bool) -> String {
+    let name = cookie_name("dispatch_browser", development);
+    let secure = if development { "" } else { "; Secure" };
+    format!("{name}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=34560000{secure}")
 }
 
 /// `Content-Disposition` for saving a file as `name`: a plain ASCII name for any client, and

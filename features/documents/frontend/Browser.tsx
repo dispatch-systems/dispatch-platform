@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useSettled } from '../../../core/shell/frontend/runtime/useSettled.js';
 import {
   ExternalLink,
   FileUp,
@@ -17,6 +18,7 @@ import {
   Empty,
   Popover,
   SearchInput,
+  useKeptView,
   ViewSwitch,
   type ViewOption,
 } from '../../../core/shell/frontend/ui/index.js';
@@ -44,7 +46,6 @@ import {
   shown,
   trails,
   useFolder,
-  useSettled,
   type Asked,
   type Filter,
   type Layout,
@@ -79,9 +80,7 @@ export function Browser({
   const [search, setSearch] = useState('');
   const query = useSettled(search);
   const [filter, setFilter] = useState<Filter>('all');
-  const [layout, setLayout] = useState<Layout>(() =>
-    localStorage.getItem(LAYOUT) === 'list' ? 'list' : 'grid',
-  );
+  const [layout, choose] = useKeptView(LAYOUT, LAYOUTS, 'grid');
   const listing = useDocumentsFolder(folder, query);
   const [asked, ask] = useState<Asked>();
   const { perform, notify } = useFeedback();
@@ -110,10 +109,6 @@ export function Browser({
     if (listing.error) overviewChanged();
   }, [listing.error, overviewChanged]);
   useEffect(() => setSearch(''), [folder]);
-  const choose = (next: Layout) => {
-    setLayout(next);
-    localStorage.setItem(LAYOUT, next);
-  };
   // Until the folder comes, the last one shown stays, under the folder's own path.
   const at = read ?? listing.stale;
   const coming = !read && !listing.error && Boolean(at);
@@ -273,7 +268,7 @@ export function Browser({
         </div>
         <div className="heading-actions">
           <a
-            className="documents-link-button"
+            className="link-button documents-link-button"
             href={read?.url ?? connection.folderUrl}
             target="_blank"
             rel="noreferrer"
@@ -283,7 +278,7 @@ export function Browser({
           </a>
           <Popover
             className="row-menu documents-upload"
-            triggerClassName="documents-link-button"
+            triggerClassName="link-button documents-link-button"
             label="Upload"
             trigger={
               <>

@@ -2,7 +2,7 @@
 //! while holding State's transition read lock. Unknown writes advance the global
 //! revision; a write on a DSP's route evicts that DSP's scopes and those every DSP shares;
 //! reviewed writes evict the scopes that depend on their changed data.
-use crate::{Error, Result, manifest::registry};
+use crate::{Result, manifest::registry};
 use serde::Serialize;
 use std::any::Any;
 use std::{
@@ -10,50 +10,6 @@ use std::{
     sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
-
-/// Identical expensive reads take turns before entering the database pool. The next
-/// reader checks authorization and the cache again, so neither credentials nor errors
-/// are shared. Keep the turn inside the database closure if its caller is cancelled.
-pub struct ReadTurns {
-    keys: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
-    slots: Arc<tokio::sync::Semaphore>,
-}
-pub struct ReadTurn {
-    _slot: tokio::sync::OwnedSemaphorePermit,
-    _lock: tokio::sync::OwnedMutexGuard<()>,
-}
-impl Default for ReadTurns {
-    fn default() -> Self {
-        Self {
-            keys: Mutex::new(HashMap::new()),
-            slots: Arc::new(tokio::sync::Semaphore::new(64)),
-        }
-    }
-}
-impl ReadTurns {
-    pub async fn enter(&self, key: String) -> Result<ReadTurn> {
-        let busy = || Error::new("platform_busy", 503);
-        let slot = self.slots.clone().try_acquire_owned().map_err(|_| busy())?;
-        let lock = {
-            let mut keys = self.keys.lock().map_err(|_| busy())?;
-            keys.retain(|_, lock| lock.strong_count() > 0);
-            if let Some(lock) = keys.get(&key).and_then(Weak::upgrade) {
-                lock
-            } else {
-                let lock = Arc::new(tokio::sync::Mutex::new(()));
-                keys.insert(key, Arc::downgrade(&lock));
-                lock
-            }
-        };
-        let lock = tokio::time::timeout(Duration::from_secs(15), lock.lock_owned())
-            .await
-            .map_err(|_| busy())?;
-        Ok(ReadTurn {
-            _slot: slot,
-            _lock: lock,
-        })
-    }
-}
 
 struct Entry {
     key: String,
@@ -66,7 +22,7 @@ struct Entry {
 }
 /// A cached read: what it reads, named by the id its dependencies are declared under
 /// (`Cached`), and for which DSP. The DSP listings are every DSP's at once.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Scope {
     read: &'static str,
     dsp: Option<String>,
@@ -127,6 +83,16 @@ pub const DOMAINS: &[DataDomain] = &[
     DataDomain::SCHEDULES,
     DataDomain::DRIVERS,
 ];
+
+/// A reviewed preparation's proof about every input to every PEOPLE read, including
+/// identity, activity, workdays, matching decisions, settings and source availability.
+/// Uncertainty must remain `MayChange`; unchanged counts or directory JSON are insufficient.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PeopleImpact {
+    #[default]
+    MayChange,
+    Unchanged,
+}
 
 /// Which writes evict a cached read, as an owner that knows of the dependency declares it.
 /// A read is evicted by a write any of its declarations names.
@@ -192,9 +158,41 @@ const KEPT: usize = 64 * 1024 * 1024;
 const LARGEST: usize = 16 * 1024 * 1024;
 /// The most results the read cache keeps.
 const ENTRIES: usize = 256;
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct SharedRead {
+    scope: Scope,
+    key: String,
+    revision: u64,
+}
+#[derive(Default)]
+struct SharedValue(Mutex<Option<Box<dyn Any + Send>>>);
+impl SharedValue {
+    fn read<T: Send + Sync + 'static>(
+        &self,
+        load: impl FnOnce() -> Result<Arc<T>>,
+    ) -> Result<Arc<T>> {
+        let mut shared = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(value) = shared
+            .as_ref()
+            .and_then(|value| value.downcast_ref::<Arc<T>>())
+        {
+            return Ok(value.clone());
+        }
+        let value = load()?;
+        // Joined readers retain this result even if the bounded cache rejects or evicts it.
+        // Only their strong handles keep it alive; errors and panics leave nothing to share.
+        *shared = Some(Box::new(value.clone()));
+        Ok(value)
+    }
+}
 #[derive(Default)]
 pub struct ReadCache {
     entries: Mutex<VecDeque<Entry>>,
+    /// Only live shared calculations retain a turn; a later miss can retry an error or panic.
+    making: Mutex<HashMap<SharedRead, Weak<SharedValue>>>,
 }
 impl ReadCache {
     /// Keep one immutable derived result when pages need different slices of it.
@@ -206,22 +204,71 @@ impl ReadCache {
         revision: u64,
         load: impl FnOnce() -> Result<T>,
     ) -> Result<Arc<T>> {
-        self.read_sized(
-            scope,
-            key,
-            revision,
-            || Ok(Arc::new(load()?)),
-            |value| Ok(serde_json::to_vec(value.as_ref())?.len().saturating_mul(2)),
-        )
+        self.shared_sized(scope, key, revision, load, |value| {
+            Ok(serde_json::to_vec(value)?.len().saturating_mul(2))
+        })
     }
-    /// Call under the transition write lock, before the first mutation. Evict on
+    /// `shared`, for what is never sent as it is kept: `size` estimates its bytes.
+    pub fn shared_sized<T: Send + Sync + 'static>(
+        &self,
+        scope: Scope,
+        key: String,
+        revision: u64,
+        load: impl FnOnce() -> Result<T>,
+        size: impl FnOnce(&T) -> Result<usize>,
+    ) -> Result<Arc<T>> {
+        if let Some(value) = self.cached(&scope, &key, revision) {
+            return Ok(value);
+        }
+        let making = self.begin_shared(SharedRead {
+            scope: scope.clone(),
+            key: key.clone(),
+            revision,
+        });
+        making.read(|| {
+            self.read_sized(
+                scope,
+                key,
+                revision,
+                || Ok(Arc::new(load()?)),
+                |value| size(value),
+            )
+        })
+    }
+    /// Join before waiting: every joined reader holds the same in-flight value alive.
+    fn begin_shared(&self, named: SharedRead) -> Arc<SharedValue> {
+        let mut keys = self
+            .making
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        keys.retain(|_, value| value.strong_count() > 0);
+        match keys.get(&named).and_then(Weak::upgrade) {
+            Some(value) => value,
+            None => {
+                let value = Arc::new(SharedValue::default());
+                keys.insert(named, Arc::downgrade(&value));
+                value
+            }
+        }
+    }
+    /// Call under the exclusive transition: before an ordinary write, or after a live
+    /// staging commit has drained concurrent readers, before its notification. Evict on
     /// errors too: a later database may fail after an earlier one committed.
     pub fn invalidate_tenant(&self, dsp: &str, domain: DataDomain) {
+        self.invalidate_prepared(dsp, domain, PeopleImpact::MayChange);
+    }
+    /// Only State's prepared write may preserve the proved tenant's PEOPLE scope. Global
+    /// scopes and all other reads retain the same dependency predicate.
+    pub(crate) fn invalidate_prepared(&self, dsp: &str, domain: DataDomain, people: PeopleImpact) {
         if let Ok(mut entries) = self.entries.lock() {
             entries.retain(|entry| {
                 let scope = &entry.scope;
-                !(scope.dsp.as_deref().is_none_or(|tenant| tenant == dsp)
-                    && evicts(scope.read, domain))
+                let unchanged = people == PeopleImpact::Unchanged
+                    && scope.read == PEOPLE
+                    && scope.dsp.as_deref() == Some(dsp);
+                unchanged
+                    || !(scope.dsp.as_deref().is_none_or(|tenant| tenant == dsp)
+                        && evicts(scope.read, domain))
             });
         }
     }
@@ -271,6 +318,30 @@ impl ReadCache {
             |bytes| Ok(bytes.len()),
         )
     }
+    /// A hit needs no per-key turn or allocation. Hold the cache mutex only for its lookup.
+    fn cached<T: Clone + Send + 'static>(
+        &self,
+        scope: &Scope,
+        key: &str,
+        revision: u64,
+    ) -> Option<T> {
+        if let Ok(mut entries) = self.entries.lock() {
+            let now = Instant::now();
+            entries.retain(|entry| entry.revision == revision && entry.until > now);
+            if let Some(index) = entries
+                .iter()
+                .position(|entry| entry.key == key && &entry.scope == scope)
+            {
+                let entry = entries.remove(index).unwrap();
+                let result = entry.value.downcast_ref::<T>().cloned();
+                entries.push_back(entry);
+                if let Some(result) = result {
+                    return Some(result);
+                }
+            }
+        }
+        None
+    }
     fn read_sized<T: Clone + Send + 'static>(
         &self,
         scope: Scope,
@@ -279,21 +350,8 @@ impl ReadCache {
         load: impl FnOnce() -> Result<T>,
         size: impl FnOnce(&T) -> Result<usize>,
     ) -> Result<T> {
-        // Do not serialize unrelated readers behind an expensive calculation.
-        if let Ok(mut entries) = self.entries.lock() {
-            let now = Instant::now();
-            entries.retain(|entry| entry.revision == revision && entry.until > now);
-            if let Some(index) = entries
-                .iter()
-                .position(|entry| entry.key == key && entry.scope == scope)
-            {
-                let entry = entries.remove(index).unwrap();
-                let result = entry.value.downcast_ref::<T>().cloned();
-                entries.push_back(entry);
-                if let Some(result) = result {
-                    return Ok(result);
-                }
-            }
+        if let Some(value) = self.cached(&scope, &key, revision) {
+            return Ok(value);
         }
         let value = load()?;
         let bytes = size(&value)?;

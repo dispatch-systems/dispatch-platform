@@ -2,15 +2,19 @@
 //! read in a database of its own beside historical route data (`routelive`); emptied as a new day
 //! starts, and saved into historical route data as one of the day's reads. A feature reading routes
 //! live keeps its reads here.
+mod people_impact;
+
+use people_impact::people_impact;
+
 use super::{
     ADAPTER_VERSION, COLLECTION, DOMAIN, RoutesStore,
     publishing::{
-        Writes, prune_itineraries, prune_itinerary, prune_routes, write_assigned, write_itinerary,
-        write_raw, write_routes, write_shared,
+        DriverWrite, Writes, route_id, shared, shared_row, tasks, write_itinerary, write_raw,
+        write_routes, write_shared,
     },
     saving,
     scope::{day_allowed, day_request, routes_day, routes_today},
-    shaping::{PreparedItinerary, Shaper, gzip},
+    shaping::{PreparedItinerary, PreparedResponse, Shaper, list_text, prepare_lists, text},
     staging::blocking,
     storage::stored_capture,
     work_phones::{PHONES_SINCE, Stored},
@@ -24,6 +28,7 @@ use dispatch_core::{
         Counts,
         events::{self, PeopleChanged},
     },
+    server::cache::PeopleImpact,
 };
 use dispatch_cortex::{
     self as cortex,
@@ -31,6 +36,7 @@ use dispatch_cortex::{
 };
 use dispatch_routes_contract::RouteDataChanged;
 use rusqlite::params;
+use serde_json::Value;
 use std::sync::Arc;
 
 /// What keeping a live read counted, for its record: the itineraries it listed, and the rows it
@@ -68,7 +74,7 @@ struct Kept {
 /// compressed as they're stored, and each itinerary's rows.
 struct Shaped {
     lists: Capture,
-    responses: Vec<(&'static str, usize, Vec<u8>)>,
+    responses: Vec<PreparedResponse>,
     itineraries: Vec<PreparedItinerary>,
 }
 impl Shaped {
@@ -91,17 +97,9 @@ impl Shaped {
             .into_iter()
             .map(|captured| shaper.shape(&captured))
             .collect::<Result<Vec<_>>>()?;
-        let mut responses = Vec::new();
-        for (name, list) in [
-            ("summaries", &capture.summaries),
-            ("route_summaries", &capture.route_summaries),
-        ] {
-            let body = serde_json::to_vec(list)?;
-            responses.push((name, body.len(), gzip(&body)?));
-        }
         Ok(Self {
+            responses: prepare_lists(&capture)?,
             lists: capture,
-            responses,
             itineraries,
         })
     }
@@ -159,17 +157,28 @@ pub async fn keep_live(
             })
             .await?;
         // Checked and shaped on a blocking thread, without the platform lock.
-        let mut shaped = tokio::task::spawn_blocking(move || Shaped::new(capture, &request))
+        let shaped = tokio::task::spawn_blocking(move || Shaped::new(capture, &request))
             .await
             .map_err(blocking("routes.keep_failed"))??;
-        let d = dsp.to_owned();
         let kept = state
-            .run_scoped(dsp, DOMAIN, move |db| {
-                on(db)?;
-                let current = db.connection_revision(&d, cortex::PROVIDER)? == Some(revision);
-                ensure(current, "connection_changed", 409)?;
-                keep(db, &d, &mut shaped)
-            })
+            .run_scoped_prepared(
+                dsp,
+                DOMAIN,
+                move |db, dsp| {
+                    on(db)?;
+                    let current = db.connection_revision(dsp, cortex::PROVIDER)? == Some(revision);
+                    ensure(current, "connection_changed", 409)?;
+                    day_allowed(
+                        Mode::Snapshot,
+                        &shaped.lists.scope.date,
+                        routes_today(db, dsp)?,
+                    )?;
+                    // Additional proof failures never turn an otherwise valid poll into an error.
+                    let impact = people_impact(db, dsp, &shaped).unwrap_or(PeopleImpact::MayChange);
+                    Ok((shaped, impact))
+                },
+                |db, dsp, mut shaped| keep(db, dsp, &mut shaped),
+            )
             .await?;
         if kept.named {
             events::publish(state, dsp, PeopleChanged).await;
@@ -181,6 +190,19 @@ pub async fn keep_live(
     })
     .await
 }
+
+/// The live store's one current publication. Inactive rows never identify its read; more than
+/// one active scope is ambiguous even though the database's uniqueness rule is per scope.
+fn held_publication(db: &Db) -> Result<Option<Value>> {
+    let rows = db.all(
+        "SELECT id,job_id,day,mode,station,service_area_id,provider,timezone,started_at,\
+         collected_at,adapter_version FROM route_publications WHERE active=1 LIMIT 2",
+        [],
+    )?;
+    ensure(rows.len() <= 1, "routes_capture_invalid", 502)?;
+    Ok(rows.into_iter().next())
+}
+
 /// Keeps a shaped read in the DSP's live route data in place, in one transaction, answering what
 /// it did: each of its itineraries that shows no work phone keeps the one the day's last read
 /// stored for it (`Stored`). Refuses a read of a day that isn't today as it's written, however long
@@ -192,11 +214,7 @@ fn keep(store: &Store, dsp: &str, read: &mut Shaped) -> Result<Kept> {
     let db = &*store.routes_live_db(dsp)?;
     let listed: Vec<String> = read.itineraries.iter().map(|i| i.id.clone()).collect();
     db.transaction(|| {
-        let held = db.one(
-            "SELECT id,day,station,service_area_id,provider,collected_at,adapter_version,\
-             (SELECT count(*) FROM itineraries) itineraries FROM route_publications",
-            [],
-        )?;
+        let held = held_publication(db)?;
         let same = held.as_ref().filter(|row| {
             (s(row, "day"), s(row, "station"), s(row, "service_area_id"), s(row, "provider"))
                 == (
@@ -220,7 +238,11 @@ fn keep(store: &Store, dsp: &str, read: &mut Shaped) -> Result<Kept> {
                     });
                 }
                 ensure(
-                    !listed.is_empty() || row["itineraries"] == 0,
+                    !listed.is_empty()
+                        || db.count(
+                            "SELECT count(*) FROM itineraries WHERE publication_id=?",
+                            [s(row, "id")],
+                        )? == 0,
                     "routes_capture_invalid",
                     502,
                 )?;
@@ -230,7 +252,11 @@ fn keep(store: &Store, dsp: &str, read: &mut Shaped) -> Result<Kept> {
                 (s(row, "id").to_owned(), unextracted)
             }
             None => {
-                if held.is_some() {
+                // Starting afresh clears the live store even when only inactive rows remain:
+                // their shared names must not carry into a new live day.
+                if held.is_some()
+                    || db.one("SELECT 1 FROM route_publications LIMIT 1", [])?.is_some()
+                {
                     empty(db)?;
                 }
                 let publication = crypto::id("routes")?;
@@ -273,8 +299,15 @@ fn keep(store: &Store, dsp: &str, read: &mut Shaped) -> Result<Kept> {
             &read.itineraries,
         )?;
         let mut raw = 0;
-        for (name, bytes, body) in &read.responses {
-            raw += write_raw(db, Writes::InPlace, &publication, name, *bytes, body)?;
+        for response in &read.responses {
+            raw += write_raw(
+                db,
+                Writes::InPlace,
+                &publication,
+                response.name,
+                response.bytes,
+                &response.body,
+            )?;
         }
         for itinerary in &read.itineraries {
             let name = format!("itinerary:{}", itinerary.id);
@@ -329,6 +362,133 @@ fn keep(store: &Store, dsp: &str, read: &mut Shaped) -> Result<Kept> {
         })
     })
 }
+/// Deletes the planned routes live route data's day holds that `routes` no longer lists. Answers
+/// the rows deleted.
+fn prune_routes(db: &Db, publication: &str, routes: &[Value]) -> Result<usize> {
+    let kept: Vec<String> = routes.iter().map(route_id).collect();
+    db.exec(
+        "DELETE FROM routes WHERE publication_id=?1 AND route_id NOT IN (SELECT value FROM json_each(?2))",
+        params![publication, serde_json::to_string(&kept)?],
+    )
+}
+/// What the route list sends of a driver it assigns: their phone and company come with their
+/// itinerary.
+const ASSIGNED_COLUMNS: &[&str] = &["first_name", "last_name", "initials", "person_type"];
+/// The drivers the provider's routes on the day's route list assign who have none of
+/// `itineraries`, the read's, written over the rows of the drivers live route data names where
+/// they changed, inside the caller's transaction: a driver assigned to a route is known before
+/// their itinerary is read, which names them from then on. Their work phone is left as it was:
+/// before a driver signs in, the list shows the last phone they had. Answers the rows written.
+fn write_assigned(
+    db: &Db,
+    day: &str,
+    provider: &str,
+    route_summaries: &Value,
+    itineraries: &[PreparedItinerary],
+) -> Result<usize> {
+    let mut upsert =
+        db.0.prepare_cached(&shared("drivers", "transporter_id", ASSIGNED_COLUMNS))?;
+    let mut written = 0;
+    for driver in assigned_drivers(provider, route_summaries, itineraries) {
+        written += upsert.execute(shared_row(Writes::InPlace, "", day, driver.sent()))?;
+    }
+    Ok(written)
+}
+
+/// In the same order as the route-list writer, including duplicate transporter records.
+/// The set avoids scanning every itinerary for every assigned driver.
+fn assigned_drivers(
+    provider: &str,
+    route_summaries: &Value,
+    itineraries: &[PreparedItinerary],
+) -> Vec<DriverWrite> {
+    let present: std::collections::BTreeSet<&str> = itineraries
+        .iter()
+        .map(|i| i.transporter_id.as_str())
+        .collect();
+    let routes = route_summaries["rmsRouteSummaries"].as_array();
+    let assigned: std::collections::BTreeSet<String> = routes
+        .into_iter()
+        .flatten()
+        .filter(|route| text(&route["companyId"]).as_deref() == Some(provider))
+        .flat_map(|route| route["transporters"].as_array().into_iter().flatten())
+        .filter_map(|transporter| text(&transporter["transporterId"]))
+        .filter(|id| !present.contains(id.as_str()))
+        .collect();
+    let mut drivers = Vec::new();
+    for person in route_summaries["transporters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let Some(id) = text(&person["transporterId"]).filter(|id| assigned.contains(id)) else {
+            continue;
+        };
+        drivers.push(DriverWrite::new(
+            id,
+            person,
+            vec![
+                text(&person["initials"]).into(),
+                list_text(&person["personType"]).into(),
+            ],
+        ));
+    }
+    drivers
+}
+/// Deletes what live route data's day holds of an itinerary that its read no longer does: stops
+/// and tasks gone from it, and breaks and unknown stops past their count. Answers the rows
+/// deleted.
+fn prune_itinerary(db: &Db, publication: &str, itinerary: &PreparedItinerary) -> Result<usize> {
+    let stops: Vec<&str> = itinerary.stops.iter().map(|s| s.id.as_str()).collect();
+    let tasks: Vec<&str> = tasks(itinerary).map(|(t, _)| t.id.as_str()).collect();
+    let planned = itinerary.breaks.iter().filter(|b| b.planned).count();
+    let taken = itinerary.breaks.len() - planned;
+    let id = &itinerary.id;
+    Ok(db.exec(
+        "DELETE FROM stops WHERE publication_id=?1 AND itinerary_id=?2 \
+         AND stop_id NOT IN (SELECT value FROM json_each(?3))",
+        params![publication, id, serde_json::to_string(&stops)?],
+    )? + db.exec(
+        "DELETE FROM tasks WHERE publication_id=?1 AND itinerary_id=?2 \
+         AND task_id NOT IN (SELECT value FROM json_each(?3))",
+        params![publication, id, serde_json::to_string(&tasks)?],
+    )? + db.exec(
+        "DELETE FROM breaks WHERE publication_id=?1 AND itinerary_id=?2 \
+         AND ordinal>=CASE planned WHEN 1 THEN ?4 ELSE ?3 END",
+        params![publication, id, taken as i64, planned as i64],
+    )? + db.exec(
+        "DELETE FROM unknown_stops WHERE publication_id=?1 AND itinerary_id=?2 AND ordinal>=?3",
+        params![publication, id, itinerary.unknown_stops.len() as i64],
+    )?)
+}
+/// Deletes the itineraries live route data's day holds that its read no longer lists, with every
+/// row and response of theirs. Answers the rows deleted.
+fn prune_itineraries(db: &Db, publication: &str, listed: &[String]) -> Result<usize> {
+    let listed = serde_json::to_string(listed)?;
+    let mut deleted = 0;
+    for table in [
+        "itineraries",
+        "stops",
+        "tasks",
+        "driver_days",
+        "breaks",
+        "unknown_stops",
+    ] {
+        deleted += db.exec(
+            &format!(
+                "DELETE FROM {table} WHERE publication_id=?1 \
+                 AND itinerary_id NOT IN (SELECT value FROM json_each(?2))"
+            ),
+            params![publication, listed],
+        )?;
+    }
+    deleted += db.exec(
+        "DELETE FROM route_raw WHERE publication_id=?1 AND name LIKE 'itinerary:%' \
+         AND substr(name,11) NOT IN (SELECT value FROM json_each(?2))",
+        params![publication, listed],
+    )?;
+    Ok(deleted)
+}
 /// Empties live route data, inside the caller's transaction: every read, driver and address.
 fn empty(db: &Db) -> Result<()> {
     for table in [
@@ -361,7 +521,7 @@ pub async fn clear_live(state: &Arc<State>, dsp: &str) -> Result<()> {
         ensure(db.feature_enabled(&d, COLLECTION)?, "routes_off", 409)?;
         let live = db.routes_live_db(&d)?;
         let held = live.transaction(|| {
-            let held = live.one("SELECT day FROM route_publications", [])?;
+            let held = held_publication(&live)?;
             empty(&live)?;
             Ok(held.map(|row| s(&row, "day").to_owned()))
         })?;
@@ -391,12 +551,7 @@ pub async fn save_live_day(state: &Arc<State>, dsp: &str) -> Result<Option<bool>
         .read(move |db| {
             ensure(db.feature_enabled(&d, COLLECTION)?, "routes_off", 409)?;
             let live = db.routes_live_db(&d)?;
-            let Some(row) = live.one(
-                "SELECT id,job_id,day,mode,station,service_area_id,provider,timezone,started_at,\
-                 collected_at FROM route_publications",
-                [],
-            )?
-            else {
+            let Some(row) = held_publication(&live)? else {
                 return Ok(None);
             };
             let mut capture = stored_capture(&live, &row)?;

@@ -30,6 +30,7 @@ const text = (id: string, minutes: number, sender: Sender | null = null): Messag
 const phone = (id: string, name: string): Sender => ({
   userId: null,
   phoneId: id,
+  automationId: null,
   name,
   code: null,
   photo: null,
@@ -73,6 +74,25 @@ test('texts two phones sent from their own apps minutes apart are a run under ea
   );
 });
 
+test('sender labels remember the last outgoing sender across replies, pauses and a day boundary', () => {
+  const [dispatch, station] = [phone('dispatch', 'Dispatch'), phone('station', 'Station')];
+  const days = runs(
+    [
+      text('first', 0, dispatch),
+      text('reply', 1),
+      text('again', 20, dispatch),
+      text('reply again', 21),
+      text('other phone', 22, station),
+      text('next day', 24 * 60, station),
+    ],
+    'America/Los_Angeles',
+  );
+  assert.deepEqual(
+    days.map((day) => day.runs.map((run) => run.sentBefore?.phoneId)),
+    [[undefined, 'dispatch', 'dispatch', 'dispatch', 'dispatch'], [undefined]],
+  );
+});
+
 test('the page shows pictures of the kinds browsers show, and offers others to download', () => {
   for (const kind of ['png', 'jpeg', 'gif', 'webp', 'avif']) assert.ok(isPhoto(`image/${kind}`));
   for (const kind of ['image/heic', 'image/heif', 'image/svg+xml', 'application/pdf'])
@@ -107,6 +127,11 @@ test('Send asks first once a teammate or the phone wrote what the page didn’t 
   // Typed on the phone itself, by the phone's name.
   replies.hold([...read, text('ok', 16, phone('phone_1', 'Dispatch 2'))]);
   assert.equal(replies.check(), 'Dispatch 2 just replied');
+  // An automation's text is nobody's answer.
+  replies.seen();
+  const reminder = { ...phone('', 'Shift reminder'), phoneId: null, automationId: 'auto_1' };
+  replies.hold([...read, text('You are on tomorrow', 17, reminder)]);
+  assert.equal(replies.check(), undefined);
   // A teammate without a name on their account.
   assert.equal(repliedText(text('ok', 17, { ...keisha, name: '' })), 'Someone just replied');
 });
@@ -128,4 +153,47 @@ test('a text that failed says why in a few words: the server’s codes worded, t
   // None, or a code the page doesn't know, says nothing beside Not sent.
   assert.equal(whyNotSent(null), '');
   assert.equal(whyNotSent('phones_something_new'), '');
+});
+
+test('a clipped run uses its actual origin sender, prior run and day, and keeps a continuing tail open', () => {
+  const original = text('origin', 0, phone('dispatch', 'Original name'));
+  const visible = [
+    text('middle', 1, phone('dispatch', 'Later name')),
+    text('last visible', 2, phone('dispatch', 'Later name')),
+  ];
+  const before = text('before origin', -1, phone('station', 'Station'));
+  const next = text('after selection', 3, phone('dispatch', 'Later name'));
+  const [day] = runs(
+    visible,
+    'America/Los_Angeles',
+    {
+      origin: original,
+      beforeOrigin: { ...before, groupId: null },
+      sentBeforeOrigin: before.sender,
+      firstDay: before,
+    },
+    {
+      previous: { ...original, groupId: null },
+      next: { ...next, groupId: null },
+      sentBefore: original.sender,
+    },
+  );
+  assert.equal(day!.at, before.at);
+  const run = day!.runs[0]!;
+  assert.equal(run.key, 'origin');
+  assert.equal(run.origin.sender!.name, 'Original name');
+  assert.equal(run.origin.at, original.at);
+  assert.equal(run.before!.id, 'before origin');
+  assert.equal(run.sentBefore!.phoneId, 'station');
+  assert.equal(run.continued, true);
+  assert.deepEqual(ids(run.messages), ['middle', 'last visible']);
+  // Full projected sender labels are origin-owned, while writer identity still groups by account/phone.
+  const laterRun = text('new run', 20, phone('dispatch', 'Later name'));
+  const [extended] = runs([...visible, laterRun], 'America/Los_Angeles', {
+    origin: original,
+    beforeOrigin: { ...before, groupId: null },
+    sentBeforeOrigin: before.sender,
+    firstDay: before,
+  });
+  assert.equal(extended!.runs[1]!.sentBefore!.name, 'Original name');
 });

@@ -2,6 +2,7 @@
 use super::{Scheduled, next_run, storage::ScheduleRow, timezone};
 use crate::{
     Error, Result,
+    accounts::Asker,
     collection::{
         api::{
             jobs::{JobKind, PublicJob},
@@ -36,7 +37,7 @@ impl Store {
     pub fn collect_now(
         &self,
         id: &str,
-        actor: &str,
+        actor: Asker<'_>,
         scheduled: Scheduled,
         value: &Value,
     ) -> Result<Vec<PublicJob>> {
@@ -92,16 +93,16 @@ impl Store {
                 })
                 .map(|(_, next_run)| next_run);
             if let Some(next_run) = next {
-                let deadline = next_run
-                    .and_then(|v| chrono::DateTime::parse_from_rfc3339(&v).ok())
-                    .map_or(0, |d| d.timestamp_millis());
+                let deadline = next_run.and_then(|at| crate::db::millis(&at)).unwrap_or(0);
                 deadlines.push((id, deadline));
             }
         }
         Ok(deadlines)
     }
     /// What the rule `row`'s pending run queues, unless that run was queued already, as when
-    /// the server stopped after queueing it and before moving the rule on.
+    /// the server stopped after queueing it and before moving the rule on. It waits while a
+    /// job from one of its providers is still to finish, so that one provider's collections
+    /// finish before another recurring batch of its enters the queue.
     fn due_requests(&self, id: &str, row: &ScheduleRow) -> Result<Vec<(String, Provider, Value)>> {
         let pending = row.next_run.as_deref().unwrap_or("");
         let key = format!("schedule:{}:{}:", row.id, pending);
@@ -116,7 +117,16 @@ impl Store {
             return Ok(vec![]);
         }
         self.check_schedule_sources(id, row.collection)?;
-        self.scheduled_requests(id, row.collection, &key)
+        let requests = self.scheduled_requests(id, row.collection, &key)?;
+        let providers = requests.iter().map(|(_, provider, _)| *provider);
+        ensure(
+            self.jobs
+                .one(ACTIVE_JOB, [id, JobKind::of(providers)?.as_str()])?
+                .is_none(),
+            "sync_in_progress",
+            409,
+        )?;
+        Ok(requests)
     }
     /// Queues the runs of the DSP's rules that are due, all in one batch, so the collections
     /// due together run together, and moves each rule on to its next run. A rule that can't
@@ -161,7 +171,7 @@ impl Store {
             {
                 db.exec(
                     "UPDATE collection_schedules SET next_run=?,last_error=NULL WHERE id=?",
-                    [&next_run(&row.rule, tz, now())?, &row.id],
+                    [&next_run(&row.rule, &tz, now())?, &row.id],
                 )?;
                 moved.push(&row.id);
                 continue;
@@ -176,15 +186,7 @@ impl Store {
             }
         }
         if !requests.is_empty() {
-            // Other collections finish before another recurring batch enters the queue.
-            let started = ensure(
-                self.jobs
-                    .one(ACTIVE_JOB, [id, JobKind::known()?.as_str()])?
-                    .is_none(),
-                "sync_in_progress",
-                409,
-            )
-            .and_then(|()| self.enqueue_batch(id, None, &requests));
+            let started = self.enqueue_batch(id, None, &requests);
             let queued = queueing.into_iter().map(|(row, _)| row);
             match started {
                 Ok(_) => moved.extend(queued),
@@ -205,15 +207,14 @@ impl Store {
             }
             let deadline = match &row.next_run {
                 Some(pending) if !moved.contains(&row.id.as_str()) => pending.clone(),
-                _ => next_run(&row.rule, tz, now())?,
+                _ => next_run(&row.rule, &tz, now())?,
             };
             db.exec(
                 "UPDATE collection_schedules SET next_run=?,last_error=NULL WHERE id=?",
                 [&deadline, &row.id],
             )?;
-            let ms = chrono::DateTime::parse_from_rfc3339(&deadline)
-                .map_err(|_| Error::new("invalid_schedule", 500))?
-                .timestamp_millis();
+            let ms =
+                crate::db::millis(&deadline).ok_or_else(|| Error::new("invalid_schedule", 500))?;
             soonest(ms);
         }
         Ok(earliest)

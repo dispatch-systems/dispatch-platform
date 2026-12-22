@@ -32,8 +32,7 @@ const DISPATCH: &str = "C0FIXDISPATCH";
 /// photo known by the address of Northline's member, Jordan. Answers the state, the DSP and
 /// Jordan's user ID.
 async fn importing() -> (impl Drop, Arc<State>, String, String) {
-    support::install();
-    let (root, store) = testing::seeded();
+    let (root, store) = support::seeded();
     let mut dsp = String::new();
     for id in store.kept_dsps().unwrap() {
         if store.find_dsp(&id).unwrap().name == "Northline Logistics" {
@@ -133,7 +132,11 @@ async fn noticed(state: &Arc<State>, dsp: &str) -> Vec<(String, Status)> {
 async fn a_file_shared_in_a_linked_channel_is_saved_once_to_its_folder_as_who_posted_it() {
     let (_root, state, dsp, owner) = importing().await;
 
-    // The van's photo, shared in #photos, goes to its folder, as the member Morgan is.
+    // The van's photo, told of from before #photos was linked, isn't noticed.
+    shared(&state, &dsp, "F0FIXVAN", PHOTOS, 60 * 60_000).await;
+    assert!(noticed(&state, &dsp).await.is_empty());
+    assert!(support::kept(&dsp).is_empty());
+    // Shared in #photos since, it goes to its folder, as the member Morgan is.
     shared(&state, &dsp, "F0FIXVAN", PHOTOS, 0).await;
     let van = (
         dsp.clone(),
@@ -147,9 +150,8 @@ async fn a_file_shared_in_a_linked_channel_is_saved_once_to_its_folder_as_who_po
     shared(&state, &dsp, "F0FIXVAN", PHOTOS, 0).await;
     assert_eq!(support::kept(&dsp), std::slice::from_ref(&van));
 
-    // Nothing from a channel that isn't linked, or from before #photos was.
+    // Nothing from a channel that isn't linked.
     shared(&state, &dsp, "F0FIXROUTE", DISPATCH, 0).await;
-    shared(&state, &dsp, "F0FIXCANVAS", PHOTOS, 60 * 60_000).await;
     // A video too large to keep, and a canvas, which Slack doesn't host as a file, are left.
     shared(&state, &dsp, "F0FIXDASHCAM", PHOTOS, 0).await;
     shared(&state, &dsp, "F0FIXCANVAS", PHOTOS, 0).await;
@@ -237,7 +239,11 @@ async fn the_hourly_catch_up_saves_what_slack_did_not_tell_of() {
     // Run again, it saves nothing twice.
     catch_up::catch_up(&state, &dsp).await.unwrap();
     assert_eq!(support::kept(&dsp).len(), 1);
-    // Switched off in the workspace, nothing it lists is noticed.
+}
+
+#[tokio::test]
+async fn the_hourly_catch_up_notices_nothing_where_it_is_switched_off() {
+    let (_root, state, dsp, _) = importing().await;
     let at = dsp.clone();
     state
         .run(move |db| {
@@ -246,9 +252,8 @@ async fn the_hourly_catch_up_saves_what_slack_did_not_tell_of() {
         })
         .await
         .unwrap();
-    let before = noticed(&state, &dsp).await;
     catch_up::catch_up(&state, &dsp).await.unwrap();
-    assert_eq!(noticed(&state, &dsp).await, before);
+    assert_eq!(noticed(&state, &dsp).await, []);
 }
 
 // Removing a workspace clears every table Slack declares by its team, an integration's as well

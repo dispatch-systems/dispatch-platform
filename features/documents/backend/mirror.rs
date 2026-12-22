@@ -6,6 +6,8 @@
 //! whole once more.
 use super::{
     drive::{Changes, Item},
+    grant::Key,
+    lock,
     tree::Tree,
 };
 use dispatch_core::Error;
@@ -25,14 +27,37 @@ pub const STALE: Duration = Duration::from_secs(60);
 const IDLE: Duration = Duration::from_secs(30 * 60);
 /// How long Google's failing to answer stands for those waiting their turn to ask.
 const FAILED: Duration = Duration::from_secs(5);
+/// Confirmed puts are indexed together when read, or once this many wait. This bounds writes
+/// made by background callers while nobody asks for the tree.
+const PENDING: usize = 100;
 
 /// What the account's Drive held when Dispatch last asked.
 struct Copy {
     tree: Arc<Tree>,
+    /// Local confirmations, including ones that leave the tree semantically unchanged.
+    confirmed: u64,
     /// Where the account's change feed goes on from.
     changes: String,
+    /// Whether the feed asked for a whole listing that hasn't been made since.
+    relist: bool,
     /// When Google last said what changed.
     synced: Instant,
+    /// Confirmed changes in their original order, before any later change-feed/removal turn.
+    pending: Vec<Item>,
+}
+impl Copy {
+    fn confirm(&mut self) {
+        self.confirmed = self
+            .confirmed
+            .checked_add(1)
+            .expect("Documents confirmation epoch exhausted");
+    }
+    fn flush(&mut self) {
+        if !self.pending.is_empty() {
+            let pending = std::mem::take(&mut self.pending);
+            Arc::make_mut(&mut self.tree).put_many(pending);
+        }
+    }
 }
 
 /// One DSP's copy, when it was last looked at, and the turn to bring it up to date: Google is
@@ -42,25 +67,32 @@ pub struct Mirror {
     viewed: Mutex<Instant>,
     turn: Arc<tokio::sync::Mutex<()>>,
     failed: Mutex<Option<(Instant, String, u16)>>,
+    pub(super) renewal: Arc<tokio::sync::Mutex<()>>,
+    pub(super) sharing: Arc<tokio::sync::Mutex<()>>,
 }
-static MIRRORS: LazyLock<Mutex<HashMap<String, Arc<Mirror>>>> = LazyLock::new(Default::default);
+static MIRRORS: LazyLock<Mutex<HashMap<Key, Arc<Mirror>>>> = LazyLock::new(Default::default);
 
-fn mirrors() -> MutexGuard<'static, HashMap<String, Arc<Mirror>>> {
-    MIRRORS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+fn mirrors() -> MutexGuard<'static, HashMap<Key, Arc<Mirror>>> {
+    lock(&MIRRORS)
 }
 /// The DSP's mirror.
-pub fn of(dsp: &str) -> Arc<Mirror> {
-    Arc::clone(mirrors().entry(dsp.to_owned()).or_default())
+pub(super) fn of(key: &Key) -> Arc<Mirror> {
+    Arc::clone(mirrors().entry(key.clone()).or_default())
+}
+/// Does not create a replacement while checking a captured owner.
+pub(super) fn current(key: &Key, owner: &Arc<Mirror>) -> bool {
+    mirrors()
+        .get(key)
+        .is_some_and(|mirror| Arc::ptr_eq(mirror, owner))
 }
 /// Forgets the DSP's copy, as a disconnect or a new connection does.
-pub fn forget(dsp: &str) {
-    mirrors().remove(dsp);
+pub(super) fn forget(namespace: &std::path::Path, dsp: &str) {
+    mirrors().retain(|key, _| key.namespace != namespace || key.dsp != dsp);
 }
 /// Forgets the copies nobody has looked at for half an hour.
 pub fn sweep() {
-    mirrors().retain(|_, mirror| mirror.viewed().elapsed() < IDLE);
+    // Readers/refreshers retain the same turn owner, including while a provider is slow.
+    mirrors().retain(|_, mirror| Arc::strong_count(mirror) > 1 || mirror.viewed().elapsed() < IDLE);
 }
 
 impl Default for Mirror {
@@ -70,26 +102,27 @@ impl Default for Mirror {
             viewed: Mutex::new(Instant::now()),
             turn: Arc::default(),
             failed: Mutex::new(None),
+            renewal: Arc::default(),
+            sharing: Arc::default(),
         }
     }
 }
 impl Mirror {
     fn copy(&self) -> MutexGuard<'_, Option<Copy>> {
-        self.copy
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.copy)
     }
     fn viewed(&self) -> MutexGuard<'_, Instant> {
-        self.viewed
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.viewed)
     }
     /// Runs `change` on the copy of the main folder `root`, if there is one.
     fn change<T>(&self, root: &str, change: impl FnOnce(&mut Copy) -> T) -> Option<T> {
         self.copy()
             .as_mut()
             .filter(|copy| copy.tree.root() == root)
-            .map(change)
+            .map(|copy| {
+                copy.flush();
+                change(copy)
+            })
     }
     /// How long ago Google last said what changed in the copy of `root`: none without one.
     pub fn age(&self, root: &str) -> Option<Duration> {
@@ -100,9 +133,14 @@ impl Mirror {
     /// The tree under `root`, as the copy holds it, for someone looking at it.
     pub fn tree(&self, root: &str) -> Option<Arc<Tree>> {
         *self.viewed() = Instant::now();
-        let copy = self.copy();
-        let copy = copy.as_ref().filter(|copy| copy.tree.root() == root)?;
+        let mut copy = self.copy();
+        let copy = copy.as_mut().filter(|copy| copy.tree.root() == root)?;
+        copy.flush();
         Some(Arc::clone(&copy.tree))
+    }
+    /// Captured before a provider read, then checked under the publication lock.
+    pub fn confirmation(&self) -> Option<u64> {
+        self.copy().as_ref().map(|copy| copy.confirmed)
     }
     /// Where the change feed goes on from, for a copy of `root`.
     pub fn changes(&self, root: &str) -> Option<String> {
@@ -111,31 +149,65 @@ impl Mirror {
         Some(copy.changes.clone())
     }
     /// Makes a new copy of `root` from every file Drive listed, its change feed going on from
-    /// `changes`, asked before they were listed.
-    pub fn replace(&self, root: &str, all: Vec<Item>, changes: String) {
-        *self.copy() = Some(Copy {
-            tree: Arc::new(Tree::new(root, all)),
+    /// `changes`, asked before they were listed. A local confirmation since the provider read
+    /// discards the listing, leaving the cursor and synchronization instant alone.
+    pub fn replace(&self, root: &str, confirmed: Option<u64>, all: Vec<Item>, changes: String) {
+        let tree = Arc::new(Tree::new(root, all));
+        let mut current = self.copy();
+        if current.as_ref().map(|copy| copy.confirmed) != confirmed {
+            return;
+        }
+        *current = Some(Copy {
+            tree,
+            confirmed: confirmed.unwrap_or(0),
             changes,
+            relist: false,
             synced: Instant::now(),
+            pending: Vec::new(),
         });
     }
     /// Brings the copy of `root` up to date with what changed. Answers whether the Drive
-    /// needs listing whole again, as a folder came in from elsewhere in the account.
-    pub fn follow(&self, root: &str, changes: Changes) -> bool {
+    /// needs listing whole again, as a folder came in from elsewhere in the account: it does
+    /// until that listing is made, so one a confirmation discarded is asked for again. A
+    /// local confirmation since the read discards this answer; the next normal turn reads
+    /// again.
+    pub fn follow(&self, root: &str, confirmed: Option<u64>, changes: Changes) -> bool {
         self.change(root, |copy| {
+            if Some(copy.confirmed) != confirmed {
+                return copy.relist;
+            }
             copy.changes = changes.next;
             copy.synced = Instant::now();
-            Arc::make_mut(&mut copy.tree).follow(changes.changed)
+            if !changes.changed.is_empty() {
+                let relist = Arc::make_mut(&mut copy.tree).follow(changes.changed);
+                copy.relist |= relist;
+            }
+            copy.relist
         })
         .unwrap_or(false)
     }
     /// Puts in a file Dispatch made or changed, as Google answered.
     pub fn put(&self, root: &str, item: Item) {
-        self.change(root, |copy| Arc::make_mut(&mut copy.tree).put(item));
+        self.put_many(root, [item]);
+    }
+    /// Records confirmations immediately, before another async request can change or remove
+    /// them. Indexing waits until a reader or a later kind of change needs the tree.
+    pub fn put_many(&self, root: &str, items: impl IntoIterator<Item = Item>) {
+        let mut copy = self.copy();
+        if let Some(copy) = copy.as_mut().filter(|copy| copy.tree.root() == root) {
+            copy.confirm();
+            copy.pending.extend(items);
+            if copy.pending.len() >= PENDING {
+                copy.flush();
+            }
+        }
     }
     /// Takes out a file Dispatch trashed, or Google said is gone.
     pub fn remove(&self, root: &str, id: &str) {
-        self.change(root, |copy| Arc::make_mut(&mut copy.tree).remove(id));
+        self.change(root, |copy| {
+            copy.confirm();
+            Arc::make_mut(&mut copy.tree).remove(id);
+        });
     }
     /// The turn to ask Google about the DSP's Drive, once whoever has it is done.
     pub async fn wait(&self) -> OwnedMutexGuard<()> {
@@ -146,9 +218,7 @@ impl Mirror {
         Arc::clone(&self.turn).try_lock_owned().ok()
     }
     fn failure(&self) -> MutexGuard<'_, Option<(Instant, String, u16)>> {
-        self.failed
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.failed)
     }
     /// Notes that asking Google failed with `error`.
     pub fn fail(&self, error: &Error) {

@@ -20,9 +20,9 @@ pub use backend::{DATABASE, RoutesStore, prepare};
 pub use backend::{
     LiveKept, clear_live, keep_live, live_request, save_and_clear_live, save_live_day,
 };
-/// What its integration tests check beside the storage: the most jobs a scheduled run queues,
-/// how a capture is shaped and how kept responses are read back.
-pub use backend::{MAX_JOBS_PER_RUN, Shaper, gunzip};
+/// What its integration tests check beside the storage: the most jobs a scheduled run queues
+/// and how kept responses are read back.
+pub use backend::{MAX_JOBS_PER_RUN, gunzip};
 
 /// Core's test support, for this crate's module tests.
 #[cfg(test)]
@@ -53,7 +53,6 @@ pub const FEATURE: Feature = Feature {
     routes: api::routes::routes,
     // How long its data is kept, on Settings' Data page.
     settings: &[backend::settings::RETENTION],
-    upgrade_storage: Some(backend::settings::upgrade),
     keeps: &[&backend::keeper::Routes],
     tables: &[
         (
@@ -75,6 +74,7 @@ pub const FEATURE: Feature = Feature {
                 "staged_drivers",
                 "route_days_untold",
                 "route_days_noted",
+                "package_days",
                 // The window chosen before Settings kept it, read once to move it there.
                 "route_retention",
             ],
@@ -171,6 +171,11 @@ pub const FEATURE: Feature = Feature {
                     id: 12,
                     name: "days_untold",
                     apply: Sql(include_str!("migrations/routedata/0012_days_untold.sql")),
+                },
+                Migration {
+                    id: 13,
+                    name: "old_days",
+                    apply: Code(backend::add_old_days),
                 },
             ],
         },

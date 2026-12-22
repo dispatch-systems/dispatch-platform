@@ -13,16 +13,17 @@ use dispatch_core::{
 };
 use dispatch_cortex::{associates, discovery::Scope, meals};
 use dispatch_driver_match::{
-    DriverMatch, DriverMatchStore, EvidenceKind, GivenRole, IdLink, Person, PersonEventKind,
+    DriverMatchStore, EvidenceKind, GivenRole, IdLink, Overview, Person, PersonEventKind,
     PersonRole, PersonTitle, Question, Strength,
 };
 use dispatch_driver_profiles::DriverProfilesStore;
 use dispatch_paycom::fixtures;
 use dispatch_timecard::TimecardStore;
+use jiff::ToSpan;
 use serde_json::{Value, json};
 
 /// A day inside the fixture's pay period, so its timecards exist whatever today is.
-const DAY: chrono::NaiveDate = chrono::NaiveDate::from_ymd_opt(2026, 9, 12).unwrap();
+const DAY: jiff::civil::Date = jiff::civil::date(2026, 9, 12);
 
 /// A DSP whose Paycom roster and Amazon meal breaks name the same people in different
 /// ways: a short form, a two-part surname, an exact match, a driver Paycom lacks and an
@@ -95,7 +96,7 @@ fn context(db: &Store, id: &str) -> Context {
 }
 
 /// The code holding an ID, in a Driver Match answer.
-fn code(result: &DriverMatch, source: Source, id: &str) -> String {
+fn code(result: &Overview, source: Source, id: &str) -> String {
     result
         .people
         .iter()
@@ -103,11 +104,11 @@ fn code(result: &DriverMatch, source: Source, id: &str) -> String {
         .map(|d| d.code.clone())
         .unwrap_or_else(|| panic!("{id} has no person"))
 }
-fn person<'a>(result: &'a DriverMatch, code: &str) -> &'a Person {
+fn person<'a>(result: &'a Overview, code: &str) -> &'a Person {
     result.people.iter().find(|d| d.code == code).unwrap()
 }
 /// The sources whose IDs a person holds, in their order.
-fn known_to(result: &DriverMatch, code: &str) -> Vec<&'static str> {
+fn known_to(result: &Overview, code: &str) -> Vec<&'static str> {
     person(result, code)
         .ids
         .iter()
@@ -115,7 +116,7 @@ fn known_to(result: &DriverMatch, code: &str) -> Vec<&'static str> {
         .collect()
 }
 /// How the ID `id` of `source` came to its person.
-fn link(result: &DriverMatch, source: Source, id: &str) -> IdLink {
+fn link(result: &Overview, source: Source, id: &str) -> IdLink {
     let holder = code(result, source, id);
     person(result, &holder)
         .ids
@@ -125,7 +126,7 @@ fn link(result: &DriverMatch, source: Source, id: &str) -> IdLink {
         .linked_by
 }
 /// The pairs the tab asks about, each as (person, candidate, strength, reasons).
-fn pairs(result: &DriverMatch) -> Vec<(&str, &str, Strength, Vec<EvidenceKind>)> {
+fn pairs(result: &Overview) -> Vec<(&str, &str, Strength, Vec<EvidenceKind>)> {
     result
         .questions
         .iter()
@@ -146,7 +147,7 @@ fn pairs(result: &DriverMatch) -> Vec<(&str, &str, Strength, Vec<EvidenceKind>)>
         .collect()
 }
 /// How many IDs a name written another way joined, which wait to be confirmed.
-fn variants(result: &DriverMatch) -> usize {
+fn variants(result: &Overview) -> usize {
     result
         .questions
         .iter()
@@ -154,7 +155,7 @@ fn variants(result: &DriverMatch) -> usize {
         .count()
 }
 /// Whether a question asks about `code`.
-fn asked(result: &DriverMatch, code: &str) -> bool {
+fn asked(result: &Overview, code: &str) -> bool {
     result.questions.iter().any(|q| match q {
         Question::Pair {
             person, candidate, ..
@@ -163,7 +164,7 @@ fn asked(result: &DriverMatch, code: &str) -> bool {
     })
 }
 /// How many people have the role `role`.
-fn with_role(result: &DriverMatch, role: PersonRole) -> usize {
+fn with_role(result: &Overview, role: PersonRole) -> usize {
     result.people.iter().filter(|d| d.role == role).count()
 }
 /// The subject the platform's activity log shows for the newest event of `action`.
@@ -389,7 +390,7 @@ fn someone_only_amazon_saw_long_ago_has_left_and_is_not_asked_about() {
     dispatch_backend::install();
     let (_root, db, id, _) = ready();
     let old = Scope {
-        date: (DAY - chrono::Duration::days(40)).to_string(),
+        date: (DAY - 40.days()).to_string(),
         station: "DEMO1".into(),
         service_area_id: "area-demo".into(),
         provider: "provider-demo".into(),
@@ -619,7 +620,7 @@ fn a_role_given_holds_whatever_their_sources_show() {
     db.give_role(&context, &shay, Some(GivenRole::Offboarded))
         .unwrap();
     let titled = db.driver_match(&id).unwrap();
-    let role = |result: &DriverMatch, code: &str| {
+    let role = |result: &Overview, code: &str| {
         let person = person(result, code);
         (person.role, person.title)
     };
@@ -964,7 +965,7 @@ fn a_member_of_two_workspaces_is_one_person_however_the_workspaces_come_and_go()
     let result = db.driver_match(&id).unwrap();
     let jordan = code(&result, AMAZON, "TJORDAN");
     let luis = code(&result, AMAZON, "TLUIS");
-    let accounts = |result: &DriverMatch| {
+    let accounts = |result: &Overview| {
         [
             ["T0OPS:U0JORDAN", "T0YARD:U0JE"].map(|member| code(result, members, member)),
             ["T0OPS:U0LUIS", "T0YARD:U0LH"].map(|member| code(result, members, member)),

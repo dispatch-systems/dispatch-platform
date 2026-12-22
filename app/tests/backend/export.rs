@@ -8,7 +8,7 @@ use dispatch_core::collection::{
 use dispatch_core::db::{Kind, Migrations};
 use dispatch_core::manifest::{
     Capability, Collection, Collector,
-    people::{PersonTitle, Source},
+    people::{self, PersonTitle, Source},
 };
 use dispatch_core::tenancy::api::audit::*;
 use std::{
@@ -27,6 +27,7 @@ const COLLECTIONS: &str = "core/collection/api/generated/collections.ts";
 /// The kinds of record an audit event names, core's and the features', which the audit
 /// log's reply check accepts.
 const AUDIT_SUBJECTS: &str = "core/tenancy/api/generated/audit-subjects.ts";
+const PLATFORM_LABELS: &str = "core/platform_owner/api/generated/custom-labels.ts";
 /// The kinds of collected data that name people, and the sources of their IDs, in their
 /// order, as lists of people show them. Only those lists import it, with the icons it imports.
 const PEOPLE_DATA: &str = "core/manifest/api/generated/people-data.ts";
@@ -35,6 +36,7 @@ const PEOPLE_FEATURES: &str = "core/manifest/api/generated/people-features.ts";
 /// What features expose that a page shows, each with the feature offering it, for a page using
 /// one to ask whether a DSP has it.
 const EXPOSES: &str = "core/manifest/api/generated/exposes.ts";
+const SETTINGS_IDENTITIES: &str = "core/settings/api/generated/identities.ts";
 
 fn bindings(root: &Path) -> BTreeMap<PathBuf, String> {
     let cfg = ts_rs::Config::new().with_out_dir(root);
@@ -45,21 +47,76 @@ fn bindings(root: &Path) -> BTreeMap<PathBuf, String> {
     // Each feature's, as it lists them, when the build has it.
     bindings.extend(crate::features::typescript(&cfg));
     bindings.insert(ACCESS_CATALOG.into(), access_catalog());
+    bindings.insert(
+        "core/tenancy/api/generated/custom-types.ts".into(),
+        custom_types(),
+    );
+    for feature in dispatch_core::manifest::registry()
+        .features
+        .iter()
+        .filter(|feature| feature.owner.is_some())
+    {
+        let path = PathBuf::from(feature.directory()).join("api/generated/private-catalog.ts");
+        let mut text = people_data_for(&[*feature], false);
+        text += &generated(
+            "this owner's people and scheduling permissions",
+            &[
+                (
+                    "peopleFeatures",
+                    serde_json::json!(if names_people(feature) {
+                        vec![feature.switch.id]
+                    } else {
+                        Vec::<&str>::new()
+                    }),
+                ),
+                (
+                    "schedulingPermissions",
+                    serde_json::json!(
+                        feature
+                            .keeps
+                            .iter()
+                            .map(|keeper| keeper.schedules().permission)
+                            .collect::<Vec<_>>()
+                    ),
+                ),
+            ],
+        );
+        bindings.insert(path, text);
+    }
     bindings.insert(CAPABILITIES.into(), capabilities());
     bindings.insert(COLLECTIONS.into(), collections());
     bindings.insert(AUDIT_SUBJECTS.into(), audit_subjects());
+    bindings.insert(PLATFORM_LABELS.into(), platform_labels());
     bindings.insert(PEOPLE_DATA.into(), people_data());
     bindings.insert(PEOPLE_FEATURES.into(), people_features());
     bindings.insert(EXPOSES.into(), exposes());
+    bindings.insert(SETTINGS_IDENTITIES.into(), settings_identities());
     bindings
+}
+
+fn settings_identities() -> String {
+    let identities: Vec<_> = dispatch_core::manifest::registry()
+        .sections()
+        .filter(|(_, section)| !section.aliases.is_empty())
+        .map(|(feature, section)| {
+            serde_json::json!({
+                "id": section.id,
+                "aliases": section.aliases,
+                "owner": feature.and_then(|f| f.owner),
+            })
+        })
+        .collect();
+    generated(
+        "settings section declarations",
+        &[("sectionIdentities", identities.into())],
+    )
 }
 
 /// A generated file of constants, each `as const`, under a header naming what they are
 /// generated from.
 fn generated(from: &str, constants: &[(&str, serde_json::Value)]) -> String {
-    let mut text = format!(
-        "// Generated from {from}.\n// Run `npm run contracts:generate` after changing them.\n"
-    );
+    let mut text =
+        format!("// Generated from {from}.\n// Run `dispatchdev generate` after changing them.\n");
     for (name, value) in constants {
         text.push_str(&format!(
             "export const {name} = {} as const;\n",
@@ -125,19 +182,70 @@ fn audit_subjects() -> String {
     )
 }
 
+/// Labels the platform owner needs even when no DSP view is open.
+fn platform_labels() -> String {
+    use dispatch_core::tenancy::catalog::{self, Kind};
+    let catalog = catalog::catalog();
+    let features: BTreeMap<_, _> = catalog
+        .iter()
+        .filter(|entry| entry.owner.is_some())
+        .map(|entry| {
+            let label = if let Kind::Sub(page) = entry.kind {
+                format!(
+                    "{} · {}",
+                    catalog.iter().find(|entry| entry.id == page).unwrap().label,
+                    entry.label
+                )
+            } else {
+                entry.label.to_owned()
+            };
+            (entry.id, label)
+        })
+        .collect();
+    let permissions: BTreeMap<_, _> = dispatch_core::manifest::registry()
+        .features
+        .iter()
+        .filter(|feature| feature.owner.is_some())
+        .flat_map(|feature| {
+            feature
+                .permissions
+                .iter()
+                .chain(feature.subfeatures.iter().flat_map(|sub| sub.permissions))
+        })
+        .map(|permission| (permission.id, permission.label))
+        .collect();
+    generated(
+        "custom declarations for the platform owner",
+        &[
+            ("featureLabels", serde_json::json!(features)),
+            ("permissionLabels", serde_json::json!(permissions)),
+        ],
+    )
+}
+
 /// Every kind of collected data the features' people declare, in their order, with how it is
 /// named, what one of its records is when it counts them, and its icon, imported from
 /// lucide-react by its name; then every source of IDs, in its order; then every title a person
 /// may be given, in the order they are offered.
 fn people_data() -> String {
+    let public: Vec<_> = dispatch_core::manifest::registry()
+        .features
+        .iter()
+        .copied()
+        .filter(|feature| feature.owner.is_none())
+        .collect();
+    people_data_for(&public, true)
+}
+fn people_data_for(features: &[&dispatch_core::manifest::Feature], titles: bool) -> String {
     use std::collections::BTreeSet;
     let quoted = |text: &str| serde_json::to_string(text).unwrap();
-    let kinds = dispatch_core::manifest::registry().people();
+    let mut kinds: Vec<_> = features.iter().flat_map(|feature| feature.people).collect();
+    kinds.sort_by_key(|kind| (kind.kind.order, kind.kind.id));
     let icons: BTreeSet<_> = kinds.iter().map(|kind| kind.kind.icon).collect();
     let mut text =
         "// Generated from the kinds of data the features' people declare, their sources \
         and the titles a person may be given.\n\
-        // Run `npm run contracts:generate` after changing them.\n"
+        // Run `dispatchdev generate` after changing them.\n"
             .to_owned();
     if !icons.is_empty() {
         let names: Vec<_> = icons.into_iter().collect();
@@ -147,19 +255,26 @@ fn people_data() -> String {
     for kind in &kinds {
         let unit = kind.unit().map_or("null".to_owned(), quoted);
         text += &format!(
-            "  {{ id: {}, label: {}, unit: {unit}, icon: {} }},\n",
+            "  {{ id: {}, label: {}, order: {}, unit: {unit}, icon: {} }},\n",
             quoted(kind.kind.id),
             quoted(kind.kind.label),
+            kind.kind.order,
             kind.kind.icon
         );
     }
     text += "] as const;\nexport const peopleSources = [\n";
-    for source in Source::all() {
+    for source in Source::all().filter(|source| kinds.iter().any(|kind| kind.source == *source)) {
         text += &format!(
-            "  {{ id: {}, label: {} }},\n",
+            "  {{ id: {}, label: {}, order: {}, optional: {} }},\n",
             quoted(source.as_str()),
-            quoted(source.label())
+            quoted(source.label()),
+            source.order(),
+            // The DSP's logins: a driver needn't have one.
+            source == people::MEMBERS
         );
+    }
+    if !titles {
+        return text + "] as const;\n";
     }
     text += "] as const;\nexport const personTitles = [\n";
     for title in PersonTitle::ALL {
@@ -172,12 +287,21 @@ fn people_data() -> String {
     text + "] as const;\n"
 }
 
-/// Every feature that names people, by its switch, as the DSP's view lists what it has on.
+/// Whether `feature`'s data names people besides the DSP's own members, who alone are nobody to
+/// tell apart.
+fn names_people(feature: &dispatch_core::manifest::Feature) -> bool {
+    feature
+        .people
+        .iter()
+        .any(|kind| kind.source != people::MEMBERS)
+}
+/// Every feature that names people besides the DSP's members, by its switch, as the DSP's view
+/// lists what it has on.
 fn people_features() -> String {
     let features: Vec<_> = dispatch_core::manifest::registry()
         .features
         .iter()
-        .filter(|feature| !feature.people.is_empty())
+        .filter(|feature| feature.owner.is_none() && names_people(feature))
         .map(|feature| feature.switch.id)
         .collect();
     generated(
@@ -208,11 +332,74 @@ fn exposes() -> String {
     generated("what features expose", &[("exposes", offered.into())])
 }
 
+fn custom_types() -> String {
+    use dispatch_core::tenancy::catalog::{self, Kind};
+    let catalog = catalog::catalog();
+    let union = |ids: Vec<&str>| {
+        if ids.is_empty() {
+            "never".to_owned()
+        } else {
+            ids.iter()
+                .map(|id| serde_json::to_string(id).unwrap())
+                .collect::<Vec<_>>()
+                .join(" | ")
+        }
+    };
+    let rows = [
+        (
+            "FeatureId",
+            catalog.iter().map(|feature| feature.id).collect::<Vec<_>>(),
+        ),
+        (
+            "PageId",
+            catalog
+                .iter()
+                .filter(|feature| feature.kind == Kind::Page)
+                .map(|feature| feature.id)
+                .collect(),
+        ),
+        (
+            "SubId",
+            catalog
+                .iter()
+                .filter(|feature| matches!(feature.kind, Kind::Sub(_)))
+                .map(|feature| feature.id)
+                .collect(),
+        ),
+        (
+            "PermissionId",
+            dispatch_core::tenancy::roles::PERMISSIONS.to_vec(),
+        ),
+    ];
+    "// Generated build-wide ids. Type-only: custom identities never enter the public bundle.\n"
+        .to_owned()
+        + &rows
+            .into_iter()
+            .map(|(name, ids)| format!("export type {name} = {};\n", union(ids)))
+            .collect::<String>()
+}
+
 /// Runtime catalogs, exported from their actual values rather than Rust source formatting.
 fn access_catalog() -> String {
     use dispatch_core::tenancy::{catalog, roles};
     use serde_json::json;
-    let catalog = catalog::catalog();
+    let private: std::collections::BTreeSet<_> = dispatch_core::manifest::registry()
+        .features
+        .iter()
+        .filter(|feature| feature.owner.is_some())
+        .flat_map(|feature| {
+            feature
+                .permissions
+                .iter()
+                .chain(feature.subfeatures.iter().flat_map(|sub| sub.permissions))
+        })
+        .map(|permission| permission.id)
+        .collect();
+    let public = |id: &str| !private.contains(id);
+    let catalog: Vec<_> = catalog::catalog()
+        .iter()
+        .filter(|feature| feature.owner.is_none())
+        .collect();
     let ids = |kind| {
         catalog
             .iter()
@@ -233,7 +420,16 @@ fn access_catalog() -> String {
                 "requires": feature.requires,
             });
             match feature.kind {
-                catalog::Kind::Page => entry["kind"] = json!("page"),
+                catalog::Kind::Page => {
+                    entry["kind"] = json!("page");
+                    entry["place"] = json!(
+                        dispatch_core::manifest::registry()
+                            .features
+                            .iter()
+                            .find(|owner| owner.switch.id == feature.id)
+                            .map_or(u16::MAX, |owner| owner.place)
+                    );
+                }
                 catalog::Kind::Sub(page) => {
                     entry["kind"] = json!("sub");
                     entry["page"] = json!(page);
@@ -254,45 +450,75 @@ fn access_catalog() -> String {
             entry
         })
         .collect();
-    let labels: BTreeMap<_, _> = roles::LABELS.iter().copied().collect();
+    let labels: BTreeMap<_, _> = roles::LABELS
+        .iter()
+        .copied()
+        .filter(|(id, _)| public(id))
+        .collect();
     // Everything each permission grants as well, however many steps away.
     let implied: BTreeMap<_, _> = roles::PERMISSIONS
         .iter()
+        .filter(|permission| public(permission))
         .map(|permission| {
             let granted = roles::granting(&[(*permission).to_owned()]);
-            (*permission, granted[1..].to_vec())
+            (
+                *permission,
+                granted[1..]
+                    .iter()
+                    .filter(|id| public(id))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            )
         })
         .filter(|(_, granted)| !granted.is_empty())
         .collect();
     let parents: BTreeMap<_, _> = dispatch_core::manifest::registry()
         .permissions()
-        .filter_map(|permission| Some((permission.id, permission.under?)))
+        .filter(|permission| public(permission.id))
+        .filter_map(|permission| Some((permission.id, permission.under.filter(|id| public(id))?)))
         .collect();
     // Each page's own section, then a section for each of its parts that owns permissions.
-    let mut groups: Vec<(String, &[&str])> = Vec::new();
-    for page in catalog::pages() {
+    let mut groups: Vec<(String, Vec<&str>)> = Vec::new();
+    for page in catalog::pages().filter(|page| page.owner.is_none()) {
         // A page that owns none, as one every DSP has may, has no section of its own.
         if !page.permissions.is_empty() {
-            groups.push((page.label.to_owned(), page.permissions));
+            groups.push((page.label.to_owned(), page.permissions.to_vec()));
         }
         for sub in catalog
             .iter()
             .filter(|sub| sub.kind == catalog::Kind::Sub(page.id) && !sub.permissions.is_empty())
         {
-            groups.push((format!("{} · {}", page.label, sub.label), sub.permissions));
+            groups.push((
+                format!("{} · {}", page.label, sub.label),
+                sub.permissions.to_vec(),
+            ));
         }
     }
     groups.extend(
         roles::GROUPS
             .iter()
-            .map(|(group, permissions)| ((*group).to_owned(), permissions.as_slice())),
+            .map(|(group, permissions)| {
+                (
+                    (*group).to_owned(),
+                    permissions
+                        .iter()
+                        .filter(|id| public(id))
+                        .copied()
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .filter(|(_, permissions)| !permissions.is_empty()),
     );
     let mut grouped: Vec<_> = groups
         .iter()
-        .flat_map(|(_, permissions)| *permissions)
+        .flat_map(|(_, permissions)| permissions.iter())
         .copied()
         .collect();
-    let mut permissions = roles::PERMISSIONS.to_vec();
+    let mut permissions: Vec<_> = roles::PERMISSIONS
+        .iter()
+        .copied()
+        .filter(|id| public(id))
+        .collect();
     grouped.sort();
     permissions.sort();
     assert_eq!(
@@ -305,6 +531,7 @@ fn access_catalog() -> String {
     // What a member needs to open the Collectors page: one of these.
     let mut scheduling: Vec<&str> = dispatch_core::collection::schedules::Scheduled::all()
         .map(|scheduled| scheduled.keeper.schedules().permission)
+        .filter(|id| public(id))
         .collect();
     scheduling.sort();
     scheduling.dedup();
@@ -317,7 +544,7 @@ fn access_catalog() -> String {
             json!(catalog.iter().map(|feature| feature.id).collect::<Vec<_>>()),
         ),
         ("featureCatalog", json!(entries)),
-        ("permissions", json!(*roles::PERMISSIONS)),
+        ("permissions", json!(permissions)),
         ("permissionLabels", json!(labels)),
         ("permissionGroups", json!(groups)),
         ("impliedPermissions", json!(implied)),
@@ -336,7 +563,7 @@ fn generated_dirs(root: &Path) -> Vec<PathBuf> {
         .filter(|dir| dir.is_dir())
         .into_iter()
         .collect();
-    for top in ["core", "collectors", "features"] {
+    for top in ["core", "collectors"] {
         for entry in std::fs::read_dir(root.join(top)).expect("an owners' folder") {
             let dir = entry.unwrap().path().join("api/generated");
             if dir.is_dir() {
@@ -344,6 +571,13 @@ fn generated_dirs(root: &Path) -> Vec<PathBuf> {
             }
         }
     }
+    dirs.extend(
+        dispatch_core::manifest::registry()
+            .features
+            .iter()
+            .map(|feature| root.join(feature.directory()).join("api/generated"))
+            .filter(|dir| dir.is_dir()),
+    );
     dirs
 }
 #[test]
@@ -360,6 +594,7 @@ fn typescript_contracts_match_the_rust_types() {
             matches!(
                 parts[..],
                 ["core" | "collectors" | "features", _, "api", "generated", _]
+                    | ["features", "custom", _, _, "api", "generated", _]
                     | ["mcp", "api", "generated", _]
             ),
             "{} is in no owner's api/generated/: name it in its type's export_to",
@@ -387,11 +622,15 @@ fn typescript_contracts_match_the_rust_types() {
     }
     assert!(
         stored == bindings,
-        "an owner's api/generated/ is out of date: run `npm run contracts:generate`"
+        "an owner's api/generated/ is out of date: run `dispatchdev generate`"
     );
 }
-/// A collector that only supplies capabilities, under its id.
-struct StandIn(&'static str, &'static [Capability]);
+/// A collector that only supplies capabilities and collections, under its id.
+pub(crate) struct StandIn(
+    pub(crate) &'static str,
+    pub(crate) &'static [Capability],
+    pub(crate) &'static [Collection],
+);
 impl Collector for StandIn {
     fn id(&self) -> &'static str {
         self.0
@@ -403,16 +642,16 @@ impl Collector for StandIn {
         self.1
     }
     fn collections(&self) -> &'static [Collection] {
-        &[]
+        self.2
     }
     fn database(&self) -> Kind {
-        unreachable!("a stand-in only supplies capabilities")
+        unreachable!("a stand-in only supplies capabilities and collections")
     }
     fn migrations(&self) -> &'static [Migrations] {
         &[]
     }
     fn seed(&self, _: &str) -> String {
-        unreachable!("a stand-in only supplies capabilities")
+        unreachable!("a stand-in only supplies capabilities and collections")
     }
     fn marker(&self) -> Option<&'static str> {
         None
@@ -421,10 +660,10 @@ impl Collector for StandIn {
         &[]
     }
     fn network(&self) -> browseros::NetworkPolicy {
-        unreachable!("a stand-in only supplies capabilities")
+        unreachable!("a stand-in only supplies capabilities and collections")
     }
     fn validate_credentials(&self, _: &serde_json::Value) -> dispatch_core::Result<()> {
-        unreachable!("a stand-in only supplies capabilities")
+        unreachable!("a stand-in only supplies capabilities and collections")
     }
     fn driver<'a>(
         &self,
@@ -432,13 +671,13 @@ impl Collector for StandIn {
         _: &'a Path,
         _: Option<&'a str>,
     ) -> Pending<'a, Box<dyn browser::Driver>> {
-        unreachable!("a stand-in only supplies capabilities")
+        unreachable!("a stand-in only supplies capabilities and collections")
     }
     fn fixture(&self, _: &str, _: &serde_json::Value) -> dispatch_core::Result<Collected> {
-        unreachable!("a stand-in only supplies capabilities")
+        unreachable!("a stand-in only supplies capabilities and collections")
     }
     fn progress(&self, _: &serde_json::Value) -> &'static str {
-        unreachable!("a stand-in only supplies capabilities")
+        unreachable!("a stand-in only supplies capabilities and collections")
     }
 }
 #[test]
@@ -449,6 +688,7 @@ fn a_capability_is_named_by_the_first_collector_listed_that_supplies_it() {
             id: "photos",
             label: "a photo source",
         }],
+        &[],
     );
     let beta = StandIn(
         "beta",
@@ -462,6 +702,7 @@ fn a_capability_is_named_by_the_first_collector_listed_that_supplies_it() {
                 label: "a notes source",
             },
         ],
+        &[],
     );
     let labels = capability_labels(&[&alpha, &beta]);
     assert_eq!(labels["photos"], "a photo source");
@@ -557,8 +798,10 @@ fn feature_map(root: &Path) -> String {
             "env": feature.env,
             "settings": feature.settings.iter().map(|section| section.id).collect::<Vec<_>>(),
         });
-        let dir = format!("features/{}", feature.name);
+        let dir = feature.directory();
         let entry = json!({
+            "directory": dir,
+            "owner": feature.owner,
             "collectors": collectors,
             "depends_on": feature.depends_on.iter().collect::<BTreeSet<_>>(),
             "frontend": root.join(&dir).join("frontend/feature.ts").is_file(),
@@ -607,7 +850,8 @@ fn frontend_list(root: &Path) -> String {
     let owners: Vec<String> = registry
         .features
         .iter()
-        .map(|feature| format!("features/{}", feature.name))
+        .filter(|feature| feature.owner.is_none())
+        .map(|feature| feature.directory())
         .chain(
             registry
                 .collectors
@@ -621,7 +865,13 @@ fn frontend_list(root: &Path) -> String {
     let mut imports = String::new();
     let mut list = String::new();
     for dir in &owners {
-        let name = dir.rsplit('/').next().unwrap();
+        let identity;
+        let name = if let Some(custom) = dir.strip_prefix("features/custom/") {
+            identity = format!("custom_{}", custom.replace('/', "_"));
+            identity.as_str()
+        } else {
+            dir.rsplit('/').next().unwrap()
+        };
         let local: String = name
             .split('_')
             .enumerate()
@@ -641,7 +891,7 @@ fn frontend_list(root: &Path) -> String {
         list += &format!("  {local},\n");
     }
     format!(
-        "// Generated by `npm run contracts:generate` from the app's registry: the features in their\n\
+        "// Generated by `dispatchdev generate` from the app's registry: the features in their\n\
          // places, the collectors, core's parts, then the MCP.\n\
          import type {{ FrontendFeature }} from '../../core/shell/frontend/runtime/slots.js';\n\
          {imports}\n\

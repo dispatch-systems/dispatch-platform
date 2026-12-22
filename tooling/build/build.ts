@@ -1,16 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { build as viteBuild } from 'vite';
 import { writeManifest } from './artifact.js';
-import { compressAssets } from './compress-assets.js';
+import { buildDashboard } from './dashboard.js';
 import { replaceBuild } from './build-output.js';
 
 const root = process.cwd(),
   out = path.join(root, '.build'),
-  // For browser tests on this machine only: the debug backend, built through the cache in seconds
-  // where a release build takes minutes. The checks on GitHub test the release build.
+  // For a change's own tests, on this machine and on its PR: the debug backend, built through the
+  // cache in seconds where a release build takes minutes. Main's checks test the release build.
   debug = process.argv.includes('--debug');
+// The host tool that writes and verifies the build's manifest is built from this checkout when
+// none was restored. Beside the debug backend it is built in debug too, from the dependencies
+// that build just compiled: a release one compiles them all a second time.
+if (debug) process.env.DISPATCH_HOST_PROFILE = 'debug';
 // An installed runtime holds the host's management tools, in `.runtime/management` on Dev and
 // `management` on Production; a checkout's dev server records itself in `.runtime` without
 // making it one.
@@ -63,18 +66,8 @@ const manifest = await replaceBuild(out, async (staging) => {
   execFileSync('python3', ['tooling/security/check-build-paths.py', backend, worker], {
     stdio: 'inherit',
   });
-  await viteBuild({
-    build: {
-      outDir: path.join(staging, 'dashboard'),
-      manifest: true,
-    },
-  });
   // Test shared modules and route CSS too. Build metadata stays outside the served dashboard.
-  const assetsFile = path.join(staging, 'dashboard/.vite/manifest.json');
-  const dashboardAssets = JSON.parse(fs.readFileSync(assetsFile, 'utf8'));
-  fs.unlinkSync(assetsFile);
-  fs.rmdirSync(path.join(staging, 'dashboard/.vite'));
-  await compressAssets(path.join(staging, 'dashboard/assets'));
+  const dashboardAssets = await buildDashboard(path.join(staging, 'dashboard'));
   // DSP Dispatch: Relay's APKs, which `dispatchdev build` packed from CI's builds with
   // relay.json naming them: the server hands out its environment's build. The server serves
   // nothing else under dashboard/, the only folder installed updaters accept new files in.

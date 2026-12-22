@@ -2,26 +2,34 @@ import {
   Fragment,
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
-import { Menu, X, ChevronDown, LogOut, ArrowUpRight, type LucideIcon } from 'lucide-react';
-import type { DspView, SessionView } from '../../../accounts/api/index.js';
+import { X, ChevronDown, LogOut, ArrowDownUp, ArrowUpRight, type LucideIcon } from 'lucide-react';
+import type { DspView, SessionView, SidebarArrangement } from '../../../accounts/api/index.js';
 import { Brand } from '../runtime/Brand.js';
+import { AppMenu, MenuButton } from '../ui/MenuButton.js';
 import { PageBadge } from '../ui/PageBadge.js';
 import { Popover } from '../ui/Popover.js';
 import { SidebarHead } from '../ui/SidebarHead.js';
 import { useFocusTrap } from '../ui/useFocusTrap.js';
 import { dspHash, platformHash } from '../runtime/navigation.js';
-import { useFillRequested } from '../runtime/fills.js';
+import { usePreference } from '../runtime/preferences.js';
+import { useBarCovered, useFillRequested } from '../runtime/fills.js';
 import { sourceLink } from '../lib/source.js';
 import {
   accountActions,
+  arranged,
+  keptItems,
   loadedSidebar,
   loadSidebar,
+  moved,
+  hiding,
   type DspRouteId,
   type PlatformRouteId,
   type Route,
@@ -30,6 +38,11 @@ import {
 } from '../runtime/slots.js';
 import { SidebarPanels } from './SidebarPanels.js';
 import { Watchers } from './Watchers.js';
+/** The sidebar of a member who never arranged it: the app's own. */
+const unarranged: SidebarArrangement = { order: [], hidden: [] };
+// Loaded as the member asks to arrange the sidebar, with what dragging needs.
+const loadEdit = () => import('./SidebarEdit.js');
+const SidebarEdit = lazy(() => loadEdit().then((module) => ({ default: module.SidebarEdit })));
 // Only a platform owner viewing a DSP sees them, so they load then.
 const DspViewBanner = lazy(() =>
   import('./DspViewBanner.js').then((module) => ({ default: module.DspViewBanner })),
@@ -57,12 +70,13 @@ export type NavItem = {
 /**
  * A sidebar's list, `current` highlighted: a link to each page, and in the app's (`open`) a
  * button for each sidebar of pages, which opens it. Following a link closes the sidebar where it
- * opens over the page (`close`).
+ * opens over the page (`close`). The app's sets its item `apart` from the rest, below them.
  */
 function NavList({
   label,
   items,
   current,
+  apart,
   dspId,
   open,
   close,
@@ -70,6 +84,7 @@ function NavList({
   label: string;
   items: readonly NavItem[];
   current: string;
+  apart?: string;
   dspId?: string;
   open?: (sidebar: Sidebar) => void;
   close: () => void;
@@ -79,7 +94,7 @@ function NavList({
       {items.map(({ id, label: itemLabel, icon: Icon, badge, preload, sidebar }) => {
         const warm = () => void preload().catch(() => undefined);
         const item = {
-          className: 'nav-item',
+          className: id === apart ? 'nav-item nav-apart' : 'nav-item',
           'aria-current': current === id ? ('page' as const) : undefined,
           onPointerEnter: warm,
           onPointerDown: warm,
@@ -187,9 +202,12 @@ export function Shell({
   const actions = session.readOnly ? [] : accountActions({ session, view });
   const openedAction = actions.find((action) => action.id === accountAction);
   const drawer = useRef<HTMLElement>(null);
-  const name = `${session.user.firstName} ${session.user.lastName}`;
+  // Who the person is here: in the DSP a platform owner's account is linked to, its person.
+  const user = view && !view.acting.platformOwner ? view.acting : session.user;
+  const name = `${user.firstName} ${user.lastName}`;
   const source = sourceLink(session.source);
   const filled = useFillRequested() || fills;
+  const covered = useBarCovered();
   // The DSP a platform owner is viewing, with the banner over it and its controls in the drawer.
   const viewing = session.user.platformOwner ? view : undefined;
   useEffect(() => {
@@ -208,6 +226,22 @@ export function Shell({
   }, [mobile]);
   useFocusTrap(drawer, { active: mobile, onEscape: () => setMobile(false) });
   const close = () => setMobile(false);
+  // The button that opens the drawer: in the bar, or in the heading of a page that takes the
+  // bar's place, which holds it while it's drawn.
+  const [holders, setHolders] = useState<ReadonlySet<object>>(() => new Set());
+  const headed = holders.size > 0;
+  const held = useCallback((part: object, holds: boolean) => {
+    setHolders((now) => {
+      const next = new Set(now);
+      if (holds) next.add(part);
+      else next.delete(part);
+      return next;
+    });
+  }, []);
+  const menu = useMemo(
+    () => ({ open: () => setMobile(true), viewing: Boolean(viewing), held }),
+    [viewing, held],
+  );
   // The list the sidebar shows: as a page opens, the sidebar of pages it is under, or else the
   // app's; then whichever the person opens, or goes back to, the page staying open.
   const opened = `${dspId ?? ''}/${page}`;
@@ -256,12 +290,28 @@ export function Shell({
       preventScroll: true,
     });
   }, [list.shown]);
-  // The app's sidebar.
+  // The app's sidebar, a DSP's as its member arranged it, between the page it opens on and
+  // Settings; any other as the app lists it, its last item set apart.
+  const saved = usePreference(view, 'shell.sidebar');
+  const arrangement = saved.value ?? unarranged;
+  const { first, movable, last } = useMemo(
+    () => arranged(navigation, view ? keptItems() : {}, arrangement),
+    [navigation, view, arrangement],
+  );
+  const listed = view
+    ? [first, ...movable.filter((item) => !arrangement.hidden.includes(item.id)), last].filter(
+        (item) => item !== undefined,
+      )
+    : navigation;
+  // The page the member began arranging it on: opening another ends it.
+  const [arranging, setArranging] = useState<string>();
+  const edits = Boolean(view) && !session.readOnly;
   const pages = (
     <NavList
       label="Primary navigation"
-      items={navigation}
+      items={listed}
       current={sidebar?.id ?? current}
+      apart={view ? last?.id : navigation.at(-1)?.id}
       dspId={dspId}
       open={open}
       close={close}
@@ -322,7 +372,39 @@ export function Shell({
         <SidebarPanels
           shown={list.shown}
           draw={(panel) => {
-            if (!panel) return pages;
+            if (!panel)
+              return edits && arranging === opened ? (
+                <Suspense fallback={pages}>
+                  <SidebarEdit
+                    items={movable}
+                    arrangement={arrangement}
+                    first={first}
+                    last={last}
+                    move={(id, after) =>
+                      saved.change((now = unarranged) =>
+                        moved(
+                          now,
+                          arranged(navigation, keptItems(), now).movable.map((item) => item.id),
+                          id,
+                          after,
+                        ),
+                      )
+                    }
+                    hide={(id, hidden) =>
+                      saved.change((now = unarranged) => hiding(now, id, hidden))
+                    }
+                    reset={() => saved.change(() => undefined)}
+                    done={() => {
+                      setArranging(undefined);
+                      drawer.current
+                        ?.querySelector<HTMLElement>('.account-button')
+                        ?.focus({ preventScroll: true });
+                    }}
+                  />
+                </Suspense>
+              ) : (
+                pages
+              );
             const head = <SidebarHead title={panel.label} back={back} />;
             // The shell's list of its pages, under its way back and its name: the page open
             // highlighted, or the one it is under, as a page of detail is.
@@ -364,16 +446,16 @@ export function Shell({
             trigger={
               <>
                 <span className="avatar">
-                  {session.user.firstName[0]}
-                  {session.user.lastName[0]}
+                  {user.firstName[0]}
+                  {user.lastName[0]}
                 </span>
                 <span className="account-copy">
                   <strong>{name}</strong>
                   <span>
-                    {session.user.platformOwner
+                    {user.platformOwner
                       ? `Platform owner${view ? ' · Viewing DSP' : ''}`
                       : view
-                        ? view.role.name
+                        ? (view.actingRole ?? view.role.name)
                         : 'Team member'}
                   </span>
                 </span>
@@ -409,6 +491,21 @@ export function Shell({
                 {actionLabel}
               </button>
             ))}
+            {edits && (
+              <button
+                onPointerEnter={() => void loadEdit().catch(() => undefined)}
+                onFocus={() => void loadEdit().catch(() => undefined)}
+                onClick={() => {
+                  // The app's own list is the one arranged, whichever the sidebar shows.
+                  opening.current++;
+                  setList((now) => ({ ...now, shown: undefined }));
+                  setArranging(opened);
+                }}
+              >
+                <ArrowDownUp size={16} />
+                Edit sidebar
+              </button>
+            )}
             {!session.readOnly && (
               <button className="danger" onClick={logout}>
                 <LogOut size={16} />
@@ -418,49 +515,49 @@ export function Shell({
           </Popover>
         </div>
       </aside>
-      <div className={filled ? 'main-area fills' : 'main-area'} inert={mobile}>
-        {viewing && (
-          <Suspense fallback={null}>
-            <DspViewBanner
-              view={viewing}
-              viewAs={viewAs}
-              exitView={exitView}
-              readOnly={session.readOnly}
-            />
-          </Suspense>
-        )}
-        {/* What runs on every page of the DSP open, anew for another, a banner atop the page. */}
-        {view && <Watchers key={view.dsp.id} session={session} view={view} />}
-        <header className="topbar">
-          <button
-            className="mobile-menu icon-button"
-            aria-label="Open navigation"
-            onClick={() => setMobile(true)}
-          >
-            <Menu size={20} />
-            {viewing && <span className="view-dot" aria-hidden="true" />}
-          </button>
-          {pending && (
-            <span className="navigation-progress" role="status">
-              Opening page…
-            </span>
-          )}
-        </header>
-        <main
-          id="main-content"
-          className="page-container"
-          tabIndex={-1}
-          aria-busy={pending || undefined}
-          inert={pending}
+      <AppMenu.Provider value={menu}>
+        <div
+          className={['main-area', filled && 'fills', covered && 'covered', headed && 'headed']
+            .filter(Boolean)
+            .join(' ')}
+          inert={mobile}
         >
-          {session.readOnly && (
-            <p className="observation-notice" role="status">
-              Read-only access · Changes are disabled
-            </p>
+          {viewing && (
+            <Suspense fallback={null}>
+              <DspViewBanner
+                view={viewing}
+                viewAs={viewAs}
+                exitView={exitView}
+                readOnly={session.readOnly}
+              />
+            </Suspense>
           )}
-          {children}
-        </main>
-      </div>
+          {/* What runs on every page of the DSP open, anew for another, a banner atop the page. */}
+          {view && <Watchers key={view.dsp.id} session={session} view={view} />}
+          <header className="topbar">
+            {!headed && <MenuButton />}
+            {pending && (
+              <span className="navigation-progress" role="status">
+                Opening page…
+              </span>
+            )}
+          </header>
+          <main
+            id="main-content"
+            className="page-container"
+            tabIndex={-1}
+            aria-busy={pending || undefined}
+            inert={pending}
+          >
+            {session.readOnly && (
+              <p className="observation-notice" role="status">
+                Read-only access · Changes are disabled
+              </p>
+            )}
+            {children}
+          </main>
+        </div>
+      </AppMenu.Provider>
       {openedAction && (
         <Suspense fallback={null}>
           {openedAction.render({ session, view, onClose: () => setAccountAction(undefined) })}

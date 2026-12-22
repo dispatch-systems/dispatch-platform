@@ -17,6 +17,63 @@ mod delivery;
 pub mod templates;
 pub use delivery::mailer;
 
+/// Where a message that isn't an automated one comes from: the name and address it is sent from,
+/// the address an answer to it goes to, and the ID of the email it answers, where it answers one,
+/// so mail apps show the two together. It names that email only by an ID of the standard form
+/// (`email_id`), and comes from a name the mail Worker takes (`sender_name`).
+pub struct Envelope<'a> {
+    pub name: &'a str,
+    pub from: &'a str,
+    pub reply_to: &'a str,
+    pub answering: Option<&'a str>,
+}
+
+/// Whether `value` is an email's ID in the standard form a header names it by: `<`, then 1 to 900
+/// characters with no whitespace or angle brackets, then `>`. It is the form the mail Worker's
+/// `emailId` (`services/cloudflare-mail/worker.ts`) accepts, which refuses a message naming any
+/// other: its length is counted as JavaScript counts it, and whitespace is Rust's with U+FEFF,
+/// which JavaScript's `\s` counts too, so that what passes here passes there.
+pub fn email_id(value: &str) -> bool {
+    value
+        .strip_prefix('<')
+        .and_then(|id| id.strip_suffix('>'))
+        .is_some_and(|id| {
+            (1..=900).contains(&id.encode_utf16().count())
+                && !id
+                    .chars()
+                    .any(|c| c.is_whitespace() || c == '\u{feff}' || c == '<' || c == '>')
+        })
+}
+
+/// The most bytes of a message the mail Worker reads (`MESSAGE_MOST_BYTES` in
+/// `services/cloudflare-mail/worker.ts`): `/send` refuses one longer, so it isn't queued.
+///
+/// It holds the largest an owner's reply to a demo request can be (`REPLY_MOST`, 5,000 UTF-16
+/// units, in `platform_owner/backend/demo_requests.rs`), as `email_outside` serializes it. In a
+/// JSON string a UTF-16 unit takes at most 6 bytes (a control character is `\u00XX`; a character
+/// beyond the BMP is 4 bytes for 2 units), and escaped for HTML first at most 6 too (`"` is
+/// `&quot;`, a line break `<br>`, a control character still `\u00XX`), so:
+/// - the reply, as text and as HTML: 5,000 × (6 + 6) = 60,000
+/// - its letterhead's HTML (`templates::letter`) and the text's sign-off: 1,335 + 34 = 1,369
+/// - the answer it follows, as `In-Reply-To` and `References`: 2 × (902 units × 6) = 10,824
+/// - who it goes to (254 characters) and its sender's name (100): 354 × 6 = 2,124
+/// - the replies address twice, the origin twice, the subject, the environment and the keys
+///   and quotes, from settings of at most 254 ASCII characters: 254 × 4 + 21 + 45 + 10 + 153
+///   = 1,245
+///
+/// 75,562 bytes in all, every field at its worst at once; 80 KiB leaves 6,358 to spare.
+pub const MESSAGE_MOST_BYTES: usize = 80 * 1024;
+
+/// Whether `value` is a name the mail Worker sends a message from: 1 to 100 characters, counted
+/// as JavaScript counts them, on one line with no control character in it. It is the Worker's
+/// `senderName`, so that what passes here passes there.
+pub fn sender_name(value: &str) -> bool {
+    (1..=100).contains(&value.encode_utf16().count())
+        && !value
+            .chars()
+            .any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}')
+}
+
 /// A queued message's delivery metadata; its encrypted payload stays private to mail.
 #[derive(Clone)]
 pub struct PendingMail {
@@ -52,6 +109,19 @@ pub fn due(db: &Store, most: usize) -> Result<Vec<PendingMail>> {
         ),
         params![db::now(), most as i64],
     )
+}
+/// Whether any mail goes now, discarding nothing: what the mailer asks before a write turn.
+pub fn any_due(db: &Store) -> Result<bool> {
+    Ok(db
+        .platform
+        .one(
+            &format!(
+                "SELECT 1 FROM outbox \
+                 WHERE status='pending' AND available_at<=? AND {SENDABLE} LIMIT 1"
+            ),
+            [db::now()],
+        )?
+        .is_some())
 }
 /// Whether the message `id`, picked to send, still goes: its DSP may have been disabled since.
 pub fn sendable(db: &Store, id: &str) -> Result<bool> {
@@ -196,6 +266,9 @@ fn current(
                 .is_some(),
             _ => false,
         },
+        // An owner's reply to a request for a demo, which goes whoever the owners are now. Deleting
+        // the request takes it out of the outbox.
+        Some(crate::platform_owner::demo_requests::REPLY) => true,
         // A notice to a platform owner (`notify_platform_owners`).
         Some(kind) if !kind.contains('.') && dsp.is_none() => match user {
             Some(user) => db
@@ -295,7 +368,13 @@ pub fn record_delivery(db: &Store, row: &PendingMail, error: Option<&str>) -> Re
             params![db::iso(), db::now(), row.id],
         )?
     };
-    ensure(changed == 1, "email_delivery_record_missing", 500)
+    ensure(changed == 1, "email_delivery_record_missing", 500)?;
+    // A reply to a request for a demo says in its conversation how sending it went.
+    match error {
+        None => db.demo_reply_delivered(&row.id, true),
+        Some(_) if row.attempts >= 4 => db.demo_reply_delivered(&row.id, false),
+        Some(_) => Ok(()),
+    }
 }
 
 const LOG: &str = "SELECT o.id,o.kind,o.status,o.attempts,o.created_at,o.sent_at,\

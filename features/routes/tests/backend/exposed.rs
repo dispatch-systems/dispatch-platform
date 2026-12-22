@@ -5,16 +5,16 @@
 use super::*;
 use crate::backend::{
     scope::{day_request, routes_today},
-    tests::{publish, publish_edited},
+    tests::{later, publish, publish_edited},
 };
-use chrono::Duration;
 use dispatch_core::testing;
-use dispatch_cortex::routes::{Capture, ItineraryCapture, Mode};
+use dispatch_cortex::routes::{Capture, Mode};
 use dispatch_routes_contract::{DriverPhone, MOST_ID_LENGTH};
+use jiff::ToSpan;
 use serde_json::json;
 
-#[test]
-fn driver_routes_reads_a_drivers_days_only_while_routes_is_on() {
+#[tokio::test]
+async fn driver_routes_reads_a_drivers_days_only_while_routes_is_on() {
     testing::install(&[&dispatch_cortex::COLLECTOR], &[&crate::FEATURE]);
     let (_root, db, dsp) = testing::bootstrapped();
     db.set_profile(
@@ -23,18 +23,19 @@ fn driver_routes_reads_a_drivers_days_only_while_routes_is_on() {
     )
     .unwrap();
     testing::ready_connection(&db, &dsp, dispatch_cortex::PROVIDER).unwrap();
+    let state = dispatch_core::State::new(db.config.clone()).unwrap();
     let offered = dispatch_routes_contract::for_dsp(&db, &dsp)
         .unwrap()
         .expect("Routes is on");
     let today = routes_today(&db, &dsp).unwrap();
-    let day = |back: i64| (today - Duration::days(back)).to_string();
+    let day = |back: i64| (today - back.days()).to_string();
     let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
     let driver = ids(&["driver-2"]);
     assert_eq!(offered.collected(&db, &dsp).unwrap(), None);
 
     // Three days ago and yesterday are left uncollected; today is read while under way.
-    publish(&db, &dsp, &day(2), Mode::Final);
-    publish(&db, &dsp, &day(0), Mode::Snapshot);
+    publish(&state, &db, &dsp, &day(2), Mode::Final).await;
+    publish(&state, &db, &dsp, &day(0), Mode::Snapshot).await;
     assert_eq!(
         offered.collected(&db, &dsp).unwrap(),
         Some(Collected {
@@ -66,8 +67,8 @@ fn driver_routes_reads_a_drivers_days_only_while_routes_is_on() {
     );
     assert!(route.departed_at.is_some() && route.session_end_at.is_some());
     // Its wave as Amazon gives it: the fixture's starts 20 minutes before 08:00 UTC.
-    let wave = format!("{}T07:40:00Z", day(2)).parse::<chrono::DateTime<chrono::Utc>>();
-    assert_eq!(route.wave_start_at, Some(wave.unwrap().timestamp_millis()));
+    let wave = dispatch_core::db::millis(&format!("{}T07:40:00Z", day(2)));
+    assert_eq!(route.wave_start_at, Some(wave.unwrap()));
     assert_eq!(route.undelivered.len(), 1);
     let package = &route.undelivered[0];
     assert_eq!(package.tracking_id.as_deref(), Some("TBA000000000002"));
@@ -315,6 +316,23 @@ async fn live_route_data_reads_today_with_its_assigned_routes_and_phones_only_wh
     assert_eq!(named, 0);
 
     assert_eq!(offered.live_day(&db, &dsp).unwrap(), Some(today.clone()));
+    // The read it holds says where and when it was taken, and gives what Cortex answered in
+    // it: the day's list, and each itinerary it holds, by its id.
+    let taken = offered.live_read(&db, &dsp).unwrap().expect("a live read");
+    assert_eq!(
+        (taken.day.as_str(), taken.station.as_str()),
+        (today.as_str(), "TST1")
+    );
+    assert!(taken.collected_at > 0);
+    let response = |itinerary: Option<&str>| {
+        (offered.live_response(&db, &dsp, itinerary).unwrap())
+            .map(|text| serde_json::from_str::<serde_json::Value>(&text).unwrap())
+    };
+    let list = response(None).expect("the day's list");
+    assert_eq!(list["itinerarySummaries"].as_array().map(Vec::len), Some(1));
+    let itinerary = response(Some("itinerary-1")).expect("its itinerary");
+    assert_eq!(itinerary["itineraryDetails"]["itineraryId"], "itinerary-1");
+    assert_eq!(response(Some("itinerary-2")), None);
     let driven = offered.day(&db, &dsp).unwrap();
     let days: Vec<_> = driven
         .days
@@ -366,12 +384,14 @@ async fn live_route_data_reads_today_with_its_assigned_routes_and_phones_only_wh
     assert_eq!(refused.code, "invalid_input");
 
     // Once today has passed, the day it holds isn't live.
-    let yesterday = (routes_today(&db, &dsp).unwrap() - Duration::days(1)).to_string();
+    let yesterday = (routes_today(&db, &dsp).unwrap() - 1.days()).to_string();
     db.routes_live_db(&dsp)
         .unwrap()
         .exec("UPDATE route_publications SET day=?", [&yesterday])
         .unwrap();
     assert_eq!(offered.live_day(&db, &dsp).unwrap(), None);
+    assert_eq!(offered.live_read(&db, &dsp).unwrap(), None);
+    assert_eq!(offered.live_response(&db, &dsp, None).unwrap(), None);
     assert!(nothing(
         offered.routes(&db, &dsp, &ids(&["driver-1"])).unwrap()
     ));
@@ -395,28 +415,6 @@ fn unlisted(read: &mut Capture) {
         driver.as_object_mut().unwrap().remove("workPhoneNumber");
     }
 }
-/// `read` with another itinerary of `driver`'s, begun an hour after the day's first, whose response
-/// shows them on `phone`.
-fn later(read: &mut Capture, driver: &str, phone: &str) {
-    let id = format!("itinerary-{}", read.itineraries.len() + 1);
-    let mut summary = read.summaries["itinerarySummaries"][0].clone();
-    let began = summary["itineraryStartTime"].as_i64().unwrap() + 3_600_000;
-    summary["itineraryId"] = json!(id);
-    summary["transporterId"] = json!(driver);
-    summary["itineraryStartTime"] = json!(began);
-    let summaries = read.summaries["itinerarySummaries"].as_array_mut();
-    summaries.unwrap().push(summary);
-    let mut response: Value = serde_json::from_str(&read.itineraries[0].detail).unwrap();
-    response["itineraryDetails"]["itineraryId"] = json!(id);
-    response["itineraryDetails"]["transporterId"] = json!(driver);
-    response["transporters"] = json!([{"transporterId":driver,"workPhoneNumber":phone}]);
-    read.itineraries.push(ItineraryCapture {
-        id,
-        transporter_id: driver.into(),
-        detail: response.to_string(),
-    });
-}
-
 #[tokio::test]
 async fn a_days_work_phones_are_each_drivers_latest_saying_when_two_share_one() {
     testing::install(&[&dispatch_cortex::COLLECTOR], &[&crate::FEATURE]);
@@ -432,7 +430,7 @@ async fn a_days_work_phones_are_each_drivers_latest_saying_when_two_share_one() 
         .unwrap()
         .expect("Routes is on");
     let today = routes_today(&db, &dsp).unwrap();
-    let day = |back: i64| (today - Duration::days(back)).to_string();
+    let day = |back: i64| (today - back.days()).to_string();
     let phones = |back| routes.day_phones(&db, &dsp, &day(back)).unwrap();
     let phone = |driver: &str, phone: &str, shared| DriverPhone {
         driver_id: driver.into(),
@@ -442,7 +440,7 @@ async fn a_days_work_phones_are_each_drivers_latest_saying_when_two_share_one() 
     let (first, second) = ("2065550190", "2065550191");
 
     // The fixture's day: each driver on a phone of their own all day.
-    publish(&db, &dsp, &day(1), Mode::Final);
+    publish(&state, &db, &dsp, &day(1), Mode::Final).await;
     let own = vec![
         phone("driver-1", first, false),
         phone("driver-2", second, false),
@@ -450,11 +448,12 @@ async fn a_days_work_phones_are_each_drivers_latest_saying_when_two_share_one() 
     assert_eq!(phones(1), DayPhones::Read(own.clone()));
     // Swapped later in the day, each driver's next itinerary showing the other's phone: each has
     // the one they swapped to.
-    publish_edited(&db, &dsp, &day(2), Mode::Final, |read| {
+    publish_edited(&state, &db, &dsp, &day(2), Mode::Final, |read| {
         unlisted(read);
         later(read, "driver-1", second);
         later(read, "driver-2", first);
-    });
+    })
+    .await;
     let swapped = vec![
         phone("driver-1", second, false),
         phone("driver-2", first, false),
@@ -462,24 +461,28 @@ async fn a_days_work_phones_are_each_drivers_latest_saying_when_two_share_one() 
     assert_eq!(phones(2), DayPhones::Read(swapped));
     // The first driver's next showing the second's phone, who has it still: it's both drivers'
     // latest, and neither's alone.
-    publish_edited(&db, &dsp, &day(3), Mode::Final, |read| {
+    publish_edited(&state, &db, &dsp, &day(3), Mode::Final, |read| {
         unlisted(read);
         later(read, "driver-1", second);
-    });
+    })
+    .await;
     let both = vec![
         phone("driver-1", second, true),
         phone("driver-2", second, true),
     ];
     assert_eq!(phones(3), DayPhones::Read(both));
     // A day whose records show no phone is read, with none; one not collected isn't.
-    publish_edited(&db, &dsp, &day(4), Mode::Final, |read| {
+    publish_edited(&state, &db, &dsp, &day(4), Mode::Final, |read| {
         unlisted(read);
         for itinerary in &mut read.itineraries {
-            let mut response: Value = serde_json::from_str(&itinerary.detail).unwrap();
+            let mut response: Value =
+                serde_json::from_str(&itinerary.detail.text().unwrap()).unwrap();
             response["transporters"] = json!([]);
-            itinerary.detail = response.to_string();
+            itinerary.detail =
+                dispatch_cortex::routes::Detail::of_text(&response.to_string()).unwrap();
         }
-    });
+    })
+    .await;
     assert_eq!(phones(4), DayPhones::Read(Vec::new()));
     assert_eq!(phones(5), DayPhones::Uncollected);
     let refused = routes.day_phones(&db, &dsp, "2026-9-25").unwrap_err();

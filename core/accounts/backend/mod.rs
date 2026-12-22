@@ -4,18 +4,25 @@ pub mod api;
 pub mod browser;
 pub mod directories;
 mod invitations;
+mod known_browsers;
+mod links;
+mod notices;
 mod passwords;
+pub mod preferences;
 mod security;
 mod sessions;
 pub mod settings;
 
+pub use links::LinkProof;
+pub use sessions::{SignIn, SignedIn};
+
 use crate::{
-    Error, Result,
-    accounts::api::types::{Dsp, PublicUser, UserStatus},
+    Code, Error, Result,
+    accounts::api::types::{Dsp, PLATFORM_SUPPORT, PublicUser, UserStatus},
     db::{Db, FromRow, Row, Store, flag, iso, now, s},
     ensure,
     foundation::{config::Site, crypto, validate as v},
-    server::mail::templates as email,
+    server::mail::{Envelope, MESSAGE_MOST_BYTES, email_id, sender_name, templates as email},
     tenancy::api::types::DspStatus,
 };
 use rusqlite::params;
@@ -30,9 +37,20 @@ impl SessionLifetime {
     pub fn seconds(self) -> i64 {
         match self {
             Self::Standard => 8 * 60 * 60,
-            Self::Remembered => 7 * 24 * 60 * 60,
+            Self::Remembered => 14 * 24 * 60 * 60,
         }
     }
+}
+
+/// Waits, from `started`, until a refusal of an account answers no sooner than one of an address
+/// with none would: 300 ms and up to 50 more at random.
+pub(crate) async fn refused_after(started: std::time::Instant) -> Result<()> {
+    let jitter = u16::from_le_bytes(crypto::random::<2>()?) % 50;
+    let floor = std::time::Duration::from_millis(300 + u64::from(jitter));
+    if let Some(remaining) = floor.checked_sub(started.elapsed()) {
+        tokio::time::sleep(remaining).await;
+    }
+    Ok(())
 }
 
 const INVITATION_TTL: i64 = 7 * 86400000;
@@ -52,6 +70,15 @@ const ACCEPTED_INVITATION: &str = "SELECT i.email,i.dsp_id dspId,COALESCE(r.name
     WHERE i.hash=? AND i.used_at IS NOT NULL AND i.expires_at>?";
 
 /// What a queued message is for. Diagnostics joins it back to the invitation or account.
+/// What the outbox files a message under: its kind, and whichever of an invitation, an account
+/// and a DSP it is for.
+#[derive(Clone, Copy)]
+struct Filed<'a> {
+    kind: &'a str,
+    invitation: Option<&'a str>,
+    user: Option<&'a str>,
+    dsp: Option<&'a str>,
+}
 enum MailContext<'a> {
     Invitation {
         hash: &'a str,
@@ -67,6 +94,10 @@ enum MailContext<'a> {
     /// What a feature writes to a member, of the feature's own kind.
     Feature {
         kind: &'a str,
+        user: &'a str,
+    },
+    /// A change to the security of a person's own account (`notices`).
+    Security {
         user: &'a str,
     },
 }
@@ -173,7 +204,13 @@ pub struct Auth {
 }
 #[derive(Clone)]
 pub struct Context {
+    /// The session the request came with: who is signed in, and where.
     pub auth: Auth,
+    /// Who is acting in the DSP, as it knows them: whose name what they do there carries, and
+    /// whose own what they keep there is. The account that is signed in: a platform owner's
+    /// under the name of Platform support, or in the DSP it is linked to, the person there it
+    /// is linked to.
+    pub acting: PublicUser,
     pub dsp: Dsp,
     pub role: String,
     pub role_name: String,
@@ -205,10 +242,39 @@ impl Context {
             .any(|wanted| wanted == crate::tenancy::roles::ACCESS || self.can(wanted))
     }
 }
+/// Who asked for what outlives the request asking: a job, or an invitation.
+#[derive(Clone, Copy)]
+pub struct Asker<'a> {
+    /// The id of who was acting, whose it is.
+    pub id: &'a str,
+    /// The platform owner who asked as the DSP's person their account is linked to: it has
+    /// their access. Nobody for what that person asked for themselves, signed in to the DSP.
+    pub platform_owner: Option<&'a str>,
+}
+impl<'a> From<&'a str> for Asker<'a> {
+    fn from(id: &'a str) -> Self {
+        Self {
+            id,
+            platform_owner: None,
+        }
+    }
+}
 impl Context {
-    /// The member who is acting, for the audit log.
+    /// Who asks, for what is checked again after the request.
+    pub fn asker(&self) -> Asker<'_> {
+        Asker {
+            id: self.actor(),
+            platform_owner: self.linked().then_some(self.auth.user.id.as_str()),
+        }
+    }
+    /// The id of who is acting, for the audit log and whatever else names them.
     pub fn actor(&self) -> &str {
-        &self.auth.user.id
+        &self.acting.id
+    }
+    /// Whether who is acting is another account than the one signed in: the DSP's person a
+    /// platform owner's account is linked to.
+    pub fn linked(&self) -> bool {
+        self.acting.id != self.auth.user.id
     }
     /// Records what the member did in this DSP.
     pub fn audit(&self, db: &Store, action: &str, detail: &str) -> Result<()> {
@@ -239,16 +305,14 @@ impl Store {
     /// support. `None` once their account is gone.
     pub fn actor_name(&self, dsp: &str, user: &str) -> Result<Option<String>> {
         if self.platform_owner(user)? {
-            return Ok(Some("Platform support".to_owned()));
+            return Ok(Some(PLATFORM_SUPPORT.to_owned()));
         }
         Ok(self
             .dsp(dsp)?
-            .query_as::<(String,)>(
+            .one_as::<(String,)>(
                 "SELECT first_name||' '||last_name FROM users WHERE id=?",
                 [user],
             )?
-            .into_iter()
-            .next()
             .map(|(name,)| name))
     }
     /// A new account: a platform owner's in the platform's directory, or with `dsp`, one of
@@ -298,25 +362,65 @@ impl Store {
         mail: &email::Message,
         context: MailContext,
     ) -> Result<()> {
-        ensure(self.config.mail_available(), "email_unavailable", 503)?;
-        let (text, html) = (&mail.text, Some(&mail.html));
-        let subject = if self.config.environment.is_preview() {
-            format!("[Dispatch Dev] {}", mail.subject)
-        } else {
-            mail.subject.clone()
-        };
-        let id = crypto::id("mail")?;
-        let encrypted = crypto::encrypt(
-            &self.key,
-            &id,
-            &json!({"to":to,"subject":subject,"text":text,"html":html,"environment":self.config.environment.as_str(),"origin":self.config.origin}),
-        )?;
+        self.queued_mail(dsp, to, mail, context).map(drop)
+    }
+    /// Queues `mail` as `queue_mail` does, and gives the outbox's ID for it.
+    fn queued_mail(
+        &self,
+        dsp: Option<&str>,
+        to: &str,
+        mail: &email::Message,
+        context: MailContext,
+    ) -> Result<String> {
         let (kind, invitation, user) = match context {
             MailContext::Invitation { hash } => ("invitation", Some(hash), None),
             MailContext::Reset { user } => ("reset", None, Some(user)),
             MailContext::PlatformNotice { kind, user } => (kind, None, Some(user)),
             MailContext::Feature { kind, user } => (kind, None, Some(user)),
+            MailContext::Security { user } => ("security", None, Some(user)),
         };
+        let content = json!({"text":mail.text,"html":mail.html});
+        let filed = Filed {
+            kind,
+            invitation,
+            user,
+            dsp,
+        };
+        self.queue(to, &mail.subject, content, &filed)
+    }
+    /// Queues a message to `to`, filed as `filed` says, and gives the outbox's ID for it.
+    /// `content` holds its text and whatever else delivering it takes; who it goes to, its
+    /// subject and where it came from are added here.
+    /// Fills in where `content` goes, what it is called and the environment that sends it: all
+    /// `queue` adds to it of what is sent, the same however often it is filled in.
+    fn address(&self, content: &mut Value, to: &str, subject: &str) {
+        let subject = if self.config.environment.is_preview() {
+            format!("[Dispatch Dev] {subject}")
+        } else {
+            subject.to_owned()
+        };
+        content["to"] = json!(to);
+        content["subject"] = json!(subject);
+        content["environment"] = json!(self.config.environment.as_str());
+        content["origin"] = json!(self.config.origin);
+    }
+    fn queue(
+        &self,
+        to: &str,
+        subject: &str,
+        mut content: Value,
+        filed: &Filed<'_>,
+    ) -> Result<String> {
+        let Filed {
+            kind,
+            invitation,
+            user,
+            dsp,
+        } = *filed;
+        ensure(self.config.mail_available(), "email_unavailable", 503)?;
+        self.address(&mut content, to, subject);
+        let id = crypto::id("mail")?;
+        let encrypted = crypto::encrypt(&self.key, &id, &content)?;
         // Invitation traffic has its own ceiling; recovery keeps reserved capacity.
         ensure(
             self.platform.count(
@@ -332,7 +436,46 @@ impl Store {
             params![id, encrypted, now(), kind, invitation, user, dsp],
         )?;
         self.mail_queued();
-        Ok(())
+        Ok(id)
+    }
+    /// Emails someone who has no account what an owner wrote them, `mail`, from the name and
+    /// address `envelope` names in place of those every automated email comes from, and gives
+    /// the outbox's ID for it. It is queued as every email is: retried and listed in the
+    /// platform owner's mail log, under `kind`.
+    pub fn email_outside(
+        &self,
+        kind: &str,
+        envelope: &Envelope<'_>,
+        to: &str,
+        mail: &email::Message,
+    ) -> Result<String> {
+        ensure(sender_name(envelope.name), "invalid_mail_sender", 500)?;
+        let mut content = json!({
+            "text":mail.text,
+            "html":mail.html,
+            "from":envelope.from,
+            "fromName":envelope.name,
+            "replyTo":envelope.reply_to,
+        });
+        // One the mail Worker wouldn't send it naming, as an answer kept with an odd ID, it
+        // sends without.
+        if let Some(answered) = envelope.answering.filter(|id| email_id(id)) {
+            content["headers"] = json!({"In-Reply-To":answered,"References":answered});
+        }
+        // As the mail Worker reads it, one it would refuse for its length is never queued.
+        self.address(&mut content, to, &mail.subject);
+        ensure(
+            serde_json::to_vec(&content)?.len() <= MESSAGE_MOST_BYTES,
+            "email_too_large",
+            413,
+        )?;
+        let filed = Filed {
+            kind,
+            invitation: None,
+            user: None,
+            dsp: None,
+        };
+        self.queue(to, &mail.subject, content, &filed)
     }
 
     /// Emails a member what a feature wrote them, of its own `kind`, named
@@ -366,10 +509,17 @@ impl Store {
     /// Emails every active platform owner a notice of `kind`, a word without a dot,
     /// `message` written for each address, when email is on. What it reports has already
     /// happened, so a notice that cannot be queued is noted in the log and never fails the
-    /// caller. One still waiting is sent only while its owner is an active platform owner.
-    pub fn notify_platform_owners(&self, kind: &str, message: impl Fn(&str) -> email::Message) {
+    /// caller. One still waiting is sent only while its owner is an active platform owner. It
+    /// gives the outbox's ID for each notice queued, for a caller that files them under what
+    /// they are about.
+    pub fn notify_platform_owners(
+        &self,
+        kind: &str,
+        message: impl Fn(&str) -> email::Message,
+    ) -> Vec<String> {
+        let mut queued = Vec::new();
         if !self.config.mail_available() {
-            return;
+            return queued;
         }
         let skipped = |error: Error| {
             crate::foundation::observability::event(
@@ -383,14 +533,19 @@ impl Store {
             [],
         ) {
             Ok(owners) => owners,
-            Err(error) => return skipped(error),
+            Err(error) => {
+                skipped(error);
+                return queued;
+            }
         };
         for (user, to) in owners {
             let mail = message(&to);
             let context = MailContext::PlatformNotice { kind, user: &user };
-            if let Err(error) = self.queue_mail(None, &to, &mail, context) {
-                skipped(error);
+            match self.queued_mail(None, &to, &mail, context) {
+                Ok(id) => queued.push(id),
+                Err(error) => skipped(error),
             }
         }
+        queued
     }
 }

@@ -262,8 +262,8 @@ fn rules_due_together_queue_one_batch_once() {
 }
 
 /// A rule that can't run yet waits, saying why, without holding back the others due with it;
-/// while any collection runs, every rule due waits for it; and a collector disconnected
-/// pauses only the rules that need it.
+/// while a provider's collection runs, its rules due wait for it and the others' are queued;
+/// and a collector disconnected pauses only the rules that need it.
 #[cfg(feature = "timecard")]
 #[test]
 fn a_rule_that_cannot_run_waits_without_holding_back_the_rest() {
@@ -309,6 +309,17 @@ fn a_rule_that_cannot_run_waits_without_holding_back_the_rest() {
     assert_eq!(jobs(&db).len(), 1);
     assert_eq!(error(&paycom).as_deref(), Some("sync_in_progress"));
 
+    // Cortex connected, the meal breaks' waiting run is queued beside Paycom's, which still
+    // holds Paycom's next.
+    db.collector(&id, cortex::PROVIDER)
+        .unwrap()
+        .exec("UPDATE connections SET enabled=1", [])
+        .unwrap();
+    db.schedule_due(&id).unwrap();
+    assert_eq!(jobs(&db), ["cortex.meal_breaks.collect", "paycom.collect"]);
+    assert_eq!(error(&meal), None);
+    assert_eq!(error(&paycom).as_deref(), Some("sync_in_progress"));
+
     db.pause_provider_schedules(&id, cortex::PROVIDER).unwrap();
     assert!(
         !saved(&db, &id, "meal_break")
@@ -329,10 +340,11 @@ fn a_timezone_change_retimes_every_rule() {
     );
     db.retime_schedules(&id, "Asia/Tokyo").unwrap();
     let next = next_run(&db, &id, "paycom").unwrap();
-    let local = chrono::DateTime::parse_from_rfc3339(&next)
-        .unwrap()
-        .with_timezone(&chrono_tz::Asia::Tokyo);
-    assert_eq!(local.format("%H:%M").to_string(), "06:00");
+    let local = dispatch_core::foundation::clock::local(
+        &dispatch_core::foundation::clock::zone("Asia/Tokyo").unwrap(),
+        dispatch_core::db::millis(&next).unwrap(),
+    );
+    assert_eq!(local.strftime("%H:%M").to_string(), "06:00");
 }
 
 /// Timecard's `both` ran Paycom's timecards and Cortex's meal breaks at once. As a DSP opens,
@@ -544,7 +556,7 @@ fn a_newer_releases_schedule_and_job_wait_untouched_for_it() {
     assert!(db.claim_job("worker", |_, _| true).unwrap().is_none());
     db.enqueue_for(
         &id,
-        Some("usr_sync"),
+        Some("usr_sync".into()),
         "manual",
         paycom::PROVIDER,
         &json!({}),

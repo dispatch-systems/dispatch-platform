@@ -38,6 +38,7 @@ pub async fn connect_as(state: &Arc<State>, dsp: &str, account: &str) {
         .await
         .unwrap();
     let connection = Connection {
+        generation: String::new(),
         broken: false,
         full: true,
         account: granted.account,
@@ -48,7 +49,10 @@ pub async fn connect_as(state: &Arc<State>, dsp: &str, account: &str) {
     };
     let (at, refresh) = (dsp.to_owned(), granted.refresh);
     state
-        .run(move |db| db.save_documents_connection(&at, &connection, &refresh))
+        .run(move |db| {
+            db.save_documents_connection(&at, &connection, &refresh)
+                .map(drop)
+        })
         .await
         .unwrap();
 }
@@ -66,4 +70,30 @@ pub async fn enable(state: &Arc<State>, dsp: &str) {
         .run(move |db| testing::set_dsp_status(db, &at, "active"))
         .await
         .unwrap();
+}
+
+/// An authenticated fixture owner's current Documents context.
+pub async fn context(state: &Arc<State>, dsp: &str) -> dispatch_core::accounts::Context {
+    use dispatch_core::{accounts::SessionLifetime, foundation::config::Site};
+    let raw = state
+        .login(
+            dispatch_core::accounts::SignIn {
+                email: "owner@example.test".into(),
+                password: "test-password-long".into(),
+                ..Default::default()
+            },
+            SessionLifetime::Standard,
+            Site::Admin,
+        )
+        .await
+        .unwrap()
+        .session;
+    let at = dsp.to_owned();
+    state
+        .read(move |db| {
+            let auth = db.authenticate(&raw, &Site::Admin)?;
+            db.context(&auth, &at, "documents.use")
+        })
+        .await
+        .unwrap()
 }

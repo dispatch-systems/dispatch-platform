@@ -3,9 +3,9 @@ import { Phone, Smartphone } from 'lucide-react';
 import type { CommunicationsWorkspace, Conversation, RouteDriver, Today } from '../../api/index.js';
 import { phoneText } from '../../../../core/shell/frontend/lib/format.js';
 import { SlackLogo } from '../../../slack/frontend/index.js';
-import { lastFour, numberBeside, roleText } from '../shared/format.js';
+import { numberBeside, roleText } from '../shared/format.js';
 import { NumberActions } from '../texting/NumberActions.js';
-import { PickDriver } from '../todays-routes/PickDriver.js';
+import { SaveContact } from '../texting/SaveContact.js';
 import { Reach, RouteCode } from '../todays-routes/RouteFacts.js';
 import type { Party } from './party.js';
 
@@ -18,7 +18,7 @@ import type { Party } from './party.js';
 /** What the pane knows of the conversation open. */
 export type Open = {
   conversation: Conversation;
-  /** Their route today, as its head and profile both show it (`dayOf`): for a driver's, with the
+  /** Their route today, as its head and profile both show it (`todayOf`): for a driver's, with the
    * work phone they hold now, while there's a live day; for anyone else's, whose van its head
    * shows. */
   today: Today | null;
@@ -28,11 +28,13 @@ export type Open = {
   working: readonly CommunicationsWorkspace[];
   /** Whether the DSP texts. */
   texting: boolean;
-  /** Today's drivers, whom a work phone nobody held can be picked for. */
+  /** Today's drivers, listed first to add a number to. */
   drivers: readonly RouteDriver[];
   timeZone: string;
   /** Shows a conversation as the page's own writes left it. */
   show: (conversation: Conversation) => void;
+  /** Has the page read the list afresh, as after a write that failed. */
+  readAfresh: () => void;
   /** Opens another conversation, as the page's own write left it. */
   follow: (conversation: Conversation) => void;
 };
@@ -100,8 +102,13 @@ export const PARTIES: { [P in Party]: PartyPane } = {
       const number = numberBeside(open.conversation.with.name, open.conversation.number ?? '');
       return headLine(open, number && <Reach icon={<Phone aria-hidden="true" />}>{number}</Reach>);
     },
-    actions: ({ conversation, drivers, show }) => (
-      <NumberActions conversation={conversation} drivers={drivers} show={show} />
+    actions: ({ conversation, drivers, show, readAfresh }) => (
+      <NumberActions
+        conversation={conversation}
+        drivers={drivers}
+        show={show}
+        readAfresh={readAfresh}
+      />
     ),
     whom: named,
     workdays: false,
@@ -124,16 +131,11 @@ export const PARTIES: { [P in Party]: PartyPane } = {
     number: ({ conversation }) => conversation.number,
     writable: ({ texting }) => texting,
     about: () => 'No driver',
-    actions: ({ conversation, drivers, timeZone, follow }) =>
-      drivers.length > 0 && (
-        <PickDriver
-          conversation={conversation}
-          drivers={drivers}
-          timeZone={timeZone}
-          picked={follow}
-        />
+    actions: ({ conversation, drivers, show }) =>
+      !conversation.with.code && (
+        <SaveContact conversation={conversation} drivers={drivers} show={show} />
       ),
-    whom: ({ conversation }) => lastFour(conversation.number ?? ''),
+    whom: named,
     workdays: false,
   },
 };

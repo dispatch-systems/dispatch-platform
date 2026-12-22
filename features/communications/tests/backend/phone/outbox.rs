@@ -2,9 +2,10 @@
 //! past what one carries is refused before it's queued.
 use super::*;
 use crate::backend::{
+    lines::On,
     phone::{
         LIMITS,
-        model::Status,
+        model::{By, Status},
         storage::MOST_TEXTS,
         support::{paired, store},
     },
@@ -15,12 +16,12 @@ use dispatch_core::{db::now, testing};
 /// A text `by` sends to `to`, from whichever phone it goes from.
 fn to(to: &str, body: String, files: Vec<String>, by: &str) -> Outgoing {
     Outgoing {
-        phone: None,
         to: to.into(),
         body,
         files,
         gif: None,
-        by: by.into(),
+        by: By::Member(by.into()),
+        line: None,
     }
 }
 
@@ -29,12 +30,14 @@ async fn a_text_sent_from_the_demos_stand_in_phone_is_delivered_at_once() {
     let (_root, db, dsp) = store();
     let owner = testing::a_user(&db);
     crate::backend::phone::demo::demo(&db, &dsp, "America/Los_Angeles").unwrap();
-    let paired = phones(&db, &dsp).unwrap();
+    let paired = phones(&db, &dsp, None).unwrap();
     assert_eq!(paired.len(), 1);
     assert!(paired[0].online);
-    // The three texts it received, kept, wait for the next upkeep to file them.
-    let received = db.unfiled_communications_texts(&dsp, None, MOST_TEXTS);
-    assert_eq!(received.unwrap().len(), 3);
+    // The three texts it received, and the one an automation sent, kept, wait for the next
+    // upkeep to file them.
+    let on = On::of(&db, &dsp).unwrap();
+    let kept = db.unfiled_communications_texts(&dsp, &on, None, MOST_TEXTS);
+    assert_eq!(kept.unwrap().len(), 4);
     let sent = send(
         &db,
         &dsp,

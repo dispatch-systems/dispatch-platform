@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fixture, until } from '../../../../core/shell/tests/support/support.js';
+import { jobSucceeded } from '../../../../core/collection/tests/support/collect.js';
+import { fixture } from '../../../../core/shell/tests/support/support.js';
 
 const cortex = { username: 'fixture@example.test', password: 'fixture-password' };
 
@@ -60,15 +61,8 @@ test('a day of routes is collected on request, stored in normalized rows and lis
     job.id,
   );
   // Its jobs are Routes' own: listed by its routes, never the timecard's.
-  const jobOf = async (id: string) =>
-    (await owner.read('/api/dsp/routes/jobs')).find((j: any) => j.id === id);
-  await until(async () => {
-    const current = await jobOf(job.id);
-    assert.notEqual(current.status, 'failed', JSON.stringify(current));
-    return current.status === 'succeeded';
-  });
+  const finished = await jobSucceeded(owner, '/api/dsp/routes/jobs', job.id);
   assert.ok(!(await owner.read('/api/dsp/jobs')).some((j: any) => j.id === job.id));
-  const finished = await jobOf(job.id);
   assert.equal(finished.metrics.at(-1).itineraries, 2);
   const days = (await owner.get('/api/dsp/routes/days')).value;
   assert.equal(days.days.length, 1);
@@ -115,14 +109,28 @@ test('a day of routes is collected on request, stored in normalized rows and lis
   assert.equal(reprocessed.status, 200, reprocessed.body);
   assert.equal(reprocessed.value.publications.length, 1);
   assert.equal(reprocessed.value.publications[0].taskCount, 8);
+  const rebuilt = (await owner.read('/api/platform/audit')).events.filter(
+    (event: { action: string }) => event.action === 'routes.reprocessed',
+  );
+  assert.deepEqual(
+    rebuilt.map((event: { detail: string; dspId: string }) => [event.detail, event.dspId]),
+    [['2026-09-25', dsp.id]],
+  );
   const stored = f.database(`dsps/${dsp.id}/data/routedata/routedata.sqlite`, (db) => ({
     identity: db
       .prepare('SELECT provider,source FROM storage_identity')
       .all()
       .map((r) => ({ ...r })),
+    // A delivered task has no row: its package is named for the itinerary instead.
     tasks: db
       .prepare(
         "SELECT tracking_id,task_state FROM tasks WHERE itinerary_id='itinerary-2' AND task_type='DROP_OFF' AND active=1 ORDER BY task_id",
+      )
+      .all()
+      .map((r) => ({ ...r })),
+    named: db
+      .prepare(
+        "SELECT tracking_id FROM package_days WHERE itinerary_id='itinerary-2' ORDER BY tracking_id",
       )
       .all()
       .map((r) => ({ ...r })),
@@ -130,9 +138,10 @@ test('a day of routes is collected on request, stored in normalized rows and lis
     raw: db.prepare('SELECT count(*) n FROM route_raw').get() as { n: number },
   }));
   assert.deepEqual(stored.identity, [{ provider: 'cortex', source: 'routedata-v1' }]);
-  assert.deepEqual(stored.tasks, [
-    { tracking_id: 'TBA000000000001', task_state: 'DELIVERED' },
-    { tracking_id: 'TBA000000000002', task_state: 'UNDELIVERABLE' },
+  assert.deepEqual(stored.tasks, [{ tracking_id: 'TBA000000000002', task_state: 'UNDELIVERABLE' }]);
+  assert.deepEqual(stored.named, [
+    { tracking_id: 'TBA000000000001' },
+    { tracking_id: 'TBA000000000002' },
   ]);
   assert.equal(stored.addresses.n, 2);
   assert.equal(stored.raw.n, 4);
@@ -225,11 +234,7 @@ test("routes' schedules and jobs stay when the timecard is switched off, and onl
   const id = queued.value[0].id;
   const jobOf = async () =>
     (await owner.read('/api/dsp/routes/jobs')).find((j: any) => j.id === id);
-  await until(async () => {
-    const job = await jobOf();
-    assert.notEqual(job.status, 'failed', JSON.stringify(job));
-    return job.status === 'succeeded';
-  });
+  await jobSucceeded(owner, '/api/dsp/routes/jobs', id);
   // The job waits again, far off, so a cancel has something to stop; a timecard job sits
   // beside it.
   await f.stop();
@@ -282,4 +287,12 @@ test("routes' schedules and jobs stay when the timecard is switched off, and onl
   assert.equal(cancelled.status, 200, cancelled.body);
   assert.equal(cancelled.value.status, 'cancelled');
   assert.equal((await jobOf()).status, 'cancelled');
+  // The audit log names what was cancelled as its outcome would: its job's kind and its day.
+  type Fact = { field: string; to: string };
+  const [stopped] = (await owner.read('/api/platform/audit')).events.filter(
+    (event: { action: string }) => event.action === 'collection.cancelled',
+  );
+  const fact = (field: string) =>
+    stopped.changes.find((change: Fact) => change.field === field)?.to;
+  assert.deepEqual([fact('collection'), fact('date')], ['cortex.routes.collect', '2026-09-25']);
 });

@@ -67,7 +67,7 @@ test("a feature's list names its Rust, API, frontend and browser tests, each whe
     'cargo test --locked -p dispatch-dvic',
     'tooling/cli/dispatchdev build',
     `node node_modules/tsx/dist/cli.mjs --test ${node.join(' ')}`,
-    'npm run build',
+    'npm run build -- --debug',
     `npm run test:ui -- ${browser.join(' ')}`,
   ]);
 });
@@ -103,7 +103,7 @@ test("a core part's list names its integration tests, API tests and browser spec
   assert.deepEqual(targets('core/accounts', 'core/Cargo.toml'), []);
   assert.deepEqual(commands.slice(0, 2), [
     'cargo test --locked -p dispatch-core --lib -- accounts::',
-    'cargo test --locked -p dispatch-core --test integration -- accounts::',
+    'cargo test --locked -p dispatch-core --test integration -- accounts:: preferences::',
   ]);
   const api = owned('core/accounts/tests/api', /\.test\.ts$/);
   assert(api.includes('core/accounts/tests/api/api-sign-in.test.ts'));
@@ -158,7 +158,7 @@ test("an integration's list, found in the feature holding it, is its modules' te
   ]);
 });
 
-test('--only keeps one kind of tests and the build it needs, --file one test, --debug the debug package', () => {
+test('--only keeps one kind of tests and the build it needs, --file one test, --release the release package', () => {
   const api = owned('features/dvic/tests/api', /\.test\.ts$/);
   assert.deepEqual(list('feature', 'dvic', '--only', 'api').commands, [
     'tooling/cli/dispatchdev build',
@@ -169,8 +169,14 @@ test('--only keeps one kind of tests and the build it needs, --file one test, --
     `node node_modules/tsx/dist/cli.mjs --test ${owned('features/dvic/tests/frontend', /\.test\.ts$/).join(' ')}`,
   ]);
   const spec = 'features/dvic/tests/browser/dvic.spec.ts';
-  assert.deepEqual(list('feature', 'dvic', '--file', spec, '--debug').commands, [
-    'npm run build -- --debug',
+  // The debug package, by default and as `dispatchdev test --owner` asks for it by name.
+  for (const debug of [[], ['--debug']])
+    assert.deepEqual(list('feature', 'dvic', '--file', spec, ...debug).commands, [
+      'npm run build -- --debug',
+      `npm run test:ui -- ${spec}`,
+    ]);
+  assert.deepEqual(list('feature', 'dvic', '--file', spec, '--release').commands, [
+    'npm run build',
     `npm run test:ui -- ${spec}`,
   ]);
   assert.deepEqual(list('feature', 'dvic', '--file', path.join(root, api[0]!)).commands.slice(1), [
@@ -382,4 +388,28 @@ test("a core part's integration tests in core's one program run by their modules
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('a custom stable id selects only its nested owner even when leaf names match', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-custom-owner-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const write = (file: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), text);
+  };
+  write('tooling/ci/test-plan.json', '{"native":{}}');
+  for (const code of ['dsp42', '12']) {
+    const dir = `features/custom/${code}/fuel_log`;
+    write(`${dir}/feature.rs`, '');
+    write(
+      `${dir}/Cargo.toml`,
+      `[package]\nname = "dispatch-${code}-fuel-log"\n[lib]\npath = "feature.rs"\n`,
+    );
+    write(`${dir}/tests/api/log.test.ts`, '');
+  }
+  const selected = ownerTests(root, 'feature', '12_fuel_log', { build: false }).commands.map(shell);
+  assert.deepEqual(selected, [
+    'cargo test --locked -p dispatch-12-fuel-log',
+    'node node_modules/tsx/dist/cli.mjs --test features/custom/12/fuel_log/tests/api/log.test.ts',
+  ]);
 });

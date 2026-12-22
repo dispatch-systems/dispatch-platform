@@ -2,8 +2,9 @@
 //! them, else as their Slack profile last named them; each message with who at the DSP sent it, its
 //! files and the group it went to; and the workspaces they're in. The latest answered and the
 //! groups among them, of every workspace or one, fifty at a time, and those found by a name typed;
-//! a conversation's messages the latest fifty at a time, in the order written. The list of every
-//! kind, with those waiting, is `inbox`'s.
+//! a conversation's messages the latest fifty at a time, in the order written, or for `windows`
+//! a bounded window of them around a place. The list of every kind, with those waiting, is
+//! `inbox`'s.
 use super::{
     bytes, compose, elsewhere,
     files::{File, FileStore},
@@ -11,7 +12,7 @@ use super::{
         self,
         storage::groups::{Answered, GroupStore},
     },
-    model::{ConversationKind, Direction, FileStatus, PAGE},
+    model::{self, ConversationKind, Direction, FileStatus, PAGE},
     people::People,
     search,
     storage::{
@@ -19,6 +20,7 @@ use super::{
         messages::{Message as StoredMessage, MessageStore},
     },
     today,
+    windows::Window,
 };
 use crate::{
     api::types::{
@@ -27,7 +29,7 @@ use crate::{
     },
     integrations::messages::{self, ID},
 };
-use dispatch_core::{Error, Result, State, db::Store, ensure, manifest::people::Photo};
+use dispatch_core::{Error, Result, State, db::Store, ensure};
 use dispatch_slack::kit;
 use std::collections::HashMap;
 
@@ -265,7 +267,7 @@ pub fn before(value: &str) -> Result<&str> {
 /// millisecond.
 pub fn seen(value: &str) -> Result<(i64, &str)> {
     let ts = before(value)?;
-    let at = messages::incoming::millis(ts).ok_or_else(|| Error::new("invalid_input", 400))?;
+    let at = model::millis(ts).ok_or_else(|| Error::new("invalid_input", 400))?;
     Ok((at, ts))
 }
 /// The conversation `id` and its latest messages, or those before the one Slack knows as
@@ -277,15 +279,51 @@ pub fn opened(
     id: &str,
     before: Option<&str>,
 ) -> Result<ConversationMessages> {
-    let kept = db
-        .communications_conversation(dsp, id)?
-        .ok_or_else(|| Error::new("communications_conversation_not_found", 404))?;
-    let people = People::read(db, state, dsp)?;
     let mut read = db.communications_messages(dsp, id, before, PAGE + 1)?;
     let more = read.len() > PAGE;
     if more {
         read.remove(0);
     }
+    let people = People::read(db, state, dsp)?;
+    assembled(db, &people, dsp, id, read, more)
+}
+/// The window of the conversation `id` around `anchor`, a message's `ts` and how many come
+/// before it, else its latest, with its latest messages apart from it.
+pub(crate) fn window(
+    db: &Store,
+    people: &People,
+    dsp: &str,
+    id: &str,
+    anchor: Option<(&str, usize)>,
+) -> Result<Window> {
+    let rows = db.communications_message_window(dsp, id, anchor)?;
+    let page = assembled(db, people, dsp, id, rows.messages, rows.has_before)?;
+    let latest = messages(
+        db,
+        people,
+        dsp,
+        db.communications_messages(dsp, id, None, PAGE)?,
+    )?;
+    Ok(Window {
+        page,
+        latest,
+        latest_workdays: Vec::new(),
+        has_before: rows.has_before,
+        has_after: rows.has_after,
+    })
+}
+
+/// The conversation `id` with `read`, the messages selected of it, a page's or a window's, and
+/// what `opened` says of whom it's with.
+fn assembled(
+    db: &Store,
+    people: &People,
+    dsp: &str,
+    id: &str,
+    read: Vec<StoredMessage>,
+    more: bool,
+) -> Result<ConversationMessages> {
+    let kept = found(db, dsp, id)?;
     // With someone Driver Match knows, the route they drive today, for its van, whether they're
     // working, and their conversations of each kind.
     let ((today, working), elsewhere) = match people.member_of(&kept.team, &kept.user) {
@@ -296,8 +334,8 @@ pub fn opened(
         None => ((None, false), Vec::new()),
     };
     Ok(ConversationMessages {
-        conversation: conversations(db, &people, dsp, vec![kept])?.remove(0),
-        messages: messages(db, &people, dsp, read)?,
+        conversation: conversations(db, people, dsp, vec![kept])?.remove(0),
+        messages: messages(db, people, dsp, read)?,
         more,
         today,
         working,
@@ -306,11 +344,14 @@ pub fn opened(
         limits: compose::SLACK.into(),
     })
 }
+/// The DSP's Slack conversation `id`.
+pub(crate) fn found(db: &Store, dsp: &str, id: &str) -> Result<StoredConversation> {
+    db.communications_conversation(dsp, id)?
+        .ok_or_else(|| Error::new("communications_conversation_not_found", 404))
+}
 /// The conversation `id` as its pages read it.
 pub fn one(db: &Store, state: &State, dsp: &str, id: &str) -> Result<Conversation> {
-    let kept = db
-        .communications_conversation(dsp, id)?
-        .ok_or_else(|| Error::new("communications_conversation_not_found", 404))?;
+    let kept = found(db, dsp, id)?;
     let people = People::read(db, state, dsp)?;
     Ok(conversations(db, &people, dsp, vec![kept])?.remove(0))
 }
@@ -320,10 +361,6 @@ pub fn named(workspace: &kit::Workspace) -> String {
         .label
         .clone()
         .unwrap_or_else(|| workspace.name.clone())
-}
-/// The workspace `team`'s logo, the copy Slack keeps of it: its kind, and its picture.
-pub fn logo(db: &Store, dsp: &str, team: &str) -> Result<Option<Photo>> {
-    kit::logo(db, dsp, team)
 }
 /// The DSP's workspaces, by name, each with whether Communications works there, the address of
 /// the app's Messages tab in it, whether it needs updating for Communications, and its logo's

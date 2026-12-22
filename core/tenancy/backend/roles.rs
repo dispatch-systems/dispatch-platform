@@ -54,6 +54,21 @@ pub static IMPLIED: LazyLock<Vec<(&'static str, &'static str)>> = LazyLock::new(
 pub fn granting(permissions: &[String]) -> Vec<String> {
     granting_by(&IMPLIED, permissions)
 }
+/// Shared permissions and those of this DSP's own custom features may name its role choices.
+pub(crate) fn belongs_to(id: &str, code: Option<&str>) -> bool {
+    registry()
+        .features
+        .iter()
+        .find(|feature| {
+            feature.owner.is_some()
+                && feature
+                    .permissions
+                    .iter()
+                    .chain(feature.subfeatures.iter().flat_map(|sub| sub.permissions))
+                    .any(|permission| permission.id == id)
+        })
+        .is_none_or(|feature| feature.belongs_to(code))
+}
 /// `held` and `more`, in the role sheet's order.
 pub fn with(held: &[String], more: &[String]) -> Vec<String> {
     PERMISSIONS
@@ -140,11 +155,7 @@ fn stored(system: bool, permissions: &str) -> Vec<String> {
         return all();
     }
     let saved: Vec<String> = serde_json::from_str(permissions).unwrap_or_default();
-    PERMISSIONS
-        .iter()
-        .filter(|p| saved.iter().any(|v| v == *p))
-        .map(|p| (*p).to_owned())
-        .collect()
+    with(&saved, &[])
 }
 /// A row of `roles`. `system` marks the owner role, which holds every permission.
 #[derive(Clone)]
@@ -330,9 +341,18 @@ impl Store {
         self.find_role(dsp, id)?
             .ok_or_else(|| Error::new("role_not_found", 404))
     }
+    fn scope_role(&self, dsp: &str, mut role: Role) -> Result<Role> {
+        let owner = self.feature_owner(dsp)?;
+        role.permissions
+            .retain(|id| belongs_to(id, owner.as_deref()));
+        Ok(role)
+    }
     pub fn roles(&self, dsp: &str) -> Result<Vec<Role>> {
         let roles: Vec<CountedRole> = self.dsp(dsp)?.query_as(ROLES, params![now(), dsp])?;
-        Ok(roles.into_iter().map(|role| role.0).collect())
+        roles
+            .into_iter()
+            .map(|role| self.scope_role(dsp, role.0))
+            .collect()
     }
     // Nobody hands out access they do not hold: the owner role is reserved for
     // owners, and any other role must fit inside the actor's own permissions.
@@ -367,12 +387,7 @@ impl Store {
             "role_exceeds_permissions",
             403,
         )?;
-        let ordered = PERMISSIONS
-            .iter()
-            .filter(|p| wanted.iter().any(|v| v == *p))
-            .map(|p| (*p).to_owned())
-            .collect();
-        Ok((name.to_owned(), ordered))
+        Ok((name.to_owned(), with(&wanted, &[])))
     }
     fn ensure_name_free(&self, dsp: &str, name: &str, except: &str) -> Result<()> {
         ensure(
@@ -408,7 +423,7 @@ impl Store {
                 &permission_changes(&[], &permissions),
                 Some(("role", &id)),
             )?;
-            Ok(self.role(dsp, &id)?.public(None))
+            self.scope_role(dsp, self.role(dsp, &id)?.public(None))
         })
     }
     pub fn update_role(
@@ -428,16 +443,13 @@ impl Store {
             self.ensure_name_free(dsp, &name, id)?;
             // A permission of a feature the DSP lacks was never shown, so it stays as
             // it was; switching the feature back on finds the role unchanged.
-            let hidden: Vec<&String> = role
+            let hidden: Vec<String> = role
                 .permissions
                 .iter()
                 .filter(|p| !crate::tenancy::catalog::grants(&c.features, p))
+                .cloned()
                 .collect();
-            let permissions: Vec<String> = PERMISSIONS
-                .iter()
-                .filter(|p| permissions.iter().any(|v| v == *p) || hidden.iter().any(|v| v == p))
-                .map(|p| (*p).to_owned())
-                .collect();
+            let permissions = with(&permissions, &hidden);
             people.exec(
                 "UPDATE roles SET name=?,permissions=? WHERE id=?",
                 params![name, json!(permissions).to_string(), id],
@@ -451,9 +463,7 @@ impl Store {
                 "UPDATE invitations SET role=? WHERE role_id=? AND used_at IS NULL",
                 [mirror, id],
             )?;
-            // Open views sign the DSP revision, so members pick up the change.
-            self.platform
-                .exec("UPDATE dsps SET revision=revision+1 WHERE id=?", [dsp])?;
+            self.expire_views(dsp)?;
             let mut changes = permission_changes(&role.permissions, &permissions);
             if role.name != name {
                 changes.insert(0, ("name", Some(role.name.clone()), Some(name.clone())));
@@ -467,7 +477,7 @@ impl Store {
                 &changes,
                 Some(("role", id)),
             )?;
-            Ok(self.role(dsp, id)?.public(None))
+            self.scope_role(dsp, self.role(dsp, id)?.public(None))
         })
     }
     pub fn delete_role(&self, c: &Context, id: &str) -> Result<()> {

@@ -7,7 +7,12 @@ import { {{icon}} } from 'lucide-react';
 {{#canImport}}
 import { can } from '{{toRoot}}core/shell/frontend/runtime/permissions.js';
 {{/canImport}}
+{{#widget}}
+import { sizesUpTo, type FrontendFeature } from '{{toRoot}}core/shell/frontend/runtime/slots.js';
+{{/widget}}
+{{^widget}}
 import type { FrontendFeature } from '{{toRoot}}core/shell/frontend/runtime/slots.js';
+{{/widget}}
 {{#summaryUrl}}
 import { {{camel}}SummaryUrl } from '../api/client.js';
 {{/summaryUrl}}
@@ -45,10 +50,11 @@ const {{pascal}}Card = lazy(() => loadCard().then((module) => ({ default: module
 
 export const feature: FrontendFeature = {
   name: '{{name}}',
-{{#settingsIcon}}
-  // The icon its page of Settings shows.
+{{#ownIcon}}
+  // Its icon, as none of its pages shows one: its switch's on the DSPs page, and its page of
+  // Settings'.
   icon: {{icon}},
-{{/settingsIcon}}
+{{/ownIcon}}
 {{#page}}
   routes: [
     {
@@ -108,10 +114,25 @@ export const feature: FrontendFeature = {
     },
   ],
 {{/connection}}
-{{#platformSlots}}
-  // Its switch's icon on the DSPs page.
-  platformSlots: () => import('./platform-slots.js'),
-{{/platformSlots}}
+{{#widget}}
+  // Its widgets for each member's Home page, each at the size of its own they choose.
+  widgets: [
+    {
+      id: '{{widgetId}}',
+      label: '{{widgetLabel}}',
+      icon: {{icon}},
+      sizes: sizesUpTo({ columns: 4, rows: 4 }, { columns: 2, rows: 2 }),
+{{#permission}}
+      permission: ({ view }) => can(view, '{{name}}.view'),
+{{/permission}}
+{{#widgetPart}}
+      part: '{{widgetPart}}',
+{{/widgetPart}}
+      load: () =>
+        import('./widgets/{{widgetPascal}}Widget.js').then((module) => module.{{widgetPascal}}Widget),
+    },
+  ],
+{{/widget}}
 {{#keeps}}
   // What its collection collects, under it on Settings' Collectors page.
   collected: () => import('./collected.js'),

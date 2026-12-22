@@ -1,9 +1,10 @@
 //! Routes storage: publication, supersession, the days a schedule queues and what the
 //! views read.
 use dispatch_core::State;
+use dispatch_core::collection::browser::Collected;
 use dispatch_core::db::{Store, s};
 use dispatch_core::foundation::config::Environment;
-use dispatch_core::manifest::Section;
+use dispatch_core::manifest::{Section, registry};
 use dispatch_core::server::startup;
 use dispatch_core::settings::{self, Saved};
 use dispatch_core::testing as common;
@@ -12,7 +13,9 @@ use dispatch_cortex::{
     routes::{self, Capture, Mode, Request},
 };
 use dispatch_routes::{RoutesStore, save_day};
+use jiff::ToSpan;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 /// Routes, and the Cortex collector whose routes it keeps.
 fn install() {
@@ -30,27 +33,62 @@ fn request(day: &str, mode: Mode) -> Request {
 /// A DSP with a station and an enabled Cortex connection.
 fn ready() -> (tempfile::TempDir, Store, String) {
     let (root, db, id) = common::bootstrapped();
+    station(&db, &id);
+    (root, db, id)
+}
+/// Gives the DSP a station and an enabled Cortex connection.
+fn station(db: &Store, id: &str) {
     db.set_profile(
-        &id,
+        id,
         json!({"stationCode":"TST1","abbreviation":"NLOG","setupRequired":false}),
     )
     .unwrap();
-    common::ready_connection(&db, &id, cortex::PROVIDER).unwrap();
-    (root, db, id)
+    common::ready_connection(db, id, cortex::PROVIDER).unwrap();
+}
+/// Leases `job`, the DSP's next, to a worker and stages `capture` for it by Routes' keeper, as the
+/// executor does. Answers what the keeper staged: the day's inactive publication.
+async fn stage(
+    state: &Arc<State>,
+    db: &Store,
+    id: &str,
+    job: &str,
+    capture: Capture,
+) -> dispatch_core::Result<Collected> {
+    let leased = db.claim_job("worker", |dsp, _| dsp == id).unwrap();
+    assert_eq!(leased.map(|leased| leased.id).as_deref(), Some(job));
+    let collected = Collected {
+        data: serde_json::to_value(capture).unwrap(),
+        scope: None,
+    };
+    let keeper = registry().keeper(routes::JOB_KIND);
+    keeper.stage(state, id, job, "worker", collected).await
+}
+/// Publishes what `stage` staged for `job` by Routes' keeper, as the executor does.
+fn publish_staged(db: &Store, id: &str, job: &str, staged: Collected) -> dispatch_core::Result<()> {
+    registry()
+        .keeper(routes::JOB_KIND)
+        .publish(db, id, job, staged)
 }
 /// Queues `day`, stages `capture` for that job and publishes it, as the executor does.
-fn publish(db: &Store, id: &str, key: &str, day: &str, capture: &Capture) -> String {
+async fn publish(
+    state: &Arc<State>,
+    db: &Store,
+    id: &str,
+    key: &str,
+    day: &str,
+    capture: &Capture,
+) -> String {
     let jobs = db
         .enqueue_routes(id, None, key, Some(day), capture.mode, 1)
         .unwrap();
     let job = s(&jobs[0], "id").to_owned();
-    finish(db, id, &job, capture);
+    finish(state, db, id, &job, capture).await;
     job
 }
 /// Stages `capture` for `job` and publishes it, as the executor does.
-fn finish(db: &Store, id: &str, job: &str, capture: &Capture) {
-    let staged = db.stage_routes(id, job, capture.clone()).unwrap();
-    db.publish_routes(id, job, &staged).unwrap();
+async fn finish(state: &Arc<State>, db: &Store, id: &str, job: &str, capture: &Capture) {
+    let staged = stage(state, db, id, job, capture.clone()).await.unwrap();
+    publish_staged(db, id, job, staged).unwrap();
     // The executor publishes in the same transaction that finishes the job.
     common::set_job_status(db, job, "succeeded").unwrap();
 }
@@ -66,9 +104,9 @@ fn count(db: &Store, id: &str, sql: &str) -> i64 {
     db.routes_db(id).unwrap().count(sql, []).unwrap()
 }
 /// Today where the DSP is, as its window counts back from.
-fn today(db: &Store, id: &str) -> chrono::NaiveDate {
-    let zone: chrono_tz::Tz = db.find_dsp(id).unwrap().timezone.parse().unwrap();
-    dispatch_core::foundation::clock::today(zone)
+fn today(db: &Store, id: &str) -> jiff::civil::Date {
+    let zone = dispatch_core::foundation::clock::zone(&db.find_dsp(id).unwrap().timezone).unwrap();
+    dispatch_core::foundation::clock::today(&zone)
 }
 /// How long the DSP keeps its route data, as Routes declares it.
 fn retention() -> &'static Section {
@@ -76,12 +114,13 @@ fn retention() -> &'static Section {
     sections.find(|s| s.id == "routes.retention").unwrap()
 }
 
-#[test]
-fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
+#[tokio::test]
+async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
     install();
     let (_root, db, id) = ready();
+    let state = State::new(db.config.clone()).unwrap();
     let capture = routes::fixture(&request("2026-09-25", Mode::Final)).unwrap();
-    let job = publish(&db, &id, "first", "2026-09-25", &capture);
+    let job = publish(&state, &db, &id, "first", "2026-09-25", &capture).await;
     let queued = db.job_row(&job, Some(&id)).unwrap();
     assert_eq!(queued.kind.as_str(), "cortex.routes.collect");
     let storage = db.routes_db(&id).unwrap();
@@ -97,24 +136,43 @@ fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
     assert_eq!(publication["stop_count"], 4);
     assert_eq!(publication["task_count"], 8);
     let pid = s(&publication, "id");
-    // Tasks carry the tracking id, the driver and the outcome.
+    // A task its driver delivered or picked up has no row, its response holding it: the day
+    // is marked so, and names the itineraries that hold each such package. The task left
+    // undelivered has a row, with the tracking id, the driver and the outcome.
+    assert_eq!(publication["tasks_pruned"], 1);
     let tasks = storage
         .all(
-            "SELECT tracking_id,task_type,task_state,transporter_id,latitude FROM tasks \
-             WHERE publication_id=? AND itinerary_id='itinerary-2' AND active=1 ORDER BY task_id",
+            "SELECT task_id,tracking_id,task_state,transporter_id,latitude FROM tasks \
+             WHERE publication_id=? AND active=1",
             [pid],
         )
         .unwrap();
-    assert_eq!(tasks.len(), 4);
-    assert_eq!(tasks[0]["tracking_id"], "TBA000000000001");
-    assert_eq!(tasks[0]["transporter_id"], "driver-2");
-    assert_eq!(tasks[3]["task_state"], "UNDELIVERABLE");
-    assert_eq!(tasks[3]["latitude"], 34.01);
+    assert_eq!(
+        tasks,
+        [json!({"task_id":"task-14","tracking_id":"TBA000000000002",
+            "task_state":"UNDELIVERABLE","transporter_id":"driver-2","latitude":34.01})]
+    );
+    let named = storage
+        .all(
+            "SELECT tracking_id,itinerary_id FROM package_days WHERE publication_id=? \
+             ORDER BY tracking_id,itinerary_id",
+            [pid],
+        )
+        .unwrap();
+    assert_eq!(
+        named,
+        [
+            json!({"tracking_id":"TBA000000000001","itinerary_id":"itinerary-1"}),
+            json!({"tracking_id":"TBA000000000001","itinerary_id":"itinerary-2"}),
+            json!({"tracking_id":"TBA000000000002","itinerary_id":"itinerary-1"}),
+            json!({"tracking_id":"TBA000000000002","itinerary_id":"itinerary-2"}),
+        ]
+    );
     // A task's recent events are kept as [time, state, context] triples.
     let events: Value = serde_json::from_str(s(
         &storage
             .one(
-                "SELECT events FROM tasks WHERE publication_id=? AND task_id='task-13'",
+                "SELECT events FROM tasks WHERE publication_id=? AND task_id='task-14'",
                 [pid],
             )
             .unwrap()
@@ -124,7 +182,7 @@ fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
     .unwrap();
     assert_eq!(events.as_array().map(Vec::len), Some(1));
     assert!(events[0][0].as_i64().unwrap() > 0);
-    assert_eq!(events[0][1], "DELIVERED");
+    assert_eq!(events[0][1], "UNDELIVERABLE");
     assert_eq!(events[0][2], "NONE");
     // The day summary adds the tasks up.
     let day = storage
@@ -212,33 +270,34 @@ fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
         count(&db, &id, "SELECT count(*) FROM tasks WHERE active=0"),
         2
     );
-    assert_eq!(
-        count(
-            &db,
-            &id,
-            "SELECT count(*) FROM deliveries WHERE task_state='DELIVERED' AND address1 IS NOT NULL"
-        ),
-        3
-    );
-    // One stop per driver had deliveries; the first driver's had two.
-    assert_eq!(
-        count(
-            &db,
-            &id,
-            "SELECT count(*) FROM driver_stops WHERE delivered>0"
-        ),
-        2
-    );
-    assert_eq!(
-        count(&db, &id, "SELECT sum(delivered) FROM driver_stops"),
-        3
-    );
     let detail = db
         .route_itinerary(&id, "2026-09-25", "itinerary-2")
         .unwrap()
         .unwrap();
     assert_eq!(detail.stops.len(), 2);
-    assert_eq!(detail.stops[1].tasks.len(), 2);
+    // The delivered task beside the undelivered one, read from the response as a row has it.
+    let read: Vec<_> = (detail.stops[1].tasks.iter())
+        .map(|task| {
+            (
+                task.task_id.as_str(),
+                task.task_state.as_deref(),
+                task.tracking_id.as_deref(),
+                task.active,
+            )
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("task-13", Some("DELIVERED"), Some("TBA000000000001"), true),
+            (
+                "task-14",
+                Some("UNDELIVERABLE"),
+                Some("TBA000000000002"),
+                true
+            ),
+        ]
+    );
     assert_eq!(
         detail.stops[1].address.as_ref().unwrap().city.as_deref(),
         Some("Fixture")
@@ -247,35 +306,103 @@ fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
     assert_eq!(detail.unknown_stops.len(), 1);
     assert_eq!(detail.inactive_tasks.len(), 1);
     assert!(!detail.inactive_tasks[0].active);
+    // A package's history is in the order it happened, whether a task is read from its row
+    // or from its itinerary's response.
     let package = db.route_package(&id, "TBA000000000002").unwrap();
-    assert_eq!(package.events.len(), 4);
-    assert!(
-        package
-            .events
-            .iter()
-            .any(|e| e.task.task_state.as_deref() == Some("UNDELIVERABLE"))
+    let events: Vec<_> = (package.events.iter())
+        .map(|event| {
+            (
+                event.itinerary_id.as_str(),
+                event.task.task_id.as_str(),
+                event.task.task_state.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        events,
+        [
+            ("itinerary-2", "task-12", Some("PICKED_UP")),
+            ("itinerary-1", "task-2", Some("PICKED_UP")),
+            ("itinerary-2", "task-14", Some("UNDELIVERABLE")),
+            ("itinerary-1", "task-4", Some("DELIVERED")),
+        ]
     );
     assert!(
         db.route_itinerary(&id, "2026-09-25", "nope")
             .unwrap()
             .is_none()
     );
+    // An itinerary whose every task was delivered or picked up reads them all.
+    let other = db
+        .route_itinerary(&id, "2026-09-25", "itinerary-1")
+        .unwrap()
+        .unwrap();
+    let tasks: usize = other.stops.iter().map(|stop| stop.tasks.len()).sum();
+    assert_eq!(tasks, 4);
+    // A package only ever removed from a route is found by its rows, and one never seen
+    // has no history.
+    let only_removed = db.route_package(&id, "TBA000000000009").unwrap();
+    assert_eq!(only_removed.events.len(), 2);
+    assert_eq!(db.route_package(&id, "TBA999999999999").unwrap().events, []);
 }
 
-#[test]
-fn a_reprocess_rebuilds_every_row_from_the_stored_responses() {
+#[tokio::test]
+async fn a_packages_history_is_its_newest_five_hundred_events() {
     install();
     let (_root, db, id) = ready();
+    let state = State::new(db.config.clone()).unwrap();
+    // The package picked up and delivered on two itineraries of each of 125 days, four
+    // events a day, and on one itinerary of the newest: the answer's five hundred then end
+    // with the two pickups of one day, one on each of its itineraries.
+    let newest = jiff::civil::date(2026, 9, 25);
+    for back in 0..126 {
+        let day = (newest - back.days()).to_string();
+        let mut capture = routes::fixture(&request(&day, Mode::Final)).unwrap();
+        if back == 0 {
+            let first = capture.summaries["itinerarySummaries"][0].clone();
+            capture.summaries["itinerarySummaries"] = json!([first]);
+            capture.itineraries.truncate(1);
+        }
+        publish(&state, &db, &id, &format!("day-{back}"), &day, &capture).await;
+    }
+    let history = db.route_package(&id, "TBA000000000001").unwrap();
+    assert_eq!(history.events.len(), 500);
+    let last: Vec<_> = (history.events[498..].iter())
+        .map(|event| (event.itinerary_id.as_str(), event.task.task_type.as_deref()))
+        .collect();
+    assert_eq!(
+        last,
+        [
+            ("itinerary-1", Some("PICK_UP")),
+            ("itinerary-2", Some("PICK_UP"))
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_reprocess_rebuilds_every_row_from_the_stored_responses() {
+    install();
+    let (_root, db, id) = ready();
+    let state = State::new(db.config.clone()).unwrap();
     let capture = routes::fixture(&request("2026-09-25", Mode::Final)).unwrap();
-    publish(&db, &id, "first", "2026-09-25", &capture);
+    publish(&state, &db, &id, "first", "2026-09-25", &capture).await;
     let before = db.route_days(&id).unwrap().days.remove(0);
     let storage = db.routes_db(&id).unwrap();
-    for table in ["tasks", "stops", "breaks", "unknown_stops", "driver_days"] {
+    let tables = [
+        "tasks",
+        "package_days",
+        "stops",
+        "breaks",
+        "unknown_stops",
+        "driver_days",
+    ];
+    for table in tables {
         storage.exec(&format!("DELETE FROM {table}"), []).unwrap();
     }
+    // Unmarked, as a day an earlier release stored with every row is.
     storage
         .exec(
-            "UPDATE route_publications SET stop_count=0,task_count=0",
+            "UPDATE route_publications SET stop_count=0,task_count=0,tasks_pruned=0",
             [],
         )
         .unwrap();
@@ -283,10 +410,22 @@ fn a_reprocess_rebuilds_every_row_from_the_stored_responses() {
     assert_eq!(result.publications.len(), 1);
     assert_eq!(result.publications[0].stop_count, before.stop_count);
     assert_eq!(result.publications[0].task_count, before.task_count);
-    assert_eq!(
+    // Rebuilt as a day is staged: marked, a row for the one task left undelivered and the two
+    // removed, and the delivered and picked-up ones named and read from their responses.
+    let rebuilt = (
+        count(&db, &id, "SELECT tasks_pruned FROM route_publications"),
         count(&db, &id, "SELECT count(*) FROM tasks WHERE active=1"),
-        8
+        count(&db, &id, "SELECT count(*) FROM tasks WHERE active=0"),
+        count(&db, &id, "SELECT count(*) FROM package_days"),
     );
+    assert_eq!(rebuilt, (1, 1, 2, 4));
+    let read = |itinerary: &str| {
+        let detail = db.route_itinerary(&id, "2026-09-25", itinerary).unwrap();
+        (detail.unwrap().stops.iter())
+            .map(|stop| stop.tasks.len())
+            .sum::<usize>()
+    };
+    assert_eq!((read("itinerary-1"), read("itinerary-2")), (4, 4));
     assert_eq!(count(&db, &id, "SELECT count(*) FROM breaks"), 4);
     assert_eq!(count(&db, &id, "SELECT count(*) FROM unknown_stops"), 2);
     assert_eq!(count(&db, &id, "SELECT count(*) FROM driver_days"), 2);
@@ -307,10 +446,308 @@ fn a_reprocess_rebuilds_every_row_from_the_stored_responses() {
     assert!(db.reprocess_routes(&id, Some("bad")).is_err());
 }
 
-#[test]
-fn mismatched_incomplete_and_oversized_captures_fail_before_changing_publications() {
+/// A prior shaper's staged keys, absent from the current capture. These must never be
+/// merged when replay rebuilds that capture's staging.
+fn omitted_shared_staging(storage: &dispatch_core::db::Db, publication: &str) {
+    storage
+        .exec(
+            "INSERT INTO staged_addresses(publication_id,address_id,address1) \
+             VALUES (?,'address-2','Obsolete street')",
+            [publication],
+        )
+        .unwrap();
+    storage
+        .exec(
+            "INSERT INTO staged_drivers(publication_id,transporter_id,first_name,person_type) \
+             VALUES (?,'driver-2','Obsolete','[]')",
+            [publication],
+        )
+        .unwrap();
+}
+
+/// Every persisted row, with raw response bytes compared too (Db's JSON reader omits blobs).
+fn replay_storage_rows(storage: &dispatch_core::db::Db) -> Vec<(String, Vec<Value>)> {
+    storage
+        .all(
+            "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' \
+             ORDER BY name",
+            [],
+        )
+        .unwrap()
+        .into_iter()
+        .map(|row| {
+            let table = s(&row, "name").to_owned();
+            let query = if table == "route_raw" {
+                "SELECT publication_id,name,encoding,raw_bytes,hex(body) body FROM route_raw \
+                 ORDER BY publication_id,name"
+                    .to_owned()
+            } else {
+                format!(
+                    "SELECT * FROM \"{}\" ORDER BY rowid",
+                    table.replace('"', "\"\"")
+                )
+            };
+            let rows = storage.all(&query, []).unwrap();
+            (table, rows)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_reprocess_rebuilds_shared_staging_without_replaying_omitted_keys() {
     install();
     let (_root, db, id) = ready();
+    let state = State::new(db.config.clone()).unwrap();
+    let day = "2026-09-24";
+    let mut capture = routes::fixture(&request(day, Mode::Final)).unwrap();
+    capture.itineraries.truncate(1);
+    capture.summaries["itinerarySummaries"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    // Replaying this day shapes neither address-2 nor a second itinerary's driver.
+    let mut detail: Value =
+        serde_json::from_str(&capture.itineraries[0].detail.text().unwrap()).unwrap();
+    detail["addresses"].as_array_mut().unwrap().truncate(1);
+    capture.itineraries[0].detail =
+        dispatch_cortex::routes::Detail::of_text(&detail.to_string()).unwrap();
+    publish(&state, &db, &id, "replay", day, &capture).await;
+    let storage = db.routes_db(&id).unwrap();
+    let publication = storage
+        .one(
+            "SELECT id FROM route_publications WHERE day=? AND active=1",
+            [day],
+        )
+        .unwrap()
+        .unwrap();
+    omitted_shared_staging(&storage, s(&publication, "id"));
+
+    // A later day's actual publication supplies the identities the omitted keys must keep.
+    let mut later = routes::fixture(&request("2026-09-25", Mode::Final)).unwrap();
+    later.summaries["transporters"][1]["firstName"] = json!("Current");
+    for itinerary in &mut later.itineraries {
+        let mut detail: Value = serde_json::from_str(&itinerary.detail.text().unwrap()).unwrap();
+        detail["addresses"][1]["address1"] = json!("Current street");
+        itinerary.detail = dispatch_cortex::routes::Detail::of_text(&detail.to_string()).unwrap();
+    }
+    publish(&state, &db, &id, "later", "2026-09-25", &later).await;
+
+    // An unfinished publication, cancelled before activation, owns separate staging.
+    let jobs = db
+        .enqueue_routes(&id, None, "cancelled", Some(day), Mode::Final, 1)
+        .unwrap();
+    let job = s(&jobs[0], "id");
+    let cancelled = stage(
+        &state,
+        &db,
+        &id,
+        job,
+        renamed(
+            &routes::fixture(&request(day, Mode::Final)).unwrap(),
+            "Cancelled",
+            "Cancelled street",
+        ),
+    )
+    .await
+    .unwrap();
+    common::set_job_status(&db, job, "cancelled").unwrap();
+    let staged = |table: &str| {
+        storage
+            .all(
+                &format!("SELECT * FROM {table} WHERE publication_id=? ORDER BY rowid"),
+                [s(&cancelled.data, "publication")],
+            )
+            .unwrap()
+    };
+    let unconsumed = (staged("staged_addresses"), staged("staged_drivers"));
+    assert!(!unconsumed.0.is_empty());
+    assert!(!unconsumed.1.is_empty());
+
+    // Another DSP uses the same driver/address keys. Replaying this DSP changes none of it.
+    let owner = common::platform_owner(&db);
+    let other = db
+        .new_dsp("Other fixture", "UTC", &owner, false)
+        .unwrap()
+        .id;
+    station(&db, &other);
+    db.set_feature(&other, "routes", true, &owner).unwrap();
+    let other_storage = db.routes_db(&other).unwrap();
+    let jobs = db
+        .enqueue_routes(&other, None, "other", Some(day), Mode::Final, 1)
+        .unwrap();
+    let job = s(&jobs[0], "id");
+    let other_staged = stage(&state, &db, &other, job, capture.clone())
+        .await
+        .unwrap();
+    omitted_shared_staging(&other_storage, s(&other_staged.data, "publication"));
+    let other_before = replay_storage_rows(&other_storage);
+    let raw_before = storage
+        .all(
+            "SELECT publication_id,name,encoding,raw_bytes,hex(body) body FROM route_raw \
+         ORDER BY publication_id,name",
+            [],
+        )
+        .unwrap();
+
+    for _ in 0..2 {
+        let replayed = db.reprocess_routes(&id, Some(day)).unwrap();
+        assert_eq!(replayed.publications.len(), 1);
+        assert_eq!(replayed.publications[0].itinerary_count, 1);
+        assert_eq!(storage.one(
+            "SELECT (SELECT first_name FROM drivers WHERE transporter_id='driver-2') driver,\
+             (SELECT address1 FROM addresses WHERE address_id='address-2') street", [],
+        ).unwrap(), Some(json!({"driver":"Current","street":"Current street"})));
+        assert_eq!(
+            (staged("staged_addresses"), staged("staged_drivers")),
+            unconsumed
+        );
+        for table in ["staged_addresses", "staged_drivers"] {
+            assert_eq!(
+                storage
+                    .count(
+                        &format!("SELECT count(*) FROM {table} WHERE publication_id=?"),
+                        [s(&publication, "id")],
+                    )
+                    .unwrap(),
+                0
+            );
+        }
+        assert_eq!(replay_storage_rows(&other_storage), other_before);
+        assert_eq!(
+            storage
+                .all(
+                    "SELECT publication_id,name,encoding,raw_bytes,hex(body) body FROM route_raw \
+             ORDER BY publication_id,name",
+                    [],
+                )
+                .unwrap(),
+            raw_before
+        );
+    }
+    assert_eq!(db.route_days(&id).unwrap().days.len(), 2);
+    assert_eq!(
+        storage
+            .count(
+                "SELECT count(*) FROM route_publications WHERE id=? AND active=0",
+                [s(&cancelled.data, "publication")]
+            )
+            .unwrap(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_failed_reprocess_restores_rows_and_staging_and_needs_only_inline_responses() {
+    install();
+    let (_root, db, id) = ready();
+    let state = State::new(db.config.clone()).unwrap();
+    let day = "2026-09-25";
+    let capture = routes::fixture(&request(day, Mode::Final)).unwrap();
+    publish(&state, &db, &id, "replay", day, &capture).await;
+    let storage = db.routes_db(&id).unwrap();
+    let publication = storage
+        .one("SELECT id FROM route_publications WHERE active=1", [])
+        .unwrap()
+        .unwrap();
+    // Extra keys model staging a previous reader left, including one no raw response names.
+    storage.exec(
+        "INSERT INTO staged_addresses(publication_id,address_id,address1) VALUES (?,'omitted','Old')",
+        [s(&publication, "id")],
+    ).unwrap();
+    storage
+        .exec(
+            "INSERT INTO staged_drivers(publication_id,transporter_id,first_name,person_type) \
+         VALUES (?,'omitted','Old','[]')",
+            [s(&publication, "id")],
+        )
+        .unwrap();
+    let before = replay_storage_rows(&storage);
+    // Fail after the fresh staging was shared, but before the day transaction commits.
+    storage.0.execute_batch(
+        "CREATE TEMP TRIGGER refuse_reprocess BEFORE UPDATE OF adapter_version ON route_publications \
+         BEGIN SELECT RAISE(ABORT,'fixture reprocess refused'); END;",
+    ).unwrap();
+    let error = db.reprocess_routes(&id, Some(day)).unwrap_err();
+    assert!(
+        std::error::Error::source(&error)
+            .unwrap()
+            .to_string()
+            .contains("fixture reprocess refused")
+    );
+    assert_eq!(replay_storage_rows(&storage), before);
+    storage
+        .0
+        .execute_batch("DROP TRIGGER refuse_reprocess")
+        .unwrap();
+
+    // Corrupt and missing legacy inline responses refuse before any rows or staging change.
+    let raw: (i64, Vec<u8>) = storage.0.query_row(
+        "SELECT raw_bytes,body FROM route_raw WHERE publication_id=? AND name='itinerary:itinerary-1'",
+        [s(&publication, "id")], |r| Ok((r.get(0)?, r.get(1)?)),
+    ).unwrap();
+    storage.exec(
+        "UPDATE route_raw SET body=x'00' WHERE publication_id=? AND name='itinerary:itinerary-1'",
+        [s(&publication, "id")],
+    ).unwrap();
+    let corrupt = replay_storage_rows(&storage);
+    assert_eq!(
+        db.reprocess_routes(&id, Some(day)).unwrap_err().code,
+        "operation_failed"
+    );
+    assert_eq!(replay_storage_rows(&storage), corrupt);
+    storage
+        .exec(
+            "DELETE FROM route_raw WHERE publication_id=? AND name='itinerary:itinerary-1'",
+            [s(&publication, "id")],
+        )
+        .unwrap();
+    let missing = replay_storage_rows(&storage);
+    assert_eq!(
+        db.reprocess_routes(&id, Some(day)).unwrap_err().code,
+        "operation_failed"
+    );
+    assert_eq!(replay_storage_rows(&storage), missing);
+    storage
+        .exec(
+            "INSERT INTO route_raw(publication_id,name,encoding,raw_bytes,body) \
+         VALUES (?,'itinerary:itinerary-1','gzip',?,?)",
+            rusqlite::params![s(&publication, "id"), raw.0, raw.1],
+        )
+        .unwrap();
+    assert_eq!(replay_storage_rows(&storage), before);
+    // Restored inline bytes are sufficient: no format, sidecar or metadata migration is needed.
+    assert_eq!(
+        db.reprocess_routes(&id, Some(day))
+            .unwrap()
+            .publications
+            .len(),
+        1
+    );
+    assert_eq!(
+        db.route_day(&id, day).unwrap().unwrap().itineraries.len(),
+        2
+    );
+    for table in ["staged_addresses", "staged_drivers"] {
+        assert_eq!(
+            storage
+                .count(&format!("SELECT count(*) FROM {table}"), [])
+                .unwrap(),
+            0
+        );
+    }
+    assert!(
+        storage
+            .all("PRAGMA foreign_key_check", [])
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn mismatched_incomplete_and_oversized_captures_fail_before_changing_publications() {
+    install();
+    let (_root, db, id) = ready();
+    let state = State::new(db.config.clone()).unwrap();
     let capture = routes::fixture(&request("2026-09-25", Mode::Final)).unwrap();
     // An itinerary that is not the one listed is refused before anything is stored.
     let mut swapped = capture.clone();
@@ -318,10 +755,13 @@ fn mismatched_incomplete_and_oversized_captures_fail_before_changing_publication
     let jobs = db
         .enqueue_routes(&id, None, "swapped", Some("2026-09-25"), Mode::Final, 1)
         .unwrap();
-    let error = db
-        .stage_routes(&id, s(&jobs[0], "id"), swapped)
+    let job = s(&jobs[0], "id");
+    let error = stage(&state, &db, &id, job, swapped)
+        .await
+        .map(drop)
         .unwrap_err();
     assert_eq!(error.code, "routes_scope_mismatch");
+    common::set_job_status(&db, job, "failed").unwrap();
     assert_eq!(
         count(&db, &id, "SELECT count(*) FROM route_publications"),
         0
@@ -331,7 +771,7 @@ fn mismatched_incomplete_and_oversized_captures_fail_before_changing_publication
         .enqueue_routes(&id, None, "partial", Some("2026-09-25"), Mode::Final, 1)
         .unwrap();
     let job = s(&jobs[0], "id");
-    let staged = db.stage_routes(&id, job, capture.clone()).unwrap();
+    let staged = stage(&state, &db, &id, job, capture.clone()).await.unwrap();
     db.routes_db(&id)
         .unwrap()
         .exec(
@@ -339,8 +779,9 @@ fn mismatched_incomplete_and_oversized_captures_fail_before_changing_publication
             [],
         )
         .unwrap();
-    let error = db.publish_routes(&id, job, &staged).unwrap_err();
+    let error = publish_staged(&db, &id, job, staged).unwrap_err();
     assert_eq!(error.code, "routes_capture_invalid");
+    common::set_job_status(&db, job, "failed").unwrap();
     assert_eq!(
         count(
             &db,
@@ -351,7 +792,7 @@ fn mismatched_incomplete_and_oversized_captures_fail_before_changing_publication
     );
     assert!(db.route_days(&id).unwrap().days.is_empty());
 
-    publish(&db, &id, "ordinary", "2026-09-25", &capture);
+    publish(&state, &db, &id, "ordinary", "2026-09-25", &capture).await;
     let before = count(&db, &id, "SELECT count(*) FROM tasks");
     db.routes_db(&id)
         .unwrap()
@@ -365,57 +806,65 @@ fn mismatched_incomplete_and_oversized_captures_fail_before_changing_publication
     assert_eq!(count(&db, &id, "SELECT count(*) FROM tasks"), before);
 }
 
-#[test]
-fn a_package_moved_between_drivers_keeps_a_row_under_each() {
+#[tokio::test]
+async fn a_package_moved_between_drivers_is_read_under_each() {
     install();
     let (_root, db, id) = ready();
+    let state = State::new(db.config.clone()).unwrap();
     let mut capture = routes::fixture(&request("2026-09-25", Mode::Final)).unwrap();
     // The second driver delivered task-13; the first driver's itinerary lists it as
     // removed from their route, as Amazon lists a rescued package.
-    let second: Value = serde_json::from_str(&capture.itineraries[1].detail).unwrap();
+    let second: Value =
+        serde_json::from_str(&capture.itineraries[1].detail.text().unwrap()).unwrap();
     let rescued = second["itineraryDetails"]["stops"][1]["tasks"][0].clone();
     assert_eq!(rescued["taskId"], "task-13");
-    let mut first: Value = serde_json::from_str(&capture.itineraries[0].detail).unwrap();
+    let mut first: Value =
+        serde_json::from_str(&capture.itineraries[0].detail.text().unwrap()).unwrap();
     first["itineraryDetails"]["inactiveTasks"]
         .as_array_mut()
         .unwrap()
         .push(rescued);
-    capture.itineraries[0].detail = first.to_string();
-    publish(&db, &id, "rescue", "2026-09-25", &capture);
-    let rows = db
-        .routes_db(&id)
-        .unwrap()
-        .all(
-            "SELECT itinerary_id,transporter_id,active,task_state FROM tasks WHERE task_id='task-13' \
-             ORDER BY itinerary_id",
-            [],
-        )
-        .unwrap();
-    assert_eq!(
-        rows,
-        vec![
-            json!({"itinerary_id":"itinerary-1","transporter_id":"driver-1","active":0,"task_state":"DELIVERED"}),
-            json!({"itinerary_id":"itinerary-2","transporter_id":"driver-2","active":1,"task_state":"DELIVERED"}),
-        ]
-    );
-    // The delivery counts where it happened, and its tasks agree with the day summary.
-    let view = db.route_day(&id, "2026-09-25").unwrap().unwrap();
-    let delivered: i64 = view.itineraries.iter().map(|i| i.delivered).sum();
+    capture.itineraries[0].detail =
+        dispatch_cortex::routes::Detail::of_text(&first.to_string()).unwrap();
+    publish(&state, &db, &id, "rescue", "2026-09-25", &capture).await;
+    // The task is under each itinerary: removed from the first's route, where it keeps a row,
+    // and delivered on the second's, whose response holds it.
+    let read =
+        |itinerary: &str| (db.route_itinerary(&id, "2026-09-25", itinerary).unwrap()).unwrap();
+    let (first, second) = (read("itinerary-1"), read("itinerary-2"));
+    let removed: Vec<_> = (first.inactive_tasks.iter())
+        .filter(|task| task.task_id == "task-13")
+        .map(|task| (task.task_state.as_deref(), task.active))
+        .collect();
+    assert_eq!(removed, [(Some("DELIVERED"), false)]);
     assert_eq!(
         count(
             &db,
             &id,
-            "SELECT count(*) FROM deliveries WHERE active=1 AND task_type='DROP_OFF' AND task_state='DELIVERED'"
+            "SELECT count(*) FROM tasks WHERE task_id='task-13' AND itinerary_id='itinerary-1' AND active=0"
         ),
-        delivered
+        1
     );
+    // The delivery counts where it happened, and the tasks read agree with the day summary.
+    let view = db.route_day(&id, "2026-09-25").unwrap().unwrap();
+    let delivered: i64 = view.itineraries.iter().map(|i| i.delivered).sum();
+    let read = [&first, &second]
+        .iter()
+        .flat_map(|itinerary| &itinerary.stops)
+        .flat_map(|stop| &stop.tasks)
+        .filter(|task| {
+            task.task_type.as_deref() == Some("DROP_OFF")
+                && task.task_state.as_deref() == Some("DELIVERED")
+        })
+        .count();
+    assert_eq!(read as i64, delivered);
+    // Its history holds the task under each driver, the one on a route after the removed one.
     let package = db.route_package(&id, "TBA000000000001").unwrap();
-    assert!(
-        package
-            .events
-            .iter()
-            .any(|e| e.itinerary_id == "itinerary-2" && e.task.active)
-    );
+    let moved: Vec<_> = (package.events.iter())
+        .filter(|event| event.task.task_id == "task-13")
+        .map(|event| (event.itinerary_id.as_str(), event.task.active))
+        .collect();
+    assert_eq!(moved, [("itinerary-1", false), ("itinerary-2", true)]);
 }
 
 /// `capture` naming its first driver and first address anew, as a later read might.
@@ -423,18 +872,19 @@ fn renamed(capture: &Capture, name: &str, street: &str) -> Capture {
     let mut renamed = capture.clone();
     renamed.summaries["transporters"][0]["firstName"] = json!(name);
     for itinerary in &mut renamed.itineraries {
-        let mut detail: Value = serde_json::from_str(&itinerary.detail).unwrap();
+        let mut detail: Value = serde_json::from_str(&itinerary.detail.text().unwrap()).unwrap();
         detail["addresses"][0]["address1"] = json!(street);
-        itinerary.detail = detail.to_string();
+        itinerary.detail = dispatch_cortex::routes::Detail::of_text(&detail.to_string()).unwrap();
     }
     renamed
 }
-#[test]
-fn a_later_read_of_a_day_replaces_an_earlier_one_in_either_order_and_keeps_shared_rows() {
+#[tokio::test]
+async fn a_later_read_of_a_day_replaces_an_earlier_one_in_either_order_and_keeps_shared_rows() {
     install();
     let (_root, db, id) = ready();
+    let state = State::new(db.config.clone()).unwrap();
     let capture = routes::fixture(&request("2026-09-25", Mode::Final)).unwrap();
-    let first = publish(&db, &id, "first", "2026-09-25", &capture);
+    let first = publish(&state, &db, &id, "first", "2026-09-25", &capture).await;
     let mut again = renamed(&capture, "Newer", "1 Newer St");
     again.itineraries.truncate(1);
     again.summaries["itinerarySummaries"]
@@ -443,21 +893,21 @@ fn a_later_read_of_a_day_replaces_an_earlier_one_in_either_order_and_keeps_share
         .truncate(1);
     again.started_at += 1000;
     again.finished_at += 2000;
-    let second = publish(&db, &id, "second", "2026-09-25", &again);
+    let second = publish(&state, &db, &id, "second", "2026-09-25", &again).await;
     assert_ne!(first, second);
     // A read collected before the day's own changes nothing, though it arrives after it: not
     // the day, nor the drivers and addresses the days share. Nor does one collected later
     // that never becomes the day's read, its job ended before publishing.
     let mut earlier = renamed(&capture, "Older", "1 Older St");
     earlier.finished_at += 1000;
-    publish(&db, &id, "earlier", "2026-09-25", &earlier);
+    publish(&state, &db, &id, "earlier", "2026-09-25", &earlier).await;
     let mut unfinished = renamed(&capture, "Unfinished", "1 Unfinished St");
     unfinished.finished_at += 3000;
     let jobs = db
         .enqueue_routes(&id, None, "unfinished", Some("2026-09-25"), Mode::Final, 1)
         .unwrap();
     let job = s(&jobs[0], "id");
-    db.stage_routes(&id, job, unfinished).unwrap();
+    stage(&state, &db, &id, job, unfinished).await.unwrap();
     common::set_job_status(&db, job, "failed").unwrap();
     let storage = db.routes_db(&id).unwrap();
     let shared = storage
@@ -497,13 +947,10 @@ fn a_later_read_of_a_day_replaces_an_earlier_one_in_either_order_and_keeps_share
     // Rows under the replaced publication went with it; shared rows stayed.
     assert_eq!(count(&db, &id, "SELECT count(*) FROM itineraries"), 1);
     assert_eq!(
-        count(&db, &id, "SELECT count(*) FROM tasks WHERE active=1"),
-        4
-    );
-    assert_eq!(
         count(&db, &id, "SELECT count(*) FROM tasks WHERE active=0"),
         1
     );
+    assert_eq!(count(&db, &id, "SELECT count(*) FROM package_days"), 2);
     assert_eq!(count(&db, &id, "SELECT count(*) FROM driver_days"), 1);
     assert_eq!(count(&db, &id, "SELECT count(*) FROM route_raw"), 3);
     assert_eq!(count(&db, &id, "SELECT count(*) FROM addresses"), 2);
@@ -519,7 +966,12 @@ fn a_later_read_of_a_day_replaces_an_earlier_one_in_either_order_and_keeps_share
     let jobs = db
         .enqueue_routes(&id, None, "third", Some("2026-09-25"), Mode::Final, 1)
         .unwrap();
-    assert!(db.stage_routes(&id, s(&jobs[0], "id"), other).is_err());
+    let job = s(&jobs[0], "id");
+    let refused = stage(&state, &db, &id, job, other)
+        .await
+        .map(drop)
+        .unwrap_err();
+    assert_eq!(refused.code, "routes_scope_mismatch");
 }
 
 #[tokio::test]
@@ -554,7 +1006,7 @@ async fn another_features_read_of_a_day_is_saved_whole_when_read_later() {
         .unwrap()
         .truncate(1);
     later.finished_at += 2000;
-    publish(&db, &id, "standard", day, &later);
+    publish(&state, &db, &id, "standard", day, &later).await;
     assert_eq!(read(&db), [1]);
     // One collected before it changes nothing; one collected after replaces it.
     let mut earlier = capture.clone();
@@ -583,10 +1035,7 @@ async fn another_features_read_of_a_day_is_saved_whole_when_read_later() {
     zoned.scope.timezone = "America/Chicago".into();
     // A day's final read once it ended, its snapshot while it lasts.
     let mut unfinished = latest.clone();
-    unfinished.finished_at = format!("{day}T20:00:00Z")
-        .parse::<chrono::DateTime<chrono::Utc>>()
-        .unwrap()
-        .timestamp_millis();
+    unfinished.finished_at = dispatch_core::db::millis(&format!("{day}T20:00:00Z")).unwrap();
     unfinished.started_at = unfinished.finished_at - hour;
     let mut past = latest.clone();
     past.mode = Mode::Snapshot;
@@ -612,13 +1061,16 @@ async fn another_features_read_of_a_day_is_saved_whole_when_read_later() {
     );
 }
 
-#[test]
-fn a_schedule_queues_recent_days_without_a_final_publication() {
+#[tokio::test]
+async fn a_schedule_queues_recent_days_without_a_final_publication() {
     install();
     let (_root, db, id) = ready();
+    let state = State::new(db.config.clone()).unwrap();
     // The bootstrapped DSP keeps UTC, so its days are UTC days.
-    let today = chrono::Utc::now().date_naive();
-    let day = |back: i64| (today - chrono::Duration::days(back)).to_string();
+    let today =
+        dispatch_core::foundation::clock::local(&jiff::tz::TimeZone::UTC, dispatch_core::db::now())
+            .date();
+    let day = |back: i64| (today - back.days()).to_string();
     let jobs = db.routes_jobs(&id, Mode::Final).unwrap();
     // Yesterday first, then the days before, at most four per run.
     assert_eq!(jobs.len(), dispatch_routes::MAX_JOBS_PER_RUN);
@@ -629,7 +1081,7 @@ fn a_schedule_queues_recent_days_without_a_final_publication() {
     assert_eq!(jobs[3].0, format!("routes:{}", day(4)));
     // A published day is not asked for again.
     let capture = routes::fixture(&request(&day(1), Mode::Final)).unwrap();
-    publish(&db, &id, "yesterday", &day(1), &capture);
+    publish(&state, &db, &id, "yesterday", &day(1), &capture).await;
     let jobs = db.routes_jobs(&id, Mode::Final).unwrap();
     assert_eq!(jobs[0].0, format!("routes:{}", day(2)));
     assert!(
@@ -638,7 +1090,7 @@ fn a_schedule_queues_recent_days_without_a_final_publication() {
     );
     // A snapshot of today is a different reading and leaves the schedule's view alone.
     let snapshot = routes::fixture(&request(&day(0), Mode::Snapshot)).unwrap();
-    publish(&db, &id, "today", &day(0), &snapshot);
+    publish(&state, &db, &id, "today", &day(0), &snapshot).await;
     assert_eq!(db.route_days(&id).unwrap().days.len(), 2);
     assert_eq!(
         db.routes_jobs(&id, Mode::Final).unwrap()[0].0,
@@ -646,14 +1098,17 @@ fn a_schedule_queues_recent_days_without_a_final_publication() {
     );
 }
 
-#[test]
-fn a_schedule_of_today_reads_it_so_far_and_leaves_its_final_read_to_the_next_day() {
+#[tokio::test]
+async fn a_schedule_of_today_reads_it_so_far_and_leaves_its_final_read_to_the_next_day() {
     install();
     let (_root, db, id) = ready();
+    let state = State::new(db.config.clone()).unwrap();
     db.enable_all_features(&id).unwrap();
     // The bootstrapped DSP keeps UTC, so its days are UTC days.
-    let today = chrono::Utc::now().date_naive();
-    let day = |back: i64| (today - chrono::Duration::days(back)).to_string();
+    let today =
+        dispatch_core::foundation::clock::local(&jiff::tz::TimeZone::UTC, dispatch_core::db::now())
+            .date();
+    let day = |back: i64| (today - back.days()).to_string();
     // A DSP's daily schedule of `collection`, run once as it falls due: the requests it
     // queued, newest day first.
     let run = |collection: &str| -> Vec<Value> {
@@ -687,7 +1142,7 @@ fn a_schedule_of_today_reads_it_so_far_and_leaves_its_final_read_to_the_next_day
         .enqueue_batch(&id, None, &[("so-far".into(), cortex::PROVIDER, so_far)])
         .unwrap();
     let capture = routes::fixture(&request(&day(1), Mode::Snapshot)).unwrap();
-    finish(&db, &id, &jobs[0].id, &capture);
+    finish(&state, &db, &id, &jobs[0].id, &capture).await;
     assert_eq!(db.route_days(&id).unwrap().days[0].mode, "snapshot");
     let queued = run("routes");
     assert_eq!(read(&queued[0]), (json!("final"), json!(day(1))));
@@ -711,7 +1166,10 @@ fn collection_requests_need_a_station_and_an_allowed_day() {
     .unwrap();
     assert!(db.routes_schedule_ready(&id).is_ok());
     // Today cannot be read as final, and a snapshot reads today only, one day at a time.
-    let today = chrono::Utc::now().date_naive().to_string();
+    let today =
+        dispatch_core::foundation::clock::local(&jiff::tz::TimeZone::UTC, dispatch_core::db::now())
+            .date()
+            .to_string();
     assert_eq!(
         db.enqueue_routes(&id, None, "k", Some(&today), Mode::Final, 1)
             .unwrap_err()
@@ -737,17 +1195,20 @@ fn collection_requests_need_a_station_and_an_allowed_day() {
     assert_eq!(jobs.as_array().unwrap().len(), 3);
 }
 
-#[test]
-fn the_sweep_keeps_a_running_jobs_day_and_deletes_what_no_reader_sees() {
+#[tokio::test]
+async fn the_sweep_keeps_a_running_jobs_day_and_deletes_what_no_reader_sees() {
     install();
     let (_root, db, id) = ready();
+    let state = State::new(db.config.clone()).unwrap();
     let capture = routes::fixture(&request("2026-09-25", Mode::Final)).unwrap();
     let jobs = db
         .enqueue_routes(&id, None, "staging", Some("2026-09-25"), Mode::Final, 1)
         .unwrap();
     let job = s(&jobs[0], "id").to_owned();
-    db.stage_routes(&id, &job, capture.clone()).unwrap();
-    // Its job is still queued: the staged day is being written, not abandoned.
+    stage(&state, &db, &id, &job, capture.clone())
+        .await
+        .unwrap();
+    // Its job still runs: the staged day is being written, not abandoned.
     assert_eq!(sweep(&db, &id), 0);
     assert_eq!(
         count(&db, &id, "SELECT count(*) FROM route_publications"),
@@ -755,8 +1216,11 @@ fn the_sweep_keeps_a_running_jobs_day_and_deletes_what_no_reader_sees() {
     );
     assert!(db.route_days(&id).unwrap().days.is_empty());
     // A retry starts over: the first attempt's staged day is detached from the job and
-    // swept in steps, while the new one, its job still queued, stays.
-    db.stage_routes(&id, &job, capture.clone()).unwrap();
+    // swept in steps, while the new one, its job running again, stays.
+    common::set_job_status(&db, &job, "queued").unwrap();
+    stage(&state, &db, &id, &job, capture.clone())
+        .await
+        .unwrap();
     assert_eq!(
         count(&db, &id, "SELECT count(*) FROM route_publications"),
         2
@@ -793,18 +1257,19 @@ fn the_sweep_keeps_a_running_jobs_day_and_deletes_what_no_reader_sees() {
     }
 }
 
-#[test]
-fn a_retention_window_retires_older_days_only_while_routes_are_on() {
+#[tokio::test]
+async fn a_retention_window_retires_older_days_only_while_routes_are_on() {
     install();
     let (_root, db, id) = ready();
+    let state = State::new(db.config.clone()).unwrap();
     let actor = common::a_user(&db);
     db.set_feature(&id, "routes", true, &actor).unwrap();
     let today = today(&db, &id);
-    let old = (today - chrono::Duration::days(40)).to_string();
-    let recent = (today - chrono::Duration::days(1)).to_string();
+    let old = (today - 40.days()).to_string();
+    let recent = (today - 1.days()).to_string();
     for (key, day) in [("old", &old), ("recent", &recent)] {
         let capture = routes::fixture(&request(day, Mode::Final)).unwrap();
-        publish(&db, &id, key, day, &capture);
+        publish(&state, &db, &id, key, day, &capture).await;
     }
     // Nothing is deleted by default.
     assert_eq!(db.expire_routes(&id).unwrap(), 0);
@@ -858,40 +1323,6 @@ fn a_retention_window_retires_older_days_only_while_routes_are_on() {
         Saved::Saved { revision: 2, .. }
     ));
     assert_eq!(db.expire_routes(&id).unwrap(), 0);
-}
-
-#[test]
-fn a_window_chosen_before_settings_kept_it_moves_in_once_for_its_own_dsp() {
-    install();
-    let (_root, db, id) = ready();
-    let actor = common::a_user(&db);
-    let other = db.new_dsp("Other DSP", "UTC", &actor, false).unwrap().id;
-    // Each DSP's window as the release before kept it, in its own route data, and its settings
-    // as they were then.
-    for (dsp, days) in [(&id, 90), (&other, 365)] {
-        db.routes_db(dsp)
-            .unwrap()
-            .exec(
-                "INSERT INTO route_retention(id,days,changed_by,changed_at) VALUES (1,?,?,?)",
-                rusqlite::params![days, actor, dispatch_core::db::iso()],
-            )
-            .unwrap();
-        common::before_settings(&db, dsp).unwrap();
-    }
-    let upgrade = dispatch_routes::FEATURE.upgrade_storage.unwrap();
-    let days = |dsp: &str| settings::read::<Value>(&db, dsp, retention()).unwrap()["days"].clone();
-    upgrade(&db, &id).unwrap();
-    assert_eq!(days(&id), json!(90));
-    assert_eq!(days(&other), Value::Null);
-    upgrade(&db, &other).unwrap();
-    assert_eq!(days(&other), json!(365));
-    // Changed in Settings since, it isn't moved again; and the move itself recorded nothing.
-    let every = json!({"days": null});
-    settings::save(&db, &id, &actor, retention(), &every, 1, true).unwrap();
-    upgrade(&db, &id).unwrap();
-    assert_eq!(days(&id), Value::Null);
-    assert_eq!(days(&other), json!(365));
-    assert!(common::audit_actions(&db, &other, "settings.").is_empty());
 }
 
 #[test]
@@ -995,9 +1426,9 @@ fn resident(field: &str) -> u64 {
 // Opening it migrates it; the day is rebuilt from its stored responses, then stored again
 // from them the way a job stores a collection, one step per itinerary, published and
 // swept. Prints step times and counts, never a value. Run in release, alone.
-#[test]
+#[tokio::test]
 #[ignore = "requires a private copy of a DSP's state"]
-fn a_stored_day_goes_through_storage_at_full_size() {
+async fn a_stored_day_goes_through_storage_at_full_size() {
     let root = std::env::var("DISPATCH_BENCHMARK_STATE").expect("DISPATCH_BENCHMARK_STATE");
     let id = std::env::var("DISPATCH_BENCHMARK_DSP_ID").expect("DISPATCH_BENCHMARK_DSP_ID");
     let day = std::env::var("DISPATCH_BENCHMARK_DAY").expect("DISPATCH_BENCHMARK_DAY");
@@ -1008,6 +1439,7 @@ fn a_stored_day_goes_through_storage_at_full_size() {
     let started = std::time::Instant::now();
     let db = startup::prepare_storage(config).unwrap();
     let opened_ms = started.elapsed().as_millis();
+    let state = State::new(db.config.clone()).unwrap();
     let tasks_after_migration = count(&db, &id, "SELECT count(*) FROM tasks");
     let started = std::time::Instant::now();
     let rebuilt = db.reprocess_routes(&id, Some(&day)).unwrap();
@@ -1021,8 +1453,9 @@ fn a_stored_day_goes_through_storage_at_full_size() {
         )
         .unwrap()
         .unwrap();
-    // What the stored responses hold, to check the rows against.
-    let mut raw_active = 0usize;
+    // What the stored responses hold, to check the rows against: a task on a route has a row
+    // unless its driver delivered it or picked it up.
+    let mut raw_kept = 0usize;
     let mut raw_inactive = 0usize;
     let mut raw_delivered = 0i64;
     let bodies: Vec<Vec<u8>> = {
@@ -1044,13 +1477,15 @@ fn a_stored_day_goes_through_storage_at_full_size() {
         let mut ids = std::collections::HashSet::new();
         for stop in details["stops"].as_array().into_iter().flatten() {
             for task in stop["tasks"].as_array().into_iter().flatten() {
-                ids.insert(task["taskId"].as_str().unwrap().to_owned());
+                let new = ids.insert(task["taskId"].as_str().unwrap().to_owned());
                 if task["taskType"] == "DROP_OFF" && task["taskState"] == "DELIVERED" {
                     raw_delivered += 1;
                 }
+                if new && task["taskType"] != "PICK_UP" && task["taskState"] != "DELIVERED" {
+                    raw_kept += 1;
+                }
             }
         }
-        raw_active += ids.len();
         raw_inactive += details["inactiveTasks"].as_array().map_or(0, |t| {
             t.iter()
                 .map(|t| t["taskId"].as_str().unwrap())
@@ -1069,21 +1504,13 @@ fn a_stored_day_goes_through_storage_at_full_size() {
         &id,
         &format!("SELECT count(*) FROM tasks WHERE publication_id='{pid}' AND active=0"),
     );
-    let delivered = count(
-        &db,
-        &id,
-        &format!(
-            "SELECT count(*) FROM tasks WHERE publication_id='{pid}' AND active=1 AND task_type='DROP_OFF' AND task_state='DELIVERED'"
-        ),
-    );
     let summed = count(
         &db,
         &id,
         &format!("SELECT sum(delivered) FROM driver_days WHERE publication_id='{pid}'"),
     );
-    assert_eq!(active as usize, raw_active);
+    assert_eq!(active as usize, raw_kept);
     assert_eq!(inactive as usize, raw_inactive);
-    assert_eq!(delivered, raw_delivered);
     assert_eq!(summed, raw_delivered);
     // The same day stored again from its responses, as a job would store it.
     let jobs = db
@@ -1125,38 +1552,21 @@ fn a_stored_day_goes_through_storage_at_full_size() {
     capture.itineraries = routes::listed(&capture.summaries, &capture.scope)
         .into_iter()
         .map(|(itinerary, transporter)| routes::ItineraryCapture {
-            detail: blob(&format!("itinerary:{itinerary}")),
+            detail: dispatch_cortex::routes::Detail::of_text(&blob(&format!(
+                "itinerary:{itinerary}"
+            )))
+            .unwrap(),
             id: itinerary,
             transporter_id: transporter,
         })
         .collect();
     let before = resident("VmRSS:");
-    // As `stage` does it: checking and shaping without the lock, each insert a step.
-    let request = routes::Request::parse(
-        &serde_json::from_str::<Value>(&db.job_row(&job, Some(&id)).unwrap().request).unwrap(),
-    )
-    .unwrap()
-    .unwrap();
-    capture.validate(&request).unwrap();
-    let shaper = dispatch_routes::Shaper::new(&capture);
-    let itineraries = std::mem::take(&mut capture.itineraries);
     let started = std::time::Instant::now();
-    let staged = db
-        .stage_routes_start(&id, &job, &capture, itineraries.len())
-        .unwrap();
-    let start_ms = started.elapsed().as_millis();
-    let (mut shaping, mut inserts) = (Vec::new(), Vec::new());
-    for captured in itineraries {
-        let started = std::time::Instant::now();
-        let shaped = shaper.shape(&captured).unwrap();
-        drop(captured);
-        shaping.push(started.elapsed().as_millis());
-        let started = std::time::Instant::now();
-        db.stage_routes_itinerary(&id, &staged, &shaped).unwrap();
-        inserts.push(started.elapsed().as_millis());
-    }
+    let staged = stage(&state, &db, &id, &job, capture).await.unwrap();
+    let stage_ms = started.elapsed().as_millis();
+    let staged_publication = s(&staged.data, "publication").to_owned();
     let started = std::time::Instant::now();
-    db.publish_routes(&id, &job, &staged).unwrap();
+    publish_staged(&db, &id, &job, staged).unwrap();
     let publish_ms = started.elapsed().as_millis();
     common::set_job_status(&db, &job, "succeeded").unwrap();
     let mut sweeps = Vec::new();
@@ -1173,10 +1583,10 @@ fn a_stored_day_goes_through_storage_at_full_size() {
         &id,
         &format!(
             "SELECT count(*) FROM tasks WHERE publication_id='{}' AND active=1",
-            staged.publication
+            staged_publication
         ),
     );
-    assert_eq!(new_active as usize, raw_active);
+    assert_eq!(new_active as usize, raw_kept);
     assert_eq!(
         count(&db, &id, "SELECT count(*) FROM route_publications"),
         1
@@ -1188,10 +1598,9 @@ fn a_stored_day_goes_through_storage_at_full_size() {
         json!({
             "openedMs": opened_ms, "tasksAfterMigration": tasks_after_migration,
             "reprocessMs": reprocess_ms, "reprocessed": rebuilt.publications.len(),
-            "activeTasks": active, "rawActive": raw_active, "inactiveTasks": inactive, "rawInactive": raw_inactive,
-            "delivered": delivered, "driverDaysDelivered": summed, "rawDelivered": raw_delivered,
-            "stageStartMs": start_ms, "shapeMaxMs": shaping.iter().max(), "shapeTotalMs": shaping.iter().sum::<u128>(),
-            "insertMaxMs": inserts.iter().max(), "insertTotalMs": inserts.iter().sum::<u128>(),
+            "activeTasks": active, "rawKept": raw_kept, "inactiveTasks": inactive, "rawInactive": raw_inactive,
+            "driverDaysDelivered": summed, "rawDelivered": raw_delivered,
+            "stageMs": stage_ms,
             "publishMs": publish_ms,
             "sweepSteps": sweeps.len(), "sweepMaxMs": sweeps.iter().max(), "sweepTotalMs": sweeps.iter().sum::<u128>(),
             "rssBeforeStageKB": before, "hwmKB": resident("VmHWM:"),

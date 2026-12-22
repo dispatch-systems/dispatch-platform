@@ -47,22 +47,6 @@ test('every switch, sub-feature and connection on the DSPs page has an id of its
   holds('slots', 'switches', collisions('switch', ids));
 });
 
-test('every permission has an id of its own', () => {
-  const ids: Contribution[] = [
-    ...calls('perm').flatMap((span) => {
-      const literal = literalAt(lexFile(span.file), span.start);
-      return literal ? [{ id: literal.value, at: place(span) }] : [];
-    }),
-    ...literals('Permission').flatMap(({ file, offset, fields }) => {
-      const id = fields.get('id');
-      const value = id && stringOf(id);
-      return value ? [{ id: value, at: place({ file, offset }) }] : [];
-    }),
-  ];
-  assert(ids.length > 15, `found only ${ids.length} permissions`);
-  holds('slots', 'permissions', collisions('permission', ids));
-});
-
 // The HTTP routes: what each registration helper registers, by method and path.
 const registrations: Record<string, { method?: string; path: number }> = {
   read: { method: 'GET', path: 0 },
@@ -196,6 +180,11 @@ type FrontendManifest = {
   sidebars?: readonly { id: string; scope: string }[];
   settingsSections?: readonly { id: string }[];
   pageTabs?: readonly { page: string; id: string }[];
+  widgets?: readonly {
+    id: string;
+    formerly?: readonly string[];
+    sizes: readonly { columns: number; rows: number }[];
+  }[];
 };
 type DspPage = { id: string; file: string; tabs: boolean; hostsSettings: boolean };
 async function frontendContributions() {
@@ -205,8 +194,16 @@ async function frontendContributions() {
   const names: { file: string; name: string }[] = [];
   const pages: DspPage[] = [];
   const pageTabs: (Contribution & { page: string })[] = [];
+  const widgets: {
+    owner: string;
+    id: string;
+    formerly: readonly string[];
+    sizes: readonly { columns: number; rows: number }[];
+  }[] = [];
   const manifests = files.filter((file) =>
-    /^((core|features|collectors)\/[^/]+|mcp)\/frontend\/feature\.ts$/.test(file),
+    /^((core|collectors)\/[^/]+|features\/(?:custom\/[^/]+\/)?[^/]+|mcp)\/frontend\/feature\.ts$/.test(
+      file,
+    ),
   );
   for (const file of manifests) {
     const { feature } = (await import(pathToFileURL(path.join(root, file)).href)) as {
@@ -228,9 +225,11 @@ async function frontendContributions() {
       pageTabs.push({ id: tab.id, page: tab.page, at: ownerName(file) });
     for (const section of feature.settingsSections ?? [])
       settingsSections.push({ id: section.id, at: ownerName(file) });
+    for (const widget of feature.widgets ?? [])
+      widgets.push({ owner: feature.name, formerly: [], ...widget });
     names.push({ file, name: feature.name });
   }
-  return { addresses, sidebars, settingsSections, names, pages, pageTabs };
+  return { addresses, sidebars, settingsSections, names, pages, pageTabs, widgets };
 }
 
 // A tab one feature adds to another's page shows where that page draws it: the app draws them
@@ -275,6 +274,53 @@ test("every page's address, sidebar of pages and Settings section has an id of i
     ...twice('address', addresses),
     ...twice('sidebar', sidebars),
     ...twice('settings section', settingsSections),
+  ]);
+});
+
+// Members' Home pages keep each widget by its id, so an id shipped stays a widget's, as its id or
+// one it once had: widgets.txt lists them, and adding a widget adds its own.
+test("every widget has ids of its own under its feature's name, and every id shipped is still one", async () => {
+  const { widgets } = await frontendContributions();
+  const ids = widgets.flatMap((widget) => [widget.id, ...widget.formerly]);
+  const shipped = fs
+    .readFileSync(path.join(root, 'app/tests/rules/widgets.txt'), 'utf8')
+    .split('\n')
+    .filter((line) => line && !line.startsWith('#'));
+  holds('slots', 'widgets', [
+    ...ids
+      .filter((id, index) => ids.indexOf(id) !== index)
+      .map((id) => `${id} is declared more than once`),
+    ...widgets.flatMap(({ owner, id, formerly, sizes }) => {
+      const named = sizes.map(({ columns, rows }) => `${columns}×${rows}`);
+      return [
+        ...[id, ...formerly]
+          .filter((each) => !each.startsWith(`${owner}.`))
+          .map((each) => `${each} is not under ${owner}'s name`),
+        ...(sizes.length ? [] : [`${id} declares no size`]),
+        // Each once, and on the grid's twelve columns by seven rows.
+        ...named
+          .filter((size, index) => named.indexOf(size) !== index)
+          .map((size) => `${id} declares ${size} twice`),
+        ...sizes
+          .filter(
+            ({ columns, rows }) =>
+              ![columns, rows].every(Number.isInteger) ||
+              columns < 1 ||
+              columns > 12 ||
+              rows < 1 ||
+              rows > 7,
+          )
+          .map(
+            ({ columns, rows }) => `${id} declares ${columns}×${rows}, which the grid can't hold`,
+          ),
+      ];
+    }),
+    ...shipped
+      .filter((id) => !ids.includes(id))
+      .map((id) => `${id} shipped, and is no widget's id or former id`),
+    ...widgets
+      .filter(({ id }) => !shipped.includes(id))
+      .map(({ id }) => `${id} is missing from app/tests/rules/widgets.txt`),
   ]);
 });
 

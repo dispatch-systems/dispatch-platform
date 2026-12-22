@@ -1,4 +1,4 @@
-import { test, expect, demo, login } from '../../../core/shell/tests/support/fixtures.js';
+import { test, expect, demo, login, atHome } from '../../../core/shell/tests/support/fixtures.js';
 
 test('startup reads the session while the address is still loading', async ({ page }) => {
   let release!: () => void;
@@ -17,6 +17,32 @@ test('startup reads the session while the address is still loading', async ({ pa
     release();
   }
   await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
+});
+
+test('startup asks for the address and the session once each, before its scripts have come', async ({
+  page,
+}) => {
+  const asked: string[] = [];
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/site' || pathname === '/api/session') asked.push(pathname);
+  });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\.(?:js|tsx?)(?:\?|$)/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  try {
+    await page.goto('/', { waitUntil: 'commit' });
+    await expect.poll(() => asked.toSorted()).toEqual(['/api/session', '/api/site']);
+  } finally {
+    release();
+  }
+  await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
+  expect(asked).toHaveLength(2);
 });
 
 test('an idle dashboard renews an expired presence view once and signs out when its session expires', async ({
@@ -38,7 +64,7 @@ test('an idle dashboard renews an expired presence view once and signs out when 
   });
   await page.clock.install();
   await login(page, demo.member);
-  await expect(page.getByRole('heading', { name: 'Currently under development' })).toBeVisible();
+  await atHome(page);
   await expect.poll(() => accepted).toBeGreaterThan(0);
   const first = opened;
   dispatch.database('data/platform/accounts.sqlite', (db) =>

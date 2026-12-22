@@ -86,17 +86,70 @@
       "rule": "known-private-identity",
       "lineSha256": "7db4abff494a0529a1f6fd00ee3c5fbdca96fcefffb2f30c3749436722cfda1b",
       "reason": "Preserve the licensor's copyright notice in the license; no fixture identity is allowed by this exception."
+    },
+    {
+      "path": "features/games/backend/wordy/SCOWL-COPYRIGHT.txt",
+      "rule": "non-example-email",
+      "lineSha256": "8daaad28ea49269553981c57fbc3a66e24170306dc03ce3a06d3a9679d46bf74",
+      "reason": "The word list's licence notice, kept whole as its terms ask: its authors' published addresses, no fixture identity."
+    },
+    {
+      "path": "features/games/backend/wordy/SCOWL-COPYRIGHT.txt",
+      "rule": "non-example-email",
+      "lineSha256": "89ccb045b399f67ad3068e9d18ebec35b87fb5f120ba7feb00c941359b4bb720",
+      "reason": "The word list's licence notice, kept whole as its terms ask: its authors' published addresses, no fixture identity."
+    },
+    {
+      "path": "features/games/backend/wordy/SCOWL-COPYRIGHT.txt",
+      "rule": "non-example-email",
+      "lineSha256": "d49f840ea72888507d84f1aee2b0dc3f9552bc7b4cd44003ce4dbef3c66f6530",
+      "reason": "The word list's licence notice, kept whole as its terms ask: its authors' published addresses, no fixture identity."
+    },
+    {
+      "path": "features/games/backend/wordy/SCOWL-COPYRIGHT.txt",
+      "rule": "non-example-email",
+      "lineSha256": "f05480a519f5afa940006ddfc6b895dfc6e94a61b6a5dd517eae02c6d7eeebad",
+      "reason": "The word list's licence notice, kept whole as its terms ask: its authors' published addresses, no fixture identity."
+    },
+    {
+      "path": "features/games/backend/wordy/SCOWL-COPYRIGHT.txt",
+      "rule": "non-example-email",
+      "lineSha256": "77e7343aad8434c4d626afd2b1a00c510cd4b9b914ddfa34433c3cdc5dfdeba2",
+      "reason": "The word list's licence notice, kept whole as its terms ask: its authors' published addresses, no fixture identity."
+    },
+    {
+      "path": "features/games/backend/wordy/SCOWL-COPYRIGHT.txt",
+      "rule": "non-example-email",
+      "lineSha256": "7e3189c8d844e27111c89cd7fc53af4b7f6da8447cfacffdc696945b0ae4905d",
+      "reason": "The word list's licence notice, kept whole as its terms ask: its authors' published addresses, no fixture identity."
     }
   ],
   "assets": {
     "android/gradle/wrapper/gradle-wrapper.jar": "3b8a25775a69158b5ad2b1d17a80a88dc7b40a352a73eb27d06c612a7ce68e98",
+    "app/frontend/fonts/inter.woff2": "3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62",
     "app/frontend/public/assets/email-mark.png": "eb0c4e4bd09371d8c36029ab72d29155fa15d430e72f26d72ce95d2c6dafb4b8",
-    "app/frontend/public/assets/inter.woff2": "3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62",
-    "core/accounts/frontend/dsp-onboarding/assets/onboarding-map.svg": "451032a8babc646c24644699e4817fecfdc9851e4e3109d7141ffc9a70fe991b",
-    "core/accounts/frontend/member-profile/assets/member-profile-map.svg": "1a8e01c2c9a349ba968645d1948fb71c7240035933390e031e5ef0dbf99a1faf",
-    "core/accounts/frontend/sign-in/assets/login-van-poster.png": "b2f96ee29f7b4b8ca2661ef94760fd6bb52db810b54e047ab440658e456a4d84",
-    "core/accounts/frontend/sign-in/assets/login-van.glb": "0970dc3fee57cf3ec77c5553482146ba0cfcd856ce8a0cd45b88741b15f5bfb4",
+    "app/frontend/public/assets/favicon-dev.png": "c0db20bea0dbb63536d3e0b7702325f4b757de1dd4ce133c42c595c1f90ced72",
+    "app/frontend/public/assets/favicon-dev.svg": "0436eb6530e62aab382a18c014c6ed1c383d8075737362ee57684f027cd06a56",
+    "app/frontend/public/assets/favicon.png": "33f9de1ea5ecb6b907f09d609c3001744f222e808cfc59f34d93745902cf8b8b",
+    "app/frontend/public/assets/favicon.svg": "ae59a51a9fad69511a6004ee33314ad9c14c228610be8d773f5811a7eea23559",
+    "core/accounts/frontend/route-map/route-map.svg": "1a8e01c2c9a349ba968645d1948fb71c7240035933390e031e5ef0dbf99a1faf",
+    "core/accounts/frontend/sign-in/assets/login-van-edv-poster.png": "1d5f9439454cdcdb48ce3765c41a76a58daaff0e770b2049be7bbb7549e1ac90",
+    "core/accounts/frontend/sign-in/assets/login-van-edv.glb": "fe8fdfa2ab2aa423cc68fe8393510aa9398f66ea80c8a67e8d56fae74d9d3a13",
+    "core/accounts/frontend/sign-in/assets/login-van-step-poster.png": "b2f96ee29f7b4b8ca2661ef94760fd6bb52db810b54e047ab440658e456a4d84",
+    "core/accounts/frontend/sign-in/assets/login-van-step.glb": "0970dc3fee57cf3ec77c5553482146ba0cfcd856ce8a0cd45b88741b15f5bfb4",
+    "features/conduct/frontend/notice/fonts/LiberationSans-Regular.ttf": "76d04c18ea243f426b7de1f3ad208e927008f961dc5945e5aad352d0dfde8ee8",
+    "features/conduct/frontend/notice/fonts/LiberationSansNarrow-Bold.ttf": "ce5f9743b441248e7e0cc9edd71c7dc3b42313e7c5f400fc33f35ca2200411e8",
+    "features/conduct/frontend/notice/fonts/LiberationSansNarrow-Italic.ttf": "64682df64b65d7f34632d3620a07005b851b0ea0b5abb353e6f6a0610d90ead1",
+    "features/conduct/frontend/notice/fonts/LiberationSansNarrow-Regular.ttf": "8140663e87a66c1e0dc0cbf06ffcd66cabbb8690da12728d28c3dc711be107d7",
+    "features/conduct/frontend/notice/fonts/PinyonScript-Regular.ttf": "4aab130a6ed27f8b8117738c84a5602edf9300cdcc0651a9a65bf96f451ac29a",
+    "features/games/frontend/frames/categories/cover.svg": "e02cfbfe3ef8f7b01d7c7eb15f610f764878918a3d9073220b405abc60a24925",
+    "features/games/frontend/frames/huey/cover.svg": "4282a111f12ec7013061b3e90743b3eda1519b98afdbc5cb5cd0aecce747c295",
+    "features/games/frontend/frames/pin_city/cover.svg": "92b0496d65c4f1c31c2a51320f5ef24b054ef91ec1642bb2176748a8384aab50",
+    "features/games/frontend/frames/slice/cover.svg": "9d8d38933c1d8675cf813e3647e362992584e4f0f8bb780121a1521705be1bf0",
+    "features/games/frontend/frames/vault/cover.svg": "3f1170ab19b5158d250ba7a257969de6f107b71ec8d9187a1a349a51450be18f",
+    "features/games/frontend/frames/wordy/cover.svg": "804925c5477b1388b821b5288d60d9a6d051b706ac8e23d7013a5adb8a38af7c",
     "features/slack/backend/fixture-logo.png": "2d1950df0e829f75590fbf5351789d20efecf64bf71bb079de4d82fdc695d047",
+    "features/slack/backend/fixture-member.png": "19888ee0204d4ea381e2575e51ca86b3849a607b2d4646982eb3dc59cf9156e4",
     "features/slack/tooling/icons/dispatch-dev.png": "fd3d69a1eb444eb1e614fe3a9a68a8060f63562bc604a008f7f7b2b8236e8b71",
     "features/slack/tooling/icons/dispatch-dev.svg": "3d373e6c6fc9ddfb065668b80985052b43279f30f024c25a8d4cfdae90713d15",
     "features/slack/tooling/icons/dispatch.png": "975e66d61bc9bdec4274d9ede03439f1461b64cfa848dc27c9580d2bde85339c",

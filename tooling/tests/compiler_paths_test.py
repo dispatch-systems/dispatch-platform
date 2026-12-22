@@ -75,20 +75,26 @@ class CompilerPathTests(unittest.TestCase):
             self.assertEqual(plain[:2], ["rustc", "src/lib.rs"])
             self.assertEqual(run(registry, cache="/bin/sccache")[:3], ["/bin/sccache", "rustc", "src/lib.rs"])
 
-    def test_cargo_settings_rustc_never_reads_leave_the_compile_alone(self):
+    def test_compiler_environment_does_not_keep_caller_local_settings(self):
         kept = remap.environment({"CARGO_TARGET_DIR": "/run/1", "CARGO_INCREMENTAL": "0",
-                                  "CARGO_PKG_NAME": "serde", "PATH": "/bin"})
+                                  "CARGO_PKG_NAME": "serde", "PATH": "/bin",
+                                  "TMPDIR": "/checkout/scratch", "TMP": "/checkout/scratch",
+                                  "TEMP": "/checkout/scratch"})
         self.assertEqual(kept, {"CARGO_PKG_NAME": "serde", "PATH": "/bin",
                                 "SCCACHE_IGNORE_SERVER_IO_ERROR": "1"})
 
     def test_artifact_gate_rejects_home_and_custom_build_paths_without_printing_them(self):
         env = {"HOME": "/private/operator", "CARGO_HOME": "/cache/private-registry"}
-        for mapped in [b"/dispatch-build/cargo/registry/a.rs", b"/dispatch-build/home/folder/a.rs"]:
+        # The Home feature's sources are named from the checkout, as every crate's are.
+        for mapped in [b"/dispatch-build/cargo/registry/a.rs", b"/dispatch-build/home/folder/a.rs",
+                       b"features/home/backend/layout.rs"]:
             self.assertFalse(gate.has_build_paths(mapped, "/checkout", env))
         for private in ["/" + "home/operator/src/a.rs", "/" + "home/" + "a" * 32 + "/a.rs",
                         "/" + "Users/operator/a.rs", "/" + "Users/Example Person/a.rs",
                         "C:" + chr(92) + "Users" + chr(92) + "operator", "/cache/private-registry/a.rs",
-                        "/checkout/src/main.rs", "/private/operator/a.rs"]:
+                        "/checkout/src/main.rs", "/private/operator/a.rs",
+                        # Packed right after another literal, as the compiler may lay them out.
+                        "src/lib.rs" + "/" + "home/operator/a.rs"]:
             self.assertTrue(gate.has_build_paths(private.encode(), "/checkout", env))
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / "bad-binary"

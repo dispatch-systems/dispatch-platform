@@ -1,3 +1,4 @@
+import { useSettled } from '../../../../../core/shell/frontend/runtime/useSettled.js';
 import { performancePolicy } from '../../../../../core/shell/frontend/lib/performance-policy.js';
 import { useUpdateState } from '../../../../../core/shell/frontend/runtime/navigation-state.js';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
@@ -8,7 +9,13 @@ import {
   useMealComparison,
   useMealPeriodGaps,
 } from '../../../api/client.js';
-import { navigate } from '../../../../../core/shell/frontend/runtime/navigation.js';
+import {
+  hashQuery,
+  navigate,
+  replaceHashQuery,
+  useHashQuery,
+} from '../../../../../core/shell/frontend/runtime/navigation.js';
+import { lateLink } from '../../tabs.js';
 import { useTableState } from '../../../../../core/shell/frontend/runtime/useTableState.js';
 import {
   DataState,
@@ -52,14 +59,22 @@ export function MealBreaksPage({
   settings: PaycomSettings;
   onOpenEmployee?: (code: string, date: string) => void;
 }) {
-  const [query, setQuery] = useUpdateState('meal-query', ''),
-    [filter, setFilter] = useUpdateState('meal-filter', 'all');
-  const state = useTableState('meal', { id: 'employee', desc: false });
-  const [settledQuery, setSettledQuery] = useState(query);
+  const [keptQuery, setQuery] = useUpdateState('meal-query', ''),
+    [keptFilter, setFilter] = useUpdateState('meal-filter', 'all');
+  // A link to a day's late DAs shows them, unsearched, at once, then as this page's choice.
+  const [linked, setLinked] = useHashQuery(lateLink);
+  const query = linked ? '' : keptQuery,
+    filter = linked ? 'late' : keptFilter;
   useEffect(() => {
-    const timer = setTimeout(() => setSettledQuery(query), performancePolicy.employeeSearchDelayMs);
-    return () => clearTimeout(timer);
-  }, [query]);
+    if (!linked) return;
+    setQuery('');
+    setFilter('late');
+    const { late: _, ...rest } = Object.fromEntries(hashQuery());
+    replaceHashQuery(rest);
+    setLinked(undefined);
+  }, [linked, setFilter, setLinked, setQuery]);
+  const state = useTableState('meal', { id: 'employee', desc: false });
+  const settledQuery = useSettled(query, performancePolicy.employeeSearchDelayMs);
   const deferredSearch = useDeferredValue(settledQuery.toLowerCase());
   const searching = deferredSearch !== query.toLowerCase();
   const [exporting, setExporting] = useState(false);
@@ -109,10 +124,9 @@ export function MealBreaksPage({
     [data, shownDate, nameOrder, onOpenEmployee, periodGaps],
   );
   const counts = data?.counts ?? { all: 0, late: 0, different: 0, missing: 0, gaps: 0 };
-  const filtered = rows;
   const table = useDataTable({
     columns: mealColumns,
-    rows: filtered,
+    rows,
     total: data?.total,
     sorting: 'server',
     rowId: (line) => line.id,
@@ -278,9 +292,6 @@ export function MealBreaksPage({
                   detailClassName="meal-detail"
                 />
               </div>
-              {!filtered.length && (
-                <Empty title="No matching employees">Try another name or filter.</Empty>
-              )}
               <TablePagination table={table} variant="pages" />
             </div>
           )

@@ -1,11 +1,13 @@
 use super::*;
 use crate::api::types::{DvicCoverage, DvicInspection, DvicInspections, DvicStatus};
 use dispatch_core::{
+    accounts::Asker,
     db::{DspLease, Store, at, s},
     foundation::clock,
     manifest::Keeper,
 };
 use dispatch_cortex as cortex;
+use jiff::ToSpan;
 use rusqlite::params;
 use std::collections::HashMap;
 
@@ -27,7 +29,7 @@ pub trait DvicStore {
     fn enqueue_dvic(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         week: Option<&str>,
         weeks: usize,
@@ -63,13 +65,13 @@ impl DvicStore for Store {
     fn enqueue_dvic(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         week: Option<&str>,
         weeks: usize,
         viewing: Option<&str>,
     ) -> Result<Value> {
-        let latest = report_week(clock::today(chrono_tz::UTC));
+        let latest = report_week(clock::today(&jiff::tz::TimeZone::UTC));
         let week = week.unwrap_or(&latest);
         weeks::parse_week(week)?;
         ensure(week <= latest.as_str(), "dvic_week_not_available", 400)?;
@@ -93,7 +95,7 @@ impl DvicStore for Store {
     /// Check the current and previous publication weeks, as a manual sync does; a schedule
     /// never reaches back for older ones.
     fn dvic_jobs(&self, id: &str) -> Result<Vec<(String, Value)>> {
-        let latest = report_week(clock::today(chrono_tz::UTC));
+        let latest = report_week(clock::today(&jiff::tz::TimeZone::UTC));
         Ok(vec![(
             "dvic".into(),
             dvic_request(self, id, weeks_ending(&latest, 2)?)?,
@@ -162,7 +164,6 @@ impl DvicStore for Store {
                 let revision = hash(format!("{report_id}:{}",report.sha256).as_bytes());
                 let min_date = rows.iter().map(|r|r.start_date.as_str()).min();
                 let max_date = rows.iter().map(|r|r.start_date.as_str()).max();
-                let shorts = rows.iter().map(|row| row.is_short()).collect::<Result<Vec<_>>>()?.into_iter().filter(|short|*short).count();
                 db.exec(
                     "INSERT INTO dvic_reports(id,company_id,dsp_code,station,source_key,name,week,report_date,\
                      modified_at,etag,sha256,revision_id,row_count,short_count,min_date,max_date,checked_at,scope_verified) \
@@ -172,7 +173,7 @@ impl DvicStore for Store {
                      min_date=excluded.min_date,max_date=excluded.max_date,checked_at=excluded.checked_at,scope_verified=1",
                     params![report_id,capture.company_id,capture.dsp_code,capture.station,report.source_key,
                         report.name,report.week,report.report_date,report.modified_at,report.etag,report.sha256,
-                        revision,rows.len() as i64,shorts as i64,min_date,max_date,checked],
+                        revision,rows.len() as i64,super::hidden::shorts(&rows)? as i64,min_date,max_date,checked],
                 )?;
                 db.exec("INSERT OR IGNORE INTO dvic_revisions(id,report_id,sha256,modified_at,collected_at,rows) VALUES \
                     (?,?,?,?,?,?)",
@@ -221,13 +222,13 @@ impl DvicStore for Store {
         let station = self.profile(id)?.station_code;
         let db = self.dvic_db(id)?;
         let decode = |sql: &str| db.all(sql, [&station]);
+        let checked: Option<(String,)> = db.one_as(
+            "SELECT checked_at FROM dvic_weeks WHERE station=? AND scope_verified=1 \
+             ORDER BY checked_at DESC LIMIT 1",
+            [&station],
+        )?;
         Ok(DvicStatus {
-            latest_week: report_week(clock::today(chrono_tz::UTC)),
-            short_inspections: db.count(
-                "SELECT count(*) FROM dvic_inspections \
-                 WHERE station=? AND short=1 AND scope_verified=1",
-                [&station],
-            )? as usize,
+            checked: checked.map(|(at,)| at),
             weeks: decode(
                 "SELECT week,checked_at AS checkedAt,report_count AS reportCount \
                  FROM dvic_weeks WHERE station=? AND scope_verified=1 \
@@ -236,10 +237,6 @@ impl DvicStore for Store {
             .into_iter()
             .map(serde_json::from_value)
             .collect::<std::result::Result<_, _>>()?,
-            reports: decode("SELECT name,week,report_date AS reportDate,row_count AS rowCount,short_count AS \
-                    shortCount,min_date AS minDate,max_date AS maxDate,checked_at AS checkedAt FROM dvic_reports WHERE \
-                    station=? AND scope_verified=1 ORDER BY report_date DESC LIMIT 366")?
-                .into_iter().map(serde_json::from_value).collect::<std::result::Result<_,_>>()?,
             covered: covered(&db, &station)?,
             jobs: self.recent_jobs_of(id, JOB_KIND)?,
             station,
@@ -334,13 +331,13 @@ fn covered(db: &Db, station: &str) -> Result<Vec<DvicCoverage>> {
          ORDER BY report_date",
         [station],
     )?;
-    let mut stretches: Vec<(NaiveDate, NaiveDate)> = Vec::new();
+    let mut stretches: Vec<(Date, Date)> = Vec::new();
     for (date,) in dates {
-        let date = NaiveDate::parse_from_str(&date, "%Y-%m-%d")
+        let date = dispatch_core::foundation::clock::date(&date)
             .map_err(|_| Error::new("invalid_stored_record", 500))?;
-        let (from, through) = (date - Duration::days(8), date - Duration::days(1));
+        let (from, through) = (date - 8.days(), date - 1.days());
         match stretches.last_mut() {
-            Some(last) if from <= last.1 + Duration::days(1) => last.1 = last.1.max(through),
+            Some(last) if from <= last.1 + 1.days() => last.1 = last.1.max(through),
             _ => stretches.push((from, through)),
         }
     }
@@ -361,15 +358,12 @@ pub(crate) fn bind_dvic_request(store: &Store, id: &str, weeks: Vec<String>) -> 
         "dvic_station_required",
         409,
     )?;
-    let timezone: chrono_tz::Tz = dsp
-        .timezone
-        .parse()
-        .map_err(|_| Error::new("invalid_timezone", 400))?;
+    let timezone = dispatch_core::foundation::clock::zone(&dsp.timezone)?;
     let request = Request {
         collection: Collection::Dvic,
         station: profile.station_code,
         weeks,
-        date: clock::today(timezone).to_string(),
+        date: clock::today(&timezone).to_string(),
         timezone: dsp.timezone,
         dsp_name: dsp.name,
         dsp_abbreviation: profile.abbreviation,
@@ -379,8 +373,8 @@ pub(crate) fn bind_dvic_request(store: &Store, id: &str, weeks: Vec<String>) -> 
 }
 pub(crate) fn dvic_request(store: &Store, id: &str, weeks: Vec<String>) -> Result<Value> {
     let request = bind_dvic_request(store, id, weeks)?;
-    // Keep the durable job payload readable by the previous binary. The worker
-    // binds live tenant context immediately before collection and publication.
+    // A queued job keeps only its station and weeks: the DSP's details are bound as they are
+    // when it collects and when it publishes, and a station changed since is refused.
     Ok(json!({"collection":"dvic","station":request["station"],"weeks":request["weeks"]}))
 }
 pub(crate) fn dvic_schedule_ready(store: &Store, id: &str) -> Result<()> {

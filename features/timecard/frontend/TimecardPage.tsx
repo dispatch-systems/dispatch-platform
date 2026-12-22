@@ -1,11 +1,9 @@
-import {
-  readUpdateState,
-  useUpdateState,
-} from '../../../core/shell/frontend/runtime/navigation-state.js';
+import { useUpdateState } from '../../../core/shell/frontend/runtime/navigation-state.js';
 import {
   lazy,
   Suspense,
   use,
+  useEffect,
   useLayoutEffect,
   useState,
   useTransition,
@@ -26,14 +24,16 @@ import { prefetchRouteData } from '../../../core/shell/frontend/runtime/route-pr
 import { prefetchTimecardTab } from './prefetch.js';
 import { usePaycomDate } from './DateControls.js';
 import {
-  dspHash,
   navigate,
   pageHash,
   settingsHash,
+  useHashQuery,
 } from '../../../core/shell/frontend/runtime/navigation.js';
+import { validPaycomDate } from './paycom-date.js';
 import { SourceSyncStatus } from './SourceSyncStatus.js';
 import { EmployeePeriodSync } from './tabs/employees/EmployeePeriodSync.js';
 import { useDailySync } from './useDailySync.js';
+import { lateLink, shownTimecardTabs, preferredTimecardTab, selectedTimecardTab } from './tabs.js';
 
 const loadEmployees = () => import('./tabs/employees/EmployeesPage.js');
 const loadTimecards = () => import('./tabs/daily/TimecardsPage.js');
@@ -50,23 +50,6 @@ function loadTab(tab: string) {
       : loadTimecards();
 }
 
-// Each is a tab the platform switches on its own; the page has at least one while on.
-const tabs = [
-  ['timecards', 'Timecard', 'timecard.daily'],
-  ['meal-breaks', 'Meal Breaks', 'timecard.meal_breaks'],
-  ['employees', 'Employees', 'timecard.employees'],
-] as const;
-
-function selectedTimecardTab(view: DspView) {
-  const selected = readUpdateState<string | undefined>(
-    'paycom-tab',
-    undefined,
-    dspHash(view.dsp.id, 'paycom'),
-  );
-  const shown = tabs.filter(([, , feature]) => hasFeature(view, feature));
-  return shown.some(([id]) => id === selected) ? selected! : (shown[0]?.[0] ?? 'timecards');
-}
-
 const committedTabs = new Set<string>();
 function CommittedTab({ tab, children }: { tab: string; children: ReactNode }) {
   useLayoutEffect(() => {
@@ -76,12 +59,12 @@ function CommittedTab({ tab, children }: { tab: string; children: ReactNode }) {
 }
 
 export function preloadTimecardPage(view: DspView) {
-  return loadTab(selectedTimecardTab(view));
+  return loadTab(selectedTimecardTab(view) ?? 'timecards');
 }
 
 /** Import completion alone does not mean React has resolved the selected lazy component. */
 export function isTimecardPageReady(view: DspView) {
-  return committedTabs.has(selectedTimecardTab(view));
+  return committedTabs.has(selectedTimecardTab(view) ?? 'timecards');
 }
 
 export function PaycomPage({ view }: { view: DspView }) {
@@ -95,13 +78,25 @@ export function PaycomPage({ view }: { view: DspView }) {
     'timecard',
   );
   const [pending, startTransition] = useTransition();
-  const { date, today, selectDate } = usePaycomDate(view.dsp.id, view.dsp.timezone);
+  const { date: chosenDate, today, selectDate } = usePaycomDate(view.dsp.id, view.dsp.timezone);
+  // A link to a day's late DAs opens Meal Breaks on it at once, then as the page's own choice;
+  // Meal Breaks takes its Late DAs from the same link and clears it.
+  const [linked, setLinked] = useHashQuery(lateLink);
+  const linkedDay = linked && validPaycomDate(linked, today) ? linked : undefined;
+  const date = linkedDay ?? chosenDate;
+  useEffect(() => {
+    if (!linked) return;
+    if (linkedDay) {
+      setTab('meal-breaks');
+      selectDate(linkedDay);
+    }
+    setLinked(undefined);
+  }, [linked, linkedDay, selectDate, setLinked, setTab]);
   const settings = usePaycomSettings();
   useCollectionUpdates();
-  const shownTabs = tabs.filter(([, , feature]) => hasFeature(view, feature));
-  const ownTab = shownTabs.some(([id]) => id === selectedTab)
-    ? selectedTab!
-    : (shownTabs[0]?.[0] ?? 'timecards');
+  const shownTabs = shownTimecardTabs(view);
+  const ownTab =
+    preferredTimecardTab(shownTabs, linkedDay ? 'meal-breaks' : selectedTab) ?? 'timecards';
   const hosting = usePageTabs(
     'paycom',
     shownTabs.map(([id, label]) => [id, label]),
@@ -152,14 +147,8 @@ export function PaycomPage({ view }: { view: DspView }) {
               name="Paycom"
               source={sourceState?.paycom}
               timezone={view.dsp.timezone}
-              compact
             />
-            <SourceSyncStatus
-              name="Flex"
-              source={sourceState?.flex}
-              timezone={view.dsp.timezone}
-              compact
-            />
+            <SourceSyncStatus name="Flex" source={sourceState?.flex} timezone={view.dsp.timezone} />
           </>
         )}
         {daily && syncButton()}
@@ -192,6 +181,7 @@ export function PaycomPage({ view }: { view: DspView }) {
           })
         }
         items={hosting.items}
+        links={hosting.links}
         label="Timecard"
       />
       {canCollect && syncUnavailable && (
@@ -244,7 +234,7 @@ export function PaycomPage({ view }: { view: DspView }) {
                     onViewChange={setEmployeeView}
                     showMeals={hasFeature(view, 'timecard.meal_breaks')}
                     today={today}
-                    refreshKey={`${refreshKey}:${refreshKey}`}
+                    refreshKey={refreshKey}
                     actionsTarget={employeeSync}
                     actions={(timecard) => (
                       <EmployeePeriodSync

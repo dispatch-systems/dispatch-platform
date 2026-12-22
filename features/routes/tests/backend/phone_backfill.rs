@@ -2,10 +2,10 @@
 //! first, those it can't read among them.
 use super::*;
 use crate::backend::{scope::routes_today, tests::publish};
-use chrono::Duration;
 use dispatch_core::testing;
 use dispatch_cortex::routes::Mode;
 use dispatch_routes_contract::{DayPhones, DriverPhone};
+use jiff::ToSpan;
 
 #[tokio::test]
 async fn a_pass_tries_at_most_its_batch_of_days_counting_those_it_cant_read() {
@@ -22,16 +22,14 @@ async fn a_pass_tries_at_most_its_batch_of_days_counting_those_it_cant_read() {
         .unwrap()
         .expect("Routes is on");
     let today = routes_today(&db, &dsp).unwrap();
-    let day = |back| (today - Duration::days(back)).to_string();
+    let day = |back: i64| (today - back.days()).to_string();
     let phones = |back| routes.day_phones(&db, &dsp, &day(back)).unwrap();
 
     // Days kept by the version before: the newest, then more than a pass tries whose stored
     // responses can't be read, then the oldest.
     let oldest = EXTRACTED_PER_PASS + 3;
     for back in 1..=oldest {
-        // Its job done, as the executor leaves one it published, so the queue takes the next.
-        let job = publish(&db, &dsp, &day(back), Mode::Final);
-        testing::set_job_status(&db, &job, "succeeded").unwrap();
+        publish(&state, &db, &dsp, &day(back), Mode::Final).await;
     }
     let historical = db.routes_db(&dsp).unwrap();
     let shaped = "UPDATE route_publications SET adapter_version=?";

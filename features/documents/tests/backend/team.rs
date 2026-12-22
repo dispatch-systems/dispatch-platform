@@ -1,9 +1,10 @@
-//! Whether the folder needs sharing again, from the team and who it's shared with; and a DSP
+//! Whether the folder needs sharing again, from the team and who it's shared with; what Google
+//! takes back from a member who stops using Documents, and of a shortcut taken out; and a DSP
 //! disabled while it's shared, which Google is asked nothing more for.
 use super::*;
 use crate::backend::{
-    drive,
-    support::{ACCOUNT, connect, disabling, enable, platform},
+    drive, files,
+    support::{ACCOUNT, connect, context, disabling, enable, platform},
 };
 use dispatch_core::{
     Code,
@@ -100,12 +101,19 @@ async fn folder(state: &Arc<State>, dsp: &str) -> String {
     let connection = state.read(move |db| db.documents_connection(&at));
     connection.await.unwrap().unwrap().folder_id
 }
-/// Who Google says the file or folder `id` is shared with, beside the account.
-async fn shared_with(state: &Arc<State>, id: &str) -> Vec<String> {
-    let google = Google::of(&state.config).unwrap();
-    let mut emails: Vec<String> = google
-        .shares(ACCOUNT, id)
-        .await
+/// An account of fixture mode's Google that no other test signs in as, so the requests a
+/// test counts are its own.
+fn own_account() -> String {
+    format!(
+        "fixture:sharing-{}@example.test",
+        dispatch_core::foundation::crypto::token()
+            .unwrap()
+            .to_ascii_lowercase()
+    )
+}
+/// Who Google says `account`'s file or folder `id` is shared with, beside the account.
+fn shared_with(account: &str, id: &str) -> Vec<String> {
+    let mut emails: Vec<String> = drive::fixture::fixture(account, |drive| Ok(drive.shares(id)))
         .unwrap()
         .into_iter()
         .filter(|share| share.role != "owner")
@@ -114,38 +122,114 @@ async fn shared_with(state: &Arc<State>, id: &str) -> Vec<String> {
     emails.sort();
     emails
 }
+/// Has `then` happen once Google next shares `id` or takes a share of it back: before
+/// Dispatch asks Google for anything more, or with `inside`, while its next request to Google
+/// waits to be let through.
+fn on_sharing(account: &str, id: &str, inside: bool, then: impl FnOnce() + Send + 'static) {
+    if !inside {
+        return drive::fixture_on_sharing(id, then);
+    }
+    let account = account.to_owned();
+    drive::fixture_on_sharing(id, move || {
+        drive::fixture::fixture(&account, |remote| {
+            remote
+                .holds
+                .insert(remote.requests + 1, Box::pin(async move { then() }));
+            Ok(())
+        })
+        .unwrap();
+    });
+}
 
-// Disabled while the folder is shared with the team, the DSP's folder is shared with no one
-// more, and who Google already shared it with is kept: once enabled, the next sync goes on.
+// A member who no longer holds Use Documents loses the folder and the files Dispatch shared
+// with them in Google, and a file whose shortcut is taken out of Documents is shared with no
+// one Dispatch shared it with.
 #[tokio::test]
-async fn a_dsp_disabled_between_two_members_shares_shares_the_folder_with_no_one_more() {
+async fn google_takes_back_the_shares_of_a_member_who_leaves_documents_and_of_a_removed_shortcut() {
     let (_root, state, dsp) = platform();
-    connect(&state, &dsp).await;
+    let account = own_account();
+    crate::backend::support::connect_as(&state, &dsp, &account).await;
     join(&state, &dsp, "Avery", "avery@example.test").await;
-    join(&state, &dsp, "Blake", "blake@example.test").await;
+    let blake = join(&state, &dsp, "Blake", "blake@example.test").await;
     let folder = folder(&state, &dsp).await;
-    // Disabled once the folder is shared with Avery, the first of the team.
-    drive::fixture_on_sharing(&folder, disabling(&state, &dsp));
-    let refused = sync(&state, &dsp).await.unwrap_err();
-    assert!(refused.is(Code::DspUnavailable));
-    assert_eq!(shared_with(&state, &folder).await, ["avery@example.test"]);
-    let at = dsp.clone();
-    let people = state
-        .read(move |db| db.documents_people(&at))
+    // A Sheet someone else owns, which Documents holds a shortcut to.
+    let sheet = drive::fixture_hidden(&account)
+        .unwrap()
+        .into_iter()
+        .find(|item| item.name == drive::SHARED_SHEET)
+        .unwrap();
+    let owner = crate::backend::grant::capture(&state, &dsp, None)
         .await
         .unwrap();
-    let kept: Vec<_> = people
-        .iter()
-        .filter_map(|person| person.shared.clone())
-        .collect();
-    assert_eq!(kept.len(), 1);
-    assert_eq!(kept[0].0, "avery@example.test");
-    enable(&state, &dsp).await;
+    let google = crate::backend::access::open_for(&state, &owner, false)
+        .await
+        .unwrap()
+        .google;
+    let shortcut = google.shortcut(&account, &sheet, &folder).await.unwrap();
     sync(&state, &dsp).await.unwrap();
-    assert_eq!(
-        shared_with(&state, &folder).await,
-        ["avery@example.test", "blake@example.test"]
-    );
+    let team = ["avery@example.test", "blake@example.test"];
+    assert_eq!(shared_with(&account, &folder), team);
+    assert_eq!(shared_with(&account, &sheet.id), team);
+
+    // Blake's role changes to one without Use Documents.
+    let (c, at) = (context(&state, &dsp).await, dsp.clone());
+    state
+        .run(move |db| {
+            let role = db.create_role(&c, "Driver", &[])?;
+            let member = db.members(&at)?.into_iter().find(|m| m.user_id == blake);
+            db.set_role(&c, &member.unwrap().id, Some(&role.id))
+        })
+        .await
+        .unwrap();
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shared_with(&account, &folder), ["avery@example.test"]);
+    assert_eq!(shared_with(&account, &sheet.id), ["avery@example.test"]);
+
+    // The shortcut taken out of Documents.
+    let c = context(&state, &dsp).await;
+    files::trash(&state, c, Dsp("documents.use"), shortcut.id, None)
+        .await
+        .unwrap();
+    sync(&state, &dsp).await.unwrap();
+    assert!(shared_with(&account, &sheet.id).is_empty());
+}
+
+// Disabled while the folder is shared with the team, the DSP's folder is shared with no one
+// more, and who Google already shared it with is kept: once enabled, the minute's check finds
+// the member still to share with, who was never told they need a Google account.
+#[tokio::test]
+async fn a_dsp_disabled_between_two_members_shares_shares_the_folder_with_no_one_more() {
+    for inside in [false, true] {
+        let (_root, state, dsp) = platform();
+        let account = own_account();
+        crate::backend::support::connect_as(&state, &dsp, &account).await;
+        join(&state, &dsp, "Avery", "avery@example.test").await;
+        join(&state, &dsp, "Blake", "blake@example.test").await;
+        let folder = folder(&state, &dsp).await;
+        // Disabled once the folder is shared with Avery, the first of the team.
+        on_sharing(&account, &folder, inside, disabling(&state, &dsp));
+        let refused = sync(&state, &dsp).await.unwrap_err();
+        assert!(refused.is(Code::DspUnavailable));
+        assert_eq!(shared_with(&account, &folder), ["avery@example.test"]);
+        let at = dsp.clone();
+        let people = state
+            .read(move |db| db.documents_people(&at))
+            .await
+            .unwrap();
+        let kept: Vec<_> = people
+            .iter()
+            .map(|person| person.shared.as_ref().map(|(email, _)| &**email))
+            .collect();
+        assert_eq!(kept, [Some("avery@example.test")]);
+        enable(&state, &dsp).await;
+        let at = dsp.clone();
+        assert!(state.read(move |db| stale(db, &at)).await.unwrap());
+        sync(&state, &dsp).await.unwrap();
+        assert_eq!(
+            shared_with(&account, &folder),
+            ["avery@example.test", "blake@example.test"]
+        );
+    }
 }
 
 // Disabled while a file someone else owns is shared with the team, it's shared with no one
@@ -163,13 +247,19 @@ async fn a_dsp_disabled_between_two_file_shares_shares_the_file_with_no_one_more
         .into_iter()
         .find(|item| item.name == drive::SHARED_SHEET)
         .unwrap();
-    let google = Google::of(&state.config).unwrap();
+    let owner = crate::backend::grant::capture(&state, &dsp, None)
+        .await
+        .unwrap();
+    let google = crate::backend::access::open_for(&state, &owner, false)
+        .await
+        .unwrap()
+        .google;
     google.shortcut(ACCOUNT, &sheet, &folder).await.unwrap();
     // Disabled once the Sheet is shared with Avery, the first of the team.
     drive::fixture_on_sharing(&sheet.id, disabling(&state, &dsp));
     let refused = sync(&state, &dsp).await.unwrap_err();
     assert!(refused.is(Code::DspUnavailable));
-    assert_eq!(shared_with(&state, &sheet.id).await, ["avery@example.test"]);
+    assert_eq!(shared_with(ACCOUNT, &sheet.id), ["avery@example.test"]);
     let at = dsp.clone();
     let made = state
         .read(move |db| db.documents_shared_files(&at))
@@ -183,7 +273,7 @@ async fn a_dsp_disabled_between_two_file_shares_shares_the_file_with_no_one_more
     enable(&state, &dsp).await;
     sync(&state, &dsp).await.unwrap();
     assert_eq!(
-        shared_with(&state, &sheet.id).await,
+        shared_with(ACCOUNT, &sheet.id),
         ["avery@example.test", "blake@example.test"]
     );
 }
@@ -193,28 +283,31 @@ async fn a_dsp_disabled_between_two_file_shares_shares_the_file_with_no_one_more
 // they're told it's on its way.
 #[tokio::test]
 async fn a_dsp_disabled_between_a_members_two_addresses_shares_at_the_new_one_once_enabled() {
-    let (_root, state, dsp) = platform();
-    connect(&state, &dsp).await;
-    let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
-    let folder = folder(&state, &dsp).await;
-    sync(&state, &dsp).await.unwrap();
-    assert_eq!(shared_with(&state, &folder).await, ["avery@example.test"]);
-    let (at, user) = (dsp.clone(), avery.clone());
-    state
-        .run(move |db| db.link_documents_google(&at, &user, "avery.r@example.test"))
-        .await
-        .unwrap();
-    drive::fixture_on_sharing(&folder, disabling(&state, &dsp));
-    let refused = sync(&state, &dsp).await.unwrap_err();
-    assert!(refused.is(Code::DspUnavailable));
-    assert!(shared_with(&state, &folder).await.is_empty());
-    enable(&state, &dsp).await;
-    let at = dsp.clone();
-    assert!(state.read(move |db| stale(db, &at)).await.unwrap());
-    let sharing = mine_of(&state, &dsp, &avery, "avery@example.test").await;
-    assert_eq!(sharing.state, SharingState::Pending);
-    sync(&state, &dsp).await.unwrap();
-    assert_eq!(shared_with(&state, &folder).await, ["avery.r@example.test"]);
-    let sharing = mine_of(&state, &dsp, &avery, "avery@example.test").await;
-    assert_eq!(sharing.state, SharingState::Shared);
+    for inside in [false, true] {
+        let (_root, state, dsp) = platform();
+        let account = own_account();
+        crate::backend::support::connect_as(&state, &dsp, &account).await;
+        let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
+        let folder = folder(&state, &dsp).await;
+        sync(&state, &dsp).await.unwrap();
+        assert_eq!(shared_with(&account, &folder), ["avery@example.test"]);
+        let (at, user) = (dsp.clone(), avery.clone());
+        state
+            .run(move |db| db.link_documents_google(&at, &user, "avery.r@example.test"))
+            .await
+            .unwrap();
+        on_sharing(&account, &folder, inside, disabling(&state, &dsp));
+        let refused = sync(&state, &dsp).await.unwrap_err();
+        assert!(refused.is(Code::DspUnavailable));
+        assert!(shared_with(&account, &folder).is_empty());
+        enable(&state, &dsp).await;
+        let at = dsp.clone();
+        assert!(state.read(move |db| stale(db, &at)).await.unwrap());
+        let sharing = mine_of(&state, &dsp, &avery, "avery@example.test").await;
+        assert_eq!(sharing.state, SharingState::Pending);
+        sync(&state, &dsp).await.unwrap();
+        assert_eq!(shared_with(&account, &folder), ["avery.r@example.test"]);
+        let sharing = mine_of(&state, &dsp, &avery, "avery@example.test").await;
+        assert_eq!(sharing.state, SharingState::Shared);
+    }
 }

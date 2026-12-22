@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
+import { lineTexting } from '../../api/client.js';
 import { alertsInFront, followPush } from '../../frontend/alerts/push.js';
+import { DISPATCH_PHONE, type TextingLine } from '../../frontend/line.js';
 
 // What a browser's subscription comes to as the member chose at a DSP: made under the server's key
 // once its worker is active, kept, made again under a new key, or let go of, the server told of
@@ -20,6 +22,14 @@ const bytes = (text: string) =>
 const NORTH = 'dsp_north';
 const SUMMIT = 'dsp_summit';
 const WEST = 'dsp_west';
+/** Another feature's line of the DSP's phones, with its own page and routes. */
+const DESK: TextingLine = {
+  ...DISPATCH_PHONE,
+  id: 'front_desk',
+  name: 'Front Desk',
+  page: 'front-desk',
+  texting: lineTexting('/api/dsp/front-desk'),
+};
 /** A change no one ends. */
 const going = () => new AbortController().signal;
 
@@ -191,7 +201,7 @@ test('a browser another DSP opened here still wants is let go of by this one alo
   ]);
 });
 
-test('a page in front alerts of a push of its own DSP it shows open or notifies of itself', () => {
+test('a page in front alerts of a push of its own DSP and line it shows open or notifies of itself', () => {
   const push = { dsp: NORTH, conversation: 'cv_1', group: 'gr_1' };
   for (const [pushed, inFront, notifies, alerts] of [
     [push, { conversation: 'cv_1' }, false, true],
@@ -202,12 +212,33 @@ test('a page in front alerts of a push of its own DSP it shows open or notifies 
     // Another DSP's, opened at the same address.
     [{ ...push, dsp: SUMMIT }, { conversation: 'cv_1' }, true, false],
     [{ dsp: NORTH, conversation: 'cv_1', group: null }, { group: undefined }, false, false],
+    // Dispatch Phone's own, as one from before lines says none, or another line's.
+    [{ ...push, line: null }, {}, true, true],
+    [{ ...push, line: 'front_desk' }, { conversation: 'cv_1' }, true, false],
   ] as const)
     assert.equal(
       alertsInFront(pushed, NORTH, inFront, notifies),
       alerts,
       JSON.stringify([pushed, inFront, notifies]),
     );
+  // Another line's page alerts of its own line's alone.
+  const desk = { ...push, line: 'front_desk' };
+  assert(alertsInFront(desk, NORTH, {}, true, 'front_desk'));
+  assert(!alertsInFront(push, NORTH, {}, true, 'front_desk'));
+});
+
+test('another line of the DSP keeps the browser apart, told on its own routes, and lets go of it alone', async (t) => {
+  const { asked, keepers } = browser(t, KEY, KEY, [NORTH]);
+  await followPush(true, NORTH, going(), DESK);
+  assert.deepEqual(keepers(), [NORTH, `${NORTH}:${DESK.id}`]);
+  assert.deepEqual(
+    asked.at(-1),
+    kept('https://push.example/old').replace('communications', 'front-desk'),
+  );
+  // Dispatch Phone's own letting go of it leaves it to the other line, still subscribed.
+  await followPush(false, NORTH, going());
+  assert.deepEqual(keepers(), [`${NORTH}:${DESK.id}`]);
+  assert(!asked.some((each) => each.startsWith('unsubscribe')));
 });
 
 test('changes from several tabs at once each take their turn, losing no DSP that wants it', async (t) => {

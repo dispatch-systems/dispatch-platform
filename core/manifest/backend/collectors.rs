@@ -4,7 +4,7 @@
 use crate::{
     Code, Result,
     collection::{
-        browser::{Collected, Driver, Pending, browseros},
+        browser::{Collected, Driver, Pending, browseros, http::SignedIn},
         metrics::{Counted, Counts},
     },
     db::{Db, Kind, Migrations, Store},
@@ -80,7 +80,7 @@ pub trait Collector: Sync {
         Ok(())
     }
     /// Writes what a new DSP's storage holds beyond `seed`, once all of its storage exists.
-    fn provision(&self, _: &Store, _dsp: &str, _timezone: &str) -> Result<()> {
+    fn provision(&self, _: &Store, _dsp: &str) -> Result<()> {
         Ok(())
     }
     /// Connects a development seed's DSP with fixture credentials, as its owner would.
@@ -104,6 +104,40 @@ pub trait Collector: Sync {
         profile: &'a Path,
         fixture: Option<&'a str>,
     ) -> Pending<'a, Box<dyn Driver>>;
+    /// Whether its provider answers only the addresses a client has allowed, so that a DSP
+    /// must tell it this server's: its connection then says what that is.
+    fn allows_by_address(&self) -> bool {
+        false
+    }
+    /// Its driver for a connection that needs no browser, as one that reads the provider's
+    /// own API with a key: none while its credentials sign in through one. Asked with the
+    /// DSP's storage open, for what such a driver starts from.
+    fn direct(
+        &self,
+        _: &Store,
+        _dsp: &str,
+        _credentials: &Value,
+    ) -> Result<Option<Box<dyn Driver>>> {
+        Ok(None)
+    }
+    /// Whether a job of `job_kind` may start from the session a sign-in saved, with no
+    /// browser (`resumed`): not one whose collection always needs a page.
+    fn resumes(&self, _job_kind: &str) -> bool {
+        false
+    }
+    /// Its driver reading with `session`, the one a sign-in saved, for a job of a kind it
+    /// `resumes`: no browser runs. Its `start` checks the session still holds. Refused, and
+    /// wherever a collection then needs a page, it fails `Code::BrowserRequired`, and the
+    /// job's browser starts as it would with no saved session. `profile` and `fixture` are
+    /// what `driver` is given.
+    fn resumed<'a>(
+        &self,
+        _session: SignedIn,
+        _profile: &'a Path,
+        _fixture: Option<&'a str>,
+    ) -> Pending<'a, Box<dyn Driver>> {
+        Box::pin(async { Err(crate::Error::new(Code::BrowserRequired.as_str(), 409)) })
+    }
     /// What a collection returns in fixture mode, where no browser runs.
     fn fixture(&self, timezone: &str, request: &Value) -> Result<Collected>;
     /// The job's message while it collects `request`.
@@ -133,10 +167,6 @@ pub trait Collector: Sync {
     /// Drops what it kept to resume jobs that have ended or expired. The platform's
     /// periodic cleanup runs it for every DSP.
     fn prune(&self, _: &Store, _dsp: &str) -> Result<()> {
-        Ok(())
-    }
-    /// Runs with the connection's own disable, in its transaction.
-    fn disabled(&self, _: &Db) -> Result<()> {
         Ok(())
     }
 }

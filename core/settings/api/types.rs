@@ -49,6 +49,9 @@ pub enum SettingsScope {
 #[cfg_attr(feature = "ts", ts(export_to = "core/settings/api/generated/"))]
 pub struct SettingsSection {
     pub id: String,
+    /// The section whose record it keeps: its own id, or another's it shares, whose values and
+    /// revision it has, as a save of either changes both.
+    pub record: String,
     /// The page it's on, by id.
     pub page: String,
     pub label: String,
@@ -103,12 +106,8 @@ pub enum SettingsKind {
         options: Vec<SettingsOption>,
         none: Option<String>,
     },
-    /// Several of its options' values, kept in their order, or in the member's when
-    /// `ordered`.
-    Many {
-        options: Vec<SettingsOption>,
-        ordered: bool,
-    },
+    /// Several of its options' values, kept in their order.
+    Many { options: Vec<SettingsOption> },
     /// A whole number from `min` to `max`, or `null` when it may be none, which reads as
     /// `none`; `presets` are offered beside any other.
     Number {

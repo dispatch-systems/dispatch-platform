@@ -5,18 +5,18 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   crateOf,
-  crates,
   mcpMarker,
   toolOf,
-  tools,
   wiredManifest,
   wiredMcpManifest,
   wiredProduct,
+  wiredList,
   wiredTools,
   type Crate,
 } from '../scaffold/wire.js';
+import { rustfmt } from '../scaffold/source-editing.js';
 
-// The MCP's wiring, from its tools: what `npm run contracts:generate` writes so that a tool
+// The MCP's wiring, from its tools: what `dispatchdev generate` writes so that a tool
 // needing a feature can use its crate, in builds that have it and no other.
 
 const features: Crate[] = [
@@ -180,7 +180,7 @@ test("the MCP brings each needed feature's crate, and what its tests install, on
 
 test("the app turns on the MCP's Cargo feature of each feature its tools need", () => {
   const marker =
-    '# Every feature: written from features/ by `npm run contracts:generate`, to the blank line.';
+    '# Every feature: written from features/ by `dispatchdev generate`, to the blank line.';
   const manifest = [
     '[features]',
     marker,
@@ -197,10 +197,20 @@ test("the app turns on the MCP's Cargo feature of each feature its tools need", 
   assert.match(wired, /^timecard = \["dep:dispatch-timecard", "driver_match"\]$/m);
 });
 
-test("the repository's tools are listed as it holds them", () => {
-  const root = path.resolve(import.meta.dirname, '../..');
-  const list = tools(root, crates(root));
-  const names = list.map((each) => each.module);
-  assert(names.includes('whoami') && names.includes('get_profile'), names.join(', '));
-  assert.deepEqual(list.find((each) => each.module === 'dvic_short_inspections')?.needs, ['dvic']);
+test("the registry's list reads as rustfmt writes it, however long a feature's name", () => {
+  const custom = (folder: string) =>
+    crateOf(
+      `k7m2qx4p_${folder}`,
+      `[package]\nname = "dispatch-k7m2qx4p-${folder.replaceAll('_', '-')}"\n\n[features]\nts = []\n`,
+      { name: `k7m2qx4p_${folder}`, dir: `features/custom/k7m2qx4p/${folder}`, owner: 'k7m2qx4p' },
+    );
+  // Each a line longer than the last: one that fits, one rustfmt breaks before `.registered`,
+  // and one whose arguments it breaks a line each.
+  const list = wiredList([
+    ...features,
+    custom('fuel_log'),
+    custom('legacy_tracker_links'),
+    custom('fuel_purchase_reconciliation_history_tracker'),
+  ]);
+  assert.equal(list, rustfmt(list));
 });

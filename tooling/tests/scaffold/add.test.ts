@@ -65,15 +65,44 @@ test('add merges a piece into a feature that exists: its slot entries, fields an
   assert.match(documents, /pageTabs: \[\s*\{\s*page: 'uniforms',/);
   assert(!tab.changes.has('features/documents/feature.rs'));
 
-  // An API on Home: its routes, its permission, its types' export, and the ts Cargo feature.
-  const api = await add('api', '--to', 'home');
-  const home = changed(api, 'features/home/feature.rs');
-  assert.match(home, /^mod api;$/m);
-  assert.match(home, /routes: api::routes::routes,/);
-  assert.match(home, /perm\("home\.view", /);
-  assert.match(home, /pub fn typescript\(/);
+  // A widget on Vans, which has no page: its entry joins the manifest's slots, and what draws it
+  // is written beside it, with its test.
+  const widget = await add('widget', 'fleet', '--to', 'vans');
+  assert(writes(widget, 'features/vans').includes('frontend/widgets/FleetWidget.tsx'));
+  assert(writes(widget, 'features/vans').includes('tests/browser/fleet-widget.spec.ts'));
+  const vans = changed(widget, 'features/vans/frontend/feature.ts');
+  assert.match(vans, /widgets: \[\s*\{\s*id: 'vans\.fleet',/);
+  assert.equal(vans.match(/^\s+platformSlots:/gm)?.length, 1);
   assert.match(
-    changed(api, 'features/home/Cargo.toml'),
+    vans,
+    /^import \{ (type FrontendFeature, sizesUpTo|sizesUpTo, type FrontendFeature) \} from /m,
+  );
+  // A second joins the first, and one of a part of DVIC goes with it; one it has is refused.
+  const dvic = changed(
+    await add('widget', 'week', '--to', 'dvic', '--part', 'dvic.day'),
+    'features/dvic/frontend/feature.ts',
+  );
+  assert.match(dvic, /id: 'dvic\.latest',[\s\S]*id: 'dvic\.week',[\s\S]*part: 'dvic\.day',/);
+  assert.equal(dvic.match(/^\s+widgets:/gm)?.length, 1);
+  await assert.rejects(
+    add('widget', 'latest', '--to', 'dvic'),
+    /has the widget dvic\.latest already/,
+  );
+  await assert.rejects(
+    add('widget', 'week', '--to', 'dvic', '--part', 'dvic.nothing'),
+    /--part names one of dvic's parts/,
+  );
+
+  // An API on Live Route Data: its routes, its permission, its types' export, and the ts Cargo
+  // feature.
+  const api = await add('api', '--to', 'live_route_data');
+  const live = changed(api, 'features/live_route_data/feature.rs');
+  assert.match(live, /^mod api;$/m);
+  assert.match(live, /routes: api::routes::routes,/);
+  assert.match(live, /perm\("live_route_data\.view", /);
+  assert.match(live, /pub fn typescript\(/);
+  assert.match(
+    changed(api, 'features/live_route_data/Cargo.toml'),
     /\[features\]\nts = \["dep:ts-rs", "dispatch-core\/ts"\]/,
   );
 
@@ -138,11 +167,14 @@ test('add merges a piece into a feature that exists: its slot entries, fields an
       'features/weekly_scorecard/feature.rs',
     ),
   );
-  // An added permission's order is one no other feature holds.
-  const profiles = changed(
-    await add('page', '--to', 'driver_profiles'),
-    'features/driver_profiles/feature.rs',
+  // An added permission's order is one no other feature holds. Its page is its first screen,
+  // which brings the browser test a feature with a screen has.
+  const paged = await add('page', '--to', 'driver_profiles');
+  assert.match(
+    file(paged, 'features/driver_profiles/tests/browser/driver-profiles.spec.ts'),
+    /test\('Driver Profiles opens from the sidebar of a DSP that has it'/,
   );
+  const profiles = changed(paged, 'features/driver_profiles/feature.rs');
   const order = /perm\("driver_profiles\.view", "[^"]+", (\d+)\)/.exec(profiles)![1];
   const others = fs
     .readdirSync(path.join(root, 'features'))
@@ -158,46 +190,14 @@ test('add merges a piece into a feature that exists: its slot entries, fields an
   );
   // A README's line joins its list, whatever its last item's bold lead says.
   assert.match(
-    changed(await add('api', '--to', 'home'), 'features/home/README.md'),
-    /\*\*[^\n]*\n- \*\*API:\*\*/,
+    changed(await add('widget', 'notes', '--to', 'home'), 'features/home/README.md'),
+    /\*\*[^\n]*\n- \*\*Widget:\*\*/,
   );
   // A permissions field it lacks holds only what the piece uses.
   assert.doesNotMatch(
     changed(await add('settings', '--to', 'home'), 'features/home/feature.rs'),
     /home\.view/,
   );
-
-  // A manifest alone's stamped test goes once a piece makes it more, with its module, which
-  // was the manifest's last item.
-  const bare = await planFeature(copy, ['bare_demo', '--mandatory']);
-  for (const [name, content] of bare.plan.files) {
-    fs.mkdirSync(path.dirname(path.join(copy, name)), { recursive: true });
-    fs.writeFileSync(path.join(copy, name), content);
-  }
-  const grown = (await planAdd(copy, ['api', '--to', 'bare_demo'])).plan;
-  assert.deepEqual(grown.removed, [
-    'features/bare_demo/tests/backend/feature.rs',
-    'features/bare_demo/backend/mod.rs',
-  ]);
-  assert.doesNotMatch(changed(grown, 'features/bare_demo/feature.rs'), /mod (tests|backend);/);
-  // What the author wrote into either stays: their function, and their test without the
-  // stamped assertion.
-  const written = await planFeature(copy, ['bare_kept', '--mandatory']);
-  for (const [name, content] of written.plan.files) {
-    const own = name.endsWith('/backend/mod.rs')
-      ? `${content}pub(crate) fn greeting() {}\n`
-      : name.endsWith('/tests/backend/feature.rs')
-        ? `${content}\n#[test]\nfn greets() {}\n`
-        : content;
-    fs.mkdirSync(path.dirname(path.join(copy, name)), { recursive: true });
-    fs.writeFileSync(path.join(copy, name), own);
-  }
-  const kept = (await planAdd(copy, ['api', '--to', 'bare_kept'])).plan;
-  assert.equal(kept.removed, undefined);
-  assert.match(changed(kept, 'features/bare_kept/feature.rs'), /^mod backend;$/m);
-  const stamped = changed(kept, 'features/bare_kept/tests/backend/feature.rs');
-  assert.match(stamped, /fn greets\(\)/);
-  assert.doesNotMatch(stamped, /permissions\.is_empty/);
 
   await assert.rejects(add('api', '--to', 'uniforms'), /uniforms has api\/ already/);
   await assert.rejects(add('settings', '--to', 'documents'), /documents retired documents\.manage/);
@@ -218,6 +218,57 @@ test('add merges a piece into a feature that exists: its slot entries, fields an
   await assert.rejects(add('tab-of', 'dvic', '--to', 'dvic'), /own tabs/);
   await assert.rejects(add('wings', '--to', 'uniforms'), /Name one piece/);
   await assert.rejects(add('settings', '--to', 'nowhere'), /--to names a feature/);
+});
+
+test("add settings and add contract install what the feature's features use, all the way down", async () => {
+  // Uniforms, in the copy, depends on Communications, which depends on Slack.
+  const dir = path.join(copy, 'features/uniforms');
+  const original = new Map(
+    ['feature.rs', 'Cargo.toml'].map((name) => [
+      name,
+      fs.readFileSync(path.join(dir, name), 'utf8'),
+    ]),
+  );
+  fs.writeFileSync(
+    path.join(dir, 'feature.rs'),
+    original
+      .get('feature.rs')!
+      .replace(
+        '..feature("uniforms")',
+        'depends_on: &["communications"],\n    ..feature("uniforms")',
+      ),
+  );
+  fs.writeFileSync(
+    path.join(dir, 'Cargo.toml'),
+    original
+      .get('Cargo.toml')!
+      .replace(
+        '[dependencies]\n',
+        '[dependencies]\ndispatch-communications = { path = "../communications" }\n',
+      ),
+  );
+  try {
+    for (const [argv, test] of [
+      [['settings'], 'settings'],
+      [['contract', 'sizes'], 'exposed'],
+    ] as const) {
+      const plan = (await planAdd(copy, [...argv, '--to', 'uniforms'])).plan;
+      const installs = /testing::install\(\s*&\[[^\]]*\],\s*&\[([^\]]*)\]/.exec(
+        file(plan, `features/uniforms/tests/backend/${test}.rs`),
+      )?.[1];
+      assert.match(installs ?? '', /&dispatch_communications::FEATURE/);
+      assert.match(installs ?? '', /&dispatch_slack::FEATURE/);
+      // Slack is its tests' alone; Communications its build's already.
+      const cargo = changed(plan, 'features/uniforms/Cargo.toml');
+      assert.match(
+        cargo.slice(cargo.indexOf('[dev-dependencies]')),
+        /^dispatch-slack = \{ path = "\.\.\/slack" \}$/m,
+      );
+      assert.equal(cargo.match(/^dispatch-communications = /gm)?.length, 1);
+    }
+  } finally {
+    for (const [name, text] of original) fs.writeFileSync(path.join(dir, name), text);
+  }
 });
 
 test('--contract writes a contract crate on core alone, what fulfils it, its exposure and their test', async () => {
@@ -340,12 +391,25 @@ test('--contract writes a contract crate on core alone, what fulfils it, its exp
     changed(second, 'features/driver_match/README.md'),
     /`match_counts`.*while it's on/,
   );
-  // Home has no backend/: it gains one, and core's test helpers for its test.
-  const home = await add('contract', 'home_counts', '--to', 'home');
-  assert(home.files.has('features/home/backend/mod.rs'));
-  assert.match(changed(home, 'features/home/feature.rs'), /^mod backend;$/m);
+  // Team, in the copy, as it was with no backend/: it gains one, and core's test helpers for
+  // its test.
+  const teamDir = path.join(copy, 'features', 'team');
+  for (const entry of ['backend', 'tests/backend'])
+    fs.rmSync(path.join(teamDir, entry), { recursive: true, force: true });
+  const stripTeam = (file: string, pattern: RegExp, by = '') => {
+    const at = path.join(teamDir, file);
+    const content = fs.readFileSync(at, 'utf8');
+    assert.match(content, pattern, `features/team/${file} has its backend's lines`);
+    fs.writeFileSync(at, content.replace(pattern, by));
+  };
+  stripTeam('feature.rs', /^mod backend;\n/m);
+  stripTeam('feature.rs', /^\s*people: &\[[^\n]*\],\n/m);
+  stripTeam('Cargo.toml', /\n*\[dev-dependencies\][\s\S]*$/, '\n');
+  const team = await addToCopy('contract', 'team_counts', '--to', 'team');
+  assert(team.files.has('features/team/backend/mod.rs'));
+  assert.match(changed(team, 'features/team/feature.rs'), /^mod backend;$/m);
   assert.match(
-    changed(home, 'features/home/Cargo.toml'),
+    changed(team, 'features/team/Cargo.toml'),
     /\[dev-dependencies\]\ndispatch-core = \{ path = "..\/..\/core", features = \["testing"\] \}/,
   );
   // A name a manifest exposes, not yet generated into the feature map, is taken too.
@@ -404,5 +468,24 @@ test('--shown writes a contract a page shows, by its name and permission, and th
   await assert.rejects(
     planAdd(root, ['api', '--to', 'home', '--shown']),
     /--shown is what a page shows of a contract/,
+  );
+});
+
+test('add resolves a custom stable id into its owner folder and refuses an exposed contract', async () => {
+  const created = (await planFeature(copy, ['fuel_log', '--custom', 'dsp42'])).plan;
+  for (const [file, text] of [...created.files, ...created.changes]) {
+    fs.mkdirSync(path.dirname(path.join(copy, file)), { recursive: true });
+    fs.writeFileSync(path.join(copy, file), text);
+  }
+  // Generate writes this metadata even before the feature declares an API.
+  const metadata = path.join(copy, 'features/custom/dsp42/fuel_log/api/generated');
+  fs.mkdirSync(metadata, { recursive: true });
+  fs.writeFileSync(path.join(metadata, 'private-catalog.ts'), 'export const peopleKinds = [];\n');
+  const added = (await planAdd(copy, ['api', '--to', 'dsp42_fuel_log'])).plan;
+  assert(added.files.has('features/custom/dsp42/fuel_log/api/routes.rs'));
+  assert.match(file(added, 'features/custom/dsp42/fuel_log/api/routes.rs'), /dsp42-fuel-log/);
+  await assert.rejects(
+    planAdd(copy, ['contract', 'fuel', '--to', 'dsp42_fuel_log']),
+    /cannot expose contracts/,
   );
 });

@@ -2,13 +2,12 @@
 //! first day the expiry after the save keeps.
 use super::*;
 use crate::backend::tests::publish;
-use chrono::TimeZone;
-use chrono_tz::America::Chicago;
 use dispatch_core::testing;
 use dispatch_cortex::routes::Mode;
+use serde_json::json;
 
-#[test]
-fn a_window_saved_in_the_hour_before_midnight_names_the_day_the_expiry_after_it_keeps() {
+#[tokio::test]
+async fn a_window_saved_in_the_hour_before_midnight_names_the_day_the_expiry_after_it_keeps() {
     testing::install(&[&dispatch_cortex::COLLECTOR], &[&crate::FEATURE]);
     let (_root, db, dsp) = testing::bootstrapped();
     db.set_profile(
@@ -19,12 +18,17 @@ fn a_window_saved_in_the_hour_before_midnight_names_the_day_the_expiry_after_it_
     db.keep_dsp_profile(&dsp, "Dev DSP", "America/Chicago", None, None)
         .unwrap();
     testing::ready_connection(&db, &dsp, dispatch_cortex::PROVIDER).unwrap();
+    let state = dispatch_core::State::new(db.config.clone()).unwrap();
     // Its route data holds Sep 25: the first day 30 days keep on Oct 25 where the DSP is.
-    publish(&db, &dsp, "2026-09-25", Mode::Final);
+    publish(&state, &db, &dsp, "2026-09-25", Mode::Final).await;
     let window = json!({"days": 30});
     let saved_at = |hour, minute| {
-        let at = Chicago.with_ymd_and_hms(2026, 10, 25, hour, minute, 0);
-        deleted(&db, &dsp, &window, at.unwrap().timestamp_millis()).unwrap()
+        let chicago = dispatch_core::foundation::clock::zone("America/Chicago").unwrap();
+        let at = dispatch_core::foundation::clock::instant(
+            &chicago,
+            jiff::civil::datetime(2026, 10, 25, hour, minute, 0, 0),
+        );
+        deleted(&db, &dsp, &window, at.unwrap()).unwrap()
     };
     // Saved at 22:58, the expiry after it runs by 23:59 on Oct 25 and keeps Sep 25.
     assert_eq!(saved_at(22, 58), None);

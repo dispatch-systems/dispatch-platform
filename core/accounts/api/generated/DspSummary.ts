@@ -8,7 +8,7 @@ import type { DspProfile } from "./DspProfile";
 /**
  * A DSP as the session lists it: who owns it, the caller's role, and its collection state.
  */
-export type DspSummary = { profile: DspProfile, ownerEmail: string | null, ownerStatus: OwnerStatus,
+export type DspSummary = { customFeatures?: Array<string>, profile: DspProfile, ownerEmail: string | null, ownerStatus: OwnerStatus,
 /**
  * Every connection's state, by provider.
  */
@@ -24,4 +24,9 @@ features: Array<string>, members: number, id: string, name: string, environment:
 /**
  * Its short code, which names its address, in lowercase: none until it is set up.
  */
-code: string | null, };
+code: string | null,
+/**
+ * The ID its custom features are owned by, which names their folder: none until the
+ * platform owner gives it one.
+ */
+customId: string | null, };

@@ -1,6 +1,7 @@
 //! Slack messages and incoming edits, with their attachments and history queries.
 //! Incoming persistence and its conversation/group settlement stay in one transaction.
 use super::{conversations::opened, settlement::settle_with};
+use crate::backend::origins::{self, Transport};
 use crate::{
     api::types::MessageGif,
     backend::{changes::changed_conversation, gifs, model::Direction},
@@ -24,6 +25,7 @@ pub struct Message {
     pub direction: Direction,
     /// Who at the DSP sent it, by their account, and the name it went out under.
     pub sent_by: Option<String>,
+    pub automation: Option<String>,
     pub sender_name: Option<String>,
     pub text: String,
     pub at: i64,
@@ -44,6 +46,7 @@ impl FromRow for Message {
             thread_ts: row.get("thread_ts")?,
             direction: row.get("direction")?,
             sent_by: row.get("sent_by")?,
+            automation: row.get("automation")?,
             sender_name: row.get("sender_name")?,
             text: row.get("text")?,
             at: row.get("at")?,
@@ -78,13 +81,19 @@ pub struct Attached {
     pub size: i64,
 }
 
+/// Who sent an outgoing Slack message.
+pub enum Author<'a> {
+    Member(&'a str),
+    Automation(&'a str),
+}
+
 /// A message someone at the DSP sent, as Slack took it: its `ts`, its text, who sent it under
 /// what name, and its photos, as kept and as Slack has each.
 pub struct Sent<'a> {
     pub ts: &'a str,
     pub text: &'a str,
     pub at: i64,
-    pub by: &'a str,
+    pub by: Author<'a>,
     pub name: &'a str,
     pub photos: &'a [(String, String)],
     /// The GIF it carries in place of photos, if any.
@@ -117,6 +126,13 @@ pub trait MessageStore {
         before: Option<&str>,
         most: usize,
     ) -> Result<Vec<Message>>;
+    /// A complete bounded window at a stable position, or the latest window.
+    fn communications_message_window(
+        &self,
+        dsp: &str,
+        conversation: &str,
+        anchor: Option<(&str, usize)>,
+    ) -> Result<crate::backend::windows::Rows<Message>>;
     /// When the workspace's member `user`'s message `ts` was last edited, as kept: none when it
     /// isn't kept, and none within when it's kept unedited.
     fn communications_edited(
@@ -140,7 +156,8 @@ impl MessageStore for Store {
                 &written.name,
             )?;
             let id = crypto::id("msg")?;
-            let added = db.exec(
+            let added = origins::place(&db, Transport::Slack, &id, Some(&conversation), || {
+                db.exec(
                 "INSERT OR IGNORE INTO communications_messages (id,conversation_id,ts,thread_ts,\
                  direction,text,at,edited_at) VALUES (?,?,?,?,'in',?,?,?)",
                 params![
@@ -152,7 +169,8 @@ impl MessageStore for Store {
                     written.at,
                     written.edited_at
                 ],
-            )?;
+            )
+            })?;
             if added == 0 {
                 // Kept already: only a later edit changes it.
                 let Some(edited_at) = written.edited_at else {
@@ -206,19 +224,17 @@ impl MessageStore for Store {
     }
     fn latest_communications_messages(&self, dsp: &str, ids: &[String]) -> Result<Vec<Message>> {
         self.dsp(dsp)?.query_as(
-            "SELECT m.* FROM communications_messages m \
-             WHERE m.conversation_id IN (SELECT value FROM json_each(?)) AND m.id=(\
-             SELECT id FROM communications_messages WHERE conversation_id=m.conversation_id \
-             ORDER BY ts DESC LIMIT 1)",
+            "SELECT * FROM communications_messages WHERE id IN (\
+             SELECT (SELECT id FROM communications_messages WHERE conversation_id=requested.value \
+             ORDER BY ts DESC LIMIT 1) FROM json_each(?) requested)",
             [serde_json::to_string(ids)?],
         )
     }
     fn latest_communications_written(&self, dsp: &str, ids: &[String]) -> Result<Vec<Message>> {
         self.dsp(dsp)?.query_as(
-            "SELECT m.* FROM communications_messages m \
-             WHERE m.conversation_id IN (SELECT value FROM json_each(?)) AND m.id=(\
-             SELECT id FROM communications_messages WHERE conversation_id=m.conversation_id \
-             AND direction='in' ORDER BY ts DESC LIMIT 1)",
+            "SELECT * FROM communications_messages WHERE id IN (\
+             SELECT (SELECT id FROM communications_messages WHERE conversation_id=requested.value \
+             AND direction='in' ORDER BY ts DESC LIMIT 1) FROM json_each(?) requested)",
             [serde_json::to_string(ids)?],
         )
     }
@@ -236,6 +252,35 @@ impl MessageStore for Store {
         )?;
         messages.reverse();
         Ok(messages)
+    }
+    fn communications_message_window(
+        &self,
+        dsp: &str,
+        conversation: &str,
+        anchor: Option<(&str, usize)>,
+    ) -> Result<crate::backend::windows::Rows<Message>> {
+        use crate::backend::{model::WINDOW, windows::select};
+        let db = self.dsp(dsp)?;
+        let most = (WINDOW + 1) as i64;
+        let Some((place, leading)) = anchor else {
+            let left = db.query_as(
+                "SELECT * FROM communications_messages WHERE conversation_id=? \
+                 ORDER BY ts DESC LIMIT ?",
+                params![conversation, most],
+            )?;
+            return Ok(select(left, Vec::new(), WINDOW));
+        };
+        let left = db.query_as(
+            "SELECT * FROM communications_messages WHERE conversation_id=? AND ts<? \
+             ORDER BY ts DESC LIMIT ?",
+            params![conversation, place, most],
+        )?;
+        let right = db.query_as(
+            "SELECT * FROM communications_messages WHERE conversation_id=? AND ts>=? \
+             ORDER BY ts ASC LIMIT ?",
+            params![conversation, place, most],
+        )?;
+        Ok(select(left, right, leading))
     }
     fn communications_edited(
         &self,
@@ -286,21 +331,28 @@ pub(crate) fn sent_out(
     group: Option<&str>,
 ) -> Result<(String, Vec<String>)> {
     let id = crypto::id("msg")?;
-    db.exec(
-        "INSERT INTO communications_messages (id,conversation_id,ts,direction,sent_by,\
-         sender_name,text,at,group_id,gif) VALUES (?,?,?,'out',?,?,?,?,?,?)",
-        params![
-            id,
-            conversation,
-            sent.ts,
-            sent.by,
-            sent.name,
-            sent.text,
-            sent.at,
-            group,
-            gifs::column(sent.gif)?
-        ],
-    )?;
+    let (member, automation) = match sent.by {
+        Author::Member(id) => (Some(id), None),
+        Author::Automation(id) => (None, Some(id)),
+    };
+    origins::place(db, Transport::Slack, &id, Some(conversation), || {
+        db.exec(
+            "INSERT INTO communications_messages (id,conversation_id,ts,direction,sent_by,\
+         automation,sender_name,text,at,group_id,gif) VALUES (?,?,?,'out',?,?,?,?,?,?,?)",
+            params![
+                id,
+                conversation,
+                sent.ts,
+                member,
+                automation,
+                sent.name,
+                sent.text,
+                sent.at,
+                group,
+                gifs::column(sent.gif)?
+            ],
+        )
+    })?;
     let after = "FROM communications_messages WHERE conversation_id=?1 AND direction='in' \
                  AND ts>?2 AND group_id IS NOT ?3";
     let mut touched: Vec<String> = db

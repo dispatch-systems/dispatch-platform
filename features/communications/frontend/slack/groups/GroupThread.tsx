@@ -24,7 +24,11 @@ import './group-thread.css';
 // shown as an answer is pointed at or reached by the keyboard (Tab reaches the name, then Reply).
 
 /** Answers one after another from the same person, within a few minutes, shown together. */
-type Run = { key: string; entries: GroupEntry[] };
+type Run = {
+  key: string;
+  entries: GroupEntry[];
+  sentBefore: GroupEntry['sender'] | undefined;
+};
 
 /** The entries under each day they were written, each of the DSP's on its own and the answers in
  * runs by who wrote them. */
@@ -41,13 +45,18 @@ function runs(entries: readonly GroupEntry[], timeZone: string) {
       last?.conversationId === entry.conversationId &&
       entry.at - last.at < PAUSE_MS;
     if (together) run!.entries.push(entry);
-    else current.runs.push({ key: entry.id, entries: [entry] });
+    else
+      current.runs.push({
+        key: entry.id,
+        entries: [entry],
+        sentBefore: run?.entries[0]?.sender ?? run?.sentBefore,
+      });
   }
   return days;
 }
 
 /** How far a message to the group has gone: going, or gone to all, or to some of them. */
-export function progressText({ people, sent, failed }: GroupProgress) {
+function progressText({ people, sent, failed }: GroupProgress) {
   if (sent + failed < people) return { text: `Sending ${sent} of ${people}`, sending: true };
   return { text: failed ? `Sent to ${sent} of ${people}` : `Sent to ${people}`, sending: false };
 }
@@ -79,7 +88,7 @@ export function GroupThread({
       {runs(entries, timeZone).map(({ day, at, runs }) => (
         <Fragment key={day}>
           <DayLabel>{dayLabel(at, timeZone, now)}</DayLabel>
-          {runs.map(({ key, entries: written }, at) => {
+          {runs.map(({ key, entries: written, sentBefore }, at) => {
             const first = written[0]!;
             const last = written.at(-1)!;
             const pause = pauses && paused(runs[at - 1]?.entries.at(-1)?.at, first.at) && (
@@ -87,8 +96,6 @@ export function GroupThread({
             );
             if (first.sender) {
               const gone = first.progress && progressText(first.progress);
-              const sentBefore = runs.slice(0, at).findLast((each) => each.entries[0]?.sender)
-                ?.entries[0]?.sender;
               return (
                 <Fragment key={key}>
                   {pause}
@@ -112,7 +119,10 @@ export function GroupThread({
                     }
                   >
                     <MessageBody message={first} attachments={slackAttachments} />
-                    <MessageMeta time={!plain && !pauses && clock(first.at, timeZone)}>
+                    <MessageMeta
+                      identity={first.id}
+                      time={!plain && !pauses && clock(first.at, timeZone)}
+                    >
                       {gone && (
                         <span className={gone.sending ? 'sending' : undefined}>{gone.text}</span>
                       )}
@@ -157,11 +167,13 @@ export function GroupThread({
                     <Fragment key={entry.id}>
                       <MessageBody message={entry} attachments={slackAttachments} />
                       <MessageMeta
+                        identity={entry.id}
                         time={!plain && times === 'each_message' && clock(entry.at, timeZone)}
                       />
                     </Fragment>
                   ))}
                   <MessageMeta
+                    identity={last.id}
                     time={!plain && !pauses && times !== 'each_message' && clock(last.at, timeZone)}
                   />
                 </MessageRun>

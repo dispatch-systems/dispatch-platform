@@ -1,5 +1,5 @@
 // Generated from what features expose.
-// Run `npm run contracts:generate` after changing them.
+// Run `dispatchdev generate` after changing them.
 export const exposes = {
   "files": {
     "feature": "documents",

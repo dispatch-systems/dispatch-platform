@@ -1,6 +1,7 @@
 # Every route accounts registers: its method and path, who may call it, the
 # database access its work runs under, and whether it wakes the scheduler.
 # Each changes with this file, so a reviewer sees who can reach what.
+GET /api/auth/security/link PlatformOwner Read
 GET /api/auth/security/passkeys Session Read
 GET /api/auth/security/sessions Session Read
 GET /api/auth/security/status Session Read
@@ -16,6 +17,8 @@ POST /api/auth/security/authenticator/register/finish Session Write
 POST /api/auth/security/authenticator/register/start Session Write
 POST /api/auth/security/authenticator/remove Session Write
 POST /api/auth/security/authenticator/verify Session Write
+POST /api/auth/security/link/add PlatformOwner Async
+POST /api/auth/security/link/remove PlatformOwner Write
 POST /api/auth/security/passkeys/register/finish Session Write
 POST /api/auth/security/passkeys/register/start Session Write
 POST /api/auth/security/passkeys/verify/finish Session Write
@@ -27,4 +30,5 @@ POST /api/auth/security/recovery-codes Session Write
 POST /api/auth/security/sessions/revoke-all Session Write
 POST /api/auth/security/sessions/revoke-others Session Write
 POST /api/auth/security/sessions/{id}/revoke Session Write
+POST /api/dsp/preferences/{id} Dsp("access") Bookkeeping
 POST /api/invitations/{token}/accept Public Async

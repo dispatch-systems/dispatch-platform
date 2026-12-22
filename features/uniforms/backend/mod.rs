@@ -39,13 +39,6 @@ pub(super) fn advance(db: &Db) -> Result<i64> {
     )?;
     revision(db)
 }
-pub(super) fn actor_name(c: &Context) -> String {
-    if c.auth.user.platform_owner {
-        "Platform support".into()
-    } else {
-        c.auth.user.name()
-    }
-}
 pub(super) fn catalog_event(
     db: &Db,
     c: &Context,
@@ -55,7 +48,7 @@ pub(super) fn catalog_event(
 ) -> Result<()> {
     db.exec(
         "INSERT INTO uniform_events (revision,kind,uniform_id,uniform_name,actor_id,actor_name,at) VALUES (?,?,?,?,?,?,?)",
-        params![revision, kind, uniform.map(|u| &u.id), uniform.map_or("", |u| u.name.as_str()), c.auth.user.id, actor_name(c), iso()],
+        params![revision, kind, uniform.map(|u| &u.id), uniform.map_or("", |u| u.name.as_str()), c.acting.id, c.acting.name(), iso()],
     )?;
     Ok(())
 }
@@ -64,7 +57,9 @@ pub(super) fn uniform(db: &Db, id: &str) -> Result<Uniform> {
         .one_as::<Uniform>("SELECT * FROM uniforms WHERE id=? AND archived=0", [id])?
         .ok_or_else(|| Error::new("uniform_not_found", 404))?;
     item.variants = db.query_as(
-        "SELECT * FROM uniform_variants WHERE uniform_id=? AND archived=0 ORDER BY position,id",
+        "SELECT v.*,e.request_id FROM uniform_variants v \
+         LEFT JOIN uniform_events e ON e.revision=v.revision AND e.variant_id=v.id \
+         WHERE v.uniform_id=? AND v.archived=0 ORDER BY v.position,v.id",
         [id],
     )?;
     Ok(item)
@@ -81,7 +76,9 @@ fn inventory(db: &Db) -> Result<UniformInventory> {
         .collect();
     // One read for all variants, regardless of how many uniforms the DSP created.
     for row in db.query_as::<StoredVariant>(
-        "SELECT * FROM uniform_variants WHERE archived=0 ORDER BY position,id",
+        "SELECT v.*,e.request_id FROM uniform_variants v \
+         LEFT JOIN uniform_events e ON e.revision=v.revision AND e.variant_id=v.id \
+         WHERE v.archived=0 ORDER BY v.position,v.id",
         [],
     )? {
         if let Some(index) = indices.get(&row.uniform_id) {
@@ -132,7 +129,7 @@ impl UniformsStore for Store {
                 revision: current,
                 inventory: if reset { Some(inventory(&db)?) } else { None },
                 adjustments: if reset { vec![] } else { db.query_as(
-                    "SELECT revision,variant_id,quantity FROM uniform_events WHERE revision>? ORDER BY revision", [after],
+                    "SELECT revision,variant_id,quantity,request_id FROM uniform_events WHERE revision>? ORDER BY revision", [after],
                 )? },
             })
         })

@@ -11,6 +11,15 @@ through Driver Match.
   timecards (Paycom), and its Meal Breaks tab alone needs meal breaks (Cortex); each switches
   on with what needs it. Its three tabs are parts of its own: Timecard, Meal Breaks and Employee
   Search.
+- **Meal breaks from live route data:** a meal collection may read a scope's day from the live
+  route data the DSP holds of today in place of asking Cortex. Asked for it (`Keeper::kept`,
+  `live`), Timecard gives when that read was taken and the day's list as the source answered it,
+  then each itinerary the collection asks for by its id (`liveItinerary`), a turn each, through
+  that contract alone and only while a feature offers it for the DSP (`meals::live_list`,
+  `meals::live_itinerary`). Only a read of the same day, station, area and company taken within
+  the last 65 minutes is given, never one older than the day Timecard already holds, and an
+  itinerary only of the read the collection began with. The collection reads them with Cortex's
+  meal rules; such a day is as of when live route data read it.
 - **Drivers and employees:** the Meal Breaks tab pairs each driver with their employee through
   core's directory, which Driver Match answers; it matches no names itself. A driver Driver
   Match hasn't reached yet, as while a collection runs, waits unmatched, as does every driver
@@ -42,6 +51,13 @@ through Driver Match.
   departments chosen or any. Their departments and stations are the newest Paycom roster's,
   listed as Settings is read. Its backend reads them with `settings::read`
   (`backend/settings.rs`).
+- **Widget:** `timecard.late_das`, Late DAs, which a member with `timecard.view` adds to their
+  Home page while Meal Breaks is on: today's late DAs as Meal Breaks' Late DAs lists them, by the
+  DSP's `timecard.late_das` rule, latest in first. It is added at two cells by two and resizes to
+  any size up to four by four: the count in one column, with their names under it from two rows;
+  each one's IN DAY time from two columns, their department from three by two, and how late from
+  four. It opens Meal Breaks on today with Late DAs (`?late=<date>`), which a link to any day
+  does.
 - **Employee workspace:** the directory scrolls independently of the selected detail.
   Changing a person, filter or detail view preserves the displayed period. Meal comparisons
   are flat rows, including additional meals. Regular and overtime minutes come from complete
@@ -78,11 +94,15 @@ through Driver Match.
   `settings.changed`; `paycom.settings_updated`, which it logged before, keeps its wording for
   the entries history holds.
 - **People:** its employees and its meal breaks' drivers are Driver Match's `timecards` and
-  `meal_breaks` kinds of data.
+  `meal_breaks` kinds of data. Paycom's directory reads compact roster and workday summaries,
+  refreshed with each period publication, one whose collection changed nothing but its time
+  included. The publications they summarize are kept whole. A write by an older release, after
+  a rollback, marks the summaries dirty, and reads use the publications until the next
+  publication or the hourly upkeep rebuilds them.
 - **Storage:** in the collectors' own databases, which it migrates: Paycom's (`paycom`) and
-  Cortex's (`cortex`). Its settings are core's, in the DSP's own database; the preferences it
-  kept in Paycom's `settings` before (`paycom.preferences`) move into them once, as the DSP
-  opens (`settings::carry_over`), into each section never saved, and are read nowhere else.
+  Cortex's (`cortex`). Its settings are core's, in the DSP's own database.
+  A Paycom collection asks it for the employee a sync reads, for everyone known, and for the
+  newest pay period collected, which one read through Paycom's API counts its periods from.
   A Cortex meal collection asks it for the scope's active publication, so
   finished routes are not read again. A route whose meal punches Cortex sent in a shape the
   meal rules can't read is kept in `meal_unreadable`, and its driver reads as
@@ -91,6 +111,10 @@ through Driver Match.
   publications to their actual collection job. Each day validates and publishes all scopes
   in one transaction. Existing meal fields and privacy cleanup remain unchanged. The additive
   table can remain during a code rollback; do not remove it or rewrite shipped migrations.
+  Publications and employee captures hold their whole JSON inline. Paycom's own migration 2
+  added a pool of JSON bodies with references to them beside both, which no release wrote to
+  and nothing reads now. Its three tables and their triggers stay while v0.0.63, which still
+  joins them, can be rolled back to; a later release drops them.
 - **Exposed:** `timecards`, through its contract in `contract/` (`dispatch-timecard-contract`),
   for any feature or agent tool, while it's on for the DSP: the days its collections of
   everyone reached, and a driver's timecards by their Paycom codes, matched exactly, over up

@@ -1,9 +1,41 @@
-# Communications
+# Dispatch Phone
+
+## Name migration
+
+The page accepts `dispatch-phone` and `communications`, preserving conversation, group and
+other query parameters. APIs accept `/api/dsp/dispatch-phone` and `/api/dispatch-phone/phone`
+alongside their existing `/communications` addresses. Both are registrations of the same
+handlers, authorization, upload limits and write policies. This bridge still emits the existing
+addresses, including notification, initials and app-download links, so its predecessor can read
+them after rollback. The new addresses become canonical only once this bridge is an installed
+rollback target.
+
+This is the bridge release. Stored feature and permission IDs, settings keys, migration owner,
+table names, attachment directories and object-store keys, browser drafts and notification
+coordination retain their existing identities. There is one data set: changing the displayed
+name or address neither copies nor clears it. Relay continues using its existing protocol
+address until the bridge is an installed rollback target. The staged plan and release gates are
+in [the migration plan](../../ops/dispatch-phone-migration.md).
+
+Migration receipts also accept the future owner `dispatch_phone`. Existing receipt names,
+IDs and timestamps remain unchanged, and new steps still record `communications`. Recognizing
+either owner prevents an applied migration running again after a rename or rollback. It does
+not activate a stored-identity, table or attachment migration.
+
+Display and Quick replies accept the future section IDs `dispatch_phone.display` and
+`dispatch_phone.quick_replies`, and the raw quick-reply payload accepts the future key too.
+Reads and writes keep one authority and preserve revision checks. Startup can rekey these
+records back to this bridge's canonical names after rollback, retaining every member's
+settings and the raw payload. Conflicting records stop preparation instead of guessing a
+winner. The browser normalizes known section IDs before prefetch/cache use; this does not yet
+switch feature, permission, integration or Settings page identities.
+
+## Purpose
 
 The DSP's direct messages with the members of its Slack workspaces, and the texts its dispatch
 phones relay. Employees write to the DSP's Dispatch app in Slack, in its Messages tab; anyone
-texts the DSP's phones; anyone at the DSP whose role gives them Communications reads each
-conversation on the Communications page and answers it there. A Slack answer reaches the
+texts the DSP's phones; anyone at the DSP whose role gives them Dispatch Phone reads each
+conversation on the Dispatch Phone page and answers it there. A Slack answer reaches the
 employee's direct message under the full name and photo of whoever wrote it; a text answer goes
 from the DSP's phone as written. Slack's part works on Slack's own foundation for direct
 messages: while it's on in a workspace, Slack no longer answers what's written to the app that
@@ -17,12 +49,12 @@ and every other number's in Recents.
   neither: without Slack on, it hears nothing of Slack, and without a phone paired, nothing of
   texts. A DSP's switch record from when Phones was a feature of its own, `phones`, is left as it
   was and read by nothing.
-- **Permissions:** `communications.use` (Use Communications) covers reading the DSP's
+- **Permissions:** `communications.use` (Use Dispatch Phone) covers reading the DSP's
   conversations, who each is with, and answering them. Owners hold it; another role holds it once
   the DSP's owner turns it on. Every route is behind it, but the image of someone's initials,
   managing the phones, and the phones' own address. `phones.manage` (Manage Phones), apart from
   it, is for the phones' card: pairing, renaming and removing the DSP's phones, as core's
-  `connections.manage` (Manage DSP Connections) allows too, which exists while Communications is
+  `connections.manage` (Manage DSP Connections) allows too, which exists while Dispatch Phone is
   on, as its phones are the DSP's own (`dsp_connection`). Owners hold it; another role holds it
   once the DSP's owner turns it on, as it did while Phones declared it.
 - **Its integration:** `communications.messages`, under each workspace's Integrations in Slack's
@@ -53,7 +85,7 @@ and every other number's in Recents.
   allowed it; offered where the browser shows one from the page, or can be pushed to while the
   server pushes (as a phone's can: [New messages](#new-messages)), and left out elsewhere.
   And `communications.quick_replies` (Quick replies), the DSP's, under `communications.use`, so
-  anyone who uses Communications edits them, on Communications' own page under Features: drawn by
+  anyone who uses Dispatch Phone edits them, on Dispatch Phone' own page under Features: drawn by
   its own component, `frontend/replies/`, as a list of texts is none of Settings' kinds of value.
   Up to 30 short replies, each up to 500 characters, in their order, each in a box of its own with
   Remove, Add reply under them, and Save, which leaves out the empty ones; before the page moves
@@ -67,7 +99,7 @@ and every other number's in Recents.
 
 ## The page
 
-- **Communications** in the sidebar, for those with `communications.use`, with how many
+- **Dispatch Phone** in the sidebar, for those with `communications.use`, with how many
   conversations wait beside it, Slack's and the numbers' texts (`waiting`, as the banner of phones down reads it, every 30 seconds
   on every page, and as the number changes while it's open). The page fills the window, however wide (`fills`),
   the list beside the conversation open, each scrolling on its own, and everything on it grows
@@ -79,19 +111,20 @@ and every other number's in Recents.
   list. The conversation open is in the address (`?open=<id>`), and a link to one opens it, the
   page open or not.
 - **Sections:** the list's, at its top while there are two or more, each with how many wait in
-  it: **Recents**, always, every other section's conversations and groups and the numbers that
-  text the DSP's phones ([Messaging](#messaging)), counting everyone waiting; **Today's Routes**
+  it: **Recents**, the numbers that text the DSP's phones ([Messaging](#messaging)) and Today's
+  Routes' conversations, never Slack's, counting those waiting by text, while the DSP has a
+  phone, live route data or a text kept, or no workspace; **Today's Routes**
   (Routes on a phone or beside two others), the drivers on a route today and their work phones,
   while the DSP has live route data ([Today's Routes](#todays-routes)); and **Slack**, its
   workspaces' direct messages and the groups it messaged, while it has a workspace. The one shown
   is remembered in the browser for each member at each DSP; until one is chosen, the page opens
   on the first that lists a conversation as it first reads, else the first; a conversation or
   group opened, as from a link, shows its section, unless the one shown lists it too, as Recents
-  does; choosing a section leaves open what it lists.
+  does a work conversation; choosing a section leaves open what it lists.
 - **Phones offline:** in the heading, a chip for each of the DSP's dispatch phones that isn't
   online, with how long since it was last seen, by its name when the DSP has several (Phone
   offline · 14m), as the overview and each update bring them.
-- **The list:** in Slack, with two or more workspaces where Communications works, which it
+- **The list:** in Slack, with two or more workspaces where Dispatch Phone works, which it
   shows, every one or one of them, each by its logo (else the first letters of its name), as the Update
   popup, Copy chat link and the profile's Slack row show it too, with how many of its
   conversations wait; that choice is remembered in the browser for each member at each DSP, and
@@ -105,11 +138,11 @@ and every other number's in Recents.
   first; older ones read as the list is scrolled to its end, and once a read of them failed, as
   Try again is pressed. Each shows who it's with, by their
   photo, when they last wrote, and what was written last, under the first name of whoever at the
-  DSP wrote it, or who at the DSP is writing in it. In Recents, every section's, Waiting, then
+  DSP wrote it, or a phone's or an automation's whole name, or who at the DSP is writing in it. In Recents, its own and Today's Routes', Waiting, then
   those answered under the day each was last written in (Today, Yesterday, then the day), the
-  latest written in first under each, each face marked with where it is (Today's Routes, by text, or Slack), a driver's with their
+  latest written in first under each, each face marked with where it is (Today's Routes or by text), a driver's with their
   route as Today's Routes shows it; down to where the first of the sections it pages stops, the
-  next of them read as it's scrolled to its end; and Search finds them in every section.
+  next of them read as it's scrolled to its end; and Search finds them in each section it lists.
 - **Contacts:** everyone the DSP can message, A to Z under each first letter: their photo, name
   and role, and with every workspace shown, the one they're in; how long they've waited, or
   when they last wrote. Each opens their conversation, or starts one, as New message does.
@@ -159,9 +192,11 @@ and every other number's in Recents.
   which Call calls, email address and the workspace the conversation is in. Each is
   left out when nothing knows it, and Today when they have no route today. No feature has a page
   of a person to open, so it has no Full profile.
-- **New message** finds whom to write to by name, misspelt or not, and opens their
-  conversation, or opens a direct message with them, kept at the top of the list until it holds
-  a message. With nothing typed, Message a group comes first.
+- **New message** accepts a phone number while the DSP texts, including one neither the DSP
+  nor the phone saved as a contact. Text followed by the number opens its existing conversation
+  or starts one, using the normal composer and sender selection, without saving a contact.
+  With Slack connected, it also finds members by name, misspelt or not; with nothing typed,
+  Message a group comes first. A new conversation stays at the top until it holds a message.
 - **Keys,** on a desktop, but while a field is written in, or with Ctrl, Alt or ⌘ held: J and K
   open the next and the previous row of the list, or its first with none open; N presses Next
   waiting and E Done, in the head of what's open, each naming its key (`aria-keyshortcuts`, and
@@ -170,11 +205,11 @@ and every other number's in Recents.
 - **Display** opens the member's own Message display in Settings, which the page looks as, with
   either section.
 - **Copy chat link** copies the address that opens the app's Messages tab in a workspace where
-  Communications works, chosen from a menu with several, for employees to write to the DSP.
-  It and New message show only with such a workspace.
+  Dispatch Phone works, chosen from a menu with several, for employees to write to the DSP.
+  It shows only with such a workspace; New message also shows with a paired phone alone.
 - **Setting Slack up**, for those who also hold `connections.manage`, which connects and updates
   the DSP's workspaces: while the DSP has none, and no phone paired, Connect Slack takes the
-  inbox's place; while a workspace where Communications is on hasn't approved all it uses
+  inbox's place; while a workspace where Dispatch Phone is on hasn't approved all it uses
   (`needsUpdate`), Update Slack covers the page while it shows Slack, not the sidebar, with no
   way to close it but to Recents while the DSP texts; each such workspace with Update and Copy
   link (its own install link, for whoever approves apps in that Slack), until an update brings
@@ -193,7 +228,7 @@ next day's drivers fill it as its live reads start.
 - **Who:** each driver its routes name today, with their route as last read live (of several
   itineraries, the one with the most stops), and their work conversation once they have one;
   each driver gone from the day's list, once their conversation was written in today; and each
-  work phone nobody had that texted today, as itself (Work phone 5521).
+  work phone nobody had that texted today, by its number, (206) 555-5521.
 - **The list:** the drivers by name, A to Z, waiting or not; then the work phones nobody had (No
   driver), the latest written in first. Each row as a conversation's in the other sections, and
   under it the driver's route code, the work phone they have now by its last four digits, a bar
@@ -229,11 +264,9 @@ next day's drivers fill it as its live reads start.
   another driver's latest too, or once the day stopped), No work phone takes the box's place, with
   chips to their other conversations; what was being written in it stays, its pictures too, and
   comes back with a work phone.
-- **A work phone nobody has:** No driver under its name, and **Pick driver**: one of today's
-  drivers, found by name or route, each with their route and wave; picked, the phone's texts of
-  today are theirs while the day's route data names no one driver with it ([Texts](#texts)), and
-  their conversation opens. Escape closes it, focus going
-  back to Pick driver.
+- **A work phone nobody has:** No driver under its name, and **Save contact**, as a number's
+  ([Texts](#texts)): the name saved, or whom it was added to, is the conversation's name in its
+  head and Recents. Who has a work phone on a day is route data's alone.
 - **The profile** of a driver, from their name or photo: the ways to reach them, as the chips;
   Today: route, van, wave, stops with their bar, pace, and the work phone, as the
   conversation's head shows them, one source for both: whichever answered last of Today's Routes'
@@ -249,7 +282,7 @@ driver who had the DSP's work phones, while they work today, with a route today 
 now; the one by text with their own number, their default, the
 first of Driver Match's numbers for them, one added to theirs before their sources' (a driver's
 new phone, so not the one they last wrote from); and their Slack one, in a workspace where
-Communications works, the latest written in, else their first account there. Shown, as chips,
+Dispatch Phone works, the latest written in, else their first account there. Shown, as chips,
 on each of them while one is another than the conversation open, each waiting as the page's list has it, so its dot
 follows each update, and one started since is found by whom it's with. A driver with a work phone
 now has the work conversation of the ID that has it, as Driver Match may know them by several,
@@ -270,7 +303,7 @@ from people who may or may not work for the DSP.
 - **Who:** each number's conversation is with the person Driver Match has that phone number for,
   by its last ten digits (of several, one who hasn't left first, then by name), by their name and
   photo; else by the name the DSP saved for it; else the number, `(425) 555-0199`, by a phone.
-- **Messages:** in Recents, among every section's, with Search finding them by name, misspelt or
+- **Messages:** in Recents, among Today's Routes', with Search finding them by name, misspelt or
   not, or by a number's digits; a blocked number's isn't listed.
 - **Contacts:** Recents', while the DSP texts: everyone Driver Match has a phone number for who hasn't left, by each number they have, and
   every number the DSP saved a name for, each number once, A to Z, each with its number and how
@@ -315,8 +348,26 @@ between: a phone opens its own connection to its DSP's address. The phone side
 went, and their bytes; never who a text is from or which conversation it's in, which filing
 decides ([Texts](#texts)).
 
-- **The card:** on Settings' DSP Connections, for those who manage the DSP's phones or all its
-  connections (`connectionPieces`, `dsp`), while Communications is on: each phone, by its number,
+- **Lines:** each phone serves one line, the line of the code that paired it, for good:
+  Dispatch Phone's own, or another feature's, by that feature's name (`phone::storage::Line`),
+  which pairs, lists, renames and removes its own from a card of its own
+  (`api::routes::phones`'s `*_of`, by the same rules as below). Only Dispatch Phone's own line's
+  phones are on its card, its page, its banner and its alerts. Each line's texting is its own
+  ([Texts](#texts)): its conversations, the names it saved and the numbers it blocked, each
+  answered only from its own phones, and listed, counted, searched, opened, heard of and pushed
+  only on its own page, which another feature reads and answers from routes of its own
+  (`api::lines`). A code replaces only its own line's code not used yet. Another line's phones are
+  named for it, its name, then its name and 2 and so on, and their log entries are its
+  (`<line>.phones.paired`, `.renamed`, `.removed`), which it words. The phones' address is one for
+  every line: a phone is known by its key, whatever line it serves. Each line answers to its own
+  switch alone (`backend::lines`), Dispatch Phone's own to Dispatch Phone's and another's to its
+  feature's, never to the other's, nor to whether the other is hidden or in beta: its page and
+  card, its phones' calls and the codes that pair them, the filing of its phones' texts and its
+  pushes. Every line is Dispatch Phone's own or a feature's that depends on it; the app the
+  phones run, and the upkeep all lines share, serve a DSP while any line is on there.
+- **The card:** Dispatch Phone, on Settings' DSP Connections, for those who manage the DSP's
+  phones or all its connections (`connectionPieces`, `dsp`), while Dispatch Phone is on: its own
+  line's phones, each by its number,
   with its name, model and the app's version, tagged Update while that's older than the one the
   DSP's address hands out, Online once it checked in in the last two minutes, else Offline and
   for how long, read again every 30 seconds; what needs attention on it, as it last said it stands
@@ -325,7 +376,9 @@ decides ([Texts](#texts)).
   many pictures it received that its texting app hasn't downloaded; Rename and Remove in its menu; a name changed and
   not saved asks "Save changes?", with only Save and Discard, before the dialog closes; closing
   the browser tab drops it silently. Its routes are refused (`not_found`) while
-  Communications is off, though managing all the DSP's connections still lets a member in. With
+  Dispatch Phone is off or out of the member's sight, though managing all the DSP's connections
+  still lets a member in; another line's card's, likewise, while that line's own feature is, never
+  by Dispatch Phone's. With
   none, No phone. **Add phone** shows the code that pairs the next phone, as a QR code its app
   reads and as its eight letters, and how long it lasts; one expired, or replaced by a newer one
   as another session makes, gives way to a new one with New code; the dialog closes once its own
@@ -364,9 +417,10 @@ decides ([Texts](#texts)).
   removed, with `phones_removed` as their error, filed as they fail; those waiting on a phone
   offline fail as they expire ([Texts](#texts)). A phone calling an address no DSP has, as once its
   DSP is deleted, is refused as `phones_removed` too, and unpairs.
-- **Their address:** `/api/communications/phone/…`, at the DSP's own address alone, never from a
-  browser (a request with a cookie is refused) but for the app, while the DSP is active and
-  Communications is on there (`phones_off` otherwise): pairing by the code, and the app, public;
+- **Their address:** `/api/dispatch-phone/phone/…`, at the DSP's own address alone, never from a
+  browser (a request with a cookie is refused) but for the app, while the DSP is active and a line
+  is on there (`phones_off` otherwise): the app while any line is, a code while the line it pairs
+  to is, and a phone while the line it serves is. Pairing by the code, and the app, public;
   every other call by `Authorization: Bearer <key>`, which the route checks itself, as Slack's
   signed events are checked (public to the server, which no session reaches). A phone waits on its
   outbox for what Dispatch has for it (woken by its own live channel, `phones`, apart from the
@@ -377,8 +431,19 @@ decides ([Texts](#texts)).
   hour (`FETCHED_MS`) so another who plays it soon after has them at once, then let go of. Waiting
   on the outbox and reporting texts or statuses count as checking in, noted at most every thirty
   seconds (`SEEN_MS`), as bookkeeping no cached read depends on; a file's bytes, either way, don't.
-  Each call, with every payload, unit and limit, is in the [protocol reference](api/phone/README.md)
-  beside the code.
+  At most 128 phones wait on their outboxes at once, and another 128 wait their turn to, first
+  come, first served. One waiting its turn keeps its place however often it's woken, and the time
+  it waits there counts toward the same twenty seconds. A text sent or tried again, and a video
+  someone plays, wake the phone they're for alone; a change to a phone itself, as its removal, and
+  a wake that names no phone, wake every phone of the DSP. A phone's own wakes are kept open only
+  while something listens for them. A wait with nothing to note has its key checked and its work
+  read in one turn of the database; noting that it checked in, its app or how it stands, and
+  every read after that, check its key afresh. Texts and videos ready are handed out at once,
+  however many phones wait. An answer with nothing needs one of the 128 places and its key
+  checked afresh; a wait that never had a place is refused as busy (`platform_busy`) once its
+  twenty seconds end, or at once while 128 already wait their turn. These bounds don't promise
+  every phone an answer when 400 call at the same moment. Each call, with every payload, unit and
+  limit, is in the [protocol reference](api/phone/README.md) beside the code.
 - **The app:** DSP Dispatch: Relay, which the DSP's address hands out (`phone::app`), as the
   build packed it: CI's signed builds, named in `relay.json` beside their APKs in the runtime's
   `dashboard/relay/` ([Android apps](../../android/README.md#releases)). A preview server, as
@@ -406,6 +471,39 @@ What the DSP's dispatch phones relay, as the phone side keeps them, one row each
 conversation as it's kept or changes; and answering, or sending again one that failed, which
 queues a text for a phone.
 
+- **By line:** each conversation is of one line ([Lines](#dispatch-phones)), the line of the
+  phone its texts went through (`communications_text_conversations.line`, none for Dispatch
+  Phone's own), so a number texting Dispatch Phone's phones and another line's has a conversation
+  on each. Another line's texts are each filed under their number, on that line, however Routes
+  knows the number: work phones, drivers, filing again and the live day are Dispatch
+  Phone's own. Each line saves its own names for numbers and blocks its own: Dispatch Phone's in
+  `communications_contacts` and `communications_blocked`, by the number, as ever; another line's
+  blocks beside them, in `communications_line_blocked`, by the line and the number. Another line
+  keeps its names on its phones, in each one's own contacts: a name saved on its page is handed
+  to each of its phones to save, and shown at once; what a phone says of its contacts, added,
+  renamed or deleted there, is what the page shows, each number by the name its line's phones
+  changed last, of those not removed ([the phones' protocol](api/phone/README.md)). A name saved
+  goes to the phones a line has then, and one paired later is handed the names its line shows, so
+  its phones start alike; what one phone's own contacts change isn't copied to another's. Saving
+  one while the line has no phone is refused `phones_none`. A name another line saves, or a
+  block, never touches Dispatch Phone's, nor Dispatch Phone's another's.
+  Whom a conversation of another line is with: whoever Driver Match has the number for, else the
+  name that line saved, else the number. Every read and write of a conversation by its ID is of
+  one line: another line's, as Slack's on another line, isn't found
+  (`communications_conversation_not_found`), whether read, answered, tried again, marked done,
+  named or blocked, nor are its texts' pictures and files (`communications_file_not_found`). An
+  answer goes from a phone of its conversation's line alone. Another line's page has its own
+  numbers' conversations alone, with no Slack, Today's Routes, profile, conversations elsewhere,
+  quick replies, GIFs or groups; its waiting, its phones, its changes and who is writing in it
+  are its own ([Live](#live)), as are its pushes ([New messages](#new-messages)).
+- **Every line's texts filed:** every phone's texts are filed, each on its own phone's line, and
+  each line's page lists, answers and texts a number first in its own. The release before kept
+  another line's texts unfiled, as each of its phones kept it from the code that paired it
+  (`phones_pairings.line_texting`, `phones_devices.texting`): those it kept, in no conversation,
+  the minute's upkeep files, as it does every text waiting to be (below). Nothing reads those two
+  now, but each code and phone is still written as filed, so a rollback to that release goes on
+  filing the texts of each phone paired since.
+
 - **Filed:** in the same write and transaction as the phone side keeps a phone's report, a
   status, a picture's bytes, a phone removed or an answer queued (`filing::changing`), each text
   new is placed in a conversation (`communications_text_conversations`), on its own row
@@ -415,8 +513,8 @@ queues a text for a phone.
   once both are committed. A text that can't be placed as it comes, as reading where it belongs
   failed, is kept all the same, waiting to be filed (no conversation yet, and since when it
   couldn't be placed, logged as `communications_texts_failed` with its DSP and text), and every
-  minute's upkeep places those waiting, oldest first, each on its own, writing only while one
-  waits; one still waiting ten minutes after it first couldn't be is placed under its number, as
+  minute's upkeep places those waiting of a phone whose line is on, oldest first, each on its own,
+  writing only while one waits; one still waiting ten minutes after it first couldn't be is placed under its number, as
   on a day Routes can't read, and its day noted to be filed again (below), which moves it where it
   belongs once Routes can say. Where it's placed:
   - **A work phone's**, a driver's: a number `+1` and ten digits, as Routes' work phones are, is
@@ -428,26 +526,31 @@ queues a text for a phone.
     driver's, both ways, so a phone handed to another driver takes the day's conversation with it;
     who had it earlier that day isn't told apart. A driver's conversation is theirs across days,
     whichever phone they had. Where the day names no one driver with the number, nobody's latest
-    phone that day or two drivers', the driver someone at the DSP picked for it that day (Pick
-    driver, `communications_picked`); else the work phone's own, with no driver, a number nobody had
-    that day but ever had as one (`ever_work_phone`) too. Both are listed in Today's Routes.
+    phone that day or two drivers', the work phone's own, with no driver, as is a number nobody had
+    that day but ever had as one (`ever_work_phone`). Both are listed in Today's Routes. But a number
+    someone in Driver Match has, from a source or added, is theirs, never a work phone nobody has:
+    on such a day its texts are the number's own, as when a driver ran a route on their own phone
+    once, so route data named it a work phone (migration 26 noted each day with texts filed so
+    before to be filed again).
   - **Any other number's**, Messaging's, by the number.
   - **A day Routes can't read**, as one not collected, gone, emptied unsaved or not read since
     Routes kept its phones, or while Routes is off for the DSP: a text kept already stays where it
-    was filed, and one that comes is placed under its number, the work phone's own while Routes
-    says it ever was one, until the day can be read. A text is placed as it first comes; how it
-    went, or its pictures coming, never moves it.
+    was filed, but one under a work phone nobody had moves to its number's own once someone in
+    Driver Match has the number, as the day is filed again; and one that comes is placed under its
+    number, the work phone's own while Routes says it ever was one and no one in Driver Match has
+    it, until the day can be read. A text is placed as it first comes; how it went, or its pictures
+    coming, never moves it.
 - **Filed again:** a day's route data changes as the day goes, and may reach historical route
   data after its texts, as a text a phone relayed late; so each time Routes says a day's route
   data changed (`routes.data_changed`, which names the day), every text of that day, both ways,
   is filed again where it belongs now: a text that came before the day's first live read goes to
   the driver whose phone a read then names. A day Routes can't read keeps its texts where they
-  are. Each day heard of is noted first (`communications_refiling`), and let go once its texts
+  are, but a known number's under a work phone nobody had, as above. Each day heard of is noted first (`communications_refiling`), and let go once its texts
   are filed again, but while Routes is off for the DSP, which says nothing of it; so one whose
   filing again fails, logged as `communications_texts_refile_failed` with its DSP and day, or
   that a restart cuts short, is filed again by every minute's upkeep, the earliest four noted
   first, each on its own, while Routes is on, until each is done. Today's are filed again every
-  minute too, so a change nothing heard, as while Communications was off, is repaired by the next
+  minute too, so a change nothing heard, as while Dispatch Phone was off, is repaired by the next
   pass, which writes only once one belongs elsewhere, a failure logged with its day; an earlier
   day's only as Routes says it changed, or as it's noted.
 - **Waiting:** as a Slack conversation's: a text in after the latest text out that didn't fail,
@@ -459,7 +562,7 @@ queues a text for a phone.
   latest answer or Done, though it came before the day's first live read. A text in during those
   two hours waits, and counts, as on the live day, until answered, Done, or the two hours pass;
   then none waits or counts, and the next day starts afresh. When the live day ended is kept as
-  Communications first saw it (`communications_live_days`), as it hears today's route data change
+  Dispatch Phone first saw it (`communications_live_days`), as it hears today's route data change
   or by the next minute's upkeep, never after the day itself ended, as for a day a stop never
   saved. Each time today's route data changes, the work conversations waiting by their texts are
   noted changed as the live day began or ended, so the pages waiting on changes hear it, and each
@@ -467,15 +570,13 @@ queues a text for a phone.
   hears it, or none shown any more: kept in its memory, so every driver's on the first change
   since it started. As the two hours after the stop pass, so are the work conversations waiting,
   and every driver's, as any may have had a work phone at the stop, so the pages hear them stop
-  waiting, and that phone go: from Communications' own conversations, so Routes failing to read
+  waiting, and that phone go: from Dispatch Phone' own conversations, so Routes failing to read
   the day then never holds it up.
 - **Answering:** what someone at the DSP writes goes as written, nothing added, from the phone that
   last texted that number, else the one seen last, one online before any offline, with its
   pictures, kept by the phone side as they're added, the adder's alone until they go, and none of
   one kept should the adder's access end while its bytes come. A number's conversation, and a work
-  phone's nobody had, answer their number; a driver's, the work phone they have now: one they were
-  picked for today (Pick driver) that's no one driver's latest, as its texts are filed under them;
-  else their latest of today, as live route data reads it, but one that's another driver's latest
+  phone's nobody had, answer their number; a driver's, the work phone they have now: their latest of today, as live route data reads it, but one that's another driver's latest
   too, which is no one driver's; for the two hours after the stop, the work phone they had then,
   as the day saved reads it, alike; refused while they have none, as once those two hours pass
   (`communications_no_work_phone`). Today's Routes and their Work chip show the same phone, and
@@ -483,7 +584,8 @@ queues a text for a phone.
   as it's queued, under the full name of whoever sent it (`sent_by`), taken as it's first filed,
   however it was sent, keeping the conversation it was written in as it was queued (`queued_in`),
   wherever it's filed. Retry sends again one Dispatch sent that failed, from the phone a new text
-  to its number would go from (`phones_none` while none is paired), only while it's filed in the
+  to its number would go from, or an automation's from the phone it named and no other
+  (`phones_none` while none is paired, or once that one is removed), only while it's filed in the
   conversation it was written in, refused once it's in another (`communications_text_moved`), as
   with a work phone handed to another driver, which takes the day's texts with it, or one filed
   as it went under a driver other than the work phone it was written to; and only where a text
@@ -494,9 +596,42 @@ queues a text for a phone.
   change of their access can't come between.
 - **Expiry:** a text queued, or tried again, goes only within ten minutes (`EXPIRY_MS`): the phone
   never starts it after, and says it failed (`expired`). One still waiting as it expires on a
-  phone offline then, not checked in for two minutes, fails, by every minute's upkeep, with
+  phone offline then, not checked in for two minutes, whose line is on, fails, by every minute's
+  upkeep, with
   `phones_offline` as its error, filed as it fails, so its conversation waits again and Retry
   sends it anew. Should the phone say that attempt was sent after all, it counts.
+- **Automated:** a text an automation sends is asked for through `automated_texts` (below), never
+  written on the page: kept by the key its automation gives it (`communications_automated_texts`,
+  keyed by automation and key, so no automation claims or reads another's),
+  once however often it's asked for, so asking again after a restart sends no second. Every
+  minute's upkeep (`backend/automated.rs`) hands what waits to the phone each was asked from,
+  one of the DSP's connected phones of any line, and never to another, the earliest asked first,
+  while that phone is online and its line on. Each phone takes one at a time, at least four
+  seconds apart, with at most fifteen estimated SMS parts in a rolling minute including recent
+  replies. Relay rejects a message that exceeds the allowance even on an idle phone.
+  A waiting reply or an unreported attempt
+  holds the queue. Each phone’s latest failure and pause deadline are kept in
+  `phones_sms_pauses` when Dispatch receives the report. Consecutive failures slow the next
+  handoff by 30, 60 or 120 seconds. A successful new send clears the pause. Relay checks
+  the actual split and its own limit before sending, keeps room for replies and never converts
+  an automated text to MMS because the phone is busy. Handed, it's queued and filed in that
+  write, on its phone's line, expiring as a member's does; its
+  sender is its automation (`phones_texts.automation`, by the ID its feature gave it), shown
+  under the name it was asked with, by an automation's mark in place of a face. One its phone
+  hadn't taken by the latest it was asked to go (`until`, at most a day on) fails instead:
+  `too_late` with that phone online, as when more waited than the pace let through, else
+  `phones_offline`; and one whose phone was removed fails at once, as `phones_removed`. How each went is read back by its key: waiting, sending, sent,
+  delivered, or failed and why. It carries no picture, and at most 1,000 characters.
+- **Log:** in the audit log, under Settings, with the DSP: a name saved for a number, or changed,
+  `communications.contact_saved`, by the number, with the name before and after; a number
+  blocked or unblocked, `communications.number_blocked` and `communications.number_unblocked`,
+  by who it's with and the number; and, from before Pick driver was removed, each driver picked
+  for a work phone, `communications.driver_picked`, by the driver's name and the phone's number.
+  Saving the name
+  it has, or blocking a number blocked already, changes nothing and logs nothing. Another line's
+  names and blocks are logged as its own, `<line>.contact_saved`, `<line>.number_blocked` and
+  `<line>.number_unblocked`, which it words, never as Dispatch Phone's; none says what a text
+  said.
 
 ## Messaging a group
 
@@ -509,9 +644,9 @@ in their own direct message with the app, and their answers come back together.
   and a chip once picked, and each left out while it holds nobody: **Today**, everyone on a route
   on the DSP's own day, then each wave by when it starts, as Routes has read the day
   (`driver_routes`), while it's on and has read some; **Roles**, drivers, helpers and the office,
-  as Driver Match knows them; and with two or more workspaces where Communications works,
+  as Driver Match knows them; and with two or more workspaces where Dispatch Phone works,
   **Workspaces**, everyone and each workspace's. Today's and the roles' groups hold their people
-  in every workspace where Communications works; a workspace picked narrows them to it, and picked
+  in every workspace where Dispatch Phone works; a workspace picked narrows them to it, and picked
   alone is everyone in it; someone picked by name always gets it. Each person gets it once, by one
   of their accounts: the one picked by name, else the first in a workspace picked, the one last
   written in first. It's called what was picked: one pick's name, else theirs joined, someone by
@@ -519,16 +654,18 @@ in their own direct message with the app, and their answers come back together.
 - **Writing it:** as in a conversation, photos too, sent with Send to and how many it goes to.
   Whom it's to and what's written are kept while another is open, and Message a group comes back
   to them, until it's sent.
-- **Sending:** in the background, one at a time, at most one a second in each workspace, as Slack
-  asks of an app posting messages (`chat:write`), in each person's direct message, opened first if
+- **Sending:** in the background, sharing a two-second interval per workspace with automated DMs.
+  Dispatcher replies take priority. Each message goes to Slack (`chat:write`), in each person's direct message, opened first if
   need be (`im:write`), under the sender's full name and photo as an answer goes
   (`chat:write.customize`), its photos uploaded once to each workspace (`files:write`). Slack
-  asking Dispatch to slow down (429, Retry-After) is waited out as long as it says, up to two
-  minutes, and beyond that tried again two minutes later; one to a workspace where Slack needs
+  sets a cooldown for the affected method in that workspace (429, Retry-After). A throttled
+  DM open goes back into the queue until that cooldown ends, so existing DMs can still receive
+  posts. Each idle workspace wakes for its earliest queued retry, even between maintenance
+  passes. Other background calls wait up to two minutes. A message to a workspace where Slack needs
   updating or reconnecting waits, uncounted, five minutes at a time; a try that fails is tried
-  again after a minute, five and fifteen, then given up; one to a workspace where Communications
+  again after a minute, five and fifteen, then given up; one to a workspace where Dispatch Phone
   no longer works, or someone no longer in it, isn't sent at all. None goes out more than two
-  hours after it was written, as while Communications was off: a wave running late has moved on,
+  hours after it was written, as while Dispatch Phone was off: a wave running late has moved on,
   so it's given up as too late, or as what it waited on, when that was Slack: no post starts
   past then, a photo's post tried again or a token renewed first included, and a post doesn't
   wait on Slack asking it to slow down. Each is kept until it's sent or
@@ -557,7 +694,7 @@ in their own direct message with the app, and their answers come back together.
   opens it.
 - **Its people,** in the profile's place: the group, who first sent it and when, and each of its
   people with what they do and whether they replied, or its latest message is sending, was sent
-  or wasn't and why (Not sent: too late, Slack needs updating, Slack disconnected, Communications
+  or wasn't and why (Not sent: too late, Slack needs updating, Slack disconnected, Dispatch Phone
   off in Slack, no longer in Slack, Slack refused it), each opening their own conversation.
 
 ## Messages in
@@ -575,8 +712,8 @@ in their own direct message with the app, and their answers come back together.
   of what it said before is kept, logged or read. Slack changing a message itself, as to show a
   link's preview, isn't an edit. An edit Slack tells of before its message, as when keeping the
   message failed and is tried again, keeps the message as edited, and the message told of after
-  doesn't change it back. A message kept is edited while Communications works there, though it
-  was sent before Communications was last switched on.
+  doesn't change it back. A message kept is edited while Dispatch Phone works there, though it
+  was sent before Dispatch Phone was last switched on.
 - **Told of:** what Slack tells of is kept once Slack has its answer; keeping it is tried again a
   second, five and thirty seconds after it fails, then left to catching up, the failure logged as
   `communications_heard_failed` with its DSP and code alone.
@@ -588,7 +725,7 @@ in their own direct message with the app, and their answers come back together.
   reading files or the workspace needs reconnecting. One of a workspace the DSP no longer has
   is tried again later each time, in case it's connected again, and then given up. Only files Slack hosts are downloaded, up to 100 MB; a larger one, or a link to
   elsewhere, keeps its name, type and size alone.
-- **Never before it was on:** a message is kept only if it was sent once Slack, Communications
+- **Never before it was on:** a message is kept only if it was sent once Slack, Dispatch Phone
   and its integration in that workspace were all on, the latest of the three
   (`feature_on_since`, and Slack's switch record or the workspace's connection): one Slack tells
   of late, or catching up finds, sent before then is left. Slack's other answer, while it's off,
@@ -609,7 +746,7 @@ in their own direct message with the app, and their answers come back together.
 
 ## GIFs
 
-A part of Communications switched on its own, `communications.gifs` (GIFs), off until the
+A part of Dispatch Phone switched on its own, `communications.gifs` (GIFs), off until the
 platform owner switches it on for a DSP; then, while the server has its KLIPY API key
 (`KLIPY_API_KEY`), **Choose GIF** under the plus opens KLIPY's GIFs where the emoji picker opens:
 trending ones until something is typed in **Search KLIPY**, then those KLIPY finds for it, in
@@ -640,7 +777,7 @@ never call it. GIFs go in a conversation, not yet to a group.
   away busy, and its note cleared. One Slack may have taken that wasn't kept, as when the server
   stopped between, is looked for in the direct message (`im:history`, every page since it was
   noted) by its note's ID: by the pass every minute, once no try holds it, which keeps it if
-  it's there and clears the note if not, while Communications works in its workspace, however
+  it's there and clears the note if not, while Dispatch Phone works in its workspace, however
   long that takes; or at once when its writer sends the same message, with the same photos,
   there again, which then keeps that post rather than post a second, or, not finding it, tries
   again under the same note, so whichever try Slack took is found. Each claims the note first:
@@ -654,7 +791,7 @@ never call it. GIFs go in a conversation, not yet to a group.
   address, the conversation's workspace first (`users.info`): Slack's own drawn photo isn't
   theirs. Each photo found, or found missing, is remembered in memory for an hour, never kept.
   With none, it goes under an image of their first and last initials, which Dispatch publishes
-  at a public address on the admin's (`/communications/initials/1/<letters>.png`), because
+  at a public address on the admin's (`/dispatch-phone/initials/1/<letters>.png`), because
   Slack shows a message's photo only from a web address: one or two capitals in Inter at weight
   600 on one of the dashboard's identity tones, and nothing else. `tooling/initials-glyphs.mjs`
   writes the letters' outlines (`backend/initials/glyphs.rs`) from the font the dashboard
@@ -667,9 +804,9 @@ never call it. GIFs go in a conversation, not yet to a group.
 - **Messaging first:** someone at the DSP opens a direct message with any active member of a
   workspace where it's on (`conversations.open`, `im:write`): the conversation it answers isn't
   listed until a message is in it, so the page holds it until then.
-- **Where it can't:** a conversation of a workspace Communications doesn't work in now, as one
+- **Where it can't:** a conversation of a workspace Dispatch Phone doesn't work in now, as one
   switched off there, needing reconnecting or disconnected, stays listed with its history; the
-  page writes only where its workspaces say Communications works (`on`), and sending there is
+  page writes only where its workspaces say Dispatch Phone works (`on`), and sending there is
   refused (`communications_off`).
 
 ## Waiting, Responded and Done
@@ -680,7 +817,8 @@ answered it or marked it done, since the first of their messages after that. An 
 message the page showed, to its `ts`, so one it hadn't shown yet, kept before the Done or after,
 keeps it waiting; a new message from the member, waiting again. It follows from its messages in
 the order they were written, so one caught up later, written before an answer, leaves it
-answered.
+answered. A text an automation sent answers nothing: a conversation waiting before it waits
+still, since when it did, and what the driver writes back makes it wait as any text does.
 
 ## Live
 
@@ -688,10 +826,14 @@ The page waits on `updates`, a long poll as the dashboard's other live pages use
 which answers once a change it hasn't seen is kept, or who is writing changes, or twenty seconds
 pass: each conversation changed, as it is now, how many wait, and the workspaces as they are, so
 the page follows one connected, updated, switched off or disconnected, and writes only where
-Communications works. A conversation changes with any
+Dispatch Phone works. A conversation changes with any
 of its messages, as one edited or a file kept, so a page with it open reads it again. Who at the DSP is writing in
 which conversation is kept in memory alone, each for six seconds after their page last said so
-(`typing`), or until they send, and shown to everyone else with Communications.
+(`typing`), or until they send, and shown to everyone else with Dispatch Phone. Each is of one
+line: a change is noted with its conversation's line (`communications_changes.line`), Slack's and
+the groups' Dispatch Phone's own, and the latest thousand of each line are kept; a page waits on
+its own line's alone, its revision and who is writing in it its own, so another line's page wakes
+only as its own conversations change, and Dispatch Phone's never for another line's.
 
 ## New messages
 
@@ -727,7 +869,7 @@ not; and with it closed, or on a phone, as a push (**Pushed**, below).
   stops, changing nothing more, once its page moves on to another DSP or member, or they choose
   again. Each message new in what waits, as above, as the server reads it again on each change to
   the DSP's conversations, goes to each browser kept of each member who has Notifications on and may
-  use Communications there then, as a session of theirs at the address they subscribed at would
+  use Dispatch Phone there then, as a session of theirs at the address they subscribed at would
   (their account, role, the DSP and its features as now), titled with who wrote it, saying what as
   the list shows it, and opening the conversation at that address; never the DSP's own. What waited
   when the server began watching the DSP goes nowhere. Pushes go apart from the change, a batch at a
@@ -737,20 +879,33 @@ not; and with it closed, or on a phone, as a push (**Pushed**, below).
   longer knows (404, 410), or of a member who may no longer be told, is let go of. Dispatch's
   service worker (`app/frontend/public/service-worker.js`) shows every push, as browsers ask,
   penalising one that shows nothing. It first asks each window of Dispatch in front there whether it
-  alerts of it itself: one that does, of its own DSP, with its conversation or group open or showing
-  notifications from the page, has it shown silently and closed at once, or left to the page's own
-  notification of it; no such answer within a second, it stays shown. Where the worker serves the
-  page, the page's notifications go through it, under the message's tag, so a push of one shown
-  already takes its place. On a phone, pushes are its only notifications: Android's browser shows
+  alerts of it itself: one that does, of its own DSP and line (each push says its `line`, none for
+  Dispatch Phone's own, as one from before lines says none), with its conversation or group open
+  or showing notifications from the page, has it shown silently and closed at once, or left to the
+  page's own notification of it; no such answer within a second, it stays shown. Where the worker
+  serves the page, the page's notifications go through it, under the message's tag, so a push of
+  one shown already takes its place. On a phone, pushes are its only notifications: Android's browser shows
   them, and an iPhone's only for Dispatch added to its Home Screen (the web app manifest,
-  `app/frontend/public/assets/manifest.webmanifest`).
+  `app/frontend/public/assets/manifest.webmanifest`). Each line's pushes are its own
+  (`push::Pushed`): Dispatch Phone's (`OWN`), of what waits on its page, to members who may use
+  Dispatch Phone with Message display's Notifications on, opening `communications`; another
+  feature's, of its own line's texts alone, to the browsers kept for that line, of members holding
+  the permission it names with the Notifications of the section it names, titled with its name
+  before who wrote it and opening its own page, watched by an upkeep of its own
+  (`lines::pushing`) while it is on, and each push going, as its turn comes, only while its member
+  may still use it, whether Dispatch Phone is on or not. A browser told of two lines is kept for
+  each apart, and let go of for one alone, as the browser remembers each line keeping it. Each
+  push names its line, and only that line's alerts in a window in front answer the worker for
+  it. Another line's Display section has the same choices (`lines::DISPLAY_FIELDS`) and shares
+  Message display's record (`lines::DISPLAY`), so a member's choices are every line's, made in any
+  whose feature is on: Settings' Display page shows the first of them alone.
 
 ## The page's code
 
 `frontend/`, by concern, each part's styles in a stylesheet beside it; `communications.css` holds
 the page's layout and the variables its parts draw by.
 
-- `page/`: the page, which section shows, what's open (in the address) and the layout; the
+- `page/`: the page, New message, which section shows, what's open (in the address) and the layout; the
   section switch and the list's frame; how each section shows (`section-views.tsx`); and its keys
   (`useShortcuts.ts`).
 - `inbox/`: the conversations and groups as they change (`inbox.ts`, `useInbox.ts`), the list of
@@ -760,19 +915,28 @@ the page's layout and the variables its parts draw by.
   started), whom it's with (`party.tsx`, `parties.tsx`: their face, profile, head, actions and
   whom a message goes to), what opens one (`target.ts`), and what's written in each and not sent
   (`drafts.ts`).
-- `slack/`, with `groups/`: Slack's contacts and workspaces, New message, Copy chat link and
+- `slack/`, with `groups/`: Slack's contacts and workspaces, Copy chat link and
   setting Slack up; messaging a group.
 - `texting/`: Recents' text contacts, a number's actions and Save contact (Add to driver or a
   name), phones offline, and the banner of phones down on every page (`PhonesDown.tsx`);
   `texting/phone/`, the phones' card on DSP Connections, Add phone and Rename phone.
-- `todays-routes/`: Today's Routes' read, list and board, a route's facts, a driver's workdays,
-  Pick driver and No work phone.
+- `todays-routes/`: Today's Routes' read, list and board, a route's facts, a driver's workdays
+  and No work phone.
 - `shared/`: what any of them draws with: faces, a list's rows and headings, a contact's row, a
   message's body and runs, a thread's frame, a pane's head, the side panel, how the page words
   things (`format.ts`), and what each key does (`shortcuts.ts`).
 - `replies/`: the DSP's quick replies, in the composer and in Settings.
 - `alerts/` and `display/`: new messages' alerts on every page, and pushes to the browser
   (`push.ts`); and Message display.
+- `line.ts`: the line the page texts on (`TextingLine`, in its context, `Line`): Dispatch Phone's
+  own (`DISPATCH_PHONE`), or another feature's, whose page, count, alerts, banner of phones down
+  and Display section are these same parts drawn for that line, calling its routes
+  (`lineTexting` in `api/client.ts`, as `linePhones` is for its card), with its own name, page,
+  permission and Display section; what the browser keeps of it, its drafts' pages, choices and
+  what its alerts saw, its own. Another line has no Slack, Today's Routes, groups, profile, quick
+  replies, GIFs or adding a number to a driver, nor Display's profile choices, its preview by
+  text. `lines.ts`, which that feature's manifest loads up front, fills its slots with them
+  (`lineSlots`).
 
 Where to add:
 
@@ -784,7 +948,7 @@ Where to add:
 - **A kind of conversation:** its kind in the API, then `conversations/kinds.ts`, its party in
   `party.tsx` and `parties.tsx`, its section's `holds`, and its chip in `ElsewhereChips.tsx`.
 - **What the page says of the phones:** as phones offline, in `texting/`; managing them, in
-  `texting/phone/`. The phone side itself stays behind Communications' API.
+  `texting/phone/`. The phone side itself stays behind Dispatch Phone' API.
 - **How new messages alert:** `alerts/`.
 
 ## What it reads of other features
@@ -824,19 +988,21 @@ name's UTF-16 code units, for the page to mark.
 
 Behind `communications.use`:
 
-- `GET /api/dsp/communications`, with `team=<id>` for one workspace's answered conversations
+- `GET /api/dsp/dispatch-phone`, with `team=<id>` for one workspace's answered conversations
   alone: the conversations waiting, the longest waiting first, and the groups waiting, then the
   fifty latest answered conversations and groups of each section, Slack's, the numbers' and,
   with live route data, the work ones of any day, and whether older are left of each (`more`,
   `moreTexts`, `moreWork`) (one listed under a group is the group's, as its `groupId` says),
   with the DSP's workspaces (whether it works in each, the address of the app's Messages tab
-  there, `chatLink`, whether, on there, it needs updating for what Communications uses,
+  there, `chatLink`, whether, on there, it needs updating for what Dispatch Phone uses,
   `needsUpdate`, and the version of its logo, `logo`, none without one), who is typing, each
   with their person and photo, and the latest change (`revision`).
 - `GET …/quick-replies`: the DSP's quick replies, in their order, and their `revision`;
   `POST …/quick-replies`, `{replies, revision}`: keeps them, each trimmed, as the revision they
   were read at, refused past 30, one empty or over 500 characters (`invalid_input`), or once
-  another save passed it (409 `settings_changed_reload_before_saving`).
+  another save passed it (409 `settings_changed_reload_before_saving`). A save that changed them
+  is in the audit log, under Settings, as `communications.quick_replies_saved`, with how many
+  replies it added and removed, never what they say.
 - `GET …/waiting`: how many conversations wait, and since when each has, for the sidebar; the
   latest message from whom each is with (`latest`: the conversation, the group it's listed under,
   their name and the message), for alerts; and the DSP's phones an app holds, each online or not,
@@ -861,8 +1027,6 @@ Behind `communications.use`:
   name (`slack`), each none when unknown.
 - `GET …/routes`: Today's Routes: the live day, its drivers by name, each with their route
   `today` and work conversation, and the work phones nobody had that texted today.
-- `POST …/conversations/{id}/driver` (`driverId`): Pick driver, for a work phone nobody has: the
-  driver's conversation.
 - `POST …/conversations` (`teamId`, `userId`): opens a direct message with a member.
 - `POST …/conversations/{id}/messages` (`text`, `photos`): sends an answer, its text and photos, a
   Slack one's added by `…/uploads`, a text's pictures by `…/texts/uploads`, as `limits` says; by
@@ -892,6 +1056,16 @@ Behind `communications.use`:
   on the same. Refused `phones_offline` (503) while the phone is, and `phones_file_gone` (410) once
   it has it no more. The page asks it each time a video's played, so one the server let go of is
   asked of its phone again.
+- Each of those of the conversations by text, of whom the DSP can text, of a text's pictures and
+  of pushes is of Dispatch Phone's own line here. Another feature mounts the same for its own line
+  (`api::lines`), under its own path and permission, refused (`not_found`) while its own feature is
+  off or out of the member's sight, never by Dispatch Phone's, checked again with the member's access after each wait, as each read of a page waiting on
+  updates and each answer, Retry, picture or subscription kept after its wait (`access::Access`):
+  its overview, waiting, updates, search and older pages, Messaging's alone; a conversation
+  and its window, answering with `text` and `photos`, Retry, Done and typing; a number's name,
+  block and unblock; texting a `number` first; its contacts; a text's pictures, their previews and
+  fetching a video; a picture for a text not sent yet; and its pushes' key, subscribing and letting
+  go of a browser, for its line's pushes (`Pushed`).
 - `GET …/contacts?q=<name>&team=<id>`: whom the DSP can message, every one or those found
   by a name, in every workspace or one, each with their conversation, if any, since when it
   waits (`waitingSince`) and when it was last written in (`lastAt`).
@@ -922,10 +1096,10 @@ Behind `communications.use`:
 - `GET …/workspaces/{team}/logo?v=<logo>`: a workspace's logo, the copy Slack keeps of it, read
   through Slack's `kit`; the browser keeps it until its version changes.
 
-Behind `phones.manage` or `connections.manage`, while Communications is on (`not_found`
+Behind `phones.manage` or `connections.manage`, while Dispatch Phone is on (`not_found`
 otherwise), the phones' card's:
 
-- `GET /api/dsp/communications/phones`: the DSP's phones, those removed left out, in the order
+- `GET /api/dsp/dispatch-phone/phones`: the DSP's phones, those removed left out, in the order
   paired, each with what needs attention on it (`health`), none from an app that never said.
 - `POST …/phones/pairing`: a new code to pair the next phone, in place of any shown before, with
   its picture and when it expires.
@@ -933,9 +1107,9 @@ otherwise), the phones' card's:
 - `POST …/phones/{id}/rename` (`name`, up to 60 characters), and `…/remove`, its access checked
   again as it's removed.
 
-Public, on the admin's address: `GET /communications/initials/1/{letters}.png`. Public to the
+Public, on the admin's address: `GET /dispatch-phone/initials/1/{letters}.png`. Public to the
 server, at a DSP's own address, by a phone's key, the phones' own:
-`/api/communications/phone/{pair,outbox,texts,statuses,files/{id},files/{id}/preview,files/{id}/gone}`, as their
+`/api/dispatch-phone/phone/{pair,outbox,texts,statuses,files/{id},files/{id}/preview,files/{id}/gone}`, as their
 [protocol reference](api/phone/README.md) says.
 
 ## Data and upkeep
@@ -958,24 +1132,42 @@ server, at a DSP's own address, by a phone's key, the phones' own:
   (`phones_texts`, below) the conversation it's filed in, none while it waits to be, the name its
   sender was shown by, whether its number was blocked as it came and the Done that covered it
   (migration 9, which copied each from `communications_texts`, since dropped),
-  `communications_contacts` (the names saved for numbers, by whom and when),
-  `communications_blocked` (the numbers blocked, by whom and when) and `communications_picked`
-  (the driver picked for a work phone on a day, by whom and when); and, from migration 17,
+  `communications_contacts` (the names Dispatch Phone saved for numbers, by whom and when, the
+  latest alone: the audit log keeps each),
+  `communications_blocked` (the numbers Dispatch Phone blocked, by whom and when, until
+  unblocked: the audit log keeps each) and `communications_picked`
+  (the driver picked for a work phone on a day, by whom and when, dropped by migration 25 with
+  Pick driver); and, from migration 17,
   `communications_refiling` (each day still to be filed again, and since when),
   `communications_live_days` (each day live route data was seen holding, when it was first seen
   not to, and whether the pages heard the two hours after end) and, on each text waiting to be
   filed, since when it couldn't be placed (`phones_texts.unfiled_since`), and on each Dispatch
-  sent, the conversation it was written in (`phones_texts.queued_in`). The DSP's quick replies,
+  sent, the conversation it was written in (`phones_texts.queued_in`); and, from migration 19,
+  the GIF of KLIPY's a message carries, by its addresses (`gif`, on `communications_messages`,
+  `communications_replies` and `phones_texts`). The DSP's quick replies,
   with their revision, in its `settings` table under `communications.quick_replies`. For pushes,
   `communications_push` (each browser a member is told in, by where its pushes go, with the keys
   they're encrypted for and the address it was subscribed at: migration 18), kept until it's let
-  go of. The phone side's, as Phones made them before Communications adopted them (its migrations
+  go of. From migration 24, each conversation by text is of a line (`line`, none for Dispatch
+  Phone's own, as every one kept before is), one a number's for each line, and each change is
+  noted with its line; another line's names, blocks and browsers are kept apart, by the line
+  (`communications_line_contacts`, `communications_line_blocked`, `communications_line_push`),
+  its names since migration 27 by its phones instead (`phones_contacts`: each phone's contacts by
+  the number, with when each last changed, and each name saved at the DSP until the phone says it
+  saved it, and when it was last handed; HR Line's names saved before went to its phones then,
+  and stay in `communications_line_contacts`, which nothing reads now but the release before),
+  and Dispatch Phone's stay in their tables as they were, so the release before the lines still
+  reads and writes its own. The phone side's, as Phones made them before Dispatch Phone adopted them (its migrations
   7 and 8, which find them made on a database Phones migrated, and leave Phones' own records of
   its migrations as they were): `phones_devices` (each phone, by its key's SHA-256, and how it last
   said it stands, `health`, migration 14), `phones_pairings` (the code that pairs the
   next, by its SHA-256, with its ID and when a newer one replaced it), `phones_texts` (each text,
   with its phone, direction, origin, the other party's number, how one Dispatch sent went, each
-  attempt at it, and its latest change), `phones_files` (each text's pictures and files, and those
+  attempt at it, its latest change, and the automation one was sent for, `automation`, migration
+  28), `communications_automated_texts` (each text an automation asked for, by its key: its
+  automation and the name it's shown by, the phone it goes from, the number, what it says, when it was asked and the
+  latest it may be handed, then the text it became or why it never was; kept, so a key is never
+  sent twice: migration 28), `phones_files` (each text's pictures and files, and those
   added for one not sent yet) and `phones_change` (the last change given); and its own,
   `phones_attempts` (each earlier attempt at a text Dispatch sent, by the phone it was given to,
   kept as Retry queues the next: migration 12), and, on `phones_files`, a video its phone keeps,
@@ -1008,19 +1200,21 @@ server, at a DSP's own address, by a phone's key, the phones' own:
   those too late, filing texts waiting to be filed, those waiting ten minutes under their number,
   filing the days noted and today's again where they belong now, keeping when the live day ends,
   failing the texts still waiting on an offline phone as they expire, and letting go of the bytes
-  of videos their phone sent an hour before, every minute, each failure logged with its DSP; and
+  of videos their phone sent an hour before, every minute, in each DSP with any line on, each of
+  a phone whose line is on, and the days and the live day only while Dispatch Phone is, each
+  failure logged with its DSP; and
   hourly, in each DSP with Slack connected, letting go of
   photos added and never sent within a day, then of bytes no file keeps, as a failure once in
   place or a removal that failed leaves, and of bytes left arriving an hour, as a restart leaves,
   each on its own: one that fails, logged as `communications_tidy_failed` with its DSP and job,
   leaves the rest to go, and is tried again the next hour. And the phone side's, hourly, in each DSP with
-  Communications on: letting go of pictures added and never sent within a day; of bytes no file
+  any line on: letting go of pictures added and never sent within a day; of bytes no file
   keeps, as bytes sent again in place of others and a removal that failed leave, and of bytes left
   arriving an hour, as a restart leaves, each on its own; and of codes expired. Each of these jobs
   runs on its own too: one that fails, logged as `phones_tidy_failed` with its DSP and job, leaves
   the rest to run, and is tried again the next hour. Either's letting go of bytes lets go of their
   cached copies and previews too, and of previews left being made an hour, as a restart leaves.
-  And hourly, with an object store, in each DSP with Communications on, for each store of bytes
+  And hourly, with an object store, in each DSP with any line on, for each store of bytes
   (`copies`): letting go of what the object store keeps that no file does, once a day, as listing
   it is paid for by the page; then copying what waits in the DSP's data to it, a hundred at a
   time, keeping the cache within its limit after each hundred, and, once `R2_ONLY` is set, making
@@ -1028,12 +1222,15 @@ server, at a DSP's own address, by a phone's key, the phones' own:
   the cache within its limit. Each on its own: one that fails, logged as
   `communications_copies_failed` with its DSP, store and job, is tried again the next hour, its
   bytes still waiting in the DSP's data, and R2 being down or slow holds up no text or message.
-  And every minute, while the server pushes, each DSP with Communications on and a browser kept
+  And every minute, in each DSP with any line on, the texts automations asked for are handed to
+  its phones (Texts, above); one that fails is logged as `communications_automated_failed` with
+  its DSP, and what waited is handed the next minute.
+  And every minute, while the server pushes, each DSP with Dispatch Phone on and a browser kept
   is watched for what to push, as after a restart; one whose pushes fail is logged as
   `communications_push_failed` with its DSP, and one a push service refused twice as
   `communications_push_refused` with its status, never its address.
 - **Fixture mode** never calls Slack: Slack's fixture answers what Slack itself calls, and
-  `integrations/messages/fixture.rs` what only Communications does. Each member's direct
+  `integrations/messages/fixture.rs` what only Dispatch Phone does. Each member's direct
   message with the app is `D` and the rest of their ID, and holds what the app posted there, as
   Slack lists it; Jordan Ellis's holds what they wrote while Dispatch wasn't listening, for
   catching up: a message, a photo, a question with a reply in its thread, the app's own answer,
@@ -1048,3 +1245,134 @@ server, at a DSP's own address, by a phone's key, the phones' own:
   `PICTURE_CACHE_MB`, how many megabytes of cached pictures and files the server keeps:
   `DISPATCH_DEV_PICTURE_CACHE_MB` on Dev and its previews, `DISPATCH_PRODUCTION_PICTURE_CACHE_MB`
   on Production; 10 GB unless it's set. The object store, and `R2_ONLY`, are core's.
+- **Exposed:** `automated_texts`, through its contract in `contract/`
+  (`dispatch-communications-contract`), for any feature or agent tool, while it's on for the DSP:
+  `ask` keeps a text to send for an automation, in the caller's own write; `outcomes` says how
+  each went, by the keys they were asked with; `phones` lists the DSP's connected phones, of
+  every line that is on, one of which each text names; `unready` says why that phone wouldn't
+  be handed one now, removed or offline; `may_text` says whether a member may write a text of
+  their own from a phone, by what its line's page takes, for a caller that sends one by hand. Whom an automation texts, from which phone, when and
+  what it says are its feature's; pacing and the conversation are Dispatch Phone's.
+
+  The same contract offers private Slack DMs. `workspaces` gives the active members of each
+  connected workspace with Dispatch Phone enabled and its scopes approved. `ask_chat` queues
+  personalized text for exactly one workspace and Slack user, once per automation and key.
+  Migration 30 keeps those requests in `communications_automated_chat`. The group sender
+  shares its pacing and retries with them, checks the account again before posting, and uses
+  a random message ID in Slack metadata to find interrupted posts even after expiry. No new
+  post starts after the deadline. The automation name appears on the app's post and in the
+  conversation (`communications_messages.automation` identifies the sender). It answers no
+  waiting message. `chat_outcomes` reports waiting, sending, sent or failed for requested keys.
+
+  For an audited request, DSP migration 31 adds a nullable `pending_audit` receipt to
+  each queue. Workers skip held messages. The queue commits first, while the platform
+  transaction keeps the audit event and a matching temporary receipt together.
+  Platform migration 1 stores only the DSP ID and random receipt in
+  `communications_audit_receipts`. A failed DSP commit rolls back the event.
+  After both commits the queue releases the message and consumes the receipt.
+  On an interruption, the next audited request or minute of upkeep releases
+  confirmed messages and drops unconfirmed ones. Recovery preserves keys and expiry.
+  Held rows also carry the delivery block `audit_unconfirmed` in the existing
+  `failed` column so earlier workers skip them on rollback. The current worker
+  reports them as waiting and clears the block when it confirms the receipt.
+
+## Conversation window protocol
+
+`GET /api/dsp/dispatch-phone/conversations/{id}/window`, under `communications.use`, answers with
+one window of a conversation, at most 150 of its messages, oldest first, and, apart from it, the
+conversation's latest 50. The page reads a conversation through it, holding that window and the
+latest 50 in place of every page it loaded; while a conversation's origins aren't ready, and for
+a group's history, it reads fifty messages at a time ([API](#api)) as before.
+
+With no query it answers with the latest window. `anchor`, a message's full `ts`, with `leading`,
+0 to 149, the messages to come before that place, answers with the window around it, whether or
+not the message is still there; a side with too few is made up from the other. `cursor` alone
+takes a token an answer gave: `before`, `after` or `refresh`. A window read before or after
+another shares one message with it. A token is a place, never a grant: it's sealed with the
+platform's key for its DSP, conversation and version of the protocol, and every request checks
+the session, the feature, the role and the conversation again.
+
+Each answer reads the messages kept, their files and Dispatch Phone' revision in one transaction
+on the DSP's database. The revision, a decimal number, is opaque: it covers Dispatch Phone' data,
+not routes or who people are, and holds no history still between requests. A token of an earlier
+revision is answered from what's kept now at its place, with `rebased` set; whoever reads the
+answer replaces the whole window, set or not. One of a revision ahead of the database is refused
+`communications_window_reset` (409): drop it, and open latest or an anchor again. A token
+malformed, changed, or made for another DSP, conversation or version is refused `invalid_input`
+(400). The latest 50 are never where a token goes on from. A `refresh` token keeps whether its
+window was the latest or around an anchor, so reading it again rereads an old window's statuses,
+edits, file changes and refiling.
+
+With each set of messages comes what draws its edges: the message just before it and the one just
+after (`previous`, `next`), and whoever at the DSP last sent one before its first message, that
+day in the DSP's timezone (`sentBefore`). A neighbour is its ID, full place, `at` and direction,
+its sender's user or phone ID and name, the group it shows and the other party's number: nothing
+of its body, files, GIF or status. By the DSP's timezone, runs, pauses, a switch of phones and the
+sender's label start over at midnight: a run goes on only for the same writer, within ten
+minutes, on the same day there. A message at a window's end isn't the last of its run while the
+neighbour after it goes on with the run; one that failed shows its status all the same. `context`
+and `workdays` go with `messages`, `latestContext` and `latestWorkdays` with the latest 50, and
+each set is replaced whole. The latest 50's context draws a kept tail at once, and gives no range
+to go on from. Closing a conversation read far back leaves its latest 50 to show for the moment,
+and opening it again reads the latest 150 before reading on from an edge. A reader never makes up
+a complete range, nor joins a window read far back to the latest 50.
+
+Each of these is one seek for one row; the nearest one the DSP sent is found by indexes of its
+outgoing messages alone (migration 21). Nothing is kept for a window between requests: no cursor's
+session, no lasting snapshot or epoch, no journal of changes to messages, and messages are stored
+as they are without it. A token is encrypted with AES-GCM under a nonce made anew each time, so one
+place gives a different token every time: a token says nothing of progress or of whether data
+changed, and serves as no React key and no dependency of a fetch. A `refresh` token of the latest
+window stays the latest window's, even once its reader has scrolled up; refreshing a window read
+far back takes the anchor in view. Once the platform's key is replaced its tokens are refused, and
+a reader opens a place or latest again, deliberately, rather than sending them again. A database
+restored, then caught up to the revision it had, isn't told apart from the one before.
+
+The neighbours alone can't say who first sent a run the window's edge cuts off, or when, nor a
+cut-off workday's first phone once its driver changed phones earlier; a reader keeps a cut-off run
+or day going on as one. Recovering them takes the exact origins below, an index, never a scan of
+a whole run or day.
+
+### Opt-in exact origins
+
+With `origins=1` the answer carries `origins` too: its `version`, the `algorithm` (which names
+the IANA timezone data built in), the `timeZone` it was worked out in, whether it's `ready`, and
+what came before the first run and day of each set, each on its own: `selected` for the window's
+messages, `latest` for the latest 50. Asking for them changes nothing else of the answer,
+`context.sentBefore` included, and an answer not asked for them has none. While the index is
+ready, a set with no messages has none of these (null); while it isn't, `ready` is false. An
+origin is never a message, a token, a receipt or a sign that someone replied. The page asks for
+origins with every window it reads.
+
+The index is Dispatch Phone' own (migration 22): by the DSP's timezone, where each run, day and
+sender starts in a conversation, and only those (`communications_slack_origins`,
+`communications_text_origins`); how far each conversation's stands (`communications_origin_state`);
+where a build has reached, so it goes on from there (`communications_origin_builds`); and one row
+a write locks, which keeps upkeep's place too (`communications_origin_control`). Triggers in
+SQLite count each change to what a run or day depends on, a conversation's source epoch, a group
+made or deleted in every conversation it shows in. A Slack message kept, a text filed or filed
+elsewhere, and a text tried again mend the places beside the change in the same transaction, and
+count as indexed only the change they made, to an index ready before it. A time no calendar date
+can be made of leaves the write done and the index not ready; an error from storage still undoes
+the whole write. A write that goes around these leaves the index not ready. A change of name,
+body, status or file changes no run or day: an origin's name, face, group's name and phone's label
+are read from whoever holds them now, as it's read.
+
+Upkeep builds it, every minute, in bookkeeping turns that check the DSP is active and, for Slack's
+conversations, Dispatch Phone on there, for texts', any line, as every line's are texts, so no
+cached read of anything else is let go. A pass visits at most eight
+conversations of each transport at a DSP, going on from where the last stopped, a place kept in the
+database, and reads one chunk of 256 rows' metadata at each. A build starts over once the DSP's
+timezone, the algorithm, or a source epoch it didn't count changes. One known insertion, or a
+text's first filing, that the source shows to be strictly after where a build has reached keeps the
+build, counting that change alone; it never moves the build's place, and nothing half built is
+published. Reaching the end and comparing the epoch publish a build in one write. A conversation
+edited, moved or added to earlier without pause can stay not ready. A change of timezone, and the
+first build, each read a conversation's metadata through once; a group made or deleted reaches
+every conversation it shows in. Each visit also removes at most 256 boundaries no longer used, by
+their generation, never the one in use or the one being built; a conversation that's ready, and one
+removed, go on being cleared of them. Upkeep never removes a message or its body and changes
+nothing of how long either is kept, and no request scans or rebuilds a history. To roll back, stop
+asking for origins: the tables and triggers stay, and reads are as they are without them. Running
+an older binary is a separate matter, which the host and the migrations' versions must each allow;
+nothing here makes it safe.

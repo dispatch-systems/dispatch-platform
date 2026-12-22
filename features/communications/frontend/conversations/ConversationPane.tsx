@@ -7,15 +7,14 @@ import type {
   SentMessage,
   Writing,
 } from '../../api/index.js';
-import { markDone, retryText, sayTyping, sendMessage } from '../../api/client.js';
 import { ErrorBox } from '../../../../core/shell/frontend/ui/index.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
-import { lastFour } from '../shared/format.js';
+import { lastFour, numberBeside } from '../shared/format.js';
 import { PaneHead } from '../shared/PaneHead.js';
 import { ThreadPending } from '../shared/ThreadFrame.js';
 import { usePanel } from '../shared/usePanel.js';
 import { NoWorkPhone } from '../todays-routes/NoWorkPhone.js';
-import { dayOf, type TodaysRead } from '../todays-routes/todays-routes.js';
+import { todayOf, type TodaysRead } from '../todays-routes/todays-routes.js';
 import { Composer } from './Composer.js';
 import { ElsewhereChips } from './ElsewhereChips.js';
 import { elsewhereNow, targetOf } from './elsewhere.js';
@@ -27,14 +26,14 @@ import type { Target } from './target.js';
 import { Thread } from './Thread.js';
 import { TypingLine } from './TypingLine.js';
 import { useReplied } from './replied.js';
-import type { ConversationReads } from './reads.js';
+import type { ConversationReads, WriteVersion } from './reads.js';
 import type { Drafts } from './drafts.js';
 import { useConversation } from './useConversation.js';
+import { useLine } from '../line.js';
 
 // The conversation open: who it's with, the workspace it's in while there are several, the number
 // it texts, or a driver's route today and the work phone they hold, and, while it waits, how long
-// and Done, else Next waiting; what can be done with its number, or with a work phone nobody held,
-// Pick driver; their conversations of other kinds, as chips; its messages; and writing in it, by
+// and Done, else Next waiting; what can be done with its number, or a work phone nobody held's; their conversations of other kinds, as chips; its messages; and writing in it, by
 // text through the DSP's phones, or for a driver holding no work phone, their other conversations
 // instead; above the box, who else at the DSP is writing in it, and before sending, whether one of
 // them replied since the member started writing. On a phone it takes the page, with a way back to
@@ -47,6 +46,7 @@ export function ConversationPane({
   conversations,
   workspaces,
   texting,
+  phone,
   docked,
   kept,
   drafts,
@@ -57,6 +57,7 @@ export function ConversationPane({
   timeZone,
   now,
   show,
+  readAfresh,
   back,
   closed,
   openGroup,
@@ -74,6 +75,8 @@ export function ConversationPane({
   workspaces: readonly CommunicationsWorkspace[];
   /** Whether the DSP texts. */
   texting: boolean;
+  /** Whether one pane shows at a time, as on a phone. */
+  phone: boolean;
   /** Whether the profile, open, is a column of its own beside the conversation. */
   docked: boolean;
   /** Whether the profile is open as the conversation opens, as the member may keep it. */
@@ -91,13 +94,15 @@ export function ConversationPane({
   now: number;
   /** Shows the conversation in the list as the page's own writes left it. */
   show: (conversation: Conversation) => void;
+  /** Has the page read the list afresh, as after a write that failed. */
+  readAfresh: () => void;
   back: () => void;
   /** Leaves a conversation that's no longer there. */
   closed: () => void;
   /** Opens a group, as one a message went to. */
   openGroup: (id: string) => void;
-  /** Today's Routes as the page last read it, while it shows: today's drivers, whom a work phone
-   * nobody held can be picked for, and their routes today. */
+  /** Today's Routes as the page last read it, while it shows: today's drivers, listed first to add a
+   * number to, and their routes today. */
   todays?: TodaysRead;
   /** Opens another conversation, as whom it's with's of another kind, or starts it. */
   open: (target: Target) => void;
@@ -106,12 +111,14 @@ export function ConversationPane({
   /** Whether a GIF of KLIPY's may be chosen for a message, as the DSP has GIFs. */
   gifs: boolean;
 }) {
+  const line = useLine();
   const {
     opened,
     error,
     gone,
     readOlder,
     olderFailed,
+    window,
     retry: readAgain,
     ...read
   } = useConversation(reads, id);
@@ -138,7 +145,7 @@ export function ConversationPane({
   };
   // Whom it's with today, as the conversation or Today's Routes read it last.
   const day =
-    conversation && dayOf(conversation, opened && { value: opened, at: opened.readAt }, todays);
+    conversation && todayOf(conversation, opened && { value: opened, at: opened.readAt }, todays);
   const shown: Open | undefined = conversation && {
     conversation,
     today: day?.today ?? null,
@@ -152,25 +159,37 @@ export function ConversationPane({
     drivers: todays?.value.drivers ?? [],
     timeZone,
     show,
+    readAfresh,
     follow,
   };
   const number = (shown && party?.number(shown)) ?? '';
   // One that can't reach them now, as a driver holding no work phone, once it's read.
   const unreachable = shown && opened !== undefined && party?.reachable?.(shown) === false;
-  const done = useAction(async () => {
-    const after = await markDone(id, opened?.messages.at(-1) ?? conversation?.last);
+  // Done shows it done in the list at once, and as the server had it once that's saved. One that
+  // fails has the page read the list afresh, as the server has it, in turn with every update.
+  const marking = useAction(async (seen: Message | null | undefined) => {
+    const after = await line.texting.markDone(id, seen);
     read.show(after);
     show(after);
   });
-  const sent = ({ conversation: theirs, message }: SentMessage) => {
+  const done = () => {
+    if (!conversation) return;
+    show({ ...conversation, state: 'done', waitingSince: null });
+    void marking.run(opened?.lastRead.at(-1) ?? conversation.last).then((saved) => {
+      if (!saved) readAfresh();
+    });
+  };
+  const sent = ({ conversation: theirs, message }: SentMessage, observed: WriteVersion) => {
     // Filed in another conversation, as its number changed hands as it went: follow it there.
     if (theirs.id !== id) return follow(theirs);
     // As the server had it once sent; the next update says so for everyone.
-    read.show(theirs, message);
+    read.show(theirs, message, observed);
     show(theirs);
   };
   const retry = useAction(async (failed: Message) => {
-    if (conversation) read.show(conversation, await retryText(id, failed.id));
+    const observed = read.version();
+    if (conversation)
+      read.show(conversation, await line.texting.retryText(id, failed.id), observed);
   });
   const writing = typing.filter((writer) => writer.conversationId === id);
   // Its latest read's messages, and its last as the latest update brings it, which may be newer:
@@ -208,11 +227,12 @@ export function ConversationPane({
         open={profileOpen}
         opens={opens}
         back={back}
-        done={{ busy: done.busy, run: () => void done.run() }}
+        done={done}
         next={next}
         actions={shown && party?.actions?.(shown)}
+        phone={phone}
+        under={<ElsewhereChips elsewhere={elsewhere} current={id} go={go} />}
       />
-      <ElsewhereChips elsewhere={elsewhere} current={id} go={go} />
       {profile.drawn && person && profiled && (
         <Profile
           id={profile.id}
@@ -235,6 +255,11 @@ export function ConversationPane({
         <Thread
           conversation={conversation}
           messages={opened.messages}
+          window={window}
+          viewport={read.viewport}
+          resume={read.resume}
+          origins={opened.window?.origins?.selected}
+          context={opened.window?.context}
           more={opened.more}
           readOlder={readOlder}
           olderFailed={olderFailed}
@@ -257,11 +282,14 @@ export function ConversationPane({
           writable={party.writable(shown) && !unreachable}
           instead={unreachable && <NoWorkPhone elsewhere={elsewhere} go={go} />}
           limits={opened?.limits}
-          attachments={KINDS[shown.conversation.kind].attachments}
-          to={about && number ? lastFour(number) : undefined}
-          send={async (text, photos, gif) => sent(await sendMessage(id, text, photos, gif))}
+          attachments={KINDS[shown.conversation.kind].attachments(line.texting)}
+          to={person && numberBeside(person.name, number) ? lastFour(number) : undefined}
+          send={async (text, photos, gif) => {
+            const observed = read.version();
+            sent(await line.texting.sendMessage(id, text, photos, gif), observed);
+          }}
           gifs={gifs}
-          typing={() => void sayTyping(id).catch(() => undefined)}
+          typing={() => void line.texting.sayTyping(id).catch(() => undefined)}
           above={<TypingLine writing={writing} />}
           replied={{
             check: replied.check,

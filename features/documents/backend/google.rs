@@ -1,6 +1,10 @@
 //! Google, as Documents talks to it: signing a DSP's account in, and the Drive calls it makes
 //! with that account. Fixture mode answers in-process, so previews and tests never reach Google.
+#[path = "transport.rs"]
+pub(super) mod transport;
+use super::grant::{Admission, Grant};
 use crate::api::types::PickerKeys;
+use dispatch_core::State;
 use dispatch_core::{
     Error, Result,
     foundation::{
@@ -10,6 +14,7 @@ use dispatch_core::{
 };
 use serde::Deserialize;
 use serde_json::json;
+use std::sync::Arc;
 #[cfg(test)]
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -25,7 +30,6 @@ const TOKEN: &str = "https://oauth2.googleapis.com/token";
 const REVOKE: &str = "https://oauth2.googleapis.com/revoke";
 const USERINFO: &str = "https://openidconnect.googleapis.com/v1/userinfo";
 pub(super) const FILES: &str = "https://www.googleapis.com/drive/v3/files";
-/// Only the files Dispatch makes or is given: Google asks no review for it.
 /// Everything in the account's Drive: what's in the DSP's folder, whoever made it, and what
 /// the team adds from elsewhere.
 const DRIVE: &str = "https://www.googleapis.com/auth/drive";
@@ -50,6 +54,66 @@ pub(super) static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .build()
         .expect("the TLS backend is built in")
 });
+
+/// Grant-bound clients never send a hidden redirect or protocol retry.
+pub(super) static DRIVE_HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .build()
+        .expect("the TLS backend is built in")
+});
+
+/// Existing-grant operations can only be constructed with their captured owner.
+pub(super) struct Connected {
+    pub(super) google: Google,
+    pub(super) admission: Admission,
+}
+impl Connected {
+    pub fn new(state: &Arc<State>, owner: &Grant) -> Result<Self> {
+        Ok(Self {
+            google: Google::of(&state.config)?,
+            admission: Admission::new(state, owner),
+        })
+    }
+    pub(super) async fn response(
+        &self,
+        request: reqwest::RequestBuilder,
+        policy: transport::Policy,
+    ) -> Result<reqwest::Response> {
+        transport::response(&self.admission, request, policy).await
+    }
+    pub(super) async fn send<T: for<'de> Deserialize<'de>>(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> Result<T> {
+        read(self.response(request, transport::Policy::Ordinary).await?).await
+    }
+    /// A fresh access token for the account. One Google won't renew means the owner removed
+    /// Dispatch, or the account is gone: the connection is broken until someone reconnects.
+    pub async fn access(&self, refresh: &str) -> Result<Access> {
+        let client = match &self.google {
+            Google::Fixture => {
+                self.admission.check().await?;
+                return fixture_access(refresh);
+            }
+            Google::Live(client) => client,
+        };
+        let tokens: Tokens = self
+            .send(DRIVE_HTTP.post(TOKEN).form(&[
+                ("client_id", client.id.as_str()),
+                ("client_secret", client.secret.as_str()),
+                ("refresh_token", refresh),
+                ("grant_type", "refresh_token"),
+            ]))
+            .await?;
+        Ok(Access {
+            token: tokens.access_token,
+            lasts: Duration::from_secs(tokens.expires_in.unwrap_or(3600)),
+        })
+    }
+}
 
 /// The Google account a sign-in proved, and whether a Google Workspace holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,6 +140,27 @@ pub struct Client {
     id: String,
     secret: String,
     picker: Option<(String, String)>,
+}
+impl Client {
+    /// Trades the code Google sent the browser back to `origin` with for the account's tokens.
+    async fn tokens(&self, origin: &str, code: &str, verifier: &str) -> Result<Tokens> {
+        let back = format!("{origin}{RETURN_PATH}");
+        let fields = [
+            ("client_id", self.id.as_str()),
+            ("client_secret", self.secret.as_str()),
+            ("code", code),
+            ("code_verifier", verifier),
+            ("grant_type", "authorization_code"),
+            ("redirect_uri", back.as_str()),
+        ];
+        // A code Google no longer honors was used already, or waited too long.
+        send(HTTP.post(TOKEN).form(&fields))
+            .await
+            .map_err(|error| match error.code.as_str() {
+                "google_connection_broken" => Error::new("documents_connect_expired", 409),
+                _ => error,
+            })
+    }
 }
 static CLIENT: OnceLock<Option<Client>> = OnceLock::new();
 /// This server's Google sign-in client, read once from the settings Documents declares:
@@ -210,23 +295,7 @@ impl Google {
             Self::Fixture => return fixture_grant(code).map(|granted| granted.account.email),
             Self::Live(client) => client,
         };
-        let back = format!("{origin}{RETURN_PATH}");
-        let tokens: Tokens = form(
-            TOKEN,
-            &[
-                ("client_id", client.id.as_str()),
-                ("client_secret", client.secret.as_str()),
-                ("code", code),
-                ("code_verifier", verifier),
-                ("grant_type", "authorization_code"),
-                ("redirect_uri", back.as_str()),
-            ],
-        )
-        .await
-        .map_err(|error| match error.code.as_str() {
-            "google_connection_broken" => Error::new("documents_connect_expired", 409),
-            _ => error,
-        })?;
+        let tokens = client.tokens(origin, code, verifier).await?;
         let profile: Result<Profile> =
             send(HTTP.get(USERINFO).bearer_auth(&tokens.access_token)).await;
         let _ = HTTP
@@ -252,24 +321,7 @@ impl Google {
             }
             Self::Live(client) => client,
         };
-        let back = format!("{origin}{RETURN_PATH}");
-        // A code Google no longer honors was used already, or waited too long.
-        let tokens: Tokens = form(
-            TOKEN,
-            &[
-                ("client_id", client.id.as_str()),
-                ("client_secret", client.secret.as_str()),
-                ("code", code),
-                ("code_verifier", verifier),
-                ("grant_type", "authorization_code"),
-                ("redirect_uri", back.as_str()),
-            ],
-        )
-        .await
-        .map_err(|error| match error.code.as_str() {
-            "google_connection_broken" => Error::new("documents_connect_expired", 409),
-            _ => error,
-        })?;
+        let tokens = client.tokens(origin, code, verifier).await?;
         let access = tokens.access_token;
         let Some(refresh) = tokens.refresh_token else {
             return Err(Error::new("google_sign_in_failed", 502));
@@ -293,32 +345,21 @@ impl Google {
             access,
         })
     }
-    /// A fresh access token for the account. One Google won't renew means the owner removed
-    /// Dispatch, or the account is gone: the connection is broken until someone reconnects.
-    pub async fn access(&self, refresh: &str) -> Result<Access> {
-        let client = match self {
-            Self::Fixture => return fixture_access(refresh),
-            Self::Live(client) => client,
-        };
-        let tokens: Tokens = form(
-            TOKEN,
-            &[
-                ("client_id", client.id.as_str()),
-                ("client_secret", client.secret.as_str()),
-                ("refresh_token", refresh),
-                ("grant_type", "refresh_token"),
-            ],
-        )
-        .await?;
-        Ok(Access {
-            token: tokens.access_token,
-            lasts: Duration::from_secs(tokens.expires_in.unwrap_or(3600)),
-        })
-    }
     /// Makes a folder at the top of the account's Drive and answers its ID. Fixture mode's
     /// account then holds files elsewhere in its Drive, as an account does.
     pub async fn create_folder(&self, access: &str, name: &str) -> Result<String> {
-        let id = self.create(access, name, FOLDER, None).await?.id;
+        // This prospective token has no persisted Grant yet. Only connection setup uses it.
+        let id = if let Self::Fixture = self {
+            let id = format!("fixture-{}", crypto::hex(&crypto::random::<8>()?));
+            super::drive::fixture::fixture(access, |drive| drive.create(id, name, FOLDER, None))?.id
+        } else {
+            let made: super::drive::Item = send(HTTP.post(FILES)
+                .bearer_auth(access)
+                .query(&[("fields", super::drive::FIELDS)])
+                .json(&json!({"name": name, "mimeType": FOLDER, "parents": [], "writersCanShare": false})))
+                .await?;
+            made.id
+        };
         if let Self::Fixture = self {
             super::drive::fixture_elsewhere(access)?;
         }
@@ -349,10 +390,7 @@ impl Google {
             let _ = HTTP.post(REVOKE).form(&[("token", refresh)]).timed().await;
         }
         #[cfg(test)]
-        REVOKED
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(refresh.to_owned());
+        super::lock(&REVOKED).insert(refresh.to_owned());
     }
 }
 
@@ -413,10 +451,7 @@ static ON_RENEWAL: LazyLock<Mutex<BTreeMap<String, OnRenewal>>> = LazyLock::new(
 type OnRenewal = Box<dyn FnOnce() + Send>;
 #[cfg(test)]
 pub fn fixture_on_renewal(refresh: &str, then: impl FnOnce() + Send + 'static) {
-    ON_RENEWAL
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(refresh.to_owned(), Box::new(then));
+    super::lock(&ON_RENEWAL).insert(refresh.to_owned(), Box::new(then));
 }
 /// What a test has a sign-in wait for once fixture mode's Google has traded the code `code`
 /// for tokens: as the sign-in holding there while another DSP is deleted.
@@ -426,17 +461,11 @@ static ON_EXCHANGE: LazyLock<Mutex<BTreeMap<String, Held>>> = LazyLock::new(Defa
 type Held = std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
 #[cfg(test)]
 pub fn fixture_on_exchange(code: &str, hold: impl Future<Output = ()> + Send + 'static) {
-    ON_EXCHANGE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(code.to_owned(), Box::pin(hold));
+    super::lock(&ON_EXCHANGE).insert(code.to_owned(), Box::pin(hold));
 }
 #[cfg(test)]
 async fn fixture_exchanged(code: &str) {
-    let hold = ON_EXCHANGE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .remove(code);
+    let hold = super::lock(&ON_EXCHANGE).remove(code);
     if let Some(hold) = hold {
         hold.await;
     }
@@ -446,17 +475,11 @@ async fn fixture_exchanged(code: &str) {
 static REVOKED: LazyLock<Mutex<BTreeSet<String>>> = LazyLock::new(Default::default);
 #[cfg(test)]
 pub fn revoked(refresh: &str) -> bool {
-    REVOKED
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .contains(refresh)
+    super::lock(&REVOKED).contains(refresh)
 }
 #[cfg(test)]
 fn fixture_renewed(refresh: &str) {
-    let then = ON_RENEWAL
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .remove(refresh);
+    let then = super::lock(&ON_RENEWAL).remove(refresh);
     if let Some(then) = then {
         then();
     }
@@ -502,9 +525,6 @@ impl Refusal {
 
 pub(super) fn unreachable(_: reqwest::Error) -> Error {
     Error::new("google_unreachable", 502)
-}
-async fn form<T: for<'de> Deserialize<'de>>(url: &str, fields: &[(&str, &str)]) -> Result<T> {
-    send(HTTP.post(url).form(fields)).await
 }
 pub(super) async fn send<T: for<'de> Deserialize<'de>>(
     request: reqwest::RequestBuilder,

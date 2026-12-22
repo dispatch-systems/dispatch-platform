@@ -3,7 +3,7 @@ import { ClipboardCheck } from 'lucide-react';
 import type { DspView } from '../../../core/accounts/api/index.js';
 import { begins } from '../../../core/shell/frontend/runtime/data-policy.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
-import type { FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
+import { sizesUpTo, type FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
 
 declare module '../../../core/shell/frontend/runtime/slots.js' {
   interface DspPages {
@@ -37,6 +37,18 @@ export const feature: FrontendFeature = {
       prefetch: ({ view, warm }) => {
         if (can(view, 'dvic.view')) warm(['/api/dsp/dvic/status']);
       },
+    },
+  ],
+  // Who was short on the latest collected day, for each member's Home page.
+  widgets: [
+    {
+      id: 'dvic.latest',
+      label: 'Latest DVIC',
+      icon: ClipboardCheck,
+      sizes: sizesUpTo({ columns: 4, rows: 4 }, { columns: 2, rows: 2 }),
+      permission: ({ view }) => can(view, 'dvic.view'),
+      part: 'dvic.day',
+      load: () => import('./widgets/LatestDvicWidget.js').then((module) => module.LatestDvicWidget),
     },
   ],
   platformSlots: () => import('./platform-slots.js'),

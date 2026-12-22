@@ -5,6 +5,7 @@ import type {
   Evidence,
   GivenRole,
   IdLink,
+  LeftCounts,
   Person,
   PersonEvent,
   PersonId,
@@ -18,6 +19,11 @@ import {
   peopleSources,
   personTitles,
 } from '../../../core/manifest/api/generated/people-data.js';
+import {
+  privatePeopleKinds,
+  privatePeopleSources,
+  peopleOrder,
+} from '../../../core/shell/frontend/runtime/people.js';
 
 /** How each role reads: its name, the name of its filter, and its colour. */
 export const roles: Record<PersonRole, { label: string; filter: string; tone: string }> = {
@@ -31,8 +37,7 @@ export const roles: Record<PersonRole, { label: string; filter: string; tone: st
 export const left = (person: Pick<Person, 'role'>) =>
   person.role === 'former' || person.role === 'offboarded';
 /** How a title is named: "OPs Manager". */
-export const titleLabel = (title: PersonTitle) =>
-  personTitles.find((t) => t.id === title)?.label ?? title;
+const titleLabel = (title: PersonTitle) => personTitles.find((t) => t.id === title)?.label ?? title;
 /** Every role someone may give a person, in the order offered: the roles, then the titles. */
 export const givenRoles: { id: GivenRole; label: string }[] = [
   ...(['driver', 'helper', 'offboarded'] as const).map((id) => ({ id, label: roles[id].label })),
@@ -54,18 +59,24 @@ export const peopleFilters: [PeopleFilter, string][] = [
   ]),
   ['missing', 'Not in every system'],
 ];
+/** Whether a filter shows those who have left, whom the page doesn't open with. */
+export const showsLeft = (filter: PeopleFilter): filter is keyof LeftCounts =>
+  filter === 'former' || filter === 'offboarded';
 /** Whether a source has an ID for someone. */
 export const knows = (person: Person, source: PeopleSource) =>
   person.ids.some((id) => id.source === source);
 /** Drivers and helpers belong in every source; anyone else only where they are. */
 export const working = (person: Person) => person.role === 'driver' || person.role === 'helper';
+/** The sources a driver or helper belongs in that lack them: none an optional source is. */
+export const lacking = (person: Person, sources: readonly PeopleSource[]) =>
+  working(person) ? sources.filter((s) => !optional(s) && !knows(person, s)) : [];
 /** Whether a filter shows someone: someone who has left shows only under Inactive or Offboarded. */
 export function shows(filter: PeopleFilter, person: Person, sources: readonly PeopleSource[]) {
   switch (filter) {
     case 'all':
       return !left(person);
     case 'missing':
-      return working(person) && sources.some((source) => !knows(person, source));
+      return lacking(person, sources).length > 0;
     default:
       return person.role === filter;
   }
@@ -83,13 +94,20 @@ export const links: Record<IdLink, { label: string; joined: string }> = {
 };
 
 /** Every source of IDs, in their order, as their owners declare them. */
-export const sourceKinds: readonly PeopleSource[] = peopleSources.map((source) => source.id);
+export const sourceKinds = (): readonly PeopleSource[] =>
+  peopleOrder([...peopleSources, ...privatePeopleSources]).map(
+    (source) => source.id as PeopleSource,
+  );
+/** Whether drivers needn't be in a source, as the DSP's logins: none lacks them there. */
+export const optional = (source: PeopleSource) =>
+  [...peopleSources, ...privatePeopleSources].some((s) => s.id === source && s.optional === true);
 /** How a source is named: "Paycom". */
 export const sourceLabel = (source: PeopleSource) =>
-  peopleSources.find((s) => s.id === source)?.label ?? source;
+  [...peopleSources, ...privatePeopleSources].find((s) => s.id === source)?.label ?? source;
 
 /** A kind of collected data as its feature declares it: its label, unit and icon. */
-export const dataKind = (data: PeopleKind) => peopleKinds.find((kind) => kind.id === data);
+export const dataKind = (data: PeopleKind) =>
+  [...peopleKinds, ...privatePeopleKinds].find((kind) => kind.id === data);
 /** How a kind of collected data is named. */
 export const dataLabel = (data: PeopleKind) => dataKind(data)?.label ?? data;
 /** How much of one kind of data a person has, in its own unit. */
@@ -151,9 +169,16 @@ export function day(date: string, today: string) {
 
 /** The same tone for a code everywhere it appears. */
 export const toneOf = (code: string) => [...code].reduce((sum, c) => sum + c.charCodeAt(0), 0) % 4;
+/** An ID as a message names it: a login by its name, any other by its source and shortened ID. */
+export const idText = (id: PersonId) =>
+  optional(id.source)
+    ? `${sourceLabel(id.source)} login ${id.name}`
+    : `${sourceLabel(id.source)} ID ${shortId(id)}`;
 /** Long IDs, as Amazon's transporter IDs, by their start and end, which tell them apart. */
 export const shortId = (id: PersonId) =>
-  id.id.length > 12 ? `${id.id.slice(0, 4)}…${id.id.slice(-4)}` : id.id;
+  // A login's ID means nothing to whoever reads it: its name does.
+  (optional(id.source) && id.name) ||
+  (id.id.length > 12 ? `${id.id.slice(0, 4)}…${id.id.slice(-4)}` : id.id);
 
 /**
  * The first name another source knows someone by, when it differs from the name shown, which

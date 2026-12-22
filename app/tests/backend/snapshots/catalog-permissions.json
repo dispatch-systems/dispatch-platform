@@ -22,7 +22,7 @@
     ["roles.manage", "Manage Roles"],
     ["settings.manage", "Manage DSP Settings"],
     ["connections.manage", "Manage DSP Connections"],
-    ["communications.use", "Use Communications"],
+    ["communications.use", "Use Dispatch Phone"],
     ["daily_performance.view", "View Daily Performance"],
     ["daily_performance.collect", "Collect Daily Performance"],
     ["daily_performance.manage", "Manage Daily Performance"],
@@ -30,7 +30,15 @@
     ["slack.manage", "Manage Slack"],
     ["vans.collect", "Collect Vans"],
     ["live_route_data.manage", "Manage Live Route Data"],
-    ["phones.manage", "Manage Phones"]
+    ["phones.manage", "Manage Phones"],
+    ["cjf87gqd_hr_line.use", "Use HR Line"],
+    ["conduct.use", "Use Conduct"],
+    ["conduct.manage", "Manage Conduct"],
+    ["cjf87gqd_hr_line.phones", "Manage HR Line Phones"],
+    ["shifts.collect", "Collect Schedules"],
+    ["automations.view", "View Automations"],
+    ["automations.manage", "Create and change automations"],
+    ["games.play", "Play Games"]
   ],
   "implied": [
     ["timecard.manage", "timecard.view"],
@@ -43,7 +51,9 @@
     ["weekly_scorecard.collect", "weekly_scorecard.view"],
     ["weekly_scorecard.manage", "weekly_scorecard.view"],
     ["daily_performance.collect", "daily_performance.view"],
-    ["daily_performance.manage", "daily_performance.view"]
+    ["daily_performance.manage", "daily_performance.view"],
+    ["automations.manage", "automations.view"],
+    ["conduct.manage", "conduct.use"]
   ],
   "groups": [
     ["Team", ["members.invite", "members.manage", "roles.manage"]],

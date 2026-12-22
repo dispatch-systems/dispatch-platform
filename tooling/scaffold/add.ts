@@ -1,4 +1,6 @@
-import { renderFeature, settingsNote, showing } from './new-feature.js';
+import path from 'node:path';
+import { featureDirectory, featureLocations } from '../shared/features.js';
+import { renderFeature, settingsNote, shipping, showing } from './new-feature.js';
 import { UsageError, names, parseArguments } from './common.js';
 import { exists, features, collectors, files, pageOf, peopleSources, read } from './repository.js';
 import { format, formatRust, type Plan } from './plan.js';
@@ -27,6 +29,8 @@ export const usage = `Usage: dispatchdev add <piece> --to <feature> [options]
   sidebar <pages>     a sidebar of its own pages, as entries,history: its item in a DSP's
                       sidebar opens their list in place of the app's
   tab-of <feature>    a tab of another feature's page
+  widget <name>       a widget a member adds to their Home page, as late_das: its id
+                      <feature>.<name>, at every size to four by four
   settings            a section of a DSP's Settings, on a page of its own, that its backend
                       declares and reads: for those who manage it
   api                 api/ with one endpoint behind the view permission
@@ -36,6 +40,7 @@ export const usage = `Usage: dispatchdev add <piece> --to <feature> [options]
                       offers: its contract crate in contract/, what fulfils it, and a test
   --shown             with contract, one a page shows: its name and the permission that shows
                       what it keeps, the feature's view, which offered(<name>) reads
+  --part <id>         with widget, the part of the feature it goes with: off or hidden with it
   --icon <name>       its page's icon, from lucide-react
   --dry-run           print what it would write and change nothing
   --json              print what it made, or would make, as JSON
@@ -50,13 +55,14 @@ const PIECES: Record<string, { valued: boolean; readme: string; uses: string[] }
   page: { valued: false, readme: 'Page', uses: ['view'] },
   sidebar: { valued: true, readme: 'Sidebar', uses: ['view'] },
   'tab-of': { valued: true, readme: 'Tab', uses: [] },
+  widget: { valued: true, readme: 'Widget', uses: ['view'] },
   settings: { valued: false, readme: 'Settings', uses: ['manage'] },
   api: { valued: false, readme: 'API', uses: ['view'] },
   people: { valued: true, readme: 'People', uses: [] },
   contract: { valued: true, readme: 'Exposed', uses: [] },
 };
 const FLAGS = ['dry-run', 'shown'];
-const OPTIONS = ['to', 'table', 'icon', 'out', 'root'];
+const OPTIONS = ['to', 'table', 'icon', 'part', 'out', 'root'];
 
 export async function planAdd(root: string, argv: string[]) {
   const args = parseArguments(argv, FLAGS, OPTIONS);
@@ -71,8 +77,18 @@ export async function planAdd(root: string, argv: string[]) {
     throw new UsageError('--shown is what a page shows of a contract: add contract <name> --shown');
   if (!features(root).includes(name))
     throw new UsageError(`--to names a feature, and ${name} is none`);
-  const dir = `features/${name}`;
-  if (piece === 'api' && exists(root, `${dir}/api`))
+  const dir = featureDirectory(root, name);
+  const custom = featureLocations(root).find((feature) => feature.name === name)?.owner;
+  if (custom && piece === 'contract')
+    throw new UsageError('Custom features cannot expose contracts');
+  // Generated private metadata exists before a custom feature declares any API source.
+  const api = `${dir}/api`;
+  if (
+    piece === 'api' &&
+    files(root, api, /./).some(
+      (file) => file !== `${api}/generated` && !file.startsWith(`${api}/generated/`),
+    )
+  )
     throw new UsageError(`${name} has api/ already: add its endpoints there`);
   if (piece === 'page' && pageOf(root, name))
     throw new UsageError(`${name} has a page already: add a tab of it with add tab-of ${name}`);
@@ -111,16 +127,21 @@ export async function planAdd(root: string, argv: string[]) {
         `${name} retired ${permission}, which the ${piece} would use: add it by hand`,
       );
   }
+  if (
+    piece === 'widget' &&
+    exists(root, frontend) &&
+    read(root, frontend).includes(`'${name}.${value!}'`)
+  )
+    throw new UsageError(`${name} has the widget ${name}.${value!} already`);
   if (piece === 'tab-of' && value === name)
     throw new UsageError(`A tab of ${name}'s own page is one of its own tabs: add it there`);
+  // What each feature uses and keeps, as `dispatchdev generate` last mapped it.
+  const map = JSON.parse(read(root, 'app/generated/features.json')) as Record<
+    string,
+    { collectors: string[]; depends_on: string[]; tables: Record<string, string[]> }
+  >;
   // Its people's table, by the database the feature keeps it in.
-  const tables =
-    (
-      JSON.parse(read(root, 'app/generated/features.json')) as Record<
-        string,
-        { tables: Record<string, string[]> }
-      >
-    )[name]?.tables ?? {};
+  const tables = map[name]?.tables ?? {};
   const table = args.options.get('table');
   const database = Object.entries(tables).find(([, list]) => table && list.includes(table))?.[0];
   if (
@@ -132,8 +153,9 @@ export async function planAdd(root: string, argv: string[]) {
         ? `${table} is in ${name}'s own database: connect its people by hand`
         : `--table names one of ${name}'s tables: ${Object.values(tables).flat().join(', ') || 'it has none'}`,
     );
-  const label = /\b(?:optional|mandatory)\(\s*"[^"]+",\s*"([^"]+)"/.exec(manifest)?.[1];
-  const { pascal, slug } = names(name);
+  const label = /\b(?:optional|mandatory|custom)\(\s*"[^"]+",\s*"([^"]+)"/.exec(manifest)?.[1];
+  const { pascal } = names(custom ? `dsp_${name}` : name);
+  const slug = name.replaceAll('_', '-');
   // Its sidebar takes the feature's id, which its page of that id, with a parent, can't share.
   if (had && !joins && had.id === slug)
     throw new UsageError(
@@ -150,6 +172,7 @@ export async function planAdd(root: string, argv: string[]) {
       ...(value ? [value] : []),
       ...(piece === 'people' ? ['--tables', database!, '--table', table!] : []),
       ...(args.options.has('icon') ? ['--icon', args.options.get('icon')!] : []),
+      ...(args.options.has('part') ? ['--part', args.options.get('part')!] : []),
       ...(shown ? ['--shown'] : []),
     ],
     true,
@@ -157,18 +180,14 @@ export async function planAdd(root: string, argv: string[]) {
   const plan: Plan = { files: new Map(), changes: new Map(), notes: [] };
   const left: string[] = [];
   // A new feature's own storage and first migration, which a piece added to one never needs.
-  const own = /\/(backend\/storage\.rs|tests\/backend\/(storage|feature)\.rs|migrations\/.*)$/;
-  // A browser test only for a piece with a screen of its own.
-  const screen = ['page', 'sidebar', 'tab-of'].includes(piece!);
-  const wanted = [...rendered.files].filter(
-    ([file]) => !own.test(file) && (screen || !file.includes('/tests/browser/')),
-  );
+  const own = /\/(backend\/storage\.rs|tests\/backend\/storage\.rs|migrations\/.*)$/;
+  const wanted = [...rendered.files].filter(([file]) => !own.test(file));
   const wrote = (file: string) => exists(root, file) || wanted.some(([each]) => each === file);
   const fresh = new Set(wanted.map(([file]) => file).filter((file) => !exists(root, file)));
   // What only the piece writes, as its screen or its people, is new: one there is the
   // feature's own, which the piece won't wire in its place.
   const merges =
-    /\/(feature\.rs|frontend\/feature\.ts|Cargo\.toml|mod\.rs|routes\.txt|README\.md|frontend\/index\.ts|frontend\/platform-slots\.ts|[^/]+\.spec\.ts)$/;
+    /\/(feature\.rs|frontend\/feature\.ts|Cargo\.toml|mod\.rs|routes\.txt|README\.md|frontend\/index\.ts|[^/]+\.spec\.ts)$/;
   const there = wanted
     .map(([file]) => file)
     .filter((file) => !fresh.has(file) && !merges.test(file));
@@ -237,7 +256,6 @@ export async function planAdd(root: string, argv: string[]) {
         .split('\n')
         .filter((line) => line.startsWith('export ') && !current.includes(line))
         .reduce((text, line) => `${text.trimEnd()}\n${line}\n`, current);
-    else if (file.endsWith('/platform-slots.ts')) continue;
     else if (file.endsWith('.spec.ts'))
       merged = `${mergeImports(current, content).trimEnd()}\n${content.slice(content.search(/\ntest\(/)).trimEnd()}\n`;
     else continue;
@@ -248,46 +266,45 @@ export async function planAdd(root: string, argv: string[]) {
   const site = peopleSources(root).find((source) => source.id === value)?.site;
   if (piece === 'people' && site) installing(root, plan, dir, { collector: site });
   if (shown) await showing(root, plan, value!);
+  if (piece === 'widget') await shipping(root, plan, `${name}.${value!}`);
   // The test a contract or settings brings installs the feature with what it uses: the
   // collectors and features the feature map says it uses, what its other tests install, however
-  // they name it, and what its manifest, as the piece leaves it, depends on.
+  // they name it, and what its manifest, as the piece leaves it, depends on. A feature among them
+  // brings what it uses in turn, all the way down, as the registry wants each registered; what
+  // the feature doesn't declare itself is a dependency of its tests alone.
   const tested = ({ contract: 'exposed', settings: 'settings' } as Record<string, string>)[piece!];
   if (tested) {
     const now = (file: string) => plan.changes.get(file) ?? read(root, file);
-    const used = new Map<string, 'collector' | 'feature'>();
-    const kindOf = (each: string) =>
-      exists(root, `collectors/${each}/collector.rs`)
-        ? 'collector'
-        : each !== name && exists(root, `features/${each}/feature.rs`)
-          ? 'feature'
-          : undefined;
-    const mapped = (
-      JSON.parse(read(root, 'app/generated/features.json')) as Record<
-        string,
-        { collectors: string[]; depends_on: string[] }
-      >
-    )[name];
-    for (const each of [...(mapped?.collectors ?? []), ...(mapped?.depends_on ?? [])]) {
-      const kind = kindOf(each);
-      if (kind) used.set(each, kind);
-    }
+    const used = new Map<string, { kind: 'collector' | 'feature'; at: string }>();
+    const use = (each: string) => {
+      if (used.has(each)) return;
+      if (exists(root, `collectors/${each}/collector.rs`))
+        used.set(each, { kind: 'collector', at: `collectors/${each}` });
+      else if (each !== name && exists(root, `${featureDirectory(root, each)}/feature.rs`)) {
+        used.set(each, { kind: 'feature', at: featureDirectory(root, each) });
+        [...(map[each]?.collectors ?? []), ...(map[each]?.depends_on ?? [])].forEach(use);
+      }
+    };
+    [...(map[name]?.collectors ?? []), ...(map[name]?.depends_on ?? [])].forEach(use);
     for (const file of files(root, dir, /\.rs$/))
       for (const [, collectors, features] of now(file).matchAll(
         /::install\(\s*&\[([^\]]*)\],\s*&\[([^\]]*)\]/g,
       ))
         for (const [, each] of `${collectors} ${features}`.matchAll(
           /&(?:dispatch_)?(\w+)::(?:COLLECTOR|FEATURE)\b/g,
-        )) {
-          const kind = kindOf(each!);
-          if (kind) used.set(each!, kind);
-        }
+        ))
+          use(each!);
     const declared = /\bdepends_on:\s*&\[([^\]]*)\]/.exec(now(`${dir}/feature.rs`))?.[1] ?? '';
-    for (const [, each] of declared.matchAll(/"([^"]+)"/g)) {
-      const kind = kindOf(each!);
-      if (kind) used.set(each!, kind);
-    }
-    for (const [each, kind] of used)
+    for (const [, each] of declared.matchAll(/"([^"]+)"/g)) use(each!);
+    for (const [each, { kind }] of used)
       installing(root, plan, dir, { [kind]: each }, `${dir}/tests/backend/${tested}.rs`);
+    const cargo = `${dir}/Cargo.toml`;
+    const crates = [...used.values()].map(({ at }) => {
+      const crate = /^name = "([^"]+)"$/m.exec(read(root, `${at}/Cargo.toml`))![1];
+      return `${crate} = { path = "${path.posix.relative(dir, at)}" }`;
+    });
+    const merged = mergeToml(now(cargo), `[dev-dependencies]\n${crates.join('\n')}\n`);
+    if (merged !== now(cargo)) plan.changes.set(cargo, merged);
   }
   if (piece === 'settings') plan.notes.push(settingsNote(name, slug));
   if (joins)
@@ -295,41 +312,6 @@ export async function planAdd(root: string, argv: string[]) {
       `Its page ${joins.label} is under its sidebar now, with the pages added: a test opening it ` +
         "from the app's sidebar opens the sidebar first.",
     );
-  // A test a generator stamped that only restates a manifest alone, with no permission, goes
-  // once the piece gives it one, with its module; and so does the empty backend/ a manifest
-  // alone keeps, which a piece with an API or a screen doesn't need. A test or a module the
-  // author wrote into stays: only the stamped assertion goes from a test of theirs.
-  const stamped = `${dir}/tests/backend/feature.rs`;
-  const declared = '#[cfg(test)]\n#[path = "tests/backend/feature.rs"]\nmod tests;\n';
-  const assertion = /^\s*assert!\(FEATURE\.permissions\.is_empty\(\)\);\n/m;
-  const rust = plan.changes.get(`${dir}/feature.rs`);
-  const test = exists(root, stamped) ? read(root, stamped) : '';
-  if (rust && assertion.test(test) && !/\bperm\(/.test(manifest) && /\bperm\(/.test(rust)) {
-    const alone = test.match(/#\[test\]/g)?.length === 1;
-    if (!alone || !rust.includes(declared)) {
-      plan.changes.set(stamped, test.replace(assertion, ''));
-      plan.notes.push(`${stamped} no longer asserts the feature has no permissions.`);
-    } else {
-      let grown = rust.replace(`\n${declared}`, '').replace(declared, '');
-      const removed = [stamped];
-      const backend = files(root, `${dir}/backend`, /./);
-      const writesBackend = [...plan.files.keys()].some((file) =>
-        file.startsWith(`${dir}/backend/`),
-      );
-      // Only comments and blank lines: the module the generator stamped, holding nothing.
-      const empty = (file: string) =>
-        read(root, file)
-          .split('\n')
-          .every((line) => !line.trim() || line.trim().startsWith('//'));
-      if (backend.length === 1 && !writesBackend && empty(backend[0]!)) {
-        removed.push(backend[0]!);
-        grown = grown.replace(/^mod backend;\n/m, '');
-      }
-      plan.changes.set(`${dir}/feature.rs`, grown);
-      plan.removed = removed;
-      plan.notes.push(`${stamped} restated the manifest it had alone: write its first real test.`);
-    }
-  }
   // Its Rust as rustfmt leaves it: the files it writes together, and each it changes alone,
   // since that file's modules aren't beside it.
   formatRust(plan);

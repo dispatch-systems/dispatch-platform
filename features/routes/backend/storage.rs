@@ -3,6 +3,8 @@ mod commands;
 mod reads;
 mod reprocess;
 
+pub(super) use commands::stage_prepared_routes_start;
+
 use super::{
     maintenance,
     shaping::{PreparedItinerary, gunzip},
@@ -13,6 +15,7 @@ use crate::api::types::{
 };
 use dispatch_core::{
     Error, Result,
+    accounts::Asker,
     collection::registry::AddedStorage,
     db::{Db, DspLease, Kind, Store, migrations::add_column, s},
     ensure,
@@ -21,7 +24,8 @@ use dispatch_cortex::{
     self as cortex,
     discovery::Scope,
     routes::{
-        Capture, Collection, ItineraryCapture, MAX_CAPTURE_BYTES, Mode, add_capture_bytes, listed,
+        Capture, Collection, Detail, ItineraryCapture, MAX_CAPTURE_BYTES, Mode, add_capture_bytes,
+        listed,
     },
 };
 use serde_json::{Value, json};
@@ -63,6 +67,20 @@ pub(crate) fn add_work_phone(db: &Db) -> Result<()> {
     db.0.execute_batch(include_str!(
         "../migrations/routedata/0010_itinerary_work_phone.sql"
     ))?;
+    Ok(())
+}
+/// Migration 13: a day may be marked as one without its delivered and picked-up task rows,
+/// its itineraries' tasks then read from the responses kept whole in `route_raw`, which hold
+/// every one. A day stored before this stays unmarked, and reads from its rows. With it, the
+/// lookup that finds a package on a marked day, and an index no read used dropped.
+pub(crate) fn add_old_days(db: &Db) -> Result<()> {
+    add_column(
+        db,
+        "route_publications",
+        "tasks_pruned",
+        "INTEGER NOT NULL DEFAULT 0 CHECK (tasks_pruned IN (0, 1))",
+    )?;
+    db.0.execute_batch(include_str!("../migrations/routedata/0013_old_days.sql"))?;
     Ok(())
 }
 /// Live route data's migration 2: each itinerary keeps its work phone, as in historical route
@@ -111,7 +129,7 @@ pub trait RoutesStore {
     fn enqueue_routes(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         day: Option<&str>,
         mode: Mode,
@@ -119,19 +137,11 @@ pub trait RoutesStore {
     ) -> Result<Value>;
     fn routes_schedule_ready(&self, id: &str) -> Result<()>;
     fn routes_jobs(&self, id: &str, mode: Mode) -> Result<Vec<(String, Value)>>;
-    fn stage_routes_start(
-        &self,
-        id: &str,
-        job: &str,
-        lists: &Capture,
-        itineraries: usize,
-    ) -> Result<Staged>;
-    fn stage_routes(&self, id: &str, job: &str, capture: Capture) -> Result<Staged>;
-    fn stage_routes_itinerary(
+    fn stage_routes_itineraries(
         &self,
         id: &str,
         staged: &Staged,
-        itinerary: &PreparedItinerary,
+        itineraries: &[PreparedItinerary],
     ) -> Result<()>;
     fn publish_routes(&self, id: &str, job: &str, staged: &Staged) -> Result<bool>;
     fn expire_routes(&self, id: &str) -> Result<usize>;
@@ -160,7 +170,7 @@ impl RoutesStore for Store {
     fn enqueue_routes(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         day: Option<&str>,
         mode: Mode,
@@ -174,25 +184,13 @@ impl RoutesStore for Store {
     fn routes_jobs(&self, id: &str, mode: Mode) -> Result<Vec<(String, Value)>> {
         commands::routes_jobs(self, id, mode)
     }
-    fn stage_routes_start(
-        &self,
-        id: &str,
-        job: &str,
-        lists: &Capture,
-        itineraries: usize,
-    ) -> Result<Staged> {
-        commands::stage_routes_start(self, id, job, lists, itineraries)
-    }
-    fn stage_routes(&self, id: &str, job: &str, capture: Capture) -> Result<Staged> {
-        commands::stage_routes(self, id, job, capture)
-    }
-    fn stage_routes_itinerary(
+    fn stage_routes_itineraries(
         &self,
         id: &str,
         staged: &Staged,
-        itinerary: &PreparedItinerary,
+        itineraries: &[PreparedItinerary],
     ) -> Result<()> {
-        commands::stage_routes_itinerary(self, id, staged, itinerary)
+        commands::stage_routes_itineraries(self, id, staged, itineraries)
     }
     fn publish_routes(&self, id: &str, job: &str, staged: &Staged) -> Result<bool> {
         commands::publish_routes(self, id, job, staged)
@@ -227,6 +225,14 @@ impl RoutesStore for Store {
 
 /// A publication's capture as it was collected, from its stored responses.
 pub(super) fn stored_capture(db: &Db, row: &Value) -> Result<Capture> {
+    stored(db, row, None)
+}
+/// A publication's capture holding of its itineraries only `itinerary`, when the day lists it:
+/// its lists and that one response, for a read of one driver's day that needs no other's.
+pub(super) fn stored_itinerary(db: &Db, row: &Value, itinerary: &str) -> Result<Capture> {
+    stored(db, row, Some(itinerary))
+}
+fn stored(db: &Db, row: &Value, only: Option<&str>) -> Result<Capture> {
     let publication = s(row, "id");
     let declared: i64 = db.0.query_row(
         "SELECT COALESCE(SUM(raw_bytes),0) FROM route_raw WHERE publication_id=?",
@@ -259,21 +265,27 @@ pub(super) fn stored_capture(db: &Db, row: &Value) -> Result<Capture> {
     };
     let summaries: Value = serde_json::from_str(&blob("summaries")?)?;
     let route_summaries: Value = serde_json::from_str(&blob("route_summaries")?)?;
+    // Each itinerary stays compressed as it is stored: it is text only as it is read.
     let itineraries = listed(&summaries, &scope)
         .into_iter()
+        .filter(|(id, _)| only.is_none_or(|only| only == id))
         .map(|(id, transporter_id)| {
+            let (body, raw): (Vec<u8>, i64) = db.0.query_row(
+                "SELECT body,raw_bytes FROM route_raw WHERE publication_id=? AND name=?",
+                [publication, format!("itinerary:{id}").as_str()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            let raw =
+                usize::try_from(raw).map_err(|_| Error::new("routes_capture_invalid", 502))?;
+            bytes = add_capture_bytes(bytes, raw)?;
             Ok(ItineraryCapture {
-                detail: blob(&format!("itinerary:{id}"))?,
+                detail: Detail::of_gzip(body, raw),
                 id,
                 transporter_id,
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let ms = |key: &str| {
-        chrono::DateTime::parse_from_rfc3339(s(row, key))
-            .map(|t| t.timestamp_millis())
-            .unwrap_or(0)
-    };
+    let ms = |key: &str| dispatch_core::db::millis(s(row, key)).unwrap_or(0);
     Ok(Capture {
         version: 1,
         collection: Collection::Routes,

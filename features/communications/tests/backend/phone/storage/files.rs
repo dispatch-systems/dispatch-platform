@@ -1,10 +1,13 @@
 //! The texts' pictures, against a real store in a temporary directory: those added and never sent
 //! are let go, and those sent stay; and a video its phone keeps comes only once someone plays it.
 use super::*;
-use crate::backend::phone::{
-    model::{FETCH_WAIT_MS, Outgoing},
-    storage::{DeviceStore, TextStore, devices::ONLINE_MS},
-    support::{outgoing, paired, reported, store},
+use crate::backend::{
+    lines::On,
+    phone::{
+        model::FETCH_WAIT_MS,
+        storage::{DeviceStore, TextStore, devices::ONLINE_MS},
+        support::{outgoing, paired, reported, store},
+    },
 };
 use dispatch_core::testing;
 
@@ -12,7 +15,7 @@ use dispatch_core::testing;
 fn pictures_never_sent_are_let_go() {
     let (_root, db, dsp) = store();
     let owner = testing::a_user(&db);
-    let phone = paired(&db, &dsp, "key", "2065550100");
+    paired(&db, &dsp, "key", "2065550100");
     let file = |name: &str| ReportedFile {
         name: name.into(),
         mime: "image/png".into(),
@@ -24,10 +27,7 @@ fn pictures_never_sent_are_let_go() {
         .unwrap();
     db.phones_send(
         &dsp,
-        &Outgoing {
-            phone: Some(phone.id),
-            ..outgoing("4255550199", vec![sent.id.clone()], &owner)
-        },
+        &outgoing("4255550199", vec![sent.id.clone()], &owner),
         1_000,
     )
     .unwrap();
@@ -109,14 +109,19 @@ fn a_video_kept_on_its_phone_comes_only_while_someone_plays_it() {
         Some(Wanting::Kept)
     );
     // Let go of once they came before the time given, the text changing as they go.
-    assert!(!db.phones_fetched_before(&dsp, 11_000).unwrap());
+    let on = On::of(&db, &dsp).unwrap();
+    assert!(!db.phones_fetched_before(&dsp, &on, 11_000).unwrap());
     let before = db
         .phones_text(&dsp, &file(&db).text_id.unwrap())
         .unwrap()
         .unwrap();
-    assert!(db.phones_let_go_fetched(&dsp, 11_000).unwrap().is_empty());
+    assert!(
+        db.phones_let_go_fetched(&dsp, &on, 11_000)
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
-        db.phones_let_go_fetched(&dsp, 11_001).unwrap(),
+        db.phones_let_go_fetched(&dsp, &on, 11_001).unwrap(),
         [before.id.as_str()]
     );
     let after = db.phones_text(&dsp, &before.id).unwrap().unwrap();
@@ -137,6 +142,51 @@ fn a_video_kept_on_its_phone_comes_only_while_someone_plays_it() {
     db.phones_preview_arrived(&dsp, &phone.id, &video, "sha-frame")
         .unwrap();
     assert!(!file(&db).file.gone);
+}
+
+#[test]
+fn videos_asked_for_or_fetched_are_found_by_when_whatever_their_phones_history() {
+    let (_root, db, dsp) = store();
+    let on = On::of(&db, &dsp).unwrap();
+    let db = db.dsp(&dsp).unwrap();
+    let held = fetched();
+    for (plan, found) in [
+        (
+            db.all(&format!("EXPLAIN QUERY PLAN {WANTED}"), params!["phone", 0]),
+            "SEARCH f USING INDEX phones_files_wanted (wanted_at>?)",
+        ),
+        (
+            db.all(
+                &format!("EXPLAIN QUERY PLAN SELECT count(*) FROM phones_files WHERE {held}"),
+                params![0, on.json()],
+            ),
+            "SEARCH phones_files USING INDEX phones_files_fetched (fetched_at<?)",
+        ),
+        (
+            db.all(
+                &format!("EXPLAIN QUERY PLAN UPDATE phones_files SET fetched_at=NULL WHERE {held}"),
+                params![0, on.json()],
+            ),
+            "SEARCH phones_files USING INDEX phones_files_fetched (fetched_at<?)",
+        ),
+    ] {
+        let plan = plan.unwrap();
+        let steps: Vec<_> = plan.iter().map(|step| s(step, "detail")).collect();
+        // Each video's text is read, and by its ID alone.
+        let texts: Vec<_> = steps
+            .iter()
+            .filter(|step| {
+                step.split_whitespace().nth(1) == Some("t") || step.contains("phones_texts")
+            })
+            .collect();
+        let by_id = "SEARCH t USING INDEX sqlite_autoindex_phones_texts_1 ";
+        assert!(
+            steps[0] == found
+                && !texts.is_empty()
+                && texts.iter().all(|step| step.starts_with(by_id)),
+            "{steps:?}"
+        );
+    }
 }
 
 #[test]

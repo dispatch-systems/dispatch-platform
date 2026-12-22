@@ -23,8 +23,7 @@ aes-gcm = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }
 # The DSP's days, as the live day begins at its midnight.
-chrono = { workspace = true }
-chrono-tz = { workspace = true }
+jiff = { workspace = true }
 dispatch-core = { path = "../../core" }
 dispatch-routes-contract = { path = "../routes/contract" }
 dispatch-slack = { path = "../slack" }
@@ -35,6 +34,8 @@ hkdf = { workspace = true }
 p256 = { workspace = true }
 # A small preview of each picture, which a thread shows until it's opened.
 image = { workspace = true }
+# Decode baseline camera JPEGs at their preview size.
+jpeg-decoder = { workspace = true }
 qrcode = { workspace = true }
 # Pushes to the browsers members are told in.
 reqwest = { workspace = true }
@@ -45,6 +46,7 @@ sha2 = { workspace = true }
 tokio = { workspace = true }
 ts-rs = { workspace = true, optional = true }
 url = { workspace = true }
+dispatch-communications-contract = { path = "contract" }
 
 [dev-dependencies]
 dispatch-core = { path = "../../core", features = ["testing"] }

@@ -78,7 +78,16 @@ impl JobKind {
     /// release's, left by a rollback: this release lists, counts and runs none of them,
     /// and keeps them for the release that knows them.
     pub fn known() -> Result<String> {
-        let kinds: Vec<_> = Provider::all().flat_map(Provider::job_kinds).collect();
+        Self::of(Provider::all())
+    }
+    /// Every kind the providers run, each once, as `known` lists them.
+    pub fn of(providers: impl IntoIterator<Item = Provider>) -> Result<String> {
+        let mut kinds: Vec<_> = providers
+            .into_iter()
+            .flat_map(Provider::job_kinds)
+            .collect();
+        kinds.sort_unstable();
+        kinds.dedup();
         Ok(serde_json::to_string(&kinds)?)
     }
     pub fn as_str(self) -> &'static str {
@@ -133,6 +142,8 @@ pub struct JobRow {
     pub error: Option<String>,
     pub release: String,
     pub actor_id: Option<String>,
+    /// The platform owner who asked as `actor_id`, the DSP's person they are linked to.
+    pub platform_owner_id: Option<String>,
     pub lease_owner: Option<String>,
     pub lease_until: Option<i64>,
     pub connection_revision: i64,
@@ -158,6 +169,7 @@ impl FromRow for JobRow {
             error: row.get("error")?,
             release: row.get("release")?,
             actor_id: row.get("actor_id")?,
+            platform_owner_id: row.get("platform_owner_id")?,
             lease_owner: row.get("lease_owner")?,
             lease_until: row.get("lease_until")?,
             connection_revision: row.get("connection_revision")?,

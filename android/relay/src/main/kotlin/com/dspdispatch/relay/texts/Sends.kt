@@ -1,5 +1,6 @@
 package com.dspdispatch.relay.texts
 
+import androidx.room3.ColumnInfo
 import androidx.room3.Entity
 import androidx.room3.PrimaryKey
 import com.dspdispatch.relay.dispatch.OutgoingText
@@ -10,8 +11,8 @@ import com.dspdispatch.relay.dispatch.SendStatus
  * An attempt at a text of the outbox, kept from before it's sent so it's sent once: [mms] when it
  * goes as a picture message, as one with files does, and one without near Android's SMS limit;
  * [handed] is when Android took it, in [parts] parts, handed [joined] as one message or each its
- * own, and null while its files are still being fetched, when it may start again; [outcome] is
- * whether it was sent or failed, at [finished].
+ * own, and null while waiting for SMS capacity or files, when it may start again; [outcome] is
+ * whether it was sent or failed, at [finished]. A [slow] failure pauses automation from then.
  */
 @Entity(tableName = "sends", primaryKeys = ["id", "attempt"])
 data class Send(
@@ -27,6 +28,7 @@ data class Send(
     val outcome: SendStatus? = null,
     val finished: Long? = null,
     val delivered: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val slow: Boolean = false,
 ) {
     /** The provider table Android writes this attempt to. */
     val table get() = if (mms) Table.MMS else Table.SMS
@@ -48,7 +50,7 @@ data class Send(
         val error = sent.firstNotNullOfOrNull(Report::error)
         if (outcome == null && (error != null || sent.size >= parts)) {
             val outcome = if (error == null) SendStatus.SENT else SendStatus.FAILED
-            send = send.copy(outcome = outcome, finished = at)
+            send = send.copy(outcome = outcome, finished = at, slow = !mms && Failure.slowsSms(error))
             statuses += status(outcome, at, error)
         }
         val reached = reports.filter { it.event == Event.DELIVERED }
@@ -93,10 +95,17 @@ data class Report(
 /**
  * The [parts] of the attempt [attempt] at the text [id] the app handed Android as SMS [at], as
  * Android counts them against its limit ([SmsLimit]): kept apart from the sends, as a new pairing
- * leaves Android's count as it was.
+ * leaves Android's count as it was. While [pending], the radio call may still be in progress.
  */
 @Entity(tableName = "sms_parts", primaryKeys = ["id", "attempt"])
-data class SmsParts(val id: String, val attempt: Long, val at: Long, val parts: Int)
+data class SmsParts(
+    val id: String,
+    val attempt: Long,
+    val at: Long,
+    val parts: Int,
+    @ColumnInfo(defaultValue = "0") val automated: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val pending: Boolean = false,
+)
 
 /** The provider row ([Row.key]) a send was written to, so it's never reported as the phone's own. */
 @Entity(tableName = "send_rows")
@@ -139,7 +148,16 @@ interface Sends {
      * Android took [send], in [parts] parts, handed [joined] as one message or each its own, [at],
      * as a picture message if [mms]; an SMS's parts are counted ([smsParts]).
      */
-    suspend fun handed(send: Send, parts: Int, joined: Boolean, at: Long, mms: Boolean = send.mms)
+    suspend fun handed(send: Send, parts: Int, joined: Boolean, at: Long, mms: Boolean = send.mms, automated: Boolean = false)
+
+    /** Counts the SMS just handed to Android from when the radio call returned, or we restarted. */
+    suspend fun stampSms(at: Long)
+
+    /** The SMS handoffs still counting toward either limit. */
+    suspend fun recentSms(since: Long): List<SmsParts>
+
+    /** Whether a recent sending failure calls for a pause in automation. */
+    suspend fun slowed(after: Long): Boolean
 
     /** How many SMS parts the app handed Android from [since] on, whichever pairing they were for. */
     suspend fun smsParts(since: Long): Int

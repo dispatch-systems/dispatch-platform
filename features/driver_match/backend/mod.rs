@@ -9,13 +9,13 @@ mod audit;
 pub(crate) mod codes;
 mod contacts;
 mod decisions;
-mod details;
+pub(crate) mod details;
 mod directory;
-mod gather;
+pub(crate) mod gather;
 pub(crate) mod maintenance;
 mod matching;
 mod names;
-mod overview;
+pub(crate) mod overview;
 mod pairs;
 mod person;
 mod phones;
@@ -25,8 +25,9 @@ mod sources;
 
 pub(crate) use audit::name_driver_events;
 pub(crate) use directory::Directory;
+pub use overview::Overview;
 
-use crate::api::types::{DriverMatch, GivenRole, IdLink, MatchCounts, PersonDetails};
+use crate::api::types::{GivenRole, IdLink, PersonDetails};
 use dispatch_core::{
     Error, Result,
     accounts::Context,
@@ -34,8 +35,9 @@ use dispatch_core::{
     manifest::people::Source,
     server::cache::DataDomain,
 };
+use gather::Known;
 use sources::Key;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
 /// Driver codes, the decisions about them and the IDs they lead to: core's own domain, as
 /// every feature showing people reads them.
@@ -94,10 +96,8 @@ pub trait DriverMatchStore {
     fn read_pass(&self, dsp: &str) -> Result<Collected>;
     /// Writes what a pass found: a person for every new ID. Answers how many IDs were new.
     fn write_pass(&self, dsp: &str, collected: Collected) -> Result<usize>;
-    /// The Driver Match page: the questions waiting, then every person with a code.
-    fn driver_match(&self, dsp: &str) -> Result<DriverMatch>;
-    /// How many questions wait, for the sidebar's count, without the roster.
-    fn match_counts(&self, dsp: &str) -> Result<MatchCounts>;
+    /// Every person with a code, and the questions waiting about them.
+    fn driver_match(&self, dsp: &str) -> Result<Overview>;
     fn person_details(&self, dsp: &str, code: &str) -> Result<PersonDetails>;
     fn merge_people(&self, c: &Context, code: &str, into: &str) -> Result<()>;
     fn split_off(&self, c: &Context, code: &str, source: Source, id: &str) -> Result<()>;
@@ -112,16 +112,13 @@ impl DriverMatchStore for Store {
         assign::read(self, dsp)
     }
     fn write_pass(&self, dsp: &str, collected: Collected) -> Result<usize> {
-        assign::write(self, dsp, collected)
+        assign::write(self, dsp, collected, false)
     }
-    fn driver_match(&self, dsp: &str) -> Result<DriverMatch> {
-        overview::driver_match(self, dsp)
-    }
-    fn match_counts(&self, dsp: &str) -> Result<MatchCounts> {
-        overview::counts(self, dsp)
+    fn driver_match(&self, dsp: &str) -> Result<Overview> {
+        overview::overview(self, dsp, &Known::read(self, dsp)?)
     }
     fn person_details(&self, dsp: &str, code: &str) -> Result<PersonDetails> {
-        details::details(self, dsp, code)
+        details::details(self, dsp, code, || Known::read(self, dsp).map(Arc::new))
     }
     fn merge_people(&self, c: &Context, code: &str, into: &str) -> Result<()> {
         decisions::merge(self, c, code, into)
@@ -155,9 +152,7 @@ pub(super) fn surviving(db: &Db, code: &str) -> Result<String> {
     let mut code = code.to_owned();
     for _ in 0..32 {
         let row = db
-            .query_as::<(Option<String>,)>("SELECT merged_into FROM people WHERE code=?", [&code])?
-            .into_iter()
-            .next()
+            .one_as::<(Option<String>,)>("SELECT merged_into FROM people WHERE code=?", [&code])?
             .ok_or_else(|| Error::new("not_found", 404))?;
         match row.0 {
             Some(next) => code = next,

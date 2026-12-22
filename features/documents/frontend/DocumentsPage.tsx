@@ -5,7 +5,6 @@ import {
   FolderOpen,
   Info,
   LoaderCircle,
-  ShieldCheck,
   TriangleAlert,
 } from 'lucide-react';
 import type { DspView } from '../../../core/accounts/api/index.js';
@@ -13,7 +12,7 @@ import { dspHash } from '../../../core/shell/frontend/runtime/navigation.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import { settingsPage } from '../../../core/shell/frontend/runtime/slots.js';
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
-import { DataState, ErrorBox } from '../../../core/shell/frontend/ui/index.js';
+import { DataState, ErrorBox, Header } from '../../../core/shell/frontend/ui/index.js';
 import {
   finishLink,
   linkGoogle,
@@ -81,12 +80,7 @@ export function DocumentsPage({ view }: { view: DspView }) {
     );
   return (
     <>
-      <div className="page-heading">
-        <div>
-          <h1>Documents</h1>
-          <p>Your team's folders, Docs and Sheets, kept in your Google Drive.</p>
-        </div>
-      </div>
+      <Header title="Documents" />
       <ErrorBox message={notice} />
       {finishing.busy ? (
         <div className="loading" role="status">
@@ -151,11 +145,6 @@ function Connect({ view }: { view: DspView }) {
         </ol>
         <div className="documents-fine">
           <p>
-            <ShieldCheck size={16} />
-            Dispatch can only open the files it makes or that someone adds to it. It can't see
-            anything else in your Drive.
-          </p>
-          <p>
             <Info size={16} />
             Use a Google account the business keeps: your company Google Workspace account, or a
             free Gmail made just for the business. Files made here belong to it.
@@ -211,7 +200,7 @@ function Broken({ view, connection }: { view: DspView; connection: DocumentsConn
             <ArrowRight size={16} />
           </a>
           <a
-            className="documents-link-button"
+            className="link-button documents-link-button"
             href={connection.folderUrl}
             target="_blank"
             rel="noreferrer"

@@ -1,6 +1,6 @@
 //! What the dashboard polls: readiness, its own updates, collection progress and presence.
 use crate::{
-    Error, Result, State,
+    Result, State,
     accounts::Context,
     foundation::{crypto, validate as v},
     manifest::registry,
@@ -71,12 +71,7 @@ async fn collection_updates(state: Arc<State>, input: Input, access: Dsp) -> Res
     let dsp = state
         .read(move |db| Ok(access.authorize(db, &auth)?.dsp.id))
         .await?;
-    let _slot = state
-        .updates
-        .slots
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| Error::new("platform_busy", 503))?;
+    let _slot = state.updates.wait_slot()?;
     let mut updates = state.updates.subscribe(&dsp);
     if state.updates.token(&updates) == after {
         let _ = tokio::time::timeout(Duration::from_secs(20), updates.changed()).await;
@@ -113,11 +108,12 @@ async fn presence(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply>
     let member = state
         .read(move |db| {
             let c = access.authorize(db, &input)?;
-            // A platform owner looking into a DSP is never shown to its team.
-            Ok((!c.auth.user.platform_owner).then(|| {
+            // A platform owner looking into a DSP is never shown to its team, but as the person
+            // there their account is linked to.
+            Ok((!c.acting.platform_owner).then(|| {
                 (
                     c.dsp.id.as_str().to_owned(),
-                    c.auth.user.id.as_str().to_owned(),
+                    c.acting.id.as_str().to_owned(),
                 )
             }))
         })

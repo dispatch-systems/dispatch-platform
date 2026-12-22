@@ -1,5 +1,6 @@
 [workspace]
-members = ["core", "collectors/*", "features/*", "features/*/contract", "mcp", "app/backend", "ops/host-manager", "tooling/cli", "tooling/shared", "services/support-worker"]
+members = ["core", "collectors/*", "features/*", "features/*/contract", "mcp", "app/backend", "ops/host-manager", "tooling/cli", "tooling/shared", "services/support-worker", "features/custom/cjf87gqd/hr_line", "features/custom/cjf87gqd/legacy_tracker"]
+exclude = ["features/custom"]
 resolver = "3"
 
 # The platform version lives in package.json. Crate versions stay fixed so a release
@@ -15,15 +16,19 @@ license = "FSL-1.1-ALv2"
 # features. A crate lists only those it uses, as `{ workspace = true }`.
 [workspace.dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
-rusqlite = { version = "0.41", features = ["bundled", "functions", "collation"] }
+rusqlite = { version = "0.43", features = ["bundled", "functions", "collation"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 aes-gcm = "0.11"
 argon2 = "0.6"
 base64 = "0.23"
-chrono = { version = "0.4", features = ["serde"] }
-chrono-tz = "0.10"
+# Dates, times and timezones, with the timezone rules built in (`tzdb-bundle-always`) and the
+# machine's own never read: every build keeps the same rules, and a newer edition arrives as
+# an update to `jiff-tzdb`.
+jiff = { version = "1", default-features = false, features = ["std", "tz-fat", "tzdb-bundle-always", "perf-inline"] }
+# The rules jiff builds in, named for their edition, as `2026f`.
+jiff-tzdb = "1"
 flate2 = "1"
 fs2 = "0.4"
 getrandom = "0.4"
@@ -36,7 +41,10 @@ sha2 = "0.11"
 p256 = { version = "0.14", default-features = false, features = ["alloc", "ecdh", "ecdsa"] }
 subtle = "2"
 url = "2"
+h2 = "0.4"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "cookies", "form", "gzip", "http2", "json", "query", "rustls", "stream"] }
+# Reads the cookies a provider's replies set, as reqwest's own cookie jar does.
+cookie = "0.18"
 scraper = { version = "0.29", default-features = false }
 ego-tree = "0.11"
 html5ever = "0.40"
@@ -45,9 +53,9 @@ lettre = { version = "0.11", default-features = false, features = ["builder", "s
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 sha1 = "0.11"
 webauthn-rs = { version = "0.6.2", default-features = false, features = ["danger-allow-state-serialisation"] }
-calamine = { version = "0.38.0", default-features = false }
+calamine = { version = "0.40.0", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate"] }
-rmcp = { version = "3.5", default-features = false, features = ["server", "transport-streamable-http-server"] }
+rmcp = { version = "3.9", default-features = false, features = ["server", "transport-streamable-http-server"] }
 # The JSON Schema of what each agent tool takes and answers, which the MCP server publishes.
 schemars = "1"
 tempfile = "3"
@@ -83,6 +91,11 @@ debug = false
 opt-level = 3
 
 [profile.dev.package.blake2]
+opt-level = 3
+
+# The CLI and the tests hash whole files, a debug backend's 240 MB among them, with SHA-256:
+# unoptimised that takes seconds, at every `dispatchdev dev status`.
+[profile.dev.package.sha2]
 opt-level = 3
 
 # rustls's crypto, built from C, maps its sources' paths out of what it builds only when

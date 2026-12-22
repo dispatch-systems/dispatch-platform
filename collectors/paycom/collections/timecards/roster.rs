@@ -1,13 +1,14 @@
 //! Captured roster requests, complete employee validation and HTTP/browser selection.
 use super::{collect::fallback, validate_workforce};
 use crate::connection::{Driver, SEARCH};
-use chrono::{Datelike, NaiveDate};
 use dispatch_core::{
     Error, Result,
     collection::browser::http::Http,
     db::{self, s},
     ensure,
 };
+use jiff::ToSpan;
+use jiff::civil::Date;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, time::Duration};
 use tokio::time::{Instant, sleep};
@@ -65,37 +66,85 @@ const FIELDS: &[&str] = &[
     "startDate",
     "take",
 ];
-fn valid(ok: bool) -> Result<()> {
-    ensure(ok, "roster_not_complete", 409)
+/// A roster Dispatch won't read from, with the check it failed logged as a fixed label:
+/// the job's error alone doesn't say which.
+fn refused(check: &str) -> Error {
+    dispatch_core::foundation::observability::event(
+        "warn",
+        "paycom.roster_refused",
+        json!({"check":check}),
+    );
+    Error::new("roster_not_complete", 409)
 }
-fn codes(value: &Value) -> Result<BTreeSet<String>> {
-    let values = value
-        .as_array()
-        .ok_or_else(|| Error::new("roster_not_complete", 409))?;
-    valid(!values.is_empty() && values.len() <= 5000)?;
+fn valid(ok: bool, check: &str) -> Result<()> {
+    if ok { Ok(()) } else { Err(refused(check)) }
+}
+/// Which employee codes made a roster differ: Paycom's own codes, at most a few of each kind.
+fn differing(fields: Value) {
+    dispatch_core::foundation::observability::event("warn", "paycom.roster_codes", fields);
+}
+/// A value logged in a code's place: itself when it looks like one, otherwise only its kind
+/// and length, since it may be anything.
+fn shown(value: &Value) -> Value {
+    match value.as_str() {
+        Some(code) if code.len() <= 16 && code.bytes().all(|b| b.is_ascii_alphanumeric()) => {
+            json!(code)
+        }
+        Some(text) => json!({"kind":"text","length":text.chars().count()}),
+        None => json!({"kind":match value {
+            Value::Null => "null",
+            Value::Bool(_) => "boolean",
+            Value::Number(_) => "number",
+            Value::Array(_) => "list",
+            _ => "object",
+        }}),
+    }
+}
+fn few<'a>(codes: impl Iterator<Item = &'a String>) -> Vec<&'a String> {
+    codes.take(20).collect()
+}
+fn codes(value: &Value, check: &str) -> Result<BTreeSet<String>> {
+    let values = value.as_array().ok_or_else(|| refused(check))?;
+    valid(!values.is_empty() && values.len() <= 5000, check)?;
     let mut codes = BTreeSet::new();
     for value in values {
         let code = value.as_str().unwrap_or("");
-        valid(
-            code.len() == 4
-                && code.bytes().all(|b| b.is_ascii_alphanumeric())
-                && codes.insert(code.to_ascii_uppercase()),
-        )?;
+        if !(code.len() == 4 && code.bytes().all(|b| b.is_ascii_alphanumeric())) {
+            differing(json!({"invalid":shown(value)}));
+            return Err(refused(check));
+        }
+        if !codes.insert(code.to_ascii_uppercase()) {
+            differing(json!({"repeated":code}));
+            return Err(refused(check));
+        }
     }
     Ok(codes)
 }
-fn date(value: &str) -> Result<NaiveDate> {
-    let parsed = NaiveDate::parse_from_str(value, "%Y-%m-%d")
+fn date(value: &str) -> Result<Date> {
+    let parsed = dispatch_core::foundation::clock::date(value)
         .map_err(|_| Error::new("invalid_period", 409))?;
     ensure(parsed.to_string() == value, "invalid_period", 409)?;
     Ok(parsed)
 }
-fn selected_body(body: &Value, today: NaiveDate) -> Result<(Value, Value, BTreeSet<String>)> {
-    let object = body
-        .as_object()
-        .ok_or_else(|| Error::new("roster_not_complete", 409))?;
-    valid(object.len() == FIELDS.len() && FIELDS.iter().all(|key| object.contains_key(*key)))?;
-    let codes = codes(&body["eeCodes"])?;
+fn selected_body(body: &Value, today: Date) -> Result<(Value, Value, BTreeSet<String>)> {
+    let object = body.as_object().ok_or_else(|| refused("request"))?;
+    // Field names are Paycom's own, so a request that differs names what it added.
+    let added = object
+        .keys()
+        .filter(|key| !FIELDS.contains(&key.as_str()))
+        .collect::<Vec<_>>();
+    if !added.is_empty() {
+        dispatch_core::foundation::observability::event(
+            "warn",
+            "paycom.roster_request_fields",
+            json!({"added":added}),
+        );
+    }
+    valid(
+        added.is_empty() && FIELDS.iter().all(|key| object.contains_key(*key)),
+        "request_fields",
+    )?;
+    let codes = codes(&body["eeCodes"], "request_codes")?;
     valid(
         body["isAdvancedFilterApplied"].is_boolean()
             && (body["q"].is_null() || body["q"] == "")
@@ -106,22 +155,23 @@ fn selected_body(body: &Value, today: NaiveDate) -> Result<(Value, Value, BTreeS
                     .as_u64()
                     .is_some_and(|n| n >= codes.len() as u64))
             && (body["getCount"].is_null() || body["getCount"] == true),
+        "request_filters",
     )?;
     let start = date(s(body, "startDate"))?;
     let end = date(s(body, "endDate"))?;
     ensure(
-        start.weekday() == chrono::Weekday::Sun
-            && end.weekday() == chrono::Weekday::Sat
-            && (end - start).num_days() == 13,
+        start.weekday() == jiff::civil::Weekday::Sunday
+            && end.weekday() == jiff::civil::Weekday::Saturday
+            && i64::from((end - start).get_days()) == 13,
         "invalid_period",
         409,
     )?;
-    let offset = (today - start).num_days().div_euclid(14) * 14;
+    let offset = i64::from((today - start).get_days()).div_euclid(14) * 14;
     let start = start
-        .checked_add_signed(chrono::Duration::days(offset))
-        .ok_or_else(|| Error::new("invalid_period", 409))?;
+        .checked_add(offset.days())
+        .map_err(|_| Error::new("invalid_period", 409))?;
     let dates = (0..14)
-        .map(|i| (start + chrono::Duration::days(i)).to_string())
+        .map(|i| (start + i.days()).to_string())
         .collect::<Vec<_>>();
     let period = json!({"start":dates[0],"end":dates[13],"key":format!("{}_{}",dates[0],dates[13]),"dates":dates});
     let mut selected = body.clone();
@@ -133,61 +183,113 @@ fn selected_body(body: &Value, today: NaiveDate) -> Result<(Value, Value, BTreeS
     Ok((selected, period, codes))
 }
 fn employees(raw: &Value, expected: &BTreeSet<String>) -> Result<Vec<Value>> {
-    valid(codes(&raw["eeCodes"])? == *expected)?;
+    let listed = codes(&raw["eeCodes"], "response_code_list")?;
+    let missing = expected.difference(&listed).collect::<Vec<_>>();
+    let added = listed.difference(expected).collect::<Vec<_>>();
+    if !(missing.is_empty() && added.is_empty()) {
+        differing(json!({"missing":few(missing.iter().copied()),
+            "added":few(added.iter().copied())}));
+    }
+    // Paycom has no row for some people its search page asks about, such as one just hired:
+    // everyone else is read without them. Anyone not asked for, or more than one in twenty
+    // missing, is a different roster.
+    valid(
+        added.is_empty() && missing.len() * 20 <= expected.len(),
+        "response_codes",
+    )?;
     let rows = raw["employees"]
         .as_array()
-        .ok_or_else(|| Error::new("roster_not_complete", 409))?;
-    valid(rows.len() == expected.len())?;
+        .ok_or_else(|| refused("response_rows"))?;
+    valid(rows.len() == listed.len(), "response_rows")?;
     let mut seen = BTreeSet::new();
     let mut employees = Vec::new();
     for row in rows {
         let code = s(row, "employeeCode");
-        valid(
-            expected.contains(&code.to_ascii_uppercase())
-                && seen.insert(code.to_ascii_uppercase())
-                && !s(row, "fullName").trim().is_empty()
-                && row["eestatus"] == "A",
-        )?;
-        let selections = row["allocation"]["selections"]
-            .as_array()
-            .ok_or_else(|| Error::new("roster_not_complete", 409))?;
-        valid(selections.len() == 2)?;
-        let department = selections
-            .iter()
-            .find(|v| v["categoryName"] == "Department")
-            .ok_or_else(|| Error::new("roster_not_complete", 409))?;
-        let station = selections
-            .iter()
-            .find(|v| v["categoryName"] == "Delivery Station Code")
-            .ok_or_else(|| Error::new("roster_not_complete", 409))?;
-        valid(department["isDepartment"] == true && station["isDepartment"] == false)?;
-        for item in [department, station] {
-            valid(item["code"].is_string() && item["description"].is_string())?;
+        if !(listed.contains(&code.to_ascii_uppercase()) && seen.insert(code.to_ascii_uppercase()))
+        {
+            differing(json!({"row":shown(&row["employeeCode"])}));
+            return Err(refused("response_row_code"));
         }
-        for key in [
-            "position",
-            "payClassCode",
-            "terminalCode",
-            "payType",
-            "primarySupervisor",
-        ] {
-            valid(row[key].is_string())?;
+        let (employee, unexpected) = employee(code, row);
+        if !unexpected.is_empty() {
+            dispatch_core::foundation::observability::event(
+                "warn",
+                "paycom.roster_row",
+                json!({"employee":code,"unexpected":unexpected,"read":employee.is_some()}),
+            );
         }
-        valid(row["missingPunches"].is_i64())?;
-        for number in [
+        employees.extend(employee);
+    }
+    valid(!employees.is_empty(), "response_rows")?;
+    Ok(employees)
+}
+/// One listed employee as Dispatch keeps them, and what in their row was not as expected.
+/// Nobody is read for a row with no name or that isn't active; one missing a department,
+/// station or position is read with it left blank.
+fn employee(code: &str, row: &Value) -> (Option<Value>, Vec<&'static str>) {
+    let mut unexpected = Vec::new();
+    let selections = row["allocation"]["selections"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    if selections.len() != 2 {
+        unexpected.push("allocation");
+    }
+    let mut allocation = |category: &str, department: bool, key: &str, label| {
+        let value = selections
+            .iter()
+            .find(|v| {
+                v["categoryName"] == category
+                    && v["isDepartment"] == department
+                    && v["code"].is_string()
+                    && v["description"].is_string()
+            })
+            .map(|v| v[key].clone());
+        if value.is_none() {
+            unexpected.push(label);
+        }
+        value.unwrap_or_else(|| json!(""))
+    };
+    let department = allocation("Department", true, "description", "department");
+    let station = allocation("Delivery Station Code", false, "code", "station");
+    let position = if row["position"].is_string() {
+        row["position"].clone()
+    } else {
+        unexpected.push("position");
+        json!("")
+    };
+    let shaped = [
+        "payClassCode",
+        "terminalCode",
+        "payType",
+        "primarySupervisor",
+    ]
+    .iter()
+    .all(|key| row[*key].is_string())
+        && row["missingPunches"].is_i64()
+        && [
             &row["totals"]["totalHours"],
             &row["totals"]["otHours"],
             &row["approvalPercentages"]["employee"],
             &row["approvalPercentages"]["supervisor"],
-        ] {
-            valid(number.as_f64().is_some_and(f64::is_finite))?;
-        }
-        employees.push(
-            json!({"code":code,"name":row["fullName"],"department":department["description"],
-            "position":row["position"],"station":station["code"],"active":true}),
-        );
+        ]
+        .iter()
+        .all(|number| number.as_f64().is_some_and(f64::is_finite));
+    if !shaped {
+        unexpected.push("fields");
     }
-    Ok(employees)
+    let named = !s(row, "fullName").trim().is_empty();
+    if !named {
+        unexpected.push("name");
+    }
+    let active = row["eestatus"] == "A";
+    if !active {
+        unexpected.push("status");
+    }
+    let employee = (named && active).then(|| {
+        json!({"code":code,"name":row["fullName"],"department":department,
+            "position":position,"station":station,"active":true})
+    });
+    (employee, unexpected)
 }
 /// The roster request the search page made, sent again with the selected period.
 async fn read_roster(
@@ -199,9 +301,8 @@ async fn read_roster(
     let text = http
         .post(url, headers, body, Duration::from_secs(55))
         .await?;
-    let value: Value =
-        serde_json::from_str(&text).map_err(|_| Error::new("roster_not_complete", 409))?;
-    ensure(value.is_object(), "roster_not_complete", 409)?;
+    let value: Value = serde_json::from_str(&text).map_err(|_| refused("response"))?;
+    valid(value.is_object(), "response")?;
     Ok(value)
 }
 
@@ -238,7 +339,7 @@ impl Driver {
     pub(crate) async fn roster(
         &mut self,
         timezone: &str,
-        selected_date: Option<NaiveDate>,
+        selected_date: Option<Date>,
         http: bool,
     ) -> Result<Roster> {
         self.new_page().await?;
@@ -272,14 +373,12 @@ impl Driver {
             }
         };
         self.page.command("Fetch.disable", json!({})).await?;
-        let zone: chrono_tz::Tz = timezone
-            .parse()
-            .map_err(|_| Error::new("invalid_timezone", 400))?;
-        let body: Value = serde_json::from_str(s(&observed, "postData"))
-            .map_err(|_| Error::new("roster_not_complete", 409))?;
+        let zone = dispatch_core::foundation::clock::zone(timezone)?;
+        let body: Value =
+            serde_json::from_str(s(&observed, "postData")).map_err(|_| refused("request"))?;
         let (body, period, codes) = selected_body(
             &body,
-            selected_date.unwrap_or_else(|| dispatch_core::foundation::clock::today(zone)),
+            selected_date.unwrap_or_else(|| dispatch_core::foundation::clock::today(&zone)),
         )?;
         let mut headers = serde_json::Map::new();
         if let Some(values) = observed["headers"].as_object() {

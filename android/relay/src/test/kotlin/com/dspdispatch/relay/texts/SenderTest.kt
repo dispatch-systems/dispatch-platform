@@ -11,10 +11,9 @@ import com.dspdispatch.relay.dispatch.OutgoingText
 import com.dspdispatch.relay.dispatch.SendStatus
 import com.dspdispatch.relay.pairing.Paired
 import java.nio.file.Files
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.measureTime
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -211,13 +210,8 @@ class SenderTest {
     @Test
     fun neverHandsAndroidATextThatPassedItsTimeAsItWasKeptHanded() = runTest {
         // The phone's database busy a while as the text is kept handed.
-        val busy = object : Sends by sends {
-            override suspend fun handed(send: Send, parts: Int, joined: Boolean, at: Long, mms: Boolean) {
-                clock += 2_000
-                sends.handed(send, parts, joined, at, mms)
-            }
-        }
-        sender(busy).send(paired, KEY, Outbox(listOf(text("text_1", 1, "On my way").copy(expires = clock + 1_000))))
+        val due = text("text_1", 1, "On my way").copy(expires = clock + 1_000)
+        sender(slowWrites(2_000)).send(paired, KEY, Outbox(listOf(due)))
         assertTrue(radio.handed.isEmpty())
         assertEquals(listOf(Told("text_1", 1, SendStatus.FAILED, clock, Failure.EXPIRED)), sends.statuses(10))
     }
@@ -392,6 +386,71 @@ class SenderTest {
     }
 
     @Test
+    fun spacesAutomationsFromTheRadioEvenWhenTheDatabaseWasSlowAndRelayRestarts() = runTest {
+        val first = text("first", 1, "Schedule").copy(automated = true)
+        val outbox = Outbox(listOf(first, first.copy(id = "second")))
+        sender(slowWrites(5_000)).send(paired, KEY, outbox)
+        clock += 3_999
+        sender().send(paired, KEY, outbox)
+        assertEquals(listOf("first"), radio.handed.map { it.first.id })
+        clock++
+        sender().send(paired, KEY, outbox)
+        assertEquals(listOf("first", "second"), radio.handed.map { it.first.id })
+    }
+
+    @Test
+    fun repliesGoFirstAndTheirActualPartsCountAgainstAutomationUntilTheyAgeOut() = runTest {
+        radio.partLength = 4
+        val reminder = text("reminder", 1, "Tomorrow").copy(automated = true)
+        val reply = text("reply", 1, "x".repeat(14 * 4))
+        val due = reminder.copy(id = "due", expires = clock + 4_000)
+        val outbox = Outbox(listOf(reminder, due, reply))
+        sender().send(paired, KEY, outbox)
+        assertEquals(listOf("reply"), radio.handed.map { it.first.id })
+        assertTrue(sends.statuses(10).isEmpty())
+        clock += WINDOW_MS - 1
+        sender().send(paired, KEY, outbox)
+        assertEquals(listOf(Told("due", 1, SendStatus.FAILED, clock, Failure.EXPIRED)), sends.statuses(10))
+        assertEquals(1, radio.handed.size)
+        clock++
+        sender().send(paired, KEY, outbox)
+        assertEquals(listOf("reply", "reminder"), radio.handed.map { it.first.id })
+    }
+
+    @Test
+    fun automationWaitsForDeviceHeadroomWithEitherMmsPreference() = runTest {
+        radio.smsLimit = SmsLimit(5, 120_000)
+        radio.partLength = 4
+        val reminder = text("reminder", 1, "Tomorrow").copy(automated = true)
+        sender().send(paired, KEY, Outbox(listOf(text("reply", 1, "Thanks"), reminder)))
+        mmsWhenBusy = false
+        clock += 124_000
+        sender().send(paired, KEY, Outbox(listOf(reminder)))
+        assertEquals(listOf("reply"), radio.handed.map { it.first.id })
+        assertTrue(radio.pictureMessages.isEmpty())
+        clock++
+        val long = reminder.copy(id = "long", body = "x".repeat(13))
+        sender().send(paired, KEY, Outbox(listOf(long, reminder)))
+        assertEquals(listOf(Told("long", 1, SendStatus.FAILED, clock, Failure.SMS_TOO_LONG)), sends.statuses(10))
+        assertEquals(listOf("reply", "reminder"), radio.handed.map { it.first.id })
+    }
+
+    @Test
+    fun failedSmsSlowsOnlyAutomationEvenAfterTheStatusWasReported() = runTest {
+        val next = text("next", 1, "Tomorrow").copy(automated = true)
+        sender().send(paired, KEY, Outbox(listOf(next.copy(id = "first"))))
+        clock += 10_000
+        sender().heard(Heard("first", 1, 0, Event.SENT, Failure.sms(4), null, clock))
+        sends.told(sends.statuses(10))
+        clock += 59_999
+        sender().send(paired, KEY, Outbox(listOf(next, text("reply", 1, "Thanks"))))
+        assertEquals(listOf("first", "reply"), radio.handed.map { it.first.id })
+        clock++
+        sender().send(paired, KEY, Outbox(listOf(next)))
+        assertEquals(listOf("first", "reply", "next"), radio.handed.map { it.first.id })
+    }
+
+    @Test
     fun sendsATextAsAPictureMessageOnceItWouldComeNearAndroidsSmsLimit() = runTest {
         // Room for 8 parts, kept 2 short of Android's 10.
         radio.smsLimit = SmsLimit(10, WINDOW_MS)
@@ -482,18 +541,37 @@ class SenderTest {
     }
 
     @Test
-    fun waitsAgainAtOnceForNothingElseOnceDispatchHearsHowATextWent() = runBlocking {
-        val sender = sender()
-        assertTrue(measureTime { sender.take(paired, Outbox(emptyList())) } < 1.seconds)
+    fun waitsAgainAtOnceForNothingElseOnceDispatchHearsHowATextWent() = runTest {
+        val taken = CompletableDeferred<Send>()
+        val sender = sender(object : Sends by sends {
+            override suspend fun start(send: Send) = sends.start(send).also { taken.complete(it) }
+        })
+        // The waits, on a clock of their own that nothing moves: one ends only for what it waits on.
+        val waits = TestScope()
+        val idle = waits.launch { sender.take(paired, Outbox(emptyList())) }
+        waits.testScheduler.runCurrent()
+        assertTrue("nothing to wait for", idle.isCompleted)
 
         sends.start(Send("text_1", 1, "+14255550199", "Hi", clock))
         sends.failed(Send("text_1", 1, "+14255550199", "Hi", clock), Failure.NOT_SENT, clock)
+        backgroundScope.launch { sender.run(paired, KEY) }
+        val waiting = waits.launch { sender.take(paired, Outbox(listOf(text("text_1", 1, "Hi")))) }
+        waits.testScheduler.runCurrent()
+        assertTrue("waits until Dispatch hears how it went", waiting.isActive)
+        assertEquals("text_1", taken.await().id)
+        assertTrue(waiting.isActive)
+
         server.enqueue(json(200, """{"ok":true}"""))
-        val took = measureTime {
-            launch { statuses.tell(paired.site, KEY) }
-            sender.take(paired, Outbox(listOf(text("text_1", 1, "Hi"))))
+        statuses.tell(paired.site, KEY)
+        waits.testScheduler.runCurrent()
+        assertTrue("waits no more once Dispatch heard", waiting.isCompleted && !waiting.isCancelled)
+    }
+
+    private fun slowWrites(ms: Long) = object : Sends by sends {
+        override suspend fun handed(send: Send, parts: Int, joined: Boolean, at: Long, mms: Boolean, automated: Boolean) {
+            clock += ms
+            sends.handed(send, parts, joined, at, mms, automated)
         }
-        assertTrue(took < 4.seconds)
     }
 
     private fun text(id: String, attempt: Long, body: String, vararg files: OutgoingFile) =

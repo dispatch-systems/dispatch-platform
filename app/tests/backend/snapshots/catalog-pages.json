@@ -90,8 +90,16 @@
     },
     {
       "id": "communications",
-      "label": "Communications",
+      "label": "Dispatch Phone",
       "permissions": ["communications.use", "phones.manage"],
+      "requires": [],
+      "default": false,
+      "mandatory": false
+    },
+    {
+      "id": "automations",
+      "label": "Automations",
+      "permissions": ["automations.view", "automations.manage"],
       "requires": [],
       "default": false,
       "mandatory": false
@@ -133,6 +141,46 @@
       "label": "Live Route Data",
       "permissions": ["live_route_data.manage"],
       "requires": ["routes"],
+      "default": false,
+      "mandatory": false
+    },
+    {
+      "id": "conduct",
+      "label": "Conduct",
+      "permissions": ["conduct.use", "conduct.manage"],
+      "requires": [],
+      "default": false,
+      "mandatory": false
+    },
+    {
+      "id": "cjf87gqd_hr_line",
+      "label": "HR Line",
+      "permissions": ["cjf87gqd_hr_line.use", "cjf87gqd_hr_line.phones"],
+      "requires": [],
+      "default": false,
+      "mandatory": false
+    },
+    {
+      "id": "cjf87gqd_legacy_tracker",
+      "label": "Legacy Tracker",
+      "permissions": [],
+      "requires": [],
+      "default": false,
+      "mandatory": false
+    },
+    {
+      "id": "shifts",
+      "label": "Schedules",
+      "permissions": ["shifts.collect"],
+      "requires": ["shifts"],
+      "default": false,
+      "mandatory": false
+    },
+    {
+      "id": "games",
+      "label": "Games",
+      "permissions": ["games.play"],
+      "requires": [],
       "default": false,
       "mandatory": false
     }
@@ -211,11 +259,17 @@
     "daily_performance",
     "documents",
     "communications",
+    "automations",
     "team",
     "settings",
     "slack",
     "vans",
     "live_route_data",
+    "conduct",
+    "cjf87gqd_hr_line",
+    "cjf87gqd_legacy_tracker",
+    "shifts",
+    "games",
     "timecard.daily",
     "timecard.meal_breaks",
     "timecard.employees",

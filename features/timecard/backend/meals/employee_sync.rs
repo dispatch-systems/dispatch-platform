@@ -1,15 +1,20 @@
 //! One immutable employee-period sync: every Paycom employee and every elapsed Cortex day.
+use super::sync::{
+    meal_sync_discovery, publication_scope, require_connections, required_discovery,
+    station_available,
+};
 use crate::{
     api::employee_sync::{EmployeeSyncSource, EmployeeSyncStatus},
     backend::TimecardStore,
 };
 use dispatch_core::{
     Result,
+    accounts::Asker,
     collection::{
         api::jobs::{JobRow, JobStatus},
         registry::Provider,
     },
-    db::{Store, s},
+    db::Store,
     ensure,
 };
 use dispatch_cortex::{
@@ -21,6 +26,7 @@ use dispatch_paycom::{
     self as paycom,
     timecards::{EmployeeTimecardPeriod, PERIOD_DAYS, PeriodSync},
 };
+use jiff::ToSpan;
 use rusqlite::params;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -73,13 +79,7 @@ fn period_scopes(store: &Store, id: &str, period: &EmployeeTimecardPeriod) -> Re
     )?);
     let mut scopes = BTreeMap::new();
     for row in rows {
-        let scope = Scope {
-            date: period.from.clone(),
-            station: s(&row, "station").into(),
-            service_area_id: s(&row, "service_area_id").into(),
-            provider: s(&row, "provider").into(),
-            timezone: s(&row, "timezone").into(),
-        };
+        let scope = publication_scope(&row, &period.from);
         scopes
             .entry((
                 scope.station.clone(),
@@ -95,12 +95,8 @@ fn scope_available(store: &Store, id: &str, period: &EmployeeTimecardPeriod) -> 
     if !period_scopes(store, id, period)?.is_empty() {
         return Ok(true);
     }
-    let discovery = super::sync::meal_sync_discovery(store, id, &period.from)?;
-    Ok((3..=8).contains(&discovery.station.len())
-        && discovery
-            .station
-            .bytes()
-            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit()))
+    let discovery = meal_sync_discovery(store, id, &period.from)?;
+    Ok(station_available(&discovery.station))
 }
 
 fn summarize(
@@ -109,10 +105,7 @@ fn summarize(
     provider: Provider,
     rows: Vec<JobRow>,
 ) -> Result<EmployeeSyncSource> {
-    let jobs = rows
-        .into_iter()
-        .map(|row| store.public_job(row))
-        .collect::<Result<Vec<_>>>()?;
+    let jobs = store.public_jobs(rows)?;
     let total = jobs.len();
     let completed = jobs
         .iter()
@@ -194,12 +187,10 @@ fn status(
     let paycom = summarize(store, id, paycom::PROVIDER, paycom_rows)?;
     let cortex = summarize(store, id, cortex::PROVIDER, cortex_rows)?;
     let kinds: Vec<_> = Provider::all().flat_map(Provider::job_kinds).collect();
-    let elapsed = (through
-        .parse::<chrono::NaiveDate>()
-        .map_err(|_| dispatch_core::Error::new("invalid_date", 400))?
-        - period.start()?)
-    .num_days()
-        + 1;
+    let last = through
+        .parse::<jiff::civil::Date>()
+        .map_err(|_| dispatch_core::Error::new("invalid_date", 400))?;
+    let elapsed = i64::from((last - period.start()?).get_days()) + 1;
     let complete = paycom.total == 1
         && cortex.total > 0
         && cortex.total as i64 == elapsed
@@ -261,7 +252,7 @@ pub(crate) fn employee_sync_status(
 pub(crate) fn enqueue_employee_sync(
     store: &Store,
     id: &str,
-    actor: &str,
+    actor: Asker<'_>,
     key: &str,
     period: &EmployeeTimecardPeriod,
 ) -> Result<EmployeeSyncStatus> {
@@ -278,16 +269,7 @@ pub(crate) fn enqueue_employee_sync(
         to: period.to.clone(),
     };
     paycom_request.date(&store.find_dsp(id)?.timezone)?;
-    ensure(
-        store.connection_for(id, paycom::PROVIDER)?.enabled,
-        "meal_sync_paycom_required",
-        409,
-    )?;
-    ensure(
-        store.connection_for(id, cortex::PROVIDER)?.enabled,
-        "meal_sync_flex_required",
-        409,
-    )?;
+    require_connections(store, id)?;
     let through = period.to.clone().min(store.local_date(id)?);
     let templates = period_scopes(store, id, period)?;
     let start = period.start()?;
@@ -298,18 +280,12 @@ pub(crate) fn enqueue_employee_sync(
         serde_json::to_value(paycom_request)?,
     )];
     for offset in 0..PERIOD_DAYS {
-        let date = (start + chrono::Duration::days(offset)).to_string();
+        let date = (start + offset.days()).to_string();
         if date > through {
             break;
         }
         let scope_requests = if templates.is_empty() {
-            let discovery = super::sync::meal_sync_discovery(store, id, &date)?;
-            ensure(
-                !discovery.station.is_empty(),
-                "meal_sync_scope_required",
-                409,
-            )?;
-            discovery.scope("discovery", "discovery")?;
+            let discovery = required_discovery(store, id, &date)?;
             vec![CollectionRequest::Discover(discovery)]
         } else {
             templates

@@ -2,7 +2,7 @@
 """Runs cargo-nextest, the release `nextest.json` pins, with the arguments given, as
 `nextest.py run --locked`.
 
-The core job's Rust tests run through it: `cargo test` runs one test program after another,
+The core jobs' Rust tests run through it: `cargo test` runs one test program after another,
 each of its tests on a thread, while nextest runs every test of every program side by side, each
 in its own process. The archive downloads once into `.ci-tools/nextest/`, and its SHA-256 is
 checked against the pin there and on every run, before the executable is unpacked from it.
@@ -16,6 +16,7 @@ import platform
 import sys
 import tarfile
 import tempfile
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -56,8 +57,16 @@ def archive(pin: dict, key: str, folder: Path) -> bytes:
     path = folder / name
     if not path.exists():
         url = f"https://github.com/nextest-rs/nextest/releases/download/{NAME}-{pin['version']}/{name}"
-        with urllib.request.urlopen(url, timeout=60) as response:
-            data = response.read(LIMIT + 1)
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(url, timeout=60) as response:
+                    data = response.read(LIMIT + 1)
+                break
+            except urllib.error.HTTPError as error:
+                retry = error.code in (502, 504) and attempt < 2
+                error.close()
+                if not retry:
+                    raise
         if len(data) > LIMIT or digest(data) != expected:
             raise SystemExit("cargo-nextest archive checksum mismatch")
         folder.mkdir(parents=True, exist_ok=True)

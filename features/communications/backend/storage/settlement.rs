@@ -43,7 +43,7 @@ pub(crate) fn mark_done(
 /// when it was marked done, and the group it's listed under, and notes it changed, with each
 /// group that changed with it. It waits while the member's latest message came after anyone at
 /// the DSP answered them alone or marked it done: since the first of theirs after that. A
-/// message to a group answers no one. It's listed under the group the DSP's latest message to
+/// group message or automated post answers no one. It's listed under the group the DSP's latest message to
 /// them went to, while all it waits on answers a message to a group: nothing they wrote before
 /// one, since the DSP last wrote to them alone, still waits.
 pub(crate) fn settle(db: &Db, conversation: &str) -> Result<()> {
@@ -54,7 +54,7 @@ pub(crate) fn settle_with(db: &Db, conversation: &str, mut touched: Vec<String>)
     let (last_alone, done_at, was): (Option<i64>, Option<i64>, Option<String>) = db
         .one_as(
             "SELECT (SELECT max(at) FROM communications_messages \
-             WHERE conversation_id=?1 AND direction='out' AND group_id IS NULL),\
+             WHERE conversation_id=?1 AND direction='out' AND group_id IS NULL AND automation IS NULL),\
              done_at,group_id FROM communications_conversations WHERE id=?1",
             [conversation],
         )?

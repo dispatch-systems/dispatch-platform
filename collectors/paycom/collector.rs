@@ -9,8 +9,9 @@ pub use collections::timecards::{self, PaycomStore};
 /// Measures a live collection against what the feature keeping timecards last published,
 /// which only the app's registry holds: the app's tests run it.
 #[cfg(feature = "operator-probes")]
-pub use probes::measure_live_collection;
+pub use probes::{compare_api_collection, measure_live_collection};
 
+use connection::rest;
 use dispatch_core::collection::registry::Provider;
 use dispatch_core::{
     Error, Result,
@@ -24,7 +25,7 @@ use dispatch_core::{
         metrics::{Counted, Counts},
         registry,
     },
-    db::{self, Db, Kind, Migration, Migrations, Store, migrations::Apply::Sql, s},
+    db::{self, Kind, Migration, Migrations, Store, migrations::Apply::Sql, s},
     ensure,
     foundation::{crypto, validate as v},
     manifest::{
@@ -93,7 +94,8 @@ const MIGRATIONS: &[Migrations] = &[Migrations {
 }];
 
 /// What it keeps in its database, beside core's and its collection's keeper's: where an
-/// unfinished collection resumes from, and the schedule v0.0.9 still reads.
+/// unfinished collection resumes from. Nothing reads or writes `schedules` now: v0.0.63 still
+/// writes it, so the table goes in a release after the next.
 const TABLES: Tables = &[(
     "paycom",
     &[
@@ -151,16 +153,9 @@ impl Collector for Paycom {
     fn opened(&self, store: &Store, dsp: &str) -> Result<()> {
         store.prune_paycom_checkpoints(dsp)
     }
-    fn provision(&self, store: &Store, dsp: &str, timezone: &str) -> Result<()> {
+    fn provision(&self, store: &Store, dsp: &str) -> Result<()> {
         let db = store.collector(dsp, PROVIDER)?;
-        registry::add_connection(&db, PROVIDER)?;
-        // v0.0.9 reads this row on every Paycom status request. Drop it, and the
-        // table, once a release without that reader has shipped.
-        db.exec(
-            "INSERT OR IGNORE INTO schedules(provider,timezone) VALUES ('paycom',?)",
-            [timezone],
-        )?;
-        Ok(())
+        registry::add_connection(&db, PROVIDER)
     }
     fn demo(&self, store: &Store, dsp: &str) -> Result<()> {
         let area = store.area(dsp, "secrets")?;
@@ -186,6 +181,9 @@ impl Collector for Paycom {
         NetworkPolicy::Hosts(&BROWSER_HOSTS)
     }
     fn validate_credentials(&self, value: &Value) -> Result<()> {
+        if rest::Credentials::offered(value) {
+            return rest::Credentials::parse(value).map(drop);
+        }
         v::fields(
             value,
             &["clientCode", "username", "password", "securityAnswers"],
@@ -229,6 +227,20 @@ impl Collector for Paycom {
             )
         })
     }
+    fn allows_by_address(&self) -> bool {
+        true
+    }
+    fn direct(
+        &self,
+        store: &Store,
+        dsp: &str,
+        credentials: &Value,
+    ) -> Result<Option<Box<dyn Driver>>> {
+        if !rest::Credentials::offered(credentials) {
+            return Ok(None);
+        }
+        rest::driver(store, dsp, credentials).map(Some)
+    }
     fn fixture(&self, timezone: &str, request: &Value) -> Result<Collected> {
         let data = if let Some(scope) = PeriodSync::parse(request)? {
             scope.fixture(timezone)?
@@ -258,15 +270,6 @@ impl Collector for Paycom {
     fn prune(&self, store: &Store, dsp: &str) -> Result<()> {
         store.prune_paycom_checkpoints(dsp)
     }
-    // v0.0.9 refuses Paycom settings saves while its old schedule row is on
-    // and Paycom is disconnected. Drop this with the table.
-    fn disabled(&self, db: &Db) -> Result<()> {
-        db.exec(
-            "UPDATE schedules SET enabled=0,next_run=NULL WHERE provider=?",
-            [self.id()],
-        )?;
-        Ok(())
-    }
 }
 
 /// The error codes Paycom's collection raises and branches on. Their text is the wire format.
@@ -275,6 +278,18 @@ pub(crate) mod codes {
 
     pub const TIMECARD_EXTRACTION_FAILED: Code = Code::new("timecard_extraction_failed");
     pub const INVALID_TIMECARD_HOURS: Code = Code::new("invalid_timecard_hours");
+    /// Paycom's API took neither the SID and Token nor the address they came from.
+    pub const API_REFUSED: Code = Code::new("paycom_api_refused");
+    /// A function a collection reads through is switched off for the client.
+    pub const API_FUNCTION_OFF: Code = Code::new("paycom_api_function_off");
+    /// An answer of the API's in a shape a collection can't read.
+    pub const API_UNREADABLE: Code = Code::new("paycom_api_unreadable");
+    /// The API isn't offered on this server yet.
+    pub const API_UNAVAILABLE: Code = Code::new("paycom_api_unavailable");
+    /// The client has no labor allocation category for the delivery station.
+    pub const STATION_MISSING: Code = Code::new("paycom_station_missing");
+    /// The DSP has no pay period to count from: none collected, and none given.
+    pub const PERIOD_REQUIRED: Code = Code::new("paycom_period_required");
 }
 
 /// Its API types, which the app's export writes to TypeScript in its `api/generated/`.

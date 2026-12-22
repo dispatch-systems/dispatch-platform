@@ -5,36 +5,20 @@ use crate::backend::{
     model::ConversationState,
     storage::{
         conversations::ConversationStore,
-        messages::{MessageStore, Sent, Written},
+        messages::{Author, MessageStore, Sent, Written},
         replies::ReplyStore,
     },
+    support::{ReadBudget, written},
 };
 use dispatch_core::testing;
 
-const TEAM: &str = "T0FIXTURE1";
-
-/// A message the member `U0JORDAN` wrote at `at`, in milliseconds.
-fn written(ts: &str, at: i64, text: &str) -> Written {
-    Written {
-        team: TEAM.into(),
-        user: "U0JORDAN".into(),
-        channel: "D0JORDAN".into(),
-        name: "Jordan Ellis".into(),
-        ts: ts.into(),
-        thread_ts: None,
-        text: text.into(),
-        at,
-        edited_at: None,
-        files: Vec::new(),
-    }
-}
 /// A message someone at the DSP sent at `at`.
 fn sent(ts: &str, at: i64) -> Sent<'_> {
     Sent {
         ts,
         text: "On my way",
         at,
-        by: "user_1",
+        by: Author::Member("user_1"),
         name: "Morgan Lane",
         photos: &[],
         gif: None,
@@ -146,7 +130,7 @@ fn an_edit_keeps_only_the_latest_text() {
     store
         .keep_communications_message(&dsp, &written("100.000001", 100_000, "Van 12 is out"))
         .unwrap();
-    let before = store.communications_revision(&dsp).unwrap();
+    let before = store.communications_revision(&dsp, None).unwrap();
     let edit = |text: &str, at: i64| {
         let edited = Written {
             edited_at: Some(at),
@@ -174,6 +158,159 @@ fn an_edit_keeps_only_the_latest_text() {
     let rows = db.all("SELECT * FROM communications_messages", []).unwrap();
     assert!(!serde_json::to_string(&rows).unwrap().contains("Van 12"));
     // A page waiting since before the edit hears of it.
-    let (changed, _) = store.communications_changed_since(&dsp, before).unwrap();
+    let (changed, _) = store
+        .communications_changed_since(&dsp, None, before)
+        .unwrap();
     assert_eq!(changed.unwrap().len(), 1);
+}
+
+#[test]
+fn latest_messages_stay_bounded_as_history_grows_and_keep_the_latest_incoming() {
+    use crate::backend::{
+        phone::support::paired,
+        texts::{model::Filed, storage::TextStore},
+    };
+    crate::backend::support::install();
+    let (_root, store, dsp) = testing::bootstrapped();
+    let phone = paired(&store, &dsp, "latest-read-key", "+12065550100");
+    let text = store
+        .open_communications_text(&dsp, None, &Filed::Number("+12065550101".into()))
+        .unwrap()
+        .id;
+    let empty_text = store
+        .open_communications_text(&dsp, None, &Filed::Number("+12065550102".into()))
+        .unwrap()
+        .id;
+    let slack = store
+        .keep_communications_message(&dsp, &written("0000000000000.000001", 0, "First"))
+        .unwrap()
+        .unwrap()
+        .conversation;
+    let db = store.dsp(&dsp).unwrap();
+    db.exec(
+        "WITH RECURSIVE history(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM history WHERE n<4999) \
+         INSERT INTO phones_texts(id,device_id,client_id,direction,origin,number,body,at,change,conversation_id) \
+         SELECT 'history-'||n,?1,'history-'||n,CASE WHEN n%2=0 THEN 'in' ELSE 'out' END,\
+         'phone','+12065550101','Earlier',n,n,?2 FROM history",
+        rusqlite::params![phone.id, text],
+    ).unwrap();
+    for (id, direction, blocked) in [
+        ("z-in", "in", 0),
+        ("zz-blocked", "in", 1),
+        ("zzz-out", "out", 0),
+    ] {
+        db.exec(
+            "INSERT INTO phones_texts(id,device_id,client_id,direction,origin,number,body,at,change,conversation_id,blocked) \
+             VALUES (?1,?2,?1,?3,'phone','+12065550101','Latest',5000,5000,?4,?5)",
+            rusqlite::params![id, phone.id, direction, text, blocked],
+        ).unwrap();
+    }
+    db.exec(
+        "WITH RECURSIVE history(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM history WHERE n<4999) \
+         INSERT INTO communications_messages(id,conversation_id,ts,direction,text,at) \
+         SELECT 'slack-history-'||n,?1,printf('%013d.000001',n),\
+         CASE WHEN n%2=0 THEN 'in' ELSE 'out' END,'Earlier',n FROM history",
+        [&slack],
+    )
+    .unwrap();
+    for (id, ts, direction) in [
+        ("slack-in", "0000000005000.000001", "in"),
+        ("slack-out", "0000000005000.000002", "out"),
+    ] {
+        db.exec(
+            "INSERT INTO communications_messages(id,conversation_id,ts,direction,text,at) VALUES (?,?,?,?,'Latest',5000)",
+            [id, &slack, ts, direction],
+        ).unwrap();
+    }
+    let texts = vec![text.clone(), text, empty_text, "missing".into()];
+    let slack = vec![slack.clone(), slack, "missing".into()];
+    let budget = ReadBudget::new(&db.0);
+    let latest = store.latest_communications_texts(&dsp, &texts).unwrap();
+    drop(budget);
+    assert_eq!(
+        latest
+            .iter()
+            .map(|text| text.id.as_str())
+            .collect::<Vec<_>>(),
+        ["zzz-out"]
+    );
+    let budget = ReadBudget::new(&db.0);
+    let incoming = store.latest_communications_texts_in(&dsp, &texts).unwrap();
+    drop(budget);
+    assert_eq!(
+        incoming
+            .iter()
+            .map(|text| text.id.as_str())
+            .collect::<Vec<_>>(),
+        ["z-in"]
+    );
+    let budget = ReadBudget::new(&db.0);
+    let latest = store.latest_communications_messages(&dsp, &slack).unwrap();
+    drop(budget);
+    assert_eq!(
+        latest
+            .iter()
+            .map(|message| message.id.as_str())
+            .collect::<Vec<_>>(),
+        ["slack-out"]
+    );
+    let budget = ReadBudget::new(&db.0);
+    let incoming = store.latest_communications_written(&dsp, &slack).unwrap();
+    drop(budget);
+    assert_eq!(
+        incoming
+            .iter()
+            .map(|message| message.id.as_str())
+            .collect::<Vec<_>>(),
+        ["slack-in"]
+    );
+    assert!(
+        store
+            .latest_communications_texts(&dsp, &[])
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .latest_communications_written(&dsp, &[])
+            .unwrap()
+            .is_empty()
+    );
+
+    // A long suffix of rejected messages must not make the incoming-only read scan history:
+    // outgoing broadcasts and blocked incoming texts can both follow an unanswered message.
+    db.exec(
+        "WITH RECURSIVE suffix(n) AS (VALUES(5001) UNION ALL SELECT n+1 FROM suffix WHERE n<10000) \
+         INSERT INTO phones_texts(id,device_id,client_id,direction,origin,number,body,at,change,conversation_id,blocked) \
+         SELECT 'suffix-'||n,?1,'suffix-'||n,CASE WHEN n%2=0 THEN 'in' ELSE 'out' END,\
+         'phone','+12065550101','Rejected',n,n,?2,1 FROM suffix",
+        rusqlite::params![phone.id, texts[0]],
+    ).unwrap();
+    db.exec(
+        "WITH RECURSIVE suffix(n) AS (VALUES(5001) UNION ALL SELECT n+1 FROM suffix WHERE n<10000) \
+         INSERT INTO communications_messages(id,conversation_id,ts,direction,text,at) \
+         SELECT 'slack-suffix-'||n,?1,printf('%013d.000001',n),'out','Broadcast',n FROM suffix",
+        [&slack[0]],
+    )
+    .unwrap();
+    let budget = ReadBudget::new(&db.0);
+    let incoming = store.latest_communications_texts_in(&dsp, &texts).unwrap();
+    drop(budget);
+    assert_eq!(
+        incoming
+            .iter()
+            .map(|text| text.id.as_str())
+            .collect::<Vec<_>>(),
+        ["z-in"]
+    );
+    let budget = ReadBudget::new(&db.0);
+    let incoming = store.latest_communications_written(&dsp, &slack).unwrap();
+    drop(budget);
+    assert_eq!(
+        incoming
+            .iter()
+            .map(|message| message.id.as_str())
+            .collect::<Vec<_>>(),
+        ["slack-in"]
+    );
 }

@@ -1,7 +1,7 @@
 //! One person in full, for their sheet: what they appear in, their last fourteen days, every
 //! decision about them and the phone numbers someone added to theirs.
 use super::codes::valid_code;
-use super::gather::gather;
+use super::gather::Known;
 use super::person::shown_name;
 use super::phones;
 use super::sources::Key;
@@ -16,16 +16,26 @@ use dispatch_core::{
     foundation::names,
     manifest::people::{Kind, Source},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use jiff::ToSpan;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// How many days a person's sheet shows of their work, ending today.
 const DAYS: i64 = 14;
 
 /// One person in full. A merged person's code opens whoever kept their IDs.
-pub(super) fn details(store: &Store, dsp: &str, code: &str) -> Result<PersonDetails> {
+pub(crate) fn details(
+    store: &Store,
+    dsp: &str,
+    code: &str,
+    known: impl FnOnce() -> Result<Arc<Known>>,
+) -> Result<PersonDetails> {
     ensure(valid_code(code), "not_found", 404)?;
     let code = surviving(&*store.dsp(dsp)?, code)?;
-    let gathered = gather(store, dsp)?;
+    let known = known()?;
+    let gathered = &known.gathered;
     let held = gathered.held();
     let ids = held
         .get(code.as_str())
@@ -48,15 +58,16 @@ pub(super) fn details(store: &Store, dsp: &str, code: &str) -> Result<PersonDeta
     let dates = last_days(store, dsp)?;
     // Each source that knows them and was collected says, for each day it covers, whether
     // they worked.
-    let known: BTreeSet<Source> = keys.iter().map(|(_, key)| key.0).collect();
-    let days = known
+    let named_by: BTreeSet<Source> = keys.iter().map(|(_, key)| key.0).collect();
+    let on_days = &known.days;
+    let days = named_by
         .into_iter()
         .filter_map(|source| {
-            let covered = gathered.days.collected.get(&source)?;
+            let covered = on_days.collected.get(&source)?;
             let worked: BTreeSet<&String> = keys
                 .iter()
                 .filter(|(_, key)| key.0 == source)
-                .filter_map(|(_, key)| gathered.days.of(key))
+                .filter_map(|(_, key)| on_days.of(key))
                 .flatten()
                 .collect();
             Some(SourceDays {
@@ -89,15 +100,12 @@ pub(super) fn details(store: &Store, dsp: &str, code: &str) -> Result<PersonDeta
 
 /// The last `DAYS` days, oldest first, in the DSP's time zone.
 fn last_days(store: &Store, dsp: &str) -> Result<Vec<String>> {
-    let zone: chrono_tz::Tz = store
-        .find_dsp(dsp)?
-        .timezone
-        .parse()
-        .unwrap_or(chrono_tz::UTC);
-    let today = dispatch_core::foundation::clock::today(zone);
+    let zone = dispatch_core::foundation::clock::zone(&store.find_dsp(dsp)?.timezone)
+        .unwrap_or(jiff::tz::TimeZone::UTC);
+    let today = dispatch_core::foundation::clock::today(&zone);
     Ok((0..DAYS)
         .rev()
-        .map(|back| (today - chrono::Duration::days(back)).to_string())
+        .map(|back| (today - back.days()).to_string())
         .collect())
 }
 

@@ -1,3 +1,4 @@
+import { featureLocations } from '../shared/features.js';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -41,7 +42,8 @@ const MADE: [string, ...string[]][] = [
   // A tab of a page without tabs of its own, and of one with them.
   ['feature', 'smoke_tab', '--tab-of', 'uniforms'],
   ['feature', 'smoke_team_tab', '--tab-of', 'team', '--mandatory'],
-  ['feature', 'smoke_front', '--no-backend', '--page'],
+  // A page and a widget that opens it.
+  ['feature', 'smoke_front', '--no-backend', '--page', '--widget', 'today'],
   // A sidebar of its own pages, behind its view permission.
   ['feature', 'smoke_sidebar', '--sidebar', 'entries,history', '--api'],
   // What one exposes, which a page shows, and a tool reading it.
@@ -69,10 +71,23 @@ const MADE: [string, ...string[]][] = [
   ['slot', 'smoke_badges', '--description', 'Its badges on the DSPs page.'],
   // A second slot, after the first.
   ['slot', 'smoke_shortcuts', '--description', 'Its shortcuts on a page.'],
-  // Features the pieces below are added to: one with a table, and one of a manifest alone,
-  // whose test module is its manifest's last item.
+  // A feature the pieces below are added to, with a table.
   ['feature', 'smoke_rows', '--tables', 'dsp'],
-  ['feature', 'smoke_bare', '--mandatory'],
+  ['feature', 'smoke_custom', '--custom', 'n1', '--page', '--api', '--tables', 'dsp', '--settings'],
+  ['collector', 'smoke_custom_site'],
+  [
+    'feature',
+    'smoke_custom_keeper',
+    '--custom',
+    '12',
+    '--keeps',
+    'smoke_custom_site.records',
+    '--tables',
+    'smoke_custom_site',
+    '--people',
+    'own',
+  ],
+  ['integration', 'smoke_custom_notes', '--to', 'n1_smoke_custom'],
 ];
 
 /**
@@ -86,7 +101,9 @@ const ADDED: string[][] = [
   // A sidebar its page moves under.
   ['sidebar', 'drafts,archive', '--to', 'smoke_front'],
   ['api', '--to', 'smoke_front'],
-  ['api', '--to', 'smoke_bare'],
+  // A widget that opens no page, and a second of a feature, with a part.
+  ['widget', 'board', '--to', 'smoke_rows'],
+  ['widget', 'smoke_week', '--to', 'dvic', '--part', 'dvic.week'],
   ['contract', 'smoke_rows_counts', '--to', 'smoke_rows'],
   // The product's own: Team has no backend/ for its settings, nor a team.view for their manage
   // permission to imply, which add once broke; Uniform Inventory's settings join the backend
@@ -101,6 +118,7 @@ const ADDED: string[][] = [
   // A keeper's tests install the collector it keeps from, as its contract's must; a page shows
   // it.
   ['contract', 'keeper_counts', '--to', 'smoke_keeper', '--shown'],
+  ['api', '--to', '12_smoke_custom_keeper'],
 ];
 
 /** Copies the checkout's files, committed or not, into `to`, with its packages linked. */
@@ -176,12 +194,20 @@ async function check(copied: string, logs: string) {
       .map((name) => `app/tests/rules/${name}`),
     ...plan.rules.filter((file) => !file.startsWith('tooling/tests/scaffold/')),
   ];
-  const owners = ['features', 'collectors', 'mcp/tools']
-    .flatMap((dir) => fs.readdirSync(path.join(copied, dir)).map((name) => `${dir}/${name}`))
-    .filter((dir) => /\/smoke/.test(dir));
+  const owners = [
+    ...featureLocations(copied).map((feature) => feature.dir),
+    ...['collectors', 'mcp/tools'].flatMap((dir) =>
+      fs.readdirSync(path.join(copied, dir)).map((name) => `${dir}/${name}`),
+    ),
+  ].filter((dir) => /\/smoke/.test(dir));
   const crates = owners
     .filter((dir) => fs.existsSync(path.join(copied, dir, 'Cargo.toml')))
-    .map((dir) => `dispatch-${path.basename(dir).replace(/_/g, '-')}`);
+    .map(
+      (dir) =>
+        /^name\s*=\s*"([^"]+)"/m.exec(
+          fs.readFileSync(path.join(copied, dir, 'Cargo.toml'), 'utf8'),
+        )![1]!,
+    );
   const lint: [string, string[]][] = [
     [
       'clippy',
@@ -229,6 +255,9 @@ async function check(copied: string, logs: string) {
   return true;
 }
 
+// macOS's temporary folder sits behind a symlink (`/var` to `/private/var`), and a store refuses
+// a path that crosses one: this run and the tests it starts take the folder's real path.
+process.env.TMPDIR = fs.realpathSync(os.tmpdir());
 // One place for every run, which the build's records name, so a run after it builds only what
 // changed.
 const at = path.join(os.tmpdir(), 'dispatch-scaffold-check');

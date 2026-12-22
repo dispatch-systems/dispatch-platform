@@ -1,5 +1,8 @@
 //! Workspace ownership across the platform registry, DSP rows and encrypted token files.
-use crate::backend::{integrations, slack::Tokens};
+use crate::backend::{
+    integrations,
+    slack::{self, Tokens},
+};
 use dispatch_core::{
     Result,
     db::{self, Db, FromRow, Row, Store, iso},
@@ -230,7 +233,7 @@ impl WorkspaceStore for Store {
         // What each integration keeps of it in tables of its own feature's, which it clears
         // first: should one fail, Slack keeps the workspace and its tokens, and disconnecting
         // again tries again.
-        for (_, integration) in integrations::declared() {
+        for (_, integration) in integrations::for_dsp(self, dsp)? {
             if let Some(forget) = integration.forget {
                 forget(self, dsp, team)?;
             }
@@ -273,11 +276,7 @@ fn secret(team: &str) -> Result<String> {
 }
 /// Whether `team` is a Slack workspace ID as Slack writes them.
 pub fn team_id(team: &str) -> bool {
-    (2..=32).contains(&team.len())
-        && team.starts_with('T')
-        && team
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    slack::id(team, &['T'])
 }
 /// What the tokens' encryption is bound to: this DSP's tokens for this workspace, in their
 /// first format.

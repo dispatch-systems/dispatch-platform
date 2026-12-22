@@ -7,11 +7,12 @@ use crate::support::{Call, SCRIPT, Server, Who};
 use dispatch_core::{
     db::{self, s},
     foundation::crypto,
+    manifest::people,
     server::live::Topic,
 };
 use dispatch_paycom as paycom;
 use serde_json::{Value, json};
-use std::sync::atomic::Ordering;
+use std::sync::{Arc, atomic::Ordering};
 
 #[tokio::test]
 async fn ordinary_members_cannot_distinguish_absent_and_foreign_dsps() {
@@ -188,7 +189,6 @@ async fn revoked_connection_manager_cannot_persist_a_pending_provider_result() {
 #[cfg(feature = "live_route_data")]
 #[tokio::test]
 async fn a_live_reader_never_takes_over_a_browser_a_member_opened() {
-    use chrono::Timelike;
     use dispatch_core::{collection::readers, testing};
     use dispatch_cortex as cortex;
     for password in ["fixture-password", "require-verification"] {
@@ -196,7 +196,13 @@ async fn a_live_reader_never_takes_over_a_browser_a_member_opened() {
         let dsp = server.dsp("Northline Logistics").await;
         // Northline at a station where it's late morning, inside Live Route Data's window since
         // eight, and the feature switched on.
-        let hour = chrono::Utc::now().hour() as i32;
+        let hour = i32::from(
+            dispatch_core::foundation::clock::local(
+                &jiff::tz::TimeZone::UTC,
+                dispatch_core::db::now(),
+            )
+            .hour(),
+        );
         let zone = format!("Etc/GMT{:+}", hour - 11);
         let setup_dsp = dsp.clone();
         server
@@ -215,7 +221,7 @@ async fn a_live_reader_never_takes_over_a_browser_a_member_opened() {
             .unwrap();
         let owner = server.member("owner@dispatch.test").await;
         let credentials = json!({"username":"fixture@example.test","password":password});
-        let save = Call::post("/api/dsp/connections/cortex/save", credentials).who(&owner);
+        let save = Call::post("/api/dsp/connections/cortex", credentials).who(&owner);
         let saved = server.send(save).await;
         assert_eq!(saved.status, 200, "{}", saved.body);
         let opened = server
@@ -286,7 +292,7 @@ async fn a_connections_revision_moves_on_with_its_credentials_and_is_none_while_
     let mut revisions = Vec::new();
     for username in ["first@example.test", "second@example.test"] {
         let credentials = json!({"username":username,"password":"fixture-password"});
-        let save = Call::post("/api/dsp/connections/cortex/save", credentials).who(&owner);
+        let save = Call::post("/api/dsp/connections/cortex", credentials).who(&owner);
         assert_eq!(server.send(save).await.status, 200);
         revisions.push(revision().await.unwrap().unwrap());
     }
@@ -445,23 +451,23 @@ async fn the_request_pipeline_checks_host_origin_content_type_and_size() {
             "accelerometer=(), camera=(), geolocation=(), gyroscope=(), microphone=(), payment=(), usb=(), publickey-credentials-create=(self), publickey-credentials-get=(self)"
         );
         assert_eq!(answer.header("cache-control"), "no-store");
-        // With what features' pages load from outside, as their `page_sources` declare it.
-        let outside = |loads| {
-            dispatch_core::manifest::registry()
-                .page_origins(loads)
-                .iter()
-                .map(|origin| format!(" {origin}"))
-                .collect::<String>()
+        // With what features' pages load from outside: KLIPY, where Communications' page
+        // searches for GIFs and shows them from, in a build that has Communications.
+        let (images, calls) = if cfg!(feature = "communications") {
+            (
+                " https://static.klipy.com https://static1.klipy.com https://static2.klipy.com",
+                " https://api.klipy.com",
+            )
+        } else {
+            ("", "")
         };
         assert_eq!(
             answer.header("content-security-policy"),
             format!(
                 "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' \
-                 'unsafe-inline'; img-src 'self' data: blob:{}; media-src 'self' blob:; \
-                 connect-src 'self' blob:{} ws:; font-src 'self'; \
-                 object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
-                outside(dispatch_core::manifest::Loads::Images),
-                outside(dispatch_core::manifest::Loads::Calls),
+                 'unsafe-inline'; img-src 'self' data: blob:{images}; media-src 'self' blob:; \
+                 connect-src 'self' blob:{calls} ws:; font-src 'self'; \
+                 object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
             )
         );
     }
@@ -662,10 +668,81 @@ async fn only_dsp_and_schedule_writes_that_succeed_wake_the_scheduler() {
 #[tokio::test]
 async fn a_write_on_a_dsps_route_evicts_only_that_dsps_cached_reads() {
     use dispatch_core::server::cache::Scope;
+
+    async fn directory(server: &Server, dsp: &str) -> Arc<people::Everyone> {
+        let dsp = dsp.to_owned();
+        let state = server.state.clone();
+        server
+            .state
+            .read(move |db| people::everyone(db, &state, &dsp))
+            .await
+            .unwrap()
+    }
+
     let server = Server::start().await;
     let owner = server.member("owner@dispatch.test").await;
     let north = server.dsp("Northline Logistics").await;
     let summit = server.dsp("Summit Delivery").await;
+    #[cfg(all(feature = "documents", feature = "driver_match", feature = "timecard"))]
+    let (north_people, summit_people) = {
+        use dispatch_timecard::TimecardStore;
+        // Summit has no demo collections. Publish real source rows and assign their codes
+        // before retaining either directory, and finish every session/view write first.
+        let member = server.member("member@dispatch.test").await;
+        let (first, second) = (north.clone(), summit.clone());
+        server
+            .state
+            .run(move |db| {
+                db.publish_timecards(&second, &paycom::fixtures::fixture("America/Denver")?)?;
+                crate::pass(db, &first)?;
+                crate::pass(db, &second)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let north_people = directory(&server, &north).await;
+        let summit_people = directory(&server, &summit).await;
+        for (dsp, held) in [(&north, &north_people), (&summit, &summit_people)] {
+            assert_eq!(
+                held.holding(paycom::SOURCE, "E001").unwrap().name,
+                "Avery Morgan"
+            );
+            assert!(Arc::ptr_eq(held, &directory(&server, dsp).await));
+        }
+        let contents = serde_json::to_value(&*summit_people).unwrap();
+        // No connection and no member share: these reads neither contact Google nor nudge
+        // sharing. The ordinary member has a valid view without either route's permission.
+        for (path, who, status, expected) in [
+            (
+                "/api/dsp/documents",
+                &owner,
+                200,
+                json!({"connection":null,"available":true,"me":null,"picker":null}),
+            ),
+            (
+                "/api/dsp/documents/account",
+                &owner,
+                200,
+                json!({"connection":null,"available":true,"storage":null}),
+            ),
+            (
+                "/api/dsp/documents",
+                &member,
+                403,
+                json!({"error":"permission_denied","message":"permission denied"}),
+            ),
+        ] {
+            let answer = server.send(Call::get(path).who(who)).await;
+            assert_eq!((answer.status, &answer.body), (status, &expected), "{path}");
+            let after = directory(&server, &summit).await;
+            assert!(
+                Arc::ptr_eq(&summit_people, &after),
+                "{path} replaced another DSP's directory"
+            );
+            assert_eq!(serde_json::to_value(&*after).unwrap(), contents);
+        }
+        (north_people, summit_people)
+    };
     // A cached read of each DSP's: how many times any was read afresh, once this one is read.
     let loads = std::sync::atomic::AtomicUsize::new(0);
     let read = |dsp: &str| {
@@ -694,12 +771,63 @@ async fn a_write_on_a_dsps_route_evicts_only_that_dsps_cached_reads() {
         .await;
     assert_eq!(saved.status, 200, "{}", saved.body);
     assert_eq!((read(&north), read(&summit)), (3, 3));
+    #[cfg(all(feature = "documents", feature = "driver_match", feature = "timecard"))]
+    let north_after_profile = {
+        let after = directory(&server, &north).await;
+        assert!(!Arc::ptr_eq(&north_people, &after));
+        assert!(Arc::ptr_eq(
+            &summit_people,
+            &directory(&server, &summit).await
+        ));
+        // The saved profile expired the previously valid owner view. Its refusal is a read.
+        server
+            .expect(
+                Call::get("/api/dsp/documents").who(&owner),
+                409,
+                "dsp_view_expired",
+            )
+            .await;
+        assert!(Arc::ptr_eq(&after, &directory(&server, &north).await));
+        assert!(Arc::ptr_eq(
+            &summit_people,
+            &directory(&server, &summit).await
+        ));
+        after
+    };
     // The platform owner's write names no DSP, so every DSP's reads are.
     let created = server
         .send(Call::post("/api/platform/dsps", json!({"name":"Fourth DSP"})).who(&owner))
         .await;
     assert_eq!(created.status, 201, "{}", created.body);
     assert_eq!((read(&north), read(&summit)), (4, 5));
+    #[cfg(all(feature = "documents", feature = "driver_match", feature = "timecard"))]
+    {
+        assert!(!Arc::ptr_eq(
+            &north_after_profile,
+            &directory(&server, &north).await
+        ));
+        let after_create = directory(&server, &summit).await;
+        assert!(!Arc::ptr_eq(&summit_people, &after_create));
+        // Use the actual platform mutation. Its global invalidation finishes before warming
+        // Summit again; the following refused GET must cause no further replacement.
+        let path = format!("/api/platform/dsps/{north}/disable");
+        let disabled = server.send(Call::post(&path, json!({})).who(&owner)).await;
+        assert_eq!(disabled.status, 200, "{}", disabled.body);
+        assert_eq!(disabled.body["status"], "suspended");
+        let before_refusal = directory(&server, &summit).await;
+        assert!(!Arc::ptr_eq(&after_create, &before_refusal));
+        server
+            .expect(
+                Call::get("/api/dsp/documents").who(&owner),
+                409,
+                "dsp_unavailable",
+            )
+            .await;
+        assert!(Arc::ptr_eq(
+            &before_refusal,
+            &directory(&server, &summit).await
+        ));
+    }
 }
 
 #[tokio::test]
@@ -820,14 +948,39 @@ async fn open_update_waits_reauthorize_after_the_session_expires() {
 }
 
 #[tokio::test]
-async fn remembered_sessions_have_a_fixed_seven_day_deadline() {
+async fn a_remembered_session_outlasts_a_restart() {
+    let server = Server::start().await;
+    let login = server
+        .send(Call::post(
+            "/api/auth/login",
+            json!({
+                "email":"owner@dispatch.test", "password":"Dispatch-demo-2026!", "rememberMe":true
+            }),
+        ))
+        .await;
+    assert_eq!(login.status, 200, "{}", login.body);
+    let (pair, _) = login.header("set-cookie").split_once(';').unwrap();
+    let who = Who {
+        cookie: pair.to_owned(),
+        csrf: String::new(),
+        view: None,
+        host: None,
+    };
+    // An update stops the server and starts the new one on the same data.
+    let server = server.restart().await;
+    let session = server.send(Call::get("/api/session").who(&who)).await;
+    assert_eq!(session.status, 200, "{}", session.body);
+}
+
+#[tokio::test]
+async fn remembered_sessions_have_a_fixed_fourteen_day_deadline() {
     let server = Server::start().await;
     for value in [json!("true"), json!(1), Value::Null] {
         server.expect(Call::post("/api/auth/login", json!({
             "email":"owner@dispatch.test", "password":"Dispatch-demo-2026!", "rememberMe":value
         })), 400, "invalid_input").await;
     }
-    for (remember, seconds) in [(false, 28800), (true, 604800)] {
+    for (remember, seconds) in [(false, 28800), (true, 1209600)] {
         let login = server.send(Call::post("/api/auth/login", json!({
             "email":"owner@dispatch.test", "password":"Dispatch-demo-2026!", "rememberMe":remember
         }))).await;

@@ -7,7 +7,7 @@ import { unwired } from './wire.js';
 // with what fixes it. Each check is a function of the checkout, in CHECKS: a new one is a line
 // there.
 
-export type Finding = { check: string; ok: boolean; fix?: string; detail?: string[] };
+type Finding = { check: string; ok: boolean; fix?: string; detail?: string[] };
 type Check = { name: string; run: (root: string) => Omit<Finding, 'check'> };
 
 /** The marker a generator leaves where its author writes, as the anatomy rule finds it. */
@@ -69,6 +69,26 @@ export const CHECKS: Check[] = [
     },
   },
   {
+    name: 'browser',
+    // The Chromium the browser tests and `dispatchdev shot` drive, the one this checkout's
+    // Playwright wants: an update to Playwright wants a new one, which installing the packages
+    // doesn't fetch.
+    run: (root) => {
+      const plan = spawnSync(
+        path.join(root, 'node_modules/.bin/playwright'),
+        ['install', '--dry-run', 'chromium'],
+        { cwd: root, encoding: 'utf8' },
+      );
+      if (plan.status !== 0) return { ok: false, fix: 'npm ci' };
+      const missing = [...plan.stdout.matchAll(/Install location:\s+(.+)/g)]
+        .map(([, dir]) => dir!.trim())
+        .filter((dir) => !fs.existsSync(path.join(dir, 'INSTALLATION_COMPLETE')));
+      return missing.length
+        ? { ok: false, fix: 'npx playwright install chromium', detail: missing }
+        : { ok: true };
+    },
+  },
+  {
     name: 'python3',
     run: (root) => {
       const ready = spawnSync('python3', ['tooling/ci/python.py'], { cwd: root, encoding: 'utf8' });
@@ -76,6 +96,15 @@ export const CHECKS: Check[] = [
       const said = ready.error ? `python3: ${ready.error.message}` : ready.stderr.trim();
       return { ok: false, fix: 'a newer python3, first on PATH', detail: [said] };
     },
+  },
+  {
+    name: 'sccache',
+    // tooling/build/rustc-remap.py compiles through it only when it is on PATH; without it
+    // every worktree and test run compiles each crate again.
+    run: () =>
+      spawnSync('sccache', ['--version']).status === 0
+        ? { ok: true }
+        : { ok: false, fix: './setup' },
   },
   {
     name: 'loopback',

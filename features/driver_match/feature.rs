@@ -5,13 +5,13 @@ mod backend;
 
 /// What its API answers with, which the app writes to TypeScript.
 pub use api::types::{
-    Appearance, DriverMatch, Evidence, EvidenceKind, GivenRole, IdLink, MatchCounts, Person,
-    PersonDetails, PersonEvent, PersonEventKind, PersonId, PersonRole, PersonTitle, Question,
-    SourceDays, Strength,
+    Appearance, DriverMatch, Evidence, EvidenceKind, GivenRole, IdLink, LeftCounts, MatchCounts,
+    Person, PersonDetails, PersonEvent, PersonEventKind, PersonId, PersonRole, PersonTitle,
+    Question, SourceDays, Strength,
 };
 /// Its storage and what one pass reads, for the app's tests. Other features ask core's
 /// directory who an ID is.
-pub use backend::{Collected, DriverMatchStore};
+pub use backend::{Collected, DriverMatchStore, Overview};
 
 use dispatch_core::{
     db::{Kind, Migration, Migrations, OwnMigrations, migrations::Apply::Sql},
@@ -94,6 +94,7 @@ pub const FEATURE: Feature = Feature {
         ],
     }],
     maintenance: &[backend::maintenance::MAINTENANCE],
+    demo: Some(backend::maintenance::demo),
     // Its events name drivers by their codes, and the log puts today's names to them.
     audit: Audit {
         subjects: &["driver"],
@@ -135,6 +136,7 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         MatchCounts,
         Evidence,
         Question,
+        LeftCounts,
         DriverMatch,
         Appearance,
         SourceDays,

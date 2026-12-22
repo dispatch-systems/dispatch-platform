@@ -8,7 +8,7 @@ use super::{
         routes::{agent_api, oauth as oauth_routes},
         types::{AgentAccess, AgentActivityKey, AgentKeyKind},
     },
-    client_label, gate, keys, migrations, oauth, token,
+    client_label, gate, keys, locked, migrations, oauth, token,
     toolbox::{self, AnyTool, Toolbox},
     usage::Usage,
 };
@@ -58,7 +58,7 @@ pub const fn piece(own: &'static Own) -> Agents {
         challenge,
         called,
         answered,
-        password_reset,
+        password_replaced,
         restored,
         forget_dsp,
         forgotten,
@@ -215,10 +215,7 @@ impl Grant for Agent {
             db.authenticate_agent(token, &client)?
         };
         {
-            let mut trace = input
-                .trace
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
+            let mut trace = locked(&input.trace);
             trace.actor = Some(format!("agent:{}", caller.key));
             activity::noted(&mut trace).key = Some(AgentActivityKey {
                 id: caller.key.clone(),
@@ -302,7 +299,7 @@ fn challenge(config: &Config, code: Option<&str>) -> String {
 /// counted: a call refused for its rate is still that tool's.
 fn called(trace: &RequestTrace, body: &[u8]) {
     if let Some(tool) = activity::tool_call(body) {
-        let mut trace = trace.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut trace = locked(trace);
         activity::noted(&mut trace).surface = Some(tool);
     }
 }
@@ -315,8 +312,8 @@ fn answered(state: &State, noted: Option<Box<dyn Any + Send>>, answered: Answere
     Kept::of(state).activity.finish(noted, answered);
 }
 
-/// A reset can follow a stolen password, so the keys and apps of its owner end with it.
-fn password_reset(db: &Store, user: &str) -> Result<()> {
+/// A new password can follow a stolen one, so the keys and apps of its owner end with it.
+fn password_replaced(db: &Store, user: &str) -> Result<()> {
     keys::revoke_agent_keys_within(db, Some(user), Some(user)).map(|_| ())
 }
 

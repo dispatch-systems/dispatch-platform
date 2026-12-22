@@ -1,6 +1,6 @@
 # Collection
 
-The job engine, schedules, live results, live readers, checkpoints, metrics, the collection
+The job engine, schedules, live results, live readers, metrics, the collection
 browser and the Connections and Collectors pages. It runs what the registry's collectors declare and hands each
 result to the one feature that keeps it, naming neither. A collection runs only while the
 feature that keeps it is on, and each feature serves its own jobs under routes core builds for
@@ -10,7 +10,8 @@ counts, memory and fixed labels: what failed, how a collector that reads in more
 way read it, and why it fell back from its first way.
 
 A page follows its collections live with `useCollectionUpdates()` (`frontend/live-collection.ts`):
-one waiting request on `/api/dsp/collection-updates`, which the permissions features list in
+one waiting request on `/api/dsp/collection-updates`, shared by every page and widget following
+them at once, which the permissions features list in
 `live` may make, wakes as a run ends or a collector shows results partway, and its feature's
 `collected` and `collection` cache rules say which reads that refreshes. A member hears only of
 the collections kept by features whose `live` permissions it holds, so a hint, such as the
@@ -79,6 +80,32 @@ takes from a sign-in to keep after the browser closes, as a provider's cookies, 
 `Store::connection_revision(dsp, provider)`: the connection's revision while it's enabled, none
 while it's disabled. Replacing the credentials or disabling the connection moves it on, so what
 was taken under another revision is stale and goes unused.
+
+A collector whose connection needs no browser, as one that reads its provider's own API with a
+key, hands core its own driver for those credentials (`Collector::direct`): core starts no
+browser for it, holds no memory for one, and keeps nothing in `state/browsers`, though the
+session still takes one of the server's turns, as a job does. Such a driver says what it asks
+of its provider as it connects (`Driver::checks`), each check by the collector's own name for
+it, and how each went: core keeps that with the connection, in the DSP's settings
+(`connection.checks.<provider>`) under the revision it was found at, and a connection's answer
+carries it (`checks`), each waiting while it connects, so the collector's card can say which
+one failed. New credentials start without them, and ones a collector won't connect with
+here are refused before the connection the DSP has is stopped or replaced
+(`Store::accepts_credentials`). A connection that signs in through a browser
+has none. Requests to such an API go through `http::Http::answer`, which hands back the status
+with the body, as an API's refusals are told apart by it. A collector whose provider answers
+only the addresses a client has allowed says so (`Collector::allows_by_address`), and its
+connection's answer then carries the address this server's requests come from
+(`sourceAddress`, `egress::source_address`): the one `DISPATCH_SOURCE_ADDRESS` names, else the
+public address its requests leave by, and with fixture providers one reserved for examples.
+
+A collector's card (`frontend/ConnectionCard.tsx`) asks for a username and a password, with what
+the collector adds, or opens the collector's own dialog (`dialog`), as one that leads a member
+through steps. Given how to word them (`checks`), it lists a connection's checks while it
+connects and while one has failed, in place of its line of text, with Check again and Setup
+steps, which opens the dialog to put the failure right; it says why such a connection failed
+there, and not at the top of the page as well. A card may put a word beside its name (`tag`),
+and is told where the server runs (`environment`), for what it offers only while it's tried.
 
 Its Connections page is a custom section of a DSP's Settings, `collection.connections`, on the
 Connections page: the server shows it to every member, and its component in

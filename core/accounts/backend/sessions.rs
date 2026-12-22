@@ -1,4 +1,5 @@
 use super::*;
+use super::{known_browsers, notices::Change};
 impl Store {
     /// Counts a password tried for `email` in `dsp`'s directory, or the platform's: an
     /// account's attempts are its directory's, so the same address elsewhere is untouched. A
@@ -14,14 +15,53 @@ impl Store {
             self.config.security.password_window_seconds * 1000,
         )?;
         self.throttle(
-            &format!(
-                "login:email:{}{}",
-                dsp.map_or(String::new(), |dsp| format!("{dsp}:")),
-                email.to_lowercase()
-            ),
+            &attempts_key(dsp, email),
             self.config.security.password_account_attempts,
             self.config.security.password_window_seconds * 1000,
         )
+    }
+    /// Notes in the audit log that `email`'s account in `scope`'s directory, or the platform's,
+    /// was locked out by its own limit on passwords tried, in the turn that refused it, once a
+    /// window: the first refusal of the window marks its count past the limit, which the
+    /// window's reset clears. Nothing for an address no account here has, or for a refusal by
+    /// the limit of the address the passwords came from.
+    pub(super) fn note_lockout(&self, email: &str, scope: Option<&str>) -> Result<()> {
+        let directory = self.directory(scope)?;
+        let Some(row) = UserRow::find(&directory, "email", email)? else {
+            return Ok(());
+        };
+        if !row.active() || !admitted(&directory, &row.user, scope)? {
+            return Ok(());
+        }
+        drop(directory);
+        // The mark and the event commit together: a note that fails leaves the next refusal
+        // of the window to note it.
+        self.platform.transaction(|| {
+            let first = self.platform.exec(
+                "UPDATE throttle SET count=count+1 WHERE key=? AND count=?",
+                params![
+                    crypto::sha(attempts_key(scope, email)),
+                    self.config.security.password_account_attempts
+                ],
+            )? == 1;
+            if !first {
+                return Ok(());
+            }
+            self.audit_account(&row.user, scope, "account.locked_out", "")
+        })
+    }
+    /// Notes in the audit log a wrong password tried for `user`, of `dsp`'s directory or the
+    /// platform's: nothing once their DSP is gone, as one deleted while the password was checked.
+    pub(super) fn note_wrong_password(&self, user: &PublicUser, dsp: Option<&str>) -> Result<()> {
+        if let Some(dsp) = dsp
+            && self
+                .platform
+                .one("SELECT 1 FROM dsps WHERE id=?", [dsp])?
+                .is_none()
+        {
+            return Ok(());
+        }
+        self.audit_account(user, dsp, "account.sign_in_failed", "")
     }
     pub fn throttle(&self, key: &str, max: i64, window: i64) -> Result<()> {
         self.platform
@@ -85,17 +125,18 @@ impl Store {
     /// address, for the people it still has. Anywhere else it reads as signed out, as a
     /// removed member's does.
     pub fn authenticate(&self, raw: &str, site: &Site) -> Result<Auth> {
-        if raw.starts_with(super::browser::PREFIX) {
-            let user = super::browser::identity(self, raw, site)?;
-            return Ok(Auth {
-                user,
-                hash: crypto::sha(raw),
-                csrf: crypto::sign(&self.key, &format!("csrf:{raw}")),
-                raw: raw.into(),
-                preview: None,
-                site: site.clone(),
-                scope: None,
-            });
+        let auth = |user, scope| Auth {
+            user,
+            hash: crypto::sha(raw),
+            csrf: crypto::sign(&self.key, &format!("csrf:{raw}")),
+            raw: raw.into(),
+            preview: None,
+            site: site.clone(),
+            scope,
+        };
+        if raw.starts_with(super::browser::PREFIX) || raw.starts_with(super::browser::WRITE_PREFIX)
+        {
+            return Ok(auth(super::browser::identity(self, raw, site)?, None));
         }
         if raw.starts_with(crate::support::browser::PREFIX) {
             let (id, scope) = crate::support::browser::identity(self, raw, site)?;
@@ -108,15 +149,7 @@ impl Store {
                 "sign_in_required",
                 401,
             )?;
-            return Ok(Auth {
-                user: row.user,
-                hash: crypto::sha(raw),
-                csrf: crypto::sign(&self.key, &format!("csrf:{raw}")),
-                raw: raw.into(),
-                preview: None,
-                site: site.clone(),
-                scope,
-            });
+            return Ok(auth(row.user, scope));
         }
         ensure(
             raw.len() == 43
@@ -129,25 +162,16 @@ impl Store {
         let scope = self
             .site_directory(site)?
             .ok_or_else(|| Error::new("sign_in_required", 401))?;
-        let hash = crypto::sha(raw);
         let directory = self.directory(scope.as_deref())?;
         let user: PublicUser = directory
-            .one_as(SESSION_USER, params![hash, now()])?
+            .one_as(SESSION_USER, params![crypto::sha(raw), now()])?
             .ok_or_else(|| Error::new("sign_in_required", 401))?;
         ensure(
             admitted(&directory, &user, scope.as_deref())?,
             "sign_in_required",
             401,
         )?;
-        Ok(Auth {
-            user,
-            hash,
-            csrf: crypto::sign(&self.key, &format!("csrf:{raw}")),
-            raw: raw.into(),
-            preview: None,
-            site: site.clone(),
-            scope,
-        })
+        Ok(auth(user, scope))
     }
     pub fn context(&self, a: &Auth, id: &str, permission: &str) -> Result<Context> {
         // At a DSP's address, no other DSP exists.
@@ -186,19 +210,26 @@ impl Store {
         // its owners and a role a platform owner looks through included, only what is shown,
         // and what is in beta there only if they are one of its beta testers, who hold all of
         // it as well as what their role holds.
+        let stored = self.stored_features(&dsp)?;
         let features = if a.user.platform_owner && a.preview.is_none() {
-            self.features(&dsp.id)?
+            stored.features()
         } else {
             let tester = !a.user.platform_owner && self.beta_tester(&dsp.id, &a.user.id)?;
-            let features = self.shown_features(&dsp.id, tester)?;
+            let features = stored.shown(tester);
             if tester {
-                let beta = self.beta_permissions(&dsp.id, &features)?;
+                let beta = stored.beta_permissions(&features);
                 grant.permissions = crate::tenancy::roles::with(&grant.permissions, &beta);
             }
             features
         };
+        let acting = match self.acting_member(a, &dsp.id)? {
+            Some(person) => person,
+            None if a.user.platform_owner => a.user.as_support(),
+            None => a.user.clone(),
+        };
         let c = Context {
             auth: a.clone(),
+            acting,
             dsp,
             role: grant.id,
             role_name: grant.name,
@@ -216,8 +247,15 @@ impl Store {
         Ok(c)
     }
     // A previewed role rides in the token so every request rebuilds the same
-    // access; the signature covers it, so it cannot be swapped for another.
+    // access; the signature covers it, so it cannot be swapped for another. It covers who is
+    // acting too, where that is not the session's own account, so a view opened before a link
+    // was made or ended is stale, and the dashboard opens the DSP again as who acts there now.
     pub fn view_token(&self, c: &Context) -> String {
+        let acting = if c.linked() {
+            format!(":{}", c.acting.id)
+        } else {
+            String::new()
+        };
         format!(
             "{}.{}{}",
             c.dsp.id,
@@ -228,7 +266,7 @@ impl Store {
             crypto::sign(
                 &self.key,
                 &format!(
-                    "view:{}:{}:{}:{}",
+                    "view:{}:{}:{}:{}{acting}",
                     c.auth.hash, c.dsp.id, c.dsp.revision, c.role
                 )
             )
@@ -256,16 +294,23 @@ impl Store {
         ensure(c.allows(permission), "permission_denied", 403)?;
         Ok(c)
     }
-    /// Whether `user`, signed in at `site`, would hold `permission` at `dsp` now, for work done
-    /// for them without a request of theirs: their account active in the directory `site` signs
-    /// in against and admitted there, and their access built as a session of theirs acting at
-    /// `dsp` has it, with the DSP's features as shown to them and the DSP active.
+    /// Whether `user`, acting at `dsp` from a session at `site`, would hold `permission` there
+    /// now, for work done for them without a request of theirs: the account that signs in for
+    /// them active in the directory `site` signs in against and admitted there, and its access
+    /// built as a session acting at `dsp` has it, as `user`, with the DSP's features as shown to
+    /// them and the DSP active. The account is their own, or at the platform's address the
+    /// platform owner's whose link to `dsp` they are.
     pub fn may(&self, user: &str, site: &Site, dsp: &str, permission: &str) -> Result<bool> {
         let Some(scope) = self.site_directory(site)? else {
             return Ok(false);
         };
+        let linked = match scope {
+            None => self.link_owner(dsp, user)?,
+            Some(_) => None,
+        };
+        let account = linked.as_deref().unwrap_or(user);
         let directory = self.directory(scope.as_deref())?;
-        let Some(row) = UserRow::find(&directory, "id", user)?.filter(UserRow::active) else {
+        let Some(row) = UserRow::find(&directory, "id", account)?.filter(UserRow::active) else {
             return Ok(false);
         };
         if !admitted(&directory, &row.user, scope.as_deref())? {
@@ -281,7 +326,7 @@ impl Store {
             scope,
         };
         match self.context(&a, dsp, permission) {
-            Ok(_) => Ok(true),
+            Ok(c) => Ok(c.acting.id == user),
             // Refused as a session of theirs would be.
             Err(error) if error.status < 500 => Ok(false),
             Err(error) => Err(error),
@@ -295,6 +340,7 @@ impl Store {
         let fresh = self.context(&a, &c.dsp.id, permission)?;
         ensure(
             fresh.dsp.revision == c.dsp.revision
+                && fresh.acting.id == c.acting.id
                 && fresh.role == c.role
                 && fresh.permissions == c.permissions
                 && fresh.features == c.features,
@@ -303,6 +349,15 @@ impl Store {
         )?;
         Ok(fresh)
     }
+}
+
+/// Where the passwords tried for `email` in `dsp`'s directory, or the platform's, are counted.
+fn attempts_key(dsp: Option<&str>, email: &str) -> String {
+    format!(
+        "login:email:{}{}",
+        dsp.map_or(String::new(), |dsp| format!("{dsp}:")),
+        email.to_lowercase()
+    )
 }
 
 fn quota_ip(value: &str) -> String {
@@ -321,15 +376,36 @@ fn quota_ip(value: &str) -> String {
     }
 }
 impl crate::State {
+    /// Signs in with `email` and `password` at `site`, from the browser whose cookie of the
+    /// accounts it knows is `browser`: the session's token, and that cookie as it is now. A
+    /// refusal answers no sooner than a refusal of an address with no account does, its audit
+    /// event written by then.
     pub async fn login(
         self: &std::sync::Arc<Self>,
-        email: String,
-        password: String,
-        ip: String,
-        user_agent: String,
+        sign_in: SignIn,
         lifetime: SessionLifetime,
         site: Site,
-    ) -> Result<String> {
+    ) -> Result<SignedIn> {
+        let started = std::time::Instant::now();
+        let signed = self.sign_in(sign_in, lifetime, site).await;
+        if signed.is_err() {
+            super::refused_after(started).await?;
+        }
+        signed
+    }
+    async fn sign_in(
+        self: &std::sync::Arc<Self>,
+        sign_in: SignIn,
+        lifetime: SessionLifetime,
+        site: Site,
+    ) -> Result<SignedIn> {
+        let SignIn {
+            email,
+            password,
+            ip,
+            user_agent,
+            browser,
+        } = sign_in;
         let permit = self
             .password_slots
             .clone()
@@ -338,14 +414,21 @@ impl crate::State {
         let at = site.clone();
         // An account another directory keeps, or one this one no longer admits, is as unknown
         // here as a missing one, and takes as long to refuse.
-        let (scope, row) = self
+        let read = self
             .run(move |db| {
                 db.ensure_site_enabled(&at)?;
                 let Some(scope) = db.site_directory(&at)? else {
                     db.password_attempt(None, &email, &ip)?;
                     return Ok((None, None));
                 };
-                db.password_attempt(scope.as_deref(), &email, &ip)?;
+                // Refused by the account's own limit, the lockout is noted in this same turn, so
+                // its window can't end, nor be cleared, before it is.
+                if let Err(error) = db.password_attempt(scope.as_deref(), &email, &ip) {
+                    if error.is(Code::RateLimited) {
+                        noted(db.note_lockout(&email, scope.as_deref()));
+                    }
+                    return Err(error);
+                }
                 let directory = db.directory(scope.as_deref())?;
                 let row = UserRow::find(&directory, "email", &email)?;
                 let row = match row {
@@ -354,7 +437,8 @@ impl crate::State {
                 };
                 Ok((Some(scope), row))
             })
-            .await?;
+            .await;
+        let (scope, row) = read?;
         let value = row.clone();
         let valid = tokio::task::spawn_blocking(move || {
             let _permit = permit;
@@ -371,6 +455,15 @@ impl crate::State {
         })
         .await
         .map_err(|_| Error::new("login_failed", 500))?;
+        if let (Some(scope), Some(row), false) = (&scope, &row, valid)
+            && row.active()
+        {
+            let (user, scope) = (row.user.clone(), scope.clone());
+            noted(
+                self.run(move |db| db.note_wrong_password(&user, scope.as_deref()))
+                    .await,
+            );
+        }
         let (Some(scope), Some(row)) = (scope, row.filter(|r| valid && r.active())) else {
             return Err(Error::new("invalid_login", 401));
         };
@@ -408,11 +501,54 @@ impl crate::State {
                     params![hash, device],
                 )
             })?;
+            let browser =
+                known_browsers::recognize(&db.key, scope.as_deref(), &row.user.id, &browser)?;
+            // Told of new browsers from the first sign-in since telling began, and of none
+            // before it: every browser was new then.
+            let told = directory.exec(
+                "UPDATE users SET browser_notices_at=? WHERE id=? AND browser_notices_at IS NULL",
+                params![created_at, row.user.id],
+            )? == 0;
             drop(directory);
             db.audit_account(&row.user, scope.as_deref(), "account.signed_in", "")?;
-            Ok(raw)
+            if told && !browser.known {
+                let change = Change::NewBrowser { device: &device };
+                db.tell(&row.user, scope.as_deref(), &site, change);
+            }
+            Ok(SignedIn {
+                session: raw,
+                browser: browser.cookie,
+            })
         })
         .await
+    }
+}
+
+/// What signing in is given: the address and password, and of the browser they came from, its
+/// address, its `User-Agent` and its cookie of the accounts it knows (`known_browsers`).
+#[derive(Default)]
+pub struct SignIn {
+    pub email: String,
+    pub password: String,
+    pub ip: String,
+    pub user_agent: String,
+    pub browser: String,
+}
+/// A session's token, and the cookie of the accounts the browser knows, as it is now.
+pub struct SignedIn {
+    pub session: String,
+    pub browser: String,
+}
+
+/// Reports a refused sign-in's audit note that couldn't be written: the refusal answers as it
+/// would have.
+pub(super) fn noted(note: Result<()>) {
+    if let Err(error) = note {
+        crate::foundation::observability::event(
+            "error",
+            "account.sign_in_note_failed",
+            serde_json::json!({"error": error.code}),
+        );
     }
 }
 

@@ -1,0 +1,399 @@
+/* New Clients: the requests as an inbox or a board, and one request in full. On a wide screen the
+   page fills the window (`useFillsWindow`), and its list, its open request and its board's
+   columns scroll within it. */
+.clients-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.clients-page .page-heading {
+  margin-bottom: 22px;
+}
+.clients-page .dsp-avatar {
+  width: 34px;
+  height: 34px;
+  flex-basis: 34px;
+  font-size: 11.5px;
+}
+
+/* A status's colour, on its dot wherever it is named. */
+:is(.client-counts .new, .client-dot.new) > i {
+  background: var(--primary);
+}
+:is(.client-counts .contacted, .client-dot.contacted) > i {
+  background: var(--warning);
+}
+:is(.client-counts .demo, .client-dot.demo) > i {
+  background: var(--violet);
+}
+:is(.client-counts .signed, .client-dot.signed) > i {
+  background: var(--success);
+}
+:is(.client-counts .declined, .client-dot.declined) > i {
+  background: var(--muted-foreground);
+}
+
+/* Who a request is from: a name over the DSP's. */
+.client-who {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.client-who > span {
+  overflow-wrap: anywhere;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.client-preview {
+  color: var(--muted-foreground);
+}
+
+/* The inbox: the list, and the open request beside it. */
+.client-inbox {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 400px minmax(0, 1fr);
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.client-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+/* How many requests stand at each status, each count showing its own. */
+.client-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 14px 14px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.client-counts button {
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 10px 0 9px;
+  border-radius: 999px;
+  background: var(--background);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+.client-counts strong {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.client-counts i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.client-counts button[aria-pressed='true'] {
+  border-color: var(--foreground);
+  background: var(--foreground);
+  color: var(--background);
+}
+.client-list ul {
+  flex: 1;
+  margin: 0;
+  padding: 8px;
+  overflow-y: auto;
+  list-style: none;
+}
+.client-list li button {
+  display: flex;
+  align-items: flex-start;
+  justify-content: stretch;
+  gap: 12px;
+  width: 100%;
+  min-height: 0;
+  padding: 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  font-weight: 400;
+  text-align: left;
+}
+.client-list li button[aria-current='true'] {
+  background: var(--background);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.client-row {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+}
+.client-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+.client-line strong {
+  font-size: 14px;
+  font-weight: 500;
+}
+.client-list .unread strong {
+  font-weight: 650;
+}
+.client-line small {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.client-row .client-preview {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.client-open {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* One request in full: who and where it stands, its conversation, and a box to reply in. */
+.client-request {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.client-request > header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 28px;
+  border-bottom: 1px solid var(--border);
+}
+.client-request > header .dsp-avatar {
+  width: 42px;
+  height: 42px;
+  flex-basis: 42px;
+  font-size: 13.5px;
+}
+.client-request > header .client-who {
+  flex: 1;
+}
+.client-request h2 {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: -0.2px;
+}
+.client-request select {
+  width: auto;
+  min-height: 34px;
+  padding-block: 0;
+  font-size: 13px;
+}
+.client-body {
+  flex: 1;
+  padding: 26px 28px;
+  overflow-y: auto;
+}
+/* Each thing written, under who wrote it and when, as a mail app sets out a conversation. */
+.client-body article {
+  max-width: 68ch;
+}
+.client-body article + article {
+  margin-top: 22px;
+  padding-top: 22px;
+  border-top: 1px solid var(--border);
+}
+.client-body article > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+.client-body strong {
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.client-body small {
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+}
+.client-body small.client-failed {
+  color: var(--destructive);
+}
+.client-body article > header button {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.client-body p {
+  margin: 8px 0 0;
+  font-size: 15.5px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.client-body .client-none {
+  color: var(--muted-foreground);
+}
+.client-body .client-files {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+.client-request > footer,
+.client-compose {
+  padding: 16px 28px;
+  border-top: 1px solid var(--border);
+}
+.client-request > footer,
+.client-compose > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+/* The box grows with what is written in it, up to a third of the window. */
+.client-compose textarea {
+  display: block;
+  width: 100%;
+  min-height: 76px;
+  max-height: 34vh;
+  field-sizing: content;
+  resize: none;
+}
+.client-compose > div {
+  justify-content: space-between;
+  margin-top: 10px;
+}
+a.client-reply {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 13.5px;
+  font-weight: 550;
+  text-decoration: none;
+}
+a.client-reply:hover {
+  background: var(--primary-hover);
+}
+button.client-delete {
+  gap: 7px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+button.client-delete:hover {
+  color: var(--destructive);
+}
+/* In a sheet, over the board or on a phone, it fills the sheet under the name the sheet gives. */
+.side-sheet .client-request {
+  margin: 0 -24px -24px;
+}
+.side-sheet .client-request > :is(header, footer, form),
+.side-sheet .client-body {
+  padding-inline: 24px;
+}
+.side-sheet .client-request > header {
+  padding-top: 0;
+}
+
+/* The board: a column for each status, as tall as the page. */
+.client-board {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px;
+  min-height: 0;
+}
+.client-board section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 14px 12px 12px;
+  overflow-y: auto;
+  border-radius: 14px;
+  background: var(--muted);
+}
+.client-board h2 {
+  margin: 0 2px 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.client-board h2 small {
+  margin-left: 2px;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+button.client-card {
+  display: grid;
+  flex: none;
+  justify-content: stretch;
+  justify-items: start;
+  gap: 10px;
+  min-height: 0;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--background);
+  font-size: 13px;
+  font-weight: 400;
+  text-align: left;
+}
+.client-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.client-card strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.client-card .client-preview {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-height: 1.45;
+}
+.client-card small {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+/* A phone: the page scrolls, the list stands alone and the board's columns one under another. */
+@media (width <= 760px) {
+  .client-inbox {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .client-list {
+    border-right: 0;
+  }
+  .client-list ul {
+    overflow-y: visible;
+  }
+  .client-board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .client-board section {
+    overflow-y: visible;
+  }
+}
+/* A card whose request waits on the owner. */
+.client-card.unread {
+  box-shadow: inset 3px 0 0 var(--primary);
+}

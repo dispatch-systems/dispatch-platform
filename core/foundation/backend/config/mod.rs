@@ -9,7 +9,6 @@ pub struct Config {
     pub environment: Environment,
     pub development: bool,
     pub trusted_proxy: crate::server::http::proxy::TrustedProxy,
-    pub standalone: bool,
     /// The platform owner's address: the dashboard's admin, the agent API and its sign-in.
     pub origin: String,
     /// Where a new DSP's owner accepts their invitation and sets the DSP up.
@@ -29,6 +28,7 @@ pub struct Config {
     /// Whether a test may move the live readers' clock on, rather than wait for each read's
     /// slot (`collection::readers::move_clock`): only with fixture providers, while developing.
     pub movable_clock: bool,
+    /// The most browser-backed collections leased at once; memory admission can allow fewer.
     pub browser_capacity: usize,
     pub dashboard: PathBuf,
     pub browseros: PathBuf,
@@ -61,6 +61,21 @@ pub struct ObjectStore {
 }
 fn variable(name: &str, fallback: &str) -> String {
     env::var(name).unwrap_or_else(|_| fallback.into())
+}
+fn browser_capacity(value: &str) -> Result<usize> {
+    let capacity = value
+        .parse()
+        .map_err(|_| crate::Error::new("invalid_browser_capacity", 400))?;
+    ensure_browser_capacity(capacity)?;
+    Ok(capacity)
+}
+/// Refuses a number of browsers a server may not run at once (`invalid_browser_capacity`).
+pub fn ensure_browser_capacity(capacity: usize) -> Result<()> {
+    ensure(
+        (1..=16).contains(&capacity),
+        "invalid_browser_capacity",
+        400,
+    )
 }
 impl Config {
     pub fn load() -> Result<Self> {
@@ -102,7 +117,12 @@ impl Config {
                 400,
             )?;
         }
-        let provider = variable("DISPATCH_PROVIDER_MODE", "fixture");
+        // Unset, only a development server runs on fixtures: a host that lost the line reads
+        // its real providers, never fixture data into its real DSPs.
+        let provider = variable(
+            "DISPATCH_PROVIDER_MODE",
+            if development { "fixture" } else { "native" },
+        );
         ensure(
             ["native", "fixture"].contains(&provider.as_str()),
             "invalid_provider_mode",
@@ -127,7 +147,6 @@ impl Config {
                 "DISPATCH_TRUSTED_PROXY",
                 "none",
             ))?,
-            standalone: variable("DISPATCH_STANDALONE", "1") == "1",
             origin: variable("DISPATCH_ORIGIN", "http://127.0.0.1:5173"),
             invite_origin: String::new(),
             dsp_origin: String::new(),
@@ -140,7 +159,7 @@ impl Config {
             fixture_url: env::var("DISPATCH_FIXTURE_PROVIDER_URL").ok(),
             unlimited_sign_in: variable("DISPATCH_FIXTURE_UNLIMITED_SIGN_IN", "0") == "1",
             movable_clock: variable("DISPATCH_FIXTURE_MOVABLE_CLOCK", "0") == "1",
-            browser_capacity: 2,
+            browser_capacity: browser_capacity(&variable("DISPATCH_BROWSER_CAPACITY", "2"))?,
             dashboard: bundle.join("dashboard"),
             browseros: PathBuf::from(variable(
                 "DISPATCH_BROWSEROS_EXECUTABLE",
@@ -181,10 +200,10 @@ impl Config {
             "canonical_origin_required",
             400,
         )?;
+        // Fixture providers sign with secrets anyone can read in the source, Slack's and the
+        // demo requests', so only a development server runs on them, never Dev or Production.
         ensure(
-            development
-                || (origin.scheme() == "https"
-                    && (!c.fixture || (c.standalone && c.environment.is_preview()))),
+            development || (origin.scheme() == "https" && !c.fixture),
             "production_configuration_required",
             400,
         )?;
@@ -217,7 +236,7 @@ impl Config {
         let today = env::var("DISPATCH_FIXTURE_TODAY")
             .ok()
             .map(|day| {
-                chrono::NaiveDate::parse_from_str(&day, "%Y-%m-%d")
+                super::clock::date(&day)
                     .map_err(|_| crate::Error::new("invalid_fixture_today", 400))
             })
             .transpose()?;
@@ -279,7 +298,6 @@ impl Config {
                 400,
             )?;
         }
-        ensure(c.standalone, "independent_environment_required", 400)?;
         crate::foundation::clock::pin(today);
         Ok(c)
     }

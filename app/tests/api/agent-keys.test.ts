@@ -92,7 +92,11 @@ test('only the platform owner makes keys, and a key reaches only what it was giv
   const wider = await owner.post(`/api/platform/agents/keys/${key.id}`, body([]));
   assert.equal(wider.status, 200, wider.body);
   const all: AgentWhoami = (await f.request('/api/v1/whoami', undefined, bearer)).value;
-  assert.ok(all.dsps.length >= 1 && all.dsps.some((dsp) => dsp.name === 'Northline Logistics'));
+  assert.ok(listed.dsps.length > 1, 'the fixture has more DSPs than the key was first given');
+  assert.deepEqual(
+    all.dsps.map((dsp) => dsp.name).sort(),
+    listed.dsps.map((dsp) => dsp.name).sort(),
+  );
   const taken = await owner.post('/api/platform/agents/keys', body([]));
   assert.deepEqual([taken.status, taken.value.error], [409, 'agent_key_name_taken']);
 

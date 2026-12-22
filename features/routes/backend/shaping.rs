@@ -13,6 +13,32 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::io::Write;
 
+/// One list response compressed before its database write.
+pub(super) struct PreparedResponse {
+    pub name: &'static str,
+    pub bytes: usize,
+    pub body: Vec<u8>,
+}
+/// A day's two lists, compressed as they are stored. One larger than a read inflates
+/// (`gunzip`) is refused here: a day's itineraries are read through both.
+pub(super) fn prepare_lists(capture: &Capture) -> Result<Vec<PreparedResponse>> {
+    [
+        ("summaries", &capture.summaries),
+        ("route_summaries", &capture.route_summaries),
+    ]
+    .into_iter()
+    .map(|(name, list)| {
+        let bytes = serde_json::to_vec(list)?;
+        ensure(bytes.len() <= MAX_BODY, "routes_source_too_large", 502)?;
+        Ok(PreparedResponse {
+            name,
+            bytes: bytes.len(),
+            body: gzip(&bytes)?,
+        })
+    })
+    .collect()
+}
+
 /// One itinerary's rows, shaped and compressed ahead of its insert.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -131,12 +157,13 @@ impl Shaper {
     /// lives only while this runs.
     pub fn shape(&self, captured: &ItineraryCapture) -> Result<PreparedItinerary> {
         ensure(
-            captured.detail.len() <= MAX_BODY,
+            captured.detail.bytes() <= MAX_BODY,
             "routes_source_too_large",
             502,
         )?;
         let invalid = || Error::new("routes_capture_invalid", 502);
-        let response = wire::read(&captured.detail).map_err(|_| invalid())?;
+        // Its text lives only while its rows are read from it.
+        let response = wire::read(&captured.detail.text()?).map_err(|_| invalid())?;
         let read = response.detail.0.ok_or_else(invalid)?;
         let detail = Value::Object(read.rest);
         let (stops, tasks, day) = stop_rows(
@@ -159,8 +186,8 @@ impl Shaper {
             &captured.id,
             &captured.transporter_id,
             read,
-            captured.detail.len(),
-            gzip(captured.detail.as_bytes())?,
+            captured.detail.bytes(),
+            captured.detail.gzip().to_vec(),
         )
     }
     /// One itinerary's rows from what was read of its response, with `raw`, the response
@@ -191,7 +218,7 @@ impl Shaper {
         Ok(PreparedItinerary {
             id: id.to_owned(),
             transporter_id: transporter_id.to_owned(),
-            columns: (flat.itinerary.into_iter())
+            columns: (flat.into_iter())
                 .chain([("work_phone", opt(work_phone))])
                 .map(|(c, v)| (c.to_owned(), v))
                 .collect(),
@@ -246,6 +273,13 @@ pub fn prepare(capture: &Capture) -> Result<Vec<PreparedItinerary>> {
 
 pub(super) fn opt<T: Into<Value>>(value: Option<T>) -> Value {
     value.map(Into::into).unwrap_or(Value::Null)
+}
+/// A list as JSON text, `[]` when absent.
+pub(super) fn list_text(value: &Value) -> String {
+    match value.as_array() {
+        Some(items) => Value::Array(items.clone()).to_string(),
+        None => "[]".into(),
+    }
 }
 /// A list as JSON text, or nothing when absent or empty.
 pub(super) fn json_list(value: &Value) -> Value {

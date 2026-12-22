@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { localDate, shiftDate } from '../../../core/shell/frontend/lib/day.js';
+import { addDays } from '../../../core/shell/frontend/lib/calendar.js';
+import { localDate } from '../../../core/shell/frontend/lib/day.js';
 import { paycomDateKey, selectedPaycomDate, validPaycomDate as validDay } from './paycom-date.js';
 import { DateField } from '../../../core/shell/frontend/ui/index.js';
 
@@ -41,7 +42,7 @@ export function PaycomDateControls({
         className="icon-button"
         aria-label="Previous day"
         disabled={date <= '2000-01-01'}
-        onClick={() => select(shiftDate(date, -1))}
+        onClick={() => select(addDays(date, -1))}
       >
         <ChevronLeft size={16} />
       </button>
@@ -57,7 +58,7 @@ export function PaycomDateControls({
         className="icon-button"
         aria-label="Next day"
         disabled={date >= today}
-        onClick={() => select(shiftDate(date, 1))}
+        onClick={() => select(addDays(date, 1))}
       >
         <ChevronRight size={16} />
       </button>

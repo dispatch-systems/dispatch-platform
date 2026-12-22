@@ -29,6 +29,13 @@ import { openView, saveRole } from '../../core/shell/frontend/runtime/session.js
 import { getSession } from '../../core/shell/frontend/runtime/endpoints.js';
 import { cancelPrefetches } from '../../core/shell/frontend/runtime/prefetch.js';
 import { verified } from '../../core/shell/frontend/runtime/access-recovery.js';
+import {
+  clearCustomFeatures,
+  prepareCustomFeatures,
+  setPlatformCustomStyles,
+  clearPlatformFeatures,
+  preparePlatformFeatures,
+} from './private-features.js';
 
 type Session = SessionView;
 
@@ -46,12 +53,15 @@ export function useAppAdmission(
     [view, setView] = useState<DspView>(),
     [address, setAddress] = useState(() => parseHash(window.location.hash)),
     [switching, setSwitching] = useState(false),
+    // The code only a platform owner's own pages use, while a DSP opened without it.
+    [platformCode, setPlatformCode] = useState<'loading' | 'failed'>(),
     [sessionError, setSessionError] = useState('');
   const { perform, fail } = useFeedback();
   const securityRequired = Boolean(session?.security.required && !session.security.verified);
   const showAuth =
     session === null ||
     address.route === 'signin' ||
+    address.route === 'forgot' ||
     address.route.startsWith('invite?') ||
     address.route.startsWith('reset?');
   const navigationState = useRef({ address, session, view, showAuth, securityRequired });
@@ -64,6 +74,8 @@ export function useAppAdmission(
       admission.current++;
       cancelPrefetches();
       credentials(activeCsrf);
+      clearCustomFeatures();
+      clearPlatformFeatures();
       setView(undefined);
       setSwitching(
         Boolean(parseHash(window.location.hash).dspId && navigationState.current.session),
@@ -74,12 +86,35 @@ export function useAppAdmission(
         firstSession.current = undefined;
         const next = await reading;
         if (request !== sessionRequest.current) return;
+        // A signed-out document cannot include an owner's private page sources in its
+        // CSP. Signing in or completing MFA to a custom feature's sources needs a fresh
+        // document before admission.
+        if (afterLogin && next.customSources) {
+          location.reload();
+          return;
+        }
+        const current = () => request === sessionRequest.current;
+        const installing = preparePlatformFeatures(next, current).then((install) => {
+          if (!current()) return;
+          install?.();
+          setPlatformCode(undefined);
+        });
+        // A DSP opens without waiting for it: the owner's pages do, once they are gone to.
+        if (parseHash(window.location.hash).dspId) {
+          setPlatformCode('loading');
+          installing.catch(() => {
+            if (current()) setPlatformCode('failed');
+          });
+        } else await installing;
+        if (!current()) return;
         credentials(next.csrf);
         setView(undefined);
+        // Its DSP opens once the session shows, which nothing drawn meanwhile may take for a failure.
+        setSwitching(Boolean(parseHash(window.location.hash).dspId));
         setSession(next);
         if (
           !next.user.platformOwner &&
-          (afterLogin || !/^#(?:invite\?|reset\?|signin)/.test(window.location.hash)) &&
+          (afterLogin || !/^#(?:invite\?|reset\?|signin|forgot)/.test(window.location.hash)) &&
           !parseHash(window.location.hash).dspId &&
           next.dsps.length === 1
         )
@@ -92,6 +127,7 @@ export function useAppAdmission(
           setSession(null);
         } else {
           setSessionError(messageOf(error));
+          setPlatformCode((waiting) => waiting && 'failed');
           fail(messageOf(error));
         }
       }
@@ -108,6 +144,7 @@ export function useAppAdmission(
     return () => {
       // eslint-disable-next-line react-hooks/exhaustive-deps -- the count ends whatever request is in flight by then
       sessionRequest.current++;
+      clearPlatformFeatures();
     };
   }, [load, warmAuth]);
   useEffect(() => {
@@ -115,7 +152,7 @@ export function useAppAdmission(
       followMoved();
       const next = parseHash(window.location.hash);
       const current = navigationState.current;
-      const auth = /^(?:signin$|invite\?|reset\?)/.test(next.route);
+      const auth = /^(?:signin$|forgot$|invite\?|reset\?)/.test(next.route);
       const sameWorkspace =
         Boolean(current.session) &&
         !current.showAuth &&
@@ -151,6 +188,10 @@ export function useAppAdmission(
         // A lazy security screen may not have committed the newly accepted session yet.
         // Dropping the DSP view must preserve that session's live CSRF credential.
         credentials(activeCsrf);
+        if (!opening) {
+          setPlatformCustomStyles(false);
+          clearCustomFeatures();
+        }
         setView(undefined);
         setSwitching(Boolean(next.dspId && current.session && (!sameWorkspace || opening)));
         setAddress(next);
@@ -178,6 +219,12 @@ export function useAppAdmission(
     };
   }, [load]);
   const { dspId, page } = address;
+  useLayoutEffect(() => {
+    setPlatformCustomStyles(
+      Boolean(session?.platformFrontend) && !dspId && !showAuth && !securityRequired,
+    );
+    return () => setPlatformCustomStyles(false);
+  }, [session, dspId, showAuth, securityRequired]);
   useEffect(() => {
     if (session && !showAuth && !securityRequired)
       void prepareRoute(
@@ -212,8 +259,9 @@ export function useAppAdmission(
     if (route && listed(route, access)) rememberDestination(dspId, page as DspRouteId);
   }, [view, dspId, page, session]);
   useBrowserUpdate(Boolean(session) && (!dspId || Boolean(view)) && !switching);
-  // A platform owner looking into a DSP is never shown to its team.
-  usePresence(session?.user.platformOwner ? undefined : view?.token);
+  // A platform owner looking into a DSP is never shown to its team, but as the person there
+  // their account is linked to.
+  usePresence(view?.acting.platformOwner ? undefined : view?.token);
   const reopen = useCallback(async () => {
     if (
       !session ||
@@ -235,12 +283,16 @@ export function useAppAdmission(
     // Role changes and expired views immediately stop using the old admission.
     cancelPrefetches();
     credentials(session.csrf);
+    clearCustomFeatures();
     setView(undefined);
     setSwitching(true);
     try {
       const next = await openView(session, dspId, current);
       if (!current()) return;
-      credentials(session.csrf, next.token);
+      const installCustom = await prepareCustomFeatures(next, current);
+      if (!current()) return;
+      installCustom?.();
+      credentials(session.csrf, next.token, next.dsp);
       // The view is admitted from here, before React commits it. An address change in
       // between, a link followed as the DSP opens, must find it, rather than take the
       // moment for a workspace boundary and drop the view with nothing to reopen it.
@@ -272,6 +324,8 @@ export function useAppAdmission(
       sessionRequest.current++;
       cancelPrefetches();
       credentials('');
+      clearCustomFeatures();
+      clearPlatformFeatures();
       setSession(null);
       setView(undefined);
       setSwitching(false);
@@ -281,6 +335,7 @@ export function useAppAdmission(
   }, []);
   useEffect(() => {
     admission.current++;
+    clearCustomFeatures();
     setView(undefined);
     if (!dspId) saveRole();
     if (!session || securityRequired || showAuth) {
@@ -296,6 +351,7 @@ export function useAppAdmission(
     return () => {
       // eslint-disable-next-line react-hooks/exhaustive-deps -- the count ends whatever admission is in flight by then
       admission.current++;
+      clearCustomFeatures();
     };
   }, [session, dspId, fail, securityRequired, showAuth, reopen]);
   async function logout() {
@@ -305,6 +361,8 @@ export function useAppAdmission(
     sessionRequest.current++;
     cancelPrefetches();
     credentials('');
+    clearCustomFeatures();
+    clearPlatformFeatures();
     setSession(null);
     setView(undefined);
     navigate('');
@@ -316,16 +374,19 @@ export function useAppAdmission(
       void perform(reopen);
     });
   const closeVerification = () => setReauthenticate(false);
-  const completeVerification = async () => {
+  const completeVerification = () => {
+    // Keep the admitted page while its waiting action resumes. It may return one-time
+    // recovery codes; account settings refreshes the session once those are saved.
     verified(true);
     setReauthenticate(false);
-    await load(true);
+    return Promise.resolve();
   };
   return {
     session,
     view,
     address,
     switching,
+    platformCode,
     sessionError,
     pending,
     showAuth,

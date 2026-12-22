@@ -1,8 +1,9 @@
 //! The HTTP layer. `table` lists core's endpoints, each part's next to its handlers in its
 //! `api/`, then every feature's from its manifest; `route` is how they are registered,
-//! `middleware` is what every request passes through, and whatever matches no route is an
-//! asset or `unmatched`.
+//! `frame` is a feature's page shown in a frame under rules of its own, `middleware` is what
+//! every request passes through, and whatever matches no route is an asset or `unmatched`.
 mod assets;
+pub mod frame;
 pub mod input;
 pub mod middleware;
 pub mod proxy;
@@ -10,7 +11,8 @@ pub mod route;
 mod unmatched;
 pub mod upload;
 
-pub use assets::{Asset, assets, browser_update_ready};
+pub use assets::{Asset, assets, browser_update_ready, custom_frontend};
+pub use frame::Frame;
 pub use input::Input;
 pub use route::{Access, Answered, Route, Work};
 pub use unmatched::unmatched_areas;
@@ -48,7 +50,15 @@ pub fn table() -> Vec<Route> {
         support::api::routes(),
     ];
     let agents = registry().agents.map(|agents| (agents.routes)());
-    let features = registry().features.iter().map(|feature| (feature.routes)());
+    let features = registry().features.iter().map(|feature| {
+        (feature.routes)()
+            .into_iter()
+            .map(|mut route| {
+                route.owner = feature.owner;
+                route
+            })
+            .collect::<Vec<_>>()
+    });
     core.into_iter()
         .chain(agents)
         .chain(features)
@@ -117,7 +127,12 @@ async fn fallback(AxumState(state): AxumState<Arc<State>>, request: Request) -> 
     let asset = [Method::GET, Method::HEAD].contains(request.method())
         && (path == "/" || path == "/service-worker.js" || path.starts_with("/assets/"));
     if asset {
-        return assets::serve(&state, request.method(), path, request.headers())
+        let audience = request
+            .extensions()
+            .get::<assets::Audience>()
+            .cloned()
+            .unwrap_or_default();
+        return assets::serve(&state, request.method(), path, request.headers(), &audience)
             .unwrap_or_else(middleware::failure);
     }
     unmatched::unmatched(AxumState(state), request).await

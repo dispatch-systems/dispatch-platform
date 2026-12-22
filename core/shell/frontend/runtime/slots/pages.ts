@@ -1,9 +1,15 @@
 import type { ComponentType, ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import type { DspView, Permission, SessionView } from '../../../../accounts/api/index.js';
+import type {
+  DspView,
+  Permission,
+  SessionView,
+  SidebarArrangement,
+} from '../../../../accounts/api/index.js';
 import type { Feature } from '../../../../tenancy/api/index.js';
 import { hasFeature } from '../features.js';
 import { manifests } from './installed.js';
+import type { PrefetchRead } from '../prefetch-types.js';
 
 // The pages slot: an owner's pages, inside a DSP or outside, and which of them a DSP opens on,
 // draws Settings, or saves a DSP's profile, and the sidebars of pages that list some of them.
@@ -25,7 +31,7 @@ export type RoutePrefetch = {
   /** Read now, at high priority, rather than queue a warmup. */
   immediate: boolean;
   /** Warms these reads for the page. */
-  warm: (urls: string[]) => void;
+  warm: (reads: PrefetchRead[]) => void;
 };
 
 type Page<Context> = {
@@ -145,7 +151,7 @@ declare module './installed.js' {
     sidebars?: readonly Sidebar[];
     /**
      * Its icon where none of its pages shows one, as for its page of Settings when it has no
-     * page in the sidebar.
+     * page in the sidebar, and for its switch on the DSPs page.
      */
     icon?: LucideIcon;
     /**
@@ -192,16 +198,20 @@ export function movedTo(
   page: string,
   query: URLSearchParams,
 ): { page: DspRouteId; query?: Record<string, string> } | undefined {
+  let carried: Record<string, string> | undefined;
   const formerly = dspPage((route) =>
     route.formerly?.some((address) => {
       const [at, asked] = address.split('?');
-      return (
-        at === page &&
-        [...new URLSearchParams(asked)].every(([key, value]) => query.get(key) === value)
-      );
+      const matched = new URLSearchParams(asked);
+      if (at === page && [...matched].every(([key, value]) => query.get(key) === value)) {
+        const rest = [...query].filter(([key]) => !matched.has(key));
+        if (rest.length) carried = Object.fromEntries(rest);
+        return true;
+      }
+      return false;
     }),
   );
-  if (formerly) return { page: formerly };
+  if (formerly) return carried ? { page: formerly, query: carried } : { page: formerly };
   const host = settingsPage();
   const tab = manifests().find((feature) => feature.movedToSettings?.[page])?.movedToSettings?.[
     page
@@ -262,6 +272,73 @@ export function sidebarItems<P extends Route>(
     return listing.pages[0] === page ? [listing] : [];
   });
 }
+/**
+ * `ids`, and each of `among` they lack, put after the nearest before it in `among` that they
+ * have, or first when none is.
+ */
+function placing(ids: readonly string[], among: readonly string[]) {
+  const placed = [...ids];
+  among.forEach((id, at) => {
+    if (placed.includes(id)) return;
+    const before = among.slice(0, at).findLast((each) => placed.includes(each));
+    placed.splice(before === undefined ? 0 : placed.indexOf(before) + 1, 0, id);
+  });
+  return placed;
+}
+/** The item of a DSP's sidebar that lists `page`: its own, or that of the sidebar it is under. */
+const itemOf = (page: DspRouteId | undefined) => page && (pageSidebar('dsp', page)?.id ?? page);
+/**
+ * The items of a DSP's sidebar a member neither moves nor hides: the page the DSP opens on,
+ * kept before the rest, and Settings, kept after them.
+ */
+export const keptItems = () => ({ first: itemOf(landingPage()), last: itemOf(settingsPage()) });
+/**
+ * The app's sidebar as a member arranged it. `items` are in the app's order: the ones `kept`
+ * names stay `first` and `last`, and the rest are `movable`, in the member's order, the hidden
+ * ones among them; one the member never placed, as a page a release added, follows the item it
+ * follows in the app's order.
+ */
+export function arranged<T extends { id: string }>(
+  items: readonly T[],
+  kept: { first?: string; last?: string },
+  { order }: SidebarArrangement,
+) {
+  const first = items.find((item) => item.id === kept.first);
+  const last = items.find((item) => item.id === kept.last);
+  const movable = new Map(
+    items.filter((item) => item !== first && item !== last).map((item) => [item.id, item]),
+  );
+  const theirs = [...new Set(order)].filter((id) => movable.has(id));
+  return {
+    first,
+    movable: placing(theirs, [...movable.keys()]).map((id) => movable.get(id)!),
+    last,
+  };
+}
+/**
+ * `kept` with the listed item `id` moved just after the listed item `after`, or first without
+ * one, among the items a member has now, `ids` in their order: the hidden keep their places, and
+ * an item `kept` names that they haven't now, as a page of a feature switched off, stays where
+ * it was. Each change of theirs is made on what is kept when it's saved, so it changes only what
+ * they changed.
+ */
+export function moved(
+  kept: SidebarArrangement,
+  ids: readonly string[],
+  id: string,
+  after?: string,
+) {
+  const listed = ids.filter((each) => each !== id && !kept.hidden.includes(each));
+  listed.splice(after === undefined ? 0 : listed.indexOf(after) + 1, 0, id);
+  let next = 0;
+  const order = ids.map((each) => (kept.hidden.includes(each) ? each : listed[next++]!));
+  return { order: placing(order, kept.order), hidden: kept.hidden };
+}
+/** `kept` with `id` hidden, or listed again. */
+export const hiding = (kept: SidebarArrangement, id: string, hidden: boolean) => ({
+  order: kept.order,
+  hidden: [...kept.hidden.filter((each) => each !== id), ...(hidden ? [id] : [])],
+});
 /**
  * The pages a sidebar of pages that draws its own lists for `access` beside its own, as Settings
  * lists a feature's page among its pages: those naming it their `parent` but its own page, the one

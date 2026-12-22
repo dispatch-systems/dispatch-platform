@@ -134,7 +134,8 @@ pub struct MessageGroup {
 
 /// Someone at the DSP who sent a message: by the name it went out under, their account, and
 /// the person Driver Match knows them as, by their email address, if it does. A text sent from the
-/// phone itself is the phone's, under its name, by no account but the phone's ID.
+/// phone itself is the phone's, under its name, by no account but the phone's ID; one an automation
+/// sent is the automation's, under its name, by the ID its feature gave it.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(
@@ -146,6 +147,8 @@ pub struct Sender {
     pub user_id: Option<String>,
     /// The DSP's phone that sent it from its own messaging app, for such a text.
     pub phone_id: Option<String>,
+    /// The automation that sent it, for such a text.
+    pub automation_id: Option<String>,
     pub name: String,
     pub code: Option<String>,
     pub photo: Option<String>,
@@ -283,6 +286,111 @@ pub struct ConversationMessages {
     pub workdays: Vec<Workday>,
     /// What a message written in it may carry.
     pub limits: ComposeLimits,
+}
+
+/// A complete replacement of one bounded window and an independent latest-50 observation.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/communications/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationWindow {
+    pub conversation: Conversation,
+    pub messages: Vec<Message>,
+    pub latest: Vec<Message>,
+    /// Compact neighbors and same-local-day outgoing identity for `messages`.
+    pub context: MessageRenderContext,
+    /// Matching render context for `latest`, usable as an immediate closed-cache tail seed.
+    pub latest_context: MessageRenderContext,
+    pub latest_workdays: Vec<Workday>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub origins: Option<WindowOrigins>,
+    pub range: MessageRange,
+    pub today: Option<Today>,
+    pub working: bool,
+    pub elsewhere: Vec<Elsewhere>,
+    pub workdays: Vec<Workday>,
+    pub limits: ComposeLimits,
+}
+
+/// Only the identity compared by writer/sameSender: no photo, directory code or message body.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/communications/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageSenderIdentity {
+    pub user_id: Option<String>,
+    pub phone_id: Option<String>,
+    pub automation_id: Option<String>,
+    /// sameSender compares the displayed name as well as the IDs.
+    pub name: String,
+}
+
+/// An adjacent persisted row, exclusively for run/day/phone-switch comparisons. Never a body,
+/// cursor, reply observation or status. group_id matches the visible Message.group, not an
+/// incoming Slack row's stored group attribution or a deleted group.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/communications/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageNeighbor {
+    pub id: String,
+    pub ts: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub at: i64,
+    pub direction: Direction,
+    pub sender: Option<MessageSenderIdentity>,
+    pub group_id: Option<String>,
+    pub number: Option<String>,
+}
+
+/// Context belongs only to its accompanying selection and replaces atomically with it.
+#[derive(Clone, Debug, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/communications/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageRenderContext {
+    /// Immediate predecessor/successor by full place, even across a local-day boundary.
+    pub previous: Option<MessageNeighbor>,
+    pub next: Option<MessageNeighbor>,
+    /// Nearest outgoing sender strictly before the first row, only on that DSP-local day;
+    /// incoming rows and ten-minute pauses do not reset it. No previous-day sender leaks in.
+    pub sent_before: Option<MessageSenderIdentity>,
+}
+
+/// Continuations are authenticated positions scoped to this DSP and conversation. Each read
+/// is a new database snapshot; a changed revision explicitly rebases the whole answer.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/communications/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageRange {
+    /// Decimal i64, opaque to JS arithmetic. Covers Communications data, not route/directory data.
+    pub revision: String,
+    pub first: Option<String>,
+    pub last: Option<String>,
+    pub has_before: bool,
+    pub has_after: bool,
+    pub before: Option<String>,
+    pub after: Option<String>,
+    /// Repeat the original latest/anchor intent against current persisted data.
+    pub refresh: String,
+    pub rebased: bool,
 }
 
 /// What one message may carry: the most characters its text may have, how many photos, the most
@@ -425,4 +533,69 @@ pub struct CommunicationsUpload {
     pub mime: String,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub size: i64,
+}
+
+/// Opt-in version 1. `ready=false` is a capability state, never an empty-history answer.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/communications/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowOrigins {
+    pub version: u8,
+    pub algorithm: String,
+    pub time_zone: String,
+    pub ready: bool,
+    pub selected: Option<SelectionOrigins>,
+    pub latest: Option<SelectionOrigins>,
+}
+/// Only the first run and contiguous date segment can have a missing prefix in a selection.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/communications/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectionOrigins {
+    pub origin: RunOrigin,
+    pub before_origin: Option<MessageNeighbor>,
+    /// First sender of the latest earlier sender-bearing RUN in this date segment.
+    pub sent_before_origin: Option<MessageSenderIdentity>,
+    pub first_day: DayOrigin,
+}
+/// Real origin metadata and current sender/group projections. Never a message, cursor, receipt
+/// or reply observation: it deliberately carries no body/files/GIF/status/thread/moved fields.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/communications/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct RunOrigin {
+    pub id: String,
+    pub ts: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub at: i64,
+    pub direction: Direction,
+    pub sender: Option<Sender>,
+    pub group: Option<MessageGroup>,
+    pub number: Option<String>,
+}
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/communications/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct DayOrigin {
+    pub id: String,
+    pub ts: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub at: i64,
+    pub number: Option<String>,
 }

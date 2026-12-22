@@ -2,7 +2,7 @@ use super::*;
 use crate::releases::Provenance;
 use std::{
     fs::File,
-    io::{Read, Write},
+    io::Write,
     os::unix::fs::{MetadataExt, PermissionsExt},
 };
 
@@ -134,28 +134,7 @@ impl Release<'_> {
             .permissions(fs::Permissions::from_mode(0o700))
             .tempdir_in(&self.directory)?;
         let download = tempfile::tempdir_in(staging.path())?;
-        releases::download_run(self.system, artifacts[0], download.path(), commit, None)?;
-        self.command(
-            &[
-                "gh",
-                "attestation",
-                "verify",
-                download
-                    .path()
-                    .join("build.tar.gz")
-                    .to_str()
-                    .ok_or("Invalid downloaded package path")?,
-                "--repo",
-                REPOSITORY,
-                "--signer-workflow",
-                &format!("{REPOSITORY}/.github/workflows/checks.yml"),
-                "--source-digest",
-                commit,
-                "--deny-self-hosted-runners",
-            ],
-            None,
-            120,
-        )?;
+        releases::download_run(self.system, artifacts[0], download.path(), commit)?;
         self.command(
             &[
                 "gh",
@@ -556,14 +535,24 @@ impl Release<'_> {
         // as must a release published since this one was prepared that its app no longer follows.
         self.checked_source(&prepared.commit)?;
         self.app_follows()?;
+        let needs_rehearsal = !self.new_migrations(&prepared.commit)?.is_empty();
+        if needs_rehearsal {
+            self.dev_preflight()?;
+        }
         self.check_production()?;
         // Only once Production can take the release, so stopping it for the copy never
         // interrupts a collection, fills a short disk or lands on a failing updater.
         let backup = needs_backup.then(|| self.backup()).transpose()?;
-        // A rehearsal takes minutes, so Production is checked again after one, next to
-        // publication.
-        if self.rehearse(prepared)? {
-            self.check_production()?;
+        self.rehearse(prepared)?;
+        self.checked_source(&prepared.commit)?;
+        self.app_follows()?;
+        self.revalidate_rehearsal(prepared)?;
+        // Both startup and the final export can take minutes. Readiness belongs after
+        // all of them; only local candidate/config/freshness validation follows it.
+        self.check_production()?;
+        self.prepared(Some(&prepared.commit))?;
+        if needs_rehearsal {
+            self.ready_rehearsal(prepared)?;
         }
         self.api(
             &format!("releases/{}", release["id"]),
@@ -594,16 +583,9 @@ impl Release<'_> {
             response.status == 200,
             &format!("{origin} returned an unsuccessful response"),
         )?;
-        let mut bytes = vec![];
-        response
-            .body
-            .take(16 * 1024 * 1024 + 1)
-            .read_to_end(&mut bytes)?;
-        require(
-            !bytes.is_empty() && bytes.len() <= 16 * 1024 * 1024,
-            &format!("{origin} response empty or oversized"),
-        )?;
-        Ok(bytes)
+        io::bounded_body(response.body)?
+            .filter(|bytes| !bytes.is_empty())
+            .ok_or_else(|| format!("{origin} response empty or oversized").into())
     }
     pub(super) fn verify_production(&self, prepared: &Provenance, release: &Value) -> Result<()> {
         say("Waiting for Production to install the release");

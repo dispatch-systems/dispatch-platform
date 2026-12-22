@@ -30,8 +30,13 @@ impl Keeper for Timecards {
     fn domain(&self) -> DataDomain {
         super::DOMAIN
     }
-    /// The employee a single-employee sync reads, as the latest publication holds them.
+    /// The employee a single-employee sync reads, as the latest publication holds them;
+    /// everyone known, for a collection of them all; or the newest pay period collected, which
+    /// a collection that isn't told its period counts from.
     fn kept(&self, store: &Store, dsp: &str, question: &Value) -> Result<Value> {
+        if question["latestPeriod"] == true {
+            return super::timecards::latest_period(store, dsp);
+        }
         if question["allEmployees"] == true {
             return Ok(json!(super::timecards::known_paycom_employees(store, dsp)?));
         }
@@ -79,25 +84,12 @@ impl Keeper for Timecards {
         Ok(collected.map(|(at,)| at))
     }
     fn published(&self, db: &Db) -> Result<Vec<Value>> {
-        let mut statement = db.0.prepare(
-            "SELECT employee_code,date,hours,status,punches \
-            FROM timecards WHERE publication_id=(SELECT id FROM publications WHERE active=1)",
-        )?;
-        let mut cards = vec![];
-        for value in statement.query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, f64>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-            ))
-        })? {
-            let (code, date, hours, status, punches) = value?;
-            cards.push(json!({"employeeCode":code,"date":date,"hours":hours,
-                "status":status,"punches":serde_json::from_str::<Value>(&punches)?}));
-        }
-        Ok(cards)
+        super::daily::cards(
+            db,
+            "SELECT employee_code employeeCode,date,hours,status,punches FROM timecards \
+             WHERE publication_id=(SELECT id FROM publications WHERE active=1)",
+            [],
+        )
     }
     fn scheduled(&self, _: &Store, _: &str, _: &str) -> Result<Vec<(String, Value)>> {
         Ok(vec![("paycom".into(), json!({}))])

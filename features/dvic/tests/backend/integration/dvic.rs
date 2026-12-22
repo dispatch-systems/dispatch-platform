@@ -20,10 +20,12 @@ fn request(weeks: &[&str]) -> Request {
 /// The request a station and DSP's collection of `weeks` would carry.
 fn request_for(weeks: &[&str], station: &str, dsp: &str) -> Request {
     // Publication binds the DSP's current local date, so the expected scope must too.
-    let date = chrono::Utc::now()
-        .with_timezone(&chrono_tz::America::Los_Angeles)
-        .date_naive()
-        .to_string();
+    let date = dispatch_core::foundation::clock::local(
+        &dispatch_core::foundation::clock::zone("America/Los_Angeles").unwrap(),
+        dispatch_core::db::now(),
+    )
+    .date()
+    .to_string();
     Request::parse(&json!({"collection":"dvic","station":station,"weeks":weeks,
         "date":date,"timezone":"America/Los_Angeles",
         "dspName":"Fixture Delivery","dspAbbreviation":dsp}))
@@ -82,6 +84,13 @@ fn publish(db: &Store, id: &str, key: &str, capture: &Capture) -> String {
     common::set_job_status(db, &job, "succeeded").unwrap();
     job
 }
+/// How many short inspections the DSP's station reads in September 2026, the fixture's month.
+fn shorts(db: &Store, id: &str) -> usize {
+    db.dvic_inspections(id, "2026-09-01", "2026-09-30", None, "", 100)
+        .unwrap()
+        .inspections
+        .len()
+}
 fn count(db: &Store, id: &str, table: &str) -> i64 {
     db.dvic_db(id)
         .unwrap()
@@ -120,7 +129,7 @@ fn rolling_overlap_updates_names_once_and_older_backfills_cannot_replace_correct
     newer.reports[0].modified_at += 1000;
     publish(&db, &id, "correction", &newer);
     publish(&db, &id, "older-again", &older);
-    assert_eq!(db.dvic_status(&id).unwrap().short_inspections, 0);
+    assert_eq!(shorts(&db, &id), 0);
     assert_eq!(count(&db, &id, "dvic_revisions"), 3);
 }
 
@@ -167,8 +176,12 @@ fn empty_reports_keep_history_and_missing_weeks_are_rechecked_without_inventing_
     capture.reports[0].sha256 = dvic::hash(b"headers only");
     capture.reports[0].modified_at += 1000;
     publish(&db, &id, "empty", &capture);
-    assert_eq!(db.dvic_status(&id).unwrap().short_inspections, 1);
-    assert_eq!(db.dvic_status(&id).unwrap().reports[0].min_date, None);
+    assert_eq!(shorts(&db, &id), 1);
+    let stored = db.dvic_db(&id).unwrap();
+    assert_eq!(
+        stored.all("SELECT min_date FROM dvic_reports", []).unwrap(),
+        vec![json!({"min_date":null})]
+    );
     capture.reports.clear();
     publish(&db, &id, "unposted", &capture);
     assert_eq!(db.dvic_status(&id).unwrap().weeks[0].report_count, 0);
@@ -270,7 +283,7 @@ fn publication_rejects_wrong_scope_and_reads_are_paginated_and_isolated() {
         .is_empty()
     );
     db.set_profile(&id, json!({"stationCode":"TST2"})).unwrap();
-    assert_eq!(db.dvic_status(&id).unwrap().short_inspections, 0);
+    assert_eq!(shorts(&db, &id), 0);
 }
 
 #[test]
@@ -311,15 +324,10 @@ fn legacy_unverified_reports_and_inspections_stay_quarantined() {
         .unwrap();
 
     let status = db.dvic_status(&id).unwrap();
-    assert_eq!(status.short_inspections, 0);
-    assert!(status.reports.is_empty());
+    assert_eq!(status.checked, None);
+    assert!(status.covered.is_empty());
     assert!(status.weeks.is_empty());
-    assert!(
-        db.dvic_inspections(&id, "2026-09-01", "2026-09-30", None, "", 100)
-            .unwrap()
-            .inspections
-            .is_empty()
-    );
+    assert_eq!(shorts(&db, &id), 0);
 
     let capture = dvic::fixture(&request(&["2026-W39"])).unwrap();
     let source_key = &capture.reports[0].source_key;
@@ -361,9 +369,10 @@ fn legacy_unverified_reports_and_inspections_stay_quarantined() {
 
     publish(&db, &id, "verified-after-legacy", &capture);
     let visible = db.dvic_status(&id).unwrap();
-    assert_eq!(visible.short_inspections, 1);
-    assert_eq!(visible.reports.len(), 1);
+    assert_ne!(visible.checked.as_deref(), Some("2026-09-27T00:00:00Z"));
+    assert_eq!(visible.covered.len(), 1);
     assert_eq!(visible.weeks.len(), 1);
+    assert_eq!(shorts(&db, &id), 1);
     assert_eq!(
         db.dvic_inspections(&id, "2026-09-01", "2026-09-30", None, "", 100)
             .unwrap()
@@ -404,7 +413,7 @@ fn thresholds_are_strict_and_publication_weeks_follow_iso_including_year_rollove
         ("2027-01-01", "2026-W53"),
     ] {
         assert_eq!(
-            dvic::report_week(chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").unwrap()),
+            dvic::report_week(dispatch_core::foundation::clock::date(date).unwrap()),
             week
         );
     }
@@ -419,7 +428,10 @@ fn a_schedule_checks_only_the_current_and_previous_publication_weeks() {
     install();
     let (_root, db, id) = ready();
     // No older week was ever checked, and still none is asked for.
-    let latest = dvic::report_week(chrono::Utc::now().date_naive());
+    let latest = dvic::report_week(
+        dispatch_core::foundation::clock::local(&jiff::tz::TimeZone::UTC, dispatch_core::db::now())
+            .date(),
+    );
     let jobs = db.dvic_jobs(&id).unwrap();
     assert_eq!(jobs[0].1["weeks"], json!(weeks_before(&latest, 1).unwrap()));
 }
@@ -436,7 +448,9 @@ fn a_manual_sync_also_checks_the_publication_weeks_holding_the_week_shown() {
             serde_json::from_str(&db.job_row(s(&job, "id"), Some(&id)).unwrap().request).unwrap();
         serde_json::from_value::<Vec<String>>(queued["weeks"].clone()).unwrap()
     };
-    let today = chrono::Utc::now().date_naive();
+    let today =
+        dispatch_core::foundation::clock::local(&jiff::tz::TimeZone::UTC, dispatch_core::db::now())
+            .date();
     let latest = weeks_before(&dvic::report_week(today), 1).unwrap();
     // Sunday, August 23 to Saturday, August 29, 2026 is in the reports published from
     // Monday, August 24 to Sunday, September 6, whichever of its days is shown.

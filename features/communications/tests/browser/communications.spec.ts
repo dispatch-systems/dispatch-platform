@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import {
   test,
   expect,
@@ -12,7 +12,8 @@ import { connect, event, fromSlack, install } from '../../../slack/tests/support
 // mode's Slack sends the browser straight back from installing, to the first of its workspaces
 // no DSP has: Operations, where Jordan Ellis and Morgan Lane are members. These are Slack's, so
 // each is at Summit Delivery, which has no phone and no texts (texting.spec.ts has Northline,
-// which texts). The page opens on Recents, the first section, once Slack has a conversation.
+// which texts). The page opens on Slack, the first section listing a conversation, once Slack has
+// one: Recents, there for Today's Routes, lists none of Slack's.
 
 /** Has the reads of conversations with those `named` say they're working, as live route data
  * having them on a route today would, so their profile opens; anyone else's read is as the server
@@ -21,7 +22,7 @@ import { connect, event, fromSlack, install } from '../../../slack/tests/support
  * Slack's section. */
 async function working(page: Page, ...named: string[]) {
   await page.route(
-    (url) => /\/api\/dsp\/communications\/conversations\/[^/]+$/.test(url.pathname),
+    (url) => /\/api\/dsp\/communications\/conversations\/[^/]+(?:\/window)?$/.test(url.pathname),
     async (route) => {
       if (route.request().method() !== 'GET') return route.fallback();
       const response = await route.fetch();
@@ -70,8 +71,11 @@ test('Communications is on from the start in a workspace just connected', async 
     .getByRole('navigation', { name: 'Sections' })
     .getByRole('button', { name: 'Integrations', exact: true })
     .click();
-  // Its card, under the workspace's Integrations, on.
-  await expect(page.getByRole('switch', { name: 'Communications', exact: true })).toBeChecked();
+  // Its card, under the workspace's Integrations, on, saying what it does.
+  await expect(page.getByRole('switch', { name: 'Dispatch Phone', exact: true })).toBeChecked();
+  await expect(page.getByRole('article', { name: 'Dispatch Phone', exact: true })).toContainText(
+    'people send Dispatch',
+  );
 });
 
 test('an owner connects Slack from Communications, answers a member as they write, and writes to someone first', async ({
@@ -82,7 +86,7 @@ test('an owner connects Slack from Communications, answers a member as they writ
   await working(page, 'Jordan Ellis');
   await login(page);
   await openDsp(page, 'Summit Delivery');
-  await page.getByRole('link', { name: 'Communications' }).click();
+  await page.getByRole('link', { name: 'Dispatch Phone' }).click();
   // Without Slack, connecting it takes the inbox's place, and there's no one to write to.
   await expect(
     page.getByRole('heading', { name: 'Employees message your DSP through Slack' }),
@@ -184,13 +188,76 @@ test('an owner connects Slack from Communications, answers a member as they writ
   await expect(opensProfile.last()).toBeFocused();
   await opensProfile.last().click();
   await expect(profile).toBeVisible();
-  await page.getByRole('heading', { name: 'Communications', level: 1 }).click();
+  await page.getByRole('heading', { name: 'Dispatch Phone', level: 1 }).click();
   await expect(profile).toHaveCount(0);
 
   // Written to again, it waits, until the check on its row, named for them, marks it done
-  // without a reply.
-  expect((await write('Thanks')).status).toBe(200);
+  // without a reply, at once, before the server has. Written to once more, Done in its header
+  // does the same.
+  const marking = '**/conversations/*/done';
+  const doneAtOnce = async (text: string, done: Locator) => {
+    expect((await write(text)).status).toBe(200);
+    await expect(list.getByRole('heading', { name: /^Waiting/ })).toBeVisible();
+    // The open conversation has read it too: its Done covers what it has read.
+    await expect(conversation.getByText(text, { exact: true })).toBeVisible();
+    let marked = () => {};
+    const holding = new Promise<void>((resolve) => (marked = resolve));
+    await page.route(marking, async (route) => {
+      await holding;
+      await route.continue();
+    });
+    await done.click();
+    await expect(list.getByRole('heading', { name: /^Waiting/ })).toHaveCount(0);
+    const answered = page.waitForResponse((response) => response.url().endsWith('/done'));
+    marked();
+    await answered;
+    await page.unroute(marking);
+    await expect(list.getByRole('heading', { name: /^Waiting/ })).toHaveCount(0);
+  };
+  await doneAtOnce('Thanks', jordan.getByRole('button', { name: 'Done: Jordan Ellis' }));
+  await doneAtOnce(
+    'Once more',
+    page
+      .getByRole('region', { name: 'Jordan Ellis' })
+      .locator('.thread-head')
+      .getByRole('button', { name: 'Done' }),
+  );
+  // Written to again and Done refused, it shows as the server has it, waiting, though the first
+  // reading of it again fails too.
+  expect((await write('And again')).status).toBe(200);
   await expect(list.getByRole('heading', { name: /^Waiting/ })).toBeVisible();
+  await page.route(marking, (route) =>
+    route.fulfill({ status: 409, json: { error: 'refused', message: 'Not now' } }),
+  );
+  // The first reading of the list, and of the conversation, fails.
+  const reading = (url: URL) =>
+    url.pathname === '/api/dsp/communications' ||
+    /^\/api\/dsp\/communications\/conversations\/[^/]+(?:\/window)?$/.test(url.pathname);
+  const failed = new Set<string>();
+  await page.route(reading, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (
+      route.request().method() !== 'GET' ||
+      failed.has(path === '/api/dsp/communications' ? 'list' : 'one')
+    )
+      return route.continue();
+    failed.add(path === '/api/dsp/communications' ? 'list' : 'one');
+    return route.fulfill({ status: 503, json: { error: 'unavailable', message: 'Busy' } });
+  });
+  await page
+    .getByRole('region', { name: 'Jordan Ellis' })
+    .locator('.thread-head')
+    .getByRole('button', { name: 'Done' })
+    .click();
+  await expect(page.getByText('Not now')).toBeVisible();
+  await expect(list.getByRole('heading', { name: /^Waiting/ })).toBeVisible();
+  // Refused from its row, it waits again once the list is read afresh.
+  const refused = page.waitForResponse((response) => response.url().endsWith('/done'));
+  await jordan.getByRole('button', { name: 'Done: Jordan Ellis' }).click();
+  await refused;
+  await expect(list.getByRole('heading', { name: /^Waiting/ })).toBeVisible();
+  await page.unroute(marking);
+  await page.unroute(reading);
   await jordan.getByRole('button', { name: 'Done: Jordan Ellis' }).click();
   await expect(list.getByRole('heading', { name: /^Waiting/ })).toHaveCount(0);
 
@@ -198,7 +265,10 @@ test('an owner connects Slack from Communications, answers a member as they writ
   // the list until it holds a message.
   await page.getByRole('button', { name: 'New message' }).click();
   const dialog = page.getByRole('dialog', { name: 'New message' });
-  await dialog.getByLabel('Name').fill('morgn lane');
+  const name = dialog.getByLabel('Name', { exact: true });
+  await name.fill('2025550177');
+  await expect(dialog.getByRole('option', { name: /^Text / })).toHaveCount(0);
+  await name.fill('morgn lane');
   await dialog.getByRole('option', { name: /Morgan Lane/ }).click();
   const morgan = list.getByRole('listitem').filter({ hasText: 'Morgan Lane' });
   await expect(morgan).toContainText('New message');
@@ -238,14 +308,14 @@ test('Slack needing an update covers its section alone, the sidebar still going 
   await slackChosen(page, dispatch);
   await login(page);
   await openDsp(page, 'Summit Delivery');
-  await page.getByRole('link', { name: 'Communications' }).click();
+  await page.getByRole('link', { name: 'Dispatch Phone' }).click();
   const update = page.getByRole('dialog', { name: 'Update Slack' });
   await expect(update.getByRole('listitem')).toHaveText(/Operations/);
   // The sidebar still goes elsewhere.
   await page.getByRole('link', { name: 'Team & Roles' }).click();
   await expect(page).toHaveURL(/\/team/);
   await expect(update).toHaveCount(0);
-  await page.getByRole('link', { name: 'Communications' }).click();
+  await page.getByRole('link', { name: 'Dispatch Phone' }).click();
   // Updated from here, Slack comes back here, and it's gone.
   await update.getByRole('button', { name: 'Update' }).click();
   await expect(page.getByText('Slack connected')).toBeVisible();
@@ -293,20 +363,17 @@ test('with two workspaces, each by its logo or initials, the lists show the one 
 
   await login(page);
   await openDsp(page, 'Summit Delivery');
-  await page.getByRole('link', { name: 'Communications' }).click();
-  // Nothing chosen in this browser, it opens on Recents, which lists both workspaces'; Slack
-  // shows one of them.
+  await page.getByRole('link', { name: 'Dispatch Phone' }).click();
+  // Nothing chosen in this browser, it opens on Slack, the first section listing a conversation,
+  // with both workspaces'.
   const sections = page.getByRole('tablist', { name: 'Sections' });
-  await expect(sections.getByRole('tab', { name: /Recents/ })).toHaveAttribute(
+  await expect(sections.getByRole('tab', { name: /Slack/ })).toHaveAttribute(
     'aria-selected',
     'true',
   );
   const list = page.getByRole('region', { name: 'Conversations' });
   const jordan = list.getByRole('listitem').filter({ hasText: 'Jordan Ellis' });
   const cameron = list.getByRole('listitem').filter({ hasText: 'Cameron Hayes' });
-  await expect(jordan).toBeVisible();
-  await expect(cameron).toBeVisible();
-  await sections.getByRole('tab', { name: /Slack/ }).click();
   await expect(jordan).toBeVisible();
   await expect(cameron).toBeVisible();
   // Each workspace by its logo, or the first letters of its name without one.
@@ -352,7 +419,7 @@ test('with two workspaces, each by its logo or initials, the lists show the one 
     .click();
   const profile = page.getByRole('dialog', { name: 'Casey Rivera' });
   await expect(profile).toBeVisible();
-  await page.getByRole('heading', { name: 'Communications', level: 1 }).click();
+  await page.getByRole('heading', { name: 'Dispatch Phone', level: 1 }).click();
   await expect(profile).toBeVisible();
 });
 
@@ -370,7 +437,7 @@ test('an owner messages a group from New message, its answers come back together
   await slackChosen(page, dispatch);
   await login(page);
   await openDsp(page, 'Summit Delivery');
-  await page.getByRole('link', { name: 'Communications' }).click();
+  await page.getByRole('link', { name: 'Dispatch Phone' }).click();
   // Message a group comes first in New message, and Enter picks it.
   await page.getByRole('button', { name: 'New message' }).click();
   await expect(page.getByRole('option', { name: 'Message a group' })).toHaveAttribute(
@@ -418,8 +485,21 @@ test('an owner messages a group from New message, its answers come back together
   await group.getByRole('button', { name: 'Reply to Cameron Hayes' }).click();
   const cameron = page.getByRole('region', { name: 'Cameron Hayes' });
   await cameron.getByRole('button', { name: 'Cameron and Casey' }).click();
-  // Done marks everything waiting under it done.
+  // Done marks everything waiting under it done, at once, before the server has.
+  const marking = '**/groups/*/done';
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(marking, async (route) => {
+    await held;
+    await route.continue();
+  });
   await group.getByRole('button', { name: 'Done' }).click();
+  await expect(list.getByRole('heading', { name: /^Waiting/ })).toHaveCount(0);
+  await expect(group.getByRole('button', { name: 'Done' })).toHaveCount(0);
+  const answered = page.waitForResponse((response) => response.url().endsWith('/done'));
+  release();
+  await answered;
+  await page.unroute(marking);
   await expect(list.getByRole('heading', { name: /^Waiting/ })).toHaveCount(0);
 });
 
@@ -451,7 +531,7 @@ test('Display opens the member’s own Message display, its preview made to fit,
 
   await login(page);
   await openDsp(page, 'Summit Delivery');
-  await page.getByRole('link', { name: 'Communications' }).click();
+  await page.getByRole('link', { name: 'Dispatch Phone' }).click();
   await page.getByRole('button', { name: 'Display' }).click();
   await expect(page.getByRole('heading', { name: 'Display', level: 1 })).toBeVisible();
   await expect(
@@ -621,7 +701,7 @@ test('on a wide screen a bubble is as wide as chosen, plain lines stay readable,
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-  test('Communications draws by the phone’s own Message display, where Return starts a new line, Send sends, its text size is the phone’s alone, and its header keeps a line each', async ({
+  test('Communications draws by the phone’s own Message display, where Return starts a new line, Send sends, its text size is the phone’s alone, and its header keeps a line', async ({
     page,
     dispatch,
   }) => {
@@ -665,15 +745,17 @@ test.describe('on a phone', () => {
     const casey = page.getByRole('region', { name: 'Casey Rivera' });
     const asked = casey.getByText('Can I swap Saturday?');
     await expect(asked).toHaveCSS('font-size', '20px');
-    // Its header keeps a line each at that size: what they do and where, and Done, by its word.
-    const about = await casey.locator('.thread-head .who small').evaluate((element) => ({
+    // Its header keeps a line at that size: who it's with beside Back, and what they do and where
+    // on a line of its own; under it, Done, by its word.
+    const who = casey.locator('.thread-head .who');
+    const back = (await casey.getByRole('button', { name: 'Back' }).boundingBox())!;
+    expect((await who.boundingBox())!.y).toBeLessThan(back.y + back.height);
+    const about = await who.locator('small').evaluate((element) => ({
       height: element.getBoundingClientRect().height,
       size: parseFloat(getComputedStyle(element).fontSize),
     }));
     expect(about.height).toBeLessThan(about.size * 2);
-    await expect(casey.locator('.thread-head').getByRole('button', { name: 'Done' })).toHaveText(
-      'Done',
-    );
+    await expect(casey.getByRole('button', { name: 'Done' })).toHaveText('Done');
     const box = casey.getByLabel('Message');
     await box.fill('Yes');
     await box.press('Enter');

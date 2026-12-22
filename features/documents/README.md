@@ -28,9 +28,11 @@ and weeks, so it's best submitted well before the limit.
   Google would end its access too; and
   its files', pictures' and copies' memory goes (`deleting.forgotten`), with none kept of
   what was under way. Behind `documents.use` too:
-  `GET /api/dsp/documents/folder` (a folder and what it holds, or with `q`, what a search inside
-  it found), `POST …/new` (a folder, Doc, Sheet or Slides), `POST …/upload` (a file, up to
-  100 MB), `GET …/items/{id}/download` and `…/items/{id}/thumbnail`, and `POST …/items/{id}/rename`, `…/move` and `…/trash`. Behind `documents.use` as well, for a member's own Google account:
+  `GET /api/dsp/documents/folder/read` (a folder and what it holds, or with `q`, what a search
+  inside it found, or that it hasn't changed), `POST …/new` (a folder,
+  Doc, Sheet or Slides), `POST …/upload` (a file, up to 100 MB), `GET …/items/{id}/download` and
+  `…/items/{id}/thumbnail`, and `POST …/items/{id}/rename`, `…/move` and `…/trash`. Behind
+  `documents.use` as well, for a member's own Google account:
   `POST /api/dsp/documents/link` and `…/link/finish`, and `POST /api/dsp/documents/add`, for
   files and folders from Google Drive. Public, the picker's page:
   `GET /api/documents/google/picker`.
@@ -56,6 +58,21 @@ and weeks, so it's best submitted well before the limit.
   of Documents in Drive. Every call to Google is logged with how long it took
   (`documents.google`), and each refusal with Google's reason and its words, without the IDs
   and addresses in them (`documents.google_refused`).
+- **Reading a folder again:** the page reads a folder or a search with
+  `GET /api/dsp/documents/folder/read`, which takes the folder's `id` (none: the main folder)
+  and a search's `q`, and optionally `since`: the `revision` of the answer the page
+  already has, 64 lowercase hex characters, a SHA-256 of that answer and of what was asked. It
+  answers `{ revision, folder }`, and a null `folder` says the answer is exactly the one `since`
+  names, which the page goes on using. The server does a full read's work either way: it picks
+  the folder out of the whole copy, names who added and last changed each file as they're named
+  now, and keeps each picture's link as shown, before it hashes the answer; and it checks the
+  member's permission and the connection again after any wait, for both answers. So an
+  unchanged answer saves the bytes sent and the browser reading them, not the server's work or
+  the page's comparing it with what it holds, and a changed one is written out twice, to hash
+  and to send. An unchanged answer doesn't make the copy any newer, or mean Google was asked:
+  the copy follows Google by its own five seconds and minute. The page keeps what it read under
+  `…/folder`'s address, in its session's bounded cache, and gives each answer, an unchanged one
+  too, the moment it asked for it, which a change Google confirmed waits on.
 - **Google sign-in:** the platform's Google client, which this feature reads from the server's
   environment: `DISPATCH_DEV_GOOGLE_CLIENT_ID` and `…_SECRET` on Dev and its previews
   (`DISPATCH_PRODUCTION_…` on Production), declared in its `env`. Without both, no DSP can
@@ -79,7 +96,7 @@ and weeks, so it's best submitted well before the limit.
   Sheets and Slides as Word, Excel and PowerPoint files (Google exports those up to 10 MB), so
   someone with no Google account has them too.
 - **Pictures:** in the grid, each file's card shows Google's picture of what it holds (a
-  Doc's first page, an image, a PDF's cover) once the card nears the screen, and a drawing of
+  Doc's first page, an image whole, a PDF's cover) once the card nears the screen, and a drawing of
   its kind until then, or when Google made none. Google's link to a picture lasts hours and
   opens only for the account, so Dispatch fetches it with the account's token and hands the
   picture on: members needn't be signed in to Google, and the token never reaches a browser.
@@ -166,11 +183,29 @@ and weeks, so it's best submitted well before the limit.
   in, so Undo, on the toast that says where it went, takes each back.
 - **Reconnecting** takes the same Google account only: the folder and its files are that
   account's.
+- **A connection replaced meanwhile:** every connection has a generation, an opaque value new
+  each time the DSP connects or reconnects (`grantGeneration`: a name for the connection, never
+  a token of Google's). The account's access token, the copy and the picture links shown are
+  each kept for one environment's storage, one DSP and one generation. Whatever waits on Google
+  goes on with the connection it began with, and before each request to Google and before
+  keeping anything it checks that the member who asked may still do it, that the DSP is active
+  with Documents on, and that the connection is still that one, unbroken. A request Google
+  already has may finish, but what it brings is never kept for the connection that replaced it.
+  Reconnecting, disconnecting and deleting a DSP forget only what's kept for that environment
+  and that DSP. `…/new`, `…/upload`, `…/add` and `…/items/{id}/rename`, `…/move` and `…/trash`
+  take `grantGeneration` and refuse (`documents_not_connected`) unless it names the connection
+  as it is now; without it, each goes on with the connection it finds. The overview, the
+  account, every folder and page read and the picker's setup name the generation, and the page
+  sends with each change the one it held when the member began it, never whichever is latest as
+  it's sent.
 - **Files for other features:** Documents exposes `files` (its contract, in `contract/`), somewhere for a
-  feature bringing files in, as Slack does, to keep them. It says why it can't yet, in words a member
+  feature bringing files in, as Slack does, to keep them. It says where it keeps them, Google
+  Drive, for a page to say so, and why it refused a file, where the reason is one a member can
+  act on, as the account being out of storage. It says why it can't yet, in words a member
   reads: Google Drive isn't connected, or needs reconnecting. It browses the folders, from the main folder down, and finds a
   folder by its ID, the main folder or one inside it;
-  makes a folder at the top of the main folder, as a member; and streams a file of up to
+  makes a folder at the top of the main folder or inside a folder there, as a member, logged by
+  its name or by what its maker has the log call it instead, where its name is someone's; and streams a file of up to
   100 MB into a folder inside the main folder only, never elsewhere in the Drive
   (`files_folder_not_found`). A file saved so is Documents' like any upload, added by the
   member it came from, or by the name of someone who isn't one, as a Slack member no member
@@ -180,13 +215,22 @@ and weeks, so it's best submitted well before the limit.
   page over a Doc it wrote, wherever it's been moved inside the main folder, renamed as the page
   is and changed by whoever changed the page last, without logging it again. A Doc no longer
   inside the main folder isn't written over, and a page over 50 MB, the most Google turns into a
-  Doc, isn't written (`upload_too_large`). Those who see its folders hold `documents.use`.
+  Doc, isn't written (`upload_too_large`). It takes a file it kept back, wherever it's been moved
+  inside the main folder: moved to the account's trash and logged as a member trashing it is
+  (`documents.trashed`), with the member who asked as its actor, or none; a file no longer
+  inside the main folder, or a folder, isn't. Those who see its folders hold `documents.use`.
 - **Data:** `documents_connection`, `documents_connect_requests`, `documents_files` (with the
   name of whoever added or last changed a file who isn't a member, its own migration 3),
   `documents_people` (who the folder is shared with, and at what address) and
   `documents_shared_files` (the shares Dispatch made of files someone else owns), in each
   DSP's own database; the account's refresh token, encrypted in the DSP's secrets as
-  `google.enc`.
+  `google.enc`. The connection's row holds its generation (`grant_generation`, migration 4), an
+  opaque value that outlasts a restart and is new with every connection saved, one a server
+  from before migration 4 saves too. Saving a connection writes its row as broken under the
+  new generation, then the encrypted token, then marks the row connected: a save cut short
+  leaves the connection broken, never the earlier one still connected over the new one's
+  token. A server from before migration 4 writes the token first, so a save of its own cut
+  short isn't held to that order.
 - **Upkeep:** every minute, the folder is shared anew for each connected DSP whose team
   changed, read from Dispatch alone. Hourly, a connection Google stopped accepting is marked
   broken, and each connected DSP's sharing is checked against Google's own list.

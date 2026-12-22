@@ -1,7 +1,10 @@
 use crate::collection::registry::Provider;
 use crate::{
     Code, Error, Result,
-    accounts::api::types::{Dsp, UserStatus},
+    accounts::{
+        Asker,
+        api::types::{Dsp, UserStatus},
+    },
     collection::{
         api::jobs::{ActiveJobStatus, JobKind, JobRow, JobStatus, PublicJob},
         metrics::Metrics,
@@ -27,16 +30,24 @@ const LEASED_COUNT: &str = concat!(
     job_statuses!(leased)
 );
 const INSERT: &str = "INSERT INTO jobs(id,dsp_id,environment,kind,status,available_at,created_at,\
-    release,actor_id,connection_revision,idempotency_key,request) \
-    VALUES (?,?,?,?,'queued',?,?,?,?,?,?,?)";
+    release,actor_id,platform_owner_id,connection_revision,idempotency_key,request) \
+    VALUES (?,?,?,?,'queued',?,?,?,?,?,?,?,?)";
+// How many claimable jobs a claim reads at a time.
+const CLAIM_PAGE_SIZE: i64 = 200;
+/// How long a worker keeps a job it claimed without a heartbeat, in milliseconds.
+pub(super) const LEASE_MS: i64 = 120_000;
 // The oldest queued job of the DSP that has waited longest since its last collection,
-// among DSPs no worker is collecting for.
+// among the DSPs' providers no worker is collecting from for them. A kind's provider is the
+// kind up to its first '.', as the index `one_active_provider` reads it.
 const CLAIMABLE: &str = concat!(
-    "SELECT * FROM jobs j WHERE j.status='queued' AND j.available_at<=? AND NOT EXISTS \
-     (SELECT 1 FROM jobs active WHERE active.dsp_id=j.dsp_id AND active.status IN ",
+    "SELECT j.id,j.dsp_id,j.kind FROM jobs j WHERE j.status='queued' AND j.available_at<=? \
+     AND j.kind IN (SELECT value FROM json_each(?)) AND NOT EXISTS \
+     (SELECT 1 FROM jobs active WHERE active.dsp_id=j.dsp_id \
+     AND substr(active.kind,1,instr(active.kind,'.')-1)=substr(j.kind,1,instr(j.kind,'.')-1) \
+     AND active.status IN ",
     job_statuses!(leased),
     ") ORDER BY (SELECT COALESCE(MAX(completed_at),'') FROM jobs previous \
-     WHERE previous.dsp_id=j.dsp_id),j.created_at LIMIT 200"
+     WHERE previous.dsp_id=j.dsp_id),j.created_at,j.id LIMIT ? OFFSET ?"
 );
 const CANCEL: &str = concat!(
     "UPDATE jobs SET status='cancelled',message='Cancelled',completed_at=?,\
@@ -106,7 +117,7 @@ impl FromRow for Claimable {
 /// The parts of a job its outcome's log entry is written from.
 pub struct JobFacts<'a> {
     pub idempotency_key: &'a str,
-    pub provider: Option<Provider>,
+    pub provider: Provider,
     /// The collection it runs, as its job kind.
     pub kind: &'a str,
     pub attempt: i64,
@@ -118,7 +129,7 @@ impl<'a> From<&'a JobRow> for JobFacts<'a> {
     fn from(job: &'a JobRow) -> Self {
         Self {
             idempotency_key: &job.idempotency_key,
-            provider: Some(job.provider()),
+            provider: job.provider(),
             kind: job.kind.as_str(),
             attempt: job.attempt,
             max_attempts: job.max_attempts,
@@ -132,7 +143,7 @@ impl Store {
     pub fn enqueue_for(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         provider: Provider,
         request: &Value,
@@ -145,7 +156,7 @@ impl Store {
     pub fn enqueue_batch(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         requests: &[(String, Provider, Value)],
     ) -> Result<Vec<PublicJob>> {
         self.ensure_dsp_active(id)?;
@@ -158,6 +169,7 @@ impl Store {
             })
             .collect::<Result<Vec<_>>>()?;
         let known = JobKind::known()?;
+        let own = JobKind::of(requests.iter().map(|(_, provider, _)| *provider))?;
         let capacity = requests
             .iter()
             .map(|(_, provider, request)| {
@@ -188,12 +200,12 @@ impl Store {
                     Ok(row)
                 })
                 .collect::<Result<Vec<_>>>()?;
-            // A manual sync owns the DSP until every job in its batch stops.
-            // Check before inserting any job, in the same transaction, while
-            // allowing retries of a request that already queued successfully.
+            // A manual sync owns the DSP's providers it collects from until every job in
+            // its batch stops. Check before inserting any job, in the same transaction,
+            // while allowing retries of a request that already queued successfully.
             if actor.is_some() && existing.iter().any(Option::is_none) {
                 ensure(
-                    self.jobs.count(ACTIVE_COUNT, [id, &known])? == 0,
+                    self.jobs.count(ACTIVE_COUNT, [id, &own])? == 0,
                     "sync_in_progress",
                     409,
                 )?;
@@ -230,7 +242,7 @@ impl Store {
     pub fn insert_job(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         kind: &str,
         revision: i64,
@@ -252,7 +264,8 @@ impl Store {
                 now(),
                 iso(),
                 self.config.release,
-                actor,
+                actor.map(|asker| asker.id),
+                actor.and_then(|asker| asker.platform_owner),
                 revision,
                 key,
                 serde_json::to_string(request)?
@@ -266,7 +279,7 @@ impl Store {
         let (scope, values): (&str, Vec<&dyn rusqlite::ToSql>) = match &filter {
             CancelJobs::Job { id, dsp } => (" AND id=? AND dsp_id=?", vec![id, dsp]),
             CancelJobs::Provider { dsp, provider } => {
-                kind = serde_json::to_string(&provider.job_kinds().collect::<Vec<_>>())?;
+                kind = JobKind::of([*provider])?;
                 (
                     " AND dsp_id=? AND kind IN (SELECT value FROM json_each(?))",
                     vec![dsp, &kind],
@@ -331,7 +344,12 @@ impl Store {
             409,
         )?;
         if let Some(actor) = row.actor_id.as_deref() {
-            // Whoever asked: a platform owner, or one of the DSP's own people.
+            // Whoever asked: a platform owner, as themselves or as the person there they are
+            // linked to, or one of the DSP's own people.
+            let asker = Asker {
+                id: actor,
+                platform_owner: row.platform_owner_id.as_deref(),
+            };
             let owner: Option<(UserStatus, bool)> = self.platform.one_as(
                 "SELECT status,platform_owner FROM users WHERE id=? AND platform_owner=1",
                 [actor],
@@ -347,6 +365,7 @@ impl Store {
             ensure(
                 status == UserStatus::Active
                     && (platform_owner
+                        || self.asked_as_platform_owner(&row.dsp_id, asker)?
                         || self.grant(actor, &row.dsp_id)?.is_some_and(|grant| {
                             grant.owner
                                 || grant.permissions.iter().any(|p| {
@@ -391,14 +410,26 @@ impl Store {
                 return Ok(None);
             }
             // A kind no registered provider runs is not a job this release can claim.
-            let queued: Vec<Claimable> = self.jobs.query_as(CLAIMABLE, [now()])?;
-            let Some(Claimable { id, .. }) = queued.into_iter().find(|job| {
-                Provider::from_job_kind(&job.kind).is_ok_and(|(p, _)| eligible(&job.dsp_id, p))
-            }) else {
-                return Ok(None);
+            let (at, known) = (now(), JobKind::known()?);
+            let mut offset = 0;
+            let id = loop {
+                let queued: Vec<Claimable> = self
+                    .jobs
+                    .query_as(CLAIMABLE, params![at, known, CLAIM_PAGE_SIZE, offset])?;
+                let count = queued.len() as i64;
+                if let Some(Claimable { id, .. }) = queued.into_iter().find(|job| {
+                    Provider::from_job_kind(&job.kind).is_ok_and(|(p, _)| eligible(&job.dsp_id, p))
+                }) {
+                    break id;
+                }
+                if count < CLAIM_PAGE_SIZE {
+                    return Ok(None);
+                }
+                // The transaction keeps the ordering stable while ineligible pages are skipped.
+                offset += count;
             };
             self.jobs
-                .exec(START, params![iso(), owner, now() + 120000, id])?;
+                .exec(START, params![iso(), owner, now() + LEASE_MS, id])?;
             let job = self.job_row(&id, None)?;
             self.jobs.exec(
                 "INSERT INTO job_metrics(job_id,attempt,owner,metrics) VALUES (?,?,?,?)",
@@ -468,11 +499,9 @@ impl Store {
             .and_then(|key| key.split(':').next())
             .and_then(|id| self.schedule_label(dsp, id).ok().flatten())
             .map(str::to_owned);
-        // Only a registered kind is ever claimed, so a job always names its provider.
-        let provider = job.provider.map_or("", Provider::id);
         // The collection names the outcome; the provider words one written before it did.
         let mut facts = vec![
-            ("provider", None, Some(provider.to_owned())),
+            ("provider", None, Some(job.provider.id().to_owned())),
             ("collection", None, Some(job.kind.to_owned())),
         ];
         if job.attempt > 1 || job.max_attempts > 1 {
@@ -501,11 +530,8 @@ impl Store {
                 facts.push(("through", None, Some((*last).to_owned())));
             }
         }
-        if let Some(started) = job
-            .started_at
-            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-        {
-            let seconds = (now() - started.timestamp_millis()).max(0) / 1000;
+        if let Some(started) = job.started_at.and_then(crate::db::millis) {
+            let seconds = (now() - started).max(0) / 1000;
             facts.push(("duration", None, Some(seconds.to_string())));
         }
         (schedule, facts)

@@ -65,6 +65,8 @@ pub struct DocumentsAccount {
 #[cfg_attr(feature = "ts", ts(export_to = "features/documents/api/generated/"))]
 #[serde(rename_all = "camelCase")]
 pub struct PickerSetup {
+    /// Opaque replacement identity; never authority or OAuth material.
+    pub grant_generation: String,
     /// The Google account that holds the DSP's Documents, which a file picked elsewhere is
     /// shared with to come in.
     pub account: String,
@@ -106,6 +108,8 @@ pub struct DriveFile {
 #[cfg_attr(feature = "ts", ts(export_to = "features/documents/api/generated/"))]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentsConnection {
+    /// Opaque replacement identity; never authority or OAuth material.
+    pub grant_generation: String,
     pub status: ConnectionStatus,
     pub account_email: String,
     pub account_kind: AccountKind,
@@ -225,13 +229,15 @@ pub struct FolderStep {
     pub name: String,
 }
 
-/// `GET /api/dsp/documents/folder`: a folder of the DSP's Documents and what it holds, or what
-/// a search inside it found.
+/// A folder of the DSP's Documents and what it holds, or what a search inside it found, as
+/// `GET /api/dsp/documents/folder/read` answers.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/documents/api/generated/"))]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentsFolder {
+    /// Opaque replacement identity; never authority or OAuth material.
+    pub grant_generation: String,
     /// The folder; none for the main folder.
     pub id: Option<String>,
     pub name: String,
@@ -241,6 +247,20 @@ pub struct DocumentsFolder {
     pub path: Vec<FolderStep>,
     /// Its folders by name, then its files, the newest first.
     pub items: Vec<DocumentsItem>,
+}
+
+/// A conditional full-folder read. A null folder reuses exactly the supplied revision's
+/// complete response; it never represents an empty folder.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/documents/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentsFolderRead {
+    /// Opaque replacement identity; never authority or OAuth material.
+    pub grant_generation: String,
+    /// An opaque SHA-256 revision of the scoped, projected response.
+    pub revision: String,
+    pub folder: Option<DocumentsFolder>,
 }
 
 text_enum! {

@@ -1,11 +1,15 @@
 //! `dispatchdev api <method> <path>`: one signed-in call to the dev server `npm run dev` runs in
 //! the checkout, as the owner at the admin's address or as any demo account at its DSP's, with
 //! the session's CSRF token and, for a DSP's routes, its view. Sessions are kept in the
-//! checkout's scratch folder.
+//! checkout's scratch folder. With `--dev`, the call goes to Dev itself, from its host, as the
+//! platform owner, through an agent's session it mints there.
 use crate::{Result, Runner, require, workspace};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::{
+    os::unix::fs::DirBuilderExt,
+    path::{Path, PathBuf},
+};
 
 pub struct Call<'a> {
     pub method: &'a str,
@@ -237,8 +241,109 @@ pub fn run(root: &Path, call: Call<'_>, runner: &dyn Runner) -> Result<bool> {
     Ok(reply.status < 400)
 }
 
+/// `call` to Dev, as the platform owner, printed as `run` prints a call to the dev server. Runs
+/// on Dev's host, whose installed backend mints the agent's session.
+pub fn run_dev(call: Call<'_>, runner: &dyn Runner) -> Result<bool> {
+    require(
+        call.who.is_none(),
+        "On Dev, a call is the platform owner's: --as is for the dev server.",
+    )?;
+    let dir = workspace::scratch(DEV_AGENT)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    let (site, session) = dev_session(&crate::observation::dev_root()?, &dir, runner)?;
+    let reply = send(&site, &session, call, runner)?;
+    eprintln!("HTTP {}", reply.status);
+    match serde_json::from_str::<Value>(&reply.body) {
+        Ok(value) => println!("{}", serde_json::to_string_pretty(&value)?),
+        Err(_) if !reply.body.is_empty() => println!("{}", reply.body),
+        Err(_) => {}
+    }
+    Ok(reply.status < 400)
+}
+/// The scratch folder Dev's agent session is kept in, on Dev's host: its cookies and address.
+const DEV_AGENT: &str = "dev-agent";
+
+/// Where Dev answers and the agent's session there: kept from an earlier call while it lasts,
+/// or minted by the installed backend at `dev` and exchanged now. The credential lives in `dir`
+/// only until it's exchanged, and its token goes to curl in a file, never in its arguments.
+fn dev_session(dev: &Path, dir: &Path, runner: &dyn Runner) -> Result<(Site, Value)> {
+    let jar = dir.join("dev.cookies");
+    let kept = dir.join("origin");
+    let site = |origin: String| Site {
+        origin,
+        reach: vec![],
+        jar: jar.clone(),
+    };
+    if let Ok(origin) = std::fs::read_to_string(&kept) {
+        let site = site(origin.trim().to_owned());
+        let answer = site.curl(runner, &[&format!("{}/api/session", site.origin)])?;
+        if answer.status == 200 {
+            return dev_checked(site, &answer.body);
+        }
+    }
+    let _ = std::fs::remove_file(&jar);
+    let credential = dir.join(format!("credential-{}.json", std::process::id()));
+    let body = dir.join(format!("exchange-{}.json", std::process::id()));
+    let exchanged = (|| -> Result<(Site, Value)> {
+        crate::observation::run(dev, "dev", &credential, true, runner)?;
+        let minted: Value = serde_json::from_slice(&std::fs::read(&credential)?)?;
+        let origin = minted["origin"]
+            .as_str()
+            .ok_or("The credential names no address.")?
+            .to_owned();
+        workspace::write_private(&body, &json!({"token": minted["token"]}).to_string())?;
+        let site = site(origin);
+        let data = format!("@{}", body.to_str().ok_or("Non-UTF8 path")?);
+        let issued = site.curl(
+            runner,
+            &[
+                "-X",
+                "POST",
+                "-H",
+                &format!("origin: {}", site.origin),
+                "-H",
+                "content-type: application/json",
+                "--data-binary",
+                &data,
+                &format!("{}{}", site.origin, "/api/auth/observation"),
+            ],
+        )?;
+        require(
+            issued.status == 200,
+            &format!("Dev refused the agent session: HTTP {}.", issued.status),
+        )?;
+        workspace::write_private(&kept, &site.origin)?;
+        let answer = site.curl(runner, &[&format!("{}/api/session", site.origin)])?;
+        require(
+            answer.status == 200,
+            &format!("The session answered {}: {}", answer.status, answer.body),
+        )?;
+        dev_checked(site, &answer.body)
+    })();
+    let _ = std::fs::remove_file(&credential);
+    let _ = std::fs::remove_file(&body);
+    exchanged
+}
+/// The session Dev answered, refused unless it says it's Dev and may write.
+fn dev_checked(site: Site, body: &str) -> Result<(Site, Value)> {
+    let session: Value = serde_json::from_str(body)?;
+    require(
+        session["environment"] == "preview" && session["readOnly"] == false,
+        "That server is not Dev, or its session only reads.",
+    )?;
+    Ok((site, session))
+}
+
 pub(crate) fn request(server: &Server, call: Call<'_>, runner: &dyn Runner) -> Result<Answer> {
     let (site, session) = sign_in(server, call.who.unwrap_or(OWNER), call.dsp, runner)?;
+    send(&site, &session, call, runner)
+}
+
+/// `call` from `site`, in the `session` signed in there.
+fn send(site: &Site, session: &Value, call: Call<'_>, runner: &dyn Runner) -> Result<Answer> {
     let csrf = session["csrf"]
         .as_str()
         .ok_or("The session has no CSRF token")?;
@@ -304,9 +409,267 @@ pub(crate) fn request(server: &Server, call: Call<'_>, runner: &dyn Runner) -> R
     site.curl(runner, &args)
 }
 
+/// What `dispatchdev dev` changes of a DSP on the checkout's fixture server, through the platform
+/// owner's own route, as DSP administration does: checked, logged in the activity log and
+/// audited as there.
+pub enum Change<'a> {
+    /// A known custom ID, in place of its random one, so the custom features of that ID show.
+    CustomId(&'a str),
+    /// One of its features switched on or off, as the Features tab switches it.
+    Feature { feature: &'a str, enabled: bool },
+}
+
+/// Makes `change` to the DSP `wanted` names on the dev server `npm run dev` runs in the checkout
+/// at `root`, as the platform owner, and says what it did. It reaches no server but that one,
+/// and refuses one whose session says it is Production.
+pub fn change(
+    root: &Path,
+    wanted: &str,
+    change: Change<'_>,
+    runner: &dyn Runner,
+) -> Result<String> {
+    apply(&Server::find(root)?, wanted, change, runner)
+}
+
+fn apply(server: &Server, wanted: &str, change: Change<'_>, runner: &dyn Runner) -> Result<String> {
+    let (site, session) = sign_in(server, OWNER, None, runner)?;
+    require(
+        session["environment"] == "preview",
+        "That server says it is Production: dispatchdev dev changes only a checkout's own \
+         fixture server.",
+    )?;
+    let dsps = session["dsps"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let found = dsp(dsps, wanted)?;
+    let id = found["id"].as_str().ok_or("A DSP without an id")?;
+    let name = found["name"].as_str().unwrap_or(id);
+    let (path, body, done) = match change {
+        Change::CustomId(custom) => (
+            format!("/api/platform/dsps/{id}/custom-id"),
+            json!({ "customId": custom }),
+            format!("{name} has the custom ID {custom}."),
+        ),
+        Change::Feature { feature, enabled } => (
+            format!("/api/platform/dsps/{id}/features"),
+            json!({ "feature": feature, "enabled": enabled }),
+            format!(
+                "{feature} is {} for {name}.",
+                if enabled { "on" } else { "off" }
+            ),
+        ),
+    };
+    let body = body.to_string();
+    let call = Call {
+        method: "POST",
+        path: &path,
+        dsp: None,
+        who: None,
+        data: Some(&body),
+    };
+    let answer = send(&site, &session, call, runner)?;
+    require(
+        answer.status < 400,
+        &format!("The server answered {}: {}", answer.status, answer.body),
+    )?;
+    Ok(done)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+
+    /// The fixture server as curl reaches it: the owner's session, in `environment`, and every
+    /// request sent, by its arguments.
+    struct Fixture {
+        environment: &'static str,
+        sent: RefCell<Vec<Vec<String>>>,
+        _scratch: tempfile::TempDir,
+        server: Server,
+    }
+    impl Fixture {
+        fn new(environment: &'static str) -> Self {
+            let scratch = tempfile::tempdir().unwrap();
+            let server = Server {
+                host: "127.0.0.1".into(),
+                port: 41733,
+                link: "http://127.0.0.1:41733/__preview/owner".into(),
+                password: "fixture-only".into(),
+                scratch: scratch.path().to_owned(),
+            };
+            Self {
+                environment,
+                sent: RefCell::new(vec![]),
+                _scratch: scratch,
+                server,
+            }
+        }
+        /// What was posted, by its address and body.
+        fn posted(&self) -> Vec<(String, Value)> {
+            self.sent
+                .borrow()
+                .iter()
+                .filter(|args| args.contains(&"POST".to_owned()))
+                .map(|args| {
+                    let at = args.iter().position(|arg| arg == "--data-binary").unwrap();
+                    let body = serde_json::from_str(&args[at + 1]).unwrap();
+                    (args.last().unwrap().clone(), body)
+                })
+                .collect()
+        }
+    }
+    impl Runner for Fixture {
+        fn command(&self, args: &[&str], _: Option<&Path>, _: u64) -> Result<Vec<u8>> {
+            assert_eq!(args[0], "curl");
+            self.sent
+                .borrow_mut()
+                .push(args.iter().map(|arg| (*arg).to_owned()).collect());
+            let url = args.last().unwrap();
+            let answer = if url.ends_with("/api/session") {
+                json!({"csrf": "fixture-csrf", "environment": self.environment, "dsps": [
+                    {"id": "dsp_1", "name": "Dev DSP"},
+                    {"id": "dsp_2", "name": "Northline Logistics"},
+                ]})
+            } else if url.contains("/api/platform/dsps/") {
+                assert!(args.contains(&"x-csrf-token: fixture-csrf"));
+                json!({})
+            } else {
+                panic!("unexpected request {url}");
+            };
+            Ok(format!("{answer}\n200").into_bytes())
+        }
+    }
+
+    #[test]
+    fn dev_changes_a_dsp_through_the_owners_route_and_never_on_production() {
+        let fixture = Fixture::new("preview");
+        let said = apply(
+            &fixture.server,
+            "northline",
+            Change::CustomId("k7m2qx4p"),
+            &fixture,
+        )
+        .unwrap();
+        assert_eq!(said, "Northline Logistics has the custom ID k7m2qx4p.");
+        assert_eq!(
+            fixture.posted(),
+            [(
+                "http://127.0.0.1:41733/api/platform/dsps/dsp_2/custom-id".to_owned(),
+                json!({"customId": "k7m2qx4p"})
+            )]
+        );
+        let switch = Change::Feature {
+            feature: "live_route_data",
+            enabled: false,
+        };
+        let said = apply(&fixture.server, "dsp_1", switch, &fixture).unwrap();
+        assert_eq!(said, "live_route_data is off for Dev DSP.");
+        assert_eq!(
+            fixture.posted()[1],
+            (
+                "http://127.0.0.1:41733/api/platform/dsps/dsp_1/features".to_owned(),
+                json!({"feature": "live_route_data", "enabled": false})
+            )
+        );
+
+        let production = Fixture::new("production");
+        let refused = apply(
+            &production.server,
+            "northline",
+            Change::CustomId("k7m2qx4p"),
+            &production,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains("says it is Production"), "{refused}");
+        assert_eq!(production.posted(), []);
+    }
+    /// Dev's host as an agent's call meets it: its backend minting a session, and Dev answering
+    /// curl, saying it is `environment`. Records every command's arguments.
+    struct DevHost {
+        environment: &'static str,
+        sent: RefCell<Vec<Vec<String>>>,
+    }
+    const TOKEN: &str = "agent-write:fixtureClaims:fixtureSignature";
+    impl Runner for DevHost {
+        fn command(&self, args: &[&str], _: Option<&Path>, _: u64) -> Result<Vec<u8>> {
+            self.sent
+                .borrow_mut()
+                .push(args.iter().map(|arg| (*arg).to_owned()).collect());
+            if args[0] == "bash" {
+                let expires = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_millis() as u64
+                    + 900_000;
+                let credential = json!({"origin": "https://dev.example", "token": TOKEN,
+                    "expiresAt": expires, "readOnly": false});
+                return Ok(format!("https://dev.example\n{credential}").into_bytes());
+            }
+            let url = args.last().unwrap();
+            let answer = if url.ends_with("/api/auth/observation") {
+                let at = args.iter().position(|arg| *arg == "--data-binary").unwrap();
+                let body = std::fs::read_to_string(args[at + 1].trim_start_matches('@'))?;
+                assert_eq!(
+                    serde_json::from_str::<Value>(&body)?,
+                    json!({"token": TOKEN})
+                );
+                json!({"ok": true})
+            } else {
+                json!({"csrf": "c", "environment": self.environment, "readOnly": false, "dsps": []})
+            };
+            Ok(format!("{answer}\n200").into_bytes())
+        }
+    }
+    #[test]
+    fn a_dev_call_mints_its_session_there_never_naming_the_token_and_only_on_dev() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(
+            dir.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
+        let host = DevHost {
+            environment: "preview",
+            sent: RefCell::new(vec![]),
+        };
+        let real = dir.path().canonicalize().unwrap();
+        let (site, _) = dev_session(Path::new("/dev-root"), &real, &host).unwrap();
+        assert_eq!(site.origin, "https://dev.example");
+        assert!(
+            host.sent
+                .borrow()
+                .iter()
+                .flatten()
+                .all(|arg| !arg.contains("fixtureClaims")),
+            "the token never appears in a command's arguments"
+        );
+        // Neither the credential nor the body that carried it stays behind.
+        let left: Vec<_> = std::fs::read_dir(&real)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.starts_with("credential-") || name.starts_with("exchange-"))
+            .collect();
+        assert_eq!(left, Vec::<String>::new());
+
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(
+            elsewhere.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
+        let production = DevHost {
+            environment: "production",
+            sent: RefCell::new(vec![]),
+        };
+        let refused = dev_session(
+            Path::new("/dev-root"),
+            &elsewhere.path().canonicalize().unwrap(),
+            &production,
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(refused.contains("not Dev"), "{refused}");
+    }
     #[test]
     fn the_record_names_where_the_server_listens() {
         assert_eq!(

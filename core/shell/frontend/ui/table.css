@@ -7,7 +7,11 @@
   margin-bottom: 8px;
   overflow-x: auto;
 }
-.restored-tabs button {
+.restored-tabs-list {
+  display: contents;
+}
+.restored-tabs button,
+.restored-tabs > a {
   flex-shrink: 0;
   min-height: 0;
   height: 100%;
@@ -19,6 +23,13 @@
   font-size: 13px;
   font-weight: 450;
   color: var(--muted-foreground);
+}
+.restored-tabs > a {
+  display: flex;
+  align-items: center;
+  /* A button's own line height, so a link's label sits level with the tabs'. */
+  line-height: 1.4;
+  text-decoration: none;
 }
 .restored-tabs button[aria-selected='true'] {
   border-color: var(--primary);

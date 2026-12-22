@@ -3,12 +3,13 @@ import { ApiError, wordedApi } from '../../../core/shell/frontend/runtime/api.js
 import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import { dataCache } from '../../../core/shell/frontend/runtime/data-cache.js';
 import { canPrefetch } from '../../../core/shell/frontend/runtime/prefetch.js';
-import { download, picture, upload } from '../../../core/shell/frontend/runtime/transfer.js';
+import { download, upload } from '../../../core/shell/frontend/runtime/transfer.js';
 import type { DocumentsAccount } from './generated/DocumentsAccount.js';
 import type { DocumentsOverview } from './generated/DocumentsOverview.js';
 import type { GoogleConnected } from './generated/GoogleConnected.js';
 import type { GoogleSignIn } from './generated/GoogleSignIn.js';
 import type { DocumentsFolder } from './generated/DocumentsFolder.js';
+import type { DocumentsFolderRead } from './generated/DocumentsFolderRead.js';
 import type { DocumentsItem } from './generated/DocumentsItem.js';
 import type { NewKind } from './generated/NewKind.js';
 import type { MySharing } from './generated/MySharing.js';
@@ -20,6 +21,7 @@ export type { DriveStorage } from './generated/DriveStorage.js';
 export type { DocumentsOverview } from './generated/DocumentsOverview.js';
 export type { DocumentsConnection } from './generated/DocumentsConnection.js';
 export type { DocumentsFolder } from './generated/DocumentsFolder.js';
+export type { DocumentsFolderRead } from './generated/DocumentsFolderRead.js';
 export type { FolderStep } from './generated/FolderStep.js';
 export type { DocumentsItem } from './generated/DocumentsItem.js';
 export type { ItemKind } from './generated/ItemKind.js';
@@ -81,7 +83,7 @@ async function moving<T>(work: Promise<T>) {
 export const useDocumentsOverview = () =>
   useData<DocumentsOverview>('/api/dsp/documents', 0, undefined, undefined, true);
 /** The DSP's Google account, as those who manage its connections see it. */
-export const documentsAccountUrl = '/api/dsp/documents/account';
+const documentsAccountUrl = '/api/dsp/documents/account';
 // A reader stays the same function from one render to the next: a new one reads again.
 const readAccount = (signal: AbortSignal) =>
   call<DocumentsAccount>(documentsAccountUrl, undefined, signal);
@@ -113,15 +115,46 @@ export const moment = () => ++moments;
 /**
  * A folder as read, and the moment the page asked for it: a reading Google answers as it did the
  * last is still a new one, which a change Google confirmed before it was asked for waits on
- * (`usePending`). The top read ahead of the page, as its route opens, has no moment.
+ * (`usePending`). Legacy cached folders may have neither a revision nor a moment.
  */
-export type FolderReading = DocumentsFolder & { asked?: number };
-/** Reads the folder or search `url` names. */
+export type FolderReading = DocumentsFolder & { revision?: string; asked?: number };
+/** The transport route, while the legacy URL remains the single logical cache key. */
+const folderReadUrl = (url: string, since?: string) => {
+  const [path, query] = url.split('?');
+  const params = new URLSearchParams(query);
+  if (since) params.set('since', since);
+  const search = params.toString();
+  return `${path}/read${search ? `?${search}` : ''}`;
+};
+/** Reads the folder or search `url` names, against this request's captured complete baseline. */
 export const readFolder =
-  (url: string) =>
+  (url: string, priority: 'auto' | 'high' | 'low' = 'auto') =>
   async (signal: AbortSignal): Promise<FolderReading> => {
+    signal.throwIfAborted();
+    const session = dataCache.session;
+    const snapshot = dataCache.peek(url);
+    const baseline = snapshot.data as FolderReading | undefined;
+    const since = baseline?.revision;
     const asked = moment();
-    return { ...(await call<DocumentsFolder>(url, undefined, signal)), asked };
+    const answer = await call<DocumentsFolderRead>(
+      folderReadUrl(url, since),
+      undefined,
+      signal,
+      priority,
+    );
+    signal.throwIfAborted();
+    if (dataCache.session !== session || dataCache.peek(url).generation !== snapshot.generation)
+      throw new DOMException('Aborted', 'AbortError');
+    const folder =
+      answer.folder === null ? (since === answer.revision ? baseline : undefined) : answer.folder;
+    if (!folder || !/^[a-f0-9]{64}$/.test(answer.revision))
+      throw new ApiError(
+        'invalid_api_response',
+        'The server returned an unexpected response. Refresh and try again.',
+        502,
+      );
+    // A new reading must reach usePending even when all content is unchanged.
+    return { ...folder, grantGeneration: answer.grantGeneration, revision: answer.revision, asked };
   };
 /** A folder, kept once read: it shows at once when it opens again, and is asked for anew. */
 export function useDocumentsFolder(folder?: string, query?: string) {
@@ -138,9 +171,22 @@ export function prefetchFolder(folder?: string) {
 /** Has every folder read since anything changed read again, as a finished upload does. */
 export const foldersChanged = () =>
   dataCache.invalidate((url) => url.startsWith('/api/dsp/documents/folder'));
+/** Captured by the action's preparer. Never read a mutable latest-generation global here. */
+const precondition = (grantGeneration?: string) =>
+  grantGeneration === undefined ? {} : { grantGeneration };
 /** Makes a folder, Doc, Sheet or Slides in `folder`, or at the top. */
-export const createItem = (folder: string | undefined, kind: NewKind, name: string) =>
-  call<DocumentsItem>('/api/dsp/documents/new', { folder: folder ?? null, kind, name });
+export const createItem = (
+  folder: string | undefined,
+  kind: NewKind,
+  name: string,
+  grantGeneration?: string,
+) =>
+  call<DocumentsItem>('/api/dsp/documents/new', {
+    folder: folder ?? null,
+    kind,
+    name,
+    ...precondition(grantGeneration),
+  });
 /** The most one upload takes: 100 MB. */
 export const UPLOAD_LIMIT = 100 * 1024 * 1024;
 /** Uploads `file` named `name` into `folder`, or the top, telling `progress` how much went. */
@@ -150,8 +196,10 @@ export const uploadFile = (
   folder: string | undefined,
   progress?: (sent: number) => void,
   signal?: AbortSignal,
+  grantGeneration?: string,
 ) => {
   const params = new URLSearchParams({ name });
+  if (grantGeneration !== undefined) params.set('grantGeneration', grantGeneration);
   if (folder) params.set('folder', folder);
   if (file.type) params.set('type', file.type);
   return moving(
@@ -159,28 +207,39 @@ export const uploadFile = (
   );
 };
 /** Adds files picked with Google's picker to `folder`, or the top. */
-export const addFiles = (files: string[], folder: string | undefined) =>
-  call<AddedFiles>('/api/dsp/documents/add', { files, folder: folder ?? null });
+export const addFiles = (files: string[], folder: string | undefined, grantGeneration?: string) =>
+  call<AddedFiles>('/api/dsp/documents/add', {
+    files,
+    folder: folder ?? null,
+    ...precondition(grantGeneration),
+  });
 /**
- * Google's picture of a file, at the address its item names, as large as the screen shows it
- * sharply: 600 pixels on a high-density screen, 300 on an ordinary one, which holds a quarter
- * of the memory once shown.
+ * The address of Google's picture of a file, from the one its item names, as large as the screen
+ * shows it sharply: 600 pixels on a high-density screen, 300 on an ordinary one, which holds a
+ * quarter of the memory once shown.
  */
-export const thumbnail = (url: string, signal: AbortSignal) =>
-  picture(`${url}&s=${window.devicePixelRatio > 1.25 ? 600 : 300}`, signal);
+export const thumbnailUrl = (url: string) =>
+  `${url}&s=${window.devicePixelRatio > 1.25 ? 600 : 300}`;
 /** Saves the file `id`: Google's own Docs, Sheets and Slides as Word, Excel and PowerPoint. */
 export const downloadItem = (id: string) =>
   moving(download(`/api/dsp/documents/items/${encodeURIComponent(id)}/download`));
-export const renameItem = (id: string, name: string) =>
-  call<DocumentsItem>(`/api/dsp/documents/items/${encodeURIComponent(id)}/rename`, { name });
+export const renameItem = (id: string, name: string, grantGeneration?: string) =>
+  call<DocumentsItem>(`/api/dsp/documents/items/${encodeURIComponent(id)}/rename`, {
+    name,
+    ...precondition(grantGeneration),
+  });
 /** Moves a file or folder, with whatever it holds, into `folder`, or the top. */
-export const moveItem = (id: string, folder: string | undefined) =>
+export const moveItem = (id: string, folder: string | undefined, grantGeneration?: string) =>
   call<MovedItem>(`/api/dsp/documents/items/${encodeURIComponent(id)}/move`, {
     folder: folder ?? null,
+    ...precondition(grantGeneration),
   });
 /** Moves a file or folder, with whatever it holds, to the Google account's trash. */
-export const trashItem = (id: string) =>
-  call<unknown>(`/api/dsp/documents/items/${encodeURIComponent(id)}/trash`, {});
+export const trashItem = (id: string, grantGeneration?: string) =>
+  call<unknown>(
+    `/api/dsp/documents/items/${encodeURIComponent(id)}/trash`,
+    precondition(grantGeneration),
+  );
 
 /**
  * Starts the sign-in that links the member's own Google account: where the browser goes. Google

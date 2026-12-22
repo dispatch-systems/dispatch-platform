@@ -46,6 +46,9 @@ pub const TABLES: Tables = &[
             "dsps",
             "dsp_features",
             "dsp_deletions",
+            "demo_requests",
+            "demo_messages",
+            "demo_notices",
             "backup_schedules",
             "backup_rules",
             "backups",
@@ -56,6 +59,7 @@ pub const TABLES: Tables = &[
             "audit",
             "outbox",
             "invitation_routes",
+            "account_links",
             "support_tickets",
             "support_messages",
             "support_attachments",
@@ -86,6 +90,7 @@ pub const TABLES: Tables = &[
             "authenticator_apps",
             "account_passkeys",
             "invitations",
+            "member_preferences",
         ],
     ),
     // Every database records the migrations it ran, the features' own by feature, and each
@@ -218,6 +223,59 @@ const PLATFORM: &[Migration] = &[
         name: "feature_defaults",
         apply: Code(feature_defaults),
     },
+    Migration {
+        id: 28,
+        name: "deleted_dsp_code",
+        apply: Code(deleted_dsp_code),
+    },
+    Migration {
+        id: 29,
+        name: "dsp_custom_ids",
+        apply: Code(dsp_custom_ids),
+    },
+    Migration {
+        id: 30,
+        name: "demo_requests",
+        apply: Sql(include_str!(
+            "../../platform_owner/migrations/platform/0030_demo_requests.sql"
+        )),
+    },
+    Migration {
+        id: 31,
+        name: "deleted_demo_requests",
+        apply: Code(deleted_demo_requests),
+    },
+    Migration {
+        id: 32,
+        name: "demo_messages",
+        apply: Sql(include_str!(
+            "../../platform_owner/migrations/platform/0032_demo_messages.sql"
+        )),
+    },
+    Migration {
+        id: 33,
+        name: "demo_conversations",
+        apply: Code(demo_conversations),
+    },
+    Migration {
+        id: 34,
+        name: "audit_by_action",
+        apply: Sql(include_str!(
+            "../../tenancy/migrations/platform/0034_audit_by_action.sql"
+        )),
+    },
+    Migration {
+        id: 35,
+        name: "browser_notices",
+        apply: Code(browser_notices),
+    },
+    Migration {
+        id: 36,
+        name: "account_links",
+        apply: Sql(include_str!(
+            "../../accounts/migrations/platform/0036_account_links.sql"
+        )),
+    },
 ];
 const JOBS: &[Migration] = &[
     Migration {
@@ -264,6 +322,32 @@ const JOBS: &[Migration] = &[
         id: 7,
         name: "live_days_stopping",
         apply: Code(live_days_stopping),
+    },
+    Migration {
+        id: 8,
+        name: "jobs_completed",
+        apply: Sql(include_str!(
+            "../../collection/migrations/jobs/0008_jobs_completed.sql"
+        )),
+    },
+    Migration {
+        id: 9,
+        name: "one_active_provider",
+        apply: Sql(include_str!(
+            "../../collection/migrations/jobs/0009_one_active_provider.sql"
+        )),
+    },
+    Migration {
+        id: 10,
+        name: "jobs_by_kind",
+        apply: Sql(include_str!(
+            "../../collection/migrations/jobs/0010_jobs_by_kind.sql"
+        )),
+    },
+    Migration {
+        id: 11,
+        name: "jobs_platform_owner",
+        apply: Code(jobs_platform_owner),
     },
 ];
 const DSP: &[Migration] = &[
@@ -328,11 +412,38 @@ const DSP: &[Migration] = &[
             "../../tenancy/migrations/dsp/0014_beta_testers.sql"
         )),
     },
+    Migration {
+        id: 15,
+        name: "member_preferences",
+        apply: Sql(include_str!(
+            "../../accounts/migrations/dsp/0015_member_preferences.sql"
+        )),
+    },
+    Migration {
+        id: 16,
+        name: "browser_notices",
+        apply: Code(browser_notices),
+    },
+    Migration {
+        id: 17,
+        name: "invitations_platform_owner",
+        apply: Code(invitations_platform_owner),
+    },
 ];
 // When each live day's stop began: once it has, the day reads no more and its stop is
 // finished first, after a restart too (`collection/backend/readers`).
 fn live_days_stopping(db: &Db) -> Result<()> {
     add_column(db, "live_days", "stopping_at", "INTEGER")
+}
+// The platform owner who asked for a job as the DSP's person their account is linked to, whose
+// access it runs with. The previous release never reads it, and holds the job to that person's
+// own role.
+fn jobs_platform_owner(db: &Db) -> Result<()> {
+    add_column(db, "jobs", "platform_owner_id", "TEXT")
+}
+// The same of an invitation, which stands on that platform owner's access.
+fn invitations_platform_owner(db: &Db) -> Result<()> {
+    add_column(db, "invitations", "platform_owner_id", "TEXT")
 }
 fn role_columns(db: &Db) -> Result<()> {
     add_column(db, "memberships", "role_id", "TEXT REFERENCES roles(id)")?;
@@ -394,6 +505,11 @@ fn dsp_directories(db: &Db) -> Result<()> {
     )?;
     Ok(())
 }
+// When an account began being told of sign-ins from browsers it hadn't signed in from: its
+// first sign-in since. Nobody hears of a browser they used before then.
+fn browser_notices(db: &Db) -> Result<()> {
+    add_column(db, "users", "browser_notices_at", "INTEGER")
+}
 fn audit_actor_name(db: &Db) -> Result<()> {
     add_column(db, "audit", "actor_name", "TEXT")
 }
@@ -424,5 +540,56 @@ fn security_hardening(db: &Db) -> Result<()> {
     db.0.execute_batch(
         "CREATE INDEX IF NOT EXISTS throttle_namespace_expiry ON throttle(namespace, reset_at)",
     )?;
+    Ok(())
+}
+
+fn deleted_dsp_code(db: &Db) -> Result<()> {
+    add_column(db, "dsp_deletions", "code", "TEXT")
+}
+// When the platform owner deleted a request for a demo. What it held is emptied then, and its row
+// stays for the site's ID for it alone, so the site sending that one again doesn't bring it back.
+fn deleted_demo_requests(db: &Db) -> Result<()> {
+    add_column(db, "demo_requests", "deleted_at", "TEXT")
+}
+// What a request's conversation needs of the request itself: the part of the reply address that
+// is its alone, given at the owner's first reply, by which an answer finds it; and whether an
+// answer has come that the owner hasn't read. And what deleting a request takes with it, done
+// here, as the request is marked deleted, so that the release before this one, which knows
+// nothing of conversations, deletes one whole too if Production is put back on it: the
+// conversation, the request's own part of it, and every email about it the outbox holds, a
+// reply or a notice, sent or still to be: the mail log no longer lists them, and what
+// development captured of them goes with their rows (`mail::forget_captured`).
+fn demo_conversations(db: &Db) -> Result<()> {
+    add_column(db, "demo_requests", "reply_token", "TEXT")?;
+    add_column(db, "demo_requests", "unread", "INTEGER NOT NULL DEFAULT 0")?;
+    db.0.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS demo_requests_reply_token \
+         ON demo_requests(reply_token) WHERE reply_token IS NOT NULL;
+         CREATE TRIGGER IF NOT EXISTS demo_requests_deleted \
+         AFTER UPDATE OF deleted_at ON demo_requests WHEN NEW.deleted_at IS NOT NULL BEGIN \
+           DELETE FROM outbox WHERE \
+             id IN (SELECT mail_id FROM demo_messages WHERE request_id=NEW.id) OR \
+             id IN (SELECT mail_id FROM demo_notices WHERE request_id=NEW.id); \
+           DELETE FROM demo_messages WHERE request_id=NEW.id; \
+           DELETE FROM demo_notices WHERE request_id=NEW.id; \
+           UPDATE demo_requests SET reply_token=NULL,unread=0 WHERE id=NEW.id; \
+         END;",
+    )?;
+    Ok(())
+}
+// The ID each DSP's custom features are owned by, apart from its short code, so a feature's
+// folder never names the DSP: a random one for each DSP, as each new DSP is given. No two DSPs
+// share one, and a deletion keeps it until it finishes, as it keeps the code.
+fn dsp_custom_ids(db: &Db) -> Result<()> {
+    add_column(db, "dsps", "custom_id", "TEXT")?;
+    db.0.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS dsps_custom_id ON dsps(custom_id)")?;
+    add_column(db, "dsp_deletions", "custom_id", "TEXT")?;
+    let dsps: Vec<(String,)> = db.query_as("SELECT id FROM dsps WHERE custom_id IS NULL", [])?;
+    for (dsp,) in dsps {
+        db.exec(
+            "UPDATE dsps SET custom_id=? WHERE id=?",
+            [crate::foundation::crypto::custom_id()?, dsp],
+        )?;
+    }
     Ok(())
 }

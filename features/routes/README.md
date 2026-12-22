@@ -19,11 +19,19 @@ it is live route data, in a database of its own, `routelive`.
 - **Saving a day:** a feature that depends on Routes saves a whole read of a day it collected itself
   into historical route data, as the standard collection saves a job's, with `save_day`
   (`backend/saving.rs`): under a key of its own, checked whole against the DSP's station and the day
-  before anything is written, staged one itinerary at a time, and the day's read only if collected
-  later than the one it has. A read in a mode its day didn't allow when it was read (its
+  before anything is written, staged a few itineraries at a time, and the day's read only if
+  collected later than the one it has. A read in a mode its day didn't allow when it was read (its
   `finished_at`, where the DSP is), a final read of a day not yet ended or a snapshot of another day
   than it was then, is refused (`routes_day_not_available`). It tells Driver Match of new drivers at
   once (`people.changed`), and refuses while Routes is off.
+- **Staging:** a day's read is staged in an inactive publication before it becomes the day's.
+  Both summary responses are prepared before the staging's database turn. Itineraries follow
+  in batches, eight or 4 MiB of their text at most, each in one transaction, the next shaped
+  while one is written. Inactive writes serialize per DSP before entering the database pool and
+  hold a shared transition lock, so foreground WAL reads can proceed. Every turn rechecks tenant
+  lifetime and the caller's job, feature and connection guards; final publication is exclusive.
+  Shared driver and address merges leave identical rows unwritten while preserving seen-day
+  bounds.
 - **Live route data:** a feature that depends on Routes and reads today live asks Cortex for what
   `live_request` names, a snapshot of today where the DSP is at its station, as a job asks for a
   day; and keeps each whole read with `keep_live` (`backend/live.rs`), counting for its read's
@@ -46,9 +54,21 @@ it is live route data, in a database of its own, `routelive`.
   `live:<day>:<collected ms>`, so saving it again saves nothing twice: a final read if it was read
   once its day had ended where the DSP is, a snapshot otherwise, so a day's later final read
   replaces it. It answers none when live route data holds no day, and leaves live route data as it
-  was. `save_and_clear_live` saves the day so, then empties live route data, as a stopped day does:
+  was. Keep, save and clear identify that read by its active publication, ignoring inactive rows;
+  two active live publications are refused as ambiguous (`routes_capture_invalid`). The drivers
+  named earlier in the live day remain named until a read of another day or scope resets it, or
+  it's cleared.
+  `save_and_clear_live` saves the day so, then empties live route data, as a stopped day does:
   once it's saved, or once it holds no day, as after an earlier call emptied it but couldn't give
   its space back. All four refuse while Routes is off.
+- **People cache:** a forward live poll in the same current publication preserves the DSP's
+  people cache only when read-only preparation under State's exclusive transition proves every
+  driver name/seen upsert and distinct active driver/day unchanged. Settings and every other
+  cached read are evicted as by any write in the Routes domain. A reset, an older capture,
+  storage the proof doesn't know and a proof that fails to read evict the people cache too. The
+  events a poll sends follow new drivers and changed day data, whatever the proof finds.
+  Acknowledging delivered changed-day notes is bookkeeping, which evicts nothing; creating them
+  and publishing routes are domain writes. No other Routes writer preserves the people cache.
 - **Each itinerary's work phone:** every itinerary keeps the company phone its driver's records show
   with it, by its last ten digits, in both route databases (`backend/work_phones.rs`): the day's
   list's record of them, else the itinerary's own response's, so a list record without a phone gives
@@ -98,7 +118,17 @@ it is live route data, in a database of its own, `routelive`.
   `routes.collect`, `POST /api/dsp/routes/collect` and `…/jobs/{id}/cancel`. The platform
   owner rebuilds a DSP's rows from its stored responses with
   `POST /api/platform/dsps/{id}/routes/reprocess`, for every day or one, after a release that
-  reads fields the earlier one didn't.
+  reads fields the earlier one didn't, in the audit log as `routes.reprocessed`, with the day.
+  An itinerary's read groups its active tasks by stop once, and keeps the stored task order and
+  the history of inactive tasks.
+- **Delivered tasks:** a day is stored without a task row for what its drivers delivered or
+  picked up, three quarters of its rows, which its responses hold compressed. It is marked
+  (`route_publications.tasks_pruned`) and names in `package_days` the itineraries whose
+  response holds each such package. An itinerary's tasks are read from its stored response, as
+  rows would have them (`stored_tasks`), and a package is found through `package_days`. Its
+  undelivered and removed tasks are rows, so what `driver_routes` reads of it is unchanged. A
+  reprocess rebuilds a day the same way. A day an earlier release stored with every row stays
+  unmarked and reads from its rows, until its retention retires it or a reprocess rebuilds it.
 - **Data:** each itinerary's work phone in its row, in both; in historical route data found by
   the phone too, for whether a number was ever one. Live route data, in `routelive`: today's one
   read, in historical route data's tables
@@ -109,6 +139,9 @@ it is live route data, in a database of its own, `routelive`.
   addresses and drivers the days share, as the last read to become its day's read sent them
   (each read's are staged with it until then); and the days changed not told of yet
   (`route_days_untold`, each note by an ID `route_days_noted` never gives again, migration 12).
+  Reprocessing starts its shared staging afresh in the same transaction that rebuilds and
+  shares the day; an omitted address or driver never replays an earlier staged value. Shared
+  staging is deleted as it is shared. Raw responses are stored inline in both databases.
   The holds on work phones that Routes kept before each day's work phones were its itineraries'
   (`work_phones` in both, `work_phones_shown` in live route data) are dropped by a migration of
   each.
@@ -120,10 +153,7 @@ it is live route data, in a database of its own, `routelive`.
   a day the route data holds asks to confirm first, naming the first day it keeps as the expiry
   within the hour counts it: back from the day it is then where the DSP is, so the next day's in
   the hour before midnight. Expiry and collection requests read it with `settings::read`; core
-  keeps it in the DSP's settings. The window a DSP chose before, in its route data's
-  `route_retention`, moves in once as the server starts (`upgrade_storage`, through
-  `settings::carry_over`), unless the section was saved already; the table stays, read only by
-  that move.
+  keeps it in the DSP's settings.
 - **Log:** `routes.collection_requested` and `routes.data_expired`, under Collections; a change
   of the window is core's `settings.changed`, and of its schedule core's `schedule.updated` and
   `schedule.toggled`, each rule in words with its Day; one from before reads a schedule of today
@@ -152,5 +182,8 @@ it is live route data, in a database of its own, `routelive`.
   refusing a day as `day` does) and today's (`LiveRouteData::day_phones`): each driver ID once with
   their phone by its ten digits, and whether it's another driver ID's latest that day too, which
   names no one driver; a day not collected, or not live, and one whose phones aren't extracted yet,
-  are told apart from a day without phones. And whether a number, by its last ten digits, is an
+  are told apart from a day without phones. Live route data also says where and when the read
+  it holds of today was taken (`live_read`), and gives what the source answered in it, kept
+  whole, as its JSON text: the day's list, or one itinerary by its id (`live_response`), for a
+  feature that reads of a response what Routes keeps no row of. And whether a number, by its last ten digits, is an
   itinerary's work phone on any day kept, live or historical (`ever_work_phone`).

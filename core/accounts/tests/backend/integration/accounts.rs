@@ -1,8 +1,10 @@
 use common::{audits, bootstrapped, seeded};
 use dispatch_core::testing as common;
 use dispatch_core::{
+    accounts::{Auth, api::types::PublicUser, preferences::SIDEBAR},
     db::{self, s},
-    foundation::crypto,
+    foundation::{config::Site, crypto},
+    tenancy::roles,
 };
 use serde_json::json;
 
@@ -86,6 +88,18 @@ async fn removing_a_member_deletes_their_account_and_settings_and_keeps_their_na
     for whose in [&member, &owner] {
         settings::save(&db, dsp, s(whose, "id"), &MINE, &on, 0, false).unwrap();
     }
+    // And how each arranged the sidebar.
+    let arranged = json!({"order": ["team"], "hidden": []});
+    for whose in [&member, &owner] {
+        db.save_preference(dsp, s(whose, "id"), &SIDEBAR, 0, Some(&arranged))
+            .unwrap();
+    }
+    let sidebar = |whose: &serde_json::Value| {
+        db.preferences(dsp, s(whose, "id"), [&SIDEBAR])
+            .unwrap()
+            .remove(SIDEBAR.id)
+            .and_then(|kept| kept.value)
+    };
     let mine = |whose: &serde_json::Value| {
         settings::read_member::<serde_json::Value>(&db, dsp, s(whose, "id"), &MINE).unwrap()["on"]
             .clone()
@@ -131,6 +145,7 @@ async fn removing_a_member_deletes_their_account_and_settings_and_keeps_their_na
     }
     assert!(theirs("SELECT created_by FROM invitations").is_none());
     assert_eq!((mine(&member), mine(&owner)), (json!(false), json!(true)));
+    assert_eq!((sidebar(&member), sidebar(&owner)), (None, Some(arranged)));
     let log = audits(&db, Some(dsp)).unwrap();
     let event = log
         .as_array()
@@ -245,52 +260,154 @@ fn a_feature_emails_an_active_member_under_a_kind_of_its_own() {
 }
 
 #[test]
-fn without_a_feature_to_invite_through_only_the_platform_owner_invites() {
+fn an_email_to_someone_outside_too_long_for_the_mail_worker_is_never_queued() {
     common::install(&[], &[]);
-    use dispatch_core::{accounts::Auth, manifest::registry};
-    assert_eq!(registry().inviting(), None);
+    use dispatch_core::server::mail::{Envelope, MESSAGE_MOST_BYTES, templates::Message};
     let (_root, mut db) = seeded();
     db.config.mail_mode = "capture".into();
-    let one = |db: &db::Store, sql: &str| db.platform.one(sql, []).unwrap().unwrap();
-    let dsp = s(
-        &one(&db, "SELECT id FROM dsps WHERE name='Northline Logistics'"),
-        "id",
-    )
-    .to_owned();
-    let theirs = |db: &db::Store, sql: &str| db.dsp(&dsp).unwrap().one(sql, []).unwrap().unwrap();
-    let role = s(
-        &theirs(&db, "SELECT role_id FROM memberships LIMIT 1"),
-        "role_id",
-    )
-    .to_owned();
-    let owner = one(&db, "SELECT id FROM users WHERE platform_owner=1");
-    let member = theirs(
-        &db,
-        "SELECT id FROM users WHERE email='member@dispatch.test'",
-    );
-    let auth = |user: &serde_json::Value, platform_owner: bool, preview: Option<&str>| Auth {
-        user: serde_json::from_value(json!({"id":user["id"],"email":"","firstName":"",
-            "lastName":"","platformOwner":platform_owner}))
-        .unwrap(),
-        hash: String::new(),
-        csrf: String::new(),
-        raw: String::new(),
-        preview: preview.map(str::to_owned),
-        site: dispatch_core::foundation::config::Site::Admin,
-        scope: (!platform_owner).then(|| dsp.clone()),
+    let envelope = Envelope {
+        name: "Morgan R at DSPDispatch",
+        from: "contact@dispatch.test",
+        reply_to: "contact+3f9a0c51d27b48e6a1f0@dispatch.test",
+        answering: None,
     };
-    let invite = |a: &Auth| db.invite(a, &dsp, "new@dispatch.test", &role);
+    let mail = |text: String| Message {
+        subject: "Your Dispatch demo request".into(),
+        html: String::new(),
+        text,
+    };
+    let queued = |db: &db::Store| {
+        db.platform
+            .count("SELECT count(*) FROM outbox WHERE kind='demo_reply'", [])
+            .unwrap()
+    };
+    let over = mail("a".repeat(MESSAGE_MOST_BYTES));
+    let refused = db
+        .email_outside("demo_reply", &envelope, "maria@northline.example", &over)
+        .unwrap_err();
+    assert_eq!(refused.code, "email_too_large");
+    assert_eq!(queued(&db), 0);
+    // What else goes with the text takes well under a kilobyte.
+    let under = mail("a".repeat(MESSAGE_MOST_BYTES - 1024));
+    db.email_outside("demo_reply", &envelope, "maria@northline.example", &under)
+        .unwrap();
+    assert_eq!(queued(&db), 1);
+}
+
+/// The seeded DSP whose people the invitation tests invite to, mail captured: with it a role its
+/// people hold, one of them, and the platform owner.
+struct Inviting {
+    _root: tempfile::TempDir,
+    db: db::Store,
+    dsp: String,
+    role: String,
+    member: PublicUser,
+    owner: PublicUser,
+}
+fn inviting() -> Inviting {
+    let (root, mut db) = seeded();
+    db.config.mail_mode = "capture".into();
+    let dsp: (String,) = db
+        .platform
+        .one_as("SELECT id FROM dsps WHERE name='Northline Logistics'", [])
+        .unwrap()
+        .unwrap();
+    let people = db.dsp(&dsp.0).unwrap();
+    let role: (String,) = people
+        .one_as("SELECT role_id FROM memberships LIMIT 1", [])
+        .unwrap()
+        .unwrap();
+    let member = people
+        .one_as("SELECT * FROM users WHERE email='member@dispatch.test'", [])
+        .unwrap()
+        .unwrap();
+    let owner = db
+        .platform
+        .one_as("SELECT * FROM users WHERE platform_owner=1", [])
+        .unwrap()
+        .unwrap();
+    drop(people);
+    Inviting {
+        _root: root,
+        db,
+        dsp: dsp.0,
+        role: role.0,
+        member,
+        owner,
+    }
+}
+impl Inviting {
+    /// A session of `user`, the platform owner or one of the DSP's people, looking through the
+    /// role `preview` if any.
+    fn session(&self, user: &PublicUser, preview: Option<&str>) -> Auth {
+        Auth {
+            user: user.clone(),
+            hash: String::new(),
+            csrf: String::new(),
+            raw: String::new(),
+            preview: preview.map(str::to_owned),
+            site: Site::Admin,
+            scope: (!user.platform_owner).then(|| self.dsp.clone()),
+        }
+    }
+}
+
+#[test]
+fn without_a_feature_to_invite_through_only_the_platform_owner_invites() {
+    common::install(&[], &[]);
+    assert_eq!(dispatch_core::manifest::registry().inviting(), None);
+    let at = inviting();
+    let invite = |a: &Auth| {
+        at.db
+            .context(a, &at.dsp, roles::ACCESS)
+            .and_then(|c| at.db.invite(&c, "new@dispatch.test", &at.role))
+    };
     // No member may, whatever their role, nor a platform owner looking through one.
     assert_eq!(
-        invite(&auth(&member, false, None)).unwrap_err().code,
+        invite(&at.session(&at.member, None)).unwrap_err().code,
         "permission_denied"
     );
     assert_eq!(
-        invite(&auth(&owner, true, Some(&role))).unwrap_err().code,
+        invite(&at.session(&at.owner, Some(&at.role)))
+            .unwrap_err()
+            .code,
         "permission_denied"
     );
     // The platform owner, as themselves, still invites a DSP's people.
-    assert!(invite(&auth(&owner, true, None)).is_ok());
+    assert!(invite(&at.session(&at.owner, None)).is_ok());
+}
+
+#[test]
+fn an_invitation_is_from_who_is_acting_whoever_is_signed_in() {
+    common::install(&[], &[]);
+    let at = inviting();
+    let mut c = at
+        .db
+        .context(&at.session(&at.owner, None), &at.dsp, roles::ACCESS)
+        .unwrap();
+    c.acting = at.member.clone();
+    at.db.invite(&c, "new@dispatch.test", &at.role).unwrap();
+    let sender: (String,) = at
+        .db
+        .dsp(&at.dsp)
+        .unwrap()
+        .one_as(
+            "SELECT created_by FROM invitations WHERE email='new@dispatch.test'",
+            [],
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(sender.0, at.member.id);
+    let logged: (Option<String>, Option<String>) = at
+        .db
+        .platform
+        .one_as(
+            "SELECT actor_id,member_id FROM audit WHERE action='member.invited'",
+            [],
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(logged, (None, Some(at.member.id.clone())));
 }
 
 #[tokio::test]
@@ -442,23 +559,24 @@ async fn a_dsps_people_move_into_its_own_directory_once_and_sign_in_there_as_bef
     let state = State::new(config).unwrap();
     let sign_in = |site: Site| {
         state.login(
-            "driver@example.test".into(),
-            "the-same-old-password".into(),
-            "127.0.0.1".into(),
-            String::new(),
+            dispatch_core::accounts::SignIn {
+                email: "driver@example.test".into(),
+                password: "the-same-old-password".into(),
+                ..Default::default()
+            },
             SessionLifetime::Standard,
             site,
         )
     };
     assert!(sign_in(Site::Dsp("lgcy".into())).await.is_ok());
     assert_eq!(
-        sign_in(Site::Admin).await.unwrap_err().code,
+        sign_in(Site::Admin).await.err().unwrap().code,
         "invalid_login"
     );
 }
 
 #[test]
-fn people_move_again_after_the_release_before_ran_unless_their_directory_changed_too() {
+fn a_moved_dsps_people_stay_its_own_when_the_platforms_copy_changes() {
     common::install(&[], &[]);
     use dispatch_core::tenancy::roles;
     let (_root, db, dsp) = bootstrapped();
@@ -487,17 +605,8 @@ fn people_move_again_after_the_release_before_ran_unless_their_directory_changed
     let first = "usr_00000000000000000000000000000001";
     member(first, "first@example.test", "before");
     assert!(db.move_people(&dsp).unwrap().is_some());
-    // The new release signs them in at the DSP's address, which changes none of their people.
-    db.dsp(&dsp)
-        .unwrap()
-        .exec(
-            "INSERT INTO sessions VALUES ('session',?,1,?,1)",
-            [first, &(db::now() + 60000).to_string()],
-        )
-        .unwrap();
-    assert!(db.move_people(&dsp).unwrap().is_none());
 
-    // The release before runs again: a password changes and someone joins, in the platform's.
+    // Changed in the platform's directory since: a password and someone new.
     platform(
         "UPDATE users SET password='after',version=version+1 WHERE id=?",
         &[&first],
@@ -507,41 +616,14 @@ fn people_move_again_after_the_release_before_ran_unless_their_directory_changed
         "second@example.test",
         "theirs",
     );
-    let moved = db.move_people(&dsp).unwrap().unwrap();
-    assert_eq!((moved["users"], moved["memberships"]), (2, 2));
-    let theirs = db.dsp(&dsp).unwrap();
-    let passwords = |people: &dispatch_core::db::DspLease| {
-        people
-            .all("SELECT email,password FROM users ORDER BY email", [])
-            .unwrap()
-    };
+    assert!(db.move_people(&dsp).unwrap().is_none());
     assert_eq!(
-        json!(passwords(&theirs)),
-        json!([
-            {"email": "first@example.test", "password": "after"},
-            {"email": "second@example.test", "password": "theirs"}
-        ])
+        json!(
+            db.dsp(&dsp)
+                .unwrap()
+                .all("SELECT email,password FROM users", [])
+                .unwrap()
+        ),
+        json!([{"email": "first@example.test", "password": "before"}])
     );
-    drop(theirs);
-    assert!(db.move_people(&dsp).unwrap().is_none());
-    // Startup renames a retired permission in the platform's roles too, which is not the
-    // release before running.
-    platform(
-        "UPDATE roles SET permissions='[\"renamed\"]' WHERE dsp_id=?",
-        &[&dsp],
-    );
-    assert!(db.move_people(&dsp).unwrap().is_none());
-
-    // Changed in both, neither directory is the whole story: nothing moves.
-    platform(
-        "UPDATE users SET password='rolled back' WHERE id=?",
-        &[&first],
-    );
-    db.dsp(&dsp)
-        .unwrap()
-        .exec("UPDATE users SET first_name='Renamed' WHERE id=?", [first])
-        .unwrap();
-    assert!(db.move_people(&dsp).unwrap().is_none());
-    let theirs = db.dsp(&dsp).unwrap();
-    assert_eq!(passwords(&theirs)[0]["password"], "after");
 }

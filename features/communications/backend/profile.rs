@@ -4,15 +4,10 @@
 //! workspace: a Slack conversation's own, or for one by text, a driver's work conversation or one
 //! with someone's own number, the first of the DSP's workspaces they're in. What none knows is left
 //! out.
-use super::{
-    conversations,
-    people::People,
-    storage::conversations::ConversationStore,
-    texts::{reading, storage::TextStore},
-};
+use super::{conversations, people::People, texts::reading};
 use crate::api::types::Profile;
 use dispatch_core::{
-    Error, Result, State,
+    Result, State,
     db::Store,
     manifest::people::{self, Person},
 };
@@ -20,9 +15,7 @@ use dispatch_slack::kit;
 
 /// The profile of the member the Slack conversation `id` is with.
 pub fn member(db: &Store, state: &State, dsp: &str, id: &str) -> Result<Profile> {
-    let conversation = db
-        .communications_conversation(dsp, id)?
-        .ok_or_else(|| Error::new("communications_conversation_not_found", 404))?;
+    let conversation = conversations::found(db, dsp, id)?;
     let everyone = people::everyone(db, state, dsp)?;
     let person = everyone.holding(
         kit::SOURCE,
@@ -36,9 +29,7 @@ pub fn member(db: &Store, state: &State, dsp: &str, id: &str) -> Result<Profile>
 /// it is, or whoever Driver Match has its number for; their Slack workspace, the first of the
 /// DSP's they're in.
 pub fn text(db: &Store, state: &State, dsp: &str, id: &str) -> Result<Profile> {
-    let conversation = db
-        .communications_text_conversation(dsp, id)?
-        .ok_or_else(|| Error::new("communications_conversation_not_found", 404))?;
+    let conversation = reading::found(db, dsp, None, id)?;
     let people = People::read(db, state, dsp)?;
     let person = reading::whose(&people, &conversation);
     let workspaces = kit::workspaces(db, dsp)?;

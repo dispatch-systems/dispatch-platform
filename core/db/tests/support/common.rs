@@ -193,7 +193,6 @@ pub fn store() -> (tempfile::TempDir, Store) {
     config.development = true;
     config.fixture = true;
     config.environment = Environment::Preview;
-    config.standalone = true;
     config.objects = None;
     config.backups = None;
     let store = startup::prepare_storage(config).unwrap();
@@ -225,7 +224,7 @@ pub fn seeded() -> (tempfile::TempDir, Store) {
 /// Pins the day every clock reads as today, wherever it is, for the whole process, as a test
 /// server's `DISPATCH_FIXTURE_TODAY` does; none unpins it. A test that pins a day unpins it as it
 /// ends.
-pub fn pin_today(day: Option<chrono::NaiveDate>) {
+pub fn pin_today(day: Option<jiff::civil::Date>) {
     crate::foundation::clock::pin(day);
 }
 
@@ -287,6 +286,38 @@ pub fn owner_of(db: &Store, dsp: &str, email: &str, first: &str) -> Result<Strin
     Ok(user.id)
 }
 
+/// Sets an account's current name in its directory, as nothing but a test does: no
+/// validation or audit. With no DSP, the account is in the platform's directory.
+pub fn set_user_name(
+    db: &Store,
+    dsp: Option<&str>,
+    user: &str,
+    first: &str,
+    last: &str,
+) -> Result<()> {
+    db.directory(dsp)?.exec(
+        "UPDATE users SET first_name=?,last_name=? WHERE id=?",
+        [first, last, user],
+    )?;
+    Ok(())
+}
+
+/// Sets an account's status in its directory, as nothing but a test does: no audit,
+/// and its sessions and version as they were. With no DSP, the directory is the platform's.
+pub fn set_user_status(db: &Store, dsp: Option<&str>, user: &str, status: &str) -> Result<()> {
+    db.directory(dsp)?
+        .exec("UPDATE users SET status=? WHERE id=?", [status, user])?;
+    Ok(())
+}
+
+/// Takes platform ownership from an account without deleting or disabling it, as nothing
+/// but a test does: no audit or session changes.
+pub fn revoke_platform_owner(db: &Store, user: &str) -> Result<()> {
+    db.platform
+        .exec("UPDATE users SET platform_owner=0 WHERE id=?", [user])?;
+    Ok(())
+}
+
 /// The ID of the DSP named `name`.
 pub fn dsp_named(db: &Store, name: &str) -> String {
     let (id,): (String,) = db
@@ -312,15 +343,6 @@ pub fn set_dsp(db: &Store, dsp: &str, name: &str, timezone: &str) -> Result<()> 
 pub fn set_dsp_status(db: &Store, dsp: &str, status: &str) -> Result<()> {
     db.platform
         .exec("UPDATE dsps SET status=? WHERE id=?", [status, dsp])?;
-    Ok(())
-}
-
-/// Leaves a DSP's settings as they were before Settings kept them, with no section's record,
-/// for a test of what a feature carries over from where it kept its values then: a DSP made
-/// since has carried over what it had as it opened, which was nothing.
-pub fn before_settings(db: &Store, dsp: &str) -> Result<()> {
-    db.dsp(dsp)?
-        .exec("DELETE FROM settings WHERE key GLOB 'section:*'", [])?;
     Ok(())
 }
 

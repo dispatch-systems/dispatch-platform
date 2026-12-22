@@ -10,7 +10,7 @@ use crate::{
     manifest::{Feature, Registry},
     tenancy::roles,
 };
-use chrono::WeekdaySet;
+use jiff::civil::Weekday;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -41,8 +41,11 @@ pub struct Section {
     /// Permanent: `<feature>.<what>` (a core part's name for core's). Its values are kept
     /// under it.
     pub id: &'static str,
+    /// Equivalent section identities accepted on reads and saves. Only `id` is emitted.
+    pub aliases: &'static [&'static str],
     pub label: &'static str,
-    /// The page it's on: its feature's own (`Page::Own`), or one of the shared pages.
+    /// The page it's on: its feature's own (`Page::Own`), one its feature depends on
+    /// (`Page::Of`), or one of the shared pages.
     pub page: Page,
     /// Who sees and changes it: a permission its feature declares (core's own for core's),
     /// or `roles::ACCESS` for every member.
@@ -67,6 +70,9 @@ pub struct Section {
     /// What else a save does, in the same write, as retiming schedules after a timezone
     /// changes.
     pub saved: Option<OnSave>,
+    /// Another section whose record it keeps as its own, so a save of either is a save of both:
+    /// each member's own, with the same fields, of a feature its own depends on.
+    pub shares: Option<&'static Section>,
     /// The part of its feature (`x.what`) it goes with: off or hidden with it.
     pub part: Option<&'static str>,
     /// The collection of its feature's it goes with, by its schedule name: drawn with it on
@@ -88,6 +94,7 @@ pub const fn section(
 ) -> Section {
     Section {
         id,
+        aliases: &[],
         label,
         page: Page::Own,
         permission,
@@ -99,6 +106,7 @@ pub const fn section(
         kept: None,
         warn: None,
         saved: None,
+        shares: None,
         part: None,
         collection: None,
         reader: None,
@@ -106,10 +114,23 @@ pub const fn section(
     }
 }
 impl Section {
+    pub const fn aliases(self, aliases: &'static [&'static str]) -> Self {
+        Self { aliases, ..self }
+    }
+    pub fn accepts(&self, id: &str) -> bool {
+        self.id == id || self.aliases.contains(&id)
+    }
     /// On the shared page `page`, rather than its feature's own.
     pub const fn on(self, page: &'static str) -> Self {
         Self {
             page: Page::Shared(page),
+            ..self
+        }
+    }
+    /// On the own page of `feature`, one its feature depends on, rather than its feature's own.
+    pub const fn on_page_of(self, feature: &'static str) -> Self {
+        Self {
+            page: Page::Of(feature),
             ..self
         }
     }
@@ -154,6 +175,17 @@ impl Section {
             ..self
         }
     }
+    /// Keeping `section`'s record as its own, rather than one of its own.
+    pub const fn shares(self, section: &'static Section) -> Self {
+        Self {
+            shares: Some(section),
+            ..self
+        }
+    }
+    /// The section whose record it keeps: its own, or the one it shares.
+    pub fn record(&self) -> &Section {
+        self.shares.unwrap_or(self)
+    }
     pub const fn part(self, part: &'static str) -> Self {
         Self {
             part: Some(part),
@@ -181,11 +213,25 @@ impl Section {
     }
 }
 
+/// A feature's raw DSP setting, separate from a section's revision envelope.
+#[derive(Clone, Copy)]
+pub struct StoredKey {
+    pub id: &'static str,
+    pub aliases: &'static [&'static str],
+}
+impl StoredKey {
+    pub const fn new(id: &'static str, aliases: &'static [&'static str]) -> Self {
+        Self { id, aliases }
+    }
+}
+
 /// The page a section is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     /// Its feature's own, in Features: its switch's id with `-` for `_`, and its label.
     Own,
+    /// The own page of a feature its feature depends on, by that feature's name.
+    Of(&'static str),
     /// One of `SHARED_PAGES`, by id.
     Shared(&'static str),
 }
@@ -279,11 +325,10 @@ pub enum Kind {
         default: Option<&'static str>,
         none: Option<&'static str>,
     },
-    /// Several of its options, in their order, or in the member's when `ordered`.
+    /// Several of its options, in their order.
     Many {
         options: Options,
         default: &'static [&'static str],
-        ordered: bool,
     },
     /// A whole number from `min` to `max` in `unit`, with `presets` offered, or with `none`
     /// (its label), none.
@@ -306,7 +351,7 @@ pub enum Kind {
     },
     /// Any of the days of the week, kept in their order from Monday, each by its short name:
     /// `mon` to `sun`.
-    Days { default: WeekdaySet },
+    Days { default: Days },
     /// A time of day, `HH:MM`.
     Time { default: &'static str },
     /// A timezone, by its IANA name.
@@ -357,16 +402,7 @@ pub const fn many(
     options: Options,
     default: &'static [&'static str],
 ) -> Field {
-    let ordered = false;
-    field(
-        id,
-        label,
-        Kind::Many {
-            options,
-            default,
-            ordered,
-        },
-    )
+    field(id, label, Kind::Many { options, default })
 }
 /// A whole number from `min` to `max`; a default of none needs `.none(..)`.
 pub const fn number(
@@ -402,8 +438,8 @@ pub const fn text(
     };
     field(id, label, kind)
 }
-/// Days of the week: `days("days", "Days", WeekdaySet::ALL)`, which reads as `Vec<Weekday>`.
-pub const fn days(id: &'static str, label: &'static str, default: WeekdaySet) -> Field {
+/// Days of the week: `days("days", "Days", Days::ALL)`, which reads as `Days`.
+pub const fn days(id: &'static str, label: &'static str, default: Days) -> Field {
     field(id, label, Kind::Days { default })
 }
 pub const fn time(id: &'static str, label: &'static str, default: &'static str) -> Field {
@@ -414,151 +450,44 @@ pub const fn timezone(id: &'static str, label: &'static str, default: &'static s
 }
 impl Field {
     /// A number's unit: "days".
-    pub const fn unit(self, unit: &'static str) -> Self {
-        match self.kind {
-            Kind::Number {
-                min,
-                max,
-                default,
-                presets,
-                none,
-                ..
-            } => {
-                let unit = Some(unit);
-                let kind = Kind::Number {
-                    min,
-                    max,
-                    default,
-                    unit,
-                    presets,
-                    none,
-                };
-                Self { kind, ..self }
-            }
+    pub const fn unit(mut self, unit: &'static str) -> Self {
+        match &mut self.kind {
+            Kind::Number { unit: u, .. } => *u = Some(unit),
             _ => panic!("only a number has a unit"),
         }
+        self
     }
     /// The values a number offers, each with its label: `&[(30, "30 days")]`.
-    pub const fn presets(self, presets: &'static [(i64, &'static str)]) -> Self {
-        match self.kind {
-            Kind::Number {
-                min,
-                max,
-                default,
-                unit,
-                none,
-                ..
-            } => {
-                let kind = Kind::Number {
-                    min,
-                    max,
-                    default,
-                    unit,
-                    presets,
-                    none,
-                };
-                Self { kind, ..self }
-            }
+    pub const fn presets(mut self, presets: &'static [(i64, &'static str)]) -> Self {
+        match &mut self.kind {
+            Kind::Number { presets: p, .. } => *p = presets,
             _ => panic!("only a number has presets"),
         }
+        self
     }
     /// A number or a pick may be none, which reads as `label`: "Every day".
-    pub const fn none(self, label: &'static str) -> Self {
-        let none = Some(label);
-        match self.kind {
-            Kind::Number {
-                min,
-                max,
-                default,
-                unit,
-                presets,
-                ..
-            } => {
-                let kind = Kind::Number {
-                    min,
-                    max,
-                    default,
-                    unit,
-                    presets,
-                    none,
-                };
-                Self { kind, ..self }
-            }
-            Kind::Pick {
-                options, default, ..
-            } => {
-                let kind = Kind::Pick {
-                    options,
-                    default,
-                    none,
-                };
-                Self { kind, ..self }
-            }
+    pub const fn none(mut self, label: &'static str) -> Self {
+        match &mut self.kind {
+            Kind::Number { none, .. } | Kind::Pick { none, .. } => *none = Some(label),
             _ => panic!("only a number or a pick may be none"),
         }
-    }
-    /// A `many` whose order is the member's.
-    pub const fn ordered(self) -> Self {
-        match self.kind {
-            Kind::Many {
-                options, default, ..
-            } => {
-                let ordered = true;
-                let kind = Kind::Many {
-                    options,
-                    default,
-                    ordered,
-                };
-                Self { kind, ..self }
-            }
-            _ => panic!("only a many is ordered"),
-        }
+        self
     }
     /// A text of uppercase letters and digits, as a short code.
-    pub const fn code(self) -> Self {
-        match self.kind {
-            Kind::Text {
-                min,
-                max,
-                default,
-                locked,
-                ..
-            } => {
-                let code = true;
-                let kind = Kind::Text {
-                    min,
-                    max,
-                    default,
-                    code,
-                    locked,
-                };
-                Self { kind, ..self }
-            }
+    pub const fn code(mut self) -> Self {
+        match &mut self.kind {
+            Kind::Text { code, .. } => *code = true,
             _ => panic!("only a text is a code"),
         }
+        self
     }
     /// A text that can't change once set.
-    pub const fn locked(self) -> Self {
-        match self.kind {
-            Kind::Text {
-                min,
-                max,
-                default,
-                code,
-                ..
-            } => {
-                let locked = true;
-                let kind = Kind::Text {
-                    min,
-                    max,
-                    default,
-                    code,
-                    locked,
-                };
-                Self { kind, ..self }
-            }
+    pub const fn locked(mut self) -> Self {
+        match &mut self.kind {
+            Kind::Text { locked, .. } => *locked = true,
             _ => panic!("only a text is locked"),
         }
+        self
     }
 }
 
@@ -574,22 +503,37 @@ impl Registry {
         core.chain(features)
     }
 }
-/// The page `section` is on, with its label, group and place: `feature` is the section's,
-/// none for core's.
-pub fn page(feature: Option<&Feature>, section: &Section) -> (String, &'static str, Group, u16) {
+/// The page `section` is on, in `registry`, with its label, group and place: `feature` is the
+/// section's, none for core's.
+pub fn page(
+    registry: &Registry,
+    feature: Option<&Feature>,
+    section: &Section,
+) -> (String, &'static str, Group, u16) {
     match (section.page, feature) {
         (Page::Shared(id), _) => {
             let page = shared_page(id).expect("a shared page, as the registry makes sure");
             (page.id.to_owned(), page.label, page.group, page.order)
         }
-        (Page::Own, Some(feature)) => (
-            own_page(feature),
-            feature.switch.label,
-            Group::Features,
-            feature.place,
+        (Page::Own, Some(feature)) => feature_page(feature),
+        (Page::Of(name), Some(_)) => feature_page(
+            registry
+                .features
+                .iter()
+                .find(|feature| feature.name == name)
+                .expect("a feature it depends on, as the registry makes sure"),
         ),
-        (Page::Own, None) => unreachable!("core's sections are on shared pages"),
+        (Page::Own | Page::Of(_), None) => unreachable!("core's sections are on shared pages"),
     }
+}
+/// `feature`'s own page, with its label, group and place.
+fn feature_page(feature: &Feature) -> (String, &'static str, Group, u16) {
+    (
+        own_page(feature),
+        feature.switch.label,
+        Group::Features,
+        feature.place,
+    )
 }
 /// A feature's own page: its switch's id, with `-` for `_`.
 fn own_page(feature: &Feature) -> String {
@@ -655,6 +599,67 @@ pub(crate) fn check(registry: &Registry) {
             }
         }
     }
+    let sections: Vec<_> = registry.sections().collect();
+    check_aliases(
+        registry,
+        sections
+            .iter()
+            .map(|(owner, section)| (*owner, section.id, section.aliases)),
+    );
+    check_aliases(
+        registry,
+        registry.features.iter().flat_map(|feature| {
+            feature.settings_keys.iter().map(move |key| {
+                assert!(
+                    key.id
+                        .strip_prefix(feature.name)
+                        .and_then(|s| s.strip_prefix('.'))
+                        .is_some_and(snake_case),
+                    "{} declares a stored setting outside its namespace",
+                    feature.name
+                );
+                (Some(*feature), key.id, key.aliases)
+            })
+        }),
+    );
+}
+
+fn check_aliases<'a>(
+    registry: &Registry,
+    declarations: impl IntoIterator<Item = (Option<&'a Feature>, &'static str, &'static [&'static str])>,
+) {
+    let declarations: Vec<_> = declarations.into_iter().collect();
+    let mut ids = BTreeSet::new();
+    for (_, id, _) in &declarations {
+        assert!(ids.insert(*id), "setting identity {id} is declared twice");
+    }
+    for (feature, id, aliases) in declarations {
+        for alias in aliases {
+            let (owner, what) = alias.split_once('.').unwrap_or(("", ""));
+            assert!(
+                snake_case(owner) && snake_case(what),
+                "setting alias {alias} isn't named <owner>.<what>"
+            );
+            assert!(
+                ids.insert(*alias),
+                "setting alias {alias} is already claimed"
+            );
+            assert!(
+                registry.features.iter().all(|other| {
+                    other.name != owner || feature.is_some_and(|feature| feature.name == owner)
+                }) && CORE_SECTIONS.iter().all(|section| {
+                    section.id.split_once('.').unwrap().0 != owner || feature.is_none()
+                }),
+                "setting alias {alias} claims another owner's namespace"
+            );
+            assert!(
+                feature
+                    .and_then(|f| f.owner)
+                    .is_none_or(|code| owner.starts_with(&format!("{code}_"))),
+                "setting alias {alias} is outside {id}'s DSP namespace"
+            );
+        }
+    }
 }
 /// Whether `name` is snake_case: lowercase letters, digits and `_`, from a letter.
 fn snake_case(name: &str) -> bool {
@@ -664,7 +669,7 @@ fn snake_case(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 /// A feature's section: named under it, under its own permission, with one of its parts, on
-/// a page of its own whose id no shared page takes; with a collection, one its feature keeps,
+/// a page of its own whose id no shared page takes, or on that of a feature it depends on; with a collection, one its feature keeps,
 /// under the permission that sets when it runs; with a live reader, one its feature declares,
 /// in a section of the DSP's that Settings draws.
 fn check_feature(registry: &Registry, feature: &Feature, section: &Section) {
@@ -697,6 +702,38 @@ fn check_feature(registry: &Registry, feature: &Feature, section: &Section) {
             feature.name
         );
     }
+    if let Page::Of(page) = section.page {
+        assert!(
+            feature.depends_on.contains(&page)
+                && registry.features.iter().any(|other| other.name == page),
+            "{}'s section {id} is on {page}'s page, a feature it doesn't depend on",
+            feature.name
+        );
+    }
+    if let Some(shared) = section.shares {
+        let keeper = registry.features.iter().find(|other| {
+            feature.depends_on.contains(&other.name)
+                && other.settings.iter().any(|each| each.id == shared.id)
+        });
+        let fields = |section: &Section| {
+            section
+                .fields
+                .iter()
+                .map(|field| field.id)
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            keeper.is_some()
+                && section.scope == Scope::Member
+                && shared.scope == Scope::Member
+                && shared.shares.is_none()
+                && section.aliases.is_empty()
+                && fields(section) == fields(shared),
+            "{}'s section {id} shares {}, which isn't each member's own with its fields, of a feature it depends on",
+            feature.name,
+            shared.id
+        );
+    }
     if section.page == Page::Own {
         let page = own_page(feature);
         assert!(
@@ -708,9 +745,7 @@ fn check_feature(registry: &Registry, feature: &Feature, section: &Section) {
     if let Some(collection) = section.collection {
         let keeper = feature.keeps.iter().find(|keeper| {
             registry
-                .collectors
-                .iter()
-                .flat_map(|collector| collector.collections())
+                .collections()
                 .any(|kept| kept.job_kind == keeper.keeps() && kept.schedule == collection)
         });
         assert!(
@@ -762,7 +797,7 @@ fn check_core(registry: &Registry, section: &Section) {
         section.permission
     );
     assert!(
-        section.page != Page::Own
+        matches!(section.page, Page::Shared(_))
             && section.part.is_none()
             && section.collection.is_none()
             && section.reader.is_none(),
@@ -809,3 +844,47 @@ fn check_field(field: &Field) -> std::result::Result<(), String> {
 #[cfg(test)]
 #[path = "../tests/backend/settings.rs"]
 mod tests;
+
+/// Days of the week, as a days field keeps them: each by its short name, `mon` to `sun`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Days(u8);
+impl Days {
+    /// Every day of the week.
+    pub const ALL: Self = Self(0b111_1111);
+    /// The names a days field keeps the days by, from Monday.
+    pub const NAMES: [&'static str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+    /// These days.
+    pub const fn of(days: &[Weekday]) -> Self {
+        let (mut set, mut index) = (0, 0);
+        while index < days.len() {
+            set |= 1 << days[index].to_monday_zero_offset();
+            index += 1;
+        }
+        Self(set)
+    }
+    pub const fn contains(self, day: Weekday) -> bool {
+        self.0 & (1 << day.to_monday_zero_offset()) != 0
+    }
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+    /// The names of its days, from Monday.
+    pub fn names(self) -> impl Iterator<Item = &'static str> {
+        (Self::NAMES.into_iter().enumerate())
+            .filter(move |(place, _)| self.0 & (1 << place) != 0)
+            .map(|(_, name)| name)
+    }
+}
+impl<'de> serde::Deserialize<'de> for Days {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> std::result::Result<Self, D::Error> {
+        let names = Vec::<String>::deserialize(from)?;
+        (names.iter())
+            .try_fold(0, |set, name| {
+                let place = Self::NAMES.iter().position(|day| day == name)?;
+                Some(set | 1 << place)
+            })
+            .map(Self)
+            .ok_or_else(|| serde::de::Error::custom("a day by another name than mon to sun"))
+    }
+}

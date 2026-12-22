@@ -1,5 +1,4 @@
 //! Single-employee Paycom requests and captures, separate from full roster snapshots.
-use chrono::Duration;
 use dispatch_core::{
     Result,
     db::{Store, s},
@@ -9,6 +8,7 @@ use dispatch_paycom::{
     self as paycom,
     timecards::{EmployeeSync, PERIOD_DAYS, validate_workforce},
 };
+use jiff::ToSpan;
 use rusqlite::params;
 use serde_json::Value;
 
@@ -44,7 +44,7 @@ pub(crate) fn publish_employee_timecard(
             && (0..PERIOD_DAYS).all(|i| {
                 records.iter().any(|card| {
                     card["employeeCode"] == scope.employee_code
-                        && card["date"] == (start + Duration::days(i)).to_string()
+                        && card["date"] == (start + i.days()).to_string()
                 })
             }),
         "timecard_identity_mismatch",
@@ -52,20 +52,23 @@ pub(crate) fn publish_employee_timecard(
     )?;
     // Kept outside full publications: a single-employee sync never becomes the roster.
     // Older releases safely ignore this additive table on rollback.
-    store.collector(id, paycom::PROVIDER)?.exec(
-        "INSERT INTO employee_timecard_syncs VALUES (?,?,?,?,?) \
-         ON CONFLICT(employee_code,period_from,period_to) DO UPDATE SET \
-         collected_at=excluded.collected_at,data=excluded.data \
-         WHERE excluded.collected_at>=employee_timecard_syncs.collected_at",
-        params![
-            scope.employee_code,
-            scope.from,
-            scope.to,
-            s(data, "collectedAt"),
-            data.to_string()
-        ],
-    )?;
-    Ok(())
+    let db = store.collector(id, paycom::PROVIDER)?;
+    db.transaction(|| {
+        db.exec(
+            "INSERT INTO employee_timecard_syncs VALUES (?,?,?,?,?) \
+             ON CONFLICT(employee_code,period_from,period_to) DO UPDATE SET \
+             collected_at=excluded.collected_at,data=excluded.data \
+             WHERE excluded.collected_at>=employee_timecard_syncs.collected_at",
+            params![
+                scope.employee_code,
+                scope.from,
+                scope.to,
+                s(data, "collectedAt"),
+                data.to_string()
+            ],
+        )?;
+        Ok(())
+    })
 }
 
 #[cfg(test)]

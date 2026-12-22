@@ -6,33 +6,39 @@
 //! the DSP's vans (`fleet`, `amazon_fleet` while `fleet` is on). Each answers what a test says of
 //! its DSP, with `know`, `phoned` and `routed`, and nothing else; Routes' fails to read a day while
 //! a test says it does (`failing`). A test starts with a platform with one DSP, every feature on
-//! for it, and its dispatch phone paired (`phone`), which `texted` and `reported` speak for; or
+//! for it, and its dispatch phone paired (`phone`), which `texted` and `reported` speak for, with
+//! another feature's line beside Dispatch Phone's own to pair a phone to (`phone::FRONT_DESK`); or
 //! with one of its fixture workspaces connected too, its members read: the workspace's admin has
 //! approved all the app asks for.
+mod budget;
 mod directory;
 mod fleet;
 mod live;
 mod phone;
 mod routes;
+pub mod windows;
 
+pub use budget::ReadBudget;
 pub use live::{read_live, routed};
-pub use phone::{reported, sent, texted};
+pub use phone::{pair_own, pair_to, paired_phone, reported, sent, texted, texted_on};
 pub use routes::failing;
 
 use crate::api::types::Message;
 use crate::backend::{
-    conversations,
-    storage::conversations::{Conversation, ConversationStore},
+    access::Access,
+    conversations, model,
+    storage::{
+        conversations::{Conversation, ConversationStore},
+        messages::Written,
+    },
     texts::{model::TextConversation, storage::TextStore},
 };
 use crate::integrations::messages::incoming;
-use chrono::{NaiveDate, TimeZone};
-use chrono_tz::Tz;
 use dispatch_core::{
     State,
-    accounts::{Context, SessionLifetime},
+    accounts::{Context, SessionLifetime, api::types::PublicUser},
     db::{
-        self, Store,
+        self, Kind, Store,
         migrations::{Apply, Migration},
         now,
     },
@@ -47,6 +53,8 @@ use dispatch_core::{
 use dispatch_routes_contract::{DayPhones, DriverPhone, RouteDataChanged, RouteDay};
 use dispatch_slack::{kit::Bot, testing as slack};
 use dispatch_vans_contract::Van;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -57,6 +65,11 @@ use std::{
 
 /// Reading the DSP's conversations and answering them.
 pub const USE: Dsp = Dsp("communications.use");
+/// Dispatch Phone's own line's texting, as its routes let a member in.
+pub const OWN: Access = Access {
+    grant: USE,
+    line: None,
+};
 /// What the workspace's admin approved: what Slack and Communications ask for.
 const APPROVED: &[&str] = &[
     "users:read",
@@ -125,30 +138,32 @@ pub fn files_kept(db: &Store, dsp: &str) -> PathBuf {
     db::private_dir(&owner.join("files")).unwrap()
 }
 /// The DSP's own timezone, and its day today.
-pub async fn today(state: &Arc<State>, dsp: &str) -> (Tz, NaiveDate) {
+pub async fn today(state: &Arc<State>, dsp: &str) -> (TimeZone, Date) {
     let dsp = dsp.to_owned();
-    let zone: Tz = state
-        .read(move |db| Ok(db.find_dsp(&dsp)?.timezone))
+    let zone = state
+        .read(move |db| clock::zone(&db.find_dsp(&dsp)?.timezone))
         .await
-        .unwrap()
-        .parse()
         .unwrap();
-    (zone, clock::today(zone))
+    let day = clock::today(&zone);
+    (zone, day)
 }
 /// `hour`:`minute` on `day` in `zone`, in milliseconds.
-pub fn at(zone: Tz, day: NaiveDate, hour: u32, minute: u32) -> i64 {
-    zone.from_local_datetime(&day.and_hms_opt(hour, minute, 0).unwrap())
-        .earliest()
-        .unwrap()
-        .timestamp_millis()
+pub fn at(zone: &TimeZone, day: Date, hour: i8, minute: i8) -> i64 {
+    clock::instant(zone, day.at(hour, minute, 0, 0)).unwrap()
 }
 /// Moves the DSP to `zone`, as its owner might on Settings.
-pub async fn moved(state: &Arc<State>, dsp: &str, zone: Tz) {
-    let dsp = dsp.to_owned();
+pub async fn moved(state: &Arc<State>, dsp: &str, zone: &TimeZone) {
+    let (dsp, zone) = (dsp.to_owned(), zone.clone());
     state
         .run(move |db| {
             let name = db.find_dsp(&dsp)?.name;
-            db.keep_dsp_profile(&dsp, &name, zone.name(), None, None)
+            db.keep_dsp_profile(
+                &dsp,
+                &name,
+                zone.iana_name().unwrap_or_default(),
+                None,
+                None,
+            )
         })
         .await
         .unwrap();
@@ -225,8 +240,13 @@ pub fn van(vin: &str, name: &str) -> Van {
 /// as the runner runs those a database hasn't recorded: a server starting on a newer build.
 pub fn migrate(db: &Store, dsp: &str, ids: &[u32]) {
     let database = db.dsp(dsp).unwrap();
+    let migrations = crate::FEATURE
+        .own_migrations
+        .iter()
+        .find(|migrations| migrations.kind == Kind::DSP)
+        .expect("Communications declares DSP migrations");
     for id in ids {
-        let declared: &Migration = crate::FEATURE.own_migrations[0]
+        let declared: &Migration = migrations
             .list
             .iter()
             .find(|migration| migration.id == *id)
@@ -248,6 +268,7 @@ pub fn install() {
             &routes::DRIVING,
             &live::LIVE,
             &fleet::FLEET,
+            &phone::FRONT_DESK,
         ],
     );
 }
@@ -270,8 +291,8 @@ pub async fn workspace(state: &Arc<State>, dsp: &str, team: &str) -> Bot {
     slack::read_members(&bot).await.unwrap();
     bot
 }
-/// The DSP's owner, Test Owner, signed in and acting with Communications, under the name
-/// `first` `last` and the email address `email` in place of theirs.
+/// Someone at the DSP acting with Communications, named `first` `last`, with the email address
+/// `email`, in the platform owner's session.
 pub async fn member(
     state: &Arc<State>,
     dsp: &str,
@@ -281,15 +302,17 @@ pub async fn member(
 ) -> Context {
     let raw = state
         .login(
-            "owner@example.test".into(),
-            "test-password-long".into(),
-            "127.0.0.1".into(),
-            "test".into(),
+            dispatch_core::accounts::SignIn {
+                email: "owner@example.test".into(),
+                password: "test-password-long".into(),
+                ..Default::default()
+            },
             SessionLifetime::Standard,
             Site::Admin,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .session;
     let (dsp, first, last, email) = (
         dsp.to_owned(),
         first.to_owned(),
@@ -298,9 +321,15 @@ pub async fn member(
     );
     state
         .read(move |db| {
-            let mut auth = db.authenticate(&raw, &Site::Admin)?;
-            (auth.user.first_name, auth.user.last_name, auth.user.email) = (first, last, email);
-            db.context(&auth, &dsp, USE.0)
+            let mut c = db.context(&db.authenticate(&raw, &Site::Admin)?, &dsp, USE.0)?;
+            c.acting = PublicUser {
+                id: c.acting.id,
+                email,
+                first_name: first,
+                last_name: last,
+                platform_owner: false,
+            };
+            Ok(c)
         })
         .await
         .unwrap()
@@ -308,8 +337,23 @@ pub async fn member(
 /// The workspace `team`'s member `user` writing `text` to the app, as Slack tells of it.
 pub async fn writes(state: &Arc<State>, dsp: &str, team: &str, user: &str, text: &str) {
     let event = json!({"type": "message", "channel_type": "im", "channel": format!("D{}", &user[1..]),
-        "user": user, "text": text, "ts": incoming::ts(now())});
+        "user": user, "text": text, "ts": model::ts(now())});
     incoming::heard(state, dsp, team, &event).await.unwrap();
+}
+/// A message the fixture workspace's member `U0JORDAN` wrote at `at`, in milliseconds.
+pub fn written(ts: &str, at: i64, text: &str) -> Written {
+    Written {
+        team: "T0FIXTURE1".into(),
+        user: "U0JORDAN".into(),
+        channel: "D0JORDAN".into(),
+        name: "Jordan Ellis".into(),
+        ts: ts.into(),
+        thread_ts: None,
+        text: text.into(),
+        at,
+        edited_at: None,
+        files: Vec::new(),
+    }
 }
 /// The conversation's messages, as the page reads them.
 pub async fn messages(state: &Arc<State>, dsp: &str, conversation: &str) -> Vec<Message> {

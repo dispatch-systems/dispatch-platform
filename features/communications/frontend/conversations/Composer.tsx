@@ -20,6 +20,7 @@ import { GifPicker } from '../gifs/GifPicker.js';
 import { shareGif, shownAt } from '../gifs/klipy.js';
 import { EmojiPicker, finePointer } from './EmojiPicker.js';
 import { QuickReplies } from '../replies/QuickReplies.js';
+import { own, useLine } from '../line.js';
 import './composer.css';
 
 // Text editing, typing and reply acknowledgement, with composer-local photo ownership.
@@ -81,6 +82,8 @@ export function Composer({
     () => drafts.text(draft),
   );
   const { enter_sends: enterSends } = useContext(Shown);
+  // The DSP's quick replies are Dispatch Phone's own line's.
+  const replies = own(useLine());
   const {
     photos,
     add,
@@ -194,7 +197,8 @@ export function Composer({
     }
   };
   const sending = send.busy ? <LoaderCircle className="spin" size={18} /> : <ArrowUp size={18} />;
-  // A message carries photos or a GIF, never both.
+  // A message carries photos or a GIF, never both; nothing is added while one goes.
+  const attachable = open && !send.busy && !gif && Boolean(limits?.photos);
   const adding: Adding[] = [
     ...(limits && limits.photos > 0
       ? [
@@ -297,7 +301,7 @@ export function Composer({
           />
         )}
         <EmojiPicker disabled={!open} pick={put} />
-        <QuickReplies disabled={!open} pick={put} />
+        {replies && <QuickReplies disabled={!open} pick={put} />}
         <textarea
           ref={field}
           rows={1}
@@ -309,6 +313,16 @@ export function Composer({
           onChange={(event) => writing(event.target.value)}
           onSelect={() => {
             caret.current = undefined;
+          }}
+          onPaste={(event) => {
+            // Pictures pasted are added as Attach Image adds them; text, as a spreadsheet's
+            // cells that come with a picture of them, is written.
+            const clipboard = event.clipboardData;
+            if (!attachable || clipboard.types.includes('text/plain')) return;
+            const pasted = [...clipboard.files].filter((file) => file.type.startsWith('image/'));
+            if (!pasted.length) return;
+            event.preventDefault();
+            add(pasted, starts);
           }}
           onKeyDown={(event) => {
             if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -323,8 +337,13 @@ export function Composer({
             {to}
           </span>
         )}
-        <button type="submit" className="send-to" disabled={!ready}>
-          {label ?? 'Send'}
+        <button
+          type="submit"
+          className={label ? 'send-to counted' : 'send-to'}
+          aria-label={label ?? 'Send'}
+          disabled={!ready}
+        >
+          <span>{label ?? 'Send'}</span>
           {sending}
         </button>
       </div>

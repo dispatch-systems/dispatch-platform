@@ -7,10 +7,7 @@ use serde_json::{Value, json};
 
 /// Timecard, the Driver Match it joins drivers through, and both collectors it keeps.
 fn install() {
-    common::install(
-        &[&dispatch_paycom::COLLECTOR, &dispatch_cortex::COLLECTOR],
-        &[&dispatch_timecard::FEATURE],
-    );
+    super::install();
 }
 
 #[test]
@@ -189,6 +186,45 @@ fn publication_is_atomic_and_keeps_the_last_successful_dataset() {
     let current = storage
         .setting("paycom.publicationFingerprint", Value::Null)
         .unwrap();
+    // A failure after inline rows are written rolls the entire publication back.
+    let snapshot = || {
+        [
+            "publications",
+            "employees",
+            "timecards",
+            "timecard_sources",
+            "paycom_people",
+            "paycom_people_workdays",
+            "paycom_people_collected_days",
+            "paycom_people_state",
+            "settings",
+        ]
+        .into_iter()
+        .map(|table| {
+            storage
+                .all(&format!("SELECT * FROM {table} ORDER BY 1"), [])
+                .unwrap()
+        })
+        .collect::<Vec<_>>()
+    };
+    let original = snapshot();
+    storage
+        .0
+        .execute_batch(
+            "CREATE TRIGGER reject_timecard BEFORE INSERT ON timecards
+         WHEN EXISTS(SELECT 1 FROM timecards WHERE publication_id=NEW.publication_id)
+         BEGIN SELECT RAISE(ABORT,'fixture_card_failure'); END;",
+        )
+        .unwrap();
+    let mut rejected = data.clone();
+    rejected["timecards"][0]["punches"][0]["in"] = json!("07:53");
+    assert!(db.publish_timecards(id, &rejected).is_err());
+    assert_eq!(snapshot(), original);
+    assert_eq!(db.employee_timecard(id, "E001", None).unwrap(), before);
+    storage
+        .0
+        .execute_batch("DROP TRIGGER reject_timecard;")
+        .unwrap();
     let mut historical =
         fixtures::fixture_date("UTC", Some("2020-09-05".parse().unwrap())).unwrap();
     historical["collectedAt"] = json!("2099-01-01T00:00:00.000Z");
@@ -301,14 +337,91 @@ fn timecard_links_publish_with_unchanged_hours_and_are_returned() {
     linked["collectedAt"] = json!("2099-01-02T00:00:00.000Z");
     db.publish_timecards(id, &linked).unwrap();
     assert_eq!(count("publications"), 2);
+    db.publish_timecards(id, &linked).unwrap();
     for card in db.employee_timecard(id, "E003", None).unwrap().timecards {
         assert_eq!(card.card.source_url, Some(link("E003")));
     }
     let date = s(&data["timecards"][0], "date");
-    let (_, _, rows) = db.daily_timecards_source(id, date).unwrap();
+    let rows = db.daily_timecards(id, date, "name", false).unwrap().rows;
     assert_eq!(rows.len(), 12);
     for row in rows {
-        assert_eq!(row["sourceUrl"], json!(link(s(&row, "employeeCode"))));
+        assert_eq!(row.card.source_url, Some(link(&row.card.employee_code)));
+    }
+    linked["employees"][0]["name"] = json!("Retained Actor");
+    linked["collectedAt"] = json!("2099-01-03T00:00:00.000Z");
+    db.publish_timecards(id, &linked).unwrap();
+    assert_eq!(count("publications"), 3);
+    assert_eq!(
+        db.employee_timecard(id, "E001", None)
+            .unwrap()
+            .employee
+            .name,
+        "Retained Actor"
+    );
+}
+
+#[test]
+fn publications_keep_every_inline_punch() {
+    install();
+    let (_root, store, id) = bootstrapped();
+    let mut data = fixtures::fixture_date("UTC", Some("2026-09-19".parse().unwrap())).unwrap();
+    data["timecards"][0]["punches"] = json!([]);
+    data["timecards"][0]["hours"] = json!(0.0);
+    data["timecards"][0]["status"] = json!("No punches");
+    store.publish_timecards(&id, &data).unwrap();
+    let db = store.collector(&id, paycom::PROVIDER).unwrap();
+    let keeper = dispatch_timecard::FEATURE
+        .keeps
+        .iter()
+        .find(|keeper| keeper.keeps() == "paycom.collect")
+        .unwrap();
+    let published = keeper.published(&db).unwrap();
+    assert_eq!(published.len(), data["timecards"].as_array().unwrap().len());
+    let range = store
+        .daily_timecards_range(&id, s(&data, "from"), s(&data, "to"), "name", false, None)
+        .unwrap();
+    for employee in data["employees"].as_array().unwrap() {
+        let detail = store
+            .employee_timecard(&id, s(employee, "code"), None)
+            .unwrap();
+        let expected: Vec<_> = data["timecards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|card| card["employeeCode"] == employee["code"])
+            .collect();
+        assert_eq!(detail.timecards.len(), expected.len());
+        for expected in expected {
+            let punches: Vec<dispatch_timecard::Punch> =
+                serde_json::from_value(expected["punches"].clone()).unwrap();
+            let actual = detail
+                .timecards
+                .iter()
+                .find(|card| card.card.date == expected["date"])
+                .unwrap();
+            assert_eq!(actual.card.punches, punches);
+            let daily = range[s(expected, "date")]
+                .rows
+                .iter()
+                .find(|row| row.card.employee_code == employee["code"])
+                .unwrap();
+            assert_eq!(daily.card.punches, punches);
+            let probe = published
+                .iter()
+                .find(|card| {
+                    card["employeeCode"] == employee["code"] && card["date"] == expected["date"]
+                })
+                .unwrap();
+            assert_eq!(probe["punches"], expected["punches"]);
+            let inline = db
+                .one(
+                    "SELECT punches FROM timecards WHERE employee_code=? AND date=?",
+                    [s(employee, "code"), s(expected, "date")],
+                )
+                .unwrap()
+                .unwrap();
+            assert_eq!(inline["punches"], expected["punches"].to_string());
+        }
     }
 }
 
@@ -317,7 +430,7 @@ fn unchanged_publications_reuse_storage_but_changed_data_and_history_survive() {
     install();
     let (_root, db, id) = bootstrapped();
     let id = id.as_str();
-    let mut data = fixtures::fixture("UTC").unwrap();
+    let mut data = fixtures::fixture_date("UTC", Some("2026-09-19".parse().unwrap())).unwrap();
     db.publish_timecards(id, &data).unwrap();
     let provider = db.collector(id, paycom::PROVIDER).unwrap();
     let first = provider
@@ -370,6 +483,82 @@ fn unchanged_publications_reuse_storage_but_changed_data_and_history_survive() {
             .len(),
         3
     );
+    let date = "2026-09-13";
+    let card = data["timecards"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|card| card["employeeCode"] == "E002" && card["date"] == date)
+        .unwrap();
+    card["punches"][0]["in"] = json!("07:59");
+    let inline = card["punches"].to_string();
+    let employee = data["employees"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|employee| employee["code"] == "E002")
+        .unwrap();
+    employee["name"] = json!("Changed Name");
+    data["sources"] = json!([{"employeeCode":"E002","periodKey":"P1",
+        "url":"https://paycom.example/timecard/P1"}]);
+    data["collectedAt"] = json!("2099-01-04T00:00:00.000Z");
+    db.publish_timecards(id, &data).unwrap();
+    assert_eq!(
+        provider
+            .count("SELECT count(*) FROM publications", [])
+            .unwrap(),
+        4
+    );
+    let active: (String,) = provider
+        .one_as("SELECT id FROM publications WHERE active=1", [])
+        .unwrap()
+        .unwrap();
+    assert_eq!(provider.one(
+        "SELECT punches FROM timecards WHERE publication_id=? AND employee_code='E002' AND date=?",
+        [&active.0, date],
+    ).unwrap().unwrap()["punches"], inline);
+    let detail = db.employee_timecard(id, "E002", None).unwrap();
+    assert_eq!(detail.employee.name, "Changed Name");
+    let card = &detail
+        .timecards
+        .iter()
+        .find(|c| c.card.date == date)
+        .unwrap()
+        .card;
+    assert_eq!(card.punches[0].clock_in.as_deref(), Some("07:59"));
+    assert_eq!((card.hours, card.status.as_str()), (8.0, "Complete"));
+    assert_eq!(
+        card.source_url.as_deref(),
+        Some("https://paycom.example/timecard/P1")
+    );
+    let rows = db.daily_timecards(id, date, "name", false).unwrap().rows;
+    let row = rows
+        .iter()
+        .find(|r| r.card.employee_code == "E002")
+        .unwrap();
+    assert_eq!(row.card.punches[0].clock_in.as_deref(), Some("07:59"));
+    assert_eq!(row.name, "Changed Name");
+    let selected = ["E002".to_owned()];
+    let range = db
+        .daily_timecards_range(id, date, "2026-09-14", "name", false, Some(&selected))
+        .unwrap();
+    assert_eq!(
+        range[date].rows[0].card.punches[0].clock_in.as_deref(),
+        Some("07:59")
+    );
+    let keeper = dispatch_timecard::FEATURE
+        .keeps
+        .iter()
+        .find(|k| k.keeps() == "paycom.collect")
+        .unwrap();
+    let probe = keeper.published(&provider).unwrap();
+    assert_eq!(
+        probe
+            .iter()
+            .find(|c| c["employeeCode"] == "E002" && c["date"] == date)
+            .unwrap()["punches"][0]["in"],
+        "07:59"
+    );
 }
 
 /// Saves `values` of Timecard's section `id` for the DSP as Settings does, its first save.
@@ -379,13 +568,6 @@ fn set(db: &Store, dsp: &str, id: &str, values: Value) {
         .unwrap();
     let actor = common::platform_owner(db);
     dispatch_core::settings::save(db, dsp, &actor, section, &values, 0, true).unwrap();
-}
-/// The DSP's values of Timecard's section `id`.
-fn values(db: &Store, dsp: &str, id: &str) -> Value {
-    let section = (dispatch_timecard::FEATURE.settings.iter())
-        .find(|section| section.id == id)
-        .unwrap();
-    dispatch_core::settings::read(db, dsp, section).unwrap()
 }
 
 #[test]
@@ -413,49 +595,6 @@ fn no_driver_department_lists_nobody_on_the_timecard_tab_and_everyone_in_the_ros
             .total,
         12
     );
-}
-
-#[test]
-fn preferences_kept_in_paycoms_database_move_into_its_settings_once() {
-    install();
-    let (_root, db, id) = common::bootstrapped();
-    let id = id.as_str();
-    db.publish_timecards(id, &fixtures::fixture("UTC").unwrap())
-        .unwrap();
-    // As the last release kept them: an empty filter for all, and keys retired before it.
-    let kept = json!({"revision": 4, "history": [], "values": {
-        "opening_page": "employees", "rows_per_page": 25, "default_sort": "inDay",
-        "columns": ["inDay"], "automatic_sync": true,
-        "name_order": "last_first", "department": "", "station": "DEMO1",
-        "driver_departments": ["Delivery"],
-        "late_da_time": "09:45", "late_da_departments": ["Operations"],
-    }});
-    let paycom = db.collector(id, paycom::PROVIDER).unwrap();
-    paycom.set("paycom.preferences", &kept).unwrap();
-    drop(paycom);
-    common::before_settings(&db, id).unwrap();
-    db.open_collectors(id).unwrap();
-    assert_eq!(
-        values(&db, id, "timecard.roster"),
-        json!({"department": null, "station": "DEMO1", "name_order": "last_first"})
-    );
-    assert_eq!(
-        values(&db, id, "timecard.drivers"),
-        json!({"all_departments": false, "departments": ["Delivery"]})
-    );
-    assert_eq!(
-        values(&db, id, "timecard.late_das"),
-        json!({"time": "09:45", "departments": ["Operations"]})
-    );
-    // What Settings saves after stays, however often the DSP opens.
-    let section = (dispatch_timecard::FEATURE.settings.iter())
-        .find(|section| section.id == "timecard.late_das")
-        .unwrap();
-    let actor = common::platform_owner(&db);
-    let later = json!({"time": "11:00"});
-    dispatch_core::settings::save(&db, id, &actor, section, &later, 1, true).unwrap();
-    db.open_collectors(id).unwrap();
-    assert_eq!(values(&db, id, "timecard.late_das")["time"], "11:00");
 }
 
 #[test]
@@ -517,4 +656,103 @@ fn employee_and_daily_names_use_first_last_for_search_and_pagination() {
             .collect::<Vec<_>>(),
         vec!["Ana Zulu", "Justin Allen Jr", "Mateo de la Cruz"]
     );
+}
+
+#[tokio::test]
+async fn cancelled_live_staging_evicts_a_read_started_during_its_commit()
+-> dispatch_core::Result<()> {
+    use dispatch_core::{
+        State,
+        server::cache::{DataDomain, Evicted, Scope},
+    };
+    use std::sync::mpsc;
+    #[derive(Debug)]
+    struct Finished(Option<tokio::sync::oneshot::Sender<()>>);
+    impl Drop for Finished {
+        fn drop(&mut self) {
+            // Dropping a completed worker result, after the async caller has left.
+            if let Some(done) = self.0.take() {
+                let _ = done.send(());
+            }
+        }
+    }
+    install();
+    let (_root, db, dsp) = bootstrapped();
+    let config = db.config.clone();
+    drop(db);
+    let state = State::new(config)?;
+    let read = dispatch_timecard::FEATURE.cached.iter().find(|cached| {
+        matches!(&cached.evicted, Evicted::By(domains) if domains.contains(&DataDomain::LIVE))
+    }).expect("Timecard declares a cached live read").read;
+    let scope = Scope::tenant(read, dsp.clone());
+    let at = dsp.clone();
+    state
+        .run_bookkeeping(move |db| db.dsp(&at)?.set("live-staging-probe", &json!(0)))
+        .await?;
+    let (began, writing) = tokio::sync::oneshot::channel();
+    let (commit, wait_commit) = mpsc::channel();
+    let (finished, completion) = tokio::sync::oneshot::channel();
+    let writer = tokio::spawn({
+        let (state, at) = (state.clone(), dsp.clone());
+        async move {
+            state
+                .run_live_staging(at.clone(), move |db| {
+                    let data = db.dsp(&at)?;
+                    data.transaction(|| {
+                        data.set("live-staging-probe", &json!(1))?;
+                        let _ = began.send(());
+                        let _ = wait_commit.recv();
+                        Ok(())
+                    })?;
+                    Ok(Finished(Some(finished)))
+                })
+                .await
+        }
+    });
+    writing.await.unwrap();
+    let shared = state.transition.try_read().is_ok();
+    if !shared {
+        commit.send(()).unwrap();
+        drop(writer.await.unwrap()?);
+        panic!("live staging blocked foreground readers");
+    }
+    let (reading, started) = tokio::sync::oneshot::channel();
+    let (finish_read, wait_read) = mpsc::channel();
+    let reader = tokio::spawn({
+        let (state, at, scope) = (state.clone(), dsp.clone(), scope.clone());
+        let cache = state.clone();
+        async move {
+            state
+                .read(move |db| {
+                    cache.read_cache.read(scope, "day".into(), 1, || {
+                        let before = db.dsp(&at)?.setting("live-staging-probe", json!(-1))?;
+                        let _ = reading.send(());
+                        let _ = wait_read.recv();
+                        Ok(before)
+                    })
+                })
+                .await
+        }
+    });
+    started.await.unwrap();
+    writer.abort();
+    assert!(writer.await.unwrap_err().is_cancelled());
+    commit.send(()).unwrap();
+    finish_read.send(()).unwrap();
+    assert_eq!(reader.await.unwrap()?, json!(0));
+    completion.await.unwrap();
+    let cache = state.clone();
+    let after = state
+        .read(move |db| {
+            cache.read_cache.read(scope, "day".into(), 1, || {
+                db.dsp(&dsp)?.setting("live-staging-probe", json!(-1))
+            })
+        })
+        .await?;
+    assert_eq!(
+        after,
+        json!(1),
+        "a cancelled save's worker must drain and evict the late cached read"
+    );
+    Ok(())
 }

@@ -1,6 +1,8 @@
 //! The collector registry and the storage it opens for each collector, with Paycom and
 //! Cortex registered and Timecard's data in their databases.
 use crate::testing;
+#[cfg(feature = "routes")]
+use dispatch_core::collection::registry::AddedStorage;
 use dispatch_core::{
     collection::registry::{LAYOUT, Provider, database_path},
     db::{self, Db, Store},
@@ -154,7 +156,16 @@ fn startup_refuses_a_dsp_whose_provider_storage_was_never_separated() {
 fn storage_survives_backup_and_restore() {
     crate::install();
     let (_root, store, id) = provisioned();
-    let before = snapshot(&store.collector(&id, paycom::PROVIDER).unwrap());
+    let historical = fixtures::fixture_date("UTC", Some("2020-09-05".parse().unwrap())).unwrap();
+    store.publish_timecards(&id, &historical).unwrap();
+    let period = paycom::timecards::EmployeeTimecardPeriod {
+        from: db::s(&historical, "from").into(),
+        to: db::s(&historical, "to").into(),
+    };
+    let historical_read = store.employee_timecard(&id, "E002", Some(&period)).unwrap();
+    let provider = store.collector(&id, paycom::PROVIDER).unwrap();
+    let before = snapshot(&provider);
+    drop(provider);
     let pulse = db::private_dir(
         &store
             .area(&id, "state")
@@ -196,6 +207,12 @@ fn storage_survives_backup_and_restore() {
         snapshot(&reopened.collector(&id, paycom::PROVIDER).unwrap()),
         before
     );
+    assert_eq!(
+        reopened
+            .employee_timecard(&id, "E002", Some(&period))
+            .unwrap(),
+        historical_read
+    );
 }
 #[cfg(feature = "timecard")]
 #[test]
@@ -232,7 +249,12 @@ fn cortex_storage_recovers_initialization_and_preserves_provider_identity() {
         .unwrap()
         .exec("UPDATE storage_identity SET dsp_id='another-dsp'", [])
         .unwrap();
-    assert!(store.open_collectors(&id).is_err());
+    // As a server starting finds it: each connection is asked whose it is as it opens.
+    let store = Store::open(store.config.clone(), store.key.clone()).unwrap();
+    assert_eq!(
+        store.open_collectors(&id).err().unwrap().code,
+        "collector_storage_identity_mismatch"
+    );
 }
 #[cfg(feature = "timecard")]
 #[test]
@@ -258,12 +280,17 @@ fn resetting_paycom_browser_state_preserves_other_collectors_and_business_data()
         db::write_private(&browsers.join(name).join("session"), b"private session").unwrap();
     }
     db::write_private(&browsers.join("paycom-attempt.json"), b"{}").unwrap();
+    // The sessions sign-ins saved, Paycom's and another collector's.
+    db::write_private(&browsers.join("paycom-session.enc"), b"sealed").unwrap();
+    db::write_private(&browsers.join("cortex-session.enc"), b"sealed").unwrap();
     store
         .clear_collector_browser_state(&id, paycom::PROVIDER)
         .unwrap();
     assert!(!browsers.join("paycom").exists());
     assert!(!browsers.join("paycom-browseros").exists());
     assert!(!browsers.join("paycom-attempt.json").exists());
+    assert!(!browsers.join("paycom-session.enc").exists());
+    assert!(browsers.join("cortex-session.enc").exists());
     assert_eq!(
         std::fs::read(browsers.join("future-collector/session")).unwrap(),
         b"private session"
@@ -295,12 +322,15 @@ fn refuses_missing_cross_tenant_and_unsafe_storage() {
         .unwrap()
         .exec("UPDATE storage_identity SET dsp_id='another-tenant'", [])
         .unwrap();
+    // Whose it is is asked of each connection as it opens.
+    let config = store.config.clone();
+    let key = store.key.clone();
+    drop(store);
+    let store = Store::open(config.clone(), key.clone()).unwrap();
     assert_eq!(
         store.collector(&id, paycom::PROVIDER).err().unwrap().code,
         "collector_storage_identity_mismatch"
     );
-    let config = store.config.clone();
-    let key = store.key.clone();
     drop(store);
     std::fs::remove_file(data.join("paycom/paycom.sqlite")).unwrap();
     let store = Store::open(config, key).unwrap();
@@ -308,6 +338,43 @@ fn refuses_missing_cross_tenant_and_unsafe_storage() {
     assert!(!data.join("paycom/paycom.sqlite").exists());
     assert!(Provider::from_job_kind("../../unknown.collect").is_err());
     assert!(store.collector("../../escape", paycom::PROVIDER).is_err());
+}
+// Routes keeps storages of its own beside its provider's.
+#[cfg(feature = "routes")]
+#[test]
+fn a_database_found_one_storages_is_not_taken_for_another_providers_or_another_storage() {
+    crate::install();
+    let (_root, store) = platform();
+    let id = pending(&store);
+    store.provision(&id).unwrap();
+    let (provider, storage) = Provider::all()
+        .find_map(|provider| Some((provider, provider.added_storages().next()?)))
+        .unwrap();
+    let refused = |provider: Provider, storage: &AddedStorage| {
+        let leased = store.added_storage(&id, provider, storage);
+        leased.err().map(|error| error.code)
+    };
+    assert_eq!(refused(provider, storage), None);
+    // The same file, open and found its own, asked for as another provider's.
+    let other = Provider::all().find(|other| *other != provider).unwrap();
+    assert_eq!(
+        refused(other, storage).as_deref(),
+        Some("collector_storage_identity_mismatch")
+    );
+    assert_eq!(refused(provider, storage), None);
+    // And as another storage kept under its name.
+    let another = AddedStorage {
+        id: storage.id,
+        kind: storage.kind,
+        marker: storage.marker,
+        source: "another-v1",
+        verify: storage.verify,
+    };
+    assert_eq!(
+        refused(provider, &another).as_deref(),
+        Some("collector_storage_identity_mismatch")
+    );
+    assert_eq!(refused(provider, storage), None);
 }
 #[test]
 fn startup_rejects_provider_database_as_core_storage() {

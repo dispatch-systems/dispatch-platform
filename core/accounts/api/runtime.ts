@@ -9,9 +9,11 @@ import {
   type DspSummary,
   type SessionView,
   type SecurityStatus,
+  type AccountLink,
   type AccountSession,
   type AuthenticatorSetup,
   type PasskeySummary,
+  type PreferenceSaved,
   type User,
 } from './index.js';
 import {
@@ -48,6 +50,7 @@ const dsp = z.object({
   revision: count,
   createdAt: text,
   code: z.nullable(text),
+  customId: z.nullable(text),
 }) satisfies z.ZodMiniType<Dsp>;
 const profile = z.object({
   abbreviation: text,
@@ -56,20 +59,39 @@ const profile = z.object({
   supportVisible: z.boolean(),
   aiSupportHidden: z.boolean(),
 }) satisfies z.ZodMiniType<DspProfile>;
-const permission = z.enum(permissions);
-const feature = z.enum(features);
-const dspSummary = z.looseObject({
-  ...dsp.shape,
-  profile,
-  ownerEmail: z.nullable(text),
-  ownerStatus: z.enum(['active', 'invited', 'missing']),
-  connections: z.record(text, connectionStatus),
-  lastCollection: z.nullable(text),
-  nextCollection: z.nullable(text),
-  role: z.nullable(text),
-  features: z.array(feature),
-  members: count,
-}) satisfies z.ZodMiniType<DspSummary>;
+const publicFeatures = new Set<string>(features);
+const publicPermissions = new Set<string>(permissions);
+/** Whether `id` is one of the custom features or permissions of the DSP whose custom ID is
+ * `owner`. */
+const ownedBy = (id: string, owner: string | null) =>
+  Boolean(
+    owner &&
+    id.startsWith(`${owner}_`) &&
+    /^[a-z0-9]+_[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/.test(id),
+  );
+const dspSummary = z
+  .looseObject({
+    ...dsp.shape,
+    profile,
+    ownerEmail: z.nullable(text),
+    ownerStatus: z.enum(['active', 'invited', 'missing']),
+    connections: z.record(text, connectionStatus),
+    lastCollection: z.nullable(text),
+    nextCollection: z.nullable(text),
+    role: z.nullable(text),
+    features: z.array(filled),
+    customFeatures: z.optional(z.array(filled)),
+    members: count,
+  })
+  .check(
+    z.refine((summary) => {
+      const custom = summary.customFeatures ?? [];
+      return (
+        custom.every((id) => ownedBy(id, summary.customId)) &&
+        summary.features.every((id) => publicFeatures.has(id) || custom.includes(id))
+      );
+    }),
+  ) satisfies z.ZodMiniType<DspSummary>;
 const securityStatus = z.object({
   enrolled: z.boolean(),
   required: z.boolean(),
@@ -94,6 +116,13 @@ const accountSession = z.object({
   expiresAt: milliseconds,
   device: z.nullable(text),
 }) satisfies z.ZodMiniType<AccountSession>;
+const accountLink = z.object({
+  dspId: filled,
+  dspName: text,
+  name: text,
+  email: text,
+  role: text,
+}) satisfies z.ZodMiniType<AccountLink>;
 const dspInvitation = z.object({
   email: text,
   role: text,
@@ -108,28 +137,129 @@ const recoveryCodes = z.object({
 const passkeyOptions = z.object({
   publicKey: z.looseObject({ challenge: filled }),
 });
-export const sessionSchema = z.object({
-  user: userSchema,
-  csrf: filled,
-  dsps: z.array(dspSummary),
-  development: z.boolean(),
-  environment,
-  release: text,
-  providerMode,
-  source: z.object({ version: z.nullable(text), commit: z.nullable(text) }),
-  security: securityStatus,
-  readOnly: z.boolean(),
-}) satisfies z.ZodMiniType<SessionView>;
+export const sessionSchema = z
+  .object({
+    user: userSchema,
+    csrf: filled,
+    dsps: z.array(dspSummary),
+    platformFrontend: z.optional(filled),
+    customSources: z.boolean(),
+    development: z.boolean(),
+    environment,
+    release: text,
+    providerMode,
+    source: z.object({ version: z.nullable(text), commit: z.nullable(text) }),
+    security: securityStatus,
+    readOnly: z.boolean(),
+  })
+  .check(
+    z.refine(
+      (session) =>
+        !session.platformFrontend ||
+        (session.user.platformOwner &&
+          (!session.security.required || session.security.verified) &&
+          (session.platformFrontend === '/custom/platform.js' ||
+            /^\/assets\/owner-[A-Za-z0-9_.-]+\.js$/.test(session.platformFrontend))),
+    ),
+  ) satisfies z.ZodMiniType<SessionView>;
 const viewRole = z.object({ id: text, name: text, owner: z.boolean() });
-const viewSchema = z.object({
-  dsp,
-  token: filled,
-  role: viewRole,
-  roles: z.optional(z.array(viewRole)),
-  permissions: z.array(permission),
-  features: z.array(feature),
-  profile,
-}) satisfies z.ZodMiniType<DspView>;
+const customFeatures = z.object({
+  catalog: z.array(
+    z.object({
+      id: filled,
+      label: filled,
+      place: count,
+      kind: z.enum(['page', 'sub']),
+      permissions: z.array(filled),
+      requires: z.array(filled),
+      page: z.nullable(filled),
+      tab: z.boolean(),
+      connects: z.boolean(),
+    }),
+  ),
+  permissions: z.array(
+    z.object({
+      id: filled,
+      label: filled,
+      group: z.nullable(filled),
+      implied: z.array(filled),
+      under: z.nullable(filled),
+    }),
+  ),
+  frontends: z.array(
+    z.object({ name: filled, url: filled, styles: z.array(filled), place: count }),
+  ),
+});
+const keptPreference = z.object({ revision: count, value: z.optional(z.unknown()) });
+const preferenceSaved = z.union([
+  z.object({ outcome: z.literal('saved'), revision: count }),
+  z.object({ outcome: z.literal('stale'), current: keptPreference }),
+]) satisfies z.ZodMiniType<PreferenceSaved>;
+const viewSchema = z
+  .object({
+    dsp,
+    acting: userSchema,
+    actingRole: z.optional(filled),
+    token: filled,
+    role: viewRole,
+    roles: z.optional(z.array(viewRole)),
+    permissions: z.array(filled),
+    features: z.array(filled),
+    custom: z.optional(customFeatures),
+    profile,
+    preferences: z.record(filled, keptPreference),
+  })
+  .check(
+    z.refine((view) => {
+      const custom = view.custom;
+      const catalog = custom?.catalog ?? [];
+      const declared = custom?.permissions ?? [];
+      const ids = new Set(catalog.map((feature) => feature.id));
+      const grants = new Set([
+        ...publicPermissions,
+        ...declared.map((permission) => permission.id),
+      ]);
+      const asset = (url: string, extension: string) =>
+        Boolean(
+          view.dsp.customId &&
+          url.startsWith(`/assets/custom-${view.dsp.customId}-`) &&
+          new RegExp(`^/assets/[A-Za-z0-9_.-]+\\.${extension}$`).test(url),
+        );
+      return (
+        ids.size === catalog.length &&
+        new Set(declared.map((permission) => permission.id)).size === declared.length &&
+        catalog.every(
+          (feature) =>
+            ownedBy(feature.id, view.dsp.customId) &&
+            !publicFeatures.has(feature.id) &&
+            feature.permissions.every((permission) => grants.has(permission)) &&
+            (feature.kind === 'page'
+              ? feature.page === null
+              : Boolean(
+                  feature.page &&
+                  ids.has(feature.page) &&
+                  feature.id.startsWith(`${feature.page}.`),
+                )),
+        ) &&
+        declared.every(
+          (permission) =>
+            ownedBy(permission.id, view.dsp.customId) &&
+            !publicPermissions.has(permission.id) &&
+            permission.implied.every((id) => grants.has(id)) &&
+            (!permission.under || grants.has(permission.under)),
+        ) &&
+        view.features.every((id) => publicFeatures.has(id) || ids.has(id)) &&
+        view.permissions.every((id) => grants.has(id)) &&
+        (custom?.frontends ?? []).every(
+          (entry) =>
+            catalog.some((feature) => feature.kind === 'page' && feature.id === entry.name) &&
+            view.features.includes(entry.name) &&
+            (entry.url === `/custom/${entry.name}.js` || asset(entry.url, 'js')) &&
+            entry.styles.every((url) => asset(url, 'css')),
+        )
+      );
+    }),
+  ) as z.ZodMiniType<DspView>;
 const okSchema = z.object({ ok: z.literal(true) });
 
 /** The replies of sign-in, security, the session and its DSP view, and the list of DSPs. */
@@ -139,6 +269,7 @@ export const replies: Replies = (route, method) => {
     if (route === '/api/auth/security/status') return securityStatus;
     if (route === '/api/auth/security/passkeys') return z.array(passkeySummary);
     if (route === '/api/auth/security/sessions') return z.array(accountSession);
+    if (route === '/api/auth/security/link') return z.nullable(accountLink);
     if (route === '/api/platform/dsps') return z.array(dspSummary);
     if (route === '/api/dsp/invitations') return z.array(dspInvitation);
     return undefined;
@@ -167,5 +298,6 @@ export const replies: Replies = (route, method) => {
     return recoveryCodes;
   if (route.startsWith('/api/auth/security/')) return okSchema;
   if (route === '/api/session/dsp') return viewSchema;
+  if (route.startsWith('/api/dsp/preferences/')) return preferenceSaved;
   return undefined;
 };

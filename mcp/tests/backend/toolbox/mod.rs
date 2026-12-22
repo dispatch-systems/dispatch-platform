@@ -47,6 +47,7 @@ fn dsp(id: &str, name: &str) -> Dsp {
         revision: 1,
         created_at: "2026-10-01T00:00:00.000Z".into(),
         code: None,
+        custom_id: None,
     }
 }
 fn caller(dsps: Vec<Dsp>) -> Caller {
@@ -316,11 +317,13 @@ async fn a_key_reads_or_changes_with_each_tool_as_the_owner_chose() {
             .collect::<Vec<_>>(),
         [false, true, true, false]
     );
+    // One expiry for every edit, as a key that may change something needs one.
+    let until = dispatch_core::db::at(dispatch_core::db::now() + 30 * 86_400_000);
     let request = |tools: &[(&str, &str)], all: bool| {
         let tools: BTreeMap<&str, &str> = tools.iter().copied().collect();
         AgentKeyRequest::parse(
             &json!({"name": reader.name, "allDsps": false, "dsps": [north],
-            "access": "read", "allTools": all, "tools": tools, "expiresAt": null}),
+            "access": "read", "allTools": all, "tools": tools, "expiresAt": until}),
         )
         .unwrap()
     };
@@ -715,9 +718,4 @@ fn a_tool_about_the_connection_only_reads() {
 fn a_tool_answers_an_object() {
     crate::testing::install();
     check(&[&Listing]);
-}
-#[test]
-fn the_installed_tools_pass_the_checks() {
-    crate::testing::install();
-    check(Toolbox::installed().all());
 }

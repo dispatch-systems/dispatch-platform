@@ -14,7 +14,14 @@ import {
   report,
   writers,
 } from '../scaffold/generate.js';
-import { LISTS, explain, fields, frontendSlots, table } from '../scaffold/inventory.js';
+import {
+  LISTS,
+  declaredWidgets,
+  explain,
+  fields,
+  frontendSlots,
+  table,
+} from '../scaffold/inventory.js';
 import { KINDS } from '../scaffold/cli.js';
 import { repositoryRoot as root } from '../scaffold/common.js';
 
@@ -111,7 +118,7 @@ test('generate writes with the module tests that write: the API types and every 
     "---- catalog::pages stdout ----\nthread 'catalog::pages' panicked at app/tests/backend/snapshot.rs:40:5:\n" +
     'app/tests/backend/snapshots/catalog.json differs from what the test finds: `dispatchdev generate` rewrites it\n' +
     '- "x is out of date: no"\n' +
-    "an owner's api/generated/ is out of date: run `npm run contracts:generate`\n";
+    "an owner's api/generated/ is out of date: run `dispatchdev generate`\n";
   assert.deepEqual(differing(differs), [
     "an owner's api/generated/",
     'app/tests/backend/snapshots/catalog.json',
@@ -154,6 +161,7 @@ test("a standalone generate's next steps restart the preview only after a backen
 });
 
 test('list and explain read what the build lists', () => {
+  // Every list has rows in this build.
   for (const [name, list] of Object.entries(LISTS))
     assert(list.rows(root).length > 0, `dispatchdev list ${name} lists nothing`);
   const features = LISTS.features!.rows(root).map((row) => row.name);
@@ -170,6 +178,16 @@ test('list and explain read what the build lists', () => {
       "export const feature: FrontendFeature = {\n  name: 'x',\n  routes: [\n    { id: 'x' },\n  ],\n  // A note.\n  platformSlots: () => import('./p.js'),\n  get settingsSections() {\n    return [];\n  },\n};\n",
     ),
     ['routes', 'platformSlots', 'settingsSections'],
+  );
+  assert.deepEqual(
+    declaredWidgets(
+      "export const feature: FrontendFeature = {\n  name: 'x',\n  widgets: [\n    {\n      id: 'x.today',\n      label: \"Today's\",\n      sizes: [{ columns: 1, rows: 1 }, { columns: 3, rows: 2 }],\n    },\n    {\n      label: 'Week',\n      id: 'x.week',\n      sizes: [{ columns: 6, rows: 6 }],\n    },\n    {\n      id: 'x.every',\n      label: 'Every',\n      sizes: sizesUpTo({ columns: 2, rows: 2 }, { columns: 2, rows: 1 }),\n    },\n  ],\n};\n",
+    ),
+    [
+      { id: 'x.today', label: "Today's", sizes: ['1×1', '3×2'] },
+      { id: 'x.week', label: 'Week', sizes: ['6×6'] },
+      { id: 'x.every', label: 'Every', sizes: ['2×1', '1×1', '1×2', '2×2'] },
+    ],
   );
   assert.equal(
     table([
@@ -343,5 +361,31 @@ test('doctor catches declaration drift and stale installed packages despite an u
     assert.match(check.run(checkout).fix!, /package-lock.json/);
   } finally {
     fs.rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
+test("doctor names each part of the browser this checkout's Playwright wants that isn't installed", () => {
+  const browsers = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-doctor-browsers-'));
+  const before = process.env.PLAYWRIGHT_BROWSERS_PATH;
+  process.env.PLAYWRIGHT_BROWSERS_PATH = browsers;
+  try {
+    const check = CHECKS.find((check) => check.name === 'browser')!;
+    const missing = check.run(root);
+    assert.equal(missing.ok, false);
+    assert.equal(missing.fix, 'npx playwright install chromium');
+    assert(missing.detail!.length > 0);
+    for (const dir of missing.detail!) {
+      assert.equal(path.dirname(dir), browsers);
+      // A download that stopped part way leaves its folder without the mark of a finished one.
+      fs.mkdirSync(dir);
+    }
+    assert.deepEqual(check.run(root).detail, missing.detail);
+    for (const dir of missing.detail!)
+      fs.writeFileSync(path.join(dir, 'INSTALLATION_COMPLETE'), '');
+    assert.equal(check.run(root).ok, true);
+  } finally {
+    if (before === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH;
+    else process.env.PLAYWRIGHT_BROWSERS_PATH = before;
+    fs.rmSync(browsers, { recursive: true, force: true });
   }
 });

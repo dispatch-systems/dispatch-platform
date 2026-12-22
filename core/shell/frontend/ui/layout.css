@@ -69,7 +69,6 @@
     flex-wrap: wrap;
     align-items: flex-start;
     gap: 18px;
-    margin-bottom: 28px;
   }
   .page-heading h1 {
     font-size: 28px;
@@ -85,23 +84,36 @@
     margin-bottom: 24px;
   }
 }
-.details {
-  display: grid;
-  grid-template-columns: minmax(120px, 1fr) 2fr;
-  gap: 16px;
-  padding: 24px;
-}
-.details dt {
-  color: var(--muted-foreground);
-}
-.details dd {
-  margin: 0;
-}
 @media (max-width: 760px) {
   .page-heading {
     align-items: flex-start;
   }
   .page-heading h1 {
     font-size: 27px;
+  }
+}
+/* On a narrow screen a page's heading (`Header`) takes the place of the app's bar: the button
+   that opens the sidebar, then its title on one line, as tall as the bar, and what it offers
+   beside it, or under it when that doesn't fit. */
+@media (width <= 980px) {
+  .bar-heading {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 12px;
+    margin-bottom: 16px;
+  }
+  .bar-heading > div:not(.heading-actions) {
+    display: flex;
+    align-items: center;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: var(--bar-height, 0);
+  }
+  .bar-heading h1 {
+    overflow: hidden;
+    font-size: 20px;
+    letter-spacing: -0.3px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }

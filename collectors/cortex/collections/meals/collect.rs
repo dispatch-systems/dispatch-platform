@@ -2,11 +2,20 @@ use super::{
     capture::{Capture, Coverage, Itinerary},
     live::Writer,
 };
-use crate::{codes, collections::routes::page::MOVE, connection::Driver, discovery::Scope};
+use crate::{
+    HOSTS, codes,
+    collections::routes::{Check, Failure, Native, page::MOVE},
+    connection::{Driver, gate},
+    discovery::Scope,
+};
 use dispatch_core::{
     Error, Result,
     collection::{
-        browser::page::{Page, call},
+        browser::{
+            browseros,
+            http::SignedIn,
+            page::{Page, call},
+        },
         metrics::Recorder,
     },
     db::{now, s},
@@ -15,10 +24,10 @@ use dispatch_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     future::Future,
     sync::{
-        LazyLock,
+        LazyLock, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
@@ -26,6 +35,7 @@ use std::{
 use tokio::time::{Instant, sleep};
 
 mod routes;
+mod rules;
 
 use routes::*;
 // The route's content has not settled yet; read it again.
@@ -109,6 +119,12 @@ pub(crate) struct MealMethod {
     /// before, and a route the browser couldn't ask is moved to.
     #[serde(default = "asks")]
     pub ask: bool,
+    /// The day is read first with no page, with the browser's session: its list and the
+    /// itineraries of the routes it needs, signed and downloaded as the routes collection's
+    /// are, and read by the meal rules here. A day that can't be read so is read as the rest
+    /// of the method says.
+    #[serde(default = "asks")]
+    pub native: bool,
 }
 fn asks() -> bool {
     true
@@ -121,6 +137,7 @@ impl Default for MealMethod {
             windows: false,
             hook: true,
             ask: true,
+            native: true,
         }
     }
 }
@@ -134,8 +151,17 @@ impl MealMethod {
             windows: true,
             hook: false,
             ask: false,
+            native: false,
         }
     }
+}
+/// What a collection is told as it reads and where it tells of it: the job's metrics, the
+/// live view of what it finds, and the job's authority, asked again after a wait with no page.
+#[derive(Clone, Copy)]
+pub(crate) struct Context<'a> {
+    pub metrics: &'a Recorder,
+    pub live: Option<&'a Writer>,
+    pub check: &'a Check,
 }
 /// What a read of the page asks `meal.js` for.
 #[derive(Clone, Copy)]
@@ -164,10 +190,8 @@ impl Ask<'_> {
 }
 /// Whether the scope's day has ended where its station is.
 fn day_over(scope: &Scope) -> bool {
-    scope
-        .timezone
-        .parse::<chrono_tz::Tz>()
-        .is_ok_and(|tz| scope.date < dispatch_core::foundation::clock::today(tz).to_string())
+    dispatch_core::foundation::clock::zone(&scope.timezone)
+        .is_ok_and(|tz| scope.date < dispatch_core::foundation::clock::today(&tz).to_string())
 }
 /// What `kept` holds of `c`'s route when the route was finished then and the list still
 /// shows it finished, with the same driver and meals: a record nothing can change any more.
@@ -194,6 +218,74 @@ fn finished<'a>(kept: &'a [Itinerary], c: &Candidate) -> Option<&'a Itinerary> {
         && was == is)
         .then_some(route)
 }
+/// A day's meals read from responses already kept, as live route data keeps a day's: its
+/// list as `list`, and each itinerary `itinerary` gives by its id, read by the meal rules as
+/// a collection's are, each route as of `at`, when the responses were read. None when the day's
+/// meals can't be read from them whole: a route's itinerary is missing, a response is not the
+/// route the list names, or a meal changed between the list and it. `kept` is what Timecard
+/// already holds for the scope: a finished route it holds unchanged needs no itinerary. Each
+/// response is asked for as it is needed and read away from the threads serving requests.
+pub(crate) async fn from_responses<F, Fut>(
+    scope: &Scope,
+    list: String,
+    kept: &[Itinerary],
+    at: i64,
+    itinerary: F,
+) -> Result<Option<Capture>>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Result<Option<String>>>,
+{
+    let of = scope.clone();
+    let listed = tokio::task::spawn_blocking(move || {
+        let summaries = serde_json::from_str::<Value>(&list).ok()?;
+        rules::candidates(&summaries, &of).ok()
+    })
+    .await;
+    let Ok(Some(candidates)) = listed else {
+        return Ok(None);
+    };
+    let mut itineraries = Vec::with_capacity(candidates.len());
+    for c in candidates {
+        let route = if c.meals.is_empty() {
+            Itinerary {
+                id: c.id.clone(),
+                transporter_id: c.transporter_id.clone(),
+                driver: c.driver.clone(),
+                route: c.route.clone(),
+                observed_at: at,
+                route_complete: c.route_complete,
+                delivery_coverage: Coverage::Unavailable,
+                meals: Vec::new(),
+                source_url: None,
+                unreadable: c.unreadable.clone(),
+            }
+        } else if let Some(route) = finished(kept, &c) {
+            route.clone()
+        } else {
+            let Some(text) = itinerary(c.id.clone()).await? else {
+                return Ok(None);
+            };
+            let of = scope.clone();
+            let read = tokio::task::spawn_blocking(move || rules::detail(&text, &c, &of)).await;
+            let Ok(Ok(route)) = read else {
+                return Ok(None);
+            };
+            route
+        };
+        itineraries.push(Itinerary {
+            observed_at: at,
+            source_url: None,
+            ..route
+        });
+    }
+    Ok(Some(Capture {
+        scope: scope.clone(),
+        started_at: at,
+        finished_at: at,
+        itineraries,
+    }))
+}
 impl Driver {
     async fn meal_read(
         &self,
@@ -214,7 +306,7 @@ impl Driver {
         )?;
         let input = json!({"kind":ask.kind(),"scope":scope,"candidate":ask.candidate(),"origin":self.origin});
         let result = self
-            .browser
+            .browser()?
             .evaluate(&page.id, &call(&EXTRACT, &input))
             .await?;
         evidence(result, metrics)
@@ -308,13 +400,14 @@ impl Driver {
             json!({"candidate": candidate, "scope": scope, "origin": self.origin})
         );
         if *moving {
-            let told = self.browser.evaluate(&page.id, &expect).await;
+            let told = self.browser()?.evaluate(&page.id, &expect).await;
             let moved = told.is_ok_and(|v| v == true)
                 && page
                     .evaluate(&call(MOVE, &json!(url)))
                     .await
                     .is_ok_and(|v| v == true);
-            if moved && let Some(result) = self.hook_result(page, candidate, metrics).await? {
+            if moved && let Some(result) = self.hook_result(page, scope, candidate, metrics).await?
+            {
                 return evidence(result, metrics);
             }
             // The application did not answer, or its request failed: load the page.
@@ -329,7 +422,7 @@ impl Driver {
             sleep(Duration::from_millis(50)).await;
         }
         while !self
-            .browser
+            .browser()?
             .evaluate(&page.id, &expect)
             .await
             .is_ok_and(|v| v == true)
@@ -348,16 +441,18 @@ impl Driver {
             sleep(Duration::from_millis(50)).await;
         }
         *moving = true;
-        match self.hook_result(page, candidate, metrics).await? {
+        match self.hook_result(page, scope, candidate, metrics).await? {
             Some(result) => evidence(result, metrics),
             None => self.rendered(scope, candidate, metrics).await,
         }
     }
     /// What the hook read for `candidate`, or none when the application's request for it
-    /// failed or no request came within 20 s.
+    /// failed or no request came within 20 s. A request Cortex throttled ends the collection
+    /// (`cortex_throttled`), as no other way of reading the route asks Cortex for less.
     async fn hook_result(
         &self,
         page: &Page,
+        scope: &Scope,
         candidate: &Candidate,
         metrics: &Recorder,
     ) -> Result<Option<Value>> {
@@ -367,7 +462,14 @@ impl Driver {
             json!(candidate.id)
         );
         while Instant::now() < deadline {
-            match self.browser.evaluate(&page.id, &take).await {
+            match self.browser()?.evaluate(&page.id, &take).await {
+                // A route's own page throttled: the account cools, and the collection's next
+                // attempt reads it.
+                Ok(value) if value["throttled"] == true => {
+                    metrics.detail("meal_throttled");
+                    gate::of(&self.origin, scope.provider.as_str()).throttled(gate::PAUSE);
+                    return Err(Error::new(codes::CORTEX_THROTTLED.as_str(), 502));
+                }
                 Ok(value) if value["unanswered"] == true => {
                     metrics.detail("meal_hook_unanswered");
                     return Ok(None);
@@ -390,7 +492,7 @@ impl Driver {
         metrics: &Recorder,
     ) -> Result<Value> {
         metrics.detail("meal_hook_missed");
-        let mut page = Page::open_window(self.browser.clone(), self.origin.clone()).await?;
+        let mut page = Page::open_window(self.browser()?.clone(), self.origin.clone()).await?;
         page.allow_origins(&self.origins.iter().map(String::as_str).collect::<Vec<_>>());
         let result = self
             .meal_page(&page, scope, Ask::Detail(candidate), metrics)
@@ -408,11 +510,11 @@ impl Driver {
         metrics: &Recorder,
     ) -> Result<Vec<Candidate>> {
         let value = if method.hook {
-            self.meal_page(&self.page, scope, Ask::Scope, metrics)
+            self.meal_page(self.page()?, scope, Ask::Scope, metrics)
                 .await?;
             self.hooked_list(scope, metrics).await?
         } else {
-            self.meal_page(&self.page, scope, Ask::List, metrics)
+            self.meal_page(self.page()?, scope, Ask::List, metrics)
                 .await?
         };
         let rows: Vec<Candidate> = serde_json::from_value(value["candidates"].clone())
@@ -429,7 +531,7 @@ impl Driver {
         );
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            match self.browser.evaluate(&self.page.id, &list).await {
+            match self.browser()?.evaluate(&self.page()?.id, &list).await {
                 Ok(value) if value.is_object() => return evidence(value, metrics),
                 Ok(_) => (),
                 Err(error) if error.is_any(CONTENT_NOT_READY) => (),
@@ -446,8 +548,7 @@ impl Driver {
         &mut self,
         scope: &Scope,
         kept: &[Itinerary],
-        metrics: &Recorder,
-        live: Option<&Writer>,
+        context: &Context<'_>,
         progress: F,
         method: &MealMethod,
     ) -> Result<Value>
@@ -455,6 +556,11 @@ impl Driver {
         F: Fn(i64, String) -> Fut,
         Fut: Future<Output = Result<()>>,
     {
+        let Context {
+            metrics,
+            live,
+            check,
+        } = *context;
         scope.validate()?;
         ensure((1..=4).contains(&method.tabs), "invalid_cortex_scope", 400)?;
         ensure(
@@ -462,10 +568,22 @@ impl Driver {
             "invalid_cortex_scope",
             400,
         )?;
+        if method.native {
+            match self
+                .natively(scope, kept, metrics, live, &progress, check)
+                .await?
+            {
+                Ok(day) => {
+                    metrics.method("meals_native");
+                    return Ok(day);
+                }
+                Err(why) => metrics.fallback(why),
+            }
+        }
         self.ensure_page().await?;
         let installed = if method.hook {
             let added = self
-                .page
+                .page()?
                 .command(
                     "Page.addScriptToEvaluateOnNewDocument",
                     json!({"source": *HOOK}),
@@ -481,7 +599,7 @@ impl Driver {
         // The session's tab goes on to other collections, whose pages keep what they fetch.
         if let Some(identifier) = installed {
             let _ = self
-                .page
+                .page()?
                 .command(
                     "Page.removeScriptToEvaluateOnNewDocument",
                     json!({"identifier": identifier}),
@@ -512,9 +630,9 @@ impl Driver {
         let mut others = Vec::new();
         for _ in 1..method.tabs.min(candidates.len()) {
             let mut page = if method.windows {
-                Page::open_window(self.browser.clone(), self.origin.clone()).await?
+                Page::open_window(self.browser()?.clone(), self.origin.clone()).await?
             } else {
-                Page::open(self.browser.clone(), self.origin.clone()).await?
+                Page::open(self.browser()?.clone(), self.origin.clone()).await?
             };
             page.allow_origins(&self.origins.iter().map(String::as_str).collect::<Vec<_>>());
             if method.hook {
@@ -553,6 +671,182 @@ impl Driver {
             unreadable: c.unreadable.clone(),
         }
     }
+    /// A route the list alone answers: one without meals or whose punches can't be read, and
+    /// a finished one Timecard holds unchanged.
+    fn answered_by_list(
+        &self,
+        scope: &Scope,
+        kept: &[Itinerary],
+        c: &Candidate,
+        metrics: &Recorder,
+    ) -> Option<Itinerary> {
+        if c.meals.is_empty() {
+            metrics.detail(if c.unreadable.is_some() {
+                "meal_unreadable"
+            } else {
+                "meal_list_only"
+            });
+            return Some(self.without_meals(scope, c));
+        }
+        let route = finished(kept, c)?;
+        metrics.detail("meal_kept");
+        Some(Itinerary {
+            observed_at: now(),
+            source_url: Some(format!("{}{}", self.origin, scope.detail_path(&c.id))),
+            ..route.clone()
+        })
+    }
+    /// The day read with no page, with the browser's session, or why it was not: what
+    /// `Failure::label` calls it. Each pass reads the day's list and the itineraries of the
+    /// routes whose record is missing or out of date, a few at a time at the account's gate,
+    /// and the meal rules read each response here, keeping only its meal evidence. It ends
+    /// with a list that shows every record at its latest revision, as the passes with a page
+    /// do. Throttled past what a read waits, or its authority gone, the collection ends.
+    async fn natively<F, Fut>(
+        &self,
+        scope: &Scope,
+        kept: &[Itinerary],
+        metrics: &Recorder,
+        live: Option<&Writer>,
+        progress: &F,
+        check: &Check,
+    ) -> Result<std::result::Result<Value, &'static str>>
+    where
+        F: Fn(i64, String) -> Fut,
+        Fut: Future<Output = Result<()>>,
+    {
+        let told = |fault: rules::Fault| {
+            metrics.detail(&fault.reason);
+            Error::new(fault.code, 502)
+        };
+        let session = SignedIn::of(self.browser()?, &self.origin, &HOSTS).await?;
+        let mut native = Native::new(&session)?;
+        let started_at = now();
+        let mut records: BTreeMap<String, (String, Itinerary)> = BTreeMap::new();
+        let mut known = HashSet::new();
+        // Six passes read routes, as with a page, and a seventh only confirms the sixth's:
+        // each pass's list is what shows the one before it left every record current.
+        for pass in 0..=6 {
+            let message = match pass {
+                0 => "Reading meal evidence".to_owned(),
+                _ => format!("Checking source changes (pass {pass})"),
+            };
+            progress(if pass == 0 { 10 } else { 85 }, message).await?;
+            // The list as this pass finds it, as the rules read it, and of its routes those
+            // whose itinerary is asked for.
+            let listed = Mutex::new(None);
+            let have: HashMap<&str, &str> = (records.iter())
+                .map(|(id, (revision, _))| (id.as_str(), revision.as_str()))
+                .collect();
+            let wanted = |summaries: &Value| {
+                let read = rules::candidates(summaries, scope);
+                let ask = (read.iter().flatten())
+                    .filter(|c| {
+                        pass < 6
+                            && have.get(c.id.as_str()) != Some(&c.revision.as_str())
+                            && !c.meals.is_empty()
+                            && finished(kept, c).is_none()
+                    })
+                    .map(|c| (c.id.clone(), c.transporter_id.clone()))
+                    .collect();
+                *listed.lock().expect("the day's list") = Some(read);
+                Ok(ask)
+            };
+            let itineraries = match native.read_some(scope, check, &wanted).await {
+                Ok(itineraries) => itineraries,
+                Err(Failure::Throttled(error) | Failure::Stopped(error)) => return Err(error),
+                Err(failure) => return Ok(Err(failure.label())),
+            };
+            let candidates = (listed.into_inner().expect("the day's list"))
+                .ok_or_else(|| Error::new("cortex_content_incomplete", 502))?
+                .map_err(told)?;
+            let ids: HashSet<String> = candidates.iter().map(|c| c.id.clone()).collect();
+            ensure(known.is_subset(&ids), "cortex_membership_regressed", 502)?;
+            known = ids;
+            let current = |records: &BTreeMap<String, (String, Itinerary)>, c: &Candidate| {
+                (records.get(&c.id)).is_some_and(|(revision, _)| revision == &c.revision)
+            };
+            let stale = candidates.iter().any(|c| !current(&records, c));
+            if let Some(live) = live {
+                if pass == 0 {
+                    live.start_cortex(scope, drivers(&candidates)).await?;
+                } else if stale {
+                    live.cortex_drivers(drivers(&candidates)).await?;
+                }
+            }
+            let mut read = Vec::new();
+            for c in candidates.iter().filter(|c| !current(&records, c)) {
+                if let Some(route) = self.answered_by_list(scope, kept, c, metrics) {
+                    read.push((c.clone(), Ok(route)));
+                }
+            }
+            // Each response is text only while the rules read it, away from the threads
+            // serving requests; nothing of it but its meal evidence is kept.
+            let asked: Vec<_> = (itineraries.into_iter())
+                .filter_map(|i| {
+                    let c = candidates.iter().find(|c| c.id == i.id)?;
+                    Some((c.clone(), i.detail))
+                })
+                .collect();
+            let of = scope.clone();
+            read.extend(
+                tokio::task::spawn_blocking(move || {
+                    (asked.into_iter())
+                        .map(|(c, detail)| {
+                            let evidence = match detail.text() {
+                                Ok(text) => rules::detail(&text, &c, &of),
+                                Err(_) => Err(rules::Fault::unread()),
+                            };
+                            (c, evidence)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await
+                .map_err(|_| Error::new("cortex_content_incomplete", 502))?,
+            );
+            for (c, evidence) in read {
+                match evidence {
+                    Ok(mut route) => {
+                        route.source_url =
+                            Some(format!("{}{}", self.origin, scope.detail_path(&c.id)));
+                        if let Some(live) = live {
+                            live.cortex(&Capture {
+                                scope: scope.clone(),
+                                started_at,
+                                finished_at: now(),
+                                itineraries: vec![route.clone()],
+                            })
+                            .await?;
+                        }
+                        records.insert(c.id, (c.revision, route));
+                    }
+                    // A meal swipe landed after the list was read. The next pass reads this
+                    // route at its new revision.
+                    Err(fault) if fault.code == codes::CORTEX_SOURCE_CHANGED.as_str() => {
+                        records.remove(&c.id);
+                    }
+                    Err(fault) => return Err(told(fault)),
+                }
+            }
+            // A finished day changes no more; any other is done once a list read after its
+            // records shows them all as they are.
+            let whole = candidates.len() == records.len()
+                && candidates.iter().all(|c| current(&records, c));
+            let settled = day_over(scope) && candidates.iter().all(|c| c.route_complete);
+            if whole && (settled || !stale) {
+                let capture = Capture {
+                    scope: scope.clone(),
+                    started_at,
+                    finished_at: now(),
+                    itineraries: records.into_values().map(|(_, route)| route).collect(),
+                };
+                capture.validate(scope)?;
+                progress(95, "Validating meal publication".into()).await?;
+                return Ok(Ok(serde_json::to_value(capture)?));
+            }
+        }
+        Err(Error::new("cortex_source_changed", 502))
+    }
     /// Reads until one pass finds every listed route's record at its latest revision.
     #[allow(clippy::too_many_arguments)]
     async fn passes<F, Fut>(
@@ -574,6 +868,7 @@ impl Driver {
         let mut records: BTreeMap<String, (String, Itinerary)> = BTreeMap::new();
         let mut known = HashSet::new();
         let reads = AtomicUsize::new(0);
+        let throttled = AtomicBool::new(false);
         // Later passes only re-read routes whose meals changed, so they are short.
         // Swipes arrive every few minutes at midday; allow for several of them.
         for pass in 0..6 {
@@ -587,21 +882,7 @@ impl Driver {
                 {
                     continue;
                 }
-                let route = if c.meals.is_empty() {
-                    metrics.detail(if c.unreadable.is_some() {
-                        "meal_unreadable"
-                    } else {
-                        "meal_list_only"
-                    });
-                    self.without_meals(scope, c)
-                } else if let Some(route) = finished(kept, c) {
-                    metrics.detail("meal_kept");
-                    Itinerary {
-                        observed_at: now(),
-                        source_url: Some(format!("{}{}", self.origin, scope.detail_path(&c.id))),
-                        ..route.clone()
-                    }
-                } else {
+                let Some(route) = self.answered_by_list(scope, kept, c, metrics) else {
                     continue;
                 };
                 if let Some(live) = live {
@@ -618,6 +899,7 @@ impl Driver {
             let lanes = {
                 let routes = Routes {
                     driver: self,
+                    browser: self.browser()?,
                     scope,
                     pending: candidates
                         .iter()
@@ -629,6 +911,7 @@ impl Driver {
                         .collect(),
                     next: AtomicUsize::new(0),
                     stopped: AtomicBool::new(false),
+                    throttled: &throttled,
                     reads: &reads,
                     done: AtomicUsize::new(records.len()),
                     total: candidates.len(),
@@ -643,7 +926,7 @@ impl Driver {
                 // The first tab shows the list's application; the others show whatever
                 // their last read left, which a first read in each loads.
                 futures_util::future::join_all(
-                    std::iter::once((&self.page, true))
+                    std::iter::once((self.page()?, true))
                         .chain(others.iter().map(|page| (page, pass > 0)))
                         .map(|(page, loaded)| routes.lane(page, loaded)),
                 )
@@ -693,6 +976,11 @@ impl Driver {
                 itineraries: records.into_values().map(|(_, route)| route).collect(),
             };
             capture.validate(scope)?;
+            // A day read whole that met no throttle counts toward widening the account's
+            // gate again, as a native read of a day does.
+            if method.hook && !throttled.load(Ordering::SeqCst) {
+                gate::of(&self.origin, &scope.provider).read_clean();
+            }
             progress(95, "Validating meal publication".into()).await?;
             return Ok(serde_json::to_value(capture)?);
         }

@@ -3,7 +3,6 @@ use super::{
     roster::{Roster, with_known_employees},
 };
 use crate::{codes, connection::Driver};
-use chrono::NaiveDate;
 use dispatch_core::{
     Error, Result,
     collection::{
@@ -16,6 +15,7 @@ use dispatch_core::{
     db::{self, s},
     ensure,
 };
+use jiff::civil::Date;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -29,12 +29,12 @@ mod proof;
 mod reading;
 
 use proof::{Direct, Proof};
-#[cfg(not(feature = "operator-probes"))]
-use reading::source_url;
+// A timecard's link, which a collection through the API keeps too.
+pub(crate) use reading::source_url;
+// The operator probes' tests read a timecard at the address the lanes read it at.
+#[cfg(all(test, feature = "operator-probes"))]
+pub(crate) use reading::timecard_url;
 use reading::{Queue, Reader, read_timecard};
-// The operator probes measure a live collection at the addresses the lanes read.
-#[cfg(feature = "operator-probes")]
-pub(crate) use reading::{source_url, timecard_url};
 // A timecard page that is still rendering reads as one of these; wait for it to settle.
 const UNSETTLED_PAGE: &[dispatch_core::Code] = &[
     codes::TIMECARD_EXTRACTION_FAILED,
@@ -71,7 +71,7 @@ fn page_deadline(started: Instant, content: Option<Instant>, now: Instant) -> Re
 const HTTP_LANES: usize = 6;
 
 pub(crate) enum Selection<'a> {
-    Date(Option<NaiveDate>),
+    Date(Option<Date>),
     Period(&'a EmployeeTimecardPeriod, &'a [Value]),
 }
 

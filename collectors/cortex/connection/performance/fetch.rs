@@ -3,12 +3,15 @@
 //! beside the profile, or found now. The API's address, and how it names this DSP, come
 //! from the station's last publication, else from where it last answered for the
 //! station; when there is neither, or nothing answers there, the overview page's own
-//! first data request names them. Dataset reads have bounded concurrency, and the
-//! browser closes as soon as the API has answered one.
+//! first data request names them. Dataset reads take their turn at the account's gate
+//! (`connection::gate`), and the browser closes as soon as the API has answered one.
 use super::{Dataset, DatasetCapture, MAX_ROWS, Read};
 use crate as cortex;
 use crate::{
-    connection::Driver,
+    connection::{
+        Driver,
+        gate::{self, Turn},
+    },
     discovery::{CollectionRequest, Scope, known},
 };
 use dispatch_core::{
@@ -41,8 +44,6 @@ pub(crate) struct Api {
     pub(crate) base: String,
     /// The `dsp` parameter, the DSP's code.
     pub(crate) dsp: String,
-    /// The `companyId` the page settled on.
-    pub(crate) company_id: String,
 }
 impl Api {
     fn address(&self, dataset: &Dataset, station: &str, from: &str, to: &str) -> String {
@@ -64,10 +65,16 @@ impl Api {
     }
 }
 /// The error a refusal is. The page shares the session and the provider, so nothing
-/// else can read a dataset the API refused; the job's next attempt asks again.
+/// else can read a dataset the API refused; the job's next attempt asks again. A reply
+/// longer than the reader takes is the source being too large, as too many rows are, which
+/// asking again would meet again.
 fn refused(refusal: Refusal, metrics: &Recorder) -> Error {
     match refusal {
         Refusal::Unavailable => Error::new("provider_unavailable", 502),
+        Refusal::Unreadable(label @ "http_too_large") => {
+            metrics.detail(label);
+            Error::new(cortex::codes::PERFORMANCE_SOURCE_TOO_LARGE.as_str(), 502)
+        }
         Refusal::Unreadable(label) => {
             metrics.detail(label);
             Error::new("performance_api_unreadable", 502)
@@ -98,6 +105,27 @@ fn rows(dataset: &str, value: &Value) -> Result<Vec<Value>> {
             Ok(row)
         })
         .collect()
+}
+/// The rows of `dataset` at `url`, asked at the account's gate: asked again after each
+/// throttle while `turn` lasts. One that fails stops the turn, as it fails the read.
+async fn read_rows(
+    http: &Http,
+    turn: &Turn,
+    url: &str,
+    referer: &str,
+    dataset: &str,
+    metrics: &Recorder,
+) -> Result<Vec<Value>> {
+    let read = async {
+        let value = turn
+            .ask("/performance/api/getData", || {
+                http.json_with_status(url, referer, LIMIT)
+            })
+            .await?
+            .map_err(|error| refused(error.refusal, metrics))?;
+        rows(dataset, &value)
+    };
+    read.await.inspect_err(|_| turn.stop())
 }
 /// The API a data request names: its base address, the `dsp` code and the station.
 fn data_request(url: &str, origin: &str) -> Result<(String, String, String)> {
@@ -161,13 +189,44 @@ impl From<Error> for Failed {
         }
     }
 }
+/// `read` of each index below `count`, `lanes` at once, each lane taking the next index as it
+/// finishes one: what each lane read, by index, or the error the first read to fail met.
+/// Once a read failed the whole has, so no lane takes another; reads already asked drain.
+async fn in_lanes<T, F, Fut>(count: usize, lanes: usize, read: F) -> Vec<Result<Vec<(usize, T)>>>
+where
+    F: Fn(usize) -> Fut,
+    Fut: Future<Output = Result<T>>,
+{
+    let next = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    futures_util::future::join_all((0..lanes).map(|_| async {
+        let mut read_here = Vec::new();
+        while !failed.load(Ordering::SeqCst) {
+            let index = next.fetch_add(1, Ordering::SeqCst);
+            if index >= count {
+                break;
+            }
+            match read(index).await {
+                Ok(value) => read_here.push((index, value)),
+                // Only the first failure is the read's: those after it follow from it.
+                Err(error) if !failed.swap(true, Ordering::SeqCst) => return Err(error),
+                Err(_) => break,
+            }
+        }
+        Ok(read_here)
+    }))
+    .await
+}
 
 impl Driver {
     /// Fetch.disable already resumes outstanding requests. Drain their queued
     /// notifications without issuing stale continueRequest commands, which retire
     /// the browser session on a protocol error.
     async fn drain_paused(&self) {
-        while let Ok(event) = self.browser.event(&self.page.id).await {
+        let (Ok(browser), Ok(page)) = (self.browser(), self.page()) else {
+            return;
+        };
+        while let Ok(event) = browser.event(&page.id).await {
             if event.is_null() {
                 break;
             }
@@ -182,14 +241,14 @@ impl Driver {
         metrics: &Recorder,
     ) -> Result<Api> {
         self.ensure_page().await?;
-        self.page
+        self.page()?
             .command(
                 "Fetch.enable",
                 json!({"patterns":[{"urlPattern":"*/performance/api/*getData*","requestStage":"Request"}]}),
             )
             .await?;
         let result = self.observe_api(scope, expected_dsp, metrics).await;
-        let _ = self.page.command("Fetch.disable", json!({})).await;
+        let _ = self.page()?.command("Fetch.disable", json!({})).await;
         self.drain_paused().await;
         result
     }
@@ -207,7 +266,7 @@ impl Driver {
                 .append_pair("companyId", &scope.provider);
             format!("{}/performance?{}", self.origin, query.finish())
         };
-        self.page.start_navigation(&address).await?;
+        self.page()?.start_navigation(&address).await?;
         let deadline = Instant::now() + Duration::from_secs(60);
         let mut mismatched = false;
         let (base, dsp) = loop {
@@ -220,13 +279,13 @@ impl Driver {
                 },
                 502,
             )?;
-            let event = self.browser.event(&self.page.id).await?;
+            let event = self.browser()?.event(&self.page()?.id).await?;
             if event.is_null() {
                 continue;
             }
             // Every paused request goes on, watched or not: the page must keep loading.
             let _ = self
-                .page
+                .page()?
                 .command(
                     "Fetch.continueRequest",
                     json!({"requestId":event["requestId"]}),
@@ -248,12 +307,12 @@ impl Driver {
             });
         };
         // Stop intercepting before waiting on the page: nothing else must be held up.
-        self.page.command("Fetch.disable", json!({})).await?;
+        self.page()?.command("Fetch.disable", json!({})).await?;
         self.drain_paused().await;
         // The page must settle on the exact provider discovery selected.
         let settled = Instant::now() + Duration::from_secs(15);
         loop {
-            let frame = self.page.frame().await?;
+            let frame = self.page()?.frame().await?;
             if let Ok(url) = url::Url::parse(s(&frame, "url"))
                 && url.origin().ascii_serialization() == self.origin
             {
@@ -274,11 +333,7 @@ impl Driver {
             ensure(Instant::now() < settled, "cortex_content_incomplete", 502)?;
             sleep(Duration::from_millis(300)).await;
         }
-        Ok(Api {
-            base,
-            dsp,
-            company_id: scope.provider.clone(),
-        })
+        Ok(Api { base, dsp })
     }
     /// The API where the station's last publication read it, if that still names this
     /// origin and station.
@@ -305,67 +360,58 @@ impl Driver {
             (named == scope.station
                 && company_id == scope.provider
                 && dsp.eq_ignore_ascii_case(expected_dsp))
-            .then_some(Api {
-                base,
-                dsp,
-                company_id,
-            })
+            .then_some(Api { base, dsp })
         }))
     }
-    /// Bounded parallel reads, `lanes` at once, preserving the requested order.
-    /// The first answer shows the session and the address work, and with `close` the
-    /// browser closes then: nothing after it needs a page.
+    /// Parallel reads, `lanes` at once and no more than the account's gate admits,
+    /// preserving the requested order; the first that fails fails them all, with the error
+    /// of the first lane in order that met one. A read Cortex throttles is asked again
+    /// once the account has cooled, within the turn's budget. The first answer shows the
+    /// session and the address work, and with `close` the browser closes then: nothing
+    /// after it needs a page.
     async fn read_all(
         &self,
         api: &Api,
         reads: &[Read],
-        station: &str,
+        scope: &Scope,
         lanes: usize,
         close: bool,
         run: &Run<'_>,
     ) -> std::result::Result<Vec<(String, Vec<Value>)>, Failed> {
-        let http = Http::signed_in(&self.browser, &self.origin, &cortex::HOSTS).await?;
+        let http = self.http().await?;
         let referer = format!("{}/performance", self.origin);
-        let next = AtomicUsize::new(0);
+        let turn = Turn::of(&self.origin, &scope.provider, gate::job(run));
+        let station = scope.station.as_str();
         let done = AtomicUsize::new(0);
         let answered = AtomicBool::new(false);
         let reporting = AtomicBool::new(false);
-        let lanes = futures_util::future::join_all((0..lanes).map(|_| async {
-            let mut replies = Vec::new();
-            loop {
-                let index = next.fetch_add(1, Ordering::SeqCst);
-                let Some(read) = reads.get(index) else {
-                    break;
-                };
-                let dataset = read.dataset;
-                let url = api.address(dataset, station, &read.from, &read.to);
-                let value = http
-                    .json(&url, &referer, LIMIT)
-                    .await
-                    .map_err(|refusal| refused(refusal, run.metrics))?;
-                let rows = rows(dataset.id, &value)?;
-                if !answered.swap(true, Ordering::SeqCst) && close {
-                    self.browser.close().await;
-                }
-                done.fetch_add(1, Ordering::SeqCst);
-                // Each progress update is a database write, and the datasets finish
-                // together: one write at a time shows the count, where one per lane would
-                // hold every database slot the platform answers requests with.
-                if !reporting.swap(true, Ordering::SeqCst) {
-                    let finished = done.load(Ordering::SeqCst);
-                    let written = run
-                        .progress(
-                            20 + (70 * finished / reads.len()) as i64,
-                            format!("Reading performance datasets ({finished}/{})", reads.len()),
-                        )
-                        .await;
-                    reporting.store(false, Ordering::SeqCst);
-                    written?;
-                }
-                replies.push((index, url, rows));
+        let (http, referer, turn, done, answered, reporting) =
+            (&http, &referer, &turn, &done, &answered, &reporting);
+        let lanes = in_lanes(reads.len(), lanes, |index| async move {
+            let read = &reads[index];
+            let dataset = read.dataset;
+            let url = api.address(dataset, station, &read.from, &read.to);
+            let rows = read_rows(http, turn, &url, referer, dataset.id, run.metrics).await?;
+            if !answered.swap(true, Ordering::SeqCst) && close {
+                self.close_browser().await;
             }
-            Ok::<_, Error>(replies)
-        }))
+            done.fetch_add(1, Ordering::SeqCst);
+            // Each progress update is a database write, and the datasets finish
+            // together: one write at a time shows the count, where one per lane would
+            // hold every database slot the platform answers requests with.
+            if !reporting.swap(true, Ordering::SeqCst) {
+                let finished = done.load(Ordering::SeqCst);
+                let written = run
+                    .progress(
+                        20 + (70 * finished / reads.len()) as i64,
+                        format!("Reading performance datasets ({finished}/{})", reads.len()),
+                    )
+                    .await;
+                reporting.store(false, Ordering::SeqCst);
+                written?;
+            }
+            Ok((url, rows))
+        })
         .await;
         let mut replies: Vec<Option<(String, Vec<Value>)>> = reads.iter().map(|_| None).collect();
         for lane in lanes {
@@ -373,14 +419,16 @@ impl Driver {
                 error,
                 answered: answered.load(Ordering::SeqCst),
             })?;
-            for (index, url, rows) in lane {
-                replies[index] = Some((url, rows));
+            for (index, reply) in lane {
+                replies[index] = Some(reply);
             }
         }
-        Ok(replies
+        let replies = replies
             .into_iter()
             .map(|reply| reply.ok_or_else(|| Error::new("performance_capture_invalid", 502)))
-            .collect::<Result<Vec<_>>>()?)
+            .collect::<Result<Vec<_>>>()?;
+        turn.finished();
+        Ok(replies)
     }
     /// The scope `request` covers: what discovery found for its station before, unless
     /// `rediscover`, else what discovery finds now, kept for the next collections.
@@ -414,11 +462,7 @@ impl Driver {
             &self.origin,
         )
         .ok()?;
-        (base == kept.base && dsp.eq_ignore_ascii_case(expected_dsp)).then(|| Api {
-            base,
-            dsp,
-            company_id: scope.provider.clone(),
-        })
+        (base == kept.base && dsp.eq_ignore_ascii_case(expected_dsp)).then_some(Api { base, dsp })
     }
     /// Keeps where the API answered for `scope`, for the next collections.
     pub(crate) fn keep_api(&self, scope: &Scope, api: &Api, run: &Run<'_>) {
@@ -430,8 +474,8 @@ impl Driver {
             run.metrics.detail("known_scope_unwritten");
         }
     }
-    /// Every read of `reads` for `scope`, `lanes` at once, with the company and DSP code
-    /// the API named. A scope `found` by discovery now needs no page after the first
+    /// Every read of `reads` for `scope`, `lanes` at once at most, with the company and DSP
+    /// code the API named. A scope `found` by discovery now needs no page after the first
     /// answer; a kept one keeps the browser until what was read has been checked, so a
     /// mismatch can find the station again.
     pub(crate) async fn read_performance(
@@ -461,14 +505,7 @@ impl Driver {
             .await?;
         let replies = loop {
             match self
-                .read_all(
-                    &api,
-                    reads,
-                    &scope.station,
-                    lanes,
-                    found == Found::Discovered,
-                    run,
-                )
+                .read_all(&api, reads, &scope, lanes, found == Found::Discovered, run)
                 .await
             {
                 Ok(replies) => break replies,
@@ -499,7 +536,7 @@ impl Driver {
                 rows,
             })
             .collect();
-        Ok((api.company_id, api.dsp, datasets))
+        Ok((scope.provider, api.dsp, datasets))
     }
 }
 

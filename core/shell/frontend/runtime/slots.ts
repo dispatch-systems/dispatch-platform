@@ -12,7 +12,7 @@
 // `FrontendFeature` by declaration merging, and what the hosts read it with; then its names
 // here.
 export type { FrontendFeature } from './slots/installed.js';
-export { installFeatures } from './slots/installed.js';
+export { installFeatures, installCustomFeatures } from './slots/installed.js';
 export type {
   Access,
   DspPageContext,
@@ -29,8 +29,10 @@ export type {
   SidebarProps,
 } from './slots/pages.js';
 export {
+  arranged,
   dspSetup,
   featureIcon,
+  keptItems,
   landingPage,
   listed,
   loadedSidebar,
@@ -39,6 +41,8 @@ export {
   ownerPlace,
   pageSidebar,
   pagesUnder,
+  moved,
+  hiding,
   routeOf,
   settingsPage,
   sidebarItems,
@@ -62,11 +66,12 @@ export {
 export type {
   ConnectionIntegration,
   IntegrationNote,
+  IntegrationWords,
   ListedIntegration,
 } from './slots/integrations.js';
-export { connectionIntegrations } from './slots/integrations.js';
-export type { PageTab } from './slots/page-tabs.js';
-export { pageTabs } from './slots/page-tabs.js';
+export { connectionIntegrations, integrationWords } from './slots/integrations.js';
+export type { DrawnTab, LinkTab, PageTab } from './slots/page-tabs.js';
+export { isLinkTab, pageTabs } from './slots/page-tabs.js';
 export type { AccountAction } from './slots/account.js';
 export { accountActions } from './slots/account.js';
 export type { CacheRules } from './slots/api.js';
@@ -98,6 +103,11 @@ export {
   mailKindLabel,
   runWording,
   switchIcon,
+  installCustomPlatformFeatures,
+  platformFeatureLabel,
+  platformPermissionLabel,
 } from './slots/platform.js';
 export type { Watcher, Watching } from './slots/watchers.js';
 export { watchers } from './slots/watchers.js';
+export type { Widget, WidgetCells, WidgetProps } from './slots/widgets.js';
+export { sizesUpTo, widgets } from './slots/widgets.js';

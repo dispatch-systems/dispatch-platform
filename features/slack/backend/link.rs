@@ -41,7 +41,8 @@ pub fn create(
                 .ok_or_else(|| Error::new("slack_workspace_not_found", 404))?;
             workspace.label.unwrap_or(workspace.name)
         }
-        None => String::new(),
+        // A new workspace is logged by the name it's to have, if it was given one.
+        None => label.clone().unwrap_or_default(),
     };
     let link = format!("{}.{}", c.dsp.id, crypto::token()?);
     let hash = crypto::sha(&link);
@@ -57,7 +58,7 @@ pub fn create(
 }
 /// Ends the DSP's install link for adding a workspace, so it no longer works.
 pub fn cancel(db: &Store, c: &Context) -> Result<SlackAccount> {
-    if db.end_slack_link(&c.dsp.id, None)? {
+    if db.end_slack_link(&c.dsp.id)? {
         c.audit(db, "slack.link_cancelled", "")?;
     }
     connection::account(db, &c.dsp.id)

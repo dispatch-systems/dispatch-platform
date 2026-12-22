@@ -8,16 +8,14 @@
 //! waits as its messages say, whichever day.
 use super::{
     began, date,
-    model::{Filed, LiveKept, TextConversation},
-    storage::{DayStore, PickStore, TextStore},
+    model::{LiveKept, TextConversation},
+    storage::{DayStore, TextStore},
     zone,
 };
 use crate::backend::{
     model::{ConversationKind, ConversationState},
     today,
 };
-use chrono::NaiveDate;
-use chrono_tz::Tz;
 use dispatch_core::{
     Error, Result,
     db::{Store, now},
@@ -25,9 +23,11 @@ use dispatch_core::{
 use dispatch_routes_contract::{
     self as routes, DayPhones, DriverPhone, DriverRoutes, LiveRouteData, RouteDay,
 };
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
 };
 
 /// Two hours, in milliseconds: how long after the live day ends, at the stop, work conversations
@@ -53,7 +53,7 @@ impl LiveDay {
         let Some(day) = reader.live_day(db, dsp)? else {
             return Ok(None);
         };
-        let from = began(zone(db, dsp)?, date(&day)?)?;
+        let from = began(&zone(db, dsp)?, date(&day)?)?;
         Ok(Some(Self {
             reader,
             source: reader.source().as_str().to_owned(),
@@ -61,18 +61,11 @@ impl LiveDay {
             from,
         }))
     }
-    /// The work phone each driver has now, by their ID, as its ten digits: the one they were last
-    /// picked for today that's no one driver's latest, as its texts are filed under them
-    /// (`picking`); else their latest of today, as live route data reads it, but one that's another
-    /// driver's latest too, which is no one driver's, so neither has it to be texted at.
+    /// The work phone each driver has now, by their ID, as its ten digits: their latest of today,
+    /// as live route data reads it, but one that's another driver's latest too, which is no one
+    /// driver's, so neither has it to be texted at.
     pub fn phones(&self, db: &Store, dsp: &str) -> Result<HashMap<String, String>> {
-        held(
-            db,
-            dsp,
-            &self.day,
-            &self.source,
-            self.reader.day_phones(db, dsp)?,
-        )
+        Ok(held(self.reader.day_phones(db, dsp)?))
     }
     /// The route today of each of `ids` with the most stops, by their ID (`today::busiest`), as live
     /// route data last read it: every one of them, as many at a time as one read of their routes
@@ -149,8 +142,7 @@ impl Stopped {
     /// The work phone each driver had at the stop, by their ID, as `LiveDay::phones` has them that
     /// day: as historical route data reads it; none while it can't.
     pub fn phones(&self, db: &Store, dsp: &str) -> Result<HashMap<String, String>> {
-        let read = self.reader.day_phones(db, dsp, &self.day)?;
-        held(db, dsp, &self.day, &self.source, read)
+        Ok(held(self.reader.day_phones(db, dsp, &self.day)?))
     }
 }
 
@@ -170,39 +162,16 @@ pub fn phones_now(db: &Store, dsp: &str, source: &str) -> Result<HashMap<String,
     }
 }
 
-/// The work phone each driver of `source` has on `day`, by their ID, from `read`, its drivers'
-/// latest: the one they were last picked for that day that's no one driver's latest, as its texts
-/// are filed under them (`picking`); else their latest, but one that's another driver's latest too,
-/// which is no one driver's, so neither has it to be texted at.
-fn held(
-    db: &Store,
-    dsp: &str,
-    day: &str,
-    source: &str,
-    read: DayPhones,
-) -> Result<HashMap<String, String>> {
+/// The work phone each driver has, by their ID, from `read`, its drivers' latest: but one that's
+/// another driver's latest too, which is no one driver's, so neither has it to be texted at.
+fn held(read: DayPhones) -> HashMap<String, String> {
     let DayPhones::Read(read) = read else {
-        return Ok(HashMap::new());
+        return HashMap::new();
     };
-    let latest: HashMap<String, String> = read
-        .into_iter()
+    read.into_iter()
         .filter(|each| !each.shared)
         .map(|each| (each.driver_id, each.phone))
-        .collect();
-    let named: HashSet<&String> = latest.values().collect();
-    let mut phones = HashMap::new();
-    for (phone, picked) in db.communications_picked(dsp, day)? {
-        if let Filed::Driver { source: of, id } = picked
-            && of == source
-            && !named.contains(&phone)
-        {
-            phones.insert(id, phone);
-        }
-    }
-    for (driver, phone) in latest {
-        phones.entry(driver).or_insert(phone);
-    }
-    Ok(phones)
+        .collect()
 }
 
 /// `kept` as of the DSP's live day: a work conversation waiting by its texts waits only on those
@@ -247,14 +216,14 @@ pub fn waits_from(db: &Store, dsp: &str, at: i64) -> Result<Option<i64>> {
         return Ok(Some(live.from));
     }
     match after_stop(db, dsp, at)? {
-        Some((zone, day)) => Ok(Some(began(zone, day)?)),
+        Some((zone, day)) => Ok(Some(began(&zone, day)?)),
         None => Ok(None),
     }
 }
 /// When the two hours after the day before `day` stopped end, in `zone`, while they run into
 /// `day`, past its midnight: none else.
-pub fn after_stop_into(db: &Store, dsp: &str, zone: Tz, day: NaiveDate) -> Result<Option<i64>> {
-    let Some(before) = day.pred_opt() else {
+pub fn after_stop_into(db: &Store, dsp: &str, zone: &TimeZone, day: Date) -> Result<Option<i64>> {
+    let Some(before) = day.yesterday().ok() else {
         return Ok(None);
     };
     let Some(kept) = db.communications_live_day_on(dsp, &before.to_string())? else {
@@ -265,12 +234,12 @@ pub fn after_stop_into(db: &Store, dsp: &str, zone: Tz, day: NaiveDate) -> Resul
 }
 /// The day live route data held last, in the DSP's `zone`, while at `at` the two hours after it
 /// ended last.
-fn after_stop(db: &Store, dsp: &str, at: i64) -> Result<Option<(Tz, NaiveDate)>> {
+fn after_stop(db: &Store, dsp: &str, at: i64) -> Result<Option<(TimeZone, Date)>> {
     let Some(kept) = db.communications_live_day(dsp)? else {
         return Ok(None);
     };
     let (zone, day) = (zone(db, dsp)?, date(&kept.day)?);
-    let over = at >= ended(zone, day, kept.ended_at, at)? + AFTER_STOP_MS;
+    let over = at >= ended(&zone, day, kept.ended_at, at)? + AFTER_STOP_MS;
     Ok((!over).then_some((zone, day)))
 }
 
@@ -303,11 +272,11 @@ pub fn watched(db: &Store, dsp: &str, at: i64) -> Result<Option<Watched>> {
             match kept.ended_at {
                 None => Some(Watched::Ended {
                     day: kept.day,
-                    at: ended(zone, day, None, at)?,
+                    at: ended(&zone, day, None, at)?,
                 }),
                 Some(ended) if at >= ended + AFTER_STOP_MS => Some(Watched::Over {
                     day: kept.day,
-                    from: began(zone, day)?,
+                    from: began(&zone, day)?,
                 }),
                 Some(_) => None,
             }
@@ -331,9 +300,10 @@ pub fn keep(db: &Store, dsp: &str, watched: &Watched) -> Result<()> {
 }
 
 /// When the live day `day` ended, kept as `ended_at`, or else `at`: never after the day did.
-fn ended(zone: Tz, day: NaiveDate, ended_at: Option<i64>, at: i64) -> Result<i64> {
+fn ended(zone: &TimeZone, day: Date, ended_at: Option<i64>, at: i64) -> Result<i64> {
     let next = day
-        .succ_opt()
+        .tomorrow()
+        .ok()
         .ok_or_else(|| Error::new("invalid_date", 400))?;
     Ok(ended_at.unwrap_or(at).min(began(zone, next)?))
 }

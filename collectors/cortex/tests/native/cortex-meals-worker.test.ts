@@ -2,6 +2,7 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { jobEnded } from '../../../../core/collection/tests/support/collect.js';
 import { fixture, until } from '../../../../core/shell/tests/support/support.js';
 import {
   executionPage,
@@ -22,8 +23,10 @@ const delivered = (id: string, time: number) => ({
 });
 type Answer = (url: URL) => Promise<{ json: unknown } | { html: string } | { status: number }>;
 // A Cortex site answered by `answer`, and a DSP whose Cortex connection signs in to it.
-// Its landing page keeps a session the next job's browser starts from.
-async function site(t: TestContext, answer: Answer) {
+// Its landing page keeps a session the next job's browser starts from. A collection asks the
+// list's page for the key to read with no page before it opens one: only a `keyed` site has
+// one, so the others are read with a page, and that ask is none of `answer`'s.
+async function site(t: TestContext, answer: Answer, keyed = false) {
   const seen = { landings: 0, companies: 0 };
   // Asks of the application's API action it ignored, by route.
   const ignored: Record<string, number> = {};
@@ -65,6 +68,15 @@ async function site(t: TestContext, answer: Answer) {
     ) {
       res.writeHead(404);
       res.end();
+      return;
+    }
+    // What a read with no page asks a page with: a browser's navigation accepts more.
+    if (req.headers.accept === 'text/html,application/xhtml+xml') {
+      const key = { hmacSession: { sessionKey: 'fixture-key', sessionId: 'fixture-session' } };
+      res.setHeader('content-type', 'text/html');
+      res.end(
+        `<title>DSP Console</title>${keyed ? `<script type="a-state">${JSON.stringify(key)}</script>` : ''}`,
+      );
       return;
     }
     const answered = await answer(url);
@@ -111,12 +123,7 @@ async function site(t: TestContext, answer: Answer) {
       requestId,
     });
     assert.equal(response.status, 202, response.body);
-    let job: any;
-    await until(async () => {
-      job = (await owner.read('/api/dsp/jobs')).find((j: any) => j.id === response.value.id);
-      return ['succeeded', 'failed'].includes(job.status);
-    }, wait);
-    return job;
+    return jobEnded(owner, '/api/dsp/jobs', response.value.id, wait);
   };
   return { f, owner, dsp, collect, seen, ignored };
 }
@@ -385,10 +392,8 @@ test(
       for (const date of Object.keys(held)) releaseDay(date);
       for (const timer of timers) clearTimeout(timer);
     });
-    // The collection waits for sixteen routes at once. Cortex answers over HTTP/2; this
-    // stand-in over HTTP/1.1, to which the browser opens six connections, so six at once
-    // is all it can see.
-    const atOnce = (routes: number) => Math.min(6, routes);
+    // The collection waits for as many routes at once as the account's gate admits: four.
+    const atOnce = (routes: number) => Math.min(4, routes);
     let active = 0;
     let swiped = false;
     const route = (date: string, n: number) => {
@@ -495,7 +500,7 @@ test(
       assert.equal(published[0].verifiedGapPairs, count, `${date}: each meal keeps both gaps`);
       const read = Object.keys(reads).filter((id) => id.includes(date));
       assert.equal(read.length, count, `${date}: every route's itinerary was read`);
-      assert.equal(peaks[date], atOnce(count), `${date}: as many at once as the browser sends`);
+      assert.equal(peaks[date], atOnce(count), `${date}: as many at once as the gate admits`);
       assert.equal(pages[date] ?? 0, 0, `${date}: no route's page is loaded`);
       assert.equal(unasked[date] ?? 0, 0, `${date}: each route is asked of the application`);
       // A finished day changes no more: unless a route changed while it was read, its list
@@ -654,5 +659,152 @@ test(
     assert.equal(requests[still], 1);
     assert.equal(pages[still], 1);
     assert.deepEqual(asked, {});
+  },
+);
+test(
+  'Cortex asks a throttled route again, never loading its page',
+  { skip: native, timeout: 180000 },
+  async (t) => {
+    // Cortex throttles the first request for two of the day's five routes.
+    const date = '2026-01-20';
+    const ids = [1, 2, 3, 4, 5].map((n) => `itinerary-${date}-${n}`);
+    const throttled = [ids[1]!, ids[3]!];
+    const requests: Record<string, number> = {};
+    let pages = 0;
+    const on = Date.parse(`${date}T20:00:00Z`);
+    const route = (id: string) => ({
+      itineraryId: id,
+      transporterId: id.replace('itinerary', 'driver'),
+      routeCode: `CX${id.at(-1)}`,
+      companyId: 'provider-1',
+      executionStatus: 'COMPLETE',
+      stopProgress: { total: 1, completed: 1 },
+      breaks: [
+        {
+          punchId: 'punch-1',
+          breakId: 'meal-1',
+          type: 'MEAL',
+          state: 'OFF',
+          timeStampOn: on,
+          timeStampOff: on + 1800000,
+          sequenceNumber: 1,
+        },
+      ],
+    });
+    const { collect, owner } = await site(t, async (url) => {
+      if (url.pathname.startsWith(itineraryApi)) {
+        const id = url.searchParams.get('itineraryId')!;
+        requests[id] = (requests[id] ?? 0) + 1;
+        if (throttled.includes(id) && requests[id] === 1) return { status: 429 };
+        return {
+          json: {
+            itineraryDetails: {
+              ...route(id),
+              localDate: date.split('-').map(Number),
+              serviceAreaId: 'area-1',
+              unknownStops: [],
+              inactiveTasks: [],
+              stops: [
+                { tasks: [delivered('before', on - 60000), delivered('after', on + 1860000)] },
+              ],
+            },
+          },
+        };
+      }
+      if (url.pathname === summariesApi) return { json: listResponse(ids.map(route)) };
+      if (url.pathname.includes('/documentType/')) pages++;
+      return { html: executionPage({}) };
+    });
+    const job = await collect(date, `throttled-${date}`, 120000);
+    assert.equal(job.status, 'succeeded', JSON.stringify(job));
+    const published = (await owner.get(`/api/dsp/cortex/meal-breaks?date=${date}`)).value;
+    assert.equal(published[0].itineraryCount, 5);
+    assert.equal(published[0].verifiedGapPairs, 5);
+    // Each throttled route was asked once more, the others once, and no route's page loaded.
+    assert.deepEqual(
+      requests,
+      Object.fromEntries(ids.map((id) => [id, throttled.includes(id) ? 2 : 1])),
+    );
+    assert.equal(pages, 0);
+  },
+);
+test(
+  "Cortex reads a day's meals with no page when the list's page gives it a key",
+  { skip: native, timeout: 180000 },
+  async (t) => {
+    // A finished day of three routes: one whose meal its deliveries bound, one whose
+    // deliveries can't bound its meal, and one without a meal.
+    const date = '2026-01-21';
+    const on = Date.parse(`${date}T20:00:00Z`);
+    const id = (n: number) => `itinerary-${date}-${n}`;
+    const requests: Record<string, number> = {};
+    let pages = 0;
+    const route = (n: number) => ({
+      itineraryId: id(n),
+      transporterId: `driver-${date}-${n}`,
+      routeCode: `CX${n}`,
+      companyId: 'provider-1',
+      executionStatus: 'COMPLETE',
+      stopProgress: { total: 1, completed: 1 },
+      breaks:
+        n === 3
+          ? []
+          : [
+              {
+                punchId: 'punch-1',
+                breakId: 'meal-1',
+                type: 'MEAL',
+                state: 'OFF',
+                timeStampOn: on,
+                timeStampOff: on + 1800000,
+                sequenceNumber: 1,
+              },
+            ],
+    });
+    const { collect, owner } = await site(
+      t,
+      async (url) => {
+        if (url.pathname.startsWith(itineraryApi)) {
+          const asked = url.searchParams.get('itineraryId')!;
+          requests[asked] = (requests[asked] ?? 0) + 1;
+          const n = Number(asked.at(-1));
+          return {
+            json: {
+              itineraryDetails: {
+                ...route(n),
+                localDate: date.split('-').map(Number),
+                serviceAreaId: 'area-1',
+                unknownStops: [],
+                inactiveTasks: [],
+                // The second route's deliveries disagree with each other, so its meal
+                // keeps no gaps.
+                stops: [
+                  {
+                    tasks: [
+                      delivered('before', on - 60000),
+                      delivered(n === 2 ? 'before' : 'after', on + 1860000),
+                    ],
+                  },
+                ],
+              },
+            },
+          };
+        }
+        if (url.pathname === summariesApi) return { json: listResponse([1, 2, 3].map(route)) };
+        pages++;
+        return { html: executionPage({}) };
+      },
+      true,
+    );
+    const job = await collect(date, `native-${date}`, 120000);
+    assert.equal(job.status, 'succeeded', JSON.stringify(job));
+    const published = (await owner.get(`/api/dsp/cortex/meal-breaks?date=${date}`)).value;
+    assert.equal(published[0].itineraryCount, 3);
+    assert.equal(published[0].mealCount, 2);
+    assert.equal(published[0].verifiedGapPairs, 1);
+    // Only the routes with a meal had their itinerary asked for, once each, and the
+    // browser loaded neither the list nor a route.
+    assert.deepEqual(requests, { [id(1)]: 1, [id(2)]: 1 });
+    assert.equal(pages, 0);
   },
 );

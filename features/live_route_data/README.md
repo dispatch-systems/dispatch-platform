@@ -11,7 +11,7 @@ through core's live readers (`core/collection/backend/readers/`), never as jobs.
   a route source (Cortex), which switches on with it. A development or preview DSP's demo leaves it
   off, as it reads a provider: switch it on to try it, with a station and Cortex connected. In
   fixture mode each read is Cortex's fixture day, its two drivers each on a work phone of their
-  own, so Routes settles a hold on each. It depends on Routes, which keeps what it reads, and on
+  own. It depends on Routes, which keeps what it reads, and on
   Cortex, which it reads.
 - **Permissions:** `live_route_data.manage`, for its settings. Only owners hold it until a role
   grants it.
@@ -50,6 +50,10 @@ through core's live readers (`core/collection/backend/readers/`), never as jobs.
     connection disabled, it goes unused, and a read taken under another revision is never kept,
     as `keep_live` checks as it writes (`connection_changed`). While the connection is disabled,
     the browser doesn't open (`connection_required`).
+  - A native read after the day's first asks Cortex only for routes something may be happening
+    on: a route the list shows finished, its driver's session ended, or not begun, and says the
+    same of as at its last read, clock aside, keeps the itinerary read then, so the read is still
+    whole. One read in six asks for every itinerary again.
   - A read that isn't whole is never kept.
 - **A day:** its first whole read empties live route data of the day before (`clear_live`) before
   it is kept (`keep_live`). Each read after is kept in place. Once the window ends, the day is
@@ -65,6 +69,16 @@ through core's live readers (`core/collection/backend/readers/`), never as jobs.
   route data until the next day starts. A stopped day reads no more, even with its Stop moved
   later: the next day starts afresh. A restart inside the window goes on with the day as it was,
   emptying nothing.
+- **Throttling:** a native read refused with HTTP 429 keeps its reader and cooldown for the
+  next attempt without opening a browser, including when that was its first native read.
+  Longer cooldowns return promptly instead of occupying a shared live-read turn; short retries
+  share a two-minute wait budget, and each throttled round of itineraries narrows the next (four
+  at a time, then two, then one) for every reader of the DSP's Cortex account on the server, a
+  job's among them, until three reads in a row meet no throttle and widen it a step. Cancelling
+  a read during that cooldown keeps its reader too. Before native requests resume, the connection
+  revision and complete current route request are checked again, including provider, service
+  area and discovery identity; a change discards the reader. Reads that meet no throttle keep
+  their parallelism, and the configured schedule is unchanged.
 - **Records:** each read in the jobs database's `live_reads` (core's), with counts and codes only.
   A read the browsers' memory turned away is tried once more within its slot, which keeps the
   retry's record once it reads, and the first try's otherwise (core's).
@@ -72,7 +86,11 @@ through core's live readers (`core/collection/backend/readers/`), never as jobs.
   counts `browser` when it opened the DSP's browser, what read the day (`routes_native`,
   `routes_signed` or `routes_signed_moved`, as a job's metrics name them; none in fixture mode), and
   why native reading fell back (`routes_native_no_key`, `_refused`, `_signed_out`, `_unavailable`
-  or `_invalid`), each as 1. A failed read keeps its error's code. The days started and stopped
+  or `_invalid`), each as 1; what throttling did to a native read: the requests Cortex
+  throttled (`throttled`) and how many itineraries its reads download at once since (`downloads`);
+  the itineraries it reused from the read before for routes the list showed settled (`reused`);
+  and those a read of every itinerary found changed though the list said the same (`unseen`),
+  each only when it happened. A failed read keeps its error's code. The days started and stopped
   are in `live_days`.
 - **Data:** none of its own: live route data and historical route data are Routes'.
 - **API, upkeep, environment:** none. Beside core's `live.*` events, it logs only

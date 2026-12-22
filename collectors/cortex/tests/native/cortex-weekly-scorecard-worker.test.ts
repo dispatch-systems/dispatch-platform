@@ -4,8 +4,10 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
+import { jobSucceeded } from '../../../../core/collection/tests/support/collect.js';
 import { fixture, until } from '../../../../core/shell/tests/support/support.js';
 import { fileContainsAny } from '../../../../core/shell/tests/support/files.js';
+import { connectCortex } from '../support/connect.js';
 
 // What only the collected rows carry, so any copy of them outside the databases shows.
 const MARKERS = ['TBA-SCORECARD-MARKER-1', 'WeeklyScorecard Marker Driver', 'QUALITY-MARKER-NOTE'];
@@ -21,8 +23,9 @@ const SATURDAYS: Record<string, string> = {
 // The real Rust driver against a staged multi-provider Cortex. Provider discovery binds
 // the tenant to its company before the overview is opened; stored addresses are reused
 // only inside that scope; when the API moves, a job finds it again; a refused dataset
-// fails the attempt for a retry; jobs start from the saved session, and sign in again
-// once it ends; and nothing collected is left outside the databases.
+// fails the attempt for a retry; jobs start from the session a sign-in saved with no browser,
+// start one where a page is needed, forget it with new credentials, and sign in again once it
+// ends; and nothing collected is left outside the databases.
 test(
   'Cortex BrowserOS collects scorecard weeks at the stored API address from the saved session, finds the address again when it moves, and leaves nothing outside the databases',
   { skip: process.env.DISPATCH_TEST_NATIVE !== '1', timeout: 300000 },
@@ -285,25 +288,7 @@ test(
     });
     t.after(f.close);
     const owner = await f.client();
-    const dsp = owner.session.dsps.find((d: any) => d.name === 'Northline Logistics');
-    await owner.select(dsp.id);
-    assert.equal(
-      (
-        await owner.post('/api/dsp/profile', {
-          name: 'Northline Logistics',
-          abbreviation: 'NLL',
-          stationCode: 'TST1',
-          timezone: 'America/Los_Angeles',
-        })
-      ).status,
-      200,
-    );
-    await owner.select(dsp.id);
-    const saved = await owner.post('/api/dsp/connections/cortex', {
-      username: 'fixture@example.test',
-      password: 'fixture-password',
-    });
-    assert.equal(saved.value.status, 'ready', saved.body);
+    const dsp = await connectCortex(owner, 'America/Los_Angeles');
     const job = async (id: string) =>
       (await owner.read('/api/dsp/weekly-scorecard/jobs')).find((j: any) => j.id === id);
     const collect = async (requestId: string, week: string) => {
@@ -371,7 +356,7 @@ test(
 
     // The next jobs read at the stored address, for the station's scope discovery kept,
     // without discovery or the overview: a week not posted yet is noted, a posted one
-    // published. Each job's new browser starts from the session its profile kept: one
+    // published. Each job starts from the session the sign-in saved, with no browser: one
     // check of the company list, then no landing page and no sign-in.
     requests.length = 0;
     const session = { ...seen };
@@ -398,13 +383,18 @@ test(
       [{ job_id: posted36, week: '2026-W36', company_id: 'company-1', active: 1 }],
     );
     assert.equal((await job(posted36)).metrics.at(-1).rows, 12);
+    assert.equal((await job(posted36)).metrics.at(-1).savedSession, 'browserless');
+    assert.equal((await job(posted36)).metrics.at(-1).memorySamples, 0);
 
     // Cortex moves its API: nothing answers at the stored address, the page names the
-    // new one, and the week is read there.
+    // new one, and the week is read there: the job's browser starts for the page, in the same
+    // attempt.
     version = 'v2';
-    await collect('week-38-again', '2026-W38');
+    const moved = await collect('week-38-again', '2026-W38');
     assert.ok(seen.overview > overviews);
     assert.match(stored().urls.at(-1)!.url, /\/performance\/api\/v2\/getData\?/);
+    assert.equal((await job(moved)).metrics.length, 1);
+    assert.equal((await job(moved)).metrics.at(-1).savedSession, 'page_needed');
 
     // A read naming another station than the kept scope's: the station is found again, and
     // the week read again for what discovery finds.
@@ -414,16 +404,25 @@ test(
     assert.equal(foreignOnce, false);
     assert.ok(seen.discovery > kept);
     assert.equal((await job(foreign)).metrics.length, 1, 'found again within the attempt');
+    assert.equal((await job(foreign)).metrics.at(-1).savedSession, 'page_needed');
 
-    // New credentials forget what discovery kept: the next job finds the station again.
+    // New credentials forget what discovery kept, and the session the old ones saved: the
+    // next job finds the station again, going on in the browser the new sign-in left, as the
+    // first job did.
     const resaved = await owner.post('/api/dsp/connections/cortex', {
       username: 'fixture@example.test',
       password: 'fixture-password',
     });
     assert.equal(resaved.value.status, 'ready', resaved.body);
     const forgotten = seen.discovery;
-    await collect('week-37-again', '2026-W37');
+    const sessions = path.join(f.root, `dsps/${dsp.id}/state/browsers/cortex-session.enc`);
+    const resavedSession = fs.readFileSync(sessions, 'utf8');
+    const renewed = await collect('week-37-again', '2026-W37');
     assert.ok(seen.discovery > forgotten);
+    assert.equal((await job(renewed)).metrics.at(-1).savedSession, undefined);
+    // Kept encrypted: neither a cookie's name nor its value reads in the file.
+    for (const needle of ['authenticated', `g${generation}x`])
+      assert.equal(resavedSession.includes(needle), false, needle);
 
     // A dataset the API refuses has no other source: the attempt fails for a retry.
     const refused = await owner.post('/api/dsp/weekly-scorecard/collect', {
@@ -457,13 +456,11 @@ test(
       });
       assert.equal(daily.status, 202, daily.body);
       const id = daily.value[0].id;
-      await until(async () => {
-        const current = (await owner.read('/api/dsp/daily-performance/jobs')).find(
-          (job: any) => job.id === id,
-        );
-        assert.notEqual(current.status, 'failed', JSON.stringify(current));
-        return current.status === 'succeeded';
-      }, 120000);
+      const finished = await jobSucceeded(owner, '/api/dsp/daily-performance/jobs', id, 120000);
+      assert.equal(
+        finished.metrics.at(-1).savedSession,
+        date === '2026-10-03' ? 'refused' : 'browserless',
+      );
       const captured = requests.filter(
         (url) => url.searchParams.get('from') === date && url.searchParams.get('to') === date,
       );
@@ -475,8 +472,9 @@ test(
     assert.ok(seen.companies >= expired.companies + 1);
     assert.equal(seen.signIns, expired.signIns + 1);
     assert.equal(seen.landing, expired.landing + 1);
+    // The datasets are read side by side, no more at once than the account's gate admits.
     assert.ok(
-      seen.dailyPeak > 6 && seen.dailyPeak <= 22,
+      seen.dailyPeak > 1 && seen.dailyPeak <= 4,
       `Daily request concurrency: ${seen.dailyPeak}`,
     );
     // A range of days is one job: every dataset read once for the whole range, its rows
@@ -488,13 +486,7 @@ test(
     });
     assert.equal(range.status, 202, range.body);
     assert.equal(range.value.length, 1);
-    await until(async () => {
-      const current = (await owner.read('/api/dsp/daily-performance/jobs')).find(
-        (job: any) => job.id === range.value[0].id,
-      );
-      assert.notEqual(current.status, 'failed', JSON.stringify(current));
-      return current.status === 'succeeded';
-    }, 120000);
+    await jobSucceeded(owner, '/api/dsp/daily-performance/jobs', range.value[0].id, 120000);
     const ranged = requests.filter((url) => /^2026-10-0[5-7]$/.test(url.searchParams.get('to')!));
     assert.equal(ranged.length, 22);
     assert.ok(

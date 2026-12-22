@@ -31,11 +31,17 @@ class DispatchTest {
 
     @Test
     fun pairsByTheCodeAndAnswersTheKey() = runTest {
-        server.enqueue(json(200, """{"key":"${"a".repeat(64)}","phone":{"id":"phone_1","name":"Dispatch"},"dsp":{"name":"Blue Heron"},"new":1}"""))
+        server.enqueue(
+            json(
+                200,
+                """{"key":"${"a".repeat(64)}","phone":{"id":"phone_1","name":"HR Line"},"dsp":{"name":"Blue Heron"},"line":{"name":"HR Line"},"new":1}""",
+            ),
+        )
         val answer = dispatch.pair(site, PairRequest("K7Q2M9XA", "+12065550100", "Pixel 8a", "0.1.0"))
         assertEquals("a".repeat(64), answer.key)
-        assertEquals(PairedPhone("phone_1", "Dispatch"), answer.phone)
+        assertEquals(PairedPhone("phone_1", "HR Line"), answer.phone)
         assertEquals("Blue Heron", answer.dsp.name)
+        assertEquals(PairedLine("HR Line"), answer.line)
         val request = server.takeRequest()
         assertEquals("POST", request.method)
         assertEquals("/api/communications/phone/pair", request.url.encodedPath)
@@ -63,7 +69,8 @@ class DispatchTest {
             json(
                 200,
                 """{"texts":[{"id":"text_1","number":"+14255550199","body":"On my way","attempt":41,
-                   "files":[{"id":"file_1","name":"door.jpg","mime":"image/jpeg","size":48213}]}]}""",
+                   "files":[{"id":"file_1","name":"door.jpg","mime":"image/jpeg","size":48213}]},
+                   {"id":"text_2","number":"+14255550198","body":"Schedule","attempt":42,"automated":true}]}""",
             ),
         )
         val health = Health(
@@ -77,7 +84,10 @@ class DispatchTest {
         )
         val outbox = dispatch.outbox(site, "k".repeat(64), health)
         assertEquals(
-            listOf(OutgoingText("text_1", "+14255550199", "On my way", 41, listOf(OutgoingFile("file_1", "door.jpg", "image/jpeg", 48213)))),
+            listOf(
+                OutgoingText("text_1", "+14255550199", "On my way", 41, listOf(OutgoingFile("file_1", "door.jpg", "image/jpeg", 48213))),
+                OutgoingText("text_2", "+14255550198", "Schedule", 42, automated = true),
+            ),
             outbox.texts,
         )
         assertNull(outbox.app)

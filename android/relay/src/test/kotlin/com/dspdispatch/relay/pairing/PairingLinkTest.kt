@@ -18,6 +18,12 @@ class PairingLinkTest {
     }
 
     @Test
+    fun namesTheDspByItsHost() {
+        assertEquals("bh.dispatch.test", PairingLink("https://bh.dispatch.test/", "K7Q2M9XA").address)
+        assertEquals("bh.localhost", PairingLink("http://bh.localhost:5180", "K7Q2M9XA").address)
+    }
+
+    @Test
     fun readsBackWhatItWrites() {
         val link = PairingLink("http://bh.localhost:5180", "K7Q2 M9XA&x")
         assertEquals(link, PairingLink.parse(link.text))

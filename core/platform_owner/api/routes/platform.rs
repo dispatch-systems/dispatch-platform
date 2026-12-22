@@ -1,11 +1,11 @@
 //! What only a platform owner sees: every DSP, the platform's health and diagnostics.
 use crate::{
-    Result, State,
+    Code, Result, State,
     accounts::Auth,
-    collection::{api::jobs::JobStatus, registry::Provider},
+    collection::registry::Provider,
     db::{Store, iso},
     ensure,
-    foundation::{config::ProviderMode, validate as v},
+    foundation::validate as v,
     manifest::{
         events::{self, PeopleChanged},
         registry,
@@ -21,7 +21,7 @@ use crate::{
         },
         mail, operations,
     },
-    tenancy::{catalog, deletion},
+    tenancy::{catalog, deletion, roles},
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -48,6 +48,11 @@ pub fn routes() -> Vec<Route> {
             set_support_visibility,
         ),
         async_post("/api/platform/dsps/{id}/code", PlatformOwner, set_code),
+        async_post(
+            "/api/platform/dsps/{id}/custom-id",
+            PlatformOwner,
+            set_custom_id,
+        ),
         read(
             "/api/platform/dsps/{id}/features",
             PlatformOwner,
@@ -125,18 +130,37 @@ fn create_dsp(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
     let mut out = json!({"dsp":dsp});
     if let Some(email) = email {
         db.platform.transaction(|| {
-            let raw = db.invite(owner, id, &email, &db.owner_role(id)?)?;
-            db.invitation_mail(owner, &email, &name, "Owner", &raw, !named)
+            let c = db.context(owner, id, roles::ACCESS)?;
+            let raw = db.invite(&c, &email, &db.owner_role(id)?)?;
+            db.invitation_mail(&c.acting, &email, &name, "Owner", &raw, !named)
         })?;
         out["invitation"] = json!({"email":email,"status":"queued"});
     }
     Ok(Reply::status(out, 201))
 }
 
-fn retry_dsp(db: &Store, _: &User, input: &Input) -> Result<Reply> {
+fn retry_dsp(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
     v::fields(&input.body, &[])?;
     let id = input.param("id");
-    db.provision(id)?;
+    let retried = db.provision(id);
+    // A retry refused before it began isn't one; one that failed again is, with its error.
+    let refused = retried
+        .as_ref()
+        .is_err_and(|error| error.is_any(&[Code::DspNotFound, Code::DspAlreadyInitialized]));
+    if !refused {
+        let failed = retried.as_ref().err().map(|error| error.code.clone());
+        db.audit_with(
+            Some(&owner.user.id),
+            Some(id),
+            "dsp.setup_retried",
+            "",
+            None,
+            &failed
+                .map(|code| vec![("error", None, Some(code))])
+                .unwrap_or_default(),
+        )?;
+    }
+    retried?;
     Reply::of(&db.find_dsp(id)?)
 }
 
@@ -252,6 +276,29 @@ async fn set_code(state: Arc<State>, input: Input, access: PlatformOwner) -> Res
     .await
 }
 
+// Gives a DSP off Production a known custom ID in place of its random one: a demo or test DSP,
+// or a Dev DSP standing in for a Production one, so the custom features its folder holds show.
+async fn set_custom_id(state: Arc<State>, input: Input, access: PlatformOwner) -> Result<Reply> {
+    change_dsp(state, input, access, false, |db, dsp, owner, b| {
+        v::fields(b, &["customId"])?;
+        let id = v::text(b, "customId", 1, 16)?.trim().to_ascii_lowercase();
+        let before = db.find_dsp(dsp)?.custom_id;
+        db.platform.transaction(|| {
+            db.audit_with(
+                Some(owner.user.id.as_str()),
+                Some(dsp),
+                "dsp.custom_id_changed",
+                &id,
+                None,
+                &[("customId", before, Some(id.clone()))],
+            )?;
+            db.set_custom_id(dsp, &id)
+        })?;
+        Ok(json!(db.find_dsp(dsp)?))
+    })
+    .await
+}
+
 fn dsp_features(db: &Store, _: &User, input: &Input) -> Result<Reply> {
     Reply::of(&db.feature_report(input.param("id"))?)
 }
@@ -311,12 +358,12 @@ async fn set_feature(state: Arc<State>, input: Input, access: PlatformOwner) -> 
             v::fields(b, &["feature", "enabled"])?;
             let feature = v::text(b, "feature", 1, 40)?.to_owned();
             let enabled = v::boolean(b, "enabled")?;
-            let result = DspFeatures::from(db.set_feature(
-                &dsp,
-                &feature,
-                enabled,
-                owner.user.id.as_str(),
-            )?);
+            let changed = if crate::accounts::browser::agent(&owner) {
+                db.set_feature_as_agent(&dsp, &feature, enabled, owner.user.id.as_str())?
+            } else {
+                db.set_feature(&dsp, &feature, enabled, owner.user.id.as_str())?
+            };
+            let result = DspFeatures::from(changed);
             let mut cancelled = Vec::new();
             // Each collection's owning feature stops only its own jobs.
             for provider in Provider::all() {
@@ -418,28 +465,14 @@ fn discard_mail(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
 }
 fn health(db: &Store, owner: &User, _: &Input) -> Result<Reply> {
     let state = owner.state;
-    let counts = db
-        .jobs
-        .query_as::<(JobStatus, u32)>("SELECT status,count(*) n FROM jobs GROUP BY status", [])?
-        .into_iter()
-        .collect();
     Reply::of(&PlatformHealth {
-        environment: db.config.environment,
         release: db.config.release.clone(),
-        jobs: counts,
         browsers: BrowserHealth {
             active: state.browsers.active(),
             capacity: db.config.browser_capacity,
             memory: state.browsers.admission(),
         },
-        dsps: db.platform.count("SELECT count(*) FROM dsps", [])?,
-        email: db.config.mail_available(),
         mail: mail::health(db, state)?,
-        provider_mode: if db.config.fixture {
-            ProviderMode::Fixture
-        } else {
-            ProviderMode::Native
-        },
     })
 }
 

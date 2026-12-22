@@ -4,7 +4,10 @@
 //! its bytes sent only once someone plays it, and kept an hour (`FETCHED_MS`). The bytes
 //! themselves are `phone::files`'.
 use super::{devices::ONLINE_MS, next_change};
-use crate::backend::phone::model::{FETCH_WAIT_MS, File};
+use crate::backend::{
+    lines::On,
+    phone::model::{FETCH_WAIT_MS, File},
+};
 use dispatch_core::{
     Error, Result,
     db::{Db, Store, migrations::add_column, n, s},
@@ -56,6 +59,9 @@ pub struct StoredFile {
     pub preview_sha256: Option<String>,
     pub text_id: Option<String>,
     pub added_by: Option<String>,
+    /// The line of the phone its text went through, by its feature's name: none for Dispatch
+    /// Phone's own, and for one added for a text not sent yet.
+    pub line: Option<String>,
 }
 
 /// What the phone side keeps of the texts' pictures and files.
@@ -95,11 +101,12 @@ pub trait FileStore {
     fn phones_wanted(&self, dsp: &str, device: &str, since: i64) -> Result<Vec<String>>;
     /// Notes the phone was told of the videos `ids` at `at`.
     fn phones_handed(&self, dsp: &str, ids: &[String], at: i64) -> Result<()>;
-    /// Whether the bytes of any video kept on its phone came before `before`.
-    fn phones_fetched_before(&self, dsp: &str, before: i64) -> Result<bool>;
-    /// Lets go of the bytes of the videos kept on their phone that came before `before`, which
-    /// upkeep then lets go of once no file keeps them. Answers the texts they're of.
-    fn phones_let_go_fetched(&self, dsp: &str, before: i64) -> Result<Vec<String>>;
+    /// Whether the bytes of any video kept on its phone, of a line `on`, came before `before`.
+    fn phones_fetched_before(&self, dsp: &str, on: &On, before: i64) -> Result<bool>;
+    /// Lets go of the bytes of the videos kept on their phone, of a line `on`, that came before
+    /// `before`, which upkeep then lets go of once no file keeps them. Answers the texts they're
+    /// of.
+    fn phones_let_go_fetched(&self, dsp: &str, on: &On, before: i64) -> Result<Vec<String>>;
     /// Keeps a picture someone added for a text not sent yet.
     fn phones_add_file(
         &self,
@@ -215,13 +222,7 @@ impl FileStore for Store {
     fn phones_wanted(&self, dsp: &str, device: &str, since: i64) -> Result<Vec<String>> {
         Ok(self
             .dsp(dsp)?
-            .all(
-                "SELECT f.id FROM phones_files f JOIN phones_texts t ON t.id=f.text_id \
-                 WHERE t.device_id=? AND f.on_phone=1 AND f.sha256 IS NULL \
-                 AND f.gone_at IS NULL AND f.wanted_at>=? \
-                 AND f.wanted_at>coalesce(f.handed_at,0) ORDER BY f.wanted_at,f.id",
-                params![device, since],
-            )?
+            .all(WANTED, params![device, since])?
             .iter()
             .map(|row| s(row, "id").to_owned())
             .collect())
@@ -233,20 +234,23 @@ impl FileStore for Store {
         )?;
         Ok(())
     }
-    fn phones_fetched_before(&self, dsp: &str, before: i64) -> Result<bool> {
+    fn phones_fetched_before(&self, dsp: &str, on: &On, before: i64) -> Result<bool> {
         Ok(self.dsp(dsp)?.count(
-            "SELECT count(*) FROM phones_files WHERE on_phone=1 AND fetched_at<?",
-            [before],
+            &format!("SELECT count(*) FROM phones_files WHERE {}", fetched()),
+            params![before, on.json()],
         )? > 0)
     }
-    fn phones_let_go_fetched(&self, dsp: &str, before: i64) -> Result<Vec<String>> {
+    fn phones_let_go_fetched(&self, dsp: &str, on: &On, before: i64) -> Result<Vec<String>> {
         let db = self.dsp(dsp)?;
         db.transaction(|| {
             let texts: Vec<String> = db
                 .all(
-                    "UPDATE phones_files SET sha256=NULL, fetched_at=NULL \
-                     WHERE on_phone=1 AND fetched_at<? RETURNING text_id",
-                    [before],
+                    &format!(
+                        "UPDATE phones_files SET sha256=NULL, fetched_at=NULL WHERE {} \
+                         RETURNING text_id",
+                        fetched()
+                    ),
+                    params![before, on.json()],
                 )?
                 .iter()
                 .map(|row| s(row, "text_id").to_owned())
@@ -284,12 +288,18 @@ impl FileStore for Store {
     fn phones_file(&self, dsp: &str, id: &str) -> Result<Option<StoredFile>> {
         let db = self.dsp(dsp)?;
         Ok(db
-            .one("SELECT * FROM phones_files WHERE id=?", [id])?
+            .one(
+                "SELECT f.*,d.line FROM phones_files f \
+                 LEFT JOIN phones_texts t ON t.id=f.text_id \
+                 LEFT JOIN phones_devices d ON d.id=t.device_id WHERE f.id=?",
+                [id],
+            )?
             .map(|row| StoredFile {
                 file: file_of(&row),
                 preview_sha256: row["preview_sha256"].as_str().map(str::to_owned),
                 text_id: row["text_id"].as_str().map(str::to_owned),
                 added_by: row["added_by"].as_str().map(str::to_owned),
+                line: row["line"].as_str().map(str::to_owned),
             }))
     }
     fn phones_files_of(&self, dsp: &str, texts: &[String]) -> Result<HashMap<String, Vec<File>>> {
@@ -350,6 +360,24 @@ impl FileStore for Store {
     }
 }
 
+/// The videos kept on the phone `?1` asked for since `?2` and not handed to it since, the longest
+/// asked for first: found by when they were asked for (`phones_files_wanted`), each one's text
+/// read for its phone, so a phone's history is never walked.
+const WANTED: &str = "SELECT f.id FROM phones_files f \
+    WHERE f.on_phone=1 AND f.sha256 IS NULL AND f.gone_at IS NULL AND f.wanted_at>=?2 \
+    AND f.wanted_at>coalesce(f.handed_at,0) \
+    AND (SELECT t.device_id FROM phones_texts t WHERE t.id=f.text_id)=?1 \
+    ORDER BY f.wanted_at,f.id";
+/// SQL that holds for a video kept on its phone whose bytes came before `?1`, of a phone of a line
+/// `On::json` binds as `?2`: found by when they came (`phones_files_fetched`), each one's text
+/// read for its phone's line.
+fn fetched() -> String {
+    format!(
+        "on_phone=1 AND fetched_at<?1 AND EXISTS (SELECT 1 FROM phones_texts t \
+         JOIN phones_devices d ON d.id=t.device_id WHERE t.id=phones_files.text_id AND {})",
+        On::includes("d.line", 2)
+    )
+}
 /// A file from its row.
 fn file_of(row: &Value) -> File {
     File {

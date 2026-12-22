@@ -2,7 +2,6 @@
 //! it, those it offboarded among them, each row kept as Amazon sent it beside the fields read
 //! from it, and the photos the DSP lacked. Every field is untrusted input, bounded here.
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chrono::NaiveDate;
 use dispatch_core::{Error, Result, ensure, foundation::crypto::sha, foundation::validate::token};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -43,8 +42,7 @@ impl Request {
         if !Self::is(value) {
             return Ok(None);
         }
-        let request: Self =
-            serde_json::from_value(value.clone()).map_err(|_| Error::new("invalid_input", 400))?;
+        let request: Self = dispatch_core::foundation::wire::request(value)?;
         request.validate()?;
         Ok(Some(request))
     }
@@ -127,7 +125,7 @@ impl Associate {
             roles: list("roles"),
             qualifications: list("qualifications"),
             license_expires: text("driver_license_expiration_date", 10)
-                .filter(|day| NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok()),
+                .filter(|day| dispatch_core::foundation::clock::date(day).is_ok()),
             photo: text("photo_url", 2048).filter(|path| photo_address(path)),
             transporter_id,
             row,
@@ -172,6 +170,10 @@ pub struct KeptPhotos {
     /// Photos due a refresh, by address, with the ETag each was served under: one is
     /// downloaded only if Amazon changed it since.
     pub versions: BTreeMap<String, String>,
+    /// Addresses Amazon lately served no photo at, its placeholder or a refusal: none is asked
+    /// for.
+    #[serde(default)]
+    pub unserved: BTreeSet<String>,
 }
 
 /// What a photo's bytes are. S3 serves Amazon's photos with no type of their own, so it is
@@ -300,6 +302,9 @@ pub struct Capture {
     pub photos: Vec<Photo>,
     /// Photos due a refresh that Amazon said it hadn't changed, by address: they stand anew.
     pub photos_unchanged: Vec<String>,
+    /// Addresses Amazon served no photo at, its placeholder or a refusal, by address.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub photos_unserved: Vec<String>,
     /// Photos it lacks still, left for the next collection.
     pub photos_waiting: usize,
 }
@@ -350,7 +355,7 @@ impl Capture {
                 502,
             )?;
         }
-        for address in &self.photos_unchanged {
+        for address in self.photos_unchanged.iter().chain(&self.photos_unserved) {
             ensure(
                 addresses.contains(address.as_str()) && photos.insert(address.as_str()),
                 "associates_capture_invalid",

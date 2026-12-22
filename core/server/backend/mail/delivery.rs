@@ -9,15 +9,19 @@ use serde_json::json;
 use std::{sync::Arc, time::Duration};
 /// Messages sent per look at the outbox.
 const BATCH: usize = 5;
+/// The ticks between two write turns taken with nothing due, to discard what no longer stands:
+/// a minute's worth.
+const TIDY: u32 = 12;
 pub async fn mailer(state: Arc<State>, mut stop: tokio::sync::watch::Receiver<bool>) {
     // The tick brings retries that have come due; a request that queues mail wakes it at once.
     let mut timer = tokio::time::interval(Duration::from_secs(5));
     let mut transport = None;
+    let mut ticks = 0;
     loop {
-        tokio::select! {
+        let woken = tokio::select! {
             _ = crate::cancelled(&mut stop) => break,
-            _ = timer.tick() => {}
-            _ = state.mail_wake.notified() => {}
+            _ = timer.tick() => false,
+            _ = state.mail_wake.notified() => true,
         };
         if !state.config.mail_available() {
             continue;
@@ -41,6 +45,14 @@ pub async fn mailer(state: Arc<State>, mut stop: tokio::sync::watch::Receiver<bo
                     );
                     continue;
                 }
+            }
+        }
+        // A tick only looks, under the lock reads share, and takes its write turn when mail is
+        // due or the outbox is to be tidied.
+        if !woken {
+            ticks += 1;
+            if ticks % TIDY != 0 && !state.read(super::any_due).await.unwrap_or(true) {
+                continue;
             }
         }
         let pending = state.run_bookkeeping(|db| super::due(db, BATCH)).await;
@@ -199,17 +211,32 @@ fn deliver(
             message::{MultiPart, SinglePart},
         };
         let error = || Error::new("email_delivery_failed", 503);
-        let message = lettre::Message::builder()
-            .from(
-                config
-                    .mail_from
-                    .as_deref()
-                    .ok_or_else(error)?
-                    .parse()
-                    .map_err(|_| error())?,
-            )
+        // An owner's own message names who it comes from, at what address, and where an answer
+        // goes (`Envelope`); every other comes from the one address automated email does.
+        let from: lettre::message::Mailbox = match value["from"].as_str() {
+            Some(address) => lettre::message::Mailbox::new(
+                value["fromName"].as_str().map(str::to_owned),
+                address.parse().map_err(|_| error())?,
+            ),
+            None => config
+                .mail_from
+                .as_deref()
+                .ok_or_else(error)?
+                .parse()
+                .map_err(|_| error())?,
+        };
+        let mut message = lettre::Message::builder()
+            .from(from)
             .to(s(&value, "to").parse().map_err(|_| error())?)
             .subject(s(&value, "subject"));
+        if let Some(reply_to) = value["replyTo"].as_str() {
+            message = message.reply_to(reply_to.parse().map_err(|_| error())?);
+        }
+        if let Some(answered) = value["headers"]["In-Reply-To"].as_str() {
+            message = message
+                .in_reply_to(answered.to_owned())
+                .references(answered.to_owned());
+        }
         let message = if let Some(html) = value["html"].as_str() {
             message.multipart(
                 MultiPart::alternative()

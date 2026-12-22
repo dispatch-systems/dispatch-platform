@@ -19,6 +19,8 @@ export function collectionAffects(url: string, changes: readonly CollectionChang
 export function mutationAffects(mutation: string, url: string) {
   const write = path(mutation);
   if (write === '/api/session/dsp' || write.startsWith('/api/auth/')) return false;
+  // A member's preferences are in their view alone, which no read holds.
+  if (write.startsWith('/api/dsp/preferences/')) return false;
   const rules = cacheRules();
   const said = rules.map((owner) => owner.write?.(write, url));
   if (said.includes(true)) return true;

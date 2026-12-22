@@ -28,41 +28,46 @@ Adding a slot, which `dispatchdev new slot <name>` writes as far as step 3:
 
 Every field of `Feature`, as `feature.rs` fills it.
 
-| Slot                       | Module         | What it adds                                                                                                                                 |
-| -------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`                     | `mod.rs`       | Its directory's name, which its switch, permissions and audit actions begin with.                                                            |
-| `place`                    | `mod.rs`       | Where it sits among the features: its pages in the sidebar, its switch on the DSPs page, its section on the role sheet.                      |
-| `depends_on`               | `mod.rs`       | The features and collectors it uses beyond those whose collections it keeps; its code may reach only these, core and itself.                 |
-| `switch`                   | `switches`     | Whether every DSP has it (`mandatory`) or the platform owner switches it per DSP (`optional`), with the connections it requires.             |
-| `subfeatures`              | `switches`     | The parts of its page switched on their own: its tabs (`tab`) and any other part (`sub`), each with the permissions it owns.                 |
-| `permissions`              | `permissions`  | What a DSP's roles may grant, on the role sheet under its name: `perm`, with what each implies, sits under or lets its holder do.            |
-| `routes`                   | `mod.rs`       | Its endpoints, each with its path and access, which the server checks before a handler runs; listed in its `tests/api/routes.txt`.           |
-| `env`                      | `env`          | The server's environment variables it reads with `config.setting`, in groups that go together; part of a group refuses to start.             |
-| `settings`                 | `settings`     | Its sections of a DSP's Settings, each of fields saved together, which Settings draws and core keeps: `settings::read` reads them.           |
-| `keeps`                    | `keeping`      | The collections it keeps: for each, what a run needs, how what it brings is stored, what a schedule of it queues and who sets it (`Keeper`). |
-| `schedule_aliases`         | `keeping`      | A name a schedule collects by that reads one of its collections another way, as Routes' Today so far, offered as its rules' choice.          |
-| `live`                     | `mod.rs`       | The permissions that may follow its collections' progress through the collection updates the dashboard waits on.                             |
-| `live_readers`             | `live_readers` | What it reads from a provider for each DSP every few minutes, on a schedule each DSP sets, within the server rather than as jobs.            |
-| `migrations`               | `storage`      | What it adds to a database it keeps whole: that database's one list.                                                                         |
-| `own_migrations`           | `storage`      | What it adds to a database other owners add to, numbered by the feature from 1 and recorded under its name.                                  |
-| `retired_migrations`       | `storage`      | The ledger of a database it no longer opens, kept so its retired storage can be read during an import.                                       |
-| `retired_identifiers`      | `retirement`   | Identifiers it renamed, migrated at startup and refused by current readers.                                                                  |
-| `retired_schedule_aliases` | `retirement`   | Schedule names it no longer keeps, each split as a DSP opens into a rule of each collection that replaces it, timed as it was.               |
-| `upgrade_storage`          | `retirement`   | An import of its storage from before, run before a collector's storage is opened.                                                            |
-| `tables`                   | `storage`      | The tables it keeps, by database, which no other owner's code runs SQL on.                                                                   |
-| `domains`                  | `caching`      | The kinds of data its reviewed writes change, for the read cache.                                                                            |
-| `cached`                   | `caching`      | What evicts the reads it caches, and any other owner's read its data feeds.                                                                  |
-| `maintenance`              | `upkeep`       | Work the scheduler runs for it, each task at its own interval.                                                                               |
-| `audit`                    | `audit`        | How its actions read in the activity log: the areas they are listed under, the kinds of record they name, and today's names.                 |
-| `demo`                     | `commands`     | What fills a new DSP with its demo data, for the development seed and Diagnostics' test DSPs.                                                |
-| `commands`                 | `commands`     | Its operator commands of the binary, every one whose name begins with its prefix.                                                            |
-| `dsp_connection`           | `mod.rs`       | Whether it adds one of the DSP's own accounts to Settings' DSP Connections, as a collector's connection is.                                  |
-| `people`                   | `people/`      | Who its data names, for the feature that tells people apart: a `People` for each kind of data, with what else it knows of them.              |
-| `integrations`             | `integrations` | What it does through another feature's connection, starting on or off in each of its accounts, and clears of one forgotten.                  |
-| `exposes`                  | `exposes`      | What it offers every other feature, each through a contract; one feature at most offers each.                                                |
-| `on`                       | `events`       | What it does when something happens for a DSP: a collection succeeding, the DSP's people changing, or another feature's event.               |
-| `deleting`                 | `deleting`     | What it lets go of as a DSP is deleted: what the DSP connected through it, its rows outside the DSP's folder, and what it holds in memory.   |
-| `page_sources`             | `page_sources` | The outside addresses its pages show images from or call, which the dashboard's Content-Security-Policy allows beside its own.               |
+| Slot                       | Module            | What it adds                                                                                                                                 |
+| -------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                     | `mod.rs`          | Its directory's name, prefixed with its owner's custom ID for a custom feature, which its switch, permissions and audit actions begin with.  |
+| `owner`                    | `mod.rs`          | The custom ID of the DSP a custom feature's folder names, never its short code; none for a shared feature.                                   |
+| `place`                    | `mod.rs`          | Where it sits among the features: its pages in the sidebar, its switch on the DSPs page, its section on the role sheet.                      |
+| `depends_on`               | `mod.rs`          | The features and collectors it uses beyond those whose collections it keeps; its code may reach only these, core and itself.                 |
+| `switch`                   | `switches`        | Whether every DSP has it (`mandatory`) or the platform owner switches it per DSP (`optional`), with the connections it requires.             |
+| `subfeatures`              | `switches`        | The parts of its page switched on their own: its tabs (`tab`) and any other part (`sub`), each with the permissions it owns.                 |
+| `permissions`              | `permissions`     | What a DSP's roles may grant, on the role sheet under its name: `perm`, with what each implies, sits under or lets its holder do.            |
+| `routes`                   | `mod.rs`          | Its endpoints, each with its path and access, which the server checks before a handler runs; listed in its `tests/api/routes.txt`.           |
+| `env`                      | `env`             | The server's environment variables it reads with `config.setting`, in groups that go together; part of a group refuses to start.             |
+| `settings`                 | `settings`        | Its sections of a DSP's Settings, each of fields saved together, which Settings draws and core keeps: `settings::read` reads them.           |
+| `settings_keys`            | `settings`        | Raw DSP setting keys with accepted aliases, normalized within the declaring feature's tenant scope.                                          |
+| `keeps`                    | `keeping`         | The collections it keeps: for each, what a run needs, how what it brings is stored, what a schedule of it queues and who sets it (`Keeper`). |
+| `schedule_aliases`         | `keeping`         | A name a schedule collects by that reads one of its collections another way, as Routes' Today so far, offered as its rules' choice.          |
+| `live`                     | `mod.rs`          | The permissions that may follow its collections' progress through the collection updates the dashboard waits on.                             |
+| `live_readers`             | `live_readers`    | What it reads from a provider for each DSP every few minutes, on a schedule each DSP sets, within the server rather than as jobs.            |
+| `migrations`               | `storage`         | What it adds to a database it keeps whole: that database's one list.                                                                         |
+| `own_migrations`           | `storage`         | What it adds to a database other owners add to, numbered by the feature from 1 and recorded under its name.                                  |
+| `migration_aliases`        | `storage`         | Other owner names its immutable migration receipts may use. Lookup accepts them; new receipts use the current feature name.                  |
+| `retired_migrations`       | `storage`         | The ledger of a database it no longer opens, kept so its retired storage can be read during an import.                                       |
+| `retired_identifiers`      | `retirement`      | Identifiers it renamed, migrated at startup and refused by current readers.                                                                  |
+| `retired_schedule_aliases` | `retirement`      | Schedule names it no longer keeps, each split as a DSP opens into a rule of each collection that replaces it, timed as it was.               |
+| `tables`                   | `storage`         | The tables it keeps, by database, which no other owner's code runs SQL on.                                                                   |
+| `domains`                  | `caching`         | The kinds of data its reviewed writes change, for the read cache.                                                                            |
+| `cached`                   | `caching`         | What evicts the reads it caches, and any other owner's read its data feeds.                                                                  |
+| `maintenance`              | `upkeep`          | Platform-wide upkeep, each task at its own interval; unavailable to custom features.                                                         |
+| `dsp_maintenance`          | `dsp_maintenance` | Upkeep run separately for each active DSP with the feature enabled, restricted to its owner for a custom feature.                            |
+| `audit`                    | `audit`           | How its actions read in the activity log: the areas they are listed under, the kinds of record they name, and today's names.                 |
+| `demo`                     | `commands`        | What fills a new DSP with its demo data, for the development seed and Diagnostics' test DSPs.                                                |
+| `commands`                 | `commands`        | Its operator commands of the binary, every one whose name begins with its prefix.                                                            |
+| `dsp_connection`           | `mod.rs`          | Whether it adds one of the DSP's own accounts to Settings' DSP Connections, as a collector's connection is.                                  |
+| `people`                   | `people/`         | Who its data names, for the feature that tells people apart: a `People` for each kind of data, with what else it knows of them.              |
+| `integrations`             | `integrations`    | What it does through another feature's connection, starting on or off in each of its accounts, and clears of one forgotten.                  |
+| `integration_events`       | `integrations`    | A connection's globally subscribed base events; custom integrations may reuse these and shared integrations' subscriptions only.             |
+| `exposes`                  | `exposes`         | What it offers every other feature, each through a contract; one feature at most offers each.                                                |
+| `on`                       | `events`          | What it does when something happens for a DSP: a collection succeeding, the DSP's people changing, or another feature's event.               |
+| `deleting`                 | `deleting`        | What it lets go of outside a DSP's folder as the DSP is deleted, its connections and memory included, or as one of its people's accounts is. |
+| `page_sources`             | `page_sources`    | The outside addresses its pages show images from or call, which the dashboard's Content-Security-Policy allows beside its own.               |
+| `preferences`              | `preferences`     | What each member arranges for themselves in a DSP, kept a revision at a time, as the order of its sidebar: each value's shape and upgrades.  |
 
 `collectors.rs` holds what a collector declares instead, `Collector`, and `agents.rs` the one
 piece outside the features that lets outside agents use Dispatch, `Agents`.
@@ -134,16 +139,26 @@ people: &[&backend::people::PEOPLE],
 - **People it can reach, not employs** (`.contacts_only()`): being on its list never keeps
   someone from having left, and someone only such lists know works in the office. One person
   may hold several of its IDs, and one it no longer names sits idle.
+- **Contacts it keeps private** (`.private_contacts()`): its email addresses and phone numbers
+  match people but are never shown with them, as a member's sign-in address, which only those
+  who manage the DSP's team see.
+- **Names its people wrote themselves** (`.self_named()`): a name alone joins them to nobody,
+  as anyone may write any name; a contact only the two share still does, and Driver Match asks
+  about the rest.
+- **The DSP's members** (`people::MEMBERS`): core's own source, each member by their account;
+  any feature finds the person a member is with `Everyone::holding(MEMBERS, user)`. A login is
+  optional: a driver without one isn't counted as missing it.
 
 A kind is read while its feature is on, and every ID it names gets a person after each
 collection; a feature whose people may gain new IDs outside a collection, as a chat
 workspace's members do, publishes `events::PeopleChanged` once they're kept. The app's people
 test runs every connection's queries against a new DSP, so a connection is tried without a test
 of its own. `dispatchdev generate` writes the kinds and sources to TypeScript in
-`api/generated/`: each kind with its label, unit and icon, in their order, then the sources and
+`api/generated/`: each kind with its label, unit and icon, in their order, then the sources (each
+optional or not) and
 the titles a person may be given (`people-data.ts`, which imports the icons from lucide-react),
-loaded only by the lists of people; and the features whose data names people, by their switches
-(`people-features.ts`), small enough for a frontend manifest to ask whether a DSP has one on.
+loaded only by the lists of people; and the features whose data names people besides the DSP's own
+members, by their switches (`people-features.ts`), small enough for a frontend manifest to ask whether a DSP has one on.
 
 The other way round, any feature that shows people or uses what is known of them asks the
 directory (`people/directory.rs`), a contract the feature that tells people apart exposes. Each
@@ -239,6 +254,29 @@ that feature is on for the DSP, and returns once each has done its work; a featu
 failures. The registry refuses two types under one name, and a feature hearing one twice.
 `dispatchdev list events` lists every event a feature hears, with who hears it.
 
+### Upkeep
+
+`maintenance` runs platform-wide work. Custom features instead declare `dsp_maintenance`:
+
+```rust
+dsp_maintenance: &[DspMaintenance {
+    every: Duration::from_secs(60 * 60),
+    run: backend::maintenance::catch_up,
+}],
+
+pub fn catch_up(state: Arc<State>, dsp: String, due: bool) -> Upkeep {
+    Box::pin(async move { /* work for this DSP */ })
+}
+```
+
+The scheduler offers each task every minute, with `due` true when its interval has passed.
+One pass per declaration runs at a time. It visits only active DSPs in this backend's
+environment with the feature enabled, and a custom feature only its owner. Each DSP is checked
+again before its callback starts. Visibility does not stop background work. A callback logs
+its own failures and uses `state.run_serving(dsp, domain, ...)` for writes, checking the feature
+again in that turn after awaiting outside work. Startup refuses a custom feature declaring
+platform-wide `maintenance`.
+
 ### Live readers
 
 What a feature reads from a provider for each DSP every few minutes, on a schedule each DSP
@@ -325,21 +363,22 @@ them is `core/shell/frontend/runtime/slots/`, one module per slot, gathered by `
 | `name`                   | `installed`    | The owner's directory name, as its switch is.                                                                                                                                                                                                                                                                                                     |
 | `routes`                 | `pages`        | Its pages, inside a DSP or outside, in sidebar order; which one a DSP opens on (`landing`) or draws Settings (`hostsSettings`); a count by a page's name (`badge`), the item it is under (`parent`): a page, which it highlights, or a sidebar of pages, which lists it, the addresses it was once at (`formerly`), filling the window (`fills`). |
 | `sidebars`               | `pages`        | Its sidebars of pages: each an item of the app's sidebar, where its own page is or else its first, that slides in the list of the pages under it, any owner's, keeping the page open; the shell draws the list unless the sidebar draws its own (`draw`), as Settings does, listing a feature's page under Features (`parent: 'settings'`).       |
-| `icon`                   | `pages`        | Its icon where none of its pages shows one, as for its page of a DSP's Settings when it has no page in the sidebar.                                                                                                                                                                                                                               |
+| `icon`                   | `pages`        | Its icon where none of its pages shows one, as for its switch on the DSPs page and its page of a DSP's Settings when it has no page in the sidebar.                                                                                                                                                                                               |
 | `dspSetup`               | `pages`        | Who may save a DSP's profile, and the route that saves it; opening a DSP that has none asks them for it.                                                                                                                                                                                                                                          |
 | `movedToSettings`        | `pages`        | Its DSP pages that are pages of Settings now, each with the page of Settings it is: a link to one opens there, with its query.                                                                                                                                                                                                                    |
 | `settingsSections`       | `settings`     | The components of its custom sections of a DSP's Settings, by the section's id, as its backend declares them `custom`.                                                                                                                                                                                                                            |
-| `pageTabs`               | `page-tabs`    | Its tabs on another feature's page: a page with tabs draws them among its own, the app above any other.                                                                                                                                                                                                                                           |
+| `pageTabs`               | `page-tabs`    | Its tabs on another feature's page: a page with tabs draws them among its own, the app above any other. One with `useLink` is a link that opens an outside address in a new browser tab.                                                                                                                                                          |
 | `connectionCard`         | `connections`  | A collector's card on a DSP's Connections page.                                                                                                                                                                                                                                                                                                   |
 | `connectionPieces`       | `connections`  | Its cards on a DSP's Connections page, beside the collectors': one of the DSP's accounts, or the member's own.                                                                                                                                                                                                                                    |
 | `connectionSections`     | `connections`  | Its sections of a connection's settings, its own or another owner's.                                                                                                                                                                                                                                                                              |
 | `connectionIntegrations` | `integrations` | What it does through other owners' connections, as its card in the connection's settings says it, with its switch.                                                                                                                                                                                                                                |
 | `accountActions`         | `account`      | Its actions on the account menu, beside Source code and Sign out.                                                                                                                                                                                                                                                                                 |
 | `watchers`               | `watchers`     | What it keeps running on every DSP page for the person, drawing nothing or a banner atop the page: a component the shell mounts while the DSP has it and `visible` allows, whatever page is open, loading its code once online. One that fails stops alone, logged by its id, until the next DSP, or the next page load if its code didn't load.  |
+| `widgets`                | `widgets`      | Its widgets for each member's Home page: each with an id kept for good (`formerly` for those it had), the sizes in cells it draws, from one cell to the grid, the first the one it is added at, which resizing it snaps between, and who sees it. It is drawn with its columns and rows, from the widget kit (`core/shell/README.md`, Widgets).   |
 | `cache`                  | `api`          | How the response cache treats its reads: which hold collected data, change with jobs or connections, or change with its writes.                                                                                                                                                                                                                   |
 | `longPolls`              | `api`          | Its reads that wait for a change before they answer.                                                                                                                                                                                                                                                                                              |
 | `replies`                | `api`          | How the API client checks the replies of its routes, loaded apart from the first page.                                                                                                                                                                                                                                                            |
 | `errors`                 | `api`          | What its error codes say, for a code something outside its own screens raises.                                                                                                                                                                                                                                                                    |
 | `scheduleIssues`         | `api`          | Why a schedule of its collections waits, by the code it last stopped on.                                                                                                                                                                                                                                                                          |
 | `collected`              | `collected`    | What each collection it keeps collects, by the collection's name: its kinds of record and their fields, each with a made-up value, the count of the latest successful run that counts each kind, what a run reads, does, skips and doesn't keep. Settings' Collectors page loads it under the collection; `new feature --keeps` writes one.       |
-| `platformSlots`          | `platform`     | What it puts in the platform owner's slots: its switch's icon, its audit wording, how Diagnostics words its runs, its mail kinds.                                                                                                                                                                                                                 |
+| `platformSlots`          | `platform`     | What it puts in the platform owner's slots: its audit wording, how Diagnostics words its runs, its mail kinds.                                                                                                                                                                                                                                    |

@@ -1,10 +1,14 @@
 //! The built dashboard, loaded once and served from memory.
-use crate::{Error, Result, State, ensure, foundation::crypto};
+use crate::{
+    Error, Result, State, ensure,
+    foundation::{config::Environment, crypto},
+};
 use axum::{
     body::Body,
     http::{HeaderMap, Method, StatusCode},
     response::Response,
 };
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -37,7 +41,109 @@ impl Representation {
         }
     }
 }
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrivateAsset {
+    owner: Option<String>,
+    #[serde(default)]
+    platform: bool,
+    feature: Option<String>,
+    #[serde(default)]
+    styles: Vec<String>,
+}
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Audience {
+    /// The custom ID of the DSP whose address the request came to, for a member who may open it.
+    pub owner: Option<String>,
+    pub platform: bool,
+}
+impl Audience {
+    pub fn sees(&self, owner: Option<&str>) -> bool {
+        owner.is_none() || self.platform || owner == self.owner.as_deref()
+    }
+}
+
+pub(crate) async fn audience(
+    state: &std::sync::Arc<State>,
+    parts: &axum::http::request::Parts,
+) -> Audience {
+    // Only a custom feature's own files, and the outside sources its pages load, depend on who
+    // asks: any other request answers alike for everyone, with no turn at the database, so
+    // health and the dashboard's own files never wait on a write.
+    if !crate::manifest::registry()
+        .page_sources()
+        .any(|(feature, _)| feature.owner.is_some())
+        && !state
+            .assets
+            .get(parts.uri.path())
+            .is_some_and(|asset| asset.private.is_some())
+    {
+        return Audience::default();
+    }
+    let mut probe = axum::http::Request::new(());
+    // Authenticate as an asset read, including MFA, even when the original route is the
+    // session/security API. Those routes' own exemptions must not reveal private sources.
+    *probe.method_mut() = axum::http::Method::GET;
+    *probe.uri_mut() = axum::http::Uri::from_static("/assets/");
+    *probe.headers_mut() = parts.headers.clone();
+    *probe.extensions_mut() = parts.extensions.clone();
+    probe
+        .extensions_mut()
+        .insert(crate::foundation::observability::RequestTrace::default());
+    let (parts, _) = probe.into_parts();
+    let Ok(input) = super::middleware::head(state, &parts, "/assets/*") else {
+        return Audience::default();
+    };
+    state
+        .read(move |db| {
+            use super::route::Grant;
+            let auth = super::route::Session.authorize(db, &input)?;
+            let owner = if let crate::foundation::config::Site::Dsp(code) = &input.site {
+                if let Some(dsp) = db.dsp_at(code)?
+                    && db.may(
+                        &auth.user.id,
+                        &input.site,
+                        &dsp.id,
+                        crate::tenancy::roles::ACCESS,
+                    )?
+                {
+                    dsp.custom_id
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            Ok(Audience {
+                owner,
+                platform: auth.user.platform_owner,
+            })
+        })
+        .await
+        .unwrap_or_default()
+}
+
+pub fn custom_frontend(state: &State, name: &str) -> Option<(String, Vec<String>)> {
+    state
+        .assets
+        .iter()
+        .find_map(|(url, asset)| {
+            asset
+                .private
+                .as_ref()
+                .filter(|private| private.feature.as_deref() == Some(name))
+                .map(|private| (url.clone(), private.styles.clone()))
+        })
+        .or_else(|| {
+            state
+                .config
+                .development
+                .then(|| (format!("/custom/{name}.js"), Vec::new()))
+        })
+}
+
 pub struct Asset {
+    private: Option<PrivateAsset>,
     identity: Representation,
     compressed: Vec<Representation>,
     mime: &'static str,
@@ -45,7 +151,11 @@ pub struct Asset {
 }
 // Artifacts are immutable for the process lifetime. Deployment restarts the core.
 // Load once so both GET and HEAD need no filesystem work on the request path.
-pub fn assets(root: &std::path::Path, release: &str) -> Result<HashMap<String, Asset>> {
+pub fn assets(
+    root: &std::path::Path,
+    release: &str,
+    environment: Environment,
+) -> Result<HashMap<String, Asset>> {
     // The service worker serves the pages of the address it's at and below: it's at the root.
     let mut files = vec![
         ("/".to_owned(), root.join("index.html")),
@@ -66,6 +176,12 @@ pub fn assets(root: &std::path::Path, release: &str) -> Result<HashMap<String, A
             }
         }
     }
+    let manifest = root.join("private-assets.json");
+    let mut private: HashMap<String, PrivateAsset> = if manifest.is_file() {
+        serde_json::from_slice(&std::fs::read(manifest)?)?
+    } else {
+        HashMap::new()
+    };
     let mut result = HashMap::new();
     let mut size = 0;
     for (route, file) in files {
@@ -78,7 +194,12 @@ pub fn assets(root: &std::path::Path, release: &str) -> Result<HashMap<String, A
         }
         let mut bytes = std::fs::read(&file)?;
         if route == "/" {
-            let html = String::from_utf8_lossy(&bytes);
+            let mut html = String::from_utf8_lossy(&bytes).into_owned();
+            // The page names Dev's yellow tab icon; Production's is blue, so the two are never
+            // mistaken for each other.
+            if environment.is_production() {
+                html = html.replace("/assets/favicon-dev.", "/assets/favicon.");
+            }
             bytes = html
                 .replacen(
                     "</head>",
@@ -109,7 +230,7 @@ pub fn assets(root: &std::path::Path, release: &str) -> Result<HashMap<String, A
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .as_bytes();
-        let hashed = ["js", "css", "svg", "glb", "png"].contains(&extension)
+        let hashed = ["js", "css", "svg", "glb", "png", "ttf", "woff2"].contains(&extension)
             && stem.len() > 9
             && stem[stem.len() - 9] == b'-'
             && stem[stem.len() - 8..]
@@ -123,12 +244,14 @@ pub fn assets(root: &std::path::Path, release: &str) -> Result<HashMap<String, A
             "png" => "image/png",
             "glb" => "model/gltf-binary",
             "woff2" => "font/woff2",
+            "ttf" => "font/ttf",
             "webmanifest" => "application/manifest+json",
             _ => "application/octet-stream",
         };
         result.insert(
             route.clone(),
             Asset {
+                private: private.remove(&route),
                 identity: Representation::new(bytes, None),
                 compressed,
                 mime,
@@ -142,10 +265,24 @@ pub fn assets(root: &std::path::Path, release: &str) -> Result<HashMap<String, A
             },
         );
     }
+    ensure(private.is_empty(), "custom_asset_missing", 503)?;
+    for (path, asset) in &result {
+        ensure(
+            !path.starts_with("/assets/custom-") || asset.private.is_some(),
+            "custom_asset_unowned",
+            503,
+        )?;
+    }
     Ok(result)
 }
 /// `GET` and `HEAD` of `/`, `/service-worker.js` and `/assets/*`, with an ETag so browsers revalidate cheaply.
-pub fn serve(state: &State, method: &Method, path: &str, headers: &HeaderMap) -> Result<Response> {
+pub(super) fn serve(
+    state: &State,
+    method: &Method,
+    path: &str,
+    headers: &HeaderMap,
+    audience: &Audience,
+) -> Result<Response> {
     ensure(
         !path.contains("..") && !path.contains('%') && !path.contains('\\'),
         "not_found",
@@ -155,6 +292,16 @@ pub fn serve(state: &State, method: &Method, path: &str, headers: &HeaderMap) ->
         .assets
         .get(path)
         .ok_or_else(|| Error::new("not_found", 404))?;
+    if let Some(private) = &asset.private {
+        ensure(
+            (private.platform && audience.platform)
+                || (!private.platform
+                    && private.owner.is_some()
+                    && audience.sees(private.owner.as_deref())),
+            "not_found",
+            404,
+        )?;
+    }
     let accepted = headers
         .get("accept-encoding")
         .and_then(|v| v.to_str().ok())
@@ -194,7 +341,16 @@ pub fn serve(state: &State, method: &Method, path: &str, headers: &HeaderMap) ->
     if let Some(encoding) = representation.encoding {
         h.insert("content-encoding", encoding.parse().unwrap());
     }
-    h.insert("cache-control", asset.cache.parse().unwrap());
+    h.insert(
+        "cache-control",
+        if asset.private.is_some() {
+            "private, no-store"
+        } else {
+            asset.cache
+        }
+        .parse()
+        .unwrap(),
+    );
     if !unchanged {
         h.insert(
             "content-length",

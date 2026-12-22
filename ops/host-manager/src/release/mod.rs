@@ -4,6 +4,7 @@
 mod assets;
 mod backup;
 mod dry_run;
+mod local;
 mod notes;
 mod origins;
 mod production;
@@ -34,15 +35,16 @@ const HELP: &str = "Dispatch release [publish|status|backup|dry-run] [X.Y.Z] --r
             Production installs it and report what its log shows (the default). A release
             that brings migrations publishes only after a backup made for it in the last six
             hours, and once a copy of that backup starts under the release's backend on
-            Production.
+            Dev in an isolated sandbox.
             --backup takes that backup when it's missing, as backup does, once Production
             passes its checks, then publishes. It stops Production for about a second, so pass
             it only with the owner's approval.
-            --after COMMIT first waits for Dev to serve COMMIT, then hands the release to the
-            host tool Dev installed with it, when that isn't the one running.
+            --after COMMIT first waits for Dev to serve COMMIT, its hash or the start of it,
+            then hands the release to the host tool Dev installed with it, when that isn't the
+            one running.
   status    Inspect GitHub, saved assets and public health without changing release state.
   backup    Back Production up for the release over ssh, stopping it for about a second,
-            restore the copy elsewhere and check every database, and record it.
+            restore and check it on Dev with the prepared candidate, and record it.
   dry-run   Rehearse what only a release runs, for the commit publish would release: its own
             checks, the package, the smoke check and a verified GitHub draft, then delete the
             draft, its checks branch and its files. It never publishes or touches Production.
@@ -174,6 +176,7 @@ struct Release<'a> {
     system: &'a dyn System,
     root: PathBuf,
     directory: PathBuf,
+    staging: PathBuf,
     output: PathBuf,
     notes: PathBuf,
     version: String,
@@ -206,12 +209,8 @@ fn next_version(latest: &str, bump: &str) -> Result<String> {
 }
 
 impl<'a> Release<'a> {
-    fn new(system: &'a dyn System, options: &Options, version: &str, platform: PathBuf) -> Self {
-        let directory = options
-            .releases
-            .clone()
-            .unwrap_or_else(|| platform.join("releases"));
-        let release = Self::at(system, &options.root, &directory, &options.origins, version);
+    fn new(system: &'a dyn System, options: &Options, version: &str, directory: &Path) -> Self {
+        let release = Self::at(system, &options.root, directory, &options.origins, version);
         Self {
             notes: options.notes.clone().unwrap_or(release.notes.clone()),
             fresh: options.version.is_none(),
@@ -233,6 +232,7 @@ impl<'a> Release<'a> {
             output: directory.join(format!("v{version}")),
             notes: directory.join(format!("v{version}-notes.md")),
             directory: directory.into(),
+            staging: system.release_staging(),
             version: version.into(),
             tag: format!("v{version}"),
             checks_branch: format!("release-checks/v{version}"),
@@ -267,6 +267,12 @@ impl<'a> Release<'a> {
         let mut command = vec!["gh", "api", &endpoint];
         command.extend_from_slice(args);
         Ok(serde_json::from_str(&self.command(&command, None, 120)?)?)
+    }
+    /// Deletes `endpoint`, which answers with no body for `api` to read.
+    fn delete(&self, endpoint: &str) -> Result<()> {
+        let endpoint = format!("repos/{REPOSITORY}/{endpoint}");
+        self.command(&["gh", "api", &endpoint, "--method", "DELETE"], None, 120)?;
+        Ok(())
     }
     fn journal_path(&self) -> PathBuf {
         self.directory.join(format!(".{}-state.json", self.tag))
@@ -538,12 +544,13 @@ const DEV_INSTALLS: u64 = 1800;
 /// `--after`: waits until Dev serves `commit` with the host tool its build brings, then hands
 /// the release, its arguments less `--after`, to that tool when it isn't the one running: Dev
 /// replaces its tool on each install, and one already running stays the one it started as.
-fn after(commit: &str, args: &[String], options: &Options, system: &dyn System) -> Result<()> {
+fn after(given: &str, args: &[String], options: &Options, system: &dyn System) -> Result<()> {
     let dev = Updater::new(&options.root, Environment::Dev, system).map_err(|error| {
         format!("--after waits for Dev, so --root must be Dev's checkout: {error}")
     })?;
+    let commit = whole(&dev, given)?;
     say(format!("Waiting for Dev to serve {commit}"));
-    dev.wait(commit, DEV_INSTALLS)?;
+    dev.wait(&commit, DEV_INSTALLS)?;
     let installed = management::directory(&dev).join("dispatch-host");
     if artifact::file_hash(&installed)? == artifact::file_hash(&system.current_exe()?)? {
         return Ok(());
@@ -567,6 +574,28 @@ fn after(commit: &str, args: &[String], options: &Options, system: &dyn System) 
         installed.display()
     )
     .into())
+}
+
+/// The whole hash of the commit `given` names: `given` itself when it is one, or the one commit
+/// it starts in Dev's checkout once that fetched main. None when it starts no commit there, or
+/// more than one.
+fn whole(dev: &Updater, given: &str) -> Result<String> {
+    if artifact::hex(given, 40) {
+        return Ok(given.to_owned());
+    }
+    require(
+        given.len() >= 4 && given.bytes().all(|b| b.is_ascii_hexdigit()),
+        "--after takes a commit's hash, or its first four characters or more",
+    )?;
+    dev.git(&["fetch", "origin", "main"])?;
+    dev.git(&["rev-parse", "--verify", &format!("{given}^{{commit}}")])
+        .map_err(|error| {
+            match error.to_string().contains("is ambiguous") {
+                true => format!("--after {given} starts more than one commit: give more of it"),
+                false => format!("--after {given} names no commit Dev's checkout has"),
+            }
+            .into()
+        })
 }
 
 pub fn run(args: &[String], system: &dyn System) -> Result<Value> {
@@ -624,9 +653,10 @@ pub fn run(args: &[String], system: &dyn System) -> Result<Value> {
             "Version must be newer than the latest release",
         )?;
     }
-    Release::new(system, &options, &version, platform)
+    Release::new(system, &options, &version, &directory)
         .execute(options.stage, options.commit.as_deref())
 }
 
 #[cfg(test)]
+#[path = "../../tests/release/mod.rs"]
 mod tests;

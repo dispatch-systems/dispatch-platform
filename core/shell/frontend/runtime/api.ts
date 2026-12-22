@@ -7,18 +7,22 @@ import { dataCache } from './data-cache.js';
 import { clearDestinations } from './navigation.js';
 import { mutationAffects } from './data-policy.js';
 import { errorLabelOf, isLongPoll } from './slots.js';
+import type { ReplyContext } from '../../../foundation/api/runtime.js';
+let replyContext: ReplyContext = {};
 export let csrf = '',
   view = '';
 /** Whose view a view token is: its DSP, and the role viewed as, without its signature. */
 export const viewing = (token: string) => token.slice(0, token.lastIndexOf('.') + 1);
-export function credentials(nextCsrf: string, nextView = '') {
+export function credentials(nextCsrf: string, nextView = '', dsp?: ReplyContext['dsp']) {
   if (csrf && csrf !== nextCsrf) {
     clearNavigationState();
     clearDestinations();
   }
+  // A view token is signed for its DSP at its revision: another DSP or code is another view.
   if (csrf !== nextCsrf || view !== nextView) dataCache.clear();
   csrf = nextCsrf;
   view = nextView;
+  replyContext = { dsp };
 }
 export class ApiError extends Error {
   constructor(
@@ -44,11 +48,13 @@ const labels: Record<string, string> = {
   invalid_authenticator_code: 'That authenticator code is invalid, expired, or already used.',
   authenticator_exists: 'An authenticator app is already registered.',
   invalid_recovery_code: 'That recovery code is invalid or has already been used.',
+  sign_in_locked: 'Too many wrong codes. Reset your password to sign in again.',
   browser_update_required: 'Dispatch was updated. Refresh the page and try again.',
   schedule_changed: 'This schedule changed in another session. Reload it before saving.',
   settings_changed_reload_before_saving:
     'These settings changed in another session and have been reloaded. Make your change again.',
   schedule_not_found: 'This schedule has no rules. Refresh and try again.',
+  preference_unreadable: 'A newer version of Dispatch saved this. Reset it to change it here.',
   schedule_limit: 'A DSP can have up to 50 schedule rules.',
   invalid_schedule_time: 'Choose valid times, each once.',
   invalid_schedule_interval: 'Choose an interval from 30 minutes to 12 hours, in half-hour steps.',
@@ -148,11 +154,13 @@ async function request<T>(
   signal: AbortSignal | undefined,
   priority: 'auto' | 'high' | 'low',
 ): Promise<T> {
+  const method = body === undefined ? 'GET' : 'POST';
   const finish = body === undefined ? undefined : beginBrowserWrite();
   const requestView = view;
+  const requestContext = replyContext;
   try {
     const response = await fetch(url, {
-      method: body === undefined ? 'GET' : 'POST',
+      method,
       credentials: 'same-origin',
       priority,
       headers: {
@@ -187,7 +195,7 @@ async function request<T>(
       );
     }
     try {
-      const parsed = (await parseApiResponse(url, body === undefined ? 'GET' : 'POST', value)) as T;
+      const parsed = (await parseApiResponse(url, method, value, requestContext)) as T;
       if (body !== undefined && requestView === view)
         dataCache.invalidate((key) => mutationAffects(url, key));
       return parsed;

@@ -7,6 +7,7 @@ import {
   linkIn,
   login,
   openDsp,
+  atHome,
 } from '../../../core/shell/tests/support/fixtures.js';
 import { capturedMail } from '../../../core/shell/tests/support/mail-support.js';
 import type { fixture } from '../../../core/shell/tests/support/support.js';
@@ -79,16 +80,14 @@ test('a DSP member invite creates a profile in its own responsive map screen', a
   expect((await fromPage(page, '/api/session')).status).toBe(401);
   await page.getByLabel('Password', { exact: true }).fill(demo.password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(
-    page.getByRole('heading', { name: 'Currently under development', exact: true }),
-  ).toBeVisible();
+  await atHome(page);
   expect(new URL(page.url()).hostname).toBe(`${demo.memberDsp}.localhost`);
   await expect(page.locator('.member-profile-page')).toHaveCount(0);
   const session = (await fromPage(page, '/api/session')).value;
   expect(session.user.email).toBe('new-member@dispatch.test');
   expect(session.dsps).toHaveLength(1);
   expect(session.dsps[0].name).toBe('Northline Logistics');
-  expect(assets.filter((url) => /onboarding-map|login-van|renderer-.*\.js/.test(url))).toEqual([]);
+  expect(assets.filter((url) => /login-van|renderer-.*\.js/.test(url))).toEqual([]);
   expect(errors).toEqual([]);
 });
 
@@ -197,9 +196,7 @@ for (const variant of ['phone', 'reduced motion', 'unavailable artwork'] as cons
     // having failed, fetches it again to import it.
     else expect(failedArtwork).toBeGreaterThan(0);
     if (variant === 'phone')
-      expect(
-        assets.filter((url) => /member-profile-map|login-van|renderer-.*\.js/.test(url)),
-      ).toEqual([]);
+      expect(assets.filter((url) => /route-map|login-van|renderer-.*\.js/.test(url))).toEqual([]);
   });
 }
 

@@ -2,6 +2,9 @@
   "/.well-known",
   "/api",
   "/communications",
+  "/demo-replies",
+  "/demo-requests",
+  "/dispatch-phone",
   "/oauth",
   "/slack"
 ]

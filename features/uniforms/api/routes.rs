@@ -93,12 +93,7 @@ async fn updates(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> 
     let dsp = state
         .read(move |db| Ok(access.authorize(db, &auth)?.dsp.id))
         .await?;
-    let _slot = state
-        .topics
-        .slots
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| Error::new("platform_busy", 503))?;
+    let _slot = state.topics.wait_slot()?;
     // Subscribe before reading: a commit between the read and wait cannot be missed.
     let mut listener = state.topics.subscribe(STOCK, &dsp);
     let auth = input.clone();

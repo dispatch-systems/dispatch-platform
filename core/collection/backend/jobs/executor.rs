@@ -7,7 +7,6 @@ use crate::{
         metrics::{self as job_metrics, Phase, Recorder},
     },
     db::now,
-    ensure,
     manifest::{
         events::{self, CollectionSucceeded},
         registry,
@@ -68,26 +67,10 @@ async fn run(state: Arc<State>, job: JobRow, owner: String) {
                 },
             )
             .await?;
-        if session.challenge() {
-            metrics.phase(Phase::Verification);
-            let jid = id.clone();
-            let worker = owner.clone();
-            state
-                .run_bookkeeping(move |db| {
-                    db.progress(
-                        &jid,
-                        &worker,
-                        5,
-                        "Waiting for owner verification",
-                        ActiveJobStatus::WaitingVerification,
-                    )
-                })
-                .await?;
-            while !session.ready() {
-                ensure(!session.closed(), "verification_expired", 409)?;
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
+        if let Some(saved) = session.saved_session() {
+            metrics.saved_session(saved);
         }
+        session.verified(&state, &id, &owner, &metrics).await?;
         let jid = id.clone();
         let worker = owner.clone();
         let request: Value = serde_json::from_str(&request)?;
@@ -149,13 +132,14 @@ async fn run(state: Arc<State>, job: JobRow, owner: String) {
                         _ => {}
                     }
                 }
-                let jid=id.clone(); let worker=owner.clone(); let snapshot=metrics.snapshot();
-                let _=state.run_bookkeeping(move|db|db.save_metrics(&jid,&worker,&snapshot)).await;
             },
             _=heartbeat.tick()=>{
-                let jid=id.clone();let worker=owner.clone();
+                // The samples since the last beat are saved with the lease, in its one turn:
+                // nothing reads a running job's metrics more often.
+                let jid=id.clone();let worker=owner.clone();let snapshot=metrics.snapshot();
                 let guard=state.run_bookkeeping(move|db|{db.guard(&jid,&worker)?;db.jobs.exec("UPDATE \
-                    jobs SET lease_until=? WHERE id=? AND lease_owner=?",params![now()+120000,jid,worker])?;Ok(())}).await;
+                    jobs SET lease_until=? WHERE id=? AND lease_owner=?",params![now()+super::queue::LEASE_MS,jid,worker])?;
+                    let _=db.save_metrics(&jid,&worker,&snapshot);Ok(())}).await;
                 // A publication may have finished the job while this waited for the lock:
                 // the task's own outcome then stands, not the lease it released, so it is
                 // left to return it. Any other lost lease stops the work.
@@ -279,13 +263,5 @@ async fn run(state: Arc<State>, job: JobRow, owner: String) {
         events::publish(&state, &changed_dsp, CollectionSucceeded { keeps }).await;
     }
     state.updates.changed(&changed_dsp, keeper.keeps(), change);
-    // A collection parses tens of megabytes; hand the freed pages back to the host
-    // rather than keeping them resident until the next one.
-    let _ = tokio::task::spawn_blocking(|| {
-        #[cfg(target_env = "gnu")]
-        unsafe {
-            libc::malloc_trim(0);
-        }
-    })
-    .await;
+    crate::collection::release_memory().await;
 }

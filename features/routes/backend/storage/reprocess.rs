@@ -1,5 +1,9 @@
 //! Whole-day rebuilding from stored responses, preserving kept phones and changed-day notes.
-use super::{RoutesStore, reads::publication, stored_capture};
+use super::{
+    RoutesStore,
+    reads::{PUBLICATION_SELECT, publication},
+    stored_capture,
+};
 use crate::{
     api::types::RouteReprocess,
     backend::{
@@ -18,7 +22,9 @@ use rusqlite::params;
 /// Rebuilds every active publication's rows, or one day's, from the responses it
 /// stored: what a release that reads more of them needs, without collecting again. An
 /// itinerary its responses show no work phone for keeps the one its rows rebuilt stored
-/// (`work_phones`). Each day rebuilt is noted, to tell of (`changed`).
+/// (`work_phones`). Each is rebuilt as a day is staged, its delivered and picked-up tasks
+/// without rows and its packages named afresh, so a day an earlier release stored with every
+/// row lets those go here. Each day rebuilt is noted, to tell of (`changed`).
 pub(super) fn reprocess_routes(
     store: &Store,
     id: &str,
@@ -40,11 +46,16 @@ pub(super) fn reprocess_routes(
         let mut prepared = prepare(&capture)?;
         let routes = capture.route_summaries["rmsRouteSummaries"]
             .as_array()
-            .cloned()
+            .map(Vec::as_slice)
             .unwrap_or_default();
         db.transaction(|| {
             work_phones::Stored::of(&db, &publication)?.keep_in(&mut prepared);
+            // Rebuild shared staging from this capture too: keys omitted by the current
+            // shaper must not replay an earlier staged identity over a later day's. Keep
+            // this reset and the final share inside the same day transaction.
             for table in [
+                "staged_addresses",
+                "staged_drivers",
                 "routes",
                 "itineraries",
                 "stops",
@@ -52,6 +63,7 @@ pub(super) fn reprocess_routes(
                 "driver_days",
                 "breaks",
                 "unknown_stops",
+                "package_days",
             ] {
                 db.exec(
                     &format!("DELETE FROM {table} WHERE publication_id=?"),
@@ -59,7 +71,7 @@ pub(super) fn reprocess_routes(
                 )?;
             }
             let day = s(row, "day");
-            write_routes(&db, Writes::Staged, &publication, day, &routes)?;
+            write_routes(&db, Writes::Staged, &publication, day, routes)?;
             for itinerary in &prepared {
                 write_itinerary(&db, Writes::Staged, &publication, day, itinerary)?;
                 write_shared(&db, Writes::Staged, &publication, day, itinerary)?;
@@ -67,7 +79,7 @@ pub(super) fn reprocess_routes(
             share(&db, &publication, day)?;
             db.exec(
                 "UPDATE route_publications SET route_count=?,itinerary_count=?,stop_count=?,task_count=?,\
-                 adapter_version=? WHERE id=?",
+                 adapter_version=?,tasks_pruned=1 WHERE id=?",
                 params![
                     routes.len() as i64,
                     prepared.len() as i64,
@@ -81,11 +93,7 @@ pub(super) fn reprocess_routes(
             Ok(())
         })?;
         let fresh = db
-            .one(
-                "SELECT id,day,mode,station,collected_at,route_count,itinerary_count,stop_count,task_count \
-                 FROM route_publications WHERE id=?",
-                [&publication],
-            )?
+            .one(&format!("{PUBLICATION_SELECT} WHERE id=?"), [&publication])?
             .ok_or_else(|| Error::new("not_found", 404))?;
         rebuilt.push(self::publication(&fresh));
     }

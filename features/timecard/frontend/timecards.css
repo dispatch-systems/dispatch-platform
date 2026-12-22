@@ -1,9 +1,6 @@
 .paycom-page .page-heading {
   margin-bottom: 24px;
 }
-.paycom-page .embedded-page > .page-heading {
-  display: none;
-}
 /* A tab filling the window (the Employees tab) gets the height the page's heading and tabs leave. */
 .main-area.fills :is(.paycom-page, .paycom-tab, .embedded-page) {
   display: flex;
@@ -83,13 +80,6 @@
     padding: 12px;
   }
 }
-.paycom-source-status {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  align-items: center;
-}
-
 .paycom-sync-page .heading-actions {
   display: flex;
   align-items: center;

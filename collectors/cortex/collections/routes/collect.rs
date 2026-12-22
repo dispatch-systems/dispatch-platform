@@ -13,10 +13,12 @@
 //! opened (`Browser`), the same way.
 use super::{
     Day, INVALID, Method, NATIVE, Navigation,
-    capture::{Capture, Collection, ItineraryCapture, MAX_ITINERARIES, Request, listed, token},
-    native::Native,
+    capture::{Capture, Collection, Detail, ItineraryCapture, Request},
+    native::{Check, Failure, Native},
     page::{MOVE_FAILED, patterns, routes_page},
-    protocol::{CaptureBudget, ITINERARY, ROUTE_SUMMARIES, SUMMARIES, owned_by},
+    protocol::{
+        CaptureBudget, ITINERARY, ROUTE_SUMMARIES, SUMMARIES, itineraries_listed, owned_by, parsed,
+    },
 };
 use crate as cortex;
 use crate::{
@@ -38,6 +40,12 @@ use std::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
+/// A read's diagnostics and the caller's authority to resume provider requests.
+pub(super) struct ReadContext<'a> {
+    pub metrics: &'a Recorder,
+    pub check: &'a Check,
+}
+
 impl Tab<'_> {
     /// The scope of the day `request` names: the service area and provider it names, or
     /// found on Cortex as discovery finds them.
@@ -57,13 +65,14 @@ impl Tab<'_> {
         scope: &Scope,
         started_at: i64,
         method: &Method,
-        metrics: &Recorder,
+        context: &ReadContext<'_>,
         progress: F,
     ) -> Result<Day>
     where
         F: Fn(i64, String) -> Fut,
         Fut: Future<Output = Result<()>>,
     {
+        let (metrics, check) = (context.metrics, context.check);
         request.validate()?;
         ensure(
             (1..=4).contains(&method.tabs) && (1..=16).contains(&method.downloads),
@@ -78,7 +87,7 @@ impl Tab<'_> {
         if method.navigation == Navigation::Native {
             let session = SignedIn::of(self.browser, self.origin, &cortex::HOSTS).await?;
             // A day is checked before the browser closes: one that fails is read with it.
-            match read_natively(&session, request, scope, &progress).await? {
+            match read_natively(&session, request, scope, &progress, check).await? {
                 Ok((reader, capture)) => {
                     // Nothing needs the browser now: it closes before the day is kept.
                     self.browser.close().await;
@@ -101,9 +110,6 @@ impl Tab<'_> {
         let method = &method;
         self.ensure_page().await?;
         let origin = self.origin;
-        let parse = |text: String| -> Result<Value> {
-            serde_json::from_str(&text).map_err(|_| Error::new("cortex_content_incomplete", 502))
-        };
         let summaries_body = self
             .capture_page(
                 self.page,
@@ -114,21 +120,8 @@ impl Tab<'_> {
             )
             .await?;
         let bytes = CaptureBudget::new(summaries_body.len())?;
-        let summaries = parse(summaries_body)?;
-        let listed = listed(&summaries, scope);
-        ensure(
-            listed.len() <= MAX_ITINERARIES,
-            "routes_source_too_large",
-            502,
-        )?;
-        // As the capture is checked at the end; every read asks by these.
-        ensure(
-            listed
-                .iter()
-                .all(|(id, transporter)| token(id, 128) && token(transporter, 64)),
-            "routes_scope_mismatch",
-            502,
-        )?;
+        let summaries = parsed(&summaries_body)?;
+        let listed = itineraries_listed(&summaries, scope)?;
         // Loading the routes page leaves the list's application; the original reading
         // reloads every itinerary anyway, so it reads that page first.
         let mut route_summaries: Option<Value> = None;
@@ -143,13 +136,13 @@ impl Tab<'_> {
                 )
                 .await?;
             bytes.add(body.len())?;
-            route_summaries = Some(parse(body)?);
+            route_summaries = Some(parsed(&body)?);
         }
         progress(15, format!("Reading {} itineraries", listed.len())).await?;
         let mut itineraries: Vec<Option<ItineraryCapture>> = vec![None; listed.len()];
         if method.navigation == Navigation::Signed {
             let read = self
-                .read_signed(scope, &listed, method.downloads, &bytes, metrics, &progress)
+                .read_signed(scope, &listed, method.downloads, &bytes, context, &progress)
                 .await?;
             itineraries = read.itineraries;
             route_summaries = read.routes;
@@ -221,7 +214,7 @@ impl Tab<'_> {
             None => {
                 let body = self.route_summaries(scope, method, metrics).await?;
                 lanes.bytes.add(body.len())?;
-                parse(body)?
+                parsed(&body)?
             }
         };
         ensure(
@@ -254,9 +247,8 @@ impl Tab<'_> {
             route_summaries,
             itineraries,
         };
-        capture.validate(request)?;
         Ok(Day {
-            capture,
+            capture: capture.checked(request).await?,
             method: read_by,
             fallback,
             native: None,
@@ -274,20 +266,22 @@ pub(super) async fn read_natively<F, Fut>(
     request: &Request,
     scope: &Scope,
     progress: &F,
+    check: &Check,
 ) -> Result<std::result::Result<(Native, Capture), &'static str>>
 where
     F: Fn(i64, String) -> Fut,
     Fut: Future<Output = Result<()>>,
 {
     let mut reader = Native::new(session)?;
-    Ok(match reader.read(scope, request.mode).await {
+    Ok(match reader.read(scope, request.mode, check).await {
         Ok(capture) => {
             progress(95, "Validating routes".into()).await?;
-            match capture.validate(request) {
-                Ok(()) => Ok((reader, capture)),
+            match capture.checked(request).await {
+                Ok(capture) => Ok((reader, capture)),
                 Err(_) => Err(INVALID),
             }
         }
+        Err(Failure::Throttled(error) | Failure::Stopped(error)) => return Err(error),
         Err(failure) => Err(failure.label()),
     })
 }
@@ -303,6 +297,28 @@ impl Driver {
             &Method::default(),
             run.metrics,
             |progress, message| run.progress(progress, message),
+            &{
+                let (state, job, owner) =
+                    (run.state.clone(), run.job.to_owned(), run.owner.to_owned());
+                let request = request.clone();
+                move || {
+                    let (state, job, owner, request) =
+                        (state.clone(), job.clone(), owner.clone(), request.clone());
+                    Box::pin(async move {
+                        state
+                            .read(move |db| {
+                                let dsp = db.guard(&job, &owner)?;
+                                ensure(
+                                    db.profile(&dsp.id)?.station_code == request.station
+                                        && dsp.timezone == request.timezone,
+                                    "routes_scope_mismatch",
+                                    409,
+                                )
+                            })
+                            .await
+                    })
+                }
+            },
         )
         .await
     }
@@ -313,6 +329,7 @@ impl Driver {
         method: &Method,
         metrics: &Recorder,
         progress: F,
+        check: &Check,
     ) -> Result<Capture>
     where
         F: Fn(i64, String) -> Fut,
@@ -320,10 +337,17 @@ impl Driver {
     {
         let started_at = now();
         progress(5, "Finding the station".into()).await?;
-        let mut tab = self.tab();
+        let mut tab = self.tab()?;
         let scope = tab.routes_scope(request, metrics).await?;
         let day = tab
-            .read_routes(request, &scope, started_at, method, metrics, progress)
+            .read_routes(
+                request,
+                &scope,
+                started_at,
+                method,
+                &ReadContext { metrics, check },
+                progress,
+            )
             .await?;
         Ok(day.capture)
     }
@@ -355,7 +379,8 @@ where
         let in_app = self.method.navigation != Navigation::Reload;
         let mut ready = in_app && loaded;
         if ready {
-            page.command("Fetch.enable", patterns(&[ITINERARY])).await?;
+            page.command("Fetch.enable", patterns(&[ITINERARY], "Response"))
+                .await?;
         }
         let result = self.lane(page, &mut ready).await;
         if ready {
@@ -410,7 +435,8 @@ where
                     )
                     .await;
                 if result.is_ok() && self.method.navigation != Navigation::Reload {
-                    page.command("Fetch.enable", patterns(&[ITINERARY])).await?;
+                    page.command("Fetch.enable", patterns(&[ITINERARY], "Response"))
+                        .await?;
                     *ready = true;
                 }
             }
@@ -429,7 +455,7 @@ where
                 ItineraryCapture {
                     id: id.clone(),
                     transporter_id: transporter.clone(),
-                    detail,
+                    detail: Detail::of_text(&detail)?,
                 },
             ));
             // A reloaded page keeps what it rendered until collected; a withheld one never

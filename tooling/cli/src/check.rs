@@ -2,12 +2,9 @@ use crate::{
     Result, Runner,
     build::{self, Environment},
     slot::{self, Slot},
-    test_selection::{self, Workspace},
-    workspace,
+    test_selection, workspace,
 };
-use serde_json::Value;
 use std::{
-    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -33,11 +30,7 @@ pub struct Plan {
 }
 /// The branch's plan, or what stops it from being pushed.
 pub fn plan(root: &Path, runner: &dyn Runner) -> Result<Plan> {
-    let command = |args: &[&str]| -> Result<String> {
-        Ok(String::from_utf8(runner.command(args, Some(root), 120)?)?
-            .trim()
-            .to_owned())
-    };
+    let command = |args: &[&str]| workspace::text(runner, args, Some(root));
     let branch = command(&["git", "rev-parse", "--abbrev-ref", "HEAD"])?;
     let dirty = !command(&["git", "status", "--porcelain"])?.is_empty();
     let problems = blockers(&branch, dirty);
@@ -58,21 +51,70 @@ pub fn plan(root: &Path, runner: &dyn Runner) -> Result<Plan> {
     .lines()
     .map(str::to_owned)
     .collect();
-    // Without a readable plan, the changed tests and crates alone are named.
-    let plan = std::fs::read_to_string(root.join("tooling/ci/test-plan.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or(Value::Null);
-    // Without a readable workspace, as in a checkout with no Rust, no crate is named.
-    let workspace = Workspace::read(root).unwrap_or_default();
-    let commands = test_selection::affected(&changed, &plan, &workspace)
+    let (plan, workspace) = test_selection::read(root);
+    let mut commands: Vec<String> = test_selection::affected(&changed, &plan, &workspace)
         .into_iter()
         .filter(|command| command.starts_with("cargo clippy"))
+        .map(|clippy| match probes(&workspace) {
+            Some(probes) => format!("{clippy} && {probes}"),
+            None => clippy,
+        })
         .collect();
+    if changed.iter().any(|file| dashboard(file)) {
+        commands.push(SIZES.to_owned());
+    }
     Ok(Plan {
         commands,
         base: command(&["git", "rev-parse", "--short", "origin/main"])?,
     })
+}
+/// The operator probes compiled without running, behind their crates' `operator-probes`
+/// feature, as CI's lint job compiles them after clippy, which builds without them: after it
+/// here too, in its slot, where they would only wait on its build. None in a workspace with no
+/// probes.
+fn probes(workspace: &test_selection::Workspace) -> Option<String> {
+    let probing = workspace.declaring("operator-probes");
+    (!probing.is_empty()).then(|| {
+        // A manifest's name is whatever it says: quoted, so the shell runs it as one word.
+        let packages: Vec<String> = probing
+            .iter()
+            .map(|name| format!("-p {}", workspace::quote(name)))
+            .collect();
+        format!(
+            "cargo check --locked {} --tests --features operator-probes",
+            packages.join(" ")
+        )
+    })
+}
+/// The dashboard's page-size budgets, measured on its production build alone, in about half a
+/// minute: the artifact test holds the release build to the same budgets on the PR, after the
+/// whole build. Over a budget, it measures `main` too, in as long again.
+pub const SIZES: &str = "npm run --silent check:sizes";
+/// What the dashboard's build reads besides the owners' frontend code: its packages, its
+/// configuration, the Vite plugins `vite.config.ts` builds with, and what measures its sizes.
+const DASHBOARD: &[&str] = &[
+    "package.json",
+    "package-lock.json",
+    "tsconfig.json",
+    "vite.config.ts",
+    "tooling/build/compress-assets.ts",
+    "tooling/build/dashboard.ts",
+    "tooling/build/emoji-data.ts",
+    "tooling/build/page-sizes.ts",
+    "tooling/build/private-features.ts",
+    "tooling/shared/features.ts",
+    "tooling/testing/dashboard-assets.ts",
+    "tooling/testing/page-budgets.ts",
+];
+/// Whether a changed file can change what the dashboard bundles, or how its size is measured:
+/// an owner's frontend code outside its tests, such as its `frontend/` folder and its API's
+/// client, or one of `DASHBOARD`.
+fn dashboard(file: &str) -> bool {
+    let path = Path::new(file);
+    DASHBOARD.contains(&file)
+        || (test_selection::owner(file).is_some()
+            && build::frontend(path)
+            && !path.components().any(|part| part.as_os_str() == "tests"))
 }
 /// What follows a passing check.
 pub const NEXT: &str = "Next, dispatchdev pr opens its PR from the scratch folder's \
@@ -167,6 +209,7 @@ fn side_by_side(root: &Path, commands: &[String], env: &Environment) -> Result<b
     // Each run's logs apart, so runs side by side never write over each other's.
     let logs = scratch.join("check").join(std::process::id().to_string());
     fs::create_dir_all(&logs)?;
+    let _signal_log = crate::signals::run_log(logs.join("1.log"));
     let said = Mutex::new(());
     let passed = std::thread::scope(|scope| {
         let runs: Vec<_> = commands
@@ -176,20 +219,21 @@ fn side_by_side(root: &Path, commands: &[String], env: &Environment) -> Result<b
                 let log = logs.join(format!("{}.log", index + 1));
                 let (scratch, said) = (&scratch, &said);
                 scope.spawn(move || -> Result<bool> {
-                    let slot = match command.starts_with("cargo ") {
+                    let slot = match command.starts_with("cargo ") || command == SIZES {
                         true => Slot::take(root, command, env, &crate::Native)?,
                         false => None,
                     };
-                    let mut own: Vec<(&str, &OsStr)> = vec![("TMPDIR", scratch.as_os_str())];
-                    if let Some(slot) = &slot {
-                        own.push((slot::HELD, slot.path.as_os_str()));
-                    }
+                    let own = slot::passed_on(scratch, &slot);
                     let (ok, took) = workspace::logged(command, root, &log, &own)?;
                     // A failure's lines stay together under its own.
                     let _said = said.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                    let took = workspace::duration(took);
-                    println!("{}  {took:>7}  {command}", if ok { "ok  " } else { "FAIL" });
-                    if !ok {
+                    crate::test::line(ok, took, command);
+                    if command == SIZES {
+                        // What it measured, a line for each graph and what's thin or over.
+                        for line in fs::read_to_string(&log).unwrap_or_default().lines() {
+                            println!("      {line}");
+                        }
+                    } else if !ok {
                         crate::test::explain(&log);
                     }
                     Ok(ok)
@@ -205,6 +249,7 @@ fn side_by_side(root: &Path, commands: &[String], env: &Environment) -> Result<b
     })?
     .into_iter()
     .all(|ok| ok);
+    crate::signals::finish();
     if passed {
         fs::remove_dir_all(&logs)?;
     }
@@ -237,7 +282,9 @@ impl Pass {
         }
         let tree = tree(root, runner)?;
         Ok(Some(Self {
-            file: shared(root, runner)?.join(PASSES).join(&tree),
+            file: workspace::shared_git(root, runner)?
+                .join(PASSES)
+                .join(&tree),
             tree,
             says: format!(
                 "{}\n{}",
@@ -262,19 +309,6 @@ impl Pass {
 /// The hash of the tree `root`'s checkout has committed.
 fn tree(root: &Path, runner: &dyn Runner) -> Result<String> {
     workspace::text(runner, &["git", "rev-parse", "HEAD^{tree}"], Some(root))
-}
-/// The repository's Git folder that every worktree shares.
-fn shared(root: &Path, runner: &dyn Runner) -> Result<PathBuf> {
-    Ok(PathBuf::from(workspace::text(
-        runner,
-        &[
-            "git",
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-common-dir",
-        ],
-        Some(root),
-    )?))
 }
 /// The `CLIPPY` settings in `env`, which change what clippy says.
 fn clippy_settings(env: &Environment) -> Vec<String> {
@@ -331,7 +365,7 @@ impl Lints {
             .filter_map(|name| fs::read_to_string(root.join(name)).ok())
             .collect();
         Ok(Some(Self {
-            file: shared(root, runner)?.join(LINTS).join(&key),
+            file: workspace::shared_git(root, runner)?.join(LINTS).join(&key),
             key,
             says: format!("{command}\n{}\n{config}", clippy_settings(env).join("\n")),
         }))
@@ -572,6 +606,82 @@ mod tests {
         let mut own = env.clone();
         own.insert("CARGO_TARGET_DIR".into(), "/tmp/elsewhere".into());
         assert!(Pass::of(&root, &commands, &own, &tree).unwrap().is_none());
+    }
+    #[test]
+    fn page_sizes_are_measured_when_the_diff_reaches_what_the_dashboard_bundles() {
+        for file in [
+            "features/dvic/frontend/DvicPage.tsx",
+            "features/dvic/frontend/dvic.css",
+            "core/accounts/api/client.ts",
+            "app/frontend/index.html",
+            "features/custom/cjf87gqd/legacy_tracker/frontend/index.ts",
+        ] {
+            assert!(dashboard(file), "{file} reaches the dashboard");
+        }
+        for file in [
+            "features/dvic/backend/lib.rs",
+            "features/dvic/tests/frontend/dvic.test.ts",
+            "features/dvic/tests/browser/dvic.spec.ts",
+            "tooling/cli/src/check.rs",
+            "docs/readme.md",
+        ] {
+            assert!(!dashboard(file), "{file} doesn't reach the dashboard");
+        }
+    }
+    #[test]
+    fn a_rust_change_compiles_the_operator_probes_after_clippy_as_ci_does() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let write = |file: &str, text: &str| {
+            fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+            fs::write(root.join(file), text).unwrap();
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"core\", \"collectors/*\", \"app/backend\"]\n",
+        );
+        write("core/Cargo.toml", "[package]\nname = \"dispatch-core\"\n");
+        let probing = "[features]\noperator-probes = []\n";
+        for (dir, name) in [
+            ("collectors/cortex", "dispatch-cortex"),
+            ("app/backend", "dispatch-backend"),
+        ] {
+            let manifest = format!("[package]\nname = \"{name}\"\n\n{probing}");
+            write(&format!("{dir}/Cargo.toml"), &manifest);
+        }
+        write(
+            "collectors/paycom/Cargo.toml",
+            "[package]\nname = \"dispatch-paycom\"\n\n[features]\nts = []\n",
+        );
+        /// A committed branch whose diff from `origin/main` is `changed`.
+        struct Branch(&'static str);
+        impl Runner for Branch {
+            fn command(&self, args: &[&str], _: Option<&Path>, _: u64) -> Result<Vec<u8>> {
+                Ok(match args[1] {
+                    "rev-parse" if args[2] == "--abbrev-ref" => "feature".into(),
+                    "rev-parse" => "abc1234".into(),
+                    "status" => vec![],
+                    "diff" => self.0.into(),
+                    _ => panic!("ran {args:?}"),
+                })
+            }
+        }
+        let commands = |changed| plan(root, &Branch(changed)).unwrap().commands;
+        assert_eq!(
+            commands("core/accounts/backend/lib.rs\n"),
+            [
+                "cargo clippy --locked --all-targets -- -D warnings && cargo check --locked \
+                 -p dispatch-backend -p dispatch-cortex --tests --features operator-probes"
+            ]
+        );
+        assert!(commands("docs/readme.md\n").is_empty());
+        // A name the shell would run as a command is passed as one word.
+        let manifest = format!("[package]\nname = \"probe; touch owned #\"\n\n{probing}");
+        write("collectors/paycom/Cargo.toml", &manifest);
+        let [command] = commands("core/accounts/backend/lib.rs\n")
+            .try_into()
+            .unwrap();
+        assert!(command.contains("-p 'probe; touch owned #'"), "{command}");
     }
     #[test]
     fn a_check_needs_a_committed_branch_of_its_own() {

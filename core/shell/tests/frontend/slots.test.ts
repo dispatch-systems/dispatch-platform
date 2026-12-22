@@ -17,10 +17,16 @@ import {
   connectionCard,
   connectionCards,
   connectionIntegrations,
+  integrationWords,
   connectionPieces,
   connectionSections,
   errorLabelOf,
   installFeatures,
+  installCustomFeatures,
+  installCustomPlatformFeatures,
+  platformFeatureLabel,
+  platformPermissionLabel,
+  routeOf,
   isLongPoll,
   pageTabs,
   runWording,
@@ -32,6 +38,9 @@ import {
   ownerPlace,
   pageSidebar,
   pagesUnder,
+  arranged,
+  moved,
+  hiding,
   sidebarItems,
   switchIcon,
   type ConnectionCard,
@@ -53,23 +62,58 @@ import type { Feature, PageFeature } from '../../../tenancy/api/index.js';
 // loader resolves to the module. The pages and switches they declare are the test's own too,
 // whatever features this build has.
 const pageId = (id: string) => id as DspRouteId;
-const switchId = (id: string) => id as PageFeature;
 const loads = (slots: PlatformSlots) => async () => ({ slots });
 
-test("a page's switch shows the icon its feature declares, once loaded", async () => {
-  installFeatures([
-    { name: 'alpha', platformSlots: loads({ switch: { id: switchId('uniforms'), icon: Shirt } }) },
-    { name: 'beta' },
-    {
-      name: 'gamma',
-      platformSlots: loads({ switch: { id: switchId('weekly_scorecard'), icon: Award } }),
-    },
-  ]);
-  assert.equal(switchIcon('uniforms'), undefined);
+test('custom platform slots and labels survive DSP boundaries without installing DSP pages', async (t) => {
+  t.after(() => installCustomPlatformFeatures());
+  installFeatures([{ name: 'shared' }]);
+  installCustomPlatformFeatures(
+    [
+      {
+        name: 'dsp42_probe',
+        routes: [page('private-board')],
+        platformSlots: loads({
+          auditWording: { spoken: ['probe'] },
+          mailKinds: { 'probe.mail': 'Probe mail' },
+        }),
+      },
+    ],
+    { features: { dsp42_probe: 'Probe' }, permissions: { 'dsp42_probe.view': 'View probe' } },
+  );
+  installCustomFeatures([]);
   await loadPlatformSlots();
-  assert.equal(switchIcon('uniforms'), Shirt);
-  assert.equal(switchIcon('weekly_scorecard'), Award);
-  assert.equal(switchIcon('timecard'), undefined);
+  assert.deepEqual(
+    auditWording().map((wording) => wording.spoken),
+    [['probe']],
+  );
+  assert.equal(platformFeatureLabel('dsp42_probe'), 'Probe');
+  assert.equal(platformPermissionLabel('dsp42_probe.view'), 'View probe');
+  assert.equal(routeOf('dsp', 'private-board'), undefined);
+  installCustomPlatformFeatures();
+  assert.deepEqual(auditWording(), []);
+  assert.equal(platformFeatureLabel('dsp42_probe'), 'dsp42_probe');
+  assert.equal(platformPermissionLabel('dsp42_probe.view'), undefined);
+});
+
+test('a late platform slot import cannot replace the next identity’s loaded wording', async (t) => {
+  t.after(() => installCustomPlatformFeatures());
+  installFeatures([]);
+  let release!: (value: { slots: PlatformSlots }) => void;
+  const held = new Promise<{ slots: PlatformSlots }>((resolve) => {
+    release = resolve;
+  });
+  installCustomPlatformFeatures([{ name: 'old', platformSlots: () => held }]);
+  const old = loadPlatformSlots();
+  installCustomPlatformFeatures([
+    { name: 'new', platformSlots: loads({ auditWording: { spoken: ['new'] } }) },
+  ]);
+  await loadPlatformSlots();
+  release({ slots: { auditWording: { spoken: ['old'] } } });
+  await old;
+  assert.deepEqual(
+    auditWording().map((wording) => wording.spoken),
+    [['new']],
+  );
 });
 
 test("the platform owner's slots load once, in the order the owners are listed, and again after a failure", async () => {
@@ -201,6 +245,7 @@ test('an owner says what its error codes, schedule issues and long reads are', (
   assert.equal(isLongPoll('/api/dsp/gamma'), false);
 });
 
+const switchId = (id: string) => id as PageFeature;
 const page = (id: string, remembered?: boolean): DspRoute => ({
   id: pageId(id),
   scope: 'dsp',
@@ -209,6 +254,18 @@ const page = (id: string, remembered?: boolean): DspRoute => ({
   preload: () => Promise.resolve(),
   render: () => null,
   ...(remembered === undefined ? {} : { remembered }),
+});
+
+test("a feature's switch shows its manifest's own icon, else its page's", () => {
+  installFeatures([
+    { name: 'uniforms', routes: [page('quiet'), { ...page('uniforms'), icon: Shirt }] },
+    { name: 'weekly_scorecard', icon: Award, routes: [{ ...page('scores'), icon: Shirt }] },
+    { name: 'timecard', routes: [page('timecard')] },
+  ]);
+  assert.equal(switchIcon('uniforms'), Shirt);
+  assert.equal(switchIcon('weekly_scorecard'), Award);
+  assert.equal(switchIcon('timecard'), undefined);
+  assert.equal(switchIcon('vans'), undefined);
 });
 
 test('opening a DSP again returns to the last page open, unless that page is not remembered', () => {
@@ -270,6 +327,52 @@ test("the app's sidebar lists a sidebar of pages once, where its first page is, 
   assert.equal(pageSidebar('dsp', 'schedules')?.label, 'Time');
   assert.equal(pageSidebar('dsp', 'punch')?.label, 'Time');
   assert.equal(pageSidebar('dsp', 'notes'), undefined);
+});
+
+test("a member's arrangement orders the sidebar's items between the ones kept first and last, places one they never placed after its neighbour, and keeps the place of one they lost", () => {
+  const items = (...ids: string[]) => ids.map((id) => ({ id }));
+  const ids = (...arrangement: Parameters<typeof arranged>) => {
+    const { first, movable, last } = arranged(...arrangement);
+    return [first?.id, movable.map(({ id }) => id).join(' '), last?.id];
+  };
+  const kept = { first: 'home', last: 'settings' };
+  const app = items('timecard', 'home', 'team', 'settings', 'conduct');
+  assert.deepEqual(ids(app, kept, { order: [], hidden: [] }), [
+    'home',
+    'timecard team conduct',
+    'settings',
+  ]);
+  // Neither moves, whatever was kept of them.
+  const theirs = {
+    order: ['team', 'settings', 'timecard', 'home', 'conduct'],
+    hidden: ['conduct'],
+  };
+  assert.deepEqual(ids(app, kept, theirs), ['home', 'team timecard conduct', 'settings']);
+  // Pages a release adds follow the ones they follow in the app's order, wherever those are.
+  const grown = items('first', 'timecard', 'reports', 'exports', 'team', 'conduct');
+  assert.deepEqual(ids(grown, {}, theirs), [
+    undefined,
+    'first team timecard reports exports conduct',
+    undefined,
+  ]);
+  // Arranging without Timecard, switched off, keeps it after what it followed, where it comes back.
+  const without = hiding(
+    moved(hiding(theirs, 'conduct', false), ['team', 'conduct'], 'conduct'),
+    'team',
+    true,
+  );
+  assert.deepEqual(without, {
+    order: ['conduct', 'team', 'settings', 'timecard', 'home'],
+    hidden: ['team'],
+  });
+  assert.deepEqual(ids(app, kept, without), ['home', 'conduct team timecard', 'settings']);
+  // A move made on another screen meanwhile keeps its place beside one made here.
+  const four = ['a', 'b', 'c', 'd'];
+  const elsewhere = moved({ order: four, hidden: [] }, four, 'd', 'b');
+  assert.deepEqual(moved(elsewhere, elsewhere.order, 'b').order, ['b', 'a', 'd', 'c']);
+  // One hidden keeps its place among those listed as they move around it.
+  const between = { order: ['a', 'h', 'b'], hidden: ['h'] };
+  assert.deepEqual(moved(between, between.order, 'b').order, ['b', 'h', 'a']);
 });
 
 test('a page another owner puts under a sidebar of pages leaves its item where its own page is, and the sidebar lists it while the DSP has its feature', () => {
@@ -339,11 +442,19 @@ test('a link to Settings opens the page that draws the settings, on the page it 
 test('a link to where a page once was opens it where it is now, and a page of Settings with the rest of the link', () => {
   installFeatures([
     { name: 'alpha', routes: [{ ...page('options'), hostsSettings: true }] },
-    { name: 'beta', routes: [{ ...page('match'), formerly: ['options?tab=match'] }] },
+    { name: 'beta', routes: [{ ...page('match'), formerly: ['options?tab=match', 'old-match'] }] },
     { name: 'gamma', movedToSettings: { gamma: 'gamma' } },
   ]);
   const moved = (page: string, query = '') => movedTo(page, new URLSearchParams(query));
   assert.deepEqual(moved('options', 'tab=match'), { page: 'match' });
+  assert.deepEqual(moved('options', 'tab=match&open=conversation'), {
+    page: 'match',
+    query: { open: 'conversation' },
+  });
+  assert.deepEqual(moved('old-match', 'open=conversation&group=group'), {
+    page: 'match',
+    query: { open: 'conversation', group: 'group' },
+  });
   assert.equal(moved('options', 'tab=data'), undefined);
   assert.deepEqual(moved('gamma', 'workspace=T1&section=channels'), {
     page: 'options',
@@ -427,11 +538,7 @@ test("what a feature adds to another's page goes with it, and a part's with the 
     id,
     label: id,
     icon: Award,
-    description: id,
-    steps: [],
-    sees: [],
-    turningOn: [],
-    turningOff: [],
+    words: async () => ({ description: id, steps: [], sees: [], turningOn: [], turningOff: [] }),
     order,
     ...extra,
   });
@@ -490,4 +597,27 @@ test("what a feature adds to another's page goes with it, and a part's with the 
   assert.deepEqual(connectionPieces('dsp', view(part.id)), []);
   assert.deepEqual(ids(connectionSections('chat', view(part.id))), ['core']);
   assert.deepEqual(connectionIntegrations('chat', view(part.id)), []);
+});
+
+test('what an integration says of itself loads once, a failure too', async () => {
+  let loads = 0;
+  const said = { description: 'said', steps: [], sees: [], turningOn: [], turningOff: [] };
+  const integration = {
+    words: async () => {
+      loads += 1;
+      return said;
+    },
+  };
+  // As the connection's settings list it, a copy of what its feature declared.
+  const listed = { ...integration };
+  assert.equal(integrationWords(listed), integrationWords(integration));
+  assert.equal(await integrationWords(listed), said);
+  assert.equal(loads, 1);
+  // A render that asks again after a failure is given the failure, not a load to wait for, and
+  // a failure no render came back for goes unhandled nowhere.
+  const offline = { words: () => Promise.reject(new Error('offline')) };
+  const failed = integrationWords(offline);
+  await new Promise(setImmediate);
+  await assert.rejects(failed, /offline/);
+  assert.equal(integrationWords(offline), failed);
 });

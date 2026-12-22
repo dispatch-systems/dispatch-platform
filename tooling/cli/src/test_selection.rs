@@ -14,6 +14,8 @@ pub struct Workspace {
     crates: BTreeMap<String, String>,
     /// Each crate's name, with the names of the crates that name it as a dependency.
     dependents: BTreeMap<String, BTreeSet<String>>,
+    /// Each crate's name, with the Cargo features it declares.
+    features: BTreeMap<String, BTreeSet<String>>,
 }
 impl Workspace {
     pub fn read(root: &Path) -> Result<Self> {
@@ -32,6 +34,7 @@ impl Workspace {
             .filter_map(toml::Value::as_str);
         let mut crates = BTreeMap::new();
         let mut manifests = BTreeMap::new();
+        let mut features = BTreeMap::new();
         for member in members {
             for dir in member_dirs(root, member)? {
                 if !root.join(&dir).join("Cargo.toml").is_file() {
@@ -44,6 +47,13 @@ impl Workspace {
                     .and_then(toml::Value::as_str)
                     .ok_or_else(|| format!("{dir}/Cargo.toml names no package"))?
                     .to_owned();
+                let declared = read
+                    .get("features")
+                    .and_then(toml::Value::as_table)
+                    .into_iter()
+                    .flat_map(|table| table.keys().cloned())
+                    .collect();
+                features.insert(name.clone(), declared);
                 crates.insert(dir.clone(), name);
                 manifests.insert(dir, read);
             }
@@ -80,7 +90,19 @@ impl Workspace {
                 }
             }
         }
-        Ok(Self { crates, dependents })
+        Ok(Self {
+            crates,
+            dependents,
+            features,
+        })
+    }
+    /// The crates that declare the Cargo feature `feature`, by name.
+    pub fn declaring(&self, feature: &str) -> Vec<&String> {
+        self.features
+            .iter()
+            .filter(|(_, declared)| declared.contains(feature))
+            .map(|(name, _)| name)
+            .collect()
     }
     /// The crates that depend on `name`, directly or through others: those whose code or
     /// tests a change in it can break.
@@ -167,13 +189,31 @@ fn joined(dir: &str, relative: &str) -> String {
 }
 /// The owner a file belongs to, by its directory: core, a collector, a feature, the MCP or
 /// the app.
-fn owner(file: &str) -> Option<String> {
+pub fn owner(file: &str) -> Option<String> {
+    if let Some(custom) = file.strip_prefix("features/custom/") {
+        let mut parts = custom.split('/');
+        return Some(format!(
+            "features/custom/{}/{}",
+            parts.next()?,
+            parts.next()?
+        ));
+    }
     let mut parts = file.split('/');
     match (parts.next()?, parts.next()?, parts.next()) {
         (top @ ("core" | "mcp" | "app"), _, _) => Some(top.to_owned()),
         (top @ ("collectors" | "features"), name, Some(_)) => Some(format!("{top}/{name}")),
         _ => None,
     }
+}
+/// The checkout's test plan, `tooling/ci/test-plan.json`, and its workspace. Without a readable
+/// plan, the changed tests and crates alone are named; without a readable workspace, as in a
+/// checkout with no Rust, no crate is named.
+pub fn read(root: &Path) -> (Value, Workspace) {
+    let plan = fs::read_to_string(root.join("tooling/ci/test-plan.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(Value::Null);
+    (plan, Workspace::read(root).unwrap_or_default())
 }
 /// The local commands that check what the diff touches: the Rust crates it changes, and the
 /// test files it changes or that watch a source it changes, from `tooling/ci/test-plan.json`.
@@ -643,6 +683,31 @@ mod tests {
         assert_eq!(
             tested("features/routes/backend/routes.rs"),
             "cargo test --locked -p dispatch-backend -p dispatch-routes"
+        );
+    }
+    #[test]
+    fn custom_owners_with_equal_leaf_names_select_only_their_own_crates() {
+        let (_root, workspace) = workspace(
+            r#""core", "features/custom/east/fuel", "features/custom/west/fuel", "app/backend""#,
+            &[
+                ("core", "dispatch-core", &[]),
+                ("features/custom/east/fuel", "dispatch-east-fuel", &["core"]),
+                ("features/custom/west/fuel", "dispatch-west-fuel", &["core"]),
+                (
+                    "app/backend",
+                    "dispatch-backend",
+                    &["features/custom/east/fuel", "features/custom/west/fuel"],
+                ),
+            ],
+        );
+        let commands = affected(
+            &["features/custom/east/fuel/backend/store.rs".to_owned()],
+            &Value::Null,
+            &workspace,
+        );
+        assert_eq!(
+            commands[1],
+            "cargo test --locked -p dispatch-backend -p dispatch-east-fuel"
         );
     }
     #[test]

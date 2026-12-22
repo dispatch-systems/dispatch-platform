@@ -4,11 +4,14 @@ import type {
   CommunicationsWorkspace,
   Conversation,
   Conversations,
+  DispatchPhone,
   Group,
 } from '../../api/index.js';
 import {
   groupsSection,
+  listedIn,
   lists,
+  mixes,
   sectionNamed,
   sectionOf,
   SECTIONS,
@@ -20,9 +23,9 @@ import {
 // Those waiting come first, the longest waiting first, then those answered, the latest first: the
 // order the server reads them in, so reading older ones goes on where each section's list stops.
 // A conversation listed under a group is the group's row, not one of its own. Each is listed in
-// the section it's its own of (`sections.ts`), and the groups in theirs; Recents lists every
-// section's, the latest written in first, down to where the first of them to stop stops; Today's
-// Routes lists its own by its own read (`todays-routes/todays-routes.ts`).
+// the section it's its own of (`sections.ts`), and the groups in theirs; Recents lists Today's
+// Routes' among its own, the latest written in first, down to where the first of the two to stop
+// stops; Today's Routes lists its own by its own read (`todays-routes/todays-routes.ts`).
 
 /** A row of the list: a conversation, or a group. */
 type Listed = Pick<Conversation, 'id' | 'state' | 'waitingSince'> & { lastAt: number | null };
@@ -64,19 +67,19 @@ export function waitingIn(inbox: Communications): Record<Section, number> {
   return waiting;
 }
 /** Whether older answered rows of `section`'s own are left to read: never of one read whole. */
-export const moreIn = (inbox: Communications, section: Section) => {
+const moreIn = (inbox: Communications, section: Section) => {
   const { more } = sectionNamed(section);
   return more ? inbox[more] : false;
 };
 /**
  * The section whose older answered rows `section`'s list reads next, while any are left: its own;
- * for one listing every section's, of those with older ones left, the one whose last listed was
- * written in latest, as the list stops there until they're read.
+ * for one listing other sections' too, of those with older ones left, the one whose last listed
+ * was written in latest, as the list stops there until they're read.
  */
 export function readsNext(inbox: Communications, section: Section): Section | undefined {
-  if (!sectionNamed(section).everything) return moreIn(inbox, section) ? section : undefined;
+  if (!mixes(section)) return moreIn(inbox, section) ? section : undefined;
   let next: { section: Section; last: Listed } | undefined;
-  for (const { id } of SECTIONS) {
+  for (const id of listedIn(section)) {
     const last = moreIn(inbox, id) ? lastAnswered(inbox, id) : undefined;
     if (last && (!next || later(last, next.last))) next = { section: id, last };
   }
@@ -141,11 +144,28 @@ function merged(
   };
 }
 
+/** A list or an update with its phones as the list shows them: when one last checked in only once
+ * it's offline, as that moves on with each check-in while it's online. */
+const shown = <T extends { phones: readonly DispatchPhone[] }>(each: T): T => ({
+  ...each,
+  phones: each.phones.map((phone) => ({
+    ...phone,
+    lastSeenAt: phone.online ? null : phone.lastSeenAt,
+  })),
+});
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
 /** The list after an update the page waited on, with all else it brings as it is now, as the
- * phones and whether Today's Routes is offered; one that resets is read afresh instead. */
+ * phones and whether Today's Routes is offered; one that resets is read afresh instead. An update
+ * that changes nothing the list shows, as one answering a wait that ended, leaves the list itself,
+ * so nothing is drawn again. */
 export function updated(inbox: Communications, update: CommunicationsUpdates): Communications {
   const { reset: _reset, conversations, groups, ...now } = update;
-  return { ...inbox, ...now, ...merged(inbox, conversations, groups) };
+  const [held, brought] = [shown(inbox), shown(now)];
+  const brings = Object.keys(now) as (keyof typeof now)[];
+  const nothing =
+    !conversations.length && !groups.length && brings.every((key) => same(held[key], brought[key]));
+  return nothing ? inbox : { ...inbox, ...now, ...merged(inbox, conversations, groups) };
 }
 /** The list with the older answered conversations and groups of `section` read after its last:
  * one that pages. */
@@ -204,7 +224,7 @@ export function rows(
     .filter((group) => !team || group.teamIds.includes(team))
     .map((group) => ({ kind: 'group' as const, row: group }));
   const listed = [...conversations, ...groups];
-  if (!sectionNamed(section).everything) return listed.sort((a, b) => order(a.row, b.row));
+  if (!mixes(section)) return listed.sort((a, b) => order(a.row, b.row));
   const next = readsNext(inbox, section);
   const until = next && lastAnswered(inbox, next);
   return listed

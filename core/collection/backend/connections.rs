@@ -2,19 +2,19 @@
 use crate::{
     Error, Result,
     accounts::Context,
-    collection::{api::types::Connection, registry::Provider},
+    collection::{
+        api::types::{Connection, ConnectionCheck},
+        browser::egress,
+        registry::Provider,
+    },
     db::{self, FromRow, Row, Store, iso},
     ensure,
     foundation::crypto,
 };
 use fs2::FileExt;
 use rusqlite::params;
-use serde_json::Value;
-use std::{
-    fs::{File, OpenOptions},
-    os::unix::fs::OpenOptionsExt,
-    path::Path,
-};
+use serde_json::{Value, json};
+use std::{fs::File, path::Path};
 
 /// What a worker needs to know about a provider's connection before it collects.
 pub(crate) struct ConnectionLease {
@@ -36,15 +36,15 @@ pub fn credential_lease(root: &Path, dsp: &str, provider: Provider) -> Result<Fi
     ensure(db::identifier(dsp, "dsp_"), "invalid_dsp_id", 400)?;
     let directory = db::private_dir(&root.join("dsps").join(dsp).join("state/credential-leases"))?;
     let path = directory.join(format!("{}.lock", provider.id()));
-    db::private_file(&path, true)?;
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)?;
+    let file = db::lock_file(&path)?;
     file.try_lock_exclusive()
         .map_err(|_| Error::new("browser_capacity_busy", 429))?;
     Ok(file)
+}
+
+/// Where a DSP's settings keep what its connection to `provider` last checked.
+fn checks_key(provider: Provider) -> String {
+    format!("connection.checks.{}", provider.id())
 }
 
 impl Store {
@@ -68,13 +68,38 @@ impl Store {
             .map(|lease| lease.revision))
     }
     pub fn connection_for(&self, id: &str, provider: Provider) -> Result<Connection> {
-        self.collector(id, provider)?
+        let mut connection: Connection = self
+            .collector(id, provider)?
             .one_as(
                 "SELECT provider,enabled,status,error,updated_at,verified_at,account_label \
                  FROM connections WHERE provider=?",
                 [provider.id()],
             )?
-            .ok_or_else(|| Error::new("connection_required", 409))
+            .ok_or_else(|| Error::new("connection_required", 409))?;
+        // Kept under the revision they were found at, so new credentials start without them.
+        let kept = self.dsp(id)?.setting(&checks_key(provider), Value::Null)?;
+        let revision = self.connection_revision(id, provider)?;
+        if revision.is_some() && kept["revision"].as_i64() == revision {
+            connection.checks = serde_json::from_value(kept["checks"].clone())?;
+        }
+        if provider.collector().allows_by_address() {
+            connection.source_address = egress::source_address(&self.config);
+        }
+        Ok(connection)
+    }
+    /// Keeps what the DSP's connection to `provider` checked as it connected at `revision`,
+    /// in the DSP's own settings: no more than how each check went, by its code.
+    pub(crate) fn connection_checks(
+        &self,
+        id: &str,
+        provider: Provider,
+        revision: i64,
+        checks: &[ConnectionCheck],
+    ) -> Result<()> {
+        self.dsp(id)?.set(
+            &checks_key(provider),
+            &json!({"revision":revision,"checks":checks}),
+        )
     }
     pub fn connection_state(
         &self,
@@ -102,10 +127,18 @@ impl Store {
         )?;
         Ok(())
     }
+    /// Whether the DSP may connect to `provider` with these credentials here: valid as its
+    /// collector reads them, and, when they need no browser, ones its collector will connect
+    /// with. Asked before anything of the connection the DSP has is stopped or replaced, so
+    /// credentials refused leave it as it was.
+    pub fn accepts_credentials(&self, id: &str, provider: Provider, value: &Value) -> Result<()> {
+        provider.validate_credentials(value)?;
+        provider.collector().direct(self, id, value).map(drop)
+    }
     pub fn save_credentials(&self, c: &Context, value: &Value, provider: Provider) -> Result<()> {
         self.revalidate(c, "connections.manage")?;
-        provider.validate_credentials(value)?;
         let id = c.dsp.id.as_str();
+        self.accepts_credentials(id, provider, value)?;
         let area = self.area(id, "secrets")?;
         let key = db::key_file(&area.join("vault.key"))?;
         db::write_private(
@@ -134,15 +167,12 @@ impl Store {
         self.revalidate(c, "connections.manage")?;
         let id = c.dsp.id.as_str();
         let db = self.collector(id, provider)?;
-        db.transaction(|| {
-            db.exec(
-                "UPDATE connections SET \
-                enabled=0,status='not_connected',error=NULL,revision=revision+1,updated_at=? \
-                WHERE provider=?",
-                [iso(), provider.id().into()],
-            )?;
-            provider.collector().disabled(&db)
-        })?;
+        db.exec(
+            "UPDATE connections SET \
+            enabled=0,status='not_connected',error=NULL,revision=revision+1,updated_at=? \
+            WHERE provider=?",
+            [iso(), provider.id().into()],
+        )?;
         self.pause_provider_schedules(id, provider)?;
         self.clear_collector_browser_state(id, provider)?;
         if remove {
@@ -154,7 +184,16 @@ impl Store {
                 std::fs::remove_file(file)?;
             }
         }
-        c.audit(self, "connection.disabled", provider.id())
+        // Whether its saved login went with it is a fact of the event.
+        let deleted = [("login", None, Some("deleted".to_owned()))];
+        self.audit_with(
+            Some(c.actor()),
+            Some(id),
+            "connection.disabled",
+            provider.id(),
+            None,
+            if remove { &deleted } else { &[] },
+        )
     }
     /// The lease of the DSP's account with `provider` a provider browser starts with, as
     /// `credential_lease`, while this backend serves the DSP: checked in the turn that takes it,

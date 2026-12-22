@@ -4,20 +4,21 @@ use crate::backend::{
     ADAPTER_VERSION, BACKFILL_DAYS, MAX_DAYS_PER_REQUEST, MAX_JOBS_PER_RUN, changed,
     publishing::{Writes, publish_day, write_itinerary, write_raw, write_routes, write_shared},
     scope::{day_allowed, default_day, retention_start, routes_request, routes_today},
-    shaping::{PreparedItinerary, Shaper, gzip},
+    shaping::{PreparedItinerary, PreparedResponse},
     staging::Staged,
     work_phones,
 };
-use chrono::{Duration, NaiveDate};
 use dispatch_core::{
-    Error, Result,
+    Result,
+    accounts::Asker,
     db::{Store, at},
     ensure,
 };
 use dispatch_cortex::{
     self as cortex,
-    routes::{Capture, Collection, Mode, Request},
+    routes::{Capture, Collection, Mode},
 };
+use jiff::ToSpan;
 use rusqlite::params;
 use serde_json::Value;
 
@@ -26,7 +27,7 @@ use serde_json::Value;
 pub(super) fn enqueue_routes(
     store: &Store,
     id: &str,
-    actor: Option<&str>,
+    actor: Option<Asker<'_>>,
     key: &str,
     day: Option<&str>,
     mode: Mode,
@@ -45,16 +46,13 @@ pub(super) fn enqueue_routes(
     ensure(days == 1 || mode == Mode::Final, "invalid_input", 400)?;
     // A day the retention window has passed would be deleted again within the hour.
     if let Some(start) = retention_start(store, id)? {
-        let first = NaiveDate::parse_from_str(&last, "%Y-%m-%d")
-            .map_err(|_| Error::new("invalid_date", 400))?
-            - Duration::days(days - 1);
+        let first = dispatch_core::foundation::clock::date(&last)? - (days - 1).days();
         ensure(first >= start, "routes_day_outside_retention", 400)?;
     }
-    let last_date = NaiveDate::parse_from_str(&last, "%Y-%m-%d")
-        .map_err(|_| Error::new("invalid_date", 400))?;
+    let last_date = dispatch_core::foundation::clock::date(&last)?;
     let requests = (0..days)
         .map(|back| {
-            let day = (last_date - Duration::days(back)).to_string();
+            let day = (last_date - back.days()).to_string();
             let suffix = if days == 1 {
                 String::new()
             } else {
@@ -95,7 +93,7 @@ pub(super) fn routes_jobs(store: &Store, id: &str, mode: Mode) -> Result<Vec<(St
     let db = store.routes_db(id)?;
     let mut jobs = Vec::new();
     for back in 1..=(BACKFILL_DAYS as i64) {
-        let day = (today - Duration::days(back)).to_string();
+        let day = (today - back.days()).to_string();
         let published = db.one(
             "SELECT id FROM route_publications WHERE day=? AND station=? AND mode='final' AND active=1",
             [&day, &station],
@@ -114,27 +112,26 @@ pub(super) fn routes_jobs(store: &Store, id: &str, mode: Mode) -> Result<Vec<(St
 }
 
 /// Starts a day's inactive publication for `job`: the publication row, both lists'
-/// responses and the planned routes. A previous attempt's publication is left to the
-/// sweep.
+/// responses, prepared before its database turn, and the planned routes. A previous attempt's
+/// publication is left to the sweep.
 /// `lists` is the validated capture with its itineraries taken out; `itineraries`
 /// is how many it had.
-pub(super) fn stage_routes_start(
+pub(in crate::backend) fn stage_prepared_routes_start(
     store: &Store,
     id: &str,
     job: &str,
     lists: &Capture,
     itineraries: usize,
+    responses: &[PreparedResponse],
 ) -> Result<Staged> {
     let capture = lists;
     let db = store.routes_db(id)?;
     let publication = dispatch_core::foundation::crypto::id("routes")?;
     let routes = capture.route_summaries["rmsRouteSummaries"]
         .as_array()
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default();
     let day = capture.scope.date.as_str();
-    let summaries = serde_json::to_vec(&capture.summaries)?;
-    let route_summaries = serde_json::to_vec(&capture.route_summaries)?;
     db.transaction(|| {
         // A previous attempt's day is handed to `sweep_routes`, which deletes it in
         // small steps; its job id is freed for this attempt.
@@ -145,8 +142,8 @@ pub(super) fn stage_routes_start(
         )?;
         db.0.prepare_cached(
             "INSERT INTO route_publications(id,job_id,day,station,service_area_id,provider,timezone,mode,\
-             started_at,collected_at,active,route_count,itinerary_count,stop_count,task_count,adapter_version) \
-             VALUES (?,?,?,?,?,?,?,?,?,?,0,?,?,0,0,?)",
+             started_at,collected_at,active,route_count,itinerary_count,stop_count,task_count,adapter_version,\
+             tasks_pruned) VALUES (?,?,?,?,?,?,?,?,?,?,0,?,?,0,0,?,1)",
         )?
         .execute(params![
             publication,
@@ -163,12 +160,9 @@ pub(super) fn stage_routes_start(
             itineraries as i64,
             ADAPTER_VERSION
         ])?;
-        write_routes(&db, Writes::Staged, &publication, day, &routes)?;
-        for (name, list) in [
-            ("summaries", &summaries),
-            ("route_summaries", &route_summaries),
-        ] {
-            write_raw(&db, Writes::Staged, &publication, name, list.len(), &gzip(list)?)?;
+        write_routes(&db, Writes::Staged, &publication, day, routes)?;
+        for response in responses {
+            write_raw(&db, Writes::Staged, &publication, response.name, response.bytes, &response.body)?;
         }
         Ok(())
     })?;
@@ -183,33 +177,12 @@ pub(super) fn stage_routes_start(
     })
 }
 
-/// Stages a whole capture at once, without the platform's lock: what tests and
-/// tools use where `stage` would need a running job.
-pub(super) fn stage_routes(
-    store: &Store,
-    id: &str,
-    job: &str,
-    mut capture: Capture,
-) -> Result<Staged> {
-    let request: Value = serde_json::from_str(&store.job_row(job, Some(id))?.request)?;
-    let request = Request::parse(&request)?.ok_or_else(|| Error::new("invalid_input", 400))?;
-    capture.validate(&request)?;
-    capture.validate_response_budget()?;
-    let shaper = Shaper::new(&capture);
-    let itineraries = std::mem::take(&mut capture.itineraries);
-    let staged = store.stage_routes_start(id, job, &capture, itineraries.len())?;
-    for captured in &itineraries {
-        store.stage_routes_itinerary(id, &staged, &shaper.shape(captured)?)?;
-    }
-    Ok(staged)
-}
-
-/// Adds one shaped itinerary to a staged publication, in one short transaction.
-pub(super) fn stage_routes_itinerary(
+/// Adds shaped itineraries to a staged publication, in order, in one short transaction.
+pub(super) fn stage_routes_itineraries(
     store: &Store,
     id: &str,
     staged: &Staged,
-    itinerary: &PreparedItinerary,
+    itineraries: &[PreparedItinerary],
 ) -> Result<()> {
     let db = store.routes_db(id)?;
     db.transaction(|| {
@@ -222,23 +195,24 @@ pub(super) fn stage_routes_itinerary(
             "routes_capture_invalid",
             502,
         )?;
-        write_itinerary(&db, Writes::Staged, &staged.publication, &staged.day, itinerary)?;
-        write_shared(&db, Writes::Staged, &staged.publication, &staged.day, itinerary)?;
-        write_raw(
-            &db,
-            Writes::Staged,
-            &staged.publication,
-            &format!("itinerary:{}", itinerary.id),
-            itinerary.raw_bytes,
-            &itinerary.raw,
-        )?;
+        let (mut stops, mut tasks) = (0, 0);
+        for itinerary in itineraries {
+            write_itinerary(&db, Writes::Staged, &staged.publication, &staged.day, itinerary)?;
+            write_shared(&db, Writes::Staged, &staged.publication, &staged.day, itinerary)?;
+            write_raw(
+                &db,
+                Writes::Staged,
+                &staged.publication,
+                &format!("itinerary:{}", itinerary.id),
+                itinerary.raw_bytes,
+                &itinerary.raw,
+            )?;
+            stops += itinerary.stops.len();
+            tasks += itinerary.tasks.len();
+        }
         db.exec(
             "UPDATE route_publications SET stop_count=stop_count+?,task_count=task_count+? WHERE id=?",
-            params![
-                itinerary.stops.len() as i64,
-                itinerary.tasks.len() as i64,
-                staged.publication
-            ],
+            params![stops as i64, tasks as i64, staged.publication],
         )?;
         Ok(())
     })

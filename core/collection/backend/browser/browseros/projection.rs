@@ -2,7 +2,10 @@
 //! Normal browser construction retains its root ownership checks. Only the verifier CLI
 //! accepts this host-written receipt after checking its namespace and mount boundary.
 use super::Runtime;
-use crate::{Result, db, ensure, foundation::crypto};
+use crate::{
+    Result, db, ensure,
+    foundation::{config, crypto},
+};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -87,7 +90,7 @@ impl VerificationAuthority {
         let receipt: Receipt = serde_json::from_slice(&bytes)?;
         projection_check(
             receipt.schema_version == 1
-                && hex_digest(&receipt.source_sha, 40)
+                && crypto::is_hex(&receipt.source_sha, 40)
                 && config.source.commit.as_deref() == Some(receipt.source_sha.as_str()),
         )?;
         confined(&receipt.host_namespaces)?;
@@ -128,11 +131,7 @@ impl VerificationAuthority {
         })
     }
     pub(crate) fn runtime(self, runs: &Path, capacity: usize) -> Result<Runtime> {
-        ensure(
-            (1..=16).contains(&capacity),
-            "invalid_browser_capacity",
-            400,
-        )?;
+        config::ensure_browser_capacity(capacity)?;
         Ok(Runtime {
             browser: self.tools.browser.path.clone(),
             sandbox: self.tools.sandbox.path.clone(),
@@ -149,12 +148,6 @@ impl VerificationAuthority {
 
 fn projection_check(valid: bool) -> Result<()> {
     ensure(valid, "support_browser_projection_invalid", 403)
-}
-fn hex_digest(value: &str, length: usize) -> bool {
-    value.len() == length
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 fn confined(host: &Namespaces) -> Result<()> {
     for (name, expected) in [
@@ -197,7 +190,7 @@ fn checked_file(path: &Path, digest: &str) -> Result<()> {
             && stat.is_file()
             && stat.mode() & 0o111 != 0
             && stat.mode() & 0o022 == 0
-            && hex_digest(digest, 64),
+            && crypto::is_hex(digest, 64),
     )?;
     read_only(path)?;
     let mut file = OpenOptions::new()

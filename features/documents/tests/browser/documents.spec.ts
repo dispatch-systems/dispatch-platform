@@ -1,6 +1,7 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
-import type { DocumentsItem } from '../../api/client.js';
+import type { DocumentsFolder, DocumentsFolderRead, DocumentsItem } from '../../api/client.js';
 import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
 
 // The seeded DSP has every feature switched on, and its owner holds every permission. Fixture
@@ -76,15 +77,35 @@ test('large folders keep one page mounted in both layouts, search every item and
       shortcut: false,
       unavailable: false,
     }));
-    await page.route('**/api/dsp/documents/folder*', async (route) => {
-      const response = await route.fetch();
-      const folder = await response.json();
-      const query = new URL(route.request().url()).searchParams.get('q')?.toLowerCase() ?? '';
-      await route.fulfill({
-        response,
-        json: { ...folder, items: items.filter((item) => item.name.toLowerCase().includes(query)) },
-      });
-    });
+    await page.route(
+      (url) => url.pathname === '/api/dsp/documents/folder/read',
+      async (route) => {
+        const url = new URL(route.request().url());
+        const since = url.searchParams.get('since');
+        url.searchParams.delete('since');
+        const response = await route.fetch({ url: url.toString() });
+        // Asked with no revision, the route answers with the folder.
+        const read = (await response.json()) as DocumentsFolderRead;
+        const query = url.searchParams.get('q')?.toLowerCase() ?? '';
+        const full: DocumentsFolder = {
+          ...read.folder!,
+          items: items.filter((item) => item.name.toLowerCase().includes(query)),
+        };
+        // This synthetic large folder supplies full results in the route's envelope. Product
+        // revision/projection behavior is covered separately.
+        const revision = createHash('sha256')
+          .update(JSON.stringify([url.search, full]))
+          .digest('hex');
+        await route.fulfill({
+          response,
+          json: {
+            ...read,
+            revision,
+            folder: since === revision ? null : full,
+          } satisfies DocumentsFolderRead,
+        });
+      },
+    );
     await page.reload();
     const cards = page.locator('.documents-file-card');
     await expect(cards).toHaveCount(100);
@@ -445,7 +466,15 @@ test("a file only the member reaches comes in through Google's picker, signed in
     if (route.request().method() === 'OPTIONS')
       return route.fulfill({ status: 204, headers: cors });
     if (route.request().method() === 'PATCH') moved.push(route.request().url());
-    await route.fulfill({ headers: cors, json: { ownedByMe: true, parents: ['root'] } });
+    // Drive's file, with the fields the picker asks it for.
+    await route.fulfill({
+      headers: cors,
+      json: { ownedByMe: true, parents: ['root'] } satisfies {
+        ownedByMe: boolean;
+        parents: string[];
+        driveId?: string;
+      },
+    });
   });
   // Google's picker picks what it was opened on.
   await page.route('https://apis.google.com/js/api.js', (route) =>

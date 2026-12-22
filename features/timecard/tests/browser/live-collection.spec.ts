@@ -1,7 +1,17 @@
 import { mealPageFixture } from '../support/assessment.js';
-import type { CortexMeal } from '../../api/index.js';
+import type { CortexMeal, DailyTimecard, DailyTimecardPage } from '../../api/index.js';
+import type { CollectionUpdates } from '../../../../core/collection/api/index.js';
 import type { Route } from '@playwright/test';
-import { test, expect, demo, login } from '../../../../core/shell/tests/support/fixtures.js';
+import {
+  test,
+  expect,
+  demo,
+  login,
+  atHome,
+  fromPage,
+  openDsp,
+  placeWidgets,
+} from '../../../../core/shell/tests/support/fixtures.js';
 import { expectDate, setDate } from '../support/page.js';
 import { paycomDefaults } from '../../frontend/paycom.js';
 
@@ -22,13 +32,13 @@ test('driver results update open timecards and meal breaks without resetting the
             json: {
               revision: String(revision),
               changes: [{ provider: 'all', dates: [], employeeCode: null, roster: true }],
-            },
+            } satisfies CollectionUpdates,
           })
           .catch(() => {});
       }),
     );
   };
-  let card = {
+  let card: DailyTimecard = {
     employeeCode: 'E001',
     name: 'Live Driver',
     date,
@@ -48,7 +58,7 @@ test('driver results update open timecards and meal breaks without resetting the
         json: {
           revision: String(revision),
           changes: [{ provider: 'all', dates: [], employeeCode: null, roster: true }],
-        },
+        } satisfies CollectionUpdates,
       });
     else {
       waiting.clear();
@@ -71,7 +81,12 @@ test('driver results update open timecards and meal breaks without resetting the
           }))
         : [card];
     return route.fulfill({
-      json: { rows, total: card.hours === 9 ? 101 : 1, available: true, collectedAt: null },
+      json: {
+        rows,
+        total: card.hours === 9 ? 101 : 1,
+        available: true,
+        collectedAt: null,
+      } satisfies DailyTimecardPage,
     });
   });
   await page.route('**/api/dsp/paycom/meal-breaks/page?*', (route) => {
@@ -113,7 +128,7 @@ test('driver results update open timecards and meal breaks without resetting the
   });
   await page.clock.install();
   await login(page, demo.member);
-  await page.getByRole('heading', { name: 'Currently under development' }).waitFor();
+  await atHome(page);
   await page.getByRole('link', { name: 'Timecard', exact: true }).click();
   await setDate(page, date);
   await page.getByRole('button', { name: 'View punches for Live Driver' }).click();
@@ -125,7 +140,7 @@ test('driver results update open timecards and meal breaks without resetting the
     json: {
       revision: '0',
       changes: [{ provider: 'all', dates: [], employeeCode: null, roster: true }],
-    },
+    } satisfies CollectionUpdates,
   });
   const nextPoll = async () => {
     await expect
@@ -218,4 +233,31 @@ test('driver results update open timecards and meal breaks without resetting the
   await announce();
   await expect(page.getByText('No meal breaks or punches for this date')).toBeVisible();
   await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('the widgets on Home that follow collections share one sleeping request', async ({
+  page,
+  dispatch,
+}) => {
+  const owner = await dispatch.client();
+  const dsp = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
+  await placeWidgets(owner, dsp.id, [
+    { id: 'timecard.late_das', columns: 2, rows: 2 },
+    { id: 'dvic.latest', columns: 2, rows: 2, x: 2 },
+  ]);
+  // Each follower starts from no revision: one request asks so, however many follow.
+  let started = 0;
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/dsp/collection-updates' && url.searchParams.get('after') === '')
+      started++;
+  });
+  await login(page);
+  await openDsp(page, dsp.name);
+  await atHome(page);
+  await expect(page.getByRole('article', { name: 'Late DAs', exact: true })).toContainText('late');
+  await expect(page.getByRole('article', { name: 'Latest DVIC', exact: true })).toBeVisible();
+  // Both widgets started following before they drew; a read asked after them comes after.
+  await fromPage(page, '/api/session');
+  expect(started).toBe(1);
 });

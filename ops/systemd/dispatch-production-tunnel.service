@@ -5,9 +5,10 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+# cloudflared updates itself daily and exits with code 11 after an update; systemd restarts it.
 ExecStart=%h/.local/bin/cloudflared --config %h/dispatch-platform/public/config/cloudflared.yml tunnel run
 Restart=on-failure
-RestartSec=5
+RestartSec=1
 UMask=0077
 
 [Install]

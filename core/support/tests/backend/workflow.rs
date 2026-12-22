@@ -8,6 +8,18 @@ use crate::{
 };
 use serde_json::json;
 
+/// The actions of the audit log's AI Support events, oldest first.
+fn logged(db: &Store) -> Vec<String> {
+    let logged: Vec<(String,)> = db
+        .platform
+        .query_as(
+            "SELECT action FROM audit WHERE action LIKE 'support.%' ORDER BY id",
+            [],
+        )
+        .unwrap();
+    logged.into_iter().map(|(action,)| action).collect()
+}
+
 fn owner(db: &Store) -> Auth {
     Auth {
         user: db.active_platform_owners().unwrap().remove(0),
@@ -150,6 +162,12 @@ fn submission_is_atomic_private_and_uses_authenticated_reporter_metadata() {
         1
     );
     assert!(conversations::reply(&db, &a, &detail.ticket.id, "Private", "agent").is_err());
+    // An owner's answer to whoever reported it names no platform owner.
+    let (owner, ticket) = (owner(&db), &detail.ticket.id);
+    conversations::reply(&db, &owner, ticket, "Looking into it", "reporter").unwrap();
+    let read = tickets::detail(&db, &a, ticket).unwrap().messages;
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0].author, "Platform support");
 }
 
 #[test]
@@ -448,8 +466,19 @@ fn approval_is_version_bound_and_a_revised_proposal_revokes_running_implementati
 fn restart_preserves_the_job_checkpoint_and_invalidates_the_expired_worker_lease() {
     testing::install(&[], &[]);
     let (_root, db, _) = testing::bootstrapped();
+    assert!(!jobs::pending(&db).unwrap());
     report(&db, &owner(&db));
+    // Checking for work never claims it, increments attempts or changes a checkpoint.
+    let before = db.platform.one("SELECT * FROM support_jobs", []).unwrap();
+    for _ in 0..2 {
+        assert!(jobs::pending(&db).unwrap());
+    }
+    assert_eq!(
+        db.platform.one("SELECT * FROM support_jobs", []).unwrap(),
+        before
+    );
     let first = jobs::claim(&db).unwrap().unwrap();
+    assert!(!jobs::pending(&db).unwrap());
     jobs::heartbeat(
         &db,
         &first.id,
@@ -463,11 +492,33 @@ fn restart_preserves_the_job_checkpoint_and_invalidates_the_expired_worker_lease
             rusqlite::params![now() - 1, first.id],
         )
         .unwrap();
+    assert!(jobs::pending(&db).unwrap());
     let second = jobs::claim(&db).unwrap().unwrap();
     assert_eq!(second.id, first.id);
     assert_eq!(second.checkpoint["phase"], "browser");
     assert_ne!(second.lease, first.lease);
     assert!(jobs::heartbeat(&db, &first.id, &first.lease, &json!({})).is_err());
+    assert!(!jobs::pending(&db).unwrap());
+    assert!(jobs::claim(&db).unwrap().is_none());
+    jobs::wait(
+        &db,
+        &second.id,
+        &second.lease,
+        "Retry later",
+        &json!({}),
+        Some(60_000),
+    )
+    .unwrap();
+    assert!(!jobs::pending(&db).unwrap());
+    db.platform
+        .exec(
+            "UPDATE support_jobs SET available_at=? WHERE id=?",
+            rusqlite::params![now() - 1, second.id],
+        )
+        .unwrap();
+    assert!(jobs::pending(&db).unwrap());
+    jobs::cancel(&db, &second.detail.ticket.id).unwrap();
+    assert!(!jobs::pending(&db).unwrap());
     assert!(jobs::claim(&db).unwrap().is_none());
 }
 
@@ -491,9 +542,11 @@ fn a_disabled_dsps_job_loses_its_worker_and_resumes_from_its_checkpoint_once_ena
             rusqlite::params![now() - 1, job.id],
         )
         .unwrap();
+    assert!(!jobs::pending(&db).unwrap());
     assert!(jobs::claim(&db).unwrap().is_none());
     // Enabled again, it's claimed where it was.
     testing::set_dsp_status(&db, &dsp, "active").unwrap();
+    assert!(jobs::pending(&db).unwrap());
     let resumed = jobs::claim(&db).unwrap().unwrap();
     assert_eq!(resumed.id, job.id);
     assert_eq!(resumed.checkpoint["phase"], "browser");
@@ -553,6 +606,10 @@ fn merge_and_resolution_require_current_commit_browser_proof_and_are_separate_st
     );
     assert!(notifications::unread(&db, &a).unwrap() > 0);
     tickets::reopen(&db, &a, &job.detail.ticket.id).unwrap();
+    assert_eq!(
+        logged(&db).last().map(String::as_str),
+        Some("support.reopened")
+    );
     let reopened = jobs::claim(&db).unwrap().unwrap();
     assert_eq!(reopened.kind, "investigate");
     assert_eq!(reopened.detail.ticket.pr_url, None);
@@ -579,8 +636,10 @@ fn waiting_can_resume_without_an_attempt_limit_and_a_denial_cancels_work() {
         None,
     )
     .unwrap();
+    assert!(!jobs::pending(&db).unwrap());
     assert!(jobs::claim(&db).unwrap().is_none());
     approvals::resume(&db, &auth, &job.detail.ticket.id).unwrap();
+    assert!(jobs::pending(&db).unwrap());
     let resumed = jobs::claim(&db).unwrap().unwrap();
     assert_eq!(resumed.checkpoint["phase"], "provider");
     proposals::publish(&db, &resumed.id, &resumed.lease, proposal()).unwrap();
@@ -594,7 +653,19 @@ fn waiting_can_resume_without_an_attempt_limit_and_a_denial_cancels_work() {
     )
     .unwrap();
     assert!(jobs::heartbeat(&db, &resumed.id, &resumed.lease, &json!({})).is_err());
+    assert!(!jobs::pending(&db).unwrap());
     assert!(jobs::claim(&db).unwrap().is_none());
+    // Each decision and the resume are in the audit log; a resume refused, with nothing
+    // waiting, is not.
+    assert!(approvals::resume(&db, &auth, &job.detail.ticket.id).is_err());
+    assert_eq!(
+        logged(&db),
+        [
+            "support.change_approved",
+            "support.resumed",
+            "support.change_declined"
+        ]
+    );
 }
 
 #[test]
@@ -604,6 +675,27 @@ fn read_only_browser_authority_is_scoped_to_the_active_job_and_reporters_host() 
     report(&db, &owner(&db));
     let job = jobs::claim(&db).unwrap().unwrap();
     let cookie = browser::issue(&db, &job.id, &job.lease).unwrap();
+    // Seeing Dispatch as the reporter is in the audit log, once a half hour a ticket however
+    // often, and once for another ticket of theirs under the same title.
+    browser::issue(&db, &job.id, &job.lease).unwrap();
+    assert_eq!(logged(&db), ["support.browser_opened"]);
+    tickets::create(
+        &db,
+        &owner(&db),
+        &json!({
+            "requestId":"another-valid-client-idempotency-key", "kind":"bug",
+            "title":"Selection disappears", "description":"Again, on another page.",
+            "attachmentIds":[]
+        }),
+    )
+    .unwrap();
+    let another = jobs::claim(&db).unwrap().unwrap();
+    assert_ne!(another.detail.ticket.id, job.detail.ticket.id);
+    browser::issue(&db, &another.id, &another.lease).unwrap();
+    assert_eq!(
+        logged(&db),
+        ["support.browser_opened", "support.browser_opened"]
+    );
     let raw = &cookie.cookie.value;
     let identity = db.authenticate(raw, &Site::Admin).unwrap();
     assert!(browser::read_only(&identity));

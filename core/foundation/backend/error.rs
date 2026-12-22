@@ -29,6 +29,7 @@ codes! {
     BrowserMemoryBusy => "browser_memory_busy",
     BrowserStartFailed => "browser_start_failed",
     BrowserCapacityBusy => "browser_capacity_busy",
+    BrowserRequired => "browser_required",
     ProviderTimeout => "provider_timeout",
     ProviderUnavailable => "provider_unavailable",
     ProviderNavigationTimeout => "provider_navigation_timeout",
@@ -49,7 +50,13 @@ codes! {
     ConnectionChanged => "connection_changed",
     DspUnavailable => "dsp_unavailable",
     DspNotFound => "dsp_not_found",
+    DspAlreadyInitialized => "dsp_already_initialized",
     AccountLocked => "account_locked",
+    RateLimited => "rate_limited",
+    EmailTooLarge => "email_too_large",
+    InvalidAuthenticatorCode => "invalid_authenticator_code",
+    PasskeyFailed => "passkey_failed",
+    InvalidRecoveryCode => "invalid_recovery_code",
 }
 impl Code {
     /// A collector raises its own codes as these.
@@ -119,6 +126,7 @@ pub struct Error {
     pub status: u16,
     /// What the operating system or SQLite reported. Never sent to a client.
     cause: Option<Cause>,
+    admission_origin: Option<&'static str>,
 }
 pub type Result<T> = std::result::Result<T, Error>;
 impl Error {
@@ -127,7 +135,19 @@ impl Error {
             code: code.into(),
             status,
             cause: None,
+            admission_origin: None,
         }
+    }
+    /// A temporary admission refusal, named by a static server-only origin.
+    pub fn busy(origin: &'static str) -> Self {
+        Self {
+            admission_origin: Some(origin),
+            ..Self::new("platform_busy", 503)
+        }
+    }
+    /// The refusing admission point, for the final request event. Never sent to a client.
+    pub fn admission_origin(&self) -> Option<&'static str> {
+        self.admission_origin
     }
     pub(crate) fn caused(code: &str, status: u16, cause: impl Into<Cause>) -> Self {
         Self {

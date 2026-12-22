@@ -1,0 +1,28 @@
+# Every route games registers: its method and path, who may call it, the
+# database access its work runs under, and whether it wakes the scheduler.
+# Each changes with this file, so a reviewer sees who can reach what.
+GET /api/dsp/games Dsp("games.play") Read
+POST /api/dsp/games/introduced Dsp("games.play") Scoped(DataDomain("games"))
+GET /api/dsp/games/frames/{frame} Dsp("games.play") Read
+GET /api/dsp/games/wordy/today Dsp("games.play") Read
+POST /api/dsp/games/wordy/guess Dsp("games.play") Scoped(DataDomain("games"))
+GET /api/dsp/games/wordy/leaderboard Dsp("games.play") Read
+GET /api/dsp/games/huey/today Dsp("games.play") Read
+POST /api/dsp/games/huey/guess Dsp("games.play") Scoped(DataDomain("games"))
+POST /api/dsp/games/huey/report Dsp("games.play") Scoped(DataDomain("games"))
+GET /api/dsp/games/huey/leaderboard Dsp("games.play") Read
+GET /api/dsp/games/vault/today Dsp("games.play") Read
+POST /api/dsp/games/vault/guess Dsp("games.play") Scoped(DataDomain("games"))
+POST /api/dsp/games/vault/hint Dsp("games.play") Scoped(DataDomain("games"))
+GET /api/dsp/games/vault/stats Dsp("games.play") Read
+GET /api/dsp/games/vault/leaderboard Dsp("games.play") Read
+GET /api/dsp/games/categories/today Dsp("games.play") Read
+POST /api/dsp/games/categories/guess Dsp("games.play") Scoped(DataDomain("games"))
+GET /api/dsp/games/categories/stats Dsp("games.play") Read
+GET /api/dsp/games/categories/leaderboard Dsp("games.play") Read
+GET /api/dsp/games/slice/today Dsp("games.play") Read
+POST /api/dsp/games/slice/cut Dsp("games.play") Scoped(DataDomain("games"))
+GET /api/dsp/games/slice/leaderboard Dsp("games.play") Read
+GET /api/dsp/games/pin-city/today Dsp("games.play") Read
+POST /api/dsp/games/pin-city/pin Dsp("games.play") Scoped(DataDomain("games"))
+GET /api/dsp/games/pin-city/leaderboard Dsp("games.play") Read

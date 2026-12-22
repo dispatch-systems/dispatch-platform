@@ -1,8 +1,9 @@
 name: Dependency security
 # Nightly, so new advisories against unchanged dependencies surface; every checks run audits
-# too. CodeQL analyses each push to main as well. Its alerts go to code scanning and gate no
-# merge, so it runs after the merge instead of holding up a PR; a newer push to main replaces
-# an analysis still running.
+# too. The nightly audit also scans every commit for secrets, which each PR's scan of its files
+# can't see once a later commit removed them. CodeQL analyses each push to main as well. Its
+# alerts go to code scanning and gate no merge, so it runs after the merge instead of holding
+# up a PR; a newer push to main replaces an analysis still running.
 on:
   push:
     branches: [main]
@@ -17,16 +18,20 @@ concurrency:
 jobs:
   audit:
     if: github.event_name != 'push'
+    outputs:
+      denied: ${{ steps.denied.outputs.lines }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: ./.github/actions/setup-packages
         with:
           install: 'false'
-      - run: npm audit --audit-level=high
+      - run: python3 tooling/ci/npm-audit.py 2>&1 | tee -a "$RUNNER_TEMP/audit.log"
+        shell: bash
       - uses: ./.github/actions/setup-rust
       - name: Cache audit tool
         id: audit-cache
@@ -37,7 +42,45 @@ jobs:
       - name: Install audit tool
         if: steps.audit-cache.outputs.cache-hit != 'true'
         run: cargo install cargo-audit --version 0.22.2 --locked
-      - run: python3 tooling/ci/cargo-audit.py
+      - run: python3 tooling/ci/cargo-audit.py 2>&1 | tee -a "$RUNNER_TEMP/audit.log"
+        shell: bash
+      # Its own finding, whatever the dependency audits found before it.
+      - if: ${{ !cancelled() }}
+        run: python3 tooling/security/scan.py --history 2>&1 | tee -a "$RUNNER_TEMP/audit.log"
+        shell: bash
+      # What the audit denied, and where a secret was found, for the issue job to name.
+      - id: denied
+        if: failure()
+        run: |
+          {
+            echo 'lines<<DENIED'
+            grep -E '^((npm|cargo) audit (denies:|gave no report)|- |[0-9a-f]{12}:.*: secret:|Secret check of the history timed out)' "$RUNNER_TEMP/audit.log" || true
+            echo DENIED
+          } >> "$GITHUB_OUTPUT"
+  # A nightly audit that fails opens one issue labelled main-advisory, or comments on the one
+  # open, and the next nightly that passes closes it (advisory-issue.py), so the thread that
+  # finds the failure first fixes it and the others find its issue. Only this job writes issues.
+  advisory-issue:
+    needs: audit
+    if: >-
+      ${{ always() && github.event_name == 'schedule' &&
+      contains(fromJSON('["success", "failure"]'), needs.audit.result) }}
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 tooling/ci/advisory-issue.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          AUDIT: ${{ needs.audit.result }}
+          DENIED: ${{ needs.audit.outputs.denied }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
   codeql:
     permissions:
       contents: read

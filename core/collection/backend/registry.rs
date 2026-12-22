@@ -164,10 +164,10 @@ pub fn database_path(dsp_root: &Path, provider: Provider) -> Result<PathBuf> {
 
 impl Store {
     pub fn collector(&self, id: &str, provider: Provider) -> Result<DspLease<'_>> {
-        let path = self.area(id, "data")?.join(provider.relative_path());
-        let db = self.cached_database(&path, provider.database())?;
-        identity(&db, id, provider)?;
-        Ok(db)
+        let file = provider.relative_path();
+        self.verified_database(id, &file, provider.database(), provider.id(), |db| {
+            identity(db, id, provider)
+        })
     }
 
     pub(crate) fn initialize_collectors(&self, id: &str) -> Result<()> {
@@ -189,33 +189,49 @@ impl Store {
         provider: Provider,
         storage: &AddedStorage,
     ) -> Result<DspLease<'_>> {
-        let path = self
-            .area(id, "data")?
-            .join(storage.id)
-            .join(format!("{}.sqlite", storage.id));
-        let db = self.cached_database(&path, storage.kind)?;
-        added_identity(&db, id, provider, storage)?;
-        Ok(db)
+        let file = Path::new(storage.id).join(format!("{}.sqlite", storage.id));
+        let identity = format!("{} {}", provider.id(), storage.source);
+        self.verified_database(id, &file, storage.kind, &identity, |db| {
+            added_identity(db, id, provider, storage)
+        })
     }
     // Added databases follow the same path as added providers: created for a DSP
     // that lacks the marker, migrated and verified for one that has it.
     fn initialize_added_storages(&self, id: &str) -> Result<()> {
         for provider in Provider::all() {
             for storage in provider.added_storages() {
+                let feature = registry().features.iter().find(|feature| {
+                    feature.keeps.iter().any(|keeper| {
+                        keeper
+                            .storages()
+                            .iter()
+                            .any(|declared| declared.kind == storage.kind)
+                    })
+                });
+                if let Some(feature) = feature
+                    && !self.owns_feature(id, feature.owner)?
+                {
+                    continue;
+                }
                 let core = self.dsp(id)?;
                 let marker = core.setting(storage.marker, Value::Null)?;
                 if marker == json!(1) {
-                    db::migrate(&*self.added_storage(id, provider, storage)?, storage.kind)?;
+                    db::migrate_for(
+                        &*self.added_storage(id, provider, storage)?,
+                        storage.kind,
+                        self.feature_owner(id)?.as_deref(),
+                    )?;
                     (storage.verify)(&*self.added_storage(id, provider, storage)?)?;
                     continue;
                 }
                 ensure(marker.is_null(), "unsupported_storage_layout", 503)?;
                 let data = self.area(id, "data")?;
                 db::private_dir(&data.join(storage.id))?;
-                let target = Db::create(
+                let target = Db::create_for(
                     &data.join(storage.id).join(format!("{}.sqlite", storage.id)),
                     storage.kind,
                     &identity_seed(id, provider, storage.source),
+                    self.feature_owner(id)?.as_deref(),
                 )?;
                 added_identity(&target, id, provider, storage)?;
                 drop(target);
@@ -237,7 +253,11 @@ impl Store {
             if provider.marker().is_some() {
                 self.initialize_added(id, provider)?;
             } else {
-                db::migrate(&*self.collector(id, provider)?, provider.database())?;
+                db::migrate_for(
+                    &*self.collector(id, provider)?,
+                    provider.database(),
+                    self.feature_owner(id)?.as_deref(),
+                )?;
             }
         }
         crate::manifest::retirement::dsp(self, id)?;
@@ -260,10 +280,11 @@ impl Store {
     fn create_collector(&self, id: &str, provider: Provider) -> Result<Db> {
         let data = self.area(id, "data")?;
         db::private_dir(&data.join(provider.id()))?;
-        let target = Db::create(
+        let target = Db::create_for(
             &data.join(provider.relative_path()),
             provider.database(),
             &provider.collector().seed(id),
+            self.feature_owner(id)?.as_deref(),
         )?;
         identity(&target, id, provider)?;
         Ok(target)
@@ -277,7 +298,11 @@ impl Store {
         let core = self.dsp(id)?;
         let marker = core.setting(key, Value::Null)?;
         if marker == json!(1) {
-            db::migrate(&*self.collector(id, provider)?, provider.database())?;
+            db::migrate_for(
+                &*self.collector(id, provider)?,
+                provider.database(),
+                self.feature_owner(id)?.as_deref(),
+            )?;
             return self.verify_collector(id, provider);
         }
         ensure(marker.is_null(), "unsupported_storage_layout", 503)?;
@@ -300,7 +325,14 @@ impl Store {
         provider
             .collector()
             .verify(&*self.collector(id, provider)?)?;
+        let owner = self.feature_owner(id)?;
         for kind in provider.job_kinds() {
+            if registry()
+                .keeping(kind)
+                .is_some_and(|feature| !feature.belongs_to(owner.as_deref()))
+            {
+                continue;
+            }
             registry()
                 .keeper(kind)
                 .verify(&*self.collector(id, provider)?)?;

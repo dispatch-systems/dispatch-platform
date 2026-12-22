@@ -4,14 +4,14 @@ import java.net.URI
 
 /**
  * Which DSPs a build of the app pairs with, by their addresses, `https://<code>.<domain>`, the
- * DSP's short code alone before the server's domain: Production's build only Production's DSPs,
- * under [productionDomain]; Dev's build only DSPs elsewhere, so neither pairs with the other's.
- * A debug build also pairs with a development server on the computer it's attached to, at
+ * DSP's short code alone before the server's domain: only its own server's, under [domain], so
+ * Production's build pairs with none of Dev's, Dev's with none of Production's, and neither with
+ * a server elsewhere; with no [domain], as a Dev build CI didn't name Dev's for, none. A debug
+ * build also pairs with a development server on the computer it's attached to, at
  * `http://<code>.localhost:<port>` ([local]).
  */
 class Server(
-    private val production: Boolean,
-    private val productionDomain: String,
+    private val domain: String,
     private val local: Boolean = false,
 ) {
     /** Whether [site], a DSP's address as its pairing code gives it, is one this build pairs with. */
@@ -20,17 +20,16 @@ class Server(
         val bare = address.rawUserInfo == null &&
             address.rawPath.orEmpty().let { it.isEmpty() || it == "/" } &&
             address.rawQuery == null && address.rawFragment == null
-        val (code, domain) = address.host?.lowercase()?.split('.', limit = 2)
+        val (code, under) = address.host?.lowercase()?.split('.', limit = 2)
             ?.takeIf { it.size == 2 } ?: return false
         if (!bare || !CODE.matches(code)) return false
-        if (local && domain == LOCAL) return address.scheme == "http" || address.scheme == "https"
-        return address.scheme == "https" && address.port == -1 && '.' in domain &&
-            (domain == productionDomain) == production
+        if (local && under == LOCAL) return address.scheme == "http" || address.scheme == "https"
+        return address.scheme == "https" && address.port == -1 && domain.isNotEmpty() && under == domain
     }
 
     companion object {
         /** This build's. */
-        val THIS_BUILD = Server(BuildConfig.PRODUCTION, BuildConfig.PRODUCTION_DOMAIN, BuildConfig.DEBUG)
+        val THIS_BUILD = Server(BuildConfig.SERVER_DOMAIN, BuildConfig.DEBUG)
 
         /** What a development server's DSP addresses are under, on the computer it runs on. */
         const val LOCAL = "localhost"

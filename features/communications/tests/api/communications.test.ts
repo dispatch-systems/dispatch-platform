@@ -7,7 +7,7 @@ import { connect, event, fromSlack } from '../../../slack/tests/support/slack.js
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
-const route = '/api/dsp/communications';
+const route = '/api/dsp/dispatch-phone';
 /** Slack's `ts` for now: seconds, a point and microseconds. */
 const now = () => (Date.now() / 1000).toFixed(6);
 /** Jordan Ellis writing to the app in Operations, as Slack tells of it. */
@@ -50,6 +50,8 @@ test('a direct message reaches Communications live, and its answer and photo go 
   const [conversation] = (await read()).conversations;
   assert.equal(conversation.state, 'waiting');
   assert.equal(conversation.last.text, 'Running late');
+  const legacy = '/api/dsp/communications';
+  assert.deepEqual((await owner.read(legacy)).conversations, (await read()).conversations);
   assert.equal((await owner.read(`${route}/waiting`)).count, 1);
 
   // A photo they send is kept in Dispatch, which serves it.
@@ -68,18 +70,22 @@ test('a direct message reaches Communications live, and its answer and photo go 
   const bytes = await f.raw(`${route}/files/${photo}`, undefined, owner.headers);
   assert.equal(bytes.status, 200);
   assert.equal(bytes.headers.get('content-type'), 'image/png');
-  assert.deepEqual([...new Uint8Array(await bytes.arrayBuffer()).slice(0, 4)], [137, 80, 78, 71]);
+  const picture = new Uint8Array(await bytes.arrayBuffer());
+  assert.deepEqual([...picture.slice(0, 4)], [137, 80, 78, 71]);
+  const oldPicture = await f.raw(`${legacy}/files/${photo}`, undefined, owner.headers);
+  assert.equal(oldPicture.status, 200);
+  assert.deepEqual(new Uint8Array(await oldPicture.arrayBuffer()), picture);
 
   // Answered, it waits no more; written to again, it waits; marked done, it doesn't.
   const answer = await owner.post(`${route}/conversations/${conversation.id}/messages`, {
     text: 'On my way',
   });
   assert.equal(answer.status, 201, answer.body);
-  assert.equal(answer.value.message.sender.name, 'Platform Owner');
+  assert.equal(answer.value.message.sender.name, 'Platform support');
   assert.equal((await read()).conversations[0].state, 'responded');
   await write({ text: 'Thanks' });
   await until(async () => (await read()).waiting === 1);
-  const done = await owner.post(`${route}/conversations/${conversation.id}/done`);
+  const done = await owner.post(`${legacy}/conversations/${conversation.id}/done`);
   assert.equal(done.value.state, 'done');
   assert.equal((await read()).waiting, 0);
 
@@ -120,6 +126,7 @@ test('Communications answers only those whose role gives them it, and the profil
   const north = refused.session.dsps[0];
   await refused.select(north.id);
   assert.equal((await refused.get(route)).status, 403);
+  assert.equal((await refused.get('/api/dsp/communications')).status, 403);
   const replies = { replies: ['On my way'], revision: 0 };
   assert.equal((await refused.post(`${route}/quick-replies`, replies)).status, 403);
 
@@ -193,6 +200,139 @@ test('Communications answers only those whose role gives them it, and the profil
     replies: ['On my way'],
     revision: 1,
   });
+
+  // The additive reader has the same permission, and keeps the legacy fifty contract. Seed
+  // bounded historical data through the fixture, not a product-only seeding endpoint.
+  f.people(north.id, (db) => {
+    const insert = db.prepare(`INSERT INTO communications_messages
+      (id,conversation_id,ts,direction,text,at) VALUES (?,?,?,'in',?,1800000000000)`);
+    db.exec('BEGIN');
+    try {
+      for (let n = 0; n < 201; n++)
+        insert.run(
+          `api-window-${n}`,
+          conversation.id,
+          `1800000000.${String(n).padStart(6, '0')}`,
+          `Window ${n}`,
+        );
+      db.prepare('INSERT INTO communications_changes(conversation_id) VALUES (?)').run(
+        conversation.id,
+      );
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  });
+  const url = `${route}/conversations/${conversation.id}/window`;
+  const window = await member.read(url);
+  assert.deepEqual(
+    [window.messages.length, window.latest.length, window.range.hasBefore, window.range.hasAfter],
+    [150, 50, true, false],
+  );
+  assert.equal(window.context.previous.ts, '1800000000.000050');
+  assert.equal(window.context.next, null);
+  assert.equal(window.latestContext.previous.ts, '1800000000.000150');
+  assert.equal(window.latestContext.next, null);
+  assert.deepEqual(window.workdays, []);
+  assert.deepEqual(window.latestWorkdays, []);
+  assert.equal(window.origins, undefined);
+  const exact = await member.read(`${url}?origins=1`);
+  assert.equal(exact.origins.version, 1);
+  assert.equal(typeof exact.origins.ready, 'boolean');
+  assert.deepEqual(exact.messages, window.messages);
+  assert.deepEqual(exact.latest, window.latest);
+  assert.equal((await f.request(`${url}?origins=1`)).status, 401);
+  const legacy = await member.read(`${route}/conversations/${conversation.id}`);
+  assert.deepEqual([legacy.messages.length, legacy.more], [50, true]);
+  const cursorQuery = `?cursor=${encodeURIComponent(window.range.refresh)}`;
+  assert.equal((await member.get(`${url}${cursorQuery}`)).status, 200);
+  // An unauthenticated request cannot use the new route.
+  assert.equal((await f.request(url)).status, 401);
+  for (const query of [
+    '?origins=',
+    '?origins=0',
+    '?origins=2',
+    '?origins=01',
+    '?leading=1',
+    '?anchor=',
+    '?anchor=1800000000.000100',
+    '?anchor=1800000000.000100&leading=-1',
+    '?anchor=1800000000.000100&leading=150',
+    '?anchor=1800000000.000100&leading=999999999999999999999999',
+    '?anchor=1800000000.000100&leading=1.5',
+    '?anchor=1800000000000:text-id&leading=1',
+    '?anchor=bad&leading=1',
+    '?cursor=',
+    '?before=1800000000.000100',
+    '?limit=10000',
+    `${cursorQuery}&anchor=1800000000.000100&leading=1`,
+    `${cursorQuery}&revision=0`,
+    `${cursorQuery}x`,
+  ])
+    assert.equal((await member.get(`${url}${query}`)).status, 400, query);
+  const around = await member.read(`${url}?anchor=1800000000.000100&leading=0`);
+  assert.equal(
+    around.messages.some((m: { ts: string }) => m.ts === '1800000000.000100'),
+    true,
+  );
+
+  // A session/DSP view and conversation lookup are checked on every request, including reuse
+  // of a previously valid token. A valid token never supplies access by itself.
+  const summit = owner.session.dsps.find((d: { name: string }) => d.name === 'Summit Delivery');
+  await owner.select(summit.id);
+  assert.equal((await owner.get(`${url}${cursorQuery}`)).status, 404);
+  // Even when the same reference exists in both isolated fixture DBs, its cursor cannot cross.
+  f.people(summit.id, (db) => {
+    db.prepare(
+      `INSERT INTO communications_conversations
+      (id,team_id,user_id,channel_id,name) VALUES (?,'T0FIXTURE1','U0OTHER','D0OTHER','Other DSP')`,
+    ).run(conversation.id);
+    // Equal revisions keep the ahead-of-database guard from hiding a broken DSP binding.
+    db.exec('DELETE FROM communications_changes');
+    db.prepare('INSERT INTO communications_changes(revision,conversation_id) VALUES (?,?)').run(
+      window.range.revision,
+      conversation.id,
+    );
+  });
+  assert.equal((await owner.read(url)).range.revision, window.range.revision);
+  assert.equal((await owner.get(`${url}${cursorQuery}`)).status, 400);
+  await owner.select(north.id);
+  const another = `cv_${'f'.repeat(32)}`;
+  f.people(north.id, (db) =>
+    db
+      .prepare(
+        `INSERT INTO communications_conversations
+    (id,team_id,user_id,channel_id,name) VALUES (?,'T0FIXTURE1','U0OTHER','D0OTHER','Other channel')`,
+      )
+      .run(another),
+  );
+  assert.equal(
+    (await member.get(`${route}/conversations/${another}/window${cursorQuery}`)).status,
+    400,
+  );
+  // Revoke the exact role which just read this conversation; refusal is not an invalid ID.
+  const without = await owner.post('/api/dsp/roles', {
+    name: 'No Communications',
+    permissions: [],
+  });
+  assert.equal(without.status, 201, without.body);
+  assert.equal(
+    (await owner.post(`/api/dsp/members/${memberId}`, { role: without.value.id })).status,
+    200,
+  );
+  const expired = await member.get(`${url}${cursorQuery}`);
+  assert.deepEqual([expired.status, expired.value.error], [409, 'dsp_view_expired']);
+  await member.select(north.id);
+  assert.equal((await member.get(`${url}${cursorQuery}`)).status, 403);
+  // Restore the role, prove the old token works for an authorized session, then revoke that session.
+  await owner.select(north.id);
+  const restoredRole = await owner.post(`/api/dsp/members/${memberId}`, { role: role.value.id });
+  assert.equal(restoredRole.status, 200, restoredRole.body);
+  await member.select(north.id);
+  assert.equal((await member.get(`${url}${cursorQuery}`)).status, 200);
+  assert.equal((await member.post('/api/auth/logout')).status, 200);
+  assert.equal((await member.get(`${url}${cursorQuery}`)).status, 401);
 });
 
 test('a DSP’s texts are its own: listed by number, answered through its phone as written with pictures, and with Today’s Routes only for those whose role gives them Communications', async (t) => {
@@ -221,7 +361,7 @@ test('a DSP’s texts are its own: listed by number, answered through its phone 
   assert.equal(answer.status, 201, answer.body);
   assert.deepEqual(
     [answer.value.message.text, answer.value.message.status, answer.value.message.sender.name],
-    ['Yes, this is dispatch', 'delivered', 'Platform Owner'],
+    ['Yes, this is dispatch', 'delivered', 'Platform support'],
   );
   assert.equal(answer.value.conversation.id, asked.id);
   const opened = await owner.read(`${route}/conversations/${asked.id}`);
@@ -230,6 +370,24 @@ test('a DSP’s texts are its own: listed by number, answered through its phone 
     name: 'New hire',
   });
   assert.equal(saved.value.with.name, 'New hire');
+  // Each name saved for the number, and each block and unblock, is kept in the audit log, by the
+  // number; saving the name it has, or unblocking it unblocked, changes nothing and logs nothing.
+  await owner.post(`${route}/conversations/${asked.id}/contact`, { name: 'New hire' });
+  for (const step of ['block', 'unblock', 'unblock'])
+    assert.equal((await owner.post(`${route}/conversations/${asked.id}/${step}`)).status, 200);
+  type Logged = { action: string; target: string; detail: string; changes: unknown[] };
+  const logged: Logged[] = (await owner.read('/api/platform/audit')).events.filter(
+    (event: Logged) => event.action.startsWith('communications.'),
+  );
+  const number = '(425) 555-0199';
+  assert.deepEqual(
+    logged.map((event) => [event.action, event.target, event.detail, event.changes]).reverse(),
+    [
+      ['communications.contact_saved', number, '', [{ field: 'name', from: null, to: 'New hire' }]],
+      ['communications.number_blocked', number, `New hire, ${number}`, []],
+      ['communications.number_unblocked', number, `New hire, ${number}`, []],
+    ],
+  );
 
   // A picture goes with a text through the phone, which keeps it and delivers it. It's sent as
   // the browser sends it, its own body, at the address the client signs in at, which `fetch`
@@ -305,17 +463,13 @@ test('a DSP’s texts are its own: listed by number, answered through its phone 
   ]);
   assert.deepEqual([...new Uint8Array(await previewed.arrayBuffer())], png);
 
-  // Today's Routes lists nobody until live route data reads today, and a number's conversation
-  // has no driver to pick.
+  // Today's Routes lists nobody until live route data reads today.
   assert.deepEqual(await owner.read(`${route}/routes`), { day: null, drivers: [], phones: [] });
-  const driver = { driverId: 'driver-1' };
-  assert.equal((await owner.post(`${route}/conversations/${asked.id}/driver`, driver)).status, 400);
 
   // Another DSP has none of it.
   await owner.select(summit.id);
   assert.equal((await owner.get(`${route}/conversations/${asked.id}`)).status, 404);
   assert.equal((await owner.post(`${route}/conversations/${asked.id}/block`)).status, 404);
-  assert.equal((await owner.post(`${route}/conversations/${asked.id}/driver`, driver)).status, 404);
   assert.equal((await owner.get(`${route}/texts/files/${picture}`)).status, 404);
   assert.equal((await owner.get(`${route}/texts/files/${picture}?v=${version}`)).status, 404);
   assert.equal((await owner.get(`${route}/texts/files/${picture}/preview`)).status, 404);
@@ -336,7 +490,6 @@ test('a DSP’s texts are its own: listed by number, answered through its phone 
     await member.post(`${route}/conversations/${asked.id}/block`),
     await member.post(`${route}/texts/conversations`, { number: '4255550123' }),
     await member.get(`${route}/routes`),
-    await member.post(`${route}/conversations/${asked.id}/driver`, driver),
     await upload(member.headers),
   ];
   assert.deepEqual(

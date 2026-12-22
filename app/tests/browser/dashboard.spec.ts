@@ -1,4 +1,12 @@
-import { test, expect, demo, login, openDsp } from '../../../core/shell/tests/support/fixtures.js';
+import {
+  test,
+  expect,
+  demo,
+  login,
+  openDsp,
+  atHome,
+  atPage,
+} from '../../../core/shell/tests/support/fixtures.js';
 import { setDate } from '../../../features/timecard/tests/support/page.js';
 import { capturedMail } from '../../../core/shell/tests/support/mail-support.js';
 test('owner dashboard, search, workforce, timecards, connection verification and collection', async ({
@@ -36,11 +44,12 @@ test('owner dashboard, search, workforce, timecards, connection verification and
   await page.getByLabel('Search DSPs').fill('');
   await list.getByRole('button', { name: /Northline Logistics/ }).click();
   const pane = page.getByRole('region', { name: 'Northline Logistics', exact: true });
-  await expect(pane.getByRole('tab', { name: 'Details', exact: true })).toBeVisible();
+  await expect(pane.getByRole('tab', { name: 'Features', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
   await pane.getByRole('button', { name: 'View', exact: true }).click();
-  await expect(
-    page.getByRole('heading', { name: 'Currently under development', exact: true }),
-  ).toBeVisible();
+  await atHome(page);
   await page.getByRole('link', { name: 'Timecard', exact: true }).click();
   await page.getByRole('tab', { name: 'Employees', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Avery Morgan' })).toBeVisible();
@@ -70,15 +79,21 @@ test('owner dashboard, search, workforce, timecards, connection verification and
     .filter({ has: page.getByRole('heading', { name: 'Paycom', exact: true }) })
     .getByRole('button', { name: 'Update credentials' })
     .click();
+  // The demo DSP signs in: on past that way's check of the security questions, to its login.
+  for (const step of ['Connect Paycom', 'Check your security questions'])
+    await page
+      .getByRole('dialog', { name: step, exact: true })
+      .getByRole('button', { name: 'Next' })
+      .click();
   await page.getByLabel('Client code').fill('DEMO1');
   await page.getByLabel('Username', { exact: true }).fill('test-user');
   await page.getByLabel('Password', { exact: true }).fill('require-verification');
   for (const number of [1, 2, 3, 4, 5]) {
-    const field = page.getByLabel(`PIN ${number}`, { exact: true });
+    const field = page.getByLabel(`PIN #${number}`, { exact: true });
     await expect(field).toHaveAttribute('type', 'password');
     await field.fill(`test-pin-${number}`);
   }
-  await page.getByRole('button', { name: 'Save credentials' }).click();
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByLabel('Verification code').fill('123456');
   await page.getByRole('button', { name: 'Verify', exact: true }).click();
@@ -131,9 +146,7 @@ test('member lands in own DSP, cannot see privileged navigation, mobile drawer w
   page,
 }) => {
   await login(page, 'member@dispatch.test');
-  await expect(
-    page.getByRole('heading', { name: 'Currently under development', exact: true }),
-  ).toBeVisible();
+  await atHome(page);
   await expect(page.getByRole('region', { name: 'DSP viewing mode' })).toHaveCount(0);
   // The drawer opens wherever the menu button replaces the sidebar: up to 980px wide.
   for (const width of [900, 390]) {
@@ -212,6 +225,21 @@ test('the mobile drawer stays open while the DSP behind it finishes loading', as
   await expect(page.getByRole('heading', { level: 1, name: 'Profile' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Audit log', exact: true })).toHaveCount(0);
   await expect(pages).toBeHidden();
+});
+
+test('the app marks the page it has drawn, and none while a DSP opens', async ({ page }) => {
+  await login(page);
+  await atPage(page, 'platform:dsps');
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/api/session/dsp', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await openDsp(page, 'Northline Logistics');
+  await expect(page.locator('html')).not.toHaveAttribute('data-app-ready');
+  release();
+  await atHome(page);
 });
 
 test('platform owner looks through a DSP role until they leave the DSP', async ({
@@ -355,9 +383,7 @@ test('create a DSP and accept its owner invitation while another account is sign
   await page.getByLabel('Password', { exact: true }).fill('Invited-secure-1!');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   expect(errors).toEqual([]);
-  await expect(
-    page.getByRole('heading', { name: 'Currently under development', exact: true }),
-  ).toBeVisible();
+  await atHome(page);
 });
 
 test('account settings name the account and refuse mismatched new passwords', async ({ page }) => {
@@ -475,6 +501,7 @@ test('archived Diagnostics creates a synthetic DSP and excludes Plugins and Back
   page,
 }) => {
   await login(page);
+  await atPage(page, 'platform:dsps');
   await expect(page.getByRole('link', { name: /Plugins|Backups/ })).toHaveCount(0);
   await page.getByRole('link', { name: 'Diagnostics', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Browsers', exact: true })).toContainText(

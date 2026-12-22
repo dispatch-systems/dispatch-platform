@@ -14,7 +14,7 @@ use crate::backend::{
     model::{ConversationKind, PAGE},
     phone::{
         self,
-        model::{Outgoing, Status},
+        model::{By, Outgoing, Status},
         outbox,
         storage::{DeviceStore, MOST_TEXTS, Reported, TextStore as _},
     },
@@ -26,8 +26,6 @@ use crate::backend::{
     texts::{contacts, reading, reply, storage::TextStore},
 };
 use crate::{Communications, ConversationState};
-use chrono::NaiveDate;
-use chrono_tz::Tz;
 use dispatch_core::{
     State,
     db::now,
@@ -40,7 +38,7 @@ use std::{collections::BTreeMap, sync::Arc};
 async fn listed(state: &Arc<State>, dsp: &str) -> Communications {
     let (shared, dsp) = (state.clone(), dsp.to_owned());
     state
-        .read(move |db| inbox::overview(db, &shared, &dsp, "me", None))
+        .read(move |db| inbox::overview(db, &shared, &dsp, None, "me", None))
         .await
         .unwrap()
 }
@@ -53,9 +51,8 @@ async fn block(
     blocked: bool,
 ) -> (bool, ConversationState) {
     let (shared, dsp, id) = (state.clone(), dsp.to_owned(), id.to_owned());
-    let by = blocked.then_some("me");
     let after = state
-        .run(move |db| contacts::block(db, &shared, &dsp, &id, by))
+        .run(move |db| contacts::block(db, &shared, &dsp, None, &id, "me", blocked))
         .await
         .unwrap();
     (after.blocked, after.state)
@@ -120,7 +117,9 @@ async fn a_numbers_texts_are_with_whom_driver_match_has_it_for_else_the_name_sav
     let lakeside = filed(&state, &dsp, &lakeside).await.id;
     let (shared, at) = (state.clone(), dsp.clone());
     state
-        .run(move |db| contacts::save_contact(db, &shared, &at, &lakeside, "Lakeside Fleet", "me"))
+        .run(move |db| {
+            contacts::save_contact(db, &shared, &at, None, &lakeside, "Lakeside Fleet", "me")
+        })
         .await
         .unwrap();
 
@@ -156,8 +155,11 @@ async fn a_work_phones_texts_are_the_drivers_whose_latest_phone_it_is_that_day_t
  {
     let (_root, state, dsp) = started();
     let (zone, day) = today(&state, &dsp).await;
-    let yesterday = day.pred_opt().unwrap();
-    let (now, then) = (|h, m| at(zone, day, h, m), |h, m| at(zone, yesterday, h, m));
+    let yesterday = day.yesterday().unwrap();
+    let (now, then) = (
+        |h, m| at(&zone, day, h, m),
+        |h, m| at(&zone, yesterday, h, m),
+    );
     // Today, as read live: Avery handed 0101 to Blake at noon and took 0105, so 0101 is Blake's
     // latest. Yesterday, as saved: 0101 was Casey's, and 0102, which no one has today, Dana's.
     phoned(
@@ -211,11 +213,67 @@ async fn a_work_phones_texts_are_the_drivers_whose_latest_phone_it_is_that_day_t
     assert_eq!(answered, vec![Some(then(10, 0))]);
 }
 
+/// A driver who ran a route on their own phone: route data named it their work phone that day, and
+/// Driver Match has it as theirs. That day's texts are their work conversation's; any other day's
+/// are their own number's, never a work phone nobody has.
+#[tokio::test]
+async fn a_drivers_own_number_route_data_once_named_a_work_phone_is_theirs_on_other_days() {
+    let (_root, state, dsp) = started();
+    let (zone, day) = today(&state, &dsp).await;
+    let yesterday = day.yesterday().unwrap();
+    let own = "+12065550103";
+    support::know(
+        &state,
+        &dsp,
+        vec![person("CASEY1", "Casey Diaz", own)],
+        Vec::new(),
+        Vec::new(),
+    );
+    phoned(
+        &state,
+        &dsp,
+        Some(&day.to_string()),
+        phones(&[("blake", "2065550101")]),
+        vec![saved(yesterday, &[("casey", "2065550103")])],
+    )
+    .await;
+    let then = texted(
+        &state,
+        &dsp,
+        own,
+        "Running late",
+        at(&zone, yesterday, 10, 0),
+    )
+    .await;
+    let filed_then = filed(&state, &dsp, &then).await;
+    assert_eq!(
+        (filed_then.kind, filed_then.driver),
+        (ConversationKind::Work, driver("casey"))
+    );
+    let now = texted(
+        &state,
+        &dsp,
+        own,
+        "Can I work Sunday?",
+        at(&zone, day, 9, 0),
+    )
+    .await;
+    let filed_now = filed(&state, &dsp, &now).await;
+    assert_eq!(
+        (
+            filed_now.kind,
+            filed_now.driver,
+            filed_now.number.as_deref()
+        ),
+        (ConversationKind::Number, None, Some(own))
+    );
+}
+
 #[tokio::test]
 async fn answered_work_conversations_are_listed_past_more_than_a_page_waiting_on_the_live_day() {
     let (_root, state, dsp) = started();
     let (zone, day) = today(&state, &dsp).await;
-    let yesterday = day.pred_opt().unwrap();
+    let yesterday = day.yesterday().unwrap();
     // Yesterday, as saved: Casey had 0101, and a page and one more drivers another work phone
     // each, none of them held today.
     let held: Vec<(String, String)> = (0..=PAGE)
@@ -235,10 +293,10 @@ async fn answered_work_conversations_are_listed_past_more_than_a_page_waiting_on
     )
     .await;
     // Casey texted yesterday; each of the others' phones texts today, and waits.
-    let back = at(zone, yesterday, 18, 0);
+    let back = at(&zone, yesterday, 18, 0);
     texted(&state, &dsp, "+12065550101", "Back at the station", back).await;
     for (n, (_, phone)) in held.iter().take(PAGE + 1).enumerate() {
-        let written = at(zone, day, 8, n as u32);
+        let written = at(&zone, day, 8, n as i8);
         texted(
             &state,
             &dsp,
@@ -271,7 +329,7 @@ async fn a_phone_handed_to_another_driver_takes_the_days_conversation_with_it_bo
         &dsp,
         "+12065550101",
         "Which van?",
-        at(zone, day, 8, 0),
+        at(&zone, day, 8, 0),
     )
     .await;
     let conversation = filed(&state, &dsp, &asked).await.id;
@@ -279,7 +337,7 @@ async fn a_phone_handed_to_another_driver_takes_the_days_conversation_with_it_bo
     let answer = reply::send(
         &state,
         &c,
-        support::USE,
+        support::OWN,
         &conversation,
         "Van 214",
         (&[], None),
@@ -310,13 +368,13 @@ async fn todays_texts_both_ways_go_to_the_driver_whose_work_phone_it_is_once_liv
         &dsp,
         "+12065550104",
         "Which van?",
-        at(zone, day, 6, 30),
+        at(&zone, day, 6, 30),
     )
     .await;
     let number = filed(&state, &dsp, &asked).await;
     assert_eq!(number.kind, ConversationKind::Number);
     let c = support::member(&state, &dsp, "Test", "Owner", "owner@example.test").await;
-    let answer = reply::send(&state, &c, support::USE, &number.id, "Van 214", (&[], None))
+    let answer = reply::send(&state, &c, support::OWN, &number.id, "Van 214", (&[], None))
         .await
         .unwrap();
 
@@ -345,7 +403,7 @@ async fn a_drivers_texts_stay_theirs_as_how_one_went_changes_while_routes_is_off
     let answer = reply::send(
         &state,
         &c,
-        support::USE,
+        support::OWN,
         &conversation,
         "Van 214",
         (&[], None),
@@ -379,7 +437,7 @@ async fn todays_texts_go_to_the_driver_whose_work_phone_it_is_by_the_next_upkeep
         &dsp,
         "+12065550104",
         "Which van?",
-        at(zone, day, 6, 30),
+        at(&zone, day, 6, 30),
     )
     .await;
     assert_eq!(
@@ -411,7 +469,7 @@ async fn a_text_marked_done_stays_done_filed_under_a_driver_whose_own_still_wait
         &dsp,
         "+12065550101",
         "Which van?",
-        at(zone, day, 6, 30),
+        at(&zone, day, 6, 30),
     )
     .await;
     let number = filed(&state, &dsp, &early).await.id;
@@ -425,7 +483,7 @@ async fn a_text_marked_done_stays_done_filed_under_a_driver_whose_own_still_wait
         &dsp,
         "+12065550101",
         "Tire light",
-        at(zone, day, 8, 0),
+        at(&zone, day, 8, 0),
     )
     .await;
 
@@ -437,31 +495,40 @@ async fn a_text_marked_done_stays_done_filed_under_a_driver_whose_own_still_wait
     assert_eq!(avery.driver, driver("A1"));
     let (shared, at_dsp) = (state.clone(), dsp.clone());
     let shown = state
-        .read(move |db| reading::one(db, &shared, &at_dsp, &avery.id))
+        .read(move |db| reading::one(db, &shared, &at_dsp, None, &avery.id))
         .await
         .unwrap();
     assert_eq!(
         (shown.state, shown.waiting_since),
-        (ConversationState::Waiting, Some(at(zone, day, 8, 0)))
+        (ConversationState::Waiting, Some(at(&zone, day, 8, 0)))
     );
 }
 
 #[tokio::test]
 async fn a_text_dispatch_sent_filed_by_the_upkeep_is_under_whoever_at_the_dsp_sent_it() {
     let (_root, state, dsp) = started();
-    let owner = support::member(&state, &dsp, "Test", "Owner", "owner@example.test")
+    // One of the DSP's own people, whom only its directory has.
+    let at_dsp = dsp.clone();
+    let sender = state
+        .run(move |db| {
+            db.create_user(
+                Some(&at_dsp),
+                "casey@example.test",
+                "Casey",
+                "Reed",
+                "a-long-password-here",
+            )
+        })
         .await
-        .auth
-        .user
-        .id;
+        .unwrap();
     // Queued at the phone side alone, waiting to be filed, then filed by the upkeep.
     let outgoing = Outgoing {
-        phone: None,
         to: "+12535550177".into(),
         body: "Your shift moved to 9".into(),
         files: Vec::new(),
         gif: None,
-        by: owner,
+        by: By::Member(sender.id),
+        line: None,
     };
     let at_dsp = dsp.clone();
     let sent = state
@@ -473,10 +540,10 @@ async fn a_text_dispatch_sent_filed_by_the_upkeep_is_under_whoever_at_the_dsp_se
     unfiled(&state, &dsp).await.unwrap();
     let (shared, at_dsp) = (state.clone(), dsp.clone());
     let message = state
-        .read(move |db| reading::message(db, &shared, &at_dsp, &sent.id))
+        .read(move |db| reading::message(db, &shared, &at_dsp, None, &sent.id))
         .await
         .unwrap();
-    assert_eq!(message.sender.unwrap().name, "Test Owner");
+    assert_eq!(message.sender.unwrap().name, "Casey Reed");
 }
 
 #[tokio::test]
@@ -486,20 +553,20 @@ async fn a_saved_days_texts_go_to_the_driver_whose_work_phone_it_was_once_the_da
     let (zone, day) = today(&state, &dsp).await;
     // Yesterday where the DSP is; and a day long gone in Beirut, whose clocks went from midnight
     // to 01:00 that day, written in the hour after.
-    let beirut: Tz = "Asia/Beirut".parse().unwrap();
-    let skipped = NaiveDate::from_ymd_opt(2026, 3, 29).unwrap();
+    let beirut = dispatch_core::foundation::clock::zone("Asia/Beirut").unwrap();
+    let skipped = jiff::civil::date(2026, 3, 29);
     for (zone, day, phone, (hour, minute)) in [
-        (zone, day.pred_opt().unwrap(), "2065550101", (18, 0)),
+        (zone, day.yesterday().unwrap(), "2065550101", (18, 0)),
         (beirut, skipped, "2065550102", (1, 30)),
     ] {
-        moved(&state, &dsp, zone).await;
+        moved(&state, &dsp, &zone).await;
         // The day's text, relayed late, comes before the day is saved: nothing says whose it is.
         let late = texted(
             &state,
             &dsp,
             &format!("+1{phone}"),
             "Dropped the keys at the station",
-            at(zone, day, hour, minute),
+            at(&zone, day, hour, minute),
         )
         .await;
         assert_eq!(
@@ -524,7 +591,7 @@ async fn a_days_texts_stay_with_the_driver_whose_work_phone_it_was_once_routes_e
 {
     let (_root, state, dsp) = started();
     let (zone, day) = today(&state, &dsp).await;
-    let yesterday = day.pred_opt().unwrap();
+    let yesterday = day.yesterday().unwrap();
     // Yesterday, while live route data held it, Avery had 0101 and texted from it.
     let avery = phones(&[("avery", "2065550101")]);
     phoned(
@@ -535,7 +602,7 @@ async fn a_days_texts_stay_with_the_driver_whose_work_phone_it_was_once_routes_e
         Vec::new(),
     )
     .await;
-    let written = at(zone, yesterday, 16, 0);
+    let written = at(&zone, yesterday, 16, 0);
     let text = texted(&state, &dsp, "+12065550101", "Back at the station", written).await;
     assert_eq!(filed(&state, &dsp, &text).await.driver, driver("avery"));
 
@@ -544,12 +611,97 @@ async fn a_days_texts_stay_with_the_driver_whose_work_phone_it_was_once_routes_e
     assert_eq!(filed(&state, &dsp, &text).await.driver, driver("avery"));
 }
 
+/// A text filed under a work phone nobody had, on a day Routes can't read, is its number's once
+/// someone in Driver Match has the number, as the day is filed again.
+#[tokio::test]
+async fn a_text_under_a_work_phone_nobody_had_moves_to_its_number_once_someone_has_it_though_unread()
+ {
+    let (_root, state, dsp) = started();
+    let (zone, day) = today(&state, &dsp).await;
+    let yesterday = day.yesterday().unwrap();
+    let before = yesterday.yesterday().unwrap();
+    // 0103 was Casey's work phone two days ago; yesterday can't be read.
+    let unread = (yesterday.to_string(), DayPhones::Uncollected);
+    let saved = vec![saved(before, &[("casey", "2065550103")]), unread.clone()];
+    phoned(&state, &dsp, None, Vec::new(), saved).await;
+    let own = "+12065550103";
+    let text = texted(
+        &state,
+        &dsp,
+        own,
+        "Can I work Sunday?",
+        at(&zone, yesterday, 9, 0),
+    )
+    .await;
+    assert_eq!(
+        filed(&state, &dsp, &text).await.kind,
+        ConversationKind::Work
+    );
+
+    support::know(
+        &state,
+        &dsp,
+        vec![person("CASEY1", "Casey Diaz", own)],
+        Vec::new(),
+        Vec::new(),
+    );
+    phoned(&state, &dsp, None, Vec::new(), vec![unread]).await;
+    let moved = filed(&state, &dsp, &text).await;
+    assert_eq!(
+        (moved.kind, moved.driver, moved.number.as_deref()),
+        (ConversationKind::Number, None, Some(own))
+    );
+}
+
+/// A work phone nobody had, added to someone: the days it texted are filed again by the upkeep,
+/// its texts then the number's, as the person's.
+#[tokio::test]
+async fn a_work_phone_nobody_had_added_to_someone_has_its_earlier_texts_moved_to_its_number() {
+    let (_root, state, dsp) = started();
+    let (zone, day) = today(&state, &dsp).await;
+    let yesterday = day.yesterday().unwrap();
+    let before = yesterday.yesterday().unwrap();
+    // 0103 was Casey's work phone two days ago, and nobody's yesterday.
+    let saved = vec![
+        saved(before, &[("casey", "2065550103")]),
+        saved(yesterday, &[("blake", "2065550101")]),
+    ];
+    phoned(&state, &dsp, None, Vec::new(), saved).await;
+    let phone = "+12065550103";
+    let text = texted(
+        &state,
+        &dsp,
+        phone,
+        "Who has the charger?",
+        at(&zone, yesterday, 9, 0),
+    )
+    .await;
+    let work = filed(&state, &dsp, &text).await;
+    assert_eq!((work.kind, work.driver), (ConversationKind::Work, None));
+
+    let mut avery = support::driver("AVERY1", "Avery Lopez", "A1");
+    avery.phones = Vec::new();
+    support::know(&state, &dsp, vec![avery], Vec::new(), Vec::new());
+    let c = support::member(&state, &dsp, "Test", "Owner", "owner@example.test").await;
+    let (shared, id) = (state.clone(), work.id.clone());
+    state
+        .run(move |db| contacts::add_to_person(db, &shared, &c, &id, "AVERY1", true))
+        .await
+        .unwrap();
+    (MAINTENANCE.run)(state.clone(), false).await;
+    let moved = filed(&state, &dsp, &text).await;
+    assert_eq!(
+        (moved.kind, moved.number.as_deref()),
+        (ConversationKind::Number, Some(phone))
+    );
+}
+
 #[tokio::test]
 async fn a_saved_days_texts_stay_where_they_are_while_routes_cant_read_the_day() {
     let (_root, state, dsp) = started();
     let (zone, day) = today(&state, &dsp).await;
-    let yesterday = day.pred_opt().unwrap();
-    let (written, late) = (at(zone, yesterday, 16, 0), at(zone, yesterday, 17, 0));
+    let yesterday = day.yesterday().unwrap();
+    let (written, late) = (at(&zone, yesterday, 16, 0), at(&zone, yesterday, 17, 0));
     // Saved with Avery's phone 0101: yesterday's text from it is theirs.
     let avery = saved(yesterday, &[("avery", "2065550101")]);
     phoned(&state, &dsp, None, Vec::new(), vec![avery]).await;
@@ -630,7 +782,7 @@ async fn what_a_number_sent_while_blocked_never_alerts_once_it_is_unblocked() {
     // Unblocked, it waits on what it sent before, and alerts with that.
     let (shared, at) = (state.clone(), dsp.clone());
     let waiting = state
-        .read(move |db| inbox::waiting(db, &shared, &at))
+        .read(move |db| inbox::waiting(db, &shared, &at, None))
         .await
         .unwrap();
     let latest: Vec<_> = waiting
@@ -651,8 +803,22 @@ async fn a_drivers_work_conversation_changes_as_their_work_phone_or_route_change
     routed(
         &dsp,
         vec![
-            route(&today, "A1", "CX14", "1FTVAN214", 120, at(zone, day, 9, 20)),
-            route(&today, "B1", "CX15", "1FTVAN215", 110, at(zone, day, 9, 20)),
+            route(
+                &today,
+                "A1",
+                "CX14",
+                "1FTVAN214",
+                120,
+                at(&zone, day, 9, 20),
+            ),
+            route(
+                &today,
+                "B1",
+                "CX15",
+                "1FTVAN215",
+                110,
+                at(&zone, day, 9, 20),
+            ),
         ],
     );
     const BLAKES: (&str, &str) = ("B1", "2065550303");
@@ -677,12 +843,12 @@ async fn a_drivers_work_conversation_changes_as_their_work_phone_or_route_change
         async move {
             let at = dsp.clone();
             let before = state
-                .read(move |db| db.communications_revision(&at))
+                .read(move |db| db.communications_revision(&at, None))
                 .await
                 .unwrap();
             phoned(&state, &dsp, Some(&today), phones(of), Vec::new()).await;
             let (changed, _) = state
-                .read(move |db| db.communications_changed_since(&dsp, before))
+                .read(move |db| db.communications_changed_since(&dsp, None, before))
                 .await
                 .unwrap();
             let changed = changed.expect("within the changes kept");
@@ -698,10 +864,24 @@ async fn a_drivers_work_conversation_changes_as_their_work_phone_or_route_change
     assert_eq!(heard(&[BLAKES]).await, (false, false));
     // Routes takes Blake off CX15, and puts them back, their phone the same: each is heard, as
     // their Work chip shows only while they work.
-    let averys = route(&today, "A1", "CX14", "1FTVAN214", 120, at(zone, day, 9, 20));
+    let averys = route(
+        &today,
+        "A1",
+        "CX14",
+        "1FTVAN214",
+        120,
+        at(&zone, day, 9, 20),
+    );
     routed(&dsp, vec![averys.clone()]);
     assert_eq!(heard(&[BLAKES]).await, (false, true));
-    let blakes = route(&today, "B1", "CX15", "1FTVAN215", 110, at(zone, day, 9, 20));
+    let blakes = route(
+        &today,
+        "B1",
+        "CX15",
+        "1FTVAN215",
+        110,
+        at(&zone, day, 9, 20),
+    );
     routed(&dsp, vec![averys, blakes]);
     assert_eq!(heard(&[BLAKES]).await, (false, true));
 }
@@ -724,7 +904,7 @@ async fn an_upkeep_with_nothing_to_file_or_expire_writes_nothing() {
         &dsp,
         "+12065550101",
         "At the station",
-        at(zone, day, 9, 0),
+        at(&zone, day, 9, 0),
     )
     .await;
     let kept = cached(&state, &dsp);
@@ -740,7 +920,7 @@ async fn texts_waiting_to_be_filed_are_each_filed_however_many_wait() {
     let at_dsp = dsp.clone();
     let came = state
         .run(move |db| {
-            let phone = db.phones_devices(&at_dsp)?.remove(0).id;
+            let phone = db.phones_devices(&at_dsp, None)?.remove(0).id;
             let texts = (0..=MOST_TEXTS as i64)
                 .map(|n| Reported {
                     client_id: format!("sms-{n}"),
@@ -789,7 +969,7 @@ async fn texts_waiting_to_be_filed_are_each_filed_however_many_wait() {
 async fn a_text_that_cant_be_filed_as_it_comes_is_kept_waiting_and_the_next_upkeep_files_it() {
     let (_root, state, dsp) = started();
     let (zone, day) = today(&state, &dsp).await;
-    let yesterday = day.pred_opt().unwrap();
+    let yesterday = day.yesterday().unwrap();
     // Yesterday was saved with Avery's phone 0101; then reading a day's phones fails.
     let avery = saved(yesterday, &[("avery", "2065550101")]);
     phoned(&state, &dsp, None, Vec::new(), vec![avery]).await;
@@ -797,7 +977,7 @@ async fn a_text_that_cant_be_filed_as_it_comes_is_kept_waiting_and_the_next_upke
 
     // A text of yesterday's, relayed late, is kept: the phone hears it was, though it's filed
     // nowhere yet.
-    let written = at(zone, yesterday, 16, 0);
+    let written = at(&zone, yesterday, 16, 0);
     let late = texted(&state, &dsp, "+12065550101", "Back at the station", written).await;
     let (at_dsp, id) = (dsp.clone(), late.clone());
     let kept = state
@@ -818,9 +998,9 @@ async fn a_saved_days_texts_go_where_they_belong_by_the_next_upkeep_once_filing_
 {
     let (_root, state, dsp) = started();
     let (zone, day) = today(&state, &dsp).await;
-    let yesterday = day.pred_opt().unwrap();
+    let yesterday = day.yesterday().unwrap();
     // Yesterday's text, relayed late before the day is saved, is its number's.
-    let written = at(zone, yesterday, 16, 0);
+    let written = at(&zone, yesterday, 16, 0);
     let late = texted(&state, &dsp, "+12065550101", "Back at the station", written).await;
     assert_eq!(
         filed(&state, &dsp, &late).await.kind,
@@ -855,13 +1035,13 @@ async fn a_text_that_cant_be_filed_for_ten_minutes_goes_under_its_number_until_i
 {
     let (_root, state, dsp) = started();
     let (zone, day) = today(&state, &dsp).await;
-    let yesterday = day.pred_opt().unwrap();
+    let yesterday = day.yesterday().unwrap();
     // Yesterday was saved with Avery's phone 0101; then reading a day's phones fails, and a text of
     // yesterday's, relayed late, waits to be filed.
     let avery = saved(yesterday, &[("avery", "2065550101")]);
     phoned(&state, &dsp, None, Vec::new(), vec![avery]).await;
     failing(&dsp, true);
-    let written = at(zone, yesterday, 16, 0);
+    let written = at(&zone, yesterday, 16, 0);
     let late = texted(&state, &dsp, "+12065550101", "Back at the station", written).await;
     let unfiled = || {
         let (at_dsp, id) = (dsp.clone(), late.clone());

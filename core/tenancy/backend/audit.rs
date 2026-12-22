@@ -1,5 +1,6 @@
 use crate::{
     Result,
+    accounts::api::types::PLATFORM_SUPPORT,
     db::{Store, at, iso, n, now, s},
     manifest::registry,
     tenancy::api::audit::AuditPage,
@@ -11,9 +12,13 @@ const VISIT_WINDOW: i64 = 30 * 60 * 1000;
 // Activity older than a year is removed by the collector's periodic cleanup.
 const AUDIT_RETENTION: i64 = 365 * 24 * 60 * 60 * 1000;
 // Managing a DSP from the platform is never part of that DSP's own log.
-const PLATFORM_ONLY: [&str; 22] = [
+const PLATFORM_ONLY: [&str; 28] = [
+    "account.linked",
+    "account.unlinked",
     "dsp.created",
+    "dsp.setup_retried",
     "dsp.code_changed",
+    "dsp.custom_id_changed",
     "dsp.feature_enabled",
     "dsp.feature_disabled",
     "dsp.feature_hidden",
@@ -31,6 +36,8 @@ const PLATFORM_ONLY: [&str; 22] = [
     "dsp.suspended",
     "dsp.resumed",
     "dsp.deleted",
+    "dsp.owner_view_opened",
+    "dsp.linked_view_opened",
     "dsp.support_visibility_changed",
     "diagnostics.fixtures_loaded",
     "development.fixtures_loaded",
@@ -145,18 +152,39 @@ impl Store {
         })
     }
     // Opening a DSP happens on every load; one entry per half hour says as much.
-    // A hidden visit does not stand in for one the DSP would now be shown.
     pub fn audit_visit(&self, actor: &str, dsp: &str, action: &str, detail: &str) -> Result<()> {
-        let shown = self.shown(Some(actor), Some(dsp), action)?;
         let recent = self.platform.one(
             "SELECT 1 FROM audit WHERE COALESCE(actor_id,member_id)=? AND dsp_id=? AND action=? \
-             AND detail=? AND at>=? AND COALESCE(shown,0)=? LIMIT 1",
-            rusqlite::params![actor, dsp, action, detail, at(now() - VISIT_WINDOW), shown],
+             AND detail=? AND at>=? LIMIT 1",
+            rusqlite::params![actor, dsp, action, detail, at(now() - VISIT_WINDOW)],
         )?;
         if recent.is_some() {
             return Ok(());
         }
         self.audit(Some(actor), Some(dsp), action, detail)
+    }
+    /// `audit_with`, once a half hour for the actor, DSP, action and the record it's about, which
+    /// it keeps as a fact of the event (`field`, the record's `id`).
+    pub fn audit_once(
+        &self,
+        actor: Option<&str>,
+        dsp: Option<&str>,
+        action: &str,
+        detail: &str,
+        target: Option<&str>,
+        (field, id): (&'static str, &str),
+    ) -> Result<()> {
+        let recent = self.platform.one(
+            "SELECT 1 FROM audit a WHERE COALESCE(a.actor_id,a.member_id) IS ? AND a.dsp_id IS ? \
+             AND a.action=? AND a.at>=? AND EXISTS (SELECT 1 FROM json_each(a.data,'$.changes') \
+             WHERE json_extract(value,'$.field')=? AND json_extract(value,'$.to')=?) LIMIT 1",
+            rusqlite::params![actor, dsp, action, at(now() - VISIT_WINDOW), field, id],
+        )?;
+        if recent.is_some() {
+            return Ok(());
+        }
+        let fact = [(field, None, Some(id.to_owned()))];
+        self.audit_with(actor, dsp, action, detail, target, &fact)
     }
     // Taking a copy of everyone's activity is itself recorded, after the copy is
     // read so an export never lists itself.
@@ -218,14 +246,16 @@ impl Store {
             .is_ok_and(|profile| profile.support_visible)
     }
     // A DSP's log lists its members' and the system's actions. A platform owner's
-    // appear only where the DSP shows Platform support, and never under their name.
+    // appear only where the DSP shows Platform support, and never under their name; their
+    // visits never do, not even as the person there they are linked to.
     pub fn audit_page(&self, query: &AuditQuery) -> Result<AuditPage> {
         // Inside a DSP a platform owner is only ever "Platform support".
         const SUPPORT: &str = "(?1 IS NOT NULL AND COALESCE(u.platform_owner,0)=1)";
         const FROM: &str = "FROM audit a LEFT JOIN users u ON u.id=a.actor_id LEFT JOIN dsps \
-            d ON d.id=a.dsp_id WHERE (?1 IS NULL OR (a.dsp_id=?1 AND (COALESCE(u.platform_owner,0)=0 OR a.shown=1)))";
+            d ON d.id=a.dsp_id WHERE (?1 IS NULL OR (a.dsp_id=?1 AND (COALESCE(u.platform_owner,0)=0 OR a.shown=1) \
+            AND a.action NOT IN ('dsp.owner_view_opened','dsp.linked_view_opened')))";
         let name = format!(
-            "CASE WHEN {SUPPORT} THEN 'Platform support' ELSE COALESCE(u.first_name||' '||u.last_name,a.actor_name,'System') END"
+            "CASE WHEN {SUPPORT} THEN '{PLATFORM_SUPPORT}' ELSE COALESCE(u.first_name||' '||u.last_name,a.actor_name,'System') END"
         );
         let actor = format!(
             "CASE WHEN {SUPPORT} THEN 'support' ELSE COALESCE(a.actor_id,a.member_id,CASE WHEN \
@@ -254,6 +284,20 @@ impl Store {
                     .replace('_', "\\_")
             )
         };
+        // The page takes all ten, its total the first eight, and the counts by area the first
+        // seven, which leave out the area.
+        let params = rusqlite::params![
+            query.dsp,
+            query.from,
+            query.actor,
+            search,
+            query.within,
+            query.subject,
+            query.named,
+            query.area,
+            query.before,
+            query.limit
+        ];
         let mut events = self.platform.all(
             &format!(
                 "SELECT a.id,a.at,CASE WHEN {SUPPORT} \
@@ -262,18 +306,7 @@ impl Store {
             a.id<?9) ORDER BY a.id DESC LIMIT \
             ?10"
             ),
-            rusqlite::params![
-                query.dsp,
-                query.from,
-                query.actor,
-                search,
-                query.within,
-                query.subject,
-                query.named,
-                query.area,
-                query.before,
-                query.limit
-            ],
+            params,
         )?;
         for event in &mut events {
             let data = event["data"]
@@ -289,21 +322,32 @@ impl Store {
             };
             event.as_object_mut().unwrap().remove("data");
         }
-        for names in registry().features.iter().filter_map(|f| f.audit.names) {
-            names(self, &mut events);
+        for feature in registry().features {
+            let Some(names) = feature.audit.names else {
+                continue;
+            };
+            if feature.owner.is_none() {
+                names(self, &mut events);
+                continue;
+            }
+            let mut owned = Vec::new();
+            let mut indexes = Vec::new();
+            for (index, event) in events.iter().enumerate() {
+                if self.owns_feature(s(event, "dspId"), feature.owner)? {
+                    indexes.push(index);
+                    owned.push(event.clone());
+                }
+            }
+            if !owned.is_empty() {
+                names(self, &mut owned);
+                for (index, event) in indexes.into_iter().zip(owned) {
+                    events[index] = event;
+                }
+            }
         }
         let total = self.platform.count(
             &format!("SELECT count(*) {filters} AND {area}"),
-            rusqlite::params![
-                query.dsp,
-                query.from,
-                query.actor,
-                search,
-                query.within,
-                query.subject,
-                query.named,
-                query.area
-            ],
+            &params[..8],
         )?;
         let mut counts = serde_json::Map::new();
         let mut failures = 0;
@@ -311,15 +355,7 @@ impl Store {
             &format!(
                 "SELECT {areas} area,count(*) count,sum({FAILED}) failures {filters} GROUP BY 1"
             ),
-            rusqlite::params![
-                query.dsp,
-                query.from,
-                query.actor,
-                search,
-                query.within,
-                query.subject,
-                query.named
-            ],
+            &params[..7],
         )? {
             counts.insert(s(&row, "area").to_owned(), json!(n(&row, "count")));
             failures += n(&row, "failures");
@@ -352,14 +388,17 @@ const AREAS: &[(&str, &str)] = &[
     ("a.action LIKE 'schedule.%'", "'schedules'"),
     ("a.action LIKE 'connection.%'", "'connections'"),
     (
-        "a.action IN ('dsp.view_opened','dsp.owner_view_opened')",
+        "a.action IN ('dsp.view_opened','dsp.owner_view_opened','dsp.linked_view_opened')",
         "CASE WHEN ?1 IS NULL THEN 'access' ELSE 'team' END",
     ),
-    ("a.action LIKE 'account.%'", "'access'"),
     (
-        "a.action IN ('dsp.created','dsp.removed','dsp.restored','dsp.suspended','dsp.resumed',\
-         'dsp.deleted','dsp.feature_enabled','dsp.feature_disabled','dsp.feature_hidden',\
-         'dsp.feature_shown','dsp.feature_beta','dsp.beta_tester_added','dsp.beta_tester_removed',\
+        "a.action LIKE 'account.%' OR a.action='support.browser_opened'",
+        "'access'",
+    ),
+    (
+        "a.action IN ('dsp.created','dsp.setup_retried','dsp.removed','dsp.restored',\
+         'dsp.suspended','dsp.resumed','dsp.deleted','dsp.feature_enabled','dsp.feature_disabled',\
+         'dsp.feature_hidden','dsp.feature_shown','dsp.feature_beta','dsp.beta_tester_added','dsp.beta_tester_removed',\
          'dsp.backup_schedule_changed','dsp.backup_requested','dsp.backup_downloaded',\
          'dsp.ai_support_hidden','dsp.ai_support_shown')",
         "'dsps'",
