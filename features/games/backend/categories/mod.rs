@@ -163,6 +163,10 @@ pub fn board(
         turn: play.guesses.len(),
         mistakes: play.mistakes(),
         one_away: play.one_away(),
+        last_guess: play
+            .guesses
+            .last()
+            .map(|guess| guess.map(|tile| positions[tile as usize])),
         result,
     })
 }

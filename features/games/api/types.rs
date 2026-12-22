@@ -246,6 +246,7 @@ pub struct Categories {
     pub turn: usize,
     pub mistakes: usize,
     pub one_away: bool,
+    pub last_guess: Option<[usize; 4]>,
     pub groups: Vec<CategoryGroup>,
     pub result: Option<CategoryResult>,
 }

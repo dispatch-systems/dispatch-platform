@@ -15,6 +15,8 @@ export function useCategories(server: GameServer) {
   const current = useRef<Categories>(undefined);
   const pending = useRef(false);
   const queued = useRef(false);
+  // Keep the submitted tiles through a failed POST and any failed recovery reads.
+  const submitted = useRef<number[]>(undefined);
 
   // Serialize reads and turns. A lost reply is resolved by reading, never by replaying a guess.
   const request = useCallback(
@@ -29,17 +31,17 @@ export function useCategories(server: GameServer) {
       else setReading(true);
       try {
         let next: Categories;
-        let accepted = false;
         if (before && tiles) {
+          submitted.current = tiles;
           try {
             next = await server.send<Categories>('guess', {
               day: before.day,
               turn: before.turn,
               tiles,
             });
-            accepted = true;
           } catch (error) {
             if (error instanceof GameRefused && error.code === 'already_tried') {
+              submitted.current = undefined;
               setMessage('Already guessed');
               return;
             }
@@ -52,10 +54,17 @@ export function useCategories(server: GameServer) {
           setOrder(next.tiles.map((_, i) => i));
         }
         if (before?.day !== next.day || before.turn !== next.turn) {
-          const missed = accepted && before && next.mistakes > before.mistakes;
+          const guess = submitted.current;
+          const missed =
+            guess &&
+            before?.day === next.day &&
+            next.turn === before.turn + 1 &&
+            next.mistakes > before.mistakes &&
+            next.lastGuess?.every((tile) => guess.includes(tile));
           if (!missed) select([]);
           setMessage(missed ? (next.oneAway ? 'One away!' : 'Try again') : '');
         }
+        submitted.current = undefined;
         current.current = next;
         setBoard(next);
         setFailed(false);
@@ -89,6 +98,7 @@ export function useCategories(server: GameServer) {
 
   function toggle(i: number) {
     if (sending) return;
+    submitted.current = undefined;
     if (selected.includes(i)) select(selected.filter((t) => t !== i));
     else if (selected.length < 4) select([...selected, i]);
     else {
@@ -108,6 +118,7 @@ export function useCategories(server: GameServer) {
     sending,
     reading,
     clear: () => {
+      submitted.current = undefined;
       select([]);
       setMessage('');
     },

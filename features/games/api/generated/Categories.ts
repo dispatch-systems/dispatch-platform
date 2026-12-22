@@ -5,4 +5,4 @@ import type { CategoryResult } from "./CategoryResult";
 /**
  * The tiles are in their initial shuffled order. Only solved groups are shown during play.
  */
-export type Categories = { day: string, number: number, resetsAt: number, tiles: Array<string>, turn: number, mistakes: number, oneAway: boolean, groups: Array<CategoryGroup>, result: CategoryResult | null, };
+export type Categories = { day: string, number: number, resetsAt: number, tiles: Array<string>, turn: number, mistakes: number, oneAway: boolean, lastGuess: [number, number, number, number] | null, groups: Array<CategoryGroup>, result: CategoryResult | null, };

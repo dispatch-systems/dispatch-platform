@@ -43,7 +43,14 @@ fn shuffled_turns_reveal_only_solved_groups_and_score_once() {
     };
     assert_eq!(start.tiles.iter().collect::<HashSet<_>>().len(), 16);
     assert!(start.groups.is_empty() && start.result.is_none());
+    assert!(start.last_guess.is_none());
     let miss = send(0, [0, 1, 2, 4]).unwrap();
+    let recovered = board(&db, &c, None).unwrap();
+    assert!(recovered.one_away);
+    assert_eq!(
+        recovered.last_guess.unwrap().map(|i| p.order[i]),
+        [0, 1, 2, 4]
+    );
     assert!(miss.one_away && miss.groups.is_empty() && miss.result.is_none());
     assert_eq!(send(1, [4, 2, 0, 1]).unwrap_err().code, "already_tried");
     let first = send(1, [14, 15, 12, 13]).unwrap();

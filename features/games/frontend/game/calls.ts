@@ -21,7 +21,7 @@ export const isGameCall = (message: unknown): message is GameCall => {
 
 // Only scores cross the frame boundary for a Huey share. The page draws the PNG.
 export type PaletteScore = { number: number; streak: number; scores: number[] };
-export function isPaletteScore(value: unknown): value is PaletteScore {
+function isPaletteScore(value: unknown): value is PaletteScore {
   if (!value || typeof value !== 'object') return false;
   const { number, streak, scores } = value as PaletteScore;
   return (
@@ -46,7 +46,7 @@ export type CategoryScore = {
 };
 export type GameShare = string | PaletteScore | CategoryScore;
 
-export function isCategoryScore(value: unknown): value is CategoryScore {
+function isCategoryScore(value: unknown): value is CategoryScore {
   if (!value || typeof value !== 'object') return false;
   const { number, streak, points, solved, history, contrast } = value as CategoryScore;
   return (
@@ -69,4 +69,22 @@ export function isCategoryScore(value: unknown): value is CategoryScore {
         row.every((level) => Number.isInteger(level) && level >= 0 && level < 4),
     )
   );
+}
+
+export type ValidatedShare =
+  string | { game: 'huey'; score: PaletteScore } | { game: 'categories'; score: CategoryScore };
+
+// Only the host knows which game sent this. Never infer it from fields provided by the frame.
+export function validateShare(game: string, value: unknown): ValidatedShare | undefined {
+  switch (game) {
+    case 'categories':
+      return isCategoryScore(value) ? { game, score: value } : undefined;
+    case 'huey':
+      return isPaletteScore(value) ? { game, score: value } : undefined;
+    case 'vault':
+    case 'wordy':
+      return typeof value === 'string' ? value : undefined;
+    default:
+      return undefined;
+  }
 }

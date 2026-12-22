@@ -7,7 +7,7 @@ import { Header, Modal } from '../../../core/shell/frontend/ui/index.js';
 import { callGame, gameFrame, introduceGame } from '../api/client.js';
 import type { Game } from '../api/generated/Game.js';
 import Share from './game/Share.js';
-import { isGameCall, isPaletteScore, isCategoryScore, type GameShare } from './game/calls.js';
+import { isGameCall, validateShare, type ValidatedShare } from './game/calls.js';
 
 // How a game is played is the `HowToPlay` its folder exports.
 const guides = import.meta.glob<ComponentType<{ contrast: boolean; toggleContrast: () => void }>>(
@@ -58,7 +58,7 @@ export default function Playing({
   const Statistics = statistics[`${folder}/Statistics.tsx`];
   const [panel, setPanel] = useState<'leaderboard' | 'statistics'>();
   const [puzzle, setPuzzle] = useState<number>();
-  const [sharing, setSharing] = useState<GameShare>('');
+  const [sharing, setSharing] = useState<ValidatedShare>();
   const [contrast, setContrast] = useState(() => {
     try {
       return localStorage.getItem(`games.${game.id}.contrast`) === 'true';
@@ -99,16 +99,14 @@ export default function Playing({
           Number.isSafeInteger(message.puzzle)
         ) {
           setPuzzle(message.puzzle);
-          setSharing('');
+          setSharing(undefined);
           notify.current = answer;
           answer(contrast);
           return;
         }
         if ('share' in message) {
-          const value = message.share;
-          if (game.id === 'categories' && isCategoryScore(value)) setSharing(value);
-          if (game.id === 'huey' && isPaletteScore(value)) setSharing(value);
-          if (game.id !== 'huey' && typeof value === 'string') setSharing(value);
+          const result = validateShare(game.id, message.share);
+          if (result) setSharing(result);
           return;
         }
       }
@@ -197,7 +195,7 @@ export default function Playing({
         </Modal>
       )}
       {/* One at a time: how to play, come by itself behind the leaderboard, waits for it. */}
-      {sharing && !panel && <Share result={sharing} close={() => setSharing('')} />}
+      {sharing && !panel && <Share result={sharing} close={() => setSharing(undefined)} />}
       {HowToPlay && guided && !panel && !sharing && (
         <Modal title="How to play" onClose={() => setGuided(false)}>
           <HowToPlay contrast={contrast} toggleContrast={toggleContrast} />

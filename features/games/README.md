@@ -194,7 +194,7 @@ date and permutation in `games_categories_days`. The source is the supplied Conn
 archive, keyed by original date in `backend/categories/puzzles.json`. The empty board
 on April 1, 2025 is omitted. Group order is yellow, green, blue, purple, including the
 entries without explicit difficulty from September 20, 2025. Keep assigned dates and tile
-positions stable. Confirm redistribution rights before publishing the archive.
+positions stable. The contributor confirmed redistribution rights for this archive.
 
 Under `/api/dsp/games/categories/`, `GET today` gives the player the shuffled tiles and
 any groups solved. `POST guess` accepts four distinct positions on the shown day and turn.

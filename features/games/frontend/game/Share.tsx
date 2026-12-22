@@ -4,7 +4,7 @@ import { toClipboard } from '../../../../core/shell/frontend/runtime/clipboard.j
 import { Modal } from '../../../../core/shell/frontend/ui/index.js';
 import { drawCard, shareText } from '../frames/huey/share.js';
 import { CategoryCard, categoryText } from '../frames/categories/share.js';
-import type { CategoryScore, GameShare, PaletteScore } from './calls.js';
+import type { CategoryScore, ValidatedShare, PaletteScore } from './calls.js';
 
 function CopyText({ text, label }: { text: string; label: string }) {
   const [status, setStatus] = useState(label);
@@ -119,7 +119,7 @@ function PaletteShare({ result }: { result: PaletteScore }) {
   );
 }
 
-export default function Share({ result, close }: { result: GameShare; close: () => void }) {
+export default function Share({ result, close }: { result: ValidatedShare; close: () => void }) {
   return (
     <Modal title="Share result" onClose={close}>
       <div className="games-share">
@@ -128,10 +128,10 @@ export default function Share({ result, close }: { result: GameShare; close: () 
             <pre>{result}</pre>
             <CopyText text={result} label="Copy result" />
           </>
-        ) : 'history' in result ? (
-          <CategoryShare result={result} />
+        ) : result.game === 'categories' ? (
+          <CategoryShare result={result.score} />
         ) : (
-          <PaletteShare result={result} />
+          <PaletteShare result={result.score} />
         )}
       </div>
     </Modal>

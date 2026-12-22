@@ -1,3 +1,4 @@
+import type { Categories } from '../../api/generated/Categories.js';
 import type { Vault } from '../../api/generated/Vault.js';
 import type { Wordy } from '../../api/generated/Wordy.js';
 import type { Page } from '@playwright/test';
@@ -731,9 +732,18 @@ test('Categories preserves a selection through shuffle and recovers a saved turn
     expect(response.ok()).toBe(true);
     await route.abort();
   });
+  const recovery = page.waitForResponse('**/games/categories/today');
   await game.getByRole('button', { name: 'Submit' }).click();
-  await expect(selected).toHaveCount(0);
-  await expect(game.getByText('1 of 4').or(game.getByRole('img', { name: '3' }))).toBeVisible();
+  const saved = (await (await recovery).json()) as Categories;
+  expect(saved.turn).toBe(1);
+  if (saved.mistakes) {
+    await expect(game.getByText(saved.oneAway ? 'One away!' : 'Try again')).toBeVisible();
+    await expect(game.getByRole('img', { name: '3' })).toBeVisible();
+    expect((await selected.allTextContents()).sort()).toEqual(chosen);
+  } else {
+    await expect(selected).toHaveCount(0);
+    await expect(game.getByText('1 of 4')).toBeVisible();
+  }
   await page.getByRole('button', { name: 'Statistics' }).click();
   await expect(
     page.getByRole('dialog', { name: 'Statistics' }).getByText('Played').locator('..'),
