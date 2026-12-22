@@ -156,13 +156,13 @@
    the window's edges goes into. */
 .page-container {
   --page-bottom: 48px;
-  max-width: 1600px;
+  max-width: var(--page-max-width);
   padding: var(--page-gutter) var(--page-gutter) var(--page-bottom);
   outline: none;
   margin: 0 auto;
 }
-/* A DSP page that fills the window (`fills`): the page takes all the app's bars leave, however
-   wide, and its parts scroll within it. */
+/* A DSP page that fills the window (`fills`): the page takes the height the app's bars leave and
+   the width every page has, and its parts scroll within it. */
 .main-area.fills {
   display: flex;
   flex-direction: column;
@@ -175,7 +175,6 @@
   flex: 1;
   min-height: 0;
   width: 100%;
-  max-width: none;
 }
 .main-area.fills .dsp-page {
   display: flex;

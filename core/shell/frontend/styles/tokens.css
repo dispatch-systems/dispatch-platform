@@ -78,6 +78,11 @@
   /* Layout */
   --sidebar-width: 240px;
   --page-gutter: 36px;
+  /* The widest a page grows: what a 2544px window leaves beside the sidebar. Wider windows centre
+     it. */
+  --page-max-width: 2304px;
+  /* The narrowest a card is when a page sets its cards side by side, as wide pages do. */
+  --card-column: 560px;
 
   /* Type and control sizes */
   --heading-size: 32px;

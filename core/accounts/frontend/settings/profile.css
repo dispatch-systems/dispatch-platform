@@ -15,8 +15,9 @@
   justify-content: center;
   padding-bottom: 72px;
   /* It hangs from the top of its own box, wherever its host puts that: hide only what swings
-     above it. */
-  clip-path: inset(0 -100vw -100vh -100vw);
+     above it. The sides reach no further than its widest swing: a clip a window wide either side
+     of a wide page outgrows what Chromium will draw, and the badge vanishes. */
+  clip-path: inset(0 -480px -100vh -480px);
   display: flex;
   perspective: 1200px;
 }

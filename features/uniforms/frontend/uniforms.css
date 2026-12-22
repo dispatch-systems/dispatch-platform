@@ -1,6 +1,3 @@
-.page-container:has(.uniform-browser, .uniform-empty) {
-  max-width: none;
-}
 .uniform-page-actions {
   display: flex;
   align-items: center;

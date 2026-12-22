@@ -1,6 +1,5 @@
 /* A DSP's Settings: each declared section a card, a row for each of its fields. */
 .settings-section {
-  max-width: 900px;
   padding: 22px 25px 20px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -167,11 +166,20 @@
   }
 }
 
-/* A page's sections, under its name: the name's own margin above the first, and 24px between
-   each and the next. A section keeps no space above it of its own; a margin one keeps all the
-   same merges into these rather than adding to them. */
-.settings-page > * + * {
-  margin-top: 24px;
+/* A page's sections, under its name, 24px apart: its cards side by side as the page widens, each
+   at least a card's column wide, and a section drawn its own way (a badge, the collectors) across
+   them all. A custom section that is one card is set as a card. */
+.settings-page {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--card-column)), 1fr));
+  gap: 24px;
+}
+.settings-page > * {
+  grid-column: 1 / -1;
+}
+.settings-page > :is(.settings-section, :has(> .settings-section:only-child)) {
+  grid-column: auto;
+  align-self: start;
 }
 
 /* A section a search result opened, pointed out for a few seconds, then let go of slowly. */

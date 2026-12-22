@@ -259,7 +259,6 @@ button.dsp-name:hover strong {
 .dsp-features {
   display: grid;
   gap: 24px;
-  max-width: 720px;
 }
 .dsp-features .dsp-group {
   display: flex;
@@ -311,7 +310,6 @@ button.dsp-name:hover strong {
 }
 .dsp-feature-browser {
   display: grid;
-  max-width: 1200px;
   grid-template-columns: 260px minmax(0, 1fr);
   gap: 20px;
   align-items: start;

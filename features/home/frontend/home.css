@@ -60,7 +60,6 @@
    header, which never scrolls, edge to edge: each cell nearly square on a desktop screen. The
    editor's board measures the same cells. */
 .page-container:has(.home-page) {
-  max-width: none;
   overflow: hidden;
 }
 .home-page {
