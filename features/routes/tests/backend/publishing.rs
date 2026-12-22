@@ -63,9 +63,11 @@ async fn publication_merges_skip_identical_shared_rows_but_keep_changes_and_seen
     ahead();
     db.exec("UPDATE addresses SET city='Another day''s'", [])
         .unwrap();
+    db.exec("DELETE FROM rewritten", []).unwrap();
     db.transaction(|| share(&db, &staged.publication, "2026-09-24"))
         .unwrap();
-    assert!(db.count("SELECT count(*) FROM rewritten", []).unwrap() > 0);
+    let rewritten = "SELECT count(*) FROM rewritten WHERE table_name='addresses'";
+    assert!(db.count(rewritten, []).unwrap() > 0);
     let address = db
         .one(
             "SELECT city,first_seen_day,last_seen_day FROM addresses LIMIT 1",
