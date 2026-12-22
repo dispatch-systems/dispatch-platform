@@ -58,6 +58,7 @@ export default function Playing({
   const [revision, setRevision] = useState(0);
   const Statistics = statistics[`${folder}/Statistics.tsx`];
   const [panel, setPanel] = useState<'leaderboard' | 'statistics'>();
+  const [menu, setMenu] = useState(false);
   const [puzzle, setPuzzle] = useState<number>();
   const [sharing, setSharing] = useState<ValidatedShare>();
   const [contrast, setContrast] = useState(() => {
@@ -146,6 +147,7 @@ export default function Playing({
         }
         game={game.id}
         close={close}
+        menuOpened={setMenu}
         contrast={
           (game.id === 'wordy' || game.id === 'categories') && (
             <button
@@ -153,6 +155,8 @@ export default function Playing({
               aria-label="High contrast"
               title="High contrast"
               aria-pressed={contrast}
+              // A mouse click should leave physical typing in the game frame.
+              onMouseDown={(event) => event.preventDefault()}
               onClick={toggleContrast}
             >
               <Contrast size={17} />
@@ -184,7 +188,7 @@ export default function Playing({
         className="games-frame"
         path={gameFrame(game.id)}
         title={game.name}
-        focused={!guided && !panel && !sharing}
+        focused={!guided && !panel && !sharing && !menu}
         heard={heard}
       />
       {Statistics && panel === 'statistics' && (

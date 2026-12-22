@@ -469,6 +469,14 @@ test.describe('on a touch screen', () => {
     await page.touchscreen.tap(key.x + key.width / 2, key.y + key.height / 2);
     await expect(leaderboard).toBeHidden();
     await expect(game.getByRole('img', { name: 'q', exact: true })).toHaveCount(0);
+    // Open, it has the keyboard, which goes back to the game with it closed.
+    const frame = page.locator('iframe[title="Wordy"]');
+    await expect(frame).toBeFocused();
+    await more.tap();
+    await expect(frame).not.toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(leaderboard).toBeHidden();
+    await expect(frame).toBeFocused();
     await more.tap();
     await leaderboard.tap();
     await expect(page.getByRole('dialog', { name: 'Leaderboard' })).toBeVisible();
