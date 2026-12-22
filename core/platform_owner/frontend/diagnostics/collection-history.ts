@@ -18,10 +18,10 @@ export const providerName = (kind: Job['kind']) => {
 export const collected = (kind: Job['kind'], attempt: JobMetrics) => {
   const collection = collectionOf(kind);
   if (!collection) return;
-  const count = attempt[collection.counted];
-  return count == null
-    ? undefined
-    : `${count} ${count === 1 ? collection.unit : collection.counted}`;
+  const { unit, counted } = collection;
+  const count = attempt[counted];
+  if (count == null) return;
+  return `${count} ${count === 1 ? unit : `${unit.replace(/y$/, 'ie')}s`}`;
 };
 /** What one unit of a run's workload is, for the per-item comparison. */
 export const unit = (kind: Job['kind']) => collectionOf(kind)?.unit ?? 'item';
