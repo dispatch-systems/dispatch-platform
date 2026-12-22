@@ -16,8 +16,9 @@ impl AutomatedTexts for Exposed {
         db: &Store,
         dsp: &str,
         automation: &str,
+        keys: &[&str],
     ) -> Result<std::collections::HashMap<String, dispatch_communications_contract::Progress>> {
-        super::progress::progress(db, dsp, automation)
+        super::progress::progress(db, dsp, automation, keys)
     }
     fn ask_audited(
         &self,
