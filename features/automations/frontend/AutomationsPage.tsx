@@ -63,7 +63,7 @@ export function AutomationsPage({ view }: { view: DspView }) {
   const toggle = useAction(async (automation: Automation, enabled: boolean) => {
     setSwitched((before) => ({ ...before, [automation.id]: enabled }));
     try {
-      await switchAutomation(automation, enabled);
+      await switchAutomation(automation.id, enabled);
     } finally {
       setSwitched(({ [automation.id]: _, ...rest }) => rest);
     }

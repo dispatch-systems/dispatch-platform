@@ -69,6 +69,26 @@ test('an automation is made from a template, changed, tested, switched and delet
     [saved.value.enabled, saved.value.backups, saved.value.nextAt],
     [false, true, null],
   );
+  // Its switch turns it on and off alone: what was saved stays, whoever saved it.
+  const turn = `${route}/${added.value.id}/switch`;
+  const on = await owner.post(turn, { enabled: true });
+  assert.equal(on.status, 200, on.body);
+  assert.equal(typeof on.value.nextAt, 'number');
+  assert.deepEqual({ ...on.value, enabled: false, nextAt: null }, saved.value);
+  assert.equal((await owner.post(turn, { enabled: true, backups: false })).status, 400);
+  assert.deepEqual((await owner.post(turn, { enabled: false })).value, saved.value);
+  // Nor does it turn on one that has no phone to send from, or no time.
+  for (const [changed, status, code] of [
+    [{ phone: 'phone_gone' }, 409, /automations_no_phone/],
+    [{ sendAt: '' }, 400, /invalid_input/],
+  ] as const) {
+    const off = { ...input, enabled: false, ...changed };
+    const kept = await owner.post(`${route}/${added.value.id}/save`, off);
+    assert.equal(kept.status, 200, kept.body);
+    const refused = await owner.post(turn, { enabled: true });
+    assert.equal(refused.status, status, refused.body);
+    assert.match(refused.body, code);
+  }
   const preview = await owner.get(
     `${route}/preview?message=${encodeURIComponent('Hi {first_name}')}&backups=0`,
   );
@@ -84,6 +104,7 @@ test('an automation is made from a template, changed, tested, switched and delet
   assert.equal((await member.post(`${route}/${added.value.id}/prepare`, {})).status, 403);
   assert.equal((await member.get(`${route}/${added.value.id}/review?ticket=missing`)).status, 403);
   assert.equal((await member.post(`${route}/${added.value.id}/run`, {})).status, 403);
+  assert.equal((await member.post(turn, { enabled: true })).status, 403);
   assert.equal((await member.post(`${route}/${added.value.id}/delete`, {})).status, 403);
 
   // A test goes from a connected phone to the number given, for one who may text from that

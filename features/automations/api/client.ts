@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, wordedApi } from '../../../core/shell/frontend/runtime/api.js';
+import { wordedApi } from '../../../core/shell/frontend/runtime/api.js';
 import { dataCache } from '../../../core/shell/frontend/runtime/data-cache.js';
 import { useCachedData, useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import type {
@@ -87,10 +87,10 @@ export const useRun = (id: string, run: string | undefined) =>
 
 export const addAutomation = (template: string, input: AutomationInput) =>
   call<Automation>(automationsUrl, { template, ...input });
-/** Saves it, and shows it as it was saved wherever the DSP's automations are. */
-export async function saveAutomation(id: string, input: AutomationInput) {
+/** Changes it, and shows it as it was saved wherever the DSP's automations are. */
+async function change(id: string, how: 'save' | 'switch', body: object) {
   const session = dataCache.session;
-  const saved = await call<Automation>(`${automationsUrl}/${encodeURIComponent(id)}/save`, input);
+  const saved = await call<Automation>(`${automationsUrl}/${encodeURIComponent(id)}/${how}`, body);
   const held = dataCache.peek(automationsUrl).data as AutomationsOverview | undefined;
   if (held && session === dataCache.session)
     dataCache.put(automationsUrl, {
@@ -99,13 +99,9 @@ export async function saveAutomation(id: string, input: AutomationInput) {
     });
   return saved;
 }
-/** Turns it on or off as it is saved now, which a list shown from memory may be behind. */
-export async function switchAutomation(automation: Automation, enabled: boolean) {
-  const { automations } = await api<AutomationsOverview>(automationsUrl);
-  const { sendAt, backups, phone, message, options } =
-    automations.find((each) => each.id === automation.id) ?? automation;
-  await saveAutomation(automation.id, { enabled, sendAt, backups, phone, message, options });
-}
+export const saveAutomation = (id: string, input: AutomationInput) => change(id, 'save', input);
+/** Turns it on or off alone: the rest stays as saved, which a list shown from memory may be behind. */
+export const switchAutomation = (id: string, enabled: boolean) => change(id, 'switch', { enabled });
 export const deleteAutomation = (id: string) =>
   call(`${automationsUrl}/${encodeURIComponent(id)}/delete`, {});
 export const sendTest = (
