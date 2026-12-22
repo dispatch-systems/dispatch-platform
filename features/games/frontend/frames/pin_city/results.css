@@ -24,7 +24,7 @@
   white-space: nowrap;
 }
 .pin-city .results .pin-map {
-  margin: 14px 0 16px;
+  margin: 26px 0 16px;
 }
 .pin-city .results .pin {
   width: 28px;
@@ -67,7 +67,10 @@
   .pin-city .results {
     grid-template-columns: minmax(0, 1fr);
     max-width: 420px;
-    gap: 22px;
+    gap: 16px;
+  }
+  .pin-city .results .pin-map {
+    margin: 20px 0 12px;
   }
   .pin-city .results .pin {
     width: 24px;

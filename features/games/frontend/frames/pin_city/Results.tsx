@@ -41,7 +41,7 @@ export function Results({
               onClick={() => setTurn(i)}
             >
               <b>
-                {round.points === best && <Trophy size={13} aria-hidden="true" />}
+                {best > 0 && round.points === best && <Trophy size={13} aria-hidden="true" />}
                 {round.points}
               </b>
               <span>{round.miles} mi</span>

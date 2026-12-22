@@ -74,7 +74,6 @@
 .pin-map .city b {
   position: absolute;
   top: 50%;
-  left: 17px;
   transform: translateY(-50%);
   padding: 3px 8px;
   border-radius: 6px;
@@ -85,9 +84,17 @@
   line-height: 1.3;
   white-space: nowrap;
 }
+.pin-map .city .after {
+  left: 17px;
+}
 .pin-map .city .before {
   right: 17px;
-  left: auto;
+}
+.pin-map .city .above {
+  top: -16px;
+}
+.pin-map .city .below {
+  top: 24px;
 }
 .pin-map [data-faded='true'] {
   opacity: 0.38;

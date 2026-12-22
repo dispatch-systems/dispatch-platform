@@ -11,6 +11,17 @@ export const WHOLE: View = [80, 40, 9600, 6120];
 
 export const away = (miles: number) => `${miles} ${miles === 1 ? 'mile' : 'miles'} off`;
 
+/**
+ * The side of a city its name goes on: away from the pin, or where there is only room beside
+ * the pin, above or below the line to it.
+ */
+function side({ at: [x, y], pin }: PinCityRound, [left, , across]: View) {
+  const place = (x - left) / across;
+  const before = pin[0] > x;
+  if (before ? place > 0.24 : place < 0.76) return before ? 'before' : 'after';
+  return (before ? 'after ' : 'before ') + (pin[1] - y > 900 ? 'above' : 'below');
+}
+
 /** Where a spot is in the view, as its elements are placed. */
 const at = ([x, y]: Spot, [left, top, across, down] = WHOLE) => ({
   left: (100 * (x - left)) / across + '%',
@@ -63,7 +74,7 @@ export function Map({
   shown?: number;
   children?: ReactNode;
 } & HTMLAttributes<HTMLDivElement>) {
-  const [left, , across, down] = view;
+  const [, , across, down] = view;
   const turns = rounds.map((_, turn) => turn).filter((turn) => turn !== shown);
   if (rounds[shown]) turns.push(shown);
   return (
@@ -86,20 +97,13 @@ export function Map({
       </svg>
       <div className="played">
         {turns.map((turn) => {
-          const {
-            city,
-            at: [x, y],
-            pin,
-          } = rounds[turn]!;
-          const [faded, place] = [turn !== shown, (x - left) / across];
-          // Its name goes on the side away from the pin, when there is room.
-          const before = place > 0.76 || (place > 0.24 && pin[0] > x);
+          const [round, faded] = [rounds[turn]!, turn !== shown];
           return (
             <div key={turn}>
-              <span className="city" style={at([x, y], view)} data-faded={faded}>
-                {!faded && <b className={before ? 'before' : ''}>{city}</b>}
+              <span className="city" style={at(round.at, view)} data-faded={faded}>
+                {!faded && <b className={side(round, view)}>{round.city}</b>}
               </span>
-              <Pin spot={pin} view={view} faded={faded} />
+              <Pin spot={round.pin} view={view} faded={faded} />
             </div>
           );
         })}

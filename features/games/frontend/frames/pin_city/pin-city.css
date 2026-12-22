@@ -74,16 +74,33 @@
   margin-bottom: 12px;
   color: var(--destructive);
 }
+/* A phone on its side. */
+@media (max-height: 460px) {
+  .pin-city .round h2 {
+    margin-bottom: 12px;
+    font-size: 26px;
+  }
+  .pin-city .foot .score {
+    font-size: 42px;
+  }
+  .pin-city .miles {
+    margin: 4px 0 12px;
+  }
+}
 @media (max-width: 700px) {
   .pin-city .round {
-    grid-template: 'progress' auto 'ask' auto 'map' auto 'foot' 176px / minmax(0, 1fr);
+    grid-template: 'progress' auto 'ask' auto 'map' auto 'foot' 150px / minmax(0, 1fr);
     width: 100%;
     max-width: 520px;
   }
   .pin-city .rounds-progress {
-    margin-bottom: 22px;
+    margin-bottom: 8px;
   }
+  /* Room for two lines, so a long name never moves the map. */
   .pin-city .round h2 {
+    display: grid;
+    align-items: end;
+    min-height: 2.32em;
     margin: 0 0 32px;
     font-size: 26px;
     text-align: center;
