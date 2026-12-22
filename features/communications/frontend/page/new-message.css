@@ -17,7 +17,7 @@
 .new-message .results {
   display: flex;
   flex-direction: column;
-  max-height: min(calc(var(--face-list) * 10.5), calc(100dvh - 260px));
+  max-height: clamp(var(--face-list) * 3, 100dvh - 260px, var(--face-list) * 10.5);
   margin: 10px -8px 0;
   overflow-y: auto;
   list-style: none;
