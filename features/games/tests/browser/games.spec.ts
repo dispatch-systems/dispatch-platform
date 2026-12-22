@@ -851,7 +851,8 @@ test('Categories preserves a selection through shuffle and recovers a saved turn
   for (let i = 0; i < 4; i++) await tiles.first().click();
   const selected = game.getByRole('button', { pressed: true });
   const chosen = await selected.allTextContents();
-  await game.getByRole('button', { name: 'Shuffle' }).click();
+  // Exact, as five of the puzzles have a tile that says SHUFFLE.
+  await game.getByRole('button', { name: 'Shuffle', exact: true }).click();
   expect((await selected.allTextContents()).sort()).toEqual(chosen.sort());
   await page.route('**/games/categories/guess', async (route) => {
     const response = await route.fetch();
