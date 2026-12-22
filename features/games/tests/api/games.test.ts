@@ -2,6 +2,7 @@ import type { Huey } from '../../api/generated/Huey.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { demo, fixture } from '../../../../core/shell/tests/support/support.js';
+import type { PinCity } from '../../api/generated/PinCity.js';
 import type { Slice } from '../../api/generated/Slice.js';
 import type { Wordy } from '../../api/generated/Wordy.js';
 import type { GamesLibrary } from '../../api/generated/GamesLibrary.js';
@@ -338,5 +339,43 @@ test('Slice sends one shape at a time, refuses what is no cut of it, and keeps o
   assert.equal(kept.rounds.length, 1);
   assert.deepEqual(kept.rounds[0]?.shape, start.shape);
   assert.notDeepEqual(kept.shape, start.shape);
+  assert.equal(kept.result, null);
+});
+
+test('Pin City says where a city is only once a pin for it is kept, and keeps one of two sent at once', async (t) => {
+  const { f, owner, member } = await setup();
+  t.after(f.close);
+  const base = '/api/dsp/games/pin-city';
+  const start: PinCity = await owner.read(base + '/today');
+  assert.ok(start.ask);
+  assert.deepEqual(Object.keys(start).sort(), [
+    'ask',
+    'day',
+    'number',
+    'resetsAt',
+    'result',
+    'rounds',
+  ]);
+  assert.deepEqual(start.rounds, []);
+  const body = { day: start.day, turn: 0, pin: [4880, 3100] };
+  assert.equal((await member.get(base + '/today')).status, 403);
+  assert.equal((await member.post(base + '/pin', body)).status, 403);
+  assert.equal((await member.get(base + '/leaderboard?period=today&scope=all')).status, 403);
+  const post = (change: object) => owner.post(base + '/pin', { ...body, ...change });
+  assert.equal((await post({ points: 100 })).status, 400);
+  assert.equal((await post({ pin: [4880] })).status, 400);
+  assert.equal((await post({ pin: [4880.5, 3100] })).status, 400);
+  assert.equal((await post({ pin: [4880, 6161] })).status, 400);
+  assert.equal((await post({ day: '2000-01-01' })).status, 409);
+  assert.equal((await post({ turn: 1 })).status, 409);
+  assert.deepEqual(await owner.read(base + '/today'), start);
+
+  const answers = await Promise.all([post({}), post({ pin: [2000, 2000] })]);
+  assert.deepEqual(answers.map((a) => a.status).sort(), [200, 409]);
+  const kept: PinCity = await owner.read(base + '/today');
+  assert.deepEqual(kept, answers.find((a) => a.status === 200)?.value);
+  assert.equal(kept.rounds.length, 1);
+  assert.ok(start.ask.startsWith(kept.rounds[0]!.city));
+  assert.notEqual(kept.ask, start.ask);
   assert.equal(kept.result, null);
 });

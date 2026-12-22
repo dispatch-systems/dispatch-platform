@@ -1005,7 +1005,10 @@
         "GET /api/dsp/games/categories/leaderboard",
         "GET /api/dsp/games/slice/today",
         "POST /api/dsp/games/slice/cut",
-        "GET /api/dsp/games/slice/leaderboard"
+        "GET /api/dsp/games/slice/leaderboard",
+        "GET /api/dsp/games/pin-city/today",
+        "POST /api/dsp/games/pin-city/pin",
+        "GET /api/dsp/games/pin-city/leaderboard"
       ],
       "exposes": [],
       "env": [],
@@ -1025,6 +1028,9 @@
         "games_huey_players",
         "games_huey_plays",
         "games_huey_reports",
+        "games_pin_city_days",
+        "games_pin_city_players",
+        "games_pin_city_plays",
         "games_slice_days",
         "games_slice_players",
         "games_slice_plays",

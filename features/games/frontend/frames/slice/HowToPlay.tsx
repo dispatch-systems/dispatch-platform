@@ -25,7 +25,7 @@ export function HowToPlay() {
   const touch = matchMedia('(pointer: coarse)').matches;
   const [[from, to], ends] = [example.line, touch ? [example.line[1]] : example.line];
   return (
-    <div className="slice-guide">
+    <div className="rounds-guide slice-guide">
       <div className="illustration" role="img" aria-label="A shape cut into two pieces">
         <svg viewBox="0 0 4000 4000">
           <polygon className="whole" points={path(example.shape)} />

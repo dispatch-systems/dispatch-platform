@@ -2,7 +2,8 @@
 //! session and the permission before a handler runs.
 use super::types::{Game, GamesLibrary, Introduction};
 use crate::backend::{
-    DOMAIN, GAMES, categories, daily, huey, introduced::IntroducedStore, slice, vault, wordy,
+    DOMAIN, GAMES, categories, daily, huey, introduced::IntroducedStore, pin_city, slice, vault,
+    wordy,
 };
 use dispatch_core::{
     Result,
@@ -108,6 +109,15 @@ pub fn routes() -> Vec<Route> {
         read("/api/dsp/games/slice/leaderboard", PLAY, |db, c, input| {
             leaderboard(db, c, input, daily::Game::Slice)
         }),
+        read("/api/dsp/games/pin-city/today", PLAY, |db, c, _| {
+            Reply::of(&pin_city::board(db, c, None)?)
+        }),
+        write("/api/dsp/games/pin-city/pin", PLAY, place_pin).changes(DOMAIN),
+        read(
+            "/api/dsp/games/pin-city/leaderboard",
+            PLAY,
+            |db, c, input| leaderboard(db, c, input, daily::Game::PinCity),
+        ),
     ]
 }
 
@@ -172,6 +182,21 @@ fn slice_cut(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
         400,
     )?;
     Reply::of(&slice::board(db, c, Some((day, turn, line)))?)
+}
+fn place_pin(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
+    v::fields(&input.body, &["day", "turn", "pin"])?;
+    let day = v::text(&input.body, "day", 10, 10)?;
+    let turn = v::integer(&input.body, "turn", 0, pin_city::ROUNDS as i64)? as usize;
+    let pin: pin_city::cities::Spot = serde_json::from_value(input.body["pin"].clone())
+        .map_err(|_| dispatch_core::Error::new("invalid_input", 400))?;
+    ensure(
+        pin.iter()
+            .zip(&pin_city::cities::MAP)
+            .all(|(k, edges)| edges.contains(k)),
+        "invalid_input",
+        400,
+    )?;
+    Reply::of(&pin_city::board(db, c, Some((day, turn, pin)))?)
 }
 fn leaderboard(db: &Store, c: &Member, input: &Input, game: daily::Game) -> Result<Reply> {
     v::fields(&input.query, &["period", "scope"])?;

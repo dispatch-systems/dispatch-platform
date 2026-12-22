@@ -1,0 +1,10 @@
+@import '../../game/guide.css';
+
+.pin-guide .illustration {
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--surface);
+}
+.pin-guide .pin-map .state {
+  stroke: var(--surface);
+}

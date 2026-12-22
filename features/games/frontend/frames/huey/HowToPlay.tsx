@@ -53,7 +53,7 @@ function Example() {
 
 export function HowToPlay() {
   return (
-    <div className="huey-guide">
+    <div className="rounds-guide huey-guide">
       <Example />
       <ol>
         <li>

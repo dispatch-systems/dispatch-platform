@@ -4,9 +4,9 @@ import type { Huey } from '../../../api/generated/Huey.js';
 import type { HueyRound } from '../../../api/generated/HueyRound.js';
 import { type GameServer, startGame } from '../../game/index.js';
 import { Progress } from '../../game/Rounds.js';
+import { useRounds } from '../../game/useRounds.js';
 import { Picker } from './Picker.js';
 import { Results } from './Results.js';
-import { usePalette } from './usePalette.js';
 import './huey.css';
 
 const reportLabels = {
@@ -46,7 +46,7 @@ function Palette({
 }: {
   server: GameServer;
   day: Huey;
-  state: ReturnType<typeof usePalette>;
+  state: ReturnType<typeof useRounds<Huey>>;
 }) {
   const { rounds, name, result } = day;
   const { revealed, reveal, busy, failed, unsent, refresh, next } = state;
@@ -95,7 +95,14 @@ function Palette({
               {reportButton(rounds.length - 1)}
             </div>
           ) : (
-            name && <Picker key={number} name={name} busy={!!busy} reveal={reveal} />
+            name && (
+              <Picker
+                key={number}
+                name={name}
+                busy={!!busy}
+                reveal={(hex) => void reveal('guess', { hex })}
+              />
+            )
           )}
         </div>
       )}
@@ -112,7 +119,7 @@ function Palette({
   );
 }
 function HueyGame({ server }: { server: GameServer }) {
-  const state = usePalette(server);
+  const state = useRounds<Huey>(server);
   return (
     <main className="huey">
       <div className="content">

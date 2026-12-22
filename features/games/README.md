@@ -237,3 +237,33 @@ until midnight Pacific.
   in Huey.
 - The share card has the puzzle number, scores, streak and how much each cut took off. It
   never shows a shape.
+
+## Pin City
+
+Five cities a day, the same at every DSP, each to be found on a map of the lower 48. A round
+earns 100 points within 25 miles of its city and one less for every five miles after that, never
+under zero. Five pins earn their sum and extend the streak. An unfinished day can be resumed
+until midnight Pacific.
+
+- A click or a tap puts the pin down, a drag moves it, and Lock in keeps it. A finger hides what
+  is under it, so it is shown larger above.
+- Under `/api/dsp/games/pin-city/`, `GET today` gives the pins placed and the next city's name.
+  `POST pin` takes a pin's place, with the day and turn it was placed on to reject a stale board.
+  Where a city is, and the points, only come back once its pin is kept. `GET leaderboard` takes
+  the same period and scope as Wordy's.
+- `backend/pin_city/cities.txt` has the lower 48's cities of 100,000 people or more, a line each:
+  name, state, latitude and longitude, then `shared` when another place of 40,000 or more has
+  the name, which is then asked for with its state. Who lives where is the Census Bureau's 2024
+  estimate, and where a city is the Geological Survey's Geographic Names, both in the public
+  domain.
+- The day's first opener has its five chosen at random from those asked for least, so none comes
+  back until every other has been. They are kept, numbered, in `games_pin_city_days` with where
+  they are, so a change to the list never touches a day already played. `games_pin_city_plays`
+  keeps each player's pins and points and `games_pin_city_players` their standing. Ranking,
+  streaks and deletion work as in Huey.
+- Places are in tenths of the units of [us-atlas](https://github.com/topojson/us-atlas)'s Albers
+  map (ISC, from the Census Bureau's boundaries), which `frontend/frames/pin_city/states.json`
+  draws a state at a time, its outlines simplified. `cities::place` puts a city on it with the
+  same projection, and miles are measured across it.
+- The share card has the puzzle number, scores, streak and how many miles off each pin was. It
+  never names a city.
