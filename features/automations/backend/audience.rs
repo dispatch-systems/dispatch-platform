@@ -9,7 +9,6 @@ use jiff::{ToSpan, civil::Date};
 use std::collections::{BTreeMap, HashMap};
 
 pub struct Audience {
-    pub read_at: i64,
     pub incomplete: bool,
     pub people: Vec<Recipient>,
 }
@@ -130,13 +129,18 @@ fn lines(period: Period, shifts: &[(Date, Shift)], backups: bool, options: &Opti
     rows.join("\n")
 }
 
-/// Each day of `period`, and when Schedules read them: none until it has read them all at once.
+/// Each day of a period, as Schedules read them at once.
+struct Days {
+    read_at: i64,
+    days: Vec<(Date, Day)>,
+}
+/// The days of `period`: none until Schedules has read them all at once.
 fn read(
     db: &Store,
     dsp: &str,
     reader: &dyn ScheduledShifts,
     period: Period,
-) -> Result<Option<(i64, Vec<(Date, Day)>)>> {
+) -> Result<Option<Days>> {
     let mut days: Vec<(Date, Day)> = Vec::new();
     for date in period.days() {
         let Some(day) = reader.day(db, dsp, &date.to_string())? else {
@@ -150,14 +154,15 @@ fn read(
         }
         days.push((date, day));
     }
-    Ok(days.last().map(|(_, day)| day.read_at).map(|at| (at, days)))
+    let read_at = days.last().map(|(_, day)| day.read_at);
+    Ok(read_at.map(|read_at| Days { read_at, days }))
 }
 /// When Schedules read `period`, as `scheduled` takes it: cheap beside making the audience.
 pub fn read_at(db: &Store, dsp: &str, period: Period) -> Result<Option<i64>> {
     let Some(reader) = shifts::for_dsp(db, dsp)? else {
         return Ok(None);
     };
-    Ok(read(db, dsp, reader, period)?.map(|(at, _)| at))
+    Ok(read(db, dsp, reader, period)?.map(|read| read.read_at))
 }
 
 /// Whom a message about `period` goes to, by a schedule read at `since` or later: none until
@@ -175,16 +180,15 @@ pub fn scheduled(
         return Ok(None);
     };
     let weekly = period.weekly;
-    let Some((read_at, days)) = read(db, dsp, reader, period)?.filter(|(at, _)| *at >= since)
-    else {
+    let Some(read) = read(db, dsp, reader, period)?.filter(|read| read.read_at >= since) else {
         return Ok(None);
     };
     let everyone = people::everyone(db, state, dsp)?;
     let mut groups: Vec<Vec<(Date, Shift)>> = Vec::new();
     let mut index = HashMap::new();
     let mut incomplete = false;
-    for (day, read) in days {
-        for shift in read.shifts {
+    for (date, day) in read.days {
+        for shift in day.shifts {
             if shift.kind == Kind::Off {
                 continue;
             }
@@ -200,7 +204,7 @@ pub fn scheduled(
                 groups.push(Vec::new());
                 groups.len() - 1
             });
-            groups[at].push((day, shift));
+            groups[at].push((date, shift));
         }
     }
     let sender = texts::for_dsp(db, dsp)?;
@@ -257,7 +261,6 @@ pub fn scheduled(
         })
         .collect::<Vec<_>>();
     Ok(Some(Audience {
-        read_at,
         incomplete: incomplete || weekly && people.is_empty(),
         people,
     }))
