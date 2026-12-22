@@ -14,9 +14,11 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tooling/ci"))
+from download import fetch
+
 EMAIL = re.compile(r"(?<![\w.+-])[\w.+%-]+@([\w.-]+\.[A-Za-z]{2,})")
 HOME = re.compile(r"(?<![\w./:])(?:/(?:home|Users|root)/|[A-Za-z]:\\+Users\\+)")
 IP = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
@@ -112,8 +114,7 @@ def gitleaks(root, temporary):
     archive.parent.mkdir(parents=True, exist_ok=True)
     if not archive.exists():
         url = f"https://github.com/gitleaks/gitleaks/releases/download/v{pin['version']}/{archive.name}"
-        with urllib.request.urlopen(url, timeout=60) as response:
-            data = response.read(32 * 1024 * 1024 + 1)
+        data = fetch(url, 32 * 1024 * 1024)
         if digest(data) != expected:
             raise ValueError("Secret scanner archive checksum mismatch")
         staged = temporary / "download.tar.gz"
