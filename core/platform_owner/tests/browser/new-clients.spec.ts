@@ -89,11 +89,28 @@ test('New Clients keeps the conversation of a request: the owner replies from th
   await row.click();
   await expect(box).toHaveValue('Hi Maria, does Thursday at 2 PM work?');
 
+  // The server's answer to the reply is held back until the conversation, read again, holds the
+  // reply itself, with its time: the page shows it once, not beside the one it showed as sent.
+  let answered = () => {};
+  const held = new Promise<void>((resolve) => (answered = resolve));
+  await page.route('**/api/platform/demo-requests/*/reply', async (route) => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  const kept = page.waitForResponse(
+    (response) => response.request().method() === 'POST' && response.url().endsWith('/reply'),
+  );
   // Sent, it is in the conversation as the owner's own, the box is empty, the request has been
   // contacted, and its row says what was last written.
   await send.click();
   await expect(box).toHaveValue('');
   const said = open.getByRole('article').filter({ hasText: 'Hi Maria, does Thursday' });
+  await expect(said.getByText('You', { exact: true })).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(said.locator('header')).toHaveText(/^You.*\d/);
+  answered();
+  await kept;
   await expect(said.getByText('You', { exact: true })).toBeVisible();
   await expect(open.getByLabel('Status')).toHaveValue('contacted');
   await expect(row).toContainText('You: Hi Maria, does Thursday at 2 PM work?');
