@@ -17,7 +17,8 @@ export const providerName = (kind: Job['kind']) => {
  * "128 itineraries": nothing before it has counted. */
 export const collected = (kind: Job['kind'], attempt: JobMetrics) => {
   const collection = collectionOf(kind);
-  const count = collection && attempt[collection.counted];
+  if (!collection) return;
+  const count = attempt[collection.counted];
   return count == null
     ? undefined
     : `${count} ${count === 1 ? collection.unit : collection.counted}`;
