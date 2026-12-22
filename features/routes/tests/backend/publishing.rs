@@ -14,6 +14,12 @@ async fn publication_merges_skip_identical_shared_rows_but_keep_changes_and_seen
         .await
         .unwrap();
     let db = store.routes_db(&dsp).unwrap();
+    // The addresses, new to the DSP, were shared as the day was staged.
+    let staged_addresses = || {
+        db.count("SELECT count(*) FROM staged_addresses", [])
+            .unwrap()
+    };
+    assert_eq!(staged_addresses(), 0);
     db.transaction(|| share(&db, &staged.publication, &staged.day))
         .unwrap();
     assert!(db.count("SELECT count(*) FROM addresses", []).unwrap() > 0);
@@ -45,8 +51,18 @@ async fn publication_merges_skip_identical_shared_rows_but_keep_changes_and_seen
         .unwrap();
     assert_eq!(db.count("SELECT count(*) FROM rewritten", []).unwrap(), 0);
     stage_again();
+    let city = || {
+        let address = db.one("SELECT city FROM addresses LIMIT 1", []);
+        s(&address.unwrap().unwrap(), "city").to_owned()
+    };
+    let before = city();
     db.exec("UPDATE staged_addresses SET city='Changed city'", [])
         .unwrap();
+    // One a page would show differently waits for its day to be published.
+    let taken = share_ahead(&db, &staged.publication, &staged.day, "").unwrap();
+    assert!(taken.is_some());
+    assert!(staged_addresses() > 0);
+    assert_eq!(city(), before);
     db.transaction(|| share(&db, &staged.publication, "2026-09-24"))
         .unwrap();
     assert!(db.count("SELECT count(*) FROM rewritten", []).unwrap() > 0);
