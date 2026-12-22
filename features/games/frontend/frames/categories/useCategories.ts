@@ -13,24 +13,27 @@ export function useCategories(server: GameServer) {
   const [message, setMessage] = useState('');
   const [failed, setFailed] = useState(false);
   const [sending, setSending] = useState(false);
-  const [reading, setReading] = useState(false);
   const current = useRef<Categories>(undefined);
-  const pending = useRef(false);
+  const revision = useRef(0);
+  const guessing = useRef(false);
   const queued = useRef(false);
   // Keep the submitted tiles through a failed POST and any failed recovery reads.
   const submitted = useRef<number[]>(undefined);
 
-  // Serialize reads and turns. A lost reply is resolved by reading, never by replaying a guess.
+  // Reads can overlap. A turn supersedes older ones, and a wake-up while it is sent waits until
+  // the server has answered it. A lost reply is resolved by reading, never by replaying a guess.
   const request = useCallback(
     async function load(tiles?: number[]) {
-      if (pending.current) {
+      if (guessing.current) {
         if (!tiles) queued.current = true;
         return;
       }
-      pending.current = true;
+      const latest = ++revision.current;
       const before = current.current;
-      if (tiles) setSending(true);
-      else setReading(true);
+      if (tiles) {
+        guessing.current = true;
+        setSending(true);
+      }
       try {
         let next: Categories;
         if (before && tiles) {
@@ -51,6 +54,7 @@ export function useCategories(server: GameServer) {
             if (next.day === before.day && next.turn === before.turn) setMessage('Guess not saved');
           }
         } else next = await server.read<Categories>('today');
+        if (latest !== revision.current) return;
         if (before?.day !== next.day) {
           server.puzzle(next.number);
           setOrder(next.tiles.map((_, i) => i));
@@ -72,12 +76,13 @@ export function useCategories(server: GameServer) {
         setBoard(next);
         setFailed(false);
       } catch {
-        setFailed(true);
+        if (latest === revision.current) setFailed(true);
       } finally {
-        pending.current = false;
-        setSending(false);
-        setReading(false);
-        if (queued.current) {
+        if (tiles) {
+          guessing.current = false;
+          setSending(false);
+        }
+        if (!guessing.current && queued.current) {
           queued.current = false;
           void load();
         }
@@ -120,7 +125,6 @@ export function useCategories(server: GameServer) {
     failed,
     refresh,
     sending,
-    reading,
     clear: () => {
       submitted.current = undefined;
       select([]);

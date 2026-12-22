@@ -42,9 +42,8 @@ function Heading({
 export function AutomationsPage({ view }: { view: DspView }) {
   const { data, error, refresh } = useAutomations();
   const [at, setAt] = useHashQuery(showing);
-  // A switch shows where it was put at once, until the list is read again.
+  // A switch shows where it was put at once, until it is saved.
   const [switched, setSwitched] = useState<Record<string, boolean>>({});
-  useEffect(() => setSwitched({}), [data]);
   const manages = can(view, 'automations.manage');
   const zone = view.dsp.timezone;
   // The editor open is asked before the page shows something else, or the address moves on.
@@ -66,10 +65,8 @@ export function AutomationsPage({ view }: { view: DspView }) {
     try {
       const { sendAt, backups, phone, message, options } = automation;
       await saveAutomation(automation.id, { enabled, sendAt, backups, phone, message, options });
-      refresh();
-    } catch (failure) {
+    } finally {
       setSwitched(({ [automation.id]: _, ...rest }) => rest);
-      throw failure;
     }
   });
   return (

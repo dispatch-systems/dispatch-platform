@@ -17,7 +17,6 @@ export function CategoriesGame({ server, contrast }: { server: GameServer; contr
     submit,
     message,
     sending,
-    reading,
     failed,
     refresh,
   } = useCategories(server);
@@ -151,7 +150,7 @@ export function CategoriesGame({ server, contrast }: { server: GameServer; contr
                 type="button"
                 className="primary"
                 onClick={submit}
-                disabled={sending || reading || failed || selected.length !== 4}
+                disabled={sending || failed || selected.length !== 4}
               >
                 Submit
               </button>

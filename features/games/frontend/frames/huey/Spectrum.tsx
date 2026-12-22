@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { atPoint, channels } from './wheel.js';
 
 // Cache the geometry at the screen's resolution. A brightness drag only scales channels,
@@ -26,6 +26,13 @@ function surface(size: number) {
   };
 }
 
+// Every round of a day draws the same wheel, so the last one is kept between them.
+let drawn: { size: number; paint: ReturnType<typeof surface> } | undefined;
+function wheel(size: number) {
+  if (drawn?.size !== size) drawn = { size, paint: surface(size) };
+  return drawn.paint;
+}
+
 export function Spectrum({ brightness }: { brightness: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState(0);
@@ -36,7 +43,7 @@ export function Spectrum({ brightness }: { brightness: number }) {
     observer.observe(canvas.current!);
     return () => observer.disconnect();
   }, []);
-  const paint = useMemo(() => (size ? surface(size) : null), [size]);
+  const paint = size ? wheel(size) : null;
   useLayoutEffect(() => {
     const context = canvas.current?.getContext('2d');
     if (context) paint?.(context, brightness);

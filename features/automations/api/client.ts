@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { wordedApi } from '../../../core/shell/frontend/runtime/api.js';
-import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
+import { dataCache } from '../../../core/shell/frontend/runtime/data-cache.js';
+import { useCachedData, useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import type {
   Automation,
   AutomationInput,
@@ -29,7 +30,7 @@ const call = wordedApi({
 
 export const automationsUrl = '/api/dsp/automations';
 /** The DSP's automations, and the templates one is made from. */
-export const useAutomations = () => useData<AutomationsOverview>(automationsUrl);
+export const useAutomations = () => useCachedData<AutomationsOverview>(automationsUrl);
 const previewUrl = `${automationsUrl}/preview`;
 /** Only show recipients and wording for the current schedule choices. */
 export const usePreview = (
@@ -71,8 +72,18 @@ export function useHistory(id: string) {
 
 export const addAutomation = (template: string, input: AutomationInput) =>
   call<Automation>(automationsUrl, { template, ...input });
-export const saveAutomation = (id: string, input: AutomationInput) =>
-  call<Automation>(`${automationsUrl}/${encodeURIComponent(id)}/save`, input);
+/** Saves it, and shows it as it was saved wherever the DSP's automations are. */
+export async function saveAutomation(id: string, input: AutomationInput) {
+  const session = dataCache.session;
+  const saved = await call<Automation>(`${automationsUrl}/${encodeURIComponent(id)}/save`, input);
+  const held = dataCache.peek(automationsUrl).data as AutomationsOverview | undefined;
+  if (held && session === dataCache.session)
+    dataCache.put(automationsUrl, {
+      ...held,
+      automations: held.automations.map((each) => (each.id === saved.id ? saved : each)),
+    });
+  return saved;
+}
 export const deleteAutomation = (id: string) =>
   call(`${automationsUrl}/${encodeURIComponent(id)}/delete`, {});
 export const sendTest = (

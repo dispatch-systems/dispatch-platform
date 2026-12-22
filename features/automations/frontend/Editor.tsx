@@ -69,7 +69,7 @@ export function Editor({
   const [deleting, setDeleting] = useState(false);
   const written = message.trim();
   const settled = useSettled(written, 300);
-  const { data, error, refresh } = usePreview(
+  const { data, stale, error, refresh } = usePreview(
     settled,
     backups,
     template.id,
@@ -79,7 +79,9 @@ export function Editor({
     options.weekday,
     automation?.id,
   );
-  const preview = !error && settled === written ? data : undefined;
+  // The last answer stays on screen until the next one is read, but only that one lets it save.
+  const preview = error ? undefined : (data ?? stale);
+  const current = Boolean(preview && data && settled === written);
   // One that is off may be saved with no phone yet.
   const invalid =
     !available(d, overview) || options.overrides.some((o) => !available(o.delivery, overview));
@@ -324,7 +326,7 @@ export function Editor({
         {review ? (
           <button
             className="primary"
-            disabled={save.busy || !saveable || !preview || !!error}
+            disabled={save.busy || !saveable || !current}
             onClick={() => void save.run()}
           >
             {automation ? 'Save changes' : 'Save automation'}

@@ -6,6 +6,26 @@ import { test, expect, login, openDsp } from '../../../../core/shell/tests/suppo
 
 // The seeded DSP has every feature switched on, and its owner holds every permission.
 
+/** Holds the first request to `url` back until it is let go. */
+function held(page: Page, url: string) {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const asked = new Promise<void>((resolve) => {
+    void page.route(
+      url,
+      async (route) => {
+        resolve();
+        await released;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+  });
+  return { asked, release };
+}
+
 /**
  * Holds the answer to whether a game is new to the member: `asked` once the page has asked,
  * and `answer` lets it through and waits for the library the page then reads again.
@@ -169,13 +189,22 @@ test("a member opens Wordy's leaderboard from the game, and picks its days and p
   );
   await expect(players).toHaveCount(8);
 
-  // Offline, a choice shows nothing of the one before it: its own players can't be read.
+  // They stay while another choice's are read.
+  const month = held(page, '**/wordy/leaderboard?period=month*');
+  await board.getByRole('button', { name: 'This month' }).click();
+  await month.asked;
+  await expect(players).toHaveCount(8);
+  month.release();
+  await expect(board.locator('.games-players')).toHaveAttribute('aria-busy', 'false');
+
+  // Offline, a choice shows nothing of the one before it, but its own players once read.
   await page.context().setOffline(true);
   await board.getByRole('button', { name: 'My DSP' }).click();
   await expect(board.getByRole('status')).toContainText('offline');
   await expect(players).toHaveCount(0);
-  await page.context().setOffline(false);
+  await board.getByRole('button', { name: 'All time' }).click();
   await expect(players).toHaveCount(4);
+  await page.context().setOffline(false);
 
   // Closed, the game has the keyboard again.
   await page.keyboard.press('Escape');
@@ -666,10 +695,19 @@ test('Vault accepts guesses directly on the keypad and restores a draft and hint
   await page.keyboard.press('4');
   await expect(button('Digit 4, 4')).toBeVisible();
   await page.keyboard.press('Backspace');
+  // Reading the board again, as on reconnecting, holds nothing up: digits go in and a guess is
+  // sent, and the older answer, once it comes, takes neither back.
+  const read = held(page, '**/vault/today');
+  await game.locator('main').evaluate(() => window.dispatchEvent(new Event('online')));
+  await read.asked;
   await button('5').click();
   const guess = page.waitForRequest('**/api/dsp/games/vault/guess');
   await page.keyboard.press('Enter');
   expect((await guess).postDataJSON()).toMatchObject({ code: '0315', turn: 1 });
+  await expect(game.locator('.vault-history .vault-tiles')).toHaveText('0315');
+  const older = page.waitForResponse('**/vault/today');
+  read.release();
+  await (await older).finished();
   await expect(game.locator('.vault-history .vault-tiles')).toHaveText('0315');
 });
 

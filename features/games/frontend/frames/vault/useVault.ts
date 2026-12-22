@@ -6,29 +6,35 @@ import { blank, draft, remember } from './draft.js';
 
 export type Panel = 'offer' | 'history' | 'revealed' | 'known' | 'roll';
 type Move = 'guess' | 'hint';
+/** What went wrong, with what to ask again when an answer never came. */
+type Problem = { text: string; retry?: Move | 'load' };
 
 export function useVault(server: GameServer) {
   const [board, setBoard] = useState<Vault>();
   const [code, setCode] = useState(blank);
   const [selected, select] = useState<number>();
   const [panel, setPanel] = useState<Panel>();
-  const [error, setError] = useState('');
+  const [problem, setProblem] = useState<Problem>();
   const [busy, setBusy] = useState(false);
-  const pending = useRef(false);
+  const revision = useRef(0);
+  const sending = useRef(false);
   const current = useRef<Vault>(undefined);
   const queued = useRef(false);
-  const [retry, setRetry] = useState<Move | 'load'>();
+  // Reads can overlap. A turn supersedes older ones, and a wake-up while it is sent waits
+  // until the server has answered it.
   const request = useCallback(
     async (move?: Move) => {
-      if (pending.current) {
+      if (sending.current) {
         if (!move) queued.current = true;
         return;
       }
+      const latest = ++revision.current;
       const before = current.current;
-      pending.current = true;
-      setBusy(true);
-      setError('');
-      setRetry(undefined);
+      if (move) {
+        sending.current = true;
+        setBusy(true);
+        setProblem(undefined);
+      }
       try {
         let next: Vault;
         if (move && before) {
@@ -48,6 +54,10 @@ export function useVault(server: GameServer) {
             next = await server.read<Vault>('today');
           }
         } else next = await server.read<Vault>('today');
+        if (latest !== revision.current) return;
+        // The board shows what a failed read or turn left unknown. What's wrong with the
+        // digits typed since still is.
+        setProblem((shown) => (shown?.retry ? undefined : shown));
         current.current = next;
         setBoard(next);
         if (before?.number !== next.number) server.puzzle(next.number);
@@ -66,13 +76,18 @@ export function useVault(server: GameServer) {
           );
         }
       } catch {
+        if (latest !== revision.current) return;
         setPanel(undefined);
-        setError(move ? 'Couldn’t confirm that turn.' : 'Couldn’t load Vault.');
-        setRetry(move ?? 'load');
+        setProblem({
+          text: move ? 'Couldn’t confirm that turn.' : 'Couldn’t load Vault.',
+          retry: move ?? 'load',
+        });
       } finally {
-        pending.current = false;
-        setBusy(false);
-        if (queued.current) {
+        if (move) {
+          sending.current = false;
+          setBusy(false);
+        }
+        if (!sending.current && queued.current) {
           queued.current = false;
           void read.current();
         }
@@ -107,34 +122,33 @@ export function useVault(server: GameServer) {
     return () => window.removeEventListener('focus', refresh);
   }, [board?.answer, refresh]);
 
+  const retry = problem?.retry;
   const cursor = selected ?? code.indexOf('-');
   function edit(at: number, digit: string) {
-    if (!board || pending.current || board.answer || at < 0) return;
+    if (!board || sending.current || board.answer || at < 0) return;
     const next = code.slice(0, at) + digit + code.slice(at + 1);
     remember(board, next);
     setCode(next);
     select(undefined);
-    setError('');
-    setRetry(undefined);
+    setProblem(undefined);
   }
   function erase() {
     const last = code.search(/[0-9](?=-*$)/);
     edit(selected !== undefined && code[selected] !== '-' ? selected : last, '-');
   }
   function unlock() {
-    if (!board || pending.current || board.answer) return;
-    setRetry(undefined);
+    if (!board || sending.current || board.answer) return;
     if (code.includes('-')) {
       select(undefined);
-      setError('Enter four digits');
+      setProblem({ text: 'Enter four digits' });
       return;
     }
     if (new Set(code).size !== 4) {
-      setError('Use four different digits');
+      setProblem({ text: 'Use four different digits' });
       return;
     }
     if (board.guesses.some((g) => g.code === code)) {
-      setError('Already tried');
+      setProblem({ text: 'Already tried' });
       return;
     }
     void request('guess');
@@ -150,7 +164,7 @@ export function useVault(server: GameServer) {
     panel,
     setPanel,
     busy,
-    error,
+    error: problem?.text,
     again: retry ? () => void request(retry === 'load' ? undefined : retry) : undefined,
     hint: () => void request('hint'),
   };

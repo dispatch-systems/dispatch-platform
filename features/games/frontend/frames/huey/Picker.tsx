@@ -136,7 +136,7 @@ export function Picker({ name, busy, reveal }: Props) {
       <button
         className="primary"
         type="button"
-        disabled={busy || (draft !== undefined && !fromHex(draft, tint))}
+        disabled={draft !== undefined && !fromHex(draft, tint)}
         onClick={() => reveal(color.slice(1))}
       >
         Reveal

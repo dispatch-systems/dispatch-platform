@@ -34,13 +34,27 @@ test('an automation is made from a template, and the list shows it switched on',
   await page.getByRole('button', { name: 'Continue to message' }).click();
   await page.getByRole('button', { name: 'Continue to review' }).click();
   // With nobody scheduled tomorrow, the message reads as one example text.
-  await expect(
-    page.getByText("Hi Aisha, you're scheduled tomorrow, Thursday. Your shift starts at 10:20 AM."),
-  ).toBeVisible();
+  const example = page.getByText(
+    "Hi Aisha, you're scheduled tomorrow, Thursday. Your shift starts at 10:20 AM.",
+  );
+  await expect(example).toBeVisible();
   const enable = page.getByRole('switch', { name: 'Enable automation' });
   await expect(enable).not.toBeChecked();
+  // It stays while a change is read again, which it is saved only after.
+  let answer!: () => void;
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route('**/automations/preview?*', async (route) => {
+    await answered;
+    await route.continue();
+  });
   await enable.check();
-  await page.getByRole('button', { name: 'Save automation' }).click();
+  const save = page.getByRole('button', { name: 'Save automation' });
+  await expect(save).toBeDisabled();
+  await expect(example).toBeVisible();
+  answer();
+  await save.click();
 
   await expect(page.getByRole('heading', { name: 'Automations', level: 1 })).toBeVisible();
   await expect(switches).toHaveCount(2);
