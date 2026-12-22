@@ -163,6 +163,15 @@ pub struct Ask {
     pub channel: String,
     pub left_out: bool,
 }
+impl From<&Text> for Ask {
+    fn from(text: &Text) -> Self {
+        Self {
+            key: text.key.clone(),
+            channel: text.channel.clone(),
+            left_out: text.left_out.is_some(),
+        }
+    }
+}
 impl FromRow for Ask {
     fn from_row(row: &Row<'_>) -> Result<Self> {
         Ok(Self {

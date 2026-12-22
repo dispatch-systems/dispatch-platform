@@ -327,7 +327,7 @@ pub fn history(db: &Store, dsp: &str, automation: &str) -> Result<History> {
 pub fn run(db: &Store, dsp: &str, automation: &str, id: &str) -> Result<RunDetails> {
     let run = db.automation_run(dsp, automation, id)?;
     let kept = db.automation_texts(dsp, &run.id)?;
-    let asks = db.automation_asks(dsp, &run.id)?;
+    let asks: Vec<_> = kept.iter().map(storage::Ask::from).collect();
     let mut outcomes = results(db, dsp, automation, &asks)?;
     let went = went(&run, &asks, &outcomes);
     let progress = match texts::for_dsp(db, dsp)? {
