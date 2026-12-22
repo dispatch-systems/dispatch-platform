@@ -125,7 +125,7 @@
     }
   ],
   "assets": {
-    "android/gradle/wrapper/gradle-wrapper.jar": "3b8a25775a69158b5ad2b1d17a80a88dc7b40a352a73eb27d06c612a7ce68e98",
+    "android/gradle/wrapper/gradle-wrapper.jar": "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8",
     "app/frontend/fonts/inter.woff2": "3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62",
     "app/frontend/public/assets/email-mark.png": "eb0c4e4bd09371d8c36029ab72d29155fa15d430e72f26d72ce95d2c6dafb4b8",
     "app/frontend/public/assets/favicon-dev.png": "c0db20bea0dbb63536d3e0b7702325f4b757de1dd4ce133c42c595c1f90ced72",
