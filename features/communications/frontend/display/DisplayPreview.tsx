@@ -24,9 +24,8 @@ function useRoom(box: RefObject<HTMLElement | null>) {
 const UNDER_HEADING = 22;
 
 /**
- * The size of the Communications page's list and conversation in this window, as it changes: the
- * room beside the app's sidebar, under its bars and a page's heading, as `box`'s page, Settings,
- * has them too.
+ * The size of the Communications page's list and conversation in this window, as it changes: as
+ * wide as a page is, under the app's bars and a page's heading, as `box`'s page, Settings, is too.
  */
 function usePage(box: RefObject<HTMLElement | null>) {
   const [page, setPage] = useState({ width: 0, height: 0 });
@@ -34,10 +33,10 @@ function usePage(box: RefObject<HTMLElement | null>) {
     const main = box.current?.closest('main');
     const area = main?.parentElement;
     const heading = main?.querySelector('.page-heading');
-    if (!area || !heading) return;
+    if (!main || !area || !heading) return;
     const measure = () =>
       setPage({
-        width: window.innerWidth - area.getBoundingClientRect().left,
+        width: main.offsetWidth,
         height:
           window.innerHeight -
           (heading.getBoundingClientRect().bottom + window.scrollY + UNDER_HEADING),
