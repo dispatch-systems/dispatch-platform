@@ -39,7 +39,7 @@ pub(super) fn place(db: &Store, state: &State, dsp: &str, texts: &[Unfiled]) -> 
     let mut senders = HashMap::new();
     for text in texts {
         let placed = place_of(db, state, dsp, &mut filer, text).and_then(|filed| {
-            let sender = sender_name(db, dsp, &mut senders, text.sent_by.as_deref())?;
+            let sender = sender_name(db, &mut senders, text.sent_by.as_deref())?;
             let line = text.line.as_deref();
             db.place_communications_text(dsp, &text.id, line, &filed, sender.as_deref())
         });
@@ -105,11 +105,9 @@ pub fn belongs(db: &Store, state: &State, dsp: &str, number: &str) -> Result<Fil
 }
 
 /// The name the one at the DSP who sent a text, `by`, is shown by, by their account: their full
-/// name as they sent it, as an answer from the page goes under, or a platform owner's as
-/// Platform support. Each read once, into `senders`.
+/// name as they sent it, as an answer from the page goes under. Each read once, into `senders`.
 pub(super) fn sender_name(
     db: &Store,
-    dsp: &str,
     senders: &mut HashMap<String, Option<String>>,
     by: Option<&str>,
 ) -> Result<Option<String>> {
@@ -117,7 +115,7 @@ pub(super) fn sender_name(
         return Ok(None);
     };
     if !senders.contains_key(by) {
-        let name = db.actor_name(dsp, by)?.map(|name| sender::full(&name));
+        let name = db.platform_user_name(by)?.map(|name| sender::full(&name));
         senders.insert(by.to_owned(), name);
     }
     Ok(senders[by].clone())

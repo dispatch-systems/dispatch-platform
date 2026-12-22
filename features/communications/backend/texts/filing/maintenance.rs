@@ -77,7 +77,7 @@ pub async fn overdue(state: &Arc<State>, dsp: &str, at: i64) -> Result<()> {
         let zone = zone(db, &at_dsp).ok();
         let mut senders = HashMap::new();
         for text in &texts {
-            let sender = sender_name(db, &at_dsp, &mut senders, text.sent_by.as_deref())?;
+            let sender = sender_name(db, &mut senders, text.sent_by.as_deref())?;
             let line = text.line.as_deref();
             let filed = match line {
                 None => unread(db, &shared, &at_dsp, &text.number),
