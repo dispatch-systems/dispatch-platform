@@ -508,7 +508,6 @@ fn diagnostics_report(db: &Store, state: &State) -> Result<PlatformDiagnostics> 
         storage_available_bytes: operations::available_space(&db.config.root)?,
         runtime: DiagnosticsRuntime {
             name: "Shared platform (Rust)".into(),
-            status: "Running".into(),
             memory_bytes: memory.0 + memory.1,
             core_memory_bytes: memory.0,
             worker_memory_bytes: memory.1,

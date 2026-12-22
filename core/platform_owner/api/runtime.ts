@@ -33,7 +33,6 @@ const platformDiagnosticsSchema = z.object({
   storageAvailableBytes: unsignedInteger,
   runtime: z.object({
     name: text,
-    status: text,
     memoryBytes: unsignedInteger,
     coreMemoryBytes: unsignedInteger,
     workerMemoryBytes: unsignedInteger,

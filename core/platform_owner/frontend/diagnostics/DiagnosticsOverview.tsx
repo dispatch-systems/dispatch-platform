@@ -110,10 +110,13 @@ export function DiagnosticsOverview({
   return (
     <>
       <div className="diagnostics-tiles">
-        <Tile icon={<Cpu size={16} />} label="Platform runtime" value={diagnostics.runtime.status}>
-          <small>
-            {bytes(diagnostics.runtime.memoryBytes, 'MiB')} memory · {health.release}
-          </small>
+        <Tile
+          icon={<Cpu size={16} />}
+          label="Platform runtime"
+          value={bytes(diagnostics.runtime.memoryBytes, 'MiB').replace(' MiB', '')}
+          unit="MiB memory"
+        >
+          <small>{health.release}</small>
         </Tile>
         <Tile
           icon={<Globe size={16} />}

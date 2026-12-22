@@ -3,8 +3,8 @@ import type { JobMetrics } from '../../../core/collection/api/index.js';
 import { duration, title } from '../../../core/shell/frontend/lib/format.js';
 import type { RunWording } from '../../../core/shell/frontend/runtime/slots.js';
 
-// How Diagnostics words every collection's runs, as it did when Paycom's timecards were the only
-// collection: its employees and their daily records, and each employee's timecard read as a page.
+// How Diagnostics words the runs of Paycom's timecards: its employees and their daily records,
+// and each employee's timecard read as a page.
 
 function SlowReads({ attempt }: { attempt: JobMetrics }) {
   const reads = attempt.pageReads;

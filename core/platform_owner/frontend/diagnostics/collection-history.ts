@@ -1,4 +1,4 @@
-import type { Job } from '../../../collection/api/index.js';
+import type { Job, JobMetrics } from '../../../collection/api/index.js';
 import { collections } from '../../../collection/api/generated/collections.js';
 import { featureLabel } from '../../../shell/frontend/runtime/features.js';
 
@@ -12,6 +12,16 @@ const collectionOf = (kind: Job['kind']) =>
 export const providerName = (kind: Job['kind']) => {
   const collection = collectionOf(kind);
   return collection ? featureLabel(collection.provider) : kind;
+};
+/** What an attempt of a job of `kind` collected, by the count its collection keeps, as
+ * "128 itineraries": nothing before it has counted. */
+export const collected = (kind: Job['kind'], attempt: JobMetrics) => {
+  const collection = collectionOf(kind);
+  if (!collection) return;
+  const { unit, counted } = collection;
+  const count = attempt[counted];
+  if (count == null) return;
+  return `${count} ${count === 1 ? unit : `${unit.replace(/y$/, 'ie')}s`}`;
 };
 /** What one unit of a run's workload is, for the per-item comparison. */
 export const unit = (kind: Job['kind']) => collectionOf(kind)?.unit ?? 'item';

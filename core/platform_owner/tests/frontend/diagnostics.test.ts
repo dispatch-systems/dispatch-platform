@@ -17,7 +17,6 @@ const diagnostics = (storageAvailableBytes: number): PlatformDiagnostics => ({
   storageAvailableBytes,
   runtime: {
     name: '',
-    status: 'Running',
     memoryBytes: 0,
     coreMemoryBytes: 0,
     workerMemoryBytes: 0,
@@ -33,7 +32,6 @@ test('Diagnostics validates reads and fixture replies, including large byte coun
     storageAvailableBytes: 2 ** 63,
     runtime: {
       name: 'Shared platform (Rust)',
-      status: 'Running',
       memoryBytes: 2 ** 63,
       coreMemoryBytes: 2 ** 62,
       workerMemoryBytes: 2 ** 62,

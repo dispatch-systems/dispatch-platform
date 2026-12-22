@@ -162,7 +162,7 @@ test('connection cards come in the order their collectors are listed', () => {
   assert.equal(connectionCard('other'), undefined);
 });
 
-test("a collection's runs are worded by the first owner listed that words them, once loaded", async () => {
+test("a collection's runs are worded by the first owner listed that words them, once loaded, and another's by none", async () => {
   const wording = (collected: string): RunWording => ({
     collected: () => collected,
     reads: () => [],
@@ -170,12 +170,13 @@ test("a collection's runs are worded by the first owner listed that words them, 
   });
   installFeatures([
     { name: 'alpha' },
-    { name: 'beta', platformSlots: loads({ runWording: wording('beta') }) },
-    { name: 'gamma', platformSlots: loads({ runWording: wording('gamma') }) },
+    { name: 'beta', platformSlots: loads({ runWording: { 'paycom.collect': wording('beta') } }) },
+    { name: 'gamma', platformSlots: loads({ runWording: { 'paycom.collect': wording('gamma') } }) },
   ]);
-  assert.equal(runWording(), undefined);
+  assert.equal(runWording('paycom.collect'), undefined);
   await loadPlatformSlots();
-  assert.equal(runWording()?.collected({} as never), 'beta');
+  assert.equal(runWording('paycom.collect')?.collected({} as never), 'beta');
+  assert.equal(runWording('cortex.routes.collect'), undefined);
 });
 
 test('cache rules keep each owner’s reads current, a read changing when any owner says so', () => {

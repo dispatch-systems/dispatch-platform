@@ -237,7 +237,6 @@ pub struct PlatformDiagnostics {
 #[serde(rename_all = "camelCase")]
 pub struct DiagnosticsRuntime {
     pub name: String,
-    pub status: String,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub memory_bytes: u64,
     #[cfg_attr(feature = "ts", ts(type = "number"))]

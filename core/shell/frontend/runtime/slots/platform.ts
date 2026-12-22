@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react';
 import type { AuditEvent } from '../../../../platform_owner/api/index.js';
-import type { JobMetrics, PageReads } from '../../../../collection/api/index.js';
+import type { Job, JobMetrics, PageReads } from '../../../../collection/api/index.js';
 import { installPlatformFeatures, platformManifests, type FrontendFeature } from './installed.js';
 import { featureLabel } from '../features.js';
 import { permissionLabels } from '../permissions.js';
@@ -37,7 +37,7 @@ export type AuditWording = {
 };
 
 /**
- * How Diagnostics words the measurements core keeps of every collection's runs, beyond their
+ * How Diagnostics words the measurements core keeps of a collection's runs, beyond their
  * timings and memory: what an attempt collected, and its page reads.
  */
 export type RunWording = {
@@ -57,8 +57,8 @@ export type RunWording = {
 export type PlatformSlots = {
   /** How its events read in the audit log. */
   auditWording?: AuditWording;
-  /** How Diagnostics words every collection's runs; the first owner listed with it does. */
-  runWording?: RunWording;
+  /** How Diagnostics words the runs of its collections, by their jobs' kind. */
+  runWording?: Partial<Record<Job['kind'], RunWording>>;
   /** How the mail log names the kinds of email it sends a member, by kind. */
   mailKinds?: Record<string, string>;
 };
@@ -128,5 +128,7 @@ export const switchIcon = (id: string) => {
 /** Every owner's audit wording, in the order the owners are listed. */
 export const auditWording = () => loadedSlots().flatMap((slots) => slots.auditWording ?? []);
 
-/** How Diagnostics words every collection's runs, as the first owner listed with it does. */
-export const runWording = () => loadedSlots().find((slots) => slots.runWording)?.runWording;
+/** How Diagnostics words the runs of jobs of `kind`, as the first owner listed that words them
+ * does; none words those of a collection no owner does. */
+export const runWording = (kind: Job['kind']) =>
+  loadedSlots().find((slots) => slots.runWording?.[kind])?.runWording?.[kind];

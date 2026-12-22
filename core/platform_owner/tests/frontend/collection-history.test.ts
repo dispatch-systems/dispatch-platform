@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Job, JobMetrics } from '../../../collection/api/index.js';
-import { collectionHistory, runHistory } from '../../frontend/diagnostics/collection-history.js';
+import {
+  collected,
+  collectionHistory,
+  runHistory,
+} from '../../frontend/diagnostics/collection-history.js';
 
 // Diagnostics measures each collection by the items its collector counts, as the backend
 // generates them: Paycom's employees, and Cortex's meal-break itineraries.
@@ -122,4 +126,13 @@ test('failed jobs do not advance freshness; missing metrics stay unknown and ret
   assert.equal(run.partial, true);
   assert.equal(run.jobRetries, 1);
   assert.equal(run.comparable, false);
+});
+test('a run says what it collected in its collection’s own unit', () => {
+  const said = (kind: Job['kind'], measurements: Partial<JobMetrics>) =>
+    collected(kind, job(0, {}, measurements).metrics[0]!);
+  assert.equal(said('cortex.vans.collect', { rows: 0 }), '0 vans');
+  assert.equal(said('cortex.vans.collect', { rows: 1 }), '1 van');
+  assert.equal(said('cortex.vans.collect', { rows: 12 }), '12 vans');
+  assert.equal(said('cortex.routes.collect', { itineraries: 128 }), '128 itineraries');
+  assert.equal(said('cortex.vans.collect', {}), undefined);
 });
