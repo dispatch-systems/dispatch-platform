@@ -196,7 +196,7 @@ async fn a_group_message_goes_once_to_each_person_in_their_own_direct_message() 
     assert_eq!(jordans.len(), 1);
     assert_eq!(jordans[0].text, "Station is 20 minutes behind");
     assert_eq!(jordans[0].username.as_deref(), Some("Platform support"));
-    assert!(jordans[0].icon_url.as_deref().unwrap().ends_with("/TO.png"));
+    assert!(jordans[0].icon_url.as_deref().unwrap().ends_with("/PS.png"));
     assert!(posts(OPERATIONS, "U0FIXJORDAN", &message.id).is_empty());
     assert_eq!(posts(DRIVERS_TEAM, "U0FIXCAM", &message.id).len(), 1);
 

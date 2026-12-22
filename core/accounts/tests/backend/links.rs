@@ -295,8 +295,8 @@ async fn unlinking_makes_them_the_platform_owner_there_again_and_ends_the_views_
             let token = db.view_token(&db.context(&owner, &north, roles::ACCESS)?);
             db.unlink_account(&owner)?;
             assert_eq!(
-                db.context(&owner, &north, roles::ACCESS)?.acting.id,
-                owner.user.id
+                db.context(&owner, &north, roles::ACCESS)?.acting,
+                owner.user.as_support()
             );
             let stale = db.from_view(&owner, &token, roles::ACCESS).err().unwrap();
             assert_eq!(stale.code, "dsp_view_expired");
@@ -334,8 +334,8 @@ async fn a_link_ends_when_its_account_is_removed_or_its_dsp_deleted() {
             db.set_role(&before, &membership.0, None)?;
             assert_eq!(db.link_of(&owner.user.id)?, None);
             assert_eq!(
-                db.context(&owner, &north, roles::ACCESS)?.acting.id,
-                owner.user.id
+                db.context(&owner, &north, roles::ACCESS)?.acting,
+                owner.user.as_support()
             );
             Ok(())
         })
@@ -371,13 +371,13 @@ async fn a_link_to_an_account_since_disabled_has_ended_and_does_not_come_back_wi
             };
             status("disabled")?;
             assert_eq!(
-                db.context(&owner, &north, roles::ACCESS)?.acting.id,
-                owner.user.id
+                db.context(&owner, &north, roles::ACCESS)?.acting,
+                owner.user.as_support()
             );
             status("active")?;
             assert_eq!(
-                db.context(&owner, &north, roles::ACCESS)?.acting.id,
-                owner.user.id
+                db.context(&owner, &north, roles::ACCESS)?.acting,
+                owner.user.as_support()
             );
             assert!(db.account_link(&owner.user.id)?.is_none());
             Ok(())
