@@ -45,6 +45,7 @@ function App({ initialSession }: { initialSession: Promise<Session> }) {
     view,
     address,
     switching,
+    platformCode,
     sessionError,
     pending,
     showAuth,
@@ -160,6 +161,10 @@ function App({ initialSession }: { initialSession: Promise<Session> }) {
         ) : (
           <button onClick={() => void perform(reopen)}>Retry connection</button>
         )
+      ) : platformCode === 'loading' ? (
+        <Loading />
+      ) : platformCode ? (
+        <button onClick={() => void load()}>Retry connection</button>
       ) : (
         <Page session={session} page={page} reopen={reopen} />
       )}
