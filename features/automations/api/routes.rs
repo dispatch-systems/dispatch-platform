@@ -25,6 +25,7 @@ pub fn routes() -> Vec<Route> {
         read("/api/dsp/automations", VIEW, overview),
         read("/api/dsp/automations/preview", VIEW, preview),
         read("/api/dsp/automations/{id}/runs", VIEW, history),
+        read("/api/dsp/automations/{id}/runs/{run}", VIEW, run),
         write("/api/dsp/automations", MANAGE, add).changes(DOMAIN),
         write("/api/dsp/automations/test", MANAGE, test).changes(DOMAIN),
         write("/api/dsp/automations/test/employee", MANAGE, employee_test).changes(DOMAIN),
@@ -115,6 +116,11 @@ fn preview(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
 
 fn history(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     Reply::of(&reading::history(db, c.dsp_id(), input.param("id"))?)
+}
+
+fn run(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
+    let (automation, run) = (input.param("id"), input.param("run"));
+    Reply::of(&reading::run(db, c.dsp_id(), automation, run)?)
 }
 
 fn add(db: &Store, c: &Member, input: &Input) -> Result<Reply> {

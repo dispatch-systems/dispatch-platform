@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { wordedApi } from '../../../core/shell/frontend/runtime/api.js';
-import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
+import { useCachedData, useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import { automationsUrl } from './urls.js';
 import type {
   Automation,
@@ -8,6 +8,8 @@ import type {
   AutomationsOverview,
   History,
   Preview,
+  Run,
+  RunDetails,
   RunReview,
 } from './index.js';
 
@@ -48,26 +50,25 @@ export const usePreview = (
 export const useSample = (message: string) =>
   useData<{ example: string }>(`${previewUrl}?${new URLSearchParams({ message, sample: '1' })}`);
 
-/** The automation's latest runs. */
-export function useHistory(id: string) {
+/** Reads `url`, and again each `every` milliseconds while `going` says it has more to come. */
+function useGoing<T>(url: string, every: number, going: (data: T) => boolean) {
   const [active, setActive] = useState(false);
-  const result = useData<History>(
-    `${automationsUrl}/${encodeURIComponent(id)}/runs`,
-    active ? 5_000 : 0,
-  );
-  useEffect(() => {
-    setActive(
-      Boolean(
-        result.data?.runs.some(
-          (run) =>
-            run.status === 'reading' ||
-            run.texts.some((text) => text.outcome === 'waiting' || text.outcome === 'sending'),
-        ),
-      ),
-    );
-  }, [result.data]);
+  const result = useCachedData<T>(url, active ? every : 0);
+  const { data } = result;
+  useEffect(() => setActive(data !== undefined && going(data)), [data, going]);
   return result;
 }
+const going = (run: Run) => run.status === 'reading' || run.pending > 0;
+const anyGoing = ({ runs }: History) => runs.some(going);
+const runGoing = ({ run }: RunDetails) => going(run);
+const runsUrl = (id: string) => `${automationsUrl}/${encodeURIComponent(id)}/runs`;
+
+/** The automation's latest runs, and how many each reached. */
+export const useHistory = (id: string) => useGoing(runsUrl(id), 30_000, anyGoing);
+
+/** The run `run` of the automation and each person it wrote to: nothing until there is one. */
+export const useRun = (id: string, run: string | undefined) =>
+  useGoing(run ? `${runsUrl(id)}/${encodeURIComponent(run)}` : '', 5_000, runGoing);
 
 export const addAutomation = (template: string, input: AutomationInput) =>
   call<Automation>(automationsUrl, { template, ...input });

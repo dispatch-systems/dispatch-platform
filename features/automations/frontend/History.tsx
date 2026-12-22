@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { ChevronDown, Clock3 } from 'lucide-react';
 import { DataState, Empty, SearchInput } from '../../../core/shell/frontend/ui/index.js';
-import { useHistory } from '../api/client.js';
-import type { Run, SentText } from '../api/index.js';
+import { useHistory, useRun } from '../api/client.js';
+import type { Run, RunDetails, SentText } from '../api/index.js';
 import { amiss, dayName, fullDay, outcomes, went, reasons } from './format.js';
 
 const pending = (text: SentText) => text.outcome === 'waiting' || text.outcome === 'sending';
@@ -10,29 +10,17 @@ const sent = (text: SentText) => text.outcome === 'delivered' || text.outcome ==
 const issue = (text: SentText) => !pending(text) && !sent(text);
 
 function summary(run: Run) {
-  const total = run.texts.length;
-  const active = run.texts.filter(pending).length;
-  const counts = {
-    status: run.status,
-    reason: run.reason,
-    asked: run.texts.filter((t) => t.outcome !== 'no_number' && t.outcome !== 'refused').length,
-    total,
-    delivered: run.texts.filter((t) => t.outcome === 'delivered').length,
-    sent: run.texts.filter((t) => t.outcome === 'sent').length,
-    failed: run.texts.filter((t) => t.outcome === 'failed').length,
-  };
-  if (active) return <span className="automations-pill blue">{active} pending</span>;
-  return <span className={`automations-pill ${amiss(counts) ? 'bad' : 'ok'}`}>{went(counts)}</span>;
+  if (run.pending) return <span className="automations-pill blue">{run.pending} pending</span>;
+  return <span className={`automations-pill ${amiss(run) ? 'bad' : 'ok'}`}>{went(run)}</span>;
 }
 
-function Progress({ run }: { run: Run }) {
-  const remaining = run.texts.filter(pending);
+function Progress({ details: { run, texts, etaSeconds: eta } }: { details: RunDetails }) {
+  const remaining = texts.filter(pending);
   if (!remaining.length) return null;
   const slack = remaining.filter((t) => t.channel === 'slack').length;
   const sms = remaining.length - slack;
-  const done = run.texts.filter(sent).length;
-  const total = done + remaining.length + run.texts.filter((t) => t.outcome === 'failed').length;
-  const eta = run.etaSeconds;
+  const done = run.delivered + run.sent;
+  const total = done + remaining.length + run.failed;
   return (
     <section className="automations-progress" aria-label="Delivery progress">
       <div role="status">
@@ -66,10 +54,10 @@ function Progress({ run }: { run: Run }) {
   );
 }
 
-function Recipients({ run }: { run: Run }) {
+function Recipients({ texts }: { texts: SentText[] }) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('All');
-  const indexed = run.texts.map((text, index) => ({ text, index }));
+  const indexed = texts.map((text, index) => ({ text, index }));
   const filters = [
     { name: 'All', rows: indexed },
     { name: 'Pending', rows: indexed.filter(({ text }) => pending(text)) },
@@ -80,7 +68,7 @@ function Recipients({ run }: { run: Run }) {
   const rows = matches.filter(({ text }) =>
     text.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
-  if (!run.texts.length) return null;
+  if (!texts.length) return null;
   return (
     <>
       <div className="automations-tools">
@@ -141,10 +129,13 @@ function Recipients({ run }: { run: Run }) {
 export function History({ id, zone }: { id: string; zone: string }) {
   const { data, error, refresh } = useHistory(id);
   const [picked, setPicked] = useState<string>();
+  const listed = data?.runs.find((each) => each.id === picked) ?? data?.runs[0];
+  const details = useRun(id, listed?.id);
+  // The run open is read more often than the list, which shows it as it was read there.
+  const run = details.data?.run ?? listed;
   return (
     <DataState data={data} error={error} retry={refresh}>
       {({ runs }) => {
-        const run = runs.find((each) => each.id === picked) ?? runs[0];
         if (!run) return <Empty title="No runs yet" />;
         return (
           <div className="automations-history">
@@ -158,7 +149,7 @@ export function History({ id, zone }: { id: string; zone: string }) {
                   onClick={() => setPicked(each.id)}
                 >
                   <b>{dayName(each.day, zone)}</b>
-                  {summary(each)}
+                  {summary(each.id === run.id ? run : each)}
                 </button>
               ))}
             </div>
@@ -168,10 +159,16 @@ export function History({ id, zone }: { id: string; zone: string }) {
                   <h2>{fullDay(run.day)}</h2>
                   {run.manualBy && <span className="muted">Run by {run.manualBy}</span>}
                 </div>
-                {!run.texts.some(pending) && summary(run)}
+                {!run.pending && summary(run)}
               </div>
-              <Progress run={run} />
-              <Recipients key={run.id} run={run} />
+              <DataState data={details.data} error={details.error} retry={details.refresh}>
+                {(each) => (
+                  <>
+                    <Progress details={each} />
+                    <Recipients key={run.id} texts={each.texts} />
+                  </>
+                )}
+              </DataState>
             </div>
           </div>
         );
