@@ -18,7 +18,7 @@ pub use sessions::{SignIn, SignedIn};
 
 use crate::{
     Code, Error, Result,
-    accounts::api::types::{Dsp, PublicUser, UserStatus},
+    accounts::api::types::{Dsp, PLATFORM_SUPPORT, PublicUser, UserStatus},
     db::{Db, FromRow, Row, Store, flag, iso, now, s},
     ensure,
     foundation::{config::Site, crypto, validate as v},
@@ -207,8 +207,9 @@ pub struct Context {
     /// The session the request came with: who is signed in, and where.
     pub auth: Auth,
     /// Who is acting in the DSP, as it knows them: whose name what they do there carries, and
-    /// whose own what they keep there is. The account that is signed in, or for a platform
-    /// owner in the DSP their account is linked to, the person there it is linked to.
+    /// whose own what they keep there is. The account that is signed in: a platform owner's
+    /// under the name of Platform support, or in the DSP it is linked to, the person there it
+    /// is linked to.
     pub acting: PublicUser,
     pub dsp: Dsp,
     pub role: String,
@@ -280,7 +281,7 @@ impl Store {
     /// support. `None` once their account is gone.
     pub fn actor_name(&self, dsp: &str, user: &str) -> Result<Option<String>> {
         if self.platform_owner(user)? {
-            return Ok(Some("Platform support".to_owned()));
+            return Ok(Some(PLATFORM_SUPPORT.to_owned()));
         }
         Ok(self
             .dsp(dsp)?

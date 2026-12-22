@@ -1,5 +1,6 @@
 use crate::{
     Result,
+    accounts::api::types::PLATFORM_SUPPORT,
     db::{Store, at, iso, n, now, s},
     manifest::registry,
     tenancy::api::audit::AuditPage,
@@ -254,7 +255,7 @@ impl Store {
             d ON d.id=a.dsp_id WHERE (?1 IS NULL OR (a.dsp_id=?1 AND (COALESCE(u.platform_owner,0)=0 OR a.shown=1) \
             AND a.action NOT IN ('dsp.owner_view_opened','dsp.linked_view_opened')))";
         let name = format!(
-            "CASE WHEN {SUPPORT} THEN 'Platform support' ELSE COALESCE(u.first_name||' '||u.last_name,a.actor_name,'System') END"
+            "CASE WHEN {SUPPORT} THEN '{PLATFORM_SUPPORT}' ELSE COALESCE(u.first_name||' '||u.last_name,a.actor_name,'System') END"
         );
         let actor = format!(
             "CASE WHEN {SUPPORT} THEN 'support' ELSE COALESCE(a.actor_id,a.member_id,CASE WHEN \

@@ -101,10 +101,16 @@ export function Request({
   }, [read, listed, heard]);
 
   const text = useSyncExternalStore(watchDrafts, () => drafts.get(request.id) ?? '');
-  // A reply on its way to the server, shown as written until the conversation holds it.
-  const [leaving, setLeaving] = useState<string>();
+  // A reply on its way to the server, shown as written until the conversation holds it: the
+  // owner's own that it didn't hold when the reply left, which a read of the conversation may
+  // bring before the server has answered the reply. It is never shown twice.
+  const [left, setLeft] = useState<{ written: string; held: Set<string> }>();
+  const leaving =
+    left && !messages.some((message) => message.mine && !left.held.has(message.id))
+      ? left.written
+      : undefined;
   const reply = useAction(async (written: string) => {
-    setLeaving(written);
+    setLeft({ written, held: new Set(messages.map((message) => message.id)) });
     draft(request.id, '');
     try {
       await replyToDemoRequest(request.id, written);
@@ -113,7 +119,7 @@ export function Request({
       putBack(request.id, written);
       throw failed;
     } finally {
-      setLeaving(undefined);
+      setLeft(undefined);
     }
   });
   const box = useRef<HTMLTextAreaElement>(null);

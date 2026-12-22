@@ -20,9 +20,19 @@ pub struct PublicUser {
     pub last_name: String,
     pub platform_owner: bool,
 }
+/// The name a DSP knows every platform owner by, never their own.
+pub const PLATFORM_SUPPORT: &str = "Platform support";
 impl PublicUser {
     pub fn name(&self) -> String {
         format!("{} {}", self.first_name, self.last_name)
+    }
+    /// A platform owner's account as a DSP knows it, its `name` `PLATFORM_SUPPORT`.
+    pub fn as_support(&self) -> Self {
+        Self {
+            first_name: "Platform".to_owned(),
+            last_name: "support".to_owned(),
+            ..self.clone()
+        }
     }
 }
 impl FromRow for PublicUser {

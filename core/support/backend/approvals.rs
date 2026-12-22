@@ -1,7 +1,7 @@
 use super::{api::types::SupportDetail, authorize, jobs, notifications, proposals, tickets};
 use crate::{
     Result,
-    accounts::Auth,
+    accounts::{Auth, api::types::PLATFORM_SUPPORT},
     db::{Store, now, s},
     ensure,
 };
@@ -46,7 +46,7 @@ pub fn decide(
         } else {
             jobs::cancel(db, ticket)?;
             tickets::progress(db, ticket, "denied", "The platform owner declined this proposal")?;
-            super::conversations::add(db, ticket, &auth.user.name(), "owner", note, false)?;
+            super::conversations::add(db, ticket, PLATFORM_SUPPORT, "owner", note, false)?;
             notifications::reporter(db, ticket, "The platform owner declined your ticket")?;
         }
         tickets::detail(db, auth, ticket)

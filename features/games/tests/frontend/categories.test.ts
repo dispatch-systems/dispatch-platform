@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { shuffled } from '../../frontend/frames/categories/board.js';
+import { shuffled, tileText } from '../../frontend/frames/categories/board.js';
 import { validateShare } from '../../frontend/game/calls.js';
 
 test('shuffling preserves every original tile identity and leaves the saved order alone', () => {
@@ -16,6 +16,14 @@ test('shuffling preserves every original tile identity and leaves the saved orde
     );
     order = mixed;
   }
+});
+
+test('a long word may break between its syllables, and never beside its first or last letters', () => {
+  const broken = (text: string) => tileText(text).replaceAll('\u00ad', '-');
+  assert.equal(broken('CONGRATULATIONS'), 'CON-GRA-TU-LA-TIONS');
+  assert.equal(broken('BACKGAMMON SET'), 'BACK-GAM-MON SET');
+  assert.equal(broken('ELEPHANTS'), 'ELE-PHANTS');
+  assert.equal(broken('CROSSING'), 'CROSSING');
 });
 
 test('share accepts only bounded Categories color traces', () => {

@@ -5,7 +5,7 @@
 use crate::FEATURE;
 use dispatch_core::{
     Error, Result, State,
-    accounts::{Auth, Context},
+    accounts::{Auth, Context, api::types::PublicUser},
     db::{Store, s},
     manifest::{Feature, exposes::Shown, feature, optional},
     server::{http::upload::UPLOAD_LIMIT, operations},
@@ -41,9 +41,14 @@ pub fn ready() -> (tempfile::TempDir, Store, Context) {
         site: dispatch_core::foundation::config::Site::Admin,
         scope: None,
     };
-    let c = store
+    let mut c = store
         .context(&auth, s(&bootstrap["dsp"], "id"), "conduct.manage")
         .unwrap();
+    // They write up as one of the DSP's people.
+    c.acting = PublicUser {
+        platform_owner: false,
+        ..auth.user
+    };
     (root, store, c)
 }
 /// The same, with its server's state in the store's place.

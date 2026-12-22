@@ -65,7 +65,10 @@ A request in a DSP carries two people, the same one unless core says otherwise: 
 `actor()` for their id, `DspView.acting` in a page), whose name what they do there carries and
 whose own what they keep there is. A feature names only the second (`app/tests/rules/acting.test.ts`).
 
-The two differ in one case, a platform owner's link (`backend/links.rs`, the platform's
+A DSP never learns a platform owner's name: acting there, they are Platform support
+(`PublicUser::as_support`), on whatever they write, send or invite.
+
+The session's account and who is acting are two accounts in one case, a platform owner's link (`backend/links.rs`, the platform's
 `account_links`). A platform owner may link their account to the one they have at one DSP as
 one of its people, proved theirs as signing in to it is: its email and password, a wrong one
 counted and noted as one tried signing in, and its authenticator app's code where it has one.

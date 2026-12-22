@@ -876,6 +876,33 @@ test('Categories preserves a selection through shuffle and recovers a saved turn
   ).toContainText('1');
 });
 
+test('Categories keeps a word whole on a phone', async ({ page }) => {
+  const words = ['CROSSWORD', 'BOARDWALK', 'MIDNIGHT', 'WHAMMY BAR', 'PAPERWORK', 'COMMANDER'];
+  const rest = ['OAK', 'PINE', 'FIR', 'ELM', 'ASH', 'YEW', 'BAY', 'BOX', 'FIG', 'NUT'];
+  await page.route('**/categories/today', async (route) => {
+    const today = (await (await route.fetch()).json()) as Categories;
+    await route.fulfill({ json: { ...today, tiles: [...words, ...rest] } satisfies Categories });
+  });
+  const game = await openCategories(page);
+  /** How many lines each word of a tile is on. */
+  const lines = (tile: Locator) =>
+    tile.evaluate((button) => {
+      const text = button.firstChild!;
+      return [...text.textContent!.matchAll(/\S+/g)].map(({ index, 0: word }) => {
+        const range = document.createRange();
+        range.setStart(text, index);
+        range.setEnd(text, index + word.length);
+        return new Set([...range.getClientRects()].map((box) => box.top)).size;
+      });
+    });
+  await page.setViewportSize({ width: 360, height: 780 });
+  await expect.poll(() => game.locator('html').evaluate(() => innerWidth)).toBeLessThan(360);
+  for (const [i, word] of words.entries())
+    expect(await lines(game.locator(`[data-tile="${i}"]`)), word).toEqual(
+      word.split(' ').map(() => 1),
+    );
+});
+
 test('Categories reveals the last two groups and downloads a spoiler-free result', async ({
   page,
 }) => {
