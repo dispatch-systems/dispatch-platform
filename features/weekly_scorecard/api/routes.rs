@@ -51,10 +51,10 @@ fn collect(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     } else {
         None
     };
-    let (id, actor) = (c.dsp_id(), Some(c.actor()));
-    let job = db.enqueue_weekly_scorecard(id, actor, key, week)?;
+    let id = c.dsp_id();
+    let job = db.enqueue_weekly_scorecard(id, Some(c.asker()), key, week)?;
     db.audit(
-        actor,
+        Some(c.actor()),
         Some(id),
         "weekly_scorecard.collection_requested",
         week.unwrap_or(""),

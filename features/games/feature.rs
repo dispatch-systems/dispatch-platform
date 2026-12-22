@@ -5,8 +5,10 @@ mod backend;
 
 /// What its API answers with, which the app writes to TypeScript.
 pub use api::types::{
-    Game, GamesLibrary, Introduction, Wordy, WordyGuess, WordyLeaderboard, WordyMark, WordyOutcome,
-    WordyRank, WordyStanding,
+    Categories, CategoryGroup, CategoryResult, CategoryStats, Game, GameLeaderboard, GameRank,
+    GameStanding, GamesLibrary, Huey, HueyResult, HueyRound, Introduction, PinCity, PinCityResult,
+    PinCityRound, Slice, SliceResult, SliceRound, Vault, VaultGuess, VaultStats, Wordy, WordyGuess,
+    WordyMark, WordyOutcome, WordyResult,
 };
 pub use backend::DOMAIN;
 
@@ -22,6 +24,22 @@ pub const FEATURE: Feature = Feature {
         (
             "platform",
             &[
+                "games_categories_days",
+                "games_categories_players",
+                "games_categories_plays",
+                "games_huey_days",
+                "games_huey_players",
+                "games_huey_plays",
+                "games_huey_reports",
+                "games_pin_city_days",
+                "games_pin_city_players",
+                "games_pin_city_plays",
+                "games_slice_days",
+                "games_slice_players",
+                "games_slice_plays",
+                "games_vault_days",
+                "games_vault_players",
+                "games_vault_plays",
                 "games_wordy_days",
                 "games_wordy_players",
                 "games_wordy_plays",
@@ -43,6 +61,36 @@ pub const FEATURE: Feature = Feature {
                     id: 2,
                     name: "wordy_plays",
                     apply: Sql(include_str!("migrations/platform/0002_wordy_plays.sql")),
+                },
+                Migration {
+                    id: 3,
+                    name: "huey",
+                    apply: Sql(include_str!("migrations/platform/0003_huey.sql")),
+                },
+                Migration {
+                    id: 4,
+                    name: "vault",
+                    apply: Sql(include_str!("migrations/platform/0004_vault.sql")),
+                },
+                Migration {
+                    id: 5,
+                    name: "huey_reports",
+                    apply: Sql(include_str!("migrations/platform/0005_huey_reports.sql")),
+                },
+                Migration {
+                    id: 6,
+                    name: "categories",
+                    apply: Sql(include_str!("migrations/platform/0006_categories.sql")),
+                },
+                Migration {
+                    id: 7,
+                    name: "slice",
+                    apply: Sql(include_str!("migrations/platform/0007_slice.sql")),
+                },
+                Migration {
+                    id: 8,
+                    name: "pin_city",
+                    apply: Sql(include_str!("migrations/platform/0008_pin_city.sql")),
                 },
             ],
         },
@@ -67,11 +115,11 @@ pub const FEATURE: Feature = Feature {
             ],
         },
     ],
-    demo: Some(backend::wordy::demo::demo),
+    demo: Some(backend::demo::demo),
     // A deleted DSP's players and their days go with it, and a removed member's with them.
     deleting: Deleting {
-        forget: Some(backend::wordy::storage::forget_dsp),
-        forget_member: Some(backend::wordy::storage::forget_member),
+        forget: Some(backend::daily::forget_dsp),
+        forget_member: Some(backend::forget_member),
         ..Deleting::NONE
     },
     ..feature("games")
@@ -84,13 +132,30 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         cfg,
         Game,
         GamesLibrary,
+        Categories,
+        CategoryGroup,
+        CategoryResult,
+        CategoryStats,
         Introduction,
+        Huey,
+        HueyResult,
+        HueyRound,
+        PinCity,
+        PinCityResult,
+        PinCityRound,
+        Slice,
+        SliceResult,
+        SliceRound,
+        Vault,
+        VaultGuess,
+        VaultStats,
         WordyMark,
         WordyOutcome,
         WordyGuess,
+        WordyResult,
         Wordy,
-        WordyStanding,
-        WordyRank,
-        WordyLeaderboard,
+        GameStanding,
+        GameRank,
+        GameLeaderboard,
     )
 }

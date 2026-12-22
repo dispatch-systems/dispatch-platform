@@ -18,7 +18,7 @@ pub use sessions::{SignIn, SignedIn};
 
 use crate::{
     Code, Error, Result,
-    accounts::api::types::{Dsp, PublicUser, UserStatus},
+    accounts::api::types::{Dsp, PLATFORM_SUPPORT, PublicUser, UserStatus},
     db::{Db, FromRow, Row, Store, flag, iso, now, s},
     ensure,
     foundation::{config::Site, crypto, validate as v},
@@ -37,7 +37,7 @@ impl SessionLifetime {
     pub fn seconds(self) -> i64 {
         match self {
             Self::Standard => 8 * 60 * 60,
-            Self::Remembered => 7 * 24 * 60 * 60,
+            Self::Remembered => 14 * 24 * 60 * 60,
         }
     }
 }
@@ -207,8 +207,9 @@ pub struct Context {
     /// The session the request came with: who is signed in, and where.
     pub auth: Auth,
     /// Who is acting in the DSP, as it knows them: whose name what they do there carries, and
-    /// whose own what they keep there is. The account that is signed in, or for a platform
-    /// owner in the DSP their account is linked to, the person there it is linked to.
+    /// whose own what they keep there is. The account that is signed in: a platform owner's
+    /// under the name of Platform support, or in the DSP it is linked to, the person there it
+    /// is linked to.
     pub acting: PublicUser,
     pub dsp: Dsp,
     pub role: String,
@@ -241,7 +242,31 @@ impl Context {
             .any(|wanted| wanted == crate::tenancy::roles::ACCESS || self.can(wanted))
     }
 }
+/// Who asked for what outlives the request asking: a job, or an invitation.
+#[derive(Clone, Copy)]
+pub struct Asker<'a> {
+    /// The id of who was acting, whose it is.
+    pub id: &'a str,
+    /// The platform owner who asked as the DSP's person their account is linked to: it has
+    /// their access. Nobody for what that person asked for themselves, signed in to the DSP.
+    pub platform_owner: Option<&'a str>,
+}
+impl<'a> From<&'a str> for Asker<'a> {
+    fn from(id: &'a str) -> Self {
+        Self {
+            id,
+            platform_owner: None,
+        }
+    }
+}
 impl Context {
+    /// Who asks, for what is checked again after the request.
+    pub fn asker(&self) -> Asker<'_> {
+        Asker {
+            id: self.actor(),
+            platform_owner: self.linked().then_some(self.auth.user.id.as_str()),
+        }
+    }
     /// The id of who is acting, for the audit log and whatever else names them.
     pub fn actor(&self) -> &str {
         &self.acting.id
@@ -280,7 +305,7 @@ impl Store {
     /// support. `None` once their account is gone.
     pub fn actor_name(&self, dsp: &str, user: &str) -> Result<Option<String>> {
         if self.platform_owner(user)? {
-            return Ok(Some("Platform support".to_owned()));
+            return Ok(Some(PLATFORM_SUPPORT.to_owned()));
         }
         Ok(self
             .dsp(dsp)?

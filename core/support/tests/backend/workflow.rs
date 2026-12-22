@@ -162,6 +162,12 @@ fn submission_is_atomic_private_and_uses_authenticated_reporter_metadata() {
         1
     );
     assert!(conversations::reply(&db, &a, &detail.ticket.id, "Private", "agent").is_err());
+    // An owner's answer to whoever reported it names no platform owner.
+    let (owner, ticket) = (owner(&db), &detail.ticket.id);
+    conversations::reply(&db, &owner, ticket, "Looking into it", "reporter").unwrap();
+    let read = tickets::detail(&db, &a, ticket).unwrap().messages;
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0].author, "Platform support");
 }
 
 #[test]

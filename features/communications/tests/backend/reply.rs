@@ -183,6 +183,13 @@ async fn an_answer_goes_out_as_written_under_its_writers_name_and_slack_photo_or
     send(&state, &jordan, USE, &id, "Thanks", (&[], None))
         .await
         .unwrap();
+    // A platform owner: Platform support, though a member has their email address and a photo.
+    let mut support = morgan.clone();
+    support.acting.platform_owner = true;
+    support.acting = support.acting.as_support();
+    send(&state, &support, USE, &id, "Looking into it", (&[], None))
+        .await
+        .unwrap();
     let initials = |letters: &str| Some(initials::address(&state.config.origin, letters));
     let posted: Vec<_> = slack::posted(TEAM, "D0REPLY")
         .into_iter()
@@ -202,6 +209,11 @@ async fn an_answer_goes_out_as_written_under_its_writers_name_and_slack_photo_or
                 Some("https://avatars.example.com/fixture/U0FIXOWNER_512.jpg".into())
             ),
             ("Thanks".into(), Some("Jordan Ellis".into()), initials("JE")),
+            (
+                "Looking into it".into(),
+                Some("Platform support".into()),
+                initials("PS")
+            ),
         ]
     );
     // Kept as written, under whoever wrote it; answered, the conversation waits no more.
@@ -220,6 +232,7 @@ async fn an_answer_goes_out_as_written_under_its_writers_name_and_slack_photo_or
             ("Keys <@here> & go", Some("Test Owner")),
             ("On my way", Some("Morgan Lane")),
             ("Thanks", Some("Jordan Ellis")),
+            ("Looking into it", Some("Platform support")),
         ]
     );
     let at = dsp.clone();

@@ -1,0 +1,726 @@
+- 8FFE09 Acid Green
+- BD6C48 Adobe
+- 54AC68 Algae
+F0F8FF - Alice Blue
+- FEB308 Amber
+- 9B5FC0 Amethyst
+FAEBD7 - Antique White
+- FFB16D Apricot
+00FFFF 13EAC9 Aqua
+- 02D8E9 Aqua Blue
+- 12E193 Aqua Green
+7FFFD4 04D8B2 Aquamarine
+- 4B5D16 Army Green
+- 77AB56 Asparagus
+- 3D0734 Aubergine
+- 9A3001 Auburn
+- 90B134 Avocado
+- 87A922 Avocado Green
+- 1D5DEC Azul
+F0FFFF 069AF3 Azure
+- A2CFFE Baby Blue
+- 8CFF9E Baby Green
+- FFB7CE Baby Pink
+- CA9BF7 Baby Purple
+- FFFF7E Banana
+- FAFE4B Banana Yellow
+- FE46A5 Barbie Pink
+- AC1DB8 Barney
+- A00498 Barney Purple
+- 6B7C85 Battleship Grey
+F5F5DC E6DAA6 Beige
+- 990F4B Berry
+- B5C306 Bile
+FFE4C4 - Bisque
+000000 000000 Black
+FFEBCD - Blanched Almond
+- AFA88B Bland
+0000FF 0343DF Blue
+- 2242C7 Blue Blue
+- 137E6D Blue Green
+- 607C8E Blue Grey
+- 5729CE Blue Purple
+8A2BE2 5D06E9 Blue Violet
+- 464196 Blueberry
+- 2976BB Bluish
+- 10A674 Bluish Green
+- 748B97 Bluish Grey
+- 703BE7 Bluish Purple
+- 5539CC Blurple
+- F29E8E Blush
+- 9BB53C Booger
+- 7B002C Bordeaux
+- 63B365 Boring Green
+- 044A05 Bottle Green
+- A03623 Brick
+- C14A09 Brick Orange
+- 8F1402 Brick Red
+- 0BF9EA Bright Aqua
+- 0165FC Bright Blue
+- 41FDFE Bright Cyan
+- 01FF07 Bright Green
+- C760FF Bright Lavender
+- C95EFB Bright Lilac
+- 87FD05 Bright Lime
+- FF08E8 Bright Magenta
+- 9CBB04 Bright Olive
+- FF5B00 Bright Orange
+- BE03FD Bright Purple
+- FF000D Bright Red
+- 05FFA6 Bright Sea Green
+- 02CCFE Bright Sky Blue
+- 01F9C6 Bright Teal
+- 0FFEF9 Bright Turquoise
+- AD0AFD Bright Violet
+- FFFD01 Bright Yellow
+- 9DFF00 Bright Yellow Green
+- 05480D British Racing Green
+- A87900 Bronze
+A52A2A 653700 Brown
+- 706C11 Brown Green
+- 8D8468 Brown Grey
+- B96902 Brown Orange
+- 922B05 Brown Red
+- B29705 Brown Yellow
+- 9C6D57 Brownish
+- 6A6E09 Brownish Green
+- 86775F Brownish Grey
+- CB7723 Brownish Orange
+- C27E79 Brownish Pink
+- 76424E Brownish Purple
+- 9E3623 Brownish Red
+- C9B003 Brownish Yellow
+- 7E4071 Bruise
+- FF6CB5 Bubblegum
+- FE83CC Bubblegum Pink
+- FEF69E Buff
+- 610023 Burgundy
+DEB887 - Burlywood
+- C04E01 Burnt Orange
+- 9F2305 Burnt Red
+- B04E0F Burnt Sienna
+- A0450E Burnt Umber
+- D5AB09 Burnt Yellow
+- 6832E3 Burple
+- FFFF81 Butter
+- FDB147 Butterscotch
+5F9EA0 4E7496 Cadet Blue
+- C69F59 Camel
+- 7F8F4E Camo
+- 526525 Camo Green
+- 4B6113 Camouflage Green
+- FDFF63 Canary
+- FF63E9 Candy Pink
+- AF6F09 Caramel
+- 9D0216 Carmine
+- FD798F Carnation
+- 8AB8FE Carolina Blue
+- BEFDB7 Celadon
+- C1FD95 Celery
+- A5A391 Cement
+- DE0C62 Cerise
+- 0485D1 Cerulean
+- 056EEE Cerulean Blue
+- 343837 Charcoal
+7FFF00 C1F80A Chartreuse
+- CF0234 Cherry
+- F7022A Cherry Red
+- 742802 Chestnut
+D2691E 3D1C02 Chocolate
+- AC4F06 Cinnamon
+- 680018 Claret
+- B66A50 Clay
+- 247AFD Clear Blue
+- ACC2D9 Cloudy Blue
+- 1E488F Cobalt
+- 875F42 Cocoa
+- A6814C Coffee
+- 4984B8 Cool Blue
+- 33B864 Cool Green
+- 95A3A6 Cool Grey
+- B66325 Copper
+FF7F50 FC5A50 Coral
+- FF6163 Coral Pink
+- 6A79F7 Cornflower
+6495ED 5170D7 Cornflower Blue
+FFF8DC - Cornsilk
+- 9E003A Cranberry
+- FFFFC2 Cream
+DC143C 8C000F Crimson
+- FFFD78 Custard
+00FFFF 00FFFF Cyan
+- FEDF08 Dandelion
+- 1B2431 Dark
+00008B 00035B Dark Blue
+008B8B 0A888A Dark Cyan
+006400 033500 Dark Green
+A9A9A9 363737 Dark Grey
+- 856798 Dark Lavender
+- 9C6DA5 Dark Lilac
+- 84B701 Dark Lime
+- 7EBD01 Dark Lime Green
+8B008B 960056 Dark Magenta
+- 3C0008 Dark Maroon
+- 000435 Dark Navy
+- 373E02 Dark Olive
+FF8C00 C65102 Dark Orange
+- 665FD1 Dark Periwinkle
+- CB416B Dark Pink
+- 35063E Dark Purple
+8B0000 840000 Dark Red
+- B5485D Dark Rose
+- 598556 Dark Sage
+E9967A C85A53 Dark Salmon
+- A88F59 Dark Sand
+8FBC8F - Dark Seagreen
+483D8B 214761 Dark Slate Blue
+2F4F4F - Dark Slate Grey
+- 7F684E Dark Taupe
+- 014D4E Dark Teal
+00CED1 045C5A Dark Turquoise
+9400D3 34013F Dark Violet
+- D5B60A Dark Yellow
+- 040273 Deep Blue
+- 410200 Deep Brown
+- 02590F Deep Green
+- 8D5EB7 Deep Lavender
+- A0025C Deep Magenta
+- DC4D01 Deep Orange
+- 36013F Deep Purple
+- 9A0200 Deep Red
+- C74767 Deep Rose
+- 015482 Deep Sea Blue
+00BFFF 0D75F8 Deep Sky Blue
+- 00555A Deep Teal
+- 017374 Deep Turquoise
+- 490648 Deep Violet
+- 3B638C Denim
+- 3B5B92 Denim Blue
+- CCAD60 Desert
+696969 - Dim Grey
+- 8A6E45 Dirt
+- 836539 Dirt Brown
+- 3F829D Dirty Blue
+- 667E2C Dirty Green
+- C87606 Dirty Orange
+- CA7B80 Dirty Pink
+- 734A65 Dirty Purple
+- CDC50A Dirty Yellow
+1E90FF 3E82FC Dodger Blue
+- 828344 Drab
+- 749551 Drab Green
+- 49759C Dull Blue
+- 876E4B Dull Brown
+- 74A662 Dull Green
+- D8863B Dull Orange
+- D5869D Dull Pink
+- 84597E Dull Purple
+- BB3F3F Dull Red
+- 5F9E8F Dull Teal
+- EEDC5B Dull Yellow
+- 4E5481 Dusk
+- CC7A8B Dusky Pink
+- 895B7B Dusky Purple
+- BA6873 Dusky Rose
+- B2996E Dust
+- 5A86AD Dusty Blue
+- 76A973 Dusty Green
+- AC86A8 Dusty Lavender
+- F0833A Dusty Orange
+- D58A94 Dusty Pink
+- 825F87 Dusty Purple
+- B9484E Dusty Red
+- C0737A Dusty Rose
+- 4C9085 Dusty Teal
+- A2653E Earth
+- 8CFD7E Easter Green
+- C071FE Easter Purple
+- FEFFCA Ecru
+- 380835 Eggplant
+- 0652FF Electric Blue
+- 21FC0D Electric Green
+- A8FF04 Electric Lime
+- FF0490 Electric Pink
+- AA23FF Electric Purple
+- 01A049 Emerald
+- 028F1E Emerald Green
+- 05472A Evergreen
+- 658CBB Faded Blue
+- 7BB274 Faded Green
+- F0944D Faded Orange
+- DE9DAC Faded Pink
+- 916E99 Faded Purple
+- D3494E Faded Red
+- FEFF7F Faded Yellow
+- CFAF7B Fawn
+- 63A950 Fern
+- 548D44 Fern Green
+B22222 - Firebrick
+- 3C73A8 Flat Blue
+- 699D4C Flat Green
+FFFAF0 - Floral White
+- 08FF08 Fluorescent Green
+- 0AFF02 Fluro Green
+- 90FDA9 Foam Green
+- 0B5509 Forest
+228B22 06470C Forest Green
+- 436BAD French Blue
+- 69D84F Fresh Green
+- 58BC08 Frog Green
+FF00FF ED0DD9 Fuchsia
+DCDCDC - Gainsboro
+F8F8FF - Ghost White
+FFD700 DBB40C Gold
+- F5BF03 Golden
+- B27A01 Golden Brown
+- FEC615 Golden Yellow
+DAA520 FAC205 Goldenrod
+- 6C3461 Grape
+- 5D1451 Grape Purple
+- FD5956 Grapefruit
+- 5CAC2D Grass
+- 419C03 Grassy Green
+008000 15B01A Green
+- 5EDC1F Green Apple
+- 06B48B Green Blue
+- 544E03 Green Brown
+- 77926F Green Grey
+- 0CB577 Green Teal
+ADFF2F C9FF27 Green Yellow
+- 40A368 Greenish
+- C9D179 Greenish Beige
+- 0B8B87 Greenish Blue
+- 696112 Greenish Brown
+- 2AFEB7 Greenish Cyan
+- 96AE8D Greenish Grey
+- BCCB7A Greenish Tan
+- 32BF84 Greenish Teal
+- 00FBB0 Greenish Turquoise
+- CDFD02 Greenish Yellow
+808080 929591 Grey
+- 6B8BA4 Grey Blue
+- 7F7053 Grey Brown
+- 789B73 Grey Green
+- C3909B Grey Pink
+- 826D8C Grey Purple
+- 5E9B8A Grey Teal
+- A8A495 Greyish
+- 5E819D Greyish Blue
+- 7A6A4F Greyish Brown
+- 82A67D Greyish Green
+- C88D94 Greyish Pink
+- 887191 Greyish Purple
+- 719F91 Greyish Teal
+- A0BF16 Gross Green
+- 536267 Gunmetal
+- 8E7618 Hazel
+- A484AC Heather
+- D94FF5 Heliotrope
+- 1BFC06 Highlighter Green
+F0FFF0 - Honeydew
+- 9BE5AA Hospital Green
+- 25FF29 Hot Green
+- F504C9 Hot Magenta
+FF69B4 FF028D Hot Pink
+- CB00F5 Hot Purple
+- 0B4008 Hunter Green
+- D6FFFA Ice
+- D7FFFE Ice Blue
+- 8FAE22 Icky Green
+CD5C5C 850E04 Indian Red
+4B0082 380282 Indigo
+- 3A18B1 Indigo Blue
+- 6258C4 Iris
+- 019529 Irish Green
+FFFFF0 FFFFCB Ivory
+- 1FA774 Jade
+- 2BAF6A Jade Green
+- 048243 Jungle Green
+- 009337 Kelley Green
+- 02AB2E Kelly Green
+- 5CB200 Kermit Green
+- AEFF6E Key Lime
+F0E68C AAA662 Khaki
+- 728639 Khaki Green
+- 9CEF43 Kiwi
+- 8EE53F Kiwi Green
+E6E6FA C79FEF Lavender
+- 8B88F8 Lavender Blue
+FFF0F5 - Lavender Blush
+7CFC00 4DA409 Lawn Green
+- 71AA34 Leaf
+- AC7434 Leather
+- FDFF52 Lemon
+FFFACD - Lemon Chiffon
+- ADF802 Lemon Green
+- BFFE28 Lemon Lime
+- 8FB67B Lichen
+- FFFEB6 Light Beige
+ADD8E6 95D0FC Light Blue
+- B7C9E2 Light Blue Grey
+- AD8150 Light Brown
+E0FFFF ACFFFC Light Cyan
+- 9AF764 Light Grass Green
+90EE90 96F97B Light Green
+D3D3D3 D8DCD6 Light Grey
+- E6F2A2 Light Khaki
+- DFC5FE Light Lavender
+- EDC8FF Light Lilac
+- C292A1 Light Mauve
+- B6FFBB Light Mint
+- ACBF69 Light Olive
+- B2FBA5 Light Pastel Green
+- C1C6FC Light Periwinkle
+FFB6C1 FFD1DF Light Pink
+- FF474C Light Red
+- FFC5CB Light Rose
+- BCECAC Light Sage
+- A7FFB5 Light Seafoam Green
+B0C4DE - Light Steel Blue
+- 90E4C1 Light Teal
+- 7EF4CC Light Turquoise
+- D6B4FC Light Violet
+FFFFE0 FFFE7A Light Yellow
+- C2FF89 Light Yellowish Green
+- 75FD63 Lighter Green
+- 3D7AFD Lightish Blue
+- 61E160 Lightish Green
+- A552E6 Lightish Purple
+- CEA2FD Lilac
+- C48EFD Liliac
+00FF00 AAFF32 Lime
+32CD32 89FE05 Lime Green
+- D0FE1D Lime Yellow
+FAF0E6 - Linen
+- D5174E Lipstick
+- C0022F Lipstick Red
+- EFB435 Macaroni and Cheese
+FF00FF C20078 Magenta
+- 4A0100 Mahogany
+- F4D054 Maize
+- FFA62B Mango
+- FCC006 Marigold
+- 042E60 Marine
+- 01386A Marine Blue
+800000 650021 Maroon
+- AE7181 Mauve
+66CDAA - Medium Aquamarine
+0000CD 2C6FBB Medium Blue
+- 7F5112 Medium Brown
+- 39AD48 Medium Green
+- 7D7F7C Medium Grey
+BA55D3 - Medium Orchid
+- F36196 Medium Pink
+9370DB 9E43A2 Medium Purple
+3CB371 - Medium Sea Green
+7B68EE - Medium Slate Blue
+48D1CC - Medium Turquoise
+C71585 - Medium Violet Red
+- FF7855 Melon
+- 730039 Merlot
+- 4F738E Metallic Blue
+- 276AB3 Mid Blue
+- 50A747 Mid Green
+- 03012D Midnight
+191970 020035 Midnight Blue
+- 280137 Midnight Purple
+- 667C3E Military Green
+- 7F4E1E Milk Chocolate
+- 9FFEB0 Mint
+F5FFFA - Mint Cream
+- 8FFF9F Mint Green
+- 0BF77D Minty Green
+FFE4E1 - Misty Rose
+FFE4B5 - Moccasin
+- 9D7651 Mocha
+- 769958 Moss
+- 638B27 Mossy Green
+- 735C12 Mud
+- 60460F Mud Brown
+- 606602 Mud Green
+- 886806 Muddy Brown
+- 657432 Muddy Green
+- BFAC05 Muddy Yellow
+- 920A4E Mulberry
+- 6C7A0E Murky Green
+- BA9E88 Mushroom
+- CEB301 Mustard
+- A8B504 Mustard Green
+- D2BD0A Mustard Yellow
+- 3B719F Muted Blue
+- 5FA052 Muted Green
+- D1768F Muted Pink
+- 805B87 Muted Purple
+- 70B23F Nasty Green
+FFDEAD - Navajo White
+000080 01153E Navy
+- 001146 Navy Blue
+- 35530A Navy Green
+- 04D9FF Neon Blue
+- 0CFF0C Neon Green
+- FE019A Neon Pink
+- BC13FE Neon Purple
+- FF073A Neon Red
+- CFFF04 Neon Yellow
+- 107AB0 Nice Blue
+- 040348 Night Blue
+- 017B92 Ocean
+- 3D9973 Ocean Green
+- BF9005 Ochre
+- 5684AE Off Blue
+- 6BA353 Off Green
+- FFFFE4 Off White
+- F1F33F Off Yellow
+FDF5E6 - Old Lace
+- C77986 Old Pink
+- C87F89 Old Rose
+808000 6E750E Olive
+- 645403 Olive Brown
+6B8E23 6F7632 Olive Drab
+- C2B709 Olive Yellow
+FFA500 F97306 Orange
+- BE6400 Orange Brown
+- FF6F52 Orange Pink
+FF4500 FD411E Orange Red
+- FFAD01 Orange Yellow
+- FC824A Orangish
+- B25F03 Orangish Brown
+- F43605 Orangish Red
+DA70D6 C875C4 Orchid
+- FFF9D0 Pale
+- B8FFEB Pale Aqua
+- D0FEFE Pale Blue
+- B1916E Pale Brown
+- FDDE6C Pale Gold
+98FB98 C7FDB5 Pale Green
+- FDFDFE Pale Grey
+- EECFFE Pale Lavender
+- B1FC99 Pale Light Green
+- E4CBFF Pale Lilac
+- B1FF65 Pale Lime Green
+- FED0FC Pale Mauve
+- B9CC81 Pale Olive
+- FFE5AD Pale Peach
+- FFCFDC Pale Pink
+- B790D4 Pale Purple
+- FDC1C5 Pale Rose
+- 82CBB2 Pale Teal
+AFEEEE A5FBD5 Pale Turquoise
+- CEAEFA Pale Violet
+FFEFD5 - Papaya Whip
+- FEFCAF Parchment
+- A2BFFE Pastel Blue
+- B0FF9D Pastel Green
+- FF964F Pastel Orange
+- FFBACD Pastel Pink
+- CAA0FF Pastel Purple
+- DB5856 Pastel Red
+- FFFE71 Pastel Yellow
+- A4BF20 Pea
+- 929901 Pea Soup
+- FFB07C Peach
+FFDAB9 - Peach Puff
+- CBF85F Pear
+- 8E82FE Periwinkle
+- 8F99FB Periwinkle Blue
+- 8F8CE7 Perrywinkle
+CD853F - Peru
+- 005F6A Petrol
+- E78EA5 Pig Pink
+- 2B5D34 Pine
+- 0A481E Pine Green
+FFC0CB FF81C0 Pink
+- DB4BDA Pink Purple
+- F5054F Pink Red
+- D46A7E Pinkish
+- B17261 Pinkish Brown
+- C8ACA9 Pinkish Grey
+- FF724C Pinkish Orange
+- D648D7 Pinkish Purple
+- F10C45 Pinkish Red
+- D99B82 Pinkish Tan
+- FC86AA Pinky
+- C0FA8B Pistachio
+DDA0DD 580F41 Plum
+- 40FD14 Poison Green
+B0E0E6 B1D1FC Powder Blue
+- FFB2D0 Powder Pink
+- 0804F9 Primary Blue
+- 004577 Prussian Blue
+- A57E52 Puce
+- E17701 Pumpkin
+- 0203E2 Pure Blue
+800080 7E1E9C Purple
+- 632DE9 Purple Blue
+- 673A3F Purple Brown
+- 866F85 Purple Grey
+- E03FD8 Purple Pink
+- 990147 Purple Red
+- 94568C Purplish
+- 601EF9 Purplish Blue
+- 6B4247 Purplish Brown
+- 7A687F Purplish Grey
+- CE5DAE Purplish Pink
+- B0054B Purplish Red
+- BEAE8A Putty
+- 014600 Racing Green
+- 2CFA1F Radioactive Green
+- B00149 Raspberry
+- 9A6200 Raw Sienna
+- A75E09 Raw Umber
+663399 - Rebecca Purple
+FF0000 E50000 Red
+- 8B2E16 Red Brown
+- FD3C06 Red Orange
+- FA2A55 Red Pink
+- 820747 Red Purple
+- 9E0168 Red Violet
+- C44240 Reddish
+- 7F2B0A Reddish Brown
+- 997570 Reddish Grey
+- F8481C Reddish Orange
+- FE2C54 Reddish Pink
+- 910951 Reddish Purple
+- 6E1005 Reddy Brown
+- 021BF9 Rich Blue
+- 720058 Rich Purple
+- FE86A4 Rosa
+- CF6275 Rose
+- F7879A Rose Pink
+- BE013C Rose Red
+BC8F8F - Rosy Brown
+- F6688E Rosy Pink
+- AB1239 Rouge
+- 0C1793 Royal
+4169E1 0504AA Royal Blue
+- 4B006E Royal Purple
+- CA0147 Ruby
+- A13905 Russet
+- A83C09 Rust
+- C45508 Rust Orange
+- AA2704 Rust Red
+- CD5909 Rusty Orange
+- AF2F0D Rusty Red
+8B4513 - Saddle Brown
+- FEB209 Saffron
+- 87AE73 Sage
+- 88B378 Sage Green
+FA8072 FF796C Salmon
+- FE7B7C Salmon Pink
+- E2CA76 Sand
+- C9AE74 Sandstone
+- F1DA7A Sandy
+F4A460 C4A661 Sandy Brown
+- 5C8B15 Sap Green
+- 2138AB Sapphire
+- BE0119 Scarlet
+- 3C9992 Sea
+- 047495 Sea Blue
+2E8B57 53FCA1 Sea Green
+- 78D1B6 Seafoam Blue
+- 7AF9AB Seafoam Green
+- 18D17B Seaweed
+- 35AD6B Seaweed Green
+- 985E2B Sepia
+- 01B44C Shamrock
+- 02C14D Shamrock Green
+- FE02A2 Shocking Pink
+- 9DB92C Sick Green
+- 94B21C Sickly Green
+- D0E429 Sickly Yellow
+A0522D A9561E Sienna
+C0C0C0 C5C9C7 Silver
+- 82CAFC Sky
+87CEEB 75BBFD Sky Blue
+- 516572 Slate
+- 658D6D Slate Green
+- 9DC100 Snot Green
+FFFAFA - Snow
+- 6488EA Soft Blue
+- 6FC276 Soft Green
+- FDB0C0 Soft Pink
+- A66FB5 Soft Purple
+- 1EF876 Spearmint
+00FF7F A9F971 Spring Green
+- 0A5F38 Spruce
+- F2AB15 Squash
+- 738595 Steel
+4682B4 5A7D9A Steel Blue
+- 6F828A Steel Grey
+- ADA587 Stone
+- FCF679 Straw
+- FB2943 Strawberry
+- 0C06F7 Strong Blue
+- FF0789 Strong Pink
+- FFC512 Sunflower
+- FFDA03 Sunflower Yellow
+- FFF917 Sunny Yellow
+- 698339 Swamp
+- 748500 Swamp Green
+D2B48C D1B26F Tan
+- AB7E4C Tan Brown
+- A9BE70 Tan Green
+- FF9408 Tangerine
+- B9A281 Taupe
+- 65AB7C Tea
+008080 029386 Teal
+- 01889F Teal Blue
+- 25A36F Teal Green
+- 24BCA8 Tealish
+- 0CDC73 Tealish Green
+- CA6641 Terracotta
+D8BFD8 - Thistle
+- 7BF2DA Tiffany Blue
+FF6347 EF4026 Tomato
+- 13BBAF Topaz
+- C7AC7D Toupe
+- 61DE2A Toxic Green
+- 2A7E19 Tree Green
+- 010FCC True Blue
+- 089404 True Green
+40E0D0 06C2AC Turquoise
+- 06B1C4 Turquoise Blue
+- 04F489 Turquoise Green
+- 75B84F Turtle Green
+- 4E518B Twilight
+- 0A437A Twilight Blue
+- 2000B1 Ultramarine
+- 1805DB Ultramarine Blue
+- B26400 Umber
+- 750851 Velvet
+- 0339F8 Vibrant Blue
+- 0ADD08 Vibrant Green
+- AD03DE Vibrant Purple
+EE82EE 9A0EEA Violet
+- 510AC9 Violet Blue
+- FB5FFC Violet Pink
+- A50055 Violet Red
+- 1E9167 Viridian
+- 152EFF Vivid Blue
+- 2FEF10 Vivid Green
+- 9900FA Vivid Purple
+- 4B57DB Warm Blue
+- 964E02 Warm Brown
+- 978A84 Warm Grey
+- FB5581 Warm Pink
+- 952E8F Warm Purple
+- 0E87CC Water Blue
+- FD4659 Watermelon
+- 3AE57F Weird Green
+F5DEB3 FBDD7E Wheat
+FFFFFF FFFFFF White
+F5F5F5 - White Smoke
+- 3778BF Windows Blue
+- 80013F Wine
+- 7B0323 Wine Red
+- 20F986 Wintergreen
+- A87DC2 Wisteria
+FFFF00 FFFF14 Yellow
+- B79400 Yellow Brown
+9ACD32 C0FB2D Yellow Green
+- CB9D06 Yellow Ochre
+- FAEE66 Yellowish
+- 9B7A01 Yellowish Brown
+- B0DD16 Yellowish Green
+- FFAB0F Yellowish Orange
+- FCFC81 Yellowish Tan

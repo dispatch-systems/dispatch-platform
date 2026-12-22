@@ -1,7 +1,7 @@
 //! The Paycom collections the Timecard page queues: the roster, one day of it, or one
 //! employee's period.
 use crate::backend::TimecardStore;
-use dispatch_core::{Result, db::Store};
+use dispatch_core::{Result, accounts::Asker, db::Store};
 use dispatch_paycom::{
     self as paycom,
     timecards::{EmployeeSync, EmployeeTimecardPeriod, collection_date},
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 pub(crate) fn enqueue_timecards(
     store: &Store,
     id: &str,
-    actor: Option<&str>,
+    actor: Option<Asker<'_>>,
     key: &str,
 ) -> Result<Value> {
     store.enqueue_for(id, actor, key, paycom::PROVIDER, &json!({}))
@@ -20,7 +20,7 @@ pub(crate) fn enqueue_timecards(
 pub(crate) fn enqueue_paycom_date(
     store: &Store,
     id: &str,
-    actor: Option<&str>,
+    actor: Option<Asker<'_>>,
     key: &str,
     date: &str,
 ) -> Result<Value> {
@@ -31,7 +31,7 @@ pub(crate) fn enqueue_paycom_date(
 pub(crate) fn enqueue_employee_timecard(
     store: &Store,
     id: &str,
-    actor: Option<&str>,
+    actor: Option<Asker<'_>>,
     key: &str,
     code: &str,
     period: &EmployeeTimecardPeriod,

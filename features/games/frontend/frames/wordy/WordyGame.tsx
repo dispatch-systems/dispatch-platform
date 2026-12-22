@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Delete } from 'lucide-react';
-import type { Wordy } from '../../../api/generated/Wordy.js';
 import type { WordyMark } from '../../../api/generated/WordyMark.js';
-import { GameRefused, type GameServer } from '../../game/index.js';
-import { KEYS, LETTERS, letterMarks, typing } from './board.js';
+import type { GameServer } from '../../game/index.js';
+import { KEYS, LETTERS, letterMarks } from './board.js';
+import { useBoard } from './useBoard.js';
+import { Results } from './Results.js';
+import { Mark } from './Mark.js';
 import './wordy.css';
 
 const marked: Record<WordyMark, string> = {
@@ -12,168 +14,153 @@ const marked: Record<WordyMark, string> = {
   absent: 'not in the word',
 };
 
-const notSent = 'That guess did not go through. Try again.';
+function describe(letter: string, mark: WordyMark, best?: WordyMark) {
+  const meaning = mark === 'absent' && best !== 'absent' ? 'extra copy' : marked[mark];
+  return `${letter}, ${meaning}`;
+}
 
-export function WordyGame({ server }: { server: GameServer }) {
-  const [day, setDay] = useState<Wordy>();
-  const [typed, setTyped] = useState('');
-  const [said, setSaid] = useState('');
-  // The row the server has just marked, which shows its letters one after another.
-  const [fresh, setFresh] = useState<number>();
-  // The guess on its way to the server: its row stays as typed until the answer marks it.
-  const sending = useRef(false);
+export function WordyGame({ server, contrast }: { server: GameServer; contrast: boolean }) {
+  const { board, press, refresh } = useBoard(server);
+  const { day, typed, fresh, invalid, failed, rejected } = board;
+  const playing = day?.outcome === 'playing';
+  const number = day?.number;
+  const lastTile = useRef<HTMLSpanElement>(null);
+  const [revealed, setRevealed] = useState<string>();
+  const finishing = day?.result && fresh !== undefined ? day.day : undefined;
+  const revealing = finishing !== undefined && revealed !== finishing;
+  const showKeys = playing || revealing;
+
+  // A restored board has no fresh row. Reduced motion has no animations to wait
+  // for, and cancelling one (e.g. changing that preference) also finishes the reveal.
+  useLayoutEffect(() => {
+    if (!finishing || !revealing) return;
+    let current = true;
+    const animations = lastTile.current?.getAnimations() ?? [];
+    void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+      if (current) setRevealed(finishing);
+    });
+    return () => {
+      current = false;
+    };
+  }, [finishing, revealing]);
 
   useEffect(() => {
-    server.read<Wordy>('today').then(setDay, () => setSaid('Wordy could not load.'));
-  }, [server]);
-  // The board fell behind the day as the server keeps it: another day began, or a guess it
-  // never showed was kept. It shows the day as it stands, and the guess takes no turn.
-  const catchUp = useCallback(
-    () =>
-      server.read<Wordy>('today').then((now) => {
-        setDay(now);
-        setTyped('');
-        setSaid('');
-        setFresh(undefined);
-      }),
-    [server],
-  );
-
-  const playing = day?.outcome === 'playing';
-  const press = useCallback(
-    (key: string) => {
-      if (!day || !playing || sending.current) return;
-      if (key !== 'Enter') {
-        setSaid('');
-        setTyped((before) => typing(before, key));
-        return;
-      }
-      if (typed.length < LETTERS) return;
-      sending.current = true;
-      server
-        .send<Wordy>('guess', { word: typed, day: day.day, turn: day.guesses.length })
-        .then(
-          (next) => {
-            setDay(next);
-            setTyped('');
-            setFresh(next.guesses.length - 1);
-          },
-          (error: unknown) => {
-            const refused = error instanceof GameRefused ? error.code : '';
-            if (refused === 'wordy_moved' || refused === 'wordy_over') return catchUp();
-            setSaid(refused === 'not_a_word' ? 'Not a word' : notSent);
-          },
-        )
-        .catch(() => setSaid(notSent))
-        .finally(() => {
-          sending.current = false;
-        });
-    },
-    [catchUp, day, playing, server, typed],
-  );
+    if (number) server.puzzle(number);
+  }, [number, server]);
+  useEffect(() => {
+    if (!day?.result) return;
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [day?.result, refresh]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (!playing || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === 'Enter') {
+        if (event.target instanceof HTMLButtonElement && !event.target.closest('.wordy-keys'))
+          return;
+        event.preventDefault();
+        if (event.repeat) return;
+      }
       press(event.key);
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [press]);
+  }, [playing, press]);
 
-  if (!day) return <p className="wordy-said">{said}</p>;
+  const retry = (
+    <button type="button" onClick={refresh}>
+      Retry loading
+    </button>
+  );
+  if (!day)
+    return (
+      <div className="wordy-said" role="status">
+        {failed ? retry : 'Loading…'}
+      </div>
+    );
   const known = letterMarks(day);
+  const keys = revealing ? letterMarks({ guesses: day.guesses.slice(0, -1) }) : known;
   const rows = Array.from({ length: day.limit }, (_, row) => day.guesses[row]);
   return (
-    <main className="wordy">
-      <p
-        className={`wordy-said${playing ? '' : ` ${day.outcome}`}${
-          fresh === undefined || playing ? '' : ' fresh'
-        }`}
-        role="status"
-      >
-        {day.outcome === 'solved' ? (
-          'Solved'
-        ) : day.outcome === 'missed' ? (
-          <>
-            The word was
-            <span className="wordy-answer" role="img" aria-label={day.answer ?? ''}>
-              {[...(day.answer ?? '')].map((letter, at) => (
-                <span key={at} aria-hidden="true">
-                  {letter}
-                </span>
-              ))}
-            </span>
-          </>
-        ) : (
-          said
-        )}
-      </p>
+    <main className={showKeys ? 'wordy' : 'wordy wordy-finished'} data-contrast={contrast}>
+      {showKeys ? (
+        <div className="wordy-said" role="status">
+          {failed ? retry : invalid ? 'Not a word' : board.unsent ? 'Try again' : ''}
+        </div>
+      ) : (
+        <Results
+          day={day}
+          server={server}
+          contrast={contrast}
+          retry={failed ? refresh : undefined}
+        />
+      )}
       <div className="wordy-board">
         {rows.map((guess, row) => {
           const open = !guess && row === day.guesses.length && playing;
           const word = guess?.word ?? (open ? typed : '');
           return (
             <div
-              key={row}
-              className={`wordy-row${open && said === 'Not a word' ? ' refused' : ''}${
+              key={open ? `open-${rejected ?? 0}` : row}
+              className={`wordy-row${open && rejected ? ' refused' : ''}${
                 row === fresh ? (day.outcome === 'solved' ? ' fresh solved' : ' fresh') : ''
               }`}
             >
               {Array.from({ length: LETTERS }, (_, at) => (
                 <span
                   key={at}
+                  ref={row === fresh && at === LETTERS - 1 ? lastTile : undefined}
                   role="img"
                   className={`wordy-cell ${guess?.marks[at] ?? (word[at] ? 'typed' : '')}`}
                   aria-label={
-                    guess ? `${guess.word[at]}, ${marked[guess.marks[at]!]}` : (word[at] ?? 'empty')
+                    guess
+                      ? describe(guess.word[at]!, guess.marks[at]!, known.get(guess.word[at]!))
+                      : (word[at] ?? 'empty')
                   }
                 >
                   {word[at]}
+                  {contrast && <Mark mark={guess?.marks[at]} />}
                 </span>
               ))}
             </div>
           );
         })}
       </div>
-      <div className="wordy-keys">
-        {KEYS.map((letters, row) => (
-          <div key={letters}>
-            {row === 2 && (
-              <button
-                type="button"
-                className="wide"
-                disabled={!playing}
-                onClick={() => press('Enter')}
-              >
-                Enter
-              </button>
-            )}
-            {[...letters].map((letter) => (
-              <button
-                type="button"
-                key={letter}
-                className={known.get(letter) ?? ''}
-                disabled={!playing}
-                aria-label={known.has(letter) ? `${letter}, ${marked[known.get(letter)!]}` : letter}
-                onClick={() => press(letter)}
-              >
-                {letter}
-              </button>
-            ))}
-            {row === 2 && (
-              <button
-                type="button"
-                className="wide"
-                aria-label="Delete"
-                disabled={!playing}
-                onClick={() => press('Backspace')}
-              >
-                <Delete size={18} />
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
+      {showKeys && (
+        <div className="wordy-keys" inert={revealing}>
+          {KEYS.map((letters, row) => (
+            <div key={letters}>
+              {row === 2 && (
+                <button type="button" className="wide" onClick={() => press('Enter')}>
+                  Enter
+                </button>
+              )}
+              {[...letters].map((letter) => (
+                <button
+                  type="button"
+                  key={letter}
+                  className={keys.get(letter) ?? ''}
+                  aria-label={keys.has(letter) ? `${letter}, ${marked[keys.get(letter)!]}` : letter}
+                  onClick={() => press(letter)}
+                >
+                  {letter}
+                  {contrast && <Mark mark={keys.get(letter)} />}
+                </button>
+              ))}
+              {row === 2 && (
+                <button
+                  type="button"
+                  className="wide"
+                  aria-label="Delete"
+                  onClick={() => press('Backspace')}
+                >
+                  <Delete size={18} />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </main>
   );
 }

@@ -3,8 +3,8 @@
 /**
  * A player's standing over every day they have played.
  */
-export type WordyStanding = {
+export type GameStanding = {
 /**
- * The days in a row they have solved, up to today or yesterday.
+ * The days in a row they have completed, up to today or yesterday.
  */
 streak: number, bestStreak: number, played: number, points: number, };
