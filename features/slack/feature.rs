@@ -45,7 +45,7 @@ pub mod kit {
     pub use crate::backend::members::member;
     pub use crate::backend::slack::Bytestream;
     pub use crate::backend::storage::{members::Member, workspaces::Workspace};
-    pub use crate::backend::work::{Queue, dsps, due, failed, pass, retried};
+    pub use crate::backend::work::{Queue, dsps, due, failed, pass, retried, try_item};
 }
 /// What a dependant's tests use of Slack, behind its `testing` feature: connecting one of a
 /// DSP's fixture workspaces, reading its members, switching an integration there, what the bot
@@ -217,6 +217,7 @@ pub const FEATURE: Feature = Feature {
     deleting: Deleting {
         revoke: Some(backend::connection::revoke),
         forget: Some(backend::storage::workspaces::forget_dsp),
+        forgotten: Some(|_, dsp| backend::bot::pacing::forgotten(dsp)),
         ..Deleting::NONE
     },
     ..feature("slack")

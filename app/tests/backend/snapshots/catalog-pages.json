@@ -175,6 +175,14 @@
       "requires": ["shifts"],
       "default": false,
       "mandatory": false
+    },
+    {
+      "id": "games",
+      "label": "Games",
+      "permissions": ["games.play"],
+      "requires": [],
+      "default": false,
+      "mandatory": false
     }
   ],
   "subfeatures": [
@@ -261,6 +269,7 @@
     "cjf87gqd_hr_line",
     "cjf87gqd_legacy_tracker",
     "shifts",
+    "games",
     "timecard.daily",
     "timecard.meal_breaks",
     "timecard.employees",

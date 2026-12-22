@@ -54,6 +54,11 @@ test('owner diagnostics shows pending mail, a failed delivery, and later recover
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/');
   await expect(page).toHaveTitle('Dispatch');
+  // The page's sign-in stands for the account's first since sign-in notices began, so the
+  // only mail is the invitation this test follows.
+  f.database('data/platform/accounts.sqlite', (db) =>
+    db.prepare('UPDATE users SET browser_notices_at=NULL').run(),
+  );
   await signIn(page);
   await page.getByRole('link', { name: 'Diagnostics', exact: true }).click();
   await page.getByRole('tab', { name: /^Email/ }).click();

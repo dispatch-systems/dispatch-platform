@@ -7,7 +7,7 @@ import { useHashQuery } from '../../../core/shell/frontend/runtime/navigation.js
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
 import { DataState, Empty, Header, Tabs } from '../../../core/shell/frontend/ui/index.js';
-import { saveAutomation, useAutomations } from '../api/client.js';
+import { switchAutomation, useAutomations } from '../api/client.js';
 import type { Automation } from '../api/index.js';
 import { AutomationList } from './AutomationList.js';
 import { Editor } from './Editor.js';
@@ -40,11 +40,10 @@ function Heading({
 }
 
 export function AutomationsPage({ view }: { view: DspView }) {
-  const { data, error, refresh } = useAutomations();
   const [at, setAt] = useHashQuery(showing);
-  // A switch shows where it was put at once, until the list is read again.
-  const [switched, setSwitched] = useState<Record<string, boolean>>({});
-  useEffect(() => setSwitched({}), [data]);
+  const { data, current, error, refresh } = useAutomations(at.view === 'edit' ? at.id : undefined);
+  // A switch shows where it was last put at once, until that is saved.
+  const [switched, setSwitched] = useState<Record<string, { enabled: boolean }>>({});
   const manages = can(view, 'automations.manage');
   const zone = view.dsp.timezone;
   // The editor open is asked before the page shows something else, or the address moves on.
@@ -55,17 +54,22 @@ export function AutomationsPage({ view }: { view: DspView }) {
     show(next);
     setAt(next);
   };
+  const ran = (id: string) => {
+    refresh();
+    move({ view: 'history', id });
+  };
   const go = (next: Showing) => leaving(guards, () => move(next));
   const back = () => go({ view: 'list' });
   const toggle = useAction(async (automation: Automation, enabled: boolean) => {
-    setSwitched((before) => ({ ...before, [automation.id]: enabled }));
+    const put = { enabled };
+    setSwitched((before) => ({ ...before, [automation.id]: put }));
     try {
-      const { sendAt, backups, phone, message } = automation;
-      await saveAutomation(automation.id, { enabled, sendAt, backups, phone, message });
-      refresh();
-    } catch (failure) {
-      setSwitched(({ [automation.id]: _, ...rest }) => rest);
-      throw failure;
+      await switchAutomation(automation.id, enabled);
+    } finally {
+      setSwitched((now) => {
+        const { [automation.id]: last, ...rest } = now;
+        return last === put ? rest : now;
+      });
     }
   });
   return (
@@ -74,7 +78,7 @@ export function AutomationsPage({ view }: { view: DspView }) {
         {(overview) => {
           const automations = overview.automations.map((each) => ({
             ...each,
-            enabled: switched[each.id] ?? each.enabled,
+            ...switched[each.id],
           }));
           const template = (id: string) => overview.templates.find((each) => each.id === id);
           if (at.view === 'templates' && manages) {
@@ -94,13 +98,14 @@ export function AutomationsPage({ view }: { view: DspView }) {
               <Editor
                 key={made.id}
                 template={made}
-                phones={overview.phones}
+                overview={overview}
                 heading={(actions) => (
                   <Heading title={made.name} onBack={() => go({ view: 'templates' })}>
                     {actions}
                   </Heading>
                 )}
-                onSaved={refresh}
+                refreshOverview={refresh}
+                onRun={ran}
                 onDone={() => move({ view: 'list' })}
               />
             );
@@ -124,11 +129,13 @@ export function AutomationsPage({ view }: { view: DspView }) {
                 />
               </div>
             );
-            return at.view === 'edit' && manages ? (
+            const edits = at.view === 'edit' && manages;
+            // An editor keeps what it opens with, so it opens only on the automation as it is now.
+            return edits && current ? (
               <Editor
                 key={open.id}
                 template={from}
-                phones={overview.phones}
+                overview={overview}
                 automation={open}
                 heading={(actions) => (
                   <>
@@ -138,14 +145,21 @@ export function AutomationsPage({ view }: { view: DspView }) {
                     {tabs}
                   </>
                 )}
-                onSaved={refresh}
+                refreshOverview={refresh}
+                onRun={ran}
                 onDone={() => move({ view: 'list' })}
               />
             ) : (
               <>
                 <Heading title={open.name} onBack={back} />
                 {tabs}
-                <History id={open.id} zone={zone} />
+                {edits ? (
+                  <DataState data={undefined} failed={Boolean(error)} retry={refresh}>
+                    {() => null}
+                  </DataState>
+                ) : (
+                  <History id={open.id} zone={zone} />
+                )}
               </>
             );
           }
@@ -172,6 +186,7 @@ export function AutomationsPage({ view }: { view: DspView }) {
                   manages={manages}
                   onToggle={(automation, enabled) => void toggle.run(automation, enabled)}
                   onOpen={go}
+                  onRun={ran}
                 />
               )}
             </>

@@ -182,7 +182,7 @@ fn connect(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
 }
 async fn finish(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
-    let c = state.run(move |db| access.authorize(db, &asked)).await?;
+    let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.body, &["state", "code"])?;
     let sign_in = v::text(&input.body, "state", 40, 200)?.to_owned();
     let code = v::text(&input.body, "code", 1, 2048)?.to_owned();
@@ -195,28 +195,28 @@ fn rename(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
 }
 async fn disconnect(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
-    let c = state.run(move |db| access.authorize(db, &asked)).await?;
+    let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.body, &[])?;
     let team = team(input.param("team"))?;
     Reply::of(&connection::disconnect(&state, c, access, team).await?)
 }
 async fn list_channels(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
-    let c = state.run(move |db| access.authorize(db, &asked)).await?;
+    let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.query, &[])?;
     let team = team(input.param("team"))?;
     Reply::of(&channels::list(&state, &c, &team).await?)
 }
 async fn join_channel(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
-    let c = state.run(move |db| access.authorize(db, &asked)).await?;
+    let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.body, &[])?;
     let (team, channel) = (team(input.param("team"))?, channel(input.param("channel"))?);
     Reply::of(&channels::join(&state, c, access, team, channel).await?)
 }
 async fn leave_channel(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
-    let c = state.run(move |db| access.authorize(db, &asked)).await?;
+    let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.body, &[])?;
     let (team, channel) = (team(input.param("team"))?, channel(input.param("channel"))?);
     Reply::of(&channels::leave(&state, c, access, team, channel).await?)

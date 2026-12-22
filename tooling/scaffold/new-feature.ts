@@ -195,16 +195,11 @@ function featureValues(root: string, argv: string[], adding = false) {
       `${name} is taken: features, collectors and core's parts each own their name`,
     );
 
-  // A piece added to a feature takes the icon it shows already, on a page or its switch.
+  // A piece added to a feature takes the icon it shows already, on a page or as its own.
   const manifestFile = `${dir}/frontend/feature.ts`;
   const manifest = adding && exists(root, manifestFile) ? read(root, manifestFile) : '';
-  const slotsFile = `${dir}/frontend/platform-slots.ts`;
-  const shows = (text: string) => /\bicon: ([A-Z]\w*)\b/.exec(text)?.[1];
   const icon =
-    args.options.get('icon') ??
-    shows(manifest) ??
-    (adding && exists(root, slotsFile) ? shows(read(root, slotsFile)) : undefined) ??
-    'LayoutGrid';
+    args.options.get('icon') ?? /\bicon: ([A-Z]\w*)\b/.exec(manifest)?.[1] ?? 'LayoutGrid';
   if (args.options.has('icon') && !isIcon(icon))
     throw new UsageError(
       `--icon names a lucide-react icon, as Truck or ClipboardList: ${icon} is none`,
@@ -466,7 +461,7 @@ function featureValues(root: string, argv: string[], adding = false) {
 
   // Settings draws its sections itself, from what its backend declares: no screen of its own.
   const screens = page || Boolean(host) || connection || sidebar;
-  // A switch shows on the DSPs page with its icon, which the frontend's platform slots give.
+  // A switch shows on the DSPs page with its icon, which the frontend's manifest gives.
   const frontend = screens || switched || widget;
   // With no switch to show, a mandatory feature is only what its pieces make it.
   if (!api && !frontend && !database && !keeps && !contract && !settings)
@@ -479,13 +474,13 @@ function featureValues(root: string, argv: string[], adding = false) {
       '--keeps says what its collection collects in frontend/, which needs a switch or a ' +
         'screen: add --page, or leave out --mandatory',
     );
-  // Its page of Settings shows the icon of the page its switch gates, or else its manifest's,
-  // which a feature with settings gives when it has no such page.
+  // Its switch and its page of Settings show the icon of the page its switch gates, or else its
+  // manifest's own, which a feature with a switch or settings gives when it has no such page.
   const pageIcon =
     (page && switched) ||
     (new RegExp(`\\bfeature: '${name}'`).test(manifest) && /\bicon: /.test(manifest)) ||
     /^ {2}icon: /m.test(manifest);
-  const settingsIcon = settings && (frontend || Boolean(manifest)) && !pageIcon;
+  const ownIcon = (switched || settings) && (frontend || Boolean(manifest)) && !pageIcon;
   // A page's id as a key of DspPages.
   const key = (id: string) => (/^[A-Za-z_$][\w$]*$/.test(id) ? id : `'${id}'`);
   const values: Values = {
@@ -571,9 +566,8 @@ function featureValues(root: string, argv: string[], adding = false) {
     testCollectors: used.map((collector) => `&${identOf(collector)}::COLLECTOR`).join(', '),
     frontend,
     screens,
-    platformSlots: switched,
-    settingsIcon,
-    iconImport: page || settingsIcon || sidebar || widget,
+    ownIcon,
+    iconImport: page || ownIcon || sidebar || widget,
     canImport: permission && (page || sidebar || widget),
     page,
     tab: Boolean(host),
@@ -668,11 +662,7 @@ function pieces(values: Values): [boolean, string, string][] {
     [Boolean(values.contract), 'contract/contract.rs', 'contract/contract.rs'],
     [Boolean(values.contract), 'backend/exposed.rs', 'backend/exposed.rs'],
     [Boolean(values.contract), 'tests/backend/exposed.rs', 'tests/backend/exposed.rs'],
-    [
-      (values.frontend || values.settingsIcon) as boolean,
-      'frontend/feature.ts',
-      'frontend/feature.ts',
-    ],
+    [(values.frontend || values.ownIcon) as boolean, 'frontend/feature.ts', 'frontend/feature.ts'],
     // What its collection collects, which Settings' Collectors page shows under it.
     [values.keeps as boolean, 'frontend/collected.ts', 'frontend/collected.ts'],
     [(values.page || values.sidebar) as boolean, 'frontend/index.ts', 'frontend/index.ts'],
@@ -690,7 +680,6 @@ function pieces(values: Values): [boolean, string, string][] {
       'tests/browser/widget.spec.ts',
       `tests/browser/${values.widgetSlug as string}-widget.spec.ts`,
     ],
-    [values.platformSlots as boolean, 'frontend/platform-slots.ts', 'frontend/platform-slots.ts'],
     // A browser test only for a screen of its own.
     [values.screens as boolean, 'tests/browser/browser.spec.ts', `tests/browser/${slug}.spec.ts`],
   ];

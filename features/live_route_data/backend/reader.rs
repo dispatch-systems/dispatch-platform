@@ -148,8 +148,8 @@ impl Held {
         });
         let fallback = if let Some(handed) = native {
             let fallback = match handed.native.read(&handed.scope, request.mode, check).await {
-                Ok(capture) => match capture.validate(request) {
-                    Ok(()) => {
+                Ok(capture) => match capture.checked(request).await {
+                    Ok(capture) => {
                         self.ladder.read_natively();
                         let revision = handed.revision;
                         return Ok(Ok(Read {
@@ -215,8 +215,8 @@ impl Held {
         });
         let handed = self.native.as_mut().expect("installed native reader");
         let fallback = match handed.native.read(&handed.scope, request.mode, check).await {
-            Ok(capture) => match capture.validate(request) {
-                Ok(()) => {
+            Ok(capture) => match capture.checked(request).await {
+                Ok(capture) => {
                     self.ladder.browsed();
                     return Ok(Ok(Read {
                         capture,

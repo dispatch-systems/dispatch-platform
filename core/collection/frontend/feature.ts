@@ -72,4 +72,5 @@ export const feature: FrontendFeature = {
       return !write.endsWith('/preview') && begins(url, collectorsRead);
     },
   },
+  replies: () => import('../api/runtime.js'),
 };

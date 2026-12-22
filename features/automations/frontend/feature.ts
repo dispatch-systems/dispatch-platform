@@ -1,8 +1,9 @@
 import { createElement, lazy } from 'react';
 import { Zap } from 'lucide-react';
+import { begins } from '../../../core/shell/frontend/runtime/data-policy.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import type { FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
-import { automationsUrl } from '../api/client.js';
+import { automationsUrl } from '../api/urls.js';
 
 // Automations's frontend manifest, loaded up front: it stays small and loads the rest lazily.
 
@@ -35,6 +36,11 @@ export const feature: FrontendFeature = {
       },
     },
   ],
-  // Its switch's icon on the DSPs page.
+  // How its events read in the audit log.
   platformSlots: () => import('./platform-slots.js'),
+  // Each of its writes changes its own reads alone.
+  cache: {
+    write: (write, url) =>
+      begins(write, automationsUrl) ? begins(url, automationsUrl) : undefined,
+  },
 };

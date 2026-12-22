@@ -4,6 +4,8 @@ use super::*;
 #[test]
 fn a_message_is_written_with_each_word_it_knows_and_a_time_as_a_clock_shows_it() {
     let words = Words {
+        week_dates: String::new(),
+        weekly_schedule: String::new(),
         first_name: first_name("Aisha Bello"),
         day: day_name(jiff::civil::date(2026, 12, 10)),
         shift_start: time_of_day(620),

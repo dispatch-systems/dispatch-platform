@@ -1,7 +1,7 @@
 use super::{api::types::SupportMessage, authorize, jobs, notifications, tickets};
 use crate::{
     Result,
-    accounts::Auth,
+    accounts::{Auth, api::types::PLATFORM_SUPPORT},
     db::{FromRow, Row, Store, now, s},
     ensure,
     foundation::crypto,
@@ -59,7 +59,13 @@ pub fn reply(db: &Store, auth: &Auth, ticket: &str, body: &str, target: &str) ->
         } else {
             "reporter"
         };
-        let message = add(db, ticket, &auth.user.name(), role, body.trim(), private)?;
+        // Whoever reported it at a DSP hears from Platform support, never a platform owner by name.
+        let author = if role == "owner" && !private {
+            PLATFORM_SUPPORT.to_owned()
+        } else {
+            auth.user.name()
+        };
+        let message = add(db, ticket, &author, role, body.trim(), private)?;
         let version = row["proposal_version"].as_u64().unwrap_or(0) as u32;
         if private {
             ensure(

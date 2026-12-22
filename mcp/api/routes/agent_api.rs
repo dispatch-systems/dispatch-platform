@@ -46,12 +46,16 @@ pub fn routes() -> Vec<Route> {
 fn keys(db: &Store, owner: &User, _: &Input) -> Result<Reply> {
     Reply::of(&db.agent_keys(&Kept::of(owner.state).usage.last())?)
 }
+// A key acts for the platform owner long after the request that made it, so making or
+// changing one asks them to have verified who they are recently, as a stolen session can't.
 fn create(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
     let request = AgentKeyRequest::parse(&input.body)?;
+    db.ensure_recent(owner)?;
     Reply::of(&db.create_agent_key(owner.actor(), &request)?)
 }
 fn update(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
     let request = AgentKeyRequest::parse(&input.body)?;
+    db.ensure_recent(owner)?;
     Reply::of(&db.update_agent_key(owner.actor(), input.param("id"), &request)?)
 }
 fn revoke(db: &Store, owner: &User, input: &Input) -> Result<Reply> {

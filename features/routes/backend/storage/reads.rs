@@ -94,7 +94,8 @@ pub(super) fn route_itinerary(
     else {
         return Ok(None);
     };
-    // An old day whose task rows were let go has them in its itinerary's stored response.
+    // A day stored without its delivered and picked-up task rows has every task in its
+    // itinerary's stored response. One an earlier release stored with every row reads them.
     let pruned = db.count(
         "SELECT tasks_pruned FROM route_publications WHERE id=?",
         [&publication_id],
@@ -199,7 +200,7 @@ pub(super) fn route_package(store: &Store, id: &str, tracking: &str) -> Result<R
          WHERE t.tracking_id=? ORDER BY t.day DESC,t.executed_at,t.task_id LIMIT ?",
         params![tracking, MOST_EVENTS],
     )?;
-    // On an old day whose delivered and picked-up task rows were let go, the rows it kept are
+    // On a day stored without its delivered and picked-up task rows, the rows it has are
     // read above, and the rest of the package is in the responses of the itineraries that
     // day's lookup names for it: each task once, whichever way it was read.
     let old = db.all(
@@ -273,15 +274,12 @@ const ITINERARY_SELECT: &str = "SELECT i.itinerary_id,i.transporter_id,i.driver_
     FROM itineraries i JOIN driver_days d ON d.publication_id=i.publication_id AND d.itinerary_id=i.itinerary_id";
 /// The events a package's history answers with at most, newest first.
 const MOST_EVENTS: i64 = 500;
-/// An itinerary's tasks as its rows had them, read from its stored response: for a day whose
-/// task rows were let go. Each as a row of `tasks` joined to its address, in the rows' order,
-/// with the itinerary's day and driver; a task both on the route and removed from it is the
-/// one on the route, as its rows kept it. None for an itinerary the day holds no response of.
-pub(in crate::backend) fn stored_tasks(
-    db: &Db,
-    publication_id: &str,
-    itinerary_id: &str,
-) -> Result<Vec<Value>> {
+/// An itinerary's tasks as rows would have them, read from its stored response: for a day
+/// stored without its delivered and picked-up task rows. Each as a row of `tasks` joined to
+/// its address, in the rows' order, with the itinerary's day and driver; a task both on the
+/// route and removed from it is the one on the route, as rows keep it. None for an itinerary
+/// the day holds no response of.
+fn stored_tasks(db: &Db, publication_id: &str, itinerary_id: &str) -> Result<Vec<Value>> {
     let Some(publication) = db.one(
         "SELECT * FROM route_publications WHERE id=?",
         [publication_id],
@@ -304,9 +302,6 @@ pub(in crate::backend) fn stored_tasks(
             continue;
         }
         let mut row = serde_json::to_value(task)?;
-        // As its row reads them: a row keeps its events as JSON text, and a time of nine
-        // places read back from that text can be the number beside the one first read.
-        row["events"] = serde_json::from_str(&task.events.to_string())?;
         row["task_id"] = json!(task.id);
         row["active"] = json!(active);
         row["day"] = publication["day"].clone();

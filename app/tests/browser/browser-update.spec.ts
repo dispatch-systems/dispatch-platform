@@ -63,6 +63,8 @@ test('reload preserves DSP, meal tab, selected date and search on mobile', async
     'aria-selected',
     'true',
   );
+  // The tab's own page commits after its strip, under the same frozen clock.
+  await clockVisible(page, page.getByRole('textbox', { name: 'Paycom date' }));
   await expectDate(page, '2026-09-15');
   await expect(page.getByLabel('Search meal break employees')).toHaveValue('Avery');
   await expect

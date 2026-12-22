@@ -230,7 +230,7 @@ pub fn assets(
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .as_bytes();
-        let hashed = ["js", "css", "svg", "glb", "png"].contains(&extension)
+        let hashed = ["js", "css", "svg", "glb", "png", "ttf", "woff2"].contains(&extension)
             && stem.len() > 9
             && stem[stem.len() - 9] == b'-'
             && stem[stem.len() - 8..]
@@ -244,6 +244,7 @@ pub fn assets(
             "png" => "image/png",
             "glb" => "model/gltf-binary",
             "woff2" => "font/woff2",
+            "ttf" => "font/ttf",
             "webmanifest" => "application/manifest+json",
             _ => "application/octet-stream",
         };

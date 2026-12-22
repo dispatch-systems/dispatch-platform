@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { SlidersHorizontal, SquarePen } from 'lucide-react';
 import type { DspView } from '../../../../core/accounts/api/index.js';
-import type { Conversation, Group } from '../../api/index.js';
+import type { Communications, Conversation, Group } from '../../api/index.js';
 import { markGroupDone } from '../../api/client.js';
 import { finishSlack } from '../../../slack/api/client.js';
 import { useSlackReturn } from '../../../slack/frontend/index.js';
@@ -16,7 +16,14 @@ import { settingsPage } from '../../../../core/shell/frontend/runtime/slots.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
 import { dockAt, pageLook, Shown, useDisplay } from '../display/display.js';
 import { nextWaiting, rows, waitingIn } from '../inbox/inbox.js';
-import { lists, openingSection, sectionNamed, SECTIONS, type Section } from '../inbox/sections.js';
+import {
+  lists,
+  mixes,
+  openingSection,
+  sectionNamed,
+  SECTIONS,
+  type Section,
+} from '../inbox/sections.js';
 import { routeGroups, routeRows, rowTarget } from '../todays-routes/todays-routes.js';
 import { draftsOf } from '../conversations/drafts.js';
 import { memberTarget } from '../slack/members.js';
@@ -88,31 +95,32 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
   const [chosenView, chooseView] = useRemembered('routes-view', remembered, user);
   // The day Recents' Previous days were shown on, as they stay shown until it ends.
   const [previousOn, showPreviousOn] = useRemembered('previous-days', remembered, user);
-  // Of the workspace chosen while a section of workspaces is chosen, as Slack is; else of every one,
-  // as Recents lists them.
-  const ofWorkspace = SECTIONS.some((each) => each.id === chosenSection && each.workspaces);
+  // The sections the DSP has, and of them the one shown: the one chosen, else the one the page
+  // opened on, the first with conversations as the DSP's list first reads, where it stays while
+  // it's open, though another gains some; with none, Slack's, empty until it's connected.
+  const openedOn = useRef<{ dsp: string; section?: Section }>(undefined);
+  const shownOf = (read: Communications | undefined) => {
+    const sections: Section[] = SECTIONS.filter((each) => read && each.offered(read)).map(
+      (each) => each.id,
+    );
+    if (read && openedOn.current?.dsp !== view.dsp.id)
+      openedOn.current = { dsp: view.dsp.id, section: openingSection(sections, read) };
+    const section =
+      sections.find((each) => each === chosenSection) ??
+      sections.find((each) => each === openedOn.current?.section) ??
+      sections[0] ??
+      'slack';
+    return { sections, section };
+  };
+  // Of the workspace chosen while a section of workspaces shows, as Slack is; else of every one.
   const { inbox, team, changed, error, refresh, show, showGroup, readOlder, olderFailed } =
-    useInbox(ofWorkspace ? chosen : undefined);
+    useInbox(chosen, (read) => sectionNamed(shownOf(read).section).workspaces);
   // The conversations read, kept so each opens at once once read, and read before they're opened.
   const reads = useConversationReads(view.dsp.id, changed, timeZone);
   const warm = useCallback((id: string) => reads.warm(id), [reads]);
-  // The sections the DSP has, the one chosen shown, else the one the page opened on; with none,
-  // Slack's, empty until it's connected.
   const texting = Boolean(inbox?.texting);
   const hasPhone = Boolean(inbox?.phones.length);
-  const sections: Section[] = SECTIONS.filter((each) => inbox && each.offered(inbox)).map(
-    (each) => each.id,
-  );
-  // With none chosen, the page opens on the first section with conversations, as the DSP's list
-  // first reads, and stays there while it's open, though another gains some.
-  const openedOn = useRef<{ dsp: string; section?: Section }>(undefined);
-  if (inbox && openedOn.current?.dsp !== view.dsp.id)
-    openedOn.current = { dsp: view.dsp.id, section: openingSection(sections, inbox) };
-  const section =
-    sections.find((each) => each === chosenSection) ??
-    sections.find((each) => each === openedOn.current?.section) ??
-    sections[0] ??
-    'slack';
+  const { sections, section } = shownOf(inbox);
   const model = sectionNamed(section);
   const shows = VIEWS[section];
   // Read while Today's Routes or Recents, which lists its conversations, shows.
@@ -194,7 +202,7 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
   // is chosen, and as the page widens to show both, but none Previous days hides; on the board,
   // nothing.
   const firstShown =
-    model.everything && !previousDays
+    mixes(section) && !previousDays
       ? shownRows.find((each) => !beforeToday(each.row, { timeZone, now }))
       : shownRows[0];
   const first = shows.first ? shows.first(routeList) : firstShown?.row;
@@ -229,12 +237,26 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
   // updated.
   const updating =
     manages && model.workspaces ? (inbox?.workspaces.filter((each) => each.needsUpdate) ?? []) : [];
-  const done = useAction(async (conversation: Conversation) =>
+  // Done on a row shows it done at once, as Done in what's open does, and as the server had it
+  // once that's saved. One that fails has the list read afresh, as the server has it.
+  const marking = useAction(async (conversation: Conversation) =>
     show(await line.texting.markDone(conversation.id, conversation.last)),
   );
-  const doneGroup = useAction(async (listed: Group) =>
+  const done = (conversation: Conversation) => {
+    show({ ...conversation, state: 'done', waitingSince: null });
+    void marking.run(conversation).then((saved) => {
+      if (!saved) refresh();
+    });
+  };
+  const markingGroup = useAction(async (listed: Group) =>
     showGroup(await markGroupDone(listed.id, listed.last)),
   );
+  const doneGroup = (listed: Group) => {
+    showGroup({ ...listed, state: 'done', waitingSince: null });
+    void markingGroup.run(listed).then((saved) => {
+      if (!saved) refresh();
+    });
+  };
   // Slack is Dispatch Phone's own line's to connect.
   const connect =
     own(line) && manages && inbox?.workspaces.length === 0 && inbox.phones.length === 0;
@@ -255,6 +277,13 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
   };
   // The DSP's phones offline: in the heading, or on a phone, a line of their own under it.
   const offline = <PhonesOffline phones={inbox?.phones ?? []} now={now} />;
+  // New message: in the heading, or on a phone, over the list's corner, in a thumb's reach.
+  const compose = (working.length > 0 || hasPhone) && (
+    <button className="primary compose" aria-label="New message" onClick={() => setComposing(true)}>
+      <SquarePen size={16} />
+      <span>New message</span>
+    </button>
+  );
   return (
     <div
       ref={page}
@@ -278,16 +307,7 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
               </button>
             )}
             {working.length > 0 && <CopyChatLink workspaces={working} />}
-            {(working.length > 0 || hasPhone) && (
-              <button
-                className="primary"
-                aria-label="New message"
-                onClick={() => setComposing(true)}
-              >
-                <SquarePen size={16} />
-                <span>New message</span>
-              </button>
-            )}
+            {layout !== 'phone' && compose}
           </Header>
           {layout === 'phone' && offline}
           <ErrorBox message={error} />
@@ -344,8 +364,8 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
                 select={select}
                 warm={warm}
                 openGroup={openGroup}
-                done={(conversation) => void done.run(conversation)}
-                doneGroup={(listed) => void doneGroup.run(listed)}
+                done={done}
+                doneGroup={doneGroup}
               />
               {pane.kind === 'draft' ? (
                 <GroupDraft
@@ -417,6 +437,7 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
               )}
             </div>
           )}
+          {layout === 'phone' && !reading && compose}
         </div>
         {updating.length > 0 && (
           <UpdateSlack

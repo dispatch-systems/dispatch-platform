@@ -346,7 +346,7 @@ async fn another_lines_page_goes_on_with_dispatch_phone_off_and_is_refused_once_
         let (state, dsp, me, context) = (
             state.clone(),
             dsp.clone(),
-            c.auth.user.id.clone(),
+            c.acting.id.clone(),
             context.clone(),
         );
         let read = Arc::new(tokio::sync::Notify::new());

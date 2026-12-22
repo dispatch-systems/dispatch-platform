@@ -151,7 +151,7 @@ declare module './installed.js' {
     sidebars?: readonly Sidebar[];
     /**
      * Its icon where none of its pages shows one, as for its page of Settings when it has no
-     * page in the sidebar.
+     * page in the sidebar, and for its switch on the DSPs page.
      */
     icon?: LucideIcon;
     /**

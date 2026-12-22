@@ -356,6 +356,9 @@ fn request(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
 fn approve(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
     let browser = this_browser(owner, input)?;
     let approval = OAuthApproval::parse(&input.body)?;
+    // An app keeps its access until revoked, so approving one asks for a recent verification,
+    // as making a key does.
+    db.ensure_recent(owner)?;
     let redirect = db.approve_oauth(owner.actor(), input.param("id"), &approval, browser)?;
     Ok(Reply::of(&redirect)?.cookie(forget_browser(owner, input)))
 }

@@ -34,7 +34,7 @@ pub fn overview(db: &Store, c: &Context) -> Result<DocumentsOverview> {
     // Each member picks from Google Drive as themselves: where the folder is shared with them.
     let picking = me
         .as_ref()
-        .map_or_else(|| c.auth.user.email.clone(), |mine| mine.email.clone());
+        .map_or_else(|| c.acting.email.clone(), |mine| mine.email.clone());
     let picker = match (&found, Google::of(&db.config)) {
         (Some(found), Ok(google)) => picker::setup(&google, found, picking)?,
         _ => None,

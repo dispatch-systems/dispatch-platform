@@ -1,6 +1,12 @@
 import type { Locator } from '@playwright/test';
 import type { BetaMember, DspBetaTesters } from '../../../core/platform_owner/api/index.js';
-import { test, expect, login, openDsp } from '../../../core/shell/tests/support/fixtures.js';
+import {
+  test,
+  expect,
+  atHome,
+  login,
+  openDsp,
+} from '../../../core/shell/tests/support/fixtures.js';
 
 // A feature's row in the Features tab's list, which opens its panel.
 const item = (pane: Locator, name: string) =>
@@ -138,6 +144,7 @@ test('a feature switched back on brings its parts as they were, and a part the c
   const context = await browser.newContext();
   const member = await context.newPage();
   await login(member, 'member@dispatch.test');
+  await atHome(member);
   await expect(member.getByRole('link', { name: 'Timecard', exact: true })).toHaveCount(0);
 
   // Switched back on, the feature brings its parts back as they were.

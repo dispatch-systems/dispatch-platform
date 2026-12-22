@@ -101,7 +101,7 @@ fn collect(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     } else {
         2
     };
-    let job = db.enqueue_dvic(c.dsp_id(), Some(c.actor()), key, week, weeks, viewing)?;
+    let job = db.enqueue_dvic(c.dsp_id(), Some(c.asker()), key, week, weeks, viewing)?;
     db.audit(
         Some(c.actor()),
         Some(c.dsp_id()),

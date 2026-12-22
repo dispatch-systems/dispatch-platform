@@ -1,9 +1,9 @@
 //! How deep a change's review goes, from the paths it changes: none for documentation and tests
-//! alone, one pass for the rest, and a security review beside it for what a missed bug costs
-//! most in; and what commits after a pass still need.
+//! alone, and one pass for the rest, named sensitive for what a missed bug costs most in; and
+//! what commits after a pass still need.
 use std::fmt;
 
-/// Ordered from the least review to the most.
+/// Ordered from what a missed bug costs least to most.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
@@ -13,8 +13,7 @@ pub enum Tier {
     Light,
     /// One pass, and another only for what fixing an Important finding changed.
     Standard,
-    /// A security review beside the first pass, and beside a later one that reads something
-    /// sensitive or follows a security finding's fix.
+    /// Reviewed as Standard, for what a missed bug costs most in, with why.
     Sensitive,
 }
 impl Tier {
@@ -168,7 +167,7 @@ pub enum Later {
     Pass,
 }
 
-/// What a pass's reviewers haven't read needs, from the files `changed` since, whatever their
+/// What a pass's reviewer hasn't read needs, from the files `changed` since, whatever their
 /// size: a change's size sets its tier once, at its first pass. A test or a README on a
 /// sensitive path is read as part of the change.
 pub fn later(changed: &[Changed]) -> Later {

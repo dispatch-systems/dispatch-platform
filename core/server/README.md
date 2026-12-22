@@ -22,6 +22,20 @@ one. Flatten its two registrations into the owner's routes: both share the handl
 gate, upload limit and write policy, and each parses its own path and parameters. Keep both in
 the route inventory while clients use either address.
 
+`route::frames("/api/dsp/<feature>/frames/{frame}", access, FRAMES)` serves a feature's frames:
+each a page of its own at the dashboard's address, which one of the feature's dashboard pages
+shows in an `<iframe>` (`core/shell/frontend/runtime/Frame.tsx`). A `Frame` names its entry,
+`<feature>.<name>`, whose script the build makes from
+`features/<feature>/frontend/frames/<name>/frame.tsx` (`tooling/build/frames.ts`), and its
+page answers under a Content-Security-Policy of its own: the dashboard's own address only,
+plus what the frame's `allows` adds to a directive that may be added to. Only these answers
+may be framed, and only by this address; every other answer refuses a frame. The page is
+served to whoever `access` admits, the view named in its address, since a frame's request
+carries no header. A frame is at the dashboard's address, so what it runs acts as the member
+does: it runs the platform's own code alone, and `allows` adds no code from another address.
+What it needs of the server it asks of the page that shows it
+(`core/shell/frontend/runtime/frames.ts`).
+
 The built dashboard is served from memory, loaded as the server starts: its page at `/`, its
 files at `/assets/`, and at `/service-worker.js` the worker that shows what the server pushes to a
 browser, at the root so it serves every page of its address.

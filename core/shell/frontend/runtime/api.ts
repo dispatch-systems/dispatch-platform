@@ -48,6 +48,7 @@ const labels: Record<string, string> = {
   invalid_authenticator_code: 'That authenticator code is invalid, expired, or already used.',
   authenticator_exists: 'An authenticator app is already registered.',
   invalid_recovery_code: 'That recovery code is invalid or has already been used.',
+  sign_in_locked: 'Too many wrong codes. Reset your password to sign in again.',
   browser_update_required: 'Dispatch was updated. Refresh the page and try again.',
   schedule_changed: 'This schedule changed in another session. Reload it before saving.',
   settings_changed_reload_before_saving:

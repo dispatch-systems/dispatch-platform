@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { DspView, SessionView } from '../../../core/accounts/api/index.js';
+import type { DspView } from '../../../core/accounts/api/index.js';
 import type { SettingsValue } from '../../../core/settings/api/index.js';
 import { viewing } from '../../../core/shell/frontend/runtime/api.js';
 
@@ -14,8 +14,7 @@ import { viewing } from '../../../core/shell/frontend/runtime/api.js';
 export type Draft = { revision: number; values: Record<string, SettingsValue> };
 
 /** Whose Settings is open: the member's, in the view's DSP, as the role viewed as. */
-export const whoseSettings = (session: SessionView, view: DspView) =>
-  `${session.user.id} ${viewing(view.token)}`;
+export const whoseSettings = (view: DspView) => `${view.acting.id} ${viewing(view.token)}`;
 
 let kept = { whose: '', drafts: new Map<string, Draft>() };
 const listeners = new Set<() => void>();

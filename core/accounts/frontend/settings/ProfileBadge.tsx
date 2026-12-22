@@ -283,9 +283,11 @@ function Clip() {
 }
 
 export function ProfileBadge({ session, view }: { session: SessionView; view?: DspView }) {
-  const { user } = session;
+  const user = view && !view.acting.platformOwner ? view.acting : session.user;
   const { straps, hang, badge, grab } = usePendulum();
-  const role = user.platformOwner ? 'Platform owner' : (view?.role.name ?? 'Team member');
+  const role = user.platformOwner
+    ? 'Platform owner'
+    : (view?.actingRole ?? view?.role.name ?? 'Team member');
   return (
     <div className="profile-stage">
       <div className="profile-rig">

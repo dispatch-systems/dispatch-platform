@@ -974,6 +974,7 @@ dependencies = [
  "dispatch-driver-match",
  "dispatch-driver-profiles",
  "dispatch-dvic",
+ "dispatch-games",
  "dispatch-home",
  "dispatch-host",
  "dispatch-live-route-data",
@@ -1241,6 +1242,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dispatch-games"
+version = "0.0.0"
+dependencies = [
+ "dispatch-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ts-rs",
+]
+
+[[package]]
 name = "dispatch-home"
 version = "0.0.0"
 dependencies = [
@@ -1436,6 +1449,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "url",
 ]

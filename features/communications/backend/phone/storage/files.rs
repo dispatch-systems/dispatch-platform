@@ -222,13 +222,7 @@ impl FileStore for Store {
     fn phones_wanted(&self, dsp: &str, device: &str, since: i64) -> Result<Vec<String>> {
         Ok(self
             .dsp(dsp)?
-            .all(
-                "SELECT f.id FROM phones_files f JOIN phones_texts t ON t.id=f.text_id \
-                 WHERE t.device_id=? AND f.on_phone=1 AND f.sha256 IS NULL \
-                 AND f.gone_at IS NULL AND f.wanted_at>=? \
-                 AND f.wanted_at>coalesce(f.handed_at,0) ORDER BY f.wanted_at,f.id",
-                params![device, since],
-            )?
+            .all(WANTED, params![device, since])?
             .iter()
             .map(|row| s(row, "id").to_owned())
             .collect())
@@ -366,12 +360,21 @@ impl FileStore for Store {
     }
 }
 
+/// The videos kept on the phone `?1` asked for since `?2` and not handed to it since, the longest
+/// asked for first: found by when they were asked for (`phones_files_wanted`), each one's text
+/// read for its phone, so a phone's history is never walked.
+const WANTED: &str = "SELECT f.id FROM phones_files f \
+    WHERE f.on_phone=1 AND f.sha256 IS NULL AND f.gone_at IS NULL AND f.wanted_at>=?2 \
+    AND f.wanted_at>coalesce(f.handed_at,0) \
+    AND (SELECT t.device_id FROM phones_texts t WHERE t.id=f.text_id)=?1 \
+    ORDER BY f.wanted_at,f.id";
 /// SQL that holds for a video kept on its phone whose bytes came before `?1`, of a phone of a line
-/// `On::json` binds as `?2`.
+/// `On::json` binds as `?2`: found by when they came (`phones_files_fetched`), each one's text
+/// read for its phone's line.
 fn fetched() -> String {
     format!(
-        "on_phone=1 AND fetched_at<?1 AND text_id IN (SELECT t.id FROM phones_texts t \
-         JOIN phones_devices d ON d.id=t.device_id WHERE {})",
+        "on_phone=1 AND fetched_at<?1 AND EXISTS (SELECT 1 FROM phones_texts t \
+         JOIN phones_devices d ON d.id=t.device_id WHERE t.id=phones_files.text_id AND {})",
         On::includes("d.line", 2)
     )
 }

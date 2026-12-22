@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200">
+  <rect width="320" height="200" fill="#182238"/>
+  <g stroke="#fff" stroke-width="6" stroke-linejoin="round">
+    <g transform="rotate(-22 162 157)">
+      <rect x="99" y="38" width="104" height="124" rx="6" fill="#23bcb0"/>
+      <path d="M100 137h102v23H100z" fill="white"/>
+    </g>
+    <g transform="rotate(21 158 157)">
+      <rect x="118" y="38" width="104" height="124" rx="6" fill="#ffbf32"/>
+      <path d="M119 137h102v23H119z" fill="white"/>
+    </g>
+    <rect x="108" y="39" width="104" height="124" rx="6" fill="#ff7560"/>
+    <path d="M109 138h102v23H109z" fill="white"/>
+  </g>
+  <path d="M117 146h56m-56 9h31" stroke="#182238" stroke-width="4" stroke-linecap="round"/>
+</svg>

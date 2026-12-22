@@ -1,3 +1,4 @@
+use super::notices::Change;
 use super::*;
 use crate::accounts::api::types::{
     AccountSession, AuthenticatorSetup, PasskeySummary, SecurityStatus,
@@ -12,6 +13,10 @@ use sha1::Sha1;
 use webauthn_rs::prelude::*;
 
 const CHALLENGE_TTL: i64 = 5 * 60000;
+/// Wrong second-factor codes an account may be given in a day before it is locked until its
+/// password is reset: past the per-minute limits, enough to guess one at last.
+const SECOND_FACTOR_FAILURES: i64 = 20;
+const DAY: i64 = 86_400_000;
 
 /// A passkey's ID as Dispatch stores it: the hash of its credential ID in unpadded URL-safe base64,
 /// quoted as JSON, the form every stored passkey's ID was made from. webauthn-rs writes the
@@ -101,7 +106,7 @@ fn matching_totp(secret: &[u8], code: &str, time: i64) -> Option<i64> {
 }
 
 impl Store {
-    fn factor_counts(&self, a: &Auth) -> Result<(i64, bool)> {
+    pub(super) fn factor_counts(&self, a: &Auth) -> Result<(i64, bool)> {
         let people = self.people(a)?;
         Ok((
             people.count(
@@ -300,7 +305,7 @@ impl Store {
                 "INSERT INTO account_passkeys VALUES (?,?,?,?,?)",
                 params![id, a.user.id, serde_json::to_string(&key)?, name, now()],
             )?;
-            self.finish_enrollment(a, first, "account.passkey_added")
+            self.finish_enrollment(a, first, "account.passkey_added", "passkey")
         })
     }
 
@@ -401,7 +406,7 @@ impl Store {
                 "DELETE FROM security_challenges WHERE session_hash=?",
                 [&a.hash],
             )?;
-            self.finish_enrollment(a, first, "account.authenticator_added")
+            self.finish_enrollment(a, first, "account.authenticator_added", "authenticator app")
         })
     }
 
@@ -411,19 +416,52 @@ impl Store {
         if !error.is(wrong) {
             return error;
         }
-        let noted = self.audit_account(
-            &a.user,
-            a.scope.as_deref(),
-            "account.second_factor_failed",
-            kind,
-        );
-        noted.err().unwrap_or(error)
+        let noted = self
+            .audit_account(
+                &a.user,
+                a.scope.as_deref(),
+                "account.second_factor_failed",
+                kind,
+            )
+            .and_then(|()| self.count_second_factor_failure(a));
+        match noted {
+            Ok(false) => error,
+            Ok(true) => Error::new("sign_in_locked", 401),
+            Err(noted) => noted,
+        }
     }
 
-    pub fn authenticator_verify(&self, a: &Auth, code: &str) -> Result<()> {
+    /// Counts a wrong second-factor code for `a`'s account, locking it once a day's count is
+    /// spent: true when it did. Someone holding the password could otherwise keep guessing.
+    /// Locked, its password is one nothing matches, so only a reset from an emailed link signs
+    /// in again, every session and agent credential ends, and its owner is told.
+    fn count_second_factor_failure(&self, a: &Auth) -> Result<bool> {
+        let key = second_factor_failures(a);
+        match self.throttle(&key, SECOND_FACTOR_FAILURES - 1, DAY) {
+            Ok(()) => Ok(false),
+            Err(error) if error.is(Code::RateLimited) => {
+                self.platform
+                    .exec("DELETE FROM throttle WHERE key=?", [crypto::sha(&key)])?;
+                self.replace_password(
+                    a.scope.as_deref(),
+                    &a.user,
+                    LOCKED,
+                    "account.second_factor_locked",
+                    &a.site,
+                    Change::Locked,
+                )?;
+                Ok(true)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The counter of `code`, as the authenticator app of `a`'s account gives it now: a wrong
+    /// or expired code has none, nor one the app gave before. Five tries in five minutes are all
+    /// an account gets.
+    fn authenticator_counter(&self, a: &Auth, code: &str) -> Result<i64> {
         self.throttle(&format!("totp:{}", a.user.id), 5, 5 * 60000)?;
-        let people = self.people(a)?;
-        let row: Option<(String, i64)> = people.one_as(
+        let row: Option<(String, i64)> = self.people(a)?.one_as(
             "SELECT secret,last_counter FROM authenticator_apps WHERE user_id=?",
             [&a.user.id],
         )?;
@@ -439,29 +477,60 @@ impl Store {
             .ok_or_else(|| Error::new("authenticator_unavailable", 409))?;
         let decoded =
             decode_base32(secret).ok_or_else(|| Error::new("authenticator_unavailable", 409))?;
-        let counter = matching_totp(&decoded, code, now())
+        matching_totp(&decoded, code, now())
             .filter(|counter| *counter > last_counter)
-            .ok_or_else(|| Error::new("invalid_authenticator_code", 403))?;
+            .ok_or_else(|| Error::new("invalid_authenticator_code", 403))
+    }
+    /// Spends `counter` for `user` in `people`, so the code it came from is taken once.
+    fn spend_authenticator_counter(people: &Db, user: &str, counter: i64) -> Result<()> {
+        ensure(
+            people.exec(
+                "UPDATE authenticator_apps SET last_counter=? WHERE user_id=? AND last_counter<?",
+                params![counter, user, counter],
+            )? == 1,
+            "invalid_authenticator_code",
+            403,
+        )
+    }
+    /// Takes `code` from the authenticator app of `a`'s account, once, for a proof that is not
+    /// a session's: a wrong, expired or used code is refused.
+    pub(super) fn take_authenticator_code(&self, a: &Auth, code: &str) -> Result<()> {
+        let counter = self.authenticator_counter(a, code)?;
+        let people = self.people(a)?;
+        Self::spend_authenticator_counter(&people, &a.user.id, counter)
+    }
+
+    pub fn authenticator_verify(&self, a: &Auth, code: &str) -> Result<()> {
+        let counter = self.authenticator_counter(a, code)?;
+        let people = self.people(a)?;
         people.transaction(|| {
-            ensure(
-                people.exec(
-                    "UPDATE authenticator_apps SET last_counter=? WHERE user_id=? AND last_counter<?",
-                    params![counter, a.user.id, counter],
-                )? == 1,
-                "invalid_authenticator_code",
-                403,
-            )?;
+            Self::spend_authenticator_counter(&people, &a.user.id, counter)?;
             self.verify_session(a)?;
-            self.audit_account(&a.user, a.scope.as_deref(), "account.second_factor_verified",
+            self.audit_account(
+                &a.user,
+                a.scope.as_deref(),
+                "account.second_factor_verified",
                 "authenticator",
             )
         })
     }
 
-    fn finish_enrollment(&self, a: &Auth, first: bool, action: &str) -> Result<Vec<String>> {
+    fn finish_enrollment(
+        &self,
+        a: &Auth,
+        first: bool,
+        action: &str,
+        factor: &str,
+    ) -> Result<Vec<String>> {
         self.verify_session(a)?;
         self.revoke_other_sessions(a)?;
         self.audit_account(&a.user, a.scope.as_deref(), action, "")?;
+        self.tell(
+            &a.user,
+            a.scope.as_deref(),
+            &a.site,
+            Change::FactorAdded { factor },
+        );
         if first {
             self.create_recovery_codes(a)
         } else {
@@ -509,7 +578,15 @@ impl Store {
             )?;
             self.revoke_other_sessions(a)?;
             self.disable_if_last_factor(a)?;
-            self.audit_account(&a.user, a.scope.as_deref(), "account.passkey_removed", "")
+            self.audit_account(&a.user, a.scope.as_deref(), "account.passkey_removed", "")?;
+            let factor = "passkey";
+            self.tell(
+                &a.user,
+                a.scope.as_deref(),
+                &a.site,
+                Change::FactorRemoved { factor },
+            );
+            Ok(())
         })
     }
 
@@ -532,7 +609,15 @@ impl Store {
                 a.scope.as_deref(),
                 "account.authenticator_removed",
                 "",
-            )
+            )?;
+            let factor = "authenticator app";
+            self.tell(
+                &a.user,
+                a.scope.as_deref(),
+                &a.site,
+                Change::FactorRemoved { factor },
+            );
+            Ok(())
         })
     }
 
@@ -584,7 +669,14 @@ impl Store {
                 a.scope.as_deref(),
                 "account.recovery_code_used",
                 "",
-            )
+            )?;
+            self.tell(
+                &a.user,
+                a.scope.as_deref(),
+                &a.site,
+                Change::RecoveryCodeUsed,
+            );
+            Ok(())
         })
     }
 
@@ -634,6 +726,18 @@ impl Store {
         )?;
         Ok(())
     }
+}
+
+/// A locked account's password: no password matches it, since it is no password hash.
+const LOCKED: &str = "locked";
+
+/// Where the wrong second-factor codes of `a`'s account are counted, in its own directory.
+fn second_factor_failures(a: &Auth) -> String {
+    format!(
+        "second-factor:{}:{}",
+        a.scope.as_deref().unwrap_or("platform"),
+        a.user.id
+    )
 }
 
 #[cfg(test)]

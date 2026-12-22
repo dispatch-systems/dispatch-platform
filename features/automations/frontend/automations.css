@@ -18,7 +18,7 @@
   margin-bottom: 24px;
 }
 .automations-grid {
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
   gap: 20px;
   display: grid;
 }
@@ -95,12 +95,19 @@
   line-height: 1.45;
 }
 .automations-card-foot {
+  margin-top: auto;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
   color: var(--muted-foreground);
   font-size: 13px;
   display: flex;
+}
+.automations-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
 }
 .automations-last {
   min-height: 0;
@@ -177,92 +184,164 @@ button.automations-new {
   display: flex;
 }
 
-/* The editor: who and when in rows, how it reads, where it's written; tomorrow's people beside. */
+/* A single column keeps the action and its settings together. */
 .automations-editor {
-  grid-template-columns: minmax(0, 1fr) 440px;
-  align-items: start;
-  gap: 32px;
-  display: grid;
+  max-width: 680px;
+  margin: 0 auto;
+  outline: none;
 }
-.automations-write {
-  min-height: calc(100dvh - 240px);
-  flex-direction: column;
-  overflow: hidden;
+.automations-editor h2 {
+  font-size: 16px;
+  font-weight: 650;
+}
+.automations-steps,
+.automations-footer,
+.automations-format,
+.automations-warning {
   display: flex;
+  align-items: center;
+  gap: 14px;
 }
-.automations-row {
-  min-height: 64px;
-  padding: 12px 22px;
+.automations-steps {
+  justify-content: space-between;
   border-bottom: 1px solid var(--border);
+}
+.automations-steps button {
+  padding: 10px 0 14px;
   color: var(--muted-foreground);
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  display: flex;
-}
-.automations-row > span:first-child {
-  width: 52px;
-  font-size: 15px;
-}
-.automations-choice {
-  height: 36px;
-  padding: 0 14px;
-  border-radius: 18px;
-  background: var(--selection);
-  color: var(--primary);
-  font-weight: 600;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  display: inline-flex;
-}
-.automations-choice select {
-  width: auto;
-  height: 34px;
-  min-height: 0;
-  padding: 0;
   border: 0;
-  background-color: transparent;
-  color: inherit;
-  font: inherit;
+  border-bottom: 2px solid transparent;
+  background: none;
+  border-radius: 0;
+  font-weight: 550;
 }
-.automations-choice {
-  max-width: 100%;
+.automations-steps button span {
+  background: var(--muted);
+  border-radius: 50%;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
 }
-.automations-choice select {
+.automations-steps button:hover,
+.automations-steps button[aria-current] {
+  color: var(--primary);
+}
+.automations-steps button[aria-current] {
+  border-color: currentColor;
+}
+.automations-steps button[aria-current] span {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.automations-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.automations-stage {
+  margin: 26px 0;
+}
+.automations-footer {
+  border-top: 1px solid var(--border);
+  padding-top: 18px;
+  flex-wrap: wrap;
+}
+.automations-footer .primary {
+  margin-left: auto;
+}
+.automations-time {
+  display: flex;
+  gap: 16px;
+}
+.automations-time label {
+  flex: 1;
   min-width: 0;
-  padding-right: 28px;
-  text-overflow: ellipsis;
+}
+.automations-editor small {
+  color: var(--muted-foreground);
+  font-weight: 400;
+  font-size: 13px;
+}
+.automations-list {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.automations-list button {
+  width: 100%;
+  padding: 17px 18px;
+  border: 0;
+  border-radius: 0;
+  gap: 16px;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+}
+.automations-list button:focus-visible {
+  outline-offset: -3px;
+}
+.automations-list button + button {
+  border-top: 1px solid var(--border);
+}
+.automations-list svg {
+  color: var(--muted-foreground);
+  flex: none;
+}
+.automations-list button > span {
+  flex: 1;
+  min-width: 0;
+}
+.automations-list button span small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.automations-drivers {
+  max-height: 440px;
+  overflow: auto;
+}
+.automations-drivers button {
+  padding: 12px 16px;
+}
+.automations-drivers .amiss {
+  color: var(--warning);
+}
+.automations-warning {
+  padding: 12px 16px;
+  color: var(--warning);
+  border-radius: 10px;
+  background: var(--warning-surface);
+  gap: 10px;
+  font-size: 14px;
+}
+.automations-warning span {
+  flex: 1;
+  overflow-wrap: anywhere;
 }
 .automations-thread {
-  flex: 1;
-  padding: 24px 28px;
+  padding: 18px;
   background: var(--surface);
-  flex-direction: column;
-  justify-content: flex-end;
+  border-radius: 12px;
+  display: grid;
   gap: 10px;
-  display: flex;
 }
 .automations-thread p {
   color: var(--muted-foreground);
   font-size: 12.5px;
   text-align: center;
 }
-.automations-thread p.more {
-  font-size: 13px;
-  text-align: right;
-}
+
 .automations-got {
   flex-direction: column;
   align-items: flex-end;
   gap: 4px;
-  display: flex;
-}
-.automations-got > span {
-  color: var(--muted-foreground);
-  font-size: 12.5px;
-  align-items: center;
-  gap: 8px;
   display: flex;
 }
 .automations-bubble {
@@ -281,13 +360,8 @@ button.automations-new {
   font-size: 10.5px;
   flex: none;
 }
-.automations-face.small {
-  width: 22px;
-  height: 22px;
-  font-size: 9.5px;
-}
+
 .automations-compose {
-  margin: 18px 22px 22px;
   padding: 14px 16px 12px;
   border: 1px solid var(--input);
   border-radius: 14px;
@@ -316,48 +390,14 @@ button.automations-chip {
   font-weight: 500;
   gap: 6px;
 }
-.automations-tomorrow {
-  padding: 14px 10px;
-}
-.automations-tomorrow-head {
-  padding: 4px 10px 10px;
-  align-items: center;
-  gap: 12px;
-  display: flex;
-}
-.automations-tomorrow-head h2,
 .automations-run-head h2 {
   font-size: 16px;
   font-weight: 650;
 }
-.automations-tomorrow-head > span:last-child {
-  margin-left: auto;
-  color: var(--muted-foreground);
-  font-size: 13px;
-}
-.automations-tomorrow ul {
-  list-style: none;
-}
-.automations-tomorrow li {
-  padding: 9px 10px;
-  align-items: center;
-  gap: 10px;
-  display: flex;
-}
-.automations-tomorrow li b {
-  flex: 1;
-  font-weight: 500;
-}
-.automations-tomorrow li > span:last-child:not(.automations-pill) {
-  color: var(--muted-foreground);
-}
-.automations-tomorrow > .text-button {
-  margin: 6px 0 0 10px;
-}
 
 /* History: each run, and how the one picked went for each person. */
 .automations-history {
-  grid-template-columns: 440px minmax(0, 1fr);
+  grid-template-columns: minmax(260px, 28%) minmax(0, 1fr);
   align-items: start;
   gap: 24px;
   display: grid;
@@ -388,38 +428,486 @@ button.automations-chip {
   align-items: center;
   display: flex;
 }
-.automations-texts {
-  width: 100%;
-  border-collapse: collapse;
-}
-.automations-texts th,
-.automations-texts td {
-  padding: 15px 18px;
+
+.automations-progress {
+  display: grid;
+  padding: 18px 22px;
+  gap: 10px;
   border-bottom: 1px solid var(--border);
-  text-align: left;
-  vertical-align: middle;
 }
-.automations-texts th {
-  font-weight: 550;
-  white-space: nowrap;
+.automations-progress > div,
+.automations-progress span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
-.automations-texts td:nth-child(2) {
+.automations-progress > div {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  font-size: 13px;
   color: var(--muted-foreground);
 }
-.automations-texts td:last-child {
-  width: 1%;
-  white-space: nowrap;
+.automations-progress strong {
+  font-size: 16px;
+  color: var(--foreground);
 }
-.automations-texts tr:last-child > * {
-  border-bottom: 0;
+.automations-progress progress {
+  appearance: none;
+  background: var(--muted);
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: 8px;
+  overflow: hidden;
 }
-
+.automations-progress progress::-webkit-progress-bar {
+  background: var(--muted);
+}
+.automations-progress progress::-webkit-progress-value {
+  background: var(--primary);
+  border-radius: 8px;
+}
+.automations-progress progress::-moz-progress-bar {
+  background: var(--primary);
+  border-radius: 8px;
+}
+.automations-history .automations-tools {
+  padding: 14px 20px;
+}
+.automations-history .automations-tools .search {
+  flex: 1 1 200px;
+}
+.automations-history-rows {
+  max-height: min(60dvh, 650px);
+  overflow-y: auto;
+  border-radius: 0 0 11px 11px;
+}
+.automations-history-rows details {
+  border-top: 1px solid var(--border);
+}
+.automations-history-rows summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 20% 155px auto;
+  align-items: center;
+  cursor: pointer;
+  gap: 12px;
+  padding: 11px 22px;
+}
+.automations-history-rows .automations-pill {
+  justify-self: end;
+  overflow-wrap: anywhere;
+}
+.automations-history-rows summary::-webkit-details-marker {
+  display: none;
+}
+.automations-history-rows strong {
+  overflow-wrap: anywhere;
+  font-weight: 550;
+}
+.automations-history-rows summary:hover,
+.automations-history-rows details[open] {
+  background: var(--surface);
+}
+.automations-history-rows details[open] svg {
+  transform: rotate(180deg);
+}
+.automations-history-rows details > div {
+  padding: 0 22px 16px;
+  color: var(--muted-foreground);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 1100px) {
-  .automations-editor,
   .automations-history {
     grid-template-columns: minmax(0, 1fr);
   }
-  .automations-write {
-    min-height: 0;
+}
+.automations-delivery {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.automations-delivery select,
+.automations-delivery input {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.automations-check,
+.automations-method,
+.automations-between {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  width: auto;
+}
+.automations-check input {
+  width: auto;
+}
+.automations-between {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.automations-method button {
+  flex: 1;
+  gap: 7px;
+}
+.automations-method button[aria-pressed='true'] {
+  background: var(--selection);
+  color: var(--primary);
+  border-color: var(--primary);
+}
+.automations-slack {
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: 10px;
+  padding: 15px;
+}
+.automations-slack small {
+  display: inline-block;
+  font-size: 11px;
+}
+.automations-bubble,
+.automations-slack,
+.automations-sample,
+.automations-says {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 560px) {
+  .automations-steps {
+    gap: 5px;
+  }
+  .automations-steps button {
+    font-size: 13px;
+  }
+  .automations-steps button span {
+    display: none;
+  }
+  .automations-list button {
+    padding: 14px 12px;
+    gap: 10px;
+  }
+  .automations-editor .automations-heading h1 {
+    font-size: 23px;
+  }
+  .automations-warning {
+    flex-wrap: wrap;
+  }
+  .automations-drivers button > small {
+    max-width: 35%;
+  }
+  .automations-method button {
+    padding: 5px;
+  }
+  .automations-runs {
+    max-height: 150px;
+    overflow-y: auto;
+  }
+  .automations-history .automations-tools,
+  .automations-run-head,
+  .automations-progress {
+    padding: 14px;
+  }
+  .automations-history .automations-filters {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+  .automations-history-rows summary {
+    padding: 10px 14px;
+    gap: 4px 8px;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .automations-history-rows .muted {
+    grid-row: 2;
+    font-size: 12px;
+  }
+  .automations-history-rows :is(.automations-pill, svg) {
+    grid-row: span 2;
+  }
+  .automations-history-rows .automations-pill {
+    max-width: 120px;
+  }
+}
+.automations-run-head,
+.automations-runs button,
+.automations-card-foot {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.automations-history .automations-pill {
+  height: auto;
+  min-height: 24px;
+  white-space: normal;
+}
+.automations-message,
+.automations-facts span,
+.automations-card-foot {
+  overflow-wrap: anywhere;
+}
+
+/* Review uses the available page width. Run now shares the roster, with the
+   confirmation outside its scroll area. */
+.automations-editor.automations-wide {
+  max-width: 1360px;
+}
+.modal:has(> .automations-checklist) {
+  width: 1360px;
+}
+.automations-checklist,
+.automations-recipients {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.automations-checklist .form-actions {
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+.automations-recipients {
+  container: roster / inline-size;
+}
+.automations-recipients .automations-between {
+  gap: 6px 10px;
+}
+.automations-recipients .automations-expand,
+.automations-recipients h2 {
+  display: flex;
+  align-items: center;
+  padding: 0;
+  min-height: 32px;
+  font-size: 16px;
+  font-weight: 650;
+  border: 0;
+  gap: 8px;
+  background: transparent;
+}
+.automations-recipients > small {
+  font-size: 13px;
+  color: var(--muted-foreground);
+  margin-top: -8px;
+}
+.automations-tools,
+.automations-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.automations-tools .search {
+  flex: 1;
+  min-width: 0;
+}
+.automations-editor .search input,
+.automations-checklist .search input {
+  font-size: inherit;
+}
+.automations-filters {
+  gap: 4px;
+  margin-left: auto;
+}
+.automations-filters button {
+  font-weight: 550;
+  padding: 5px 10px;
+  min-height: 34px;
+  border: 0;
+  gap: 6px;
+  font-size: 13px;
+}
+.automations-filters button span {
+  font-weight: 450;
+  opacity: 0.85;
+}
+.automations-filters button[aria-pressed='true'] {
+  background: var(--selection);
+  color: var(--primary);
+}
+.automations-roster-scroll {
+  overflow-y: auto;
+  border-block: 1px solid var(--border);
+  padding-block: 6px;
+}
+.automations-editor:not(.automations-wide) .automations-roster-scroll {
+  max-height: min(50dvh, 480px);
+}
+.automations-checklist .automations-roster-scroll {
+  max-height: max(160px, calc(100dvh - 418px));
+}
+.automations-roster {
+  column-count: 1;
+  column-gap: 18px;
+  column-rule: 1px solid var(--border);
+}
+.automations-recipient {
+  break-inside: avoid;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+}
+.automations-recipient:nth-child(even) {
+  background: var(--surface);
+}
+.automations-recipient:hover {
+  background: var(--accent);
+}
+.automations-recipient input {
+  margin-left: 8px;
+  flex: none;
+}
+.automations-recipient button {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  justify-content: space-between;
+  text-align: left;
+  outline-offset: -2px;
+}
+.automations-recipient button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.automations-recipient button small {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 450;
+  white-space: nowrap;
+  max-width: 56%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.automations-recipient button .offline,
+.automations-filters button.offline:not([aria-pressed='true']) {
+  color: var(--warning);
+}
+.automations-recipient button .skipped,
+.automations-filters button.skipped:not([aria-pressed='true']) {
+  color: var(--destructive);
+}
+.automations-recipient .skipped::before,
+.automations-recipient .offline::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: middle;
+  margin-right: 5px;
+}
+.automations-match {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--primary);
+  font-weight: 550;
+}
+.automations-detail {
+  display: grid;
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.automations-detail dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 16px;
+}
+.automations-detail dt {
+  color: var(--muted-foreground);
+}
+@container roster (min-width: 540px) {
+  .automations-roster {
+    column-count: 2;
+  }
+}
+@container roster (min-width: 820px) {
+  .automations-roster {
+    column-count: 3;
+  }
+}
+@container roster (min-width: 1100px) {
+  .automations-roster {
+    column-count: 4;
+  }
+}
+@container roster (max-width: 850px) {
+  .automations-filters {
+    flex-basis: 100%;
+  }
+}
+@container roster (max-width: 539px) {
+  .automations-editor .automations-roster-scroll {
+    max-height: min(58dvh, 620px);
+  }
+  .automations-recipient button {
+    min-height: 44px;
+    font-size: 14px;
+  }
+  .automations-tools > button {
+    padding-inline: 8px;
+  }
+  .automations-filters {
+    gap: 2px;
+  }
+  .automations-filters button {
+    padding-inline: 5px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .automations-tools .search input {
+    padding-left: 30px;
+  }
+  .automations-tools .search svg {
+    left: 8px;
+  }
+}
+@media (max-width: 760px) {
+  .modal:has(> .automations-checklist) {
+    padding: 16px;
+  }
+  .automations-checklist .automations-roster-scroll {
+    max-height: max(150px, calc(100dvh - 450px));
+  }
+}
+.automations-pill.offline {
+  background: var(--warning-surface);
+  color: var(--warning);
+}
+.automations-test {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.automations-test .form-actions {
+  margin-top: 4px;
+}
+.automations-test-from {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.automations-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.5;
+}
+@media (max-width: 560px) {
+  .automations-stage {
+    margin: 18px 0;
+    gap: 16px;
+  }
+  .automations-recipients {
+    gap: 8px;
+  }
+  .automations-actions button {
+    padding-inline: 10px;
   }
 }

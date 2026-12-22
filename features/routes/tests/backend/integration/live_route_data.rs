@@ -15,6 +15,7 @@ use dispatch_cortex::{
 use dispatch_routes::{LiveKept, RoutesStore, clear_live, save_and_clear_live, save_live_day};
 use dispatch_routes_contract::{DayPhones, DriverPhone};
 use jiff::ToSpan;
+use rusqlite::types::Value as SqlValue;
 use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap,
@@ -191,7 +192,7 @@ fn rows(db: &Db, table: &str) -> Vec<Map<String, Value>> {
         row.remove("publication_id");
         if table == "route_publications" {
             row.remove("id");
-            // Only historical route data lets an old day's task rows go, and marks it so.
+            // Only historical route data stores a day without some task rows, marked so.
             row.remove("tasks_pruned");
         }
         if table == "route_raw" {
@@ -222,7 +223,8 @@ fn held(db: &Db) -> Vec<Vec<Map<String, Value>>> {
 
 /// How live route data reads otherwise than historical route data, table by table, once the day
 /// saved from it is the day's read there: none. Historical route data names the drivers whose
-/// itineraries it holds; live route data also those only assigned to a route yet.
+/// itineraries it holds; live route data also those only assigned to a route yet. And a saved
+/// day has no row for a task its driver delivered or picked up, which live route data has.
 fn differences(db: &Store, dsp: &str) -> Vec<String> {
     while db.sweep_routes(dsp).unwrap() {}
     let (live, historical) = (db.routes_live_db(dsp).unwrap(), db.routes_db(dsp).unwrap());
@@ -241,6 +243,12 @@ fn differences(db: &Store, dsp: &str) -> Vec<String> {
             kept.retain(|row| {
                 saved_ids.contains(&&row["transporter_id"])
                     || !assigned.iter().any(|a| a["id"] == row["transporter_id"])
+            });
+        }
+        if table == "tasks" {
+            kept.retain(|row| {
+                row["active"] == 0
+                    || (row["task_type"] != "PICK_UP" && row["task_state"] != "DELIVERED")
             });
         }
         if kept != saved {
@@ -462,6 +470,61 @@ async fn a_live_day_kept_in_place_reads_as_each_read_saved_whole() {
     assert_eq!(saved_phones(&db, &dsp, &today.to_string()), phones);
     let yesterday = (today - 1.days()).to_string();
     assert_eq!(saved_phones(&db, &dsp, &yesterday), DayPhones::Uncollected);
+}
+
+#[tokio::test]
+async fn a_day_stored_with_every_task_row_reads_as_one_stored_without() {
+    let (_root, db, dsp, state) = ready();
+    let today = today(&db, &dsp).to_string();
+    keep_and_save(&state, &dsp, Day::new(&today).read(0)).await;
+    let read = || {
+        (
+            db.route_itinerary(&dsp, &today, "itinerary-1").unwrap(),
+            db.route_itinerary(&dsp, &today, "itinerary-2").unwrap(),
+            db.route_package(&dsp, "TBA000000000001").unwrap(),
+            db.route_package(&dsp, "TBA000000000002").unwrap(),
+            db.route_package(&dsp, "TBA000000000009").unwrap(),
+        )
+    };
+    let without = read();
+    assert_eq!(without.2.events.len(), 4);
+
+    // The day as a release before stored it: a row for every task, which live route data has
+    // of it, unmarked and naming no package.
+    let (live, saved) = (
+        db.routes_live_db(&dsp).unwrap(),
+        db.routes_db(&dsp).unwrap(),
+    );
+    let publication = saved
+        .one("SELECT id FROM route_publications WHERE active=1", [])
+        .unwrap()
+        .unwrap();
+    let mut whole = live.0.prepare("SELECT * FROM tasks").unwrap();
+    let columns: Vec<String> = whole.column_names().map(Into::into).collect();
+    let publication_at = columns.iter().position(|c| c == "publication_id");
+    let insert = format!(
+        "INSERT OR IGNORE INTO tasks ({}) VALUES ({})",
+        columns.join(","),
+        vec!["?"; columns.len()].join(",")
+    );
+    let mut tasks = whole.query([]).unwrap();
+    let mut added = 0;
+    while let Some(task) = tasks.next().unwrap() {
+        let mut task: Vec<SqlValue> = (0..columns.len())
+            .map(|column| task.get(column).unwrap())
+            .collect();
+        task[publication_at.unwrap()] = SqlValue::Text(s(&publication, "id").into());
+        added += saved
+            .0
+            .execute(&insert, rusqlite::params_from_iter(task))
+            .unwrap();
+    }
+    assert_eq!(added, 7);
+    saved.exec("DELETE FROM package_days", []).unwrap();
+    saved
+        .exec("UPDATE route_publications SET tasks_pruned=0", [])
+        .unwrap();
+    assert_eq!(read(), without);
 }
 
 #[tokio::test]

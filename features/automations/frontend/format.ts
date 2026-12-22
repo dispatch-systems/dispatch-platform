@@ -1,12 +1,8 @@
+import { addDays } from '../../../core/shell/frontend/lib/calendar.js';
+import { localDate } from '../../../core/shell/frontend/lib/day.js';
 import type { LastRun, TextOutcome, Word } from '../api/index.js';
 
 // How Automations words times, days and how a run went.
-
-/** A phone number as "(425) 555-0142" where it's a US one, else as it is. */
-export function phoneNumber(number: string) {
-  const us = /^\+?1?(\d{3})(\d{3})(\d{4})$/.exec(number);
-  return us ? `(${us[1]}) ${us[2]}-${us[3]}` : number;
-}
 
 /** A time of day written HH:MM, as "6:00 PM". */
 export function clockTime(time: string) {
@@ -25,21 +21,13 @@ export function sendTimes(kept: string) {
   return offered.includes(kept) ? offered : [...offered, kept].sort();
 }
 
-const dayOf = (zone: string, at: number) =>
-  new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(at);
-const shifted = (day: string, days: number) => {
-  const date = new Date(`${day}T12:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
-};
-
 /** A day, YYYY-MM-DD, beside today in the DSP's own time: "Today", "Yesterday", "Tomorrow", else
  * as "Dec 3". */
 export function dayName(day: string, zone: string, now = Date.now()) {
-  const today = dayOf(zone, now);
+  const today = localDate(zone, new Date(now));
   if (day === today) return 'Today';
-  if (day === shifted(today, -1)) return 'Yesterday';
-  if (day === shifted(today, 1)) return 'Tomorrow';
+  if (day === addDays(today, -1)) return 'Yesterday';
+  if (day === addDays(today, 1)) return 'Tomorrow';
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: 'numeric',
@@ -61,10 +49,32 @@ export function when(at: number, zone: string) {
     minute: '2-digit',
     timeZone: zone,
   }).format(at);
-  return `${dayName(dayOf(zone, at), zone)}, ${time}`;
+  return `${dayName(localDate(zone, new Date(at)), zone)}, ${time}`;
 }
 
-const reasons: Record<string, string> = {
+export const reasons: Record<string, string> = {
+  no_sender: 'No sender',
+  no_number: 'No phone number',
+  no_profile: 'No matching profile',
+  invalid_number: 'Invalid number',
+  shared_number: 'Shared number',
+  offboarded_number: 'Also on an offboarded profile',
+  number_changed: 'Saved number unavailable',
+  invalid_message: 'Invalid message',
+  incomplete: 'Week unpublished or empty',
+  rescheduled: 'Schedule changed',
+  no_account: 'No Slack match',
+  ambiguous_account: 'Multiple accounts',
+  workspace_off: 'Workspace unavailable',
+  phones_offline: 'Phone offline',
+  waiting_for_phone: 'Waiting for phone',
+  phone_slowed: 'SMS slowed',
+  slack_slowed: 'Slack slowed',
+  phones_removed: 'Phone removed',
+  too_late: 'Expired',
+  sms_too_long: 'SMS too long',
+  slack_refused: 'Slack refused',
+  communications_off: 'Messaging off',
   missed: 'Dispatch was down',
   schedules_off: 'Schedules is off',
   phone_off: 'Dispatch Phone is off',
@@ -75,15 +85,25 @@ const reasons: Record<string, string> = {
   shifts_station_required: 'Station not set',
   shifts_abbreviation_required: 'Station not set',
 };
-/** How a run went, as "Sent to 41 of 42" or "Not sent · Schedule not read". */
-export function went(run: Pick<LastRun, 'status' | 'reason' | 'asked' | 'total'>) {
+type Summary = Omit<LastRun, 'day'>;
+export function went(run: Summary) {
   if (run.status === 'reading') return 'Reading the schedule';
-  if (run.status === 'skipped') return `Not sent · ${reasons[run.reason ?? ''] ?? 'Could not run'}`;
-  return run.asked === run.total ? `Sent to ${run.asked}` : `Sent to ${run.asked} of ${run.total}`;
+  if (run.status === 'skipped')
+    return 'Not sent · ' + (reasons[run.reason ?? ''] ?? 'Could not run');
+  if (!run.total) return 'Nobody scheduled';
+  const waiting = run.asked - run.sent - run.delivered - run.failed;
+  return [
+    run.delivered && run.delivered + ' delivered',
+    run.sent && run.sent + ' sent',
+    waiting && waiting + ' pending',
+    run.failed && run.failed + ' failed',
+    run.total > run.asked && run.total - run.asked + ' skipped',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
-/** Whether a run is one to look at: skipped, or with someone it couldn't write to. */
-export const amiss = (run: Pick<LastRun, 'status' | 'asked' | 'total'>) =>
-  run.status === 'skipped' || (run.status === 'sent' && run.asked < run.total);
+export const amiss = (run: Summary) =>
+  run.status === 'skipped' || run.failed > 0 || run.asked < run.total;
 
 export const outcomes: Record<TextOutcome, { label: string; tone: 'ok' | 'bad' | 'wait' }> = {
   waiting: { label: 'Waiting', tone: 'wait' },

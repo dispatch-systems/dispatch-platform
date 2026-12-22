@@ -22,7 +22,8 @@ pub fn routes() -> Vec<Route> {
     vec![
         read("/api/site", Public, site),
         read("/api/session", Session, session),
-        write("/api/session/dsp", Session, open_dsp),
+        // Its one write is the visit in the log, which no cached read uses.
+        write("/api/session/dsp", Session, open_dsp).bookkeeping(),
     ]
 }
 
@@ -105,7 +106,11 @@ fn open_dsp(db: &Store, user: &User, input: &Input) -> Result<Reply> {
         a.preview = Some(v::text(b, "roleId", 1, 100)?.to_owned());
     }
     let c = db.context(&a, v::text(b, "dspId", 1, 100)?, roles::ACCESS)?;
-    let action = if platform {
+    // A platform owner opening the DSP as their own account there opens it as that person, with
+    // the access a platform owner has, which the log says of the visit.
+    let action = if c.linked() {
+        "dsp.linked_view_opened"
+    } else if platform {
         "dsp.owner_view_opened"
     } else {
         "dsp.view_opened"
@@ -116,7 +121,7 @@ fn open_dsp(db: &Store, user: &User, input: &Input) -> Result<Reply> {
         ""
     };
     if !crate::accounts::browser::read_only(&a) {
-        db.audit_visit(a.user.id.as_str(), c.dsp.id.as_str(), action, previewed)?;
+        db.audit_visit(c.actor(), c.dsp.id.as_str(), action, previewed)?;
     }
     let summary = |role: crate::accounts::api::types::Role| RoleSummary {
         id: role.id,
@@ -128,6 +133,11 @@ fn open_dsp(db: &Store, user: &User, input: &Input) -> Result<Reply> {
     } else {
         None
     };
+    let acting_role = if c.linked() {
+        db.grant(c.actor(), &c.dsp.id)?.map(|grant| grant.name)
+    } else {
+        None
+    };
     let held = if c.owner {
         roles::all()
     } else {
@@ -135,7 +145,7 @@ fn open_dsp(db: &Store, user: &User, input: &Input) -> Result<Reply> {
     };
     let preferences = db.preferences(
         &c.dsp.id,
-        a.user.id.as_str(),
+        c.actor(),
         crate::accounts::preferences::shown(&c),
     )?;
     Reply::of(&DspView {
@@ -150,6 +160,8 @@ fn open_dsp(db: &Store, user: &User, input: &Input) -> Result<Reply> {
             owner: c.owner,
         },
         preferences,
+        acting: c.acting,
+        acting_role,
         dsp: c.dsp,
         roles,
     })

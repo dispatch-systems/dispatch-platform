@@ -351,7 +351,7 @@ export function AuditLog() {
                       const detail = !edits.length && !isSpoken(event.action) && event.detail;
                       // The second line reads left to right, its parts set apart by dots.
                       const second: ReactNode[] = run
-                        ? []
+                        ? notes(event, true)
                         : [
                             failed ? <span className="audit-failure">{failed}</span> : reason,
                             ...notes(event, true),

@@ -7,6 +7,9 @@ use dispatch_core::{
 };
 
 pub(crate) mod audience;
+pub(crate) mod delivery;
+pub(crate) mod employee;
+pub(crate) mod manual;
 pub(crate) mod reading;
 pub(crate) mod runs;
 pub(crate) mod storage;
@@ -24,6 +27,7 @@ pub fn demo(db: &Store, dsp: &str, _timezone: &str) -> Result<()> {
         None => Vec::new(),
     };
     let reminder = storage::Written {
+        options: Default::default(),
         name: templates::SHIFT_REMINDER.name.into(),
         enabled: false,
         send_at: templates::SHIFT_REMINDER.send_at.into(),

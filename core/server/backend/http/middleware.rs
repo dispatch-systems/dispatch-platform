@@ -134,6 +134,12 @@ pub async fn pipeline(
         fields["agentSession"] = json!(true);
     }
     observability::event(level, "http.request", fields);
+    // Nothing shows the dashboard's pages in a frame but its own, and of those only a
+    // feature's frame.
+    let framed = response
+        .extensions()
+        .get::<super::frame::Framed>()
+        .is_some();
     let headers = response.headers_mut();
     headers.insert("x-request-id", request_id.parse().unwrap());
     if state.config.origin.starts_with("https://") {
@@ -145,7 +151,10 @@ pub async fn pipeline(
     for (name, value) in [
         ("x-content-type-options", "nosniff"),
         ("referrer-policy", "same-origin"),
-        ("x-frame-options", "DENY"),
+        (
+            "x-frame-options",
+            if framed { "SAMEORIGIN" } else { "DENY" },
+        ),
         ("cross-origin-resource-policy", "same-origin"),
         (
             "permissions-policy",

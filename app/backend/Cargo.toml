@@ -33,6 +33,7 @@ default = [
     "driver_match",
     "driver_profiles",
     "dvic",
+    "games",
     "home",
     "live_route_data",
     "routes",
@@ -55,6 +56,7 @@ documents = ["dep:dispatch-documents"]
 driver_match = ["dep:dispatch-driver-match", "dispatch-mcp/driver_match"]
 driver_profiles = ["dep:dispatch-driver-profiles"]
 dvic = ["dep:dispatch-dvic", "dispatch-mcp/dvic"]
+games = ["dep:dispatch-games"]
 home = ["dep:dispatch-home"]
 live_route_data = ["dep:dispatch-live-route-data", "routes"]
 routes = ["dep:dispatch-routes"]
@@ -88,6 +90,7 @@ dispatch-documents = { path = "../../features/documents", optional = true }
 dispatch-driver-match = { path = "../../features/driver_match", optional = true }
 dispatch-driver-profiles = { path = "../../features/driver_profiles", optional = true }
 dispatch-dvic = { path = "../../features/dvic", optional = true }
+dispatch-games = { path = "../../features/games", optional = true }
 dispatch-home = { path = "../../features/home", optional = true }
 dispatch-live-route-data = { path = "../../features/live_route_data", optional = true }
 dispatch-routes = { path = "../../features/routes", optional = true }
@@ -122,6 +125,7 @@ dispatch-daily-performance = { path = "../../features/daily_performance", featur
 dispatch-documents = { path = "../../features/documents", features = ["ts"] }
 dispatch-driver-match = { path = "../../features/driver_match", features = ["ts"] }
 dispatch-dvic = { path = "../../features/dvic", features = ["ts"] }
+dispatch-games = { path = "../../features/games", features = ["ts"] }
 dispatch-home = { path = "../../features/home", features = ["ts"] }
 dispatch-routes = { path = "../../features/routes", features = ["ts"] }
 dispatch-slack = { path = "../../features/slack", features = ["ts"] }

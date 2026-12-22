@@ -30,7 +30,6 @@ export const feature: FrontendFeature = {
       render: ({ view }) => createElement(UniformInventoryPage, { key: view.token, view }),
     },
   ],
-  platformSlots: () => import('./platform-slots.js'),
   longPolls: ['/api/dsp/uniforms/updates'],
   replies: () => import('../api/runtime.js'),
   cache: {

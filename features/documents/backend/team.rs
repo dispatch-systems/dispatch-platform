@@ -387,7 +387,7 @@ fn email(db: &Store, dsp: &str, user: &str, name: &str, origin: &str, dev: bool)
 /// Google, a moment after they're given Use Documents. The platform owner isn't one of the
 /// DSP's members, so the folder is never shared with them.
 pub fn mine(db: &Store, c: &Context) -> Result<Option<MySharing>> {
-    if c.auth.user.platform_owner {
+    if c.acting.platform_owner {
         return Ok(None);
     }
     let person = db
@@ -397,7 +397,7 @@ pub fn mine(db: &Store, c: &Context) -> Result<Option<MySharing>> {
     let Some(person) = person else {
         return Ok(Some(MySharing {
             state: SharingState::Pending,
-            email: c.auth.user.email.clone(),
+            email: c.acting.email.clone(),
             linked: false,
         }));
     };
@@ -412,7 +412,7 @@ pub fn mine(db: &Store, c: &Context) -> Result<Option<MySharing>> {
             .shared
             .map(|(email, _)| email)
             .or_else(|| person.linked.clone())
-            .unwrap_or_else(|| c.auth.user.email.clone()),
+            .unwrap_or_else(|| c.acting.email.clone()),
         linked: person.linked.is_some(),
     }))
 }

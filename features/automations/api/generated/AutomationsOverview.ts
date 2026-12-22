@@ -2,6 +2,7 @@
 import type { Automation } from "./Automation";
 import type { Phone } from "./Phone";
 import type { Template } from "./Template";
+import type { Workspace } from "./Workspace";
 
 /**
  * `GET /api/dsp/automations`: the DSP's automations, and the templates one is made from.
@@ -10,4 +11,4 @@ export type AutomationsOverview = { automations: Array<Automation>, templates: A
 /**
  * The DSP's connected phones, one of which an automation sends from.
  */
-phones: Array<Phone>, };
+phones: Array<Phone>, workspaces: Array<Workspace>, mayChat: boolean, };

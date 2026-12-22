@@ -30,7 +30,6 @@ pub fn routes() -> Vec<Route> {
             provider_connection,
         ),
         async_post("/api/dsp/connections/{provider}", MANAGE, save),
-        async_post("/api/dsp/connections/{provider}/save", MANAGE, save),
         async_post("/api/dsp/connections/{provider}/check", MANAGE, check),
         async_post("/api/dsp/connections/{provider}/disable", MANAGE, disable),
         async_post("/api/dsp/connections/{provider}/verify", MANAGE, verify),
@@ -68,7 +67,7 @@ fn connection(db: &Store, c: &Member, _: &Input) -> Result<Reply> {
 // unknown provider answers `not_found`, but only to someone allowed to ask.
 async fn open(state: &Arc<State>, input: &Input, access: Dsp) -> Result<(Context, Provider)> {
     let auth = input.clone();
-    let c = state.run(move |db| access.authorize(db, &auth)).await?;
+    let c = state.read(move |db| access.authorize(db, &auth)).await?;
     let provider = Provider::parse(input.param("provider"))?;
     // A connection the DSP does not have is as unknown as one that never existed.
     ensure(c.has(provider.id()), "not_found", 404)?;
@@ -78,7 +77,7 @@ async fn open(state: &Arc<State>, input: &Input, access: Dsp) -> Result<(Context
 async fn revalidate(state: &Arc<State>, c: &Context, access: Dsp) -> Result<()> {
     let context = c.clone();
     state
-        .run(move |db| access.revalidate(db, &context).map(|_| ()))
+        .read(move |db| access.revalidate(db, &context).map(|_| ()))
         .await
 }
 

@@ -2,11 +2,10 @@
 //! message, and the message goes to each of its people in the background, in their own direct
 //! message with the app (`chat:write`, opened first if need be, `im:write`), under the sender's
 //! full name and photo (`chat:write.customize`), as an answer does, its photos uploaded once to
-//! each workspace (`files:write`). One at a time, at most one a second in each workspace, as Slack
-//! asks of an app posting messages; Slack asking Dispatch to slow down (429, Retry-After) is
-//! waited out as long as it says, up to two minutes, and beyond that tried again two minutes
-//! later, uncounted. A try that fails is tried again after a minute, five and fifteen, then given
-//! up: not sent. One to a workspace where Slack needs updating or reconnecting waits, uncounted,
+//! each workspace (`files:write`). Each workspace drains independently. The bot spaces actual
+//! background posts two seconds apart and shares Slack's Retry-After across calls to a method.
+//! Rate-limited attempts are retried uncounted. Other failures retry after one, five and
+//! fifteen minutes, then give up. One to a workspace where Slack needs updating or reconnecting waits, uncounted,
 //! five minutes at a time. One to a workspace where Communications no longer works, or a member no
 //! longer there, isn't sent at all; nor is one not sent within two hours of being written, too late
 //! by then, which keeps as why what it last waited on, if it waited on Slack. No try starts a post
@@ -21,19 +20,20 @@ use super::{
     one,
     storage::{
         deliveries::{Delivered, DeliveryStore, Due},
-        groups::{GroupMessage, GroupStore, Member, Writing},
+        groups::{GroupStore, Member, Writing},
     },
 };
 use crate::{
     api::types::{Group, GroupEntry},
     backend::{
+        automated_chat,
         changes::ChangeStore,
         compose,
         files::{self, FileStore},
         initials, live, model, reply, sender,
         storage::{DOMAIN, conversations::ConversationStore},
     },
-    integrations::messages::ID,
+    integrations::messages::{self, ID},
 };
 use dispatch_core::{
     Code, Error, Result, State,
@@ -46,13 +46,13 @@ use dispatch_core::{
 use dispatch_slack::kit::{self, Bot, Queue};
 use std::{
     collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
     sync::{
         Arc, LazyLock, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
-use tokio::time::Instant;
 
 /// Every minute, what's due to go in each DSP: what a restart left, and what's tried again.
 pub const MAINTENANCE: Maintenance = Maintenance {
@@ -63,8 +63,6 @@ pub const MAINTENANCE: Maintenance = Maintenance {
 pub const PEOPLE_MOST: usize = 2000;
 /// The longest a group's name may be, in characters.
 pub const NAME_MOST: usize = 100;
-/// How far apart two posts to one workspace go: Slack takes about one message a second.
-const PACE: Duration = Duration::from_secs(1);
 /// How long a try holds its message, in milliseconds: longer than uploading its photos and
 /// waiting out Slack asking to slow down take.
 const CLAIM_MS: i64 = 15 * 60 * 1000;
@@ -120,7 +118,7 @@ pub async fn create(
             let c = access.revalidate(db, &c)?;
             let dsp = c.dsp.id.as_str();
             let members = reachable(db, &shared, dsp, &asked)?;
-            let user = &c.auth.user;
+            let user = &c.acting;
             let letters = initials::of(&user.first_name, &user.last_name);
             let writing = Writing {
                 text: &written,
@@ -190,7 +188,7 @@ pub async fn again(
         .run_scoped(dsp.clone(), DOMAIN, move |db| {
             let c = access.revalidate(db, &c)?;
             let dsp = c.dsp.id.as_str();
-            let user = &c.auth.user;
+            let user = &c.acting;
             let letters = initials::of(&user.first_name, &user.last_name);
             let writing = Writing {
                 text: &written,
@@ -215,7 +213,13 @@ pub async fn again(
 /// Sends what's due in the DSP soon, in the background.
 pub fn send_soon(state: &Arc<State>, dsp: &str) {
     let (state, dsp) = (state.clone(), dsp.to_owned());
-    tokio::spawn(async move { drain(&state, &dsp).await });
+    tokio::spawn(async move {
+        // Spread simultaneous maintenance and automation starts over one posting interval.
+        let mut hash = DefaultHasher::new();
+        dsp.hash(&mut hash);
+        tokio::time::sleep(Duration::from_millis(hash.finish() % 2000)).await;
+        drain(&state, &dsp).await;
+    });
 }
 /// Each DSP sends what's due on its own, so one with much to send, or waiting on Slack, holds up
 /// no other.
@@ -227,41 +231,60 @@ fn pass(state: Arc<State>, _: bool) -> Upkeep {
     })
 }
 
-/// Whether the DSP's messages are wanted sent, and the sending of them, which runs once at a time.
+/// One sender per workspace. A request that arrives while it finishes runs another pass.
 #[derive(Default)]
 struct Sending {
     wanted: AtomicBool,
-    running: tokio::sync::Mutex<()>,
+    // Replacing the sender cancels the previous wakeup. No lock is held while sleeping.
+    running: tokio::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
-/// Each DSP's sending, by its ID.
-static SENDING: LazyLock<Mutex<HashMap<String, Arc<Sending>>>> = LazyLock::new(Default::default);
-/// When the next post to each of a DSP's workspaces may go, by the DSP's ID and the workspace's.
-static NEXT: LazyLock<Mutex<HashMap<(String, String), Instant>>> = LazyLock::new(Default::default);
-fn sending(dsp: &str) -> Arc<Sending> {
-    SENDING
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .entry(dsp.to_owned())
-        .or_default()
-        .clone()
-}
-/// Forgets a deleted DSP's sending, and when it last posted to each of its workspaces.
+type Workspace = (String, String);
+static SENDING: LazyLock<Mutex<HashMap<Workspace, Arc<Sending>>>> = LazyLock::new(Default::default);
+
 pub fn forgotten(dsp: &str) {
     SENDING
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
-        .remove(dsp);
-    NEXT.lock()
-        .unwrap_or_else(|poison| poison.into_inner())
         .retain(|(of, _), _| of != dsp);
 }
-/// Sends what's due in the DSP, unless that's under way already, in which case it goes on to
-/// what was asked for since: asked for while it was finishing, it goes on too.
+
+pub(crate) const POST: &str = "chat.postMessage";
+pub(crate) const OPEN: &str = "conversations.open";
+
+fn throttled(dsp: &str, team: &str, method: &str, error: Error, unposted: bool) -> Outcome {
+    Outcome::Later {
+        reason: error.code,
+        at: Bot::cooldown_until(dsp, team, method).unwrap_or_else(|| now() + SLOWED_MS),
+        counted: false,
+        unposted,
+    }
+}
+
+/// Start each workspace independently. Include disconnected workspaces so their pending
+/// messages still get the usual retry, recovery and expiry handling.
 pub(crate) async fn drain(state: &Arc<State>, dsp: &str) {
-    let sending = sending(dsp);
+    expire(state, dsp).await;
+    let at = dsp.to_owned();
+    let due = state
+        .read(move |db| Deliveries::due(db, &at, now(), Deliveries::BATCH))
+        .await;
+    let due = match due {
+        Ok(due) => due,
+        Err(error) => return kit::failed(FAILED, Some(dsp), &error),
+    };
+    futures_util::future::join_all(due.iter().map(|item| workspace(state, dsp, &item.team))).await;
+}
+
+async fn workspace(state: &Arc<State>, dsp: &str, team: &str) {
+    let sending = SENDING
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .entry((dsp.to_owned(), team.to_owned()))
+        .or_default()
+        .clone();
     sending.wanted.store(true, Ordering::SeqCst);
     loop {
-        let Ok(running) = sending.running.try_lock() else {
+        let Ok(mut running) = sending.running.try_lock() else {
             return;
         };
         if !sending.wanted.swap(false, Ordering::SeqCst) {
@@ -271,38 +294,67 @@ pub(crate) async fn drain(state: &Arc<State>, dsp: &str) {
             }
             return;
         }
-        due(state, dsp).await;
+        match due(state, dsp, team).await {
+            Ok(next) => *running = next.map(|at| wake_at(state, dsp, team, at)),
+            Err(error) => kit::failed(FAILED, Some(dsp), &error),
+        }
     }
 }
-/// Sends the DSP's messages due now, one at a time, telling the pages waiting of each that came to
-/// something they show, until none is due, or one comes to nothing, which the next pass tries
-/// again; first giving up those too late.
-async fn due(state: &Arc<State>, dsp: &str) {
-    expire(state, dsp).await;
+
+/// Keep one timer per idle workspace. Ready work can still take the sender
+/// immediately. Forgetting a DSP drops its timer without keeping the server alive.
+fn wake_at(state: &Arc<State>, dsp: &str, team: &str, at: i64) -> tokio::sync::oneshot::Sender<()> {
+    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    let (state, dsp, team) = (Arc::downgrade(state), dsp.to_owned(), team.to_owned());
+    tokio::spawn(async move {
+        let wait = Duration::from_millis(at.saturating_sub(now()).max(0) as u64);
+        if tokio::time::timeout(wait, cancelled).await.is_err()
+            && let Some(state) = state.upgrade()
+        {
+            workspace(&state, &dsp, &team).await;
+        }
+    });
+    cancel
+}
+
+/// The earliest deferred, unclaimed retry across both queues. Read it at the
+/// same instant used to decide there is nothing left to send now.
+fn retry_at(db: &Store, dsp: &str, team: &str, at: i64) -> Result<Option<i64>> {
+    let retry = db.dsp(dsp)?.one_as::<(i64,)>(
+        "SELECT due_at FROM communications_automated_chat WHERE team_id=?1 AND due_at>?2 \
+         AND delivered_id IS NULL AND failed IS NULL AND pending_audit IS NULL AND claimed_until IS NULL \
+         UNION ALL SELECT due_at FROM communications_deliveries WHERE team_id=?1 AND due_at>?2 \
+         AND status='waiting' AND claimed_until IS NULL ORDER BY due_at LIMIT 1",
+        rusqlite::params![team, at],
+    )?;
+    Ok(retry.map(|(at,)| at))
+}
+
+/// Pick just one at a time, so no claim ages while other people get their messages.
+async fn due(state: &Arc<State>, dsp: &str, team: &str) -> Result<Option<i64>> {
     let mut last = None;
     loop {
-        let at = dsp.to_owned();
-        let read = state
+        let (at, team) = (dsp.to_owned(), team.to_owned());
+        let (first, before, retry) = state
             .read(move |db| {
-                let first = db.due_communications_deliveries(&at, now(), now() - FRESH_MS, 1)?;
-                Ok((
-                    first.into_iter().next(),
-                    db.communications_revision(&at, None)?,
-                ))
+                let time = now();
+                let first = next(db, &at, &team, time)?;
+                let retry = if first.is_none() {
+                    retry_at(db, &at, &team, time)?
+                } else {
+                    None
+                };
+                Ok((first, db.communications_revision(&at, None)?, retry))
             })
-            .await;
-        let (first, before) = match read {
-            Ok(read) => read,
-            Err(error) => return kit::failed(FAILED, Some(dsp), &error),
-        };
+            .await?;
         let Some(first) = first else {
-            return;
+            return Ok(retry);
         };
-        let key = (first.message, first.team, first.user);
+        let key = (first.message.clone(), first.user.clone(), first.due_at);
         if last.as_ref() == Some(&key) {
-            return;
+            return Ok(None);
         }
-        kit::due::<Deliveries>(state, dsp).await;
+        kit::try_item::<Deliveries>(state, dsp, first).await;
         let at = dsp.to_owned();
         let after = state
             .read(move |db| db.communications_revision(&at, None))
@@ -338,17 +390,18 @@ async fn expire(state: &Arc<State>, dsp: &str) {
     }
 }
 
-/// Waits its turn to post to the DSP's workspace `team`: a second after the last.
-async fn pace(dsp: &str, team: &str) {
-    let turn = {
-        let mut next = NEXT.lock().unwrap_or_else(|poison| poison.into_inner());
-        let now = Instant::now();
-        let slot = next.entry((dsp.to_owned(), team.to_owned())).or_insert(now);
-        let turn = (*slot).max(now);
-        *slot = turn + PACE;
-        turn
-    };
-    tokio::time::sleep_until(turn).await;
+fn next(db: &Store, dsp: &str, team: &str, at: i64) -> Result<Option<Due>> {
+    if !db.feature_enabled(dsp, crate::FEATURE.name)? {
+        return Ok(None);
+    }
+    let group = db
+        .due_communications_deliveries(dsp, team, at, at - FRESH_MS, 1)?
+        .pop();
+    let chat = automated_chat::due(db, dsp, team, at)?;
+    Ok(group
+        .into_iter()
+        .chain(chat)
+        .min_by_key(|item| (item.due_at, item.written)))
 }
 
 /// What trying to send a group message to one of its people came to.
@@ -381,8 +434,8 @@ impl Queue for Deliveries {
     /// Since when an earlier try may have posted it, if one may have.
     type Claimed = Option<i64>;
     type Outcome = Outcome;
-    // One at a time, so the pages waiting hear of each as it goes.
-    const BATCH: usize = 1;
+    // One per workspace, including those disconnected since the message was written.
+    const BATCH: usize = usize::MAX;
     const CLAIM_MS: i64 = CLAIM_MS;
     const FAILED: &'static str = FAILED;
     const CHANGES: Option<DataDomain> = Some(DOMAIN);
@@ -391,7 +444,20 @@ impl Queue for Deliveries {
         if !db.feature_enabled(dsp, crate::FEATURE.name)? {
             return Ok(Vec::new());
         }
-        db.due_communications_deliveries(dsp, at, at - FRESH_MS, most)
+        let teams: Vec<(String,)> = db.dsp(dsp)?.query_as(
+            "SELECT team_id FROM communications_deliveries WHERE status='waiting' AND due_at<=?1 \
+             AND coalesce(claimed_until,0)<=?1 UNION SELECT team_id FROM communications_automated_chat \
+             WHERE delivered_id IS NULL AND failed IS NULL AND pending_audit IS NULL AND due_at<=?1 \
+             AND coalesce(claimed_until,0)<=?1",
+            [at],
+        )?;
+        let mut due = Vec::new();
+        for (team,) in teams.into_iter().take(most) {
+            if let Some(item) = next(db, dsp, &team, at)? {
+                due.push(item);
+            }
+        }
+        Ok(due)
     }
     fn claim(
         db: &Store,
@@ -400,6 +466,12 @@ impl Queue for Deliveries {
         at: i64,
         until: i64,
     ) -> Result<Option<Option<i64>>> {
+        if !db.feature_enabled(dsp, crate::FEATURE.name)? {
+            return Ok(None);
+        }
+        if item.chat.is_some() {
+            return automated_chat::claim(db, dsp, &item.message, at, until);
+        }
         db.claim_communications_delivery(dsp, item, at, until)
     }
     async fn try_one(state: &Arc<State>, dsp: &str, item: &Due, since: Option<i64>) -> Outcome {
@@ -412,6 +484,9 @@ impl Queue for Deliveries {
         }
     }
     fn finish(db: &Store, dsp: &str, item: &Due, outcome: &Outcome, _: i64) -> Result<()> {
+        if let Some(chat) = &item.chat {
+            return chat.finish(db, dsp, item, outcome);
+        }
         match outcome {
             Outcome::Sent {
                 name,
@@ -439,9 +514,78 @@ impl Queue for Deliveries {
     }
 }
 
-/// Sends the group message to one of its people: in their direct message, opened first if need
-/// be, unless it's too late; or, when an earlier try `since` then may have, keeps that post if
-/// it's there. Notes in `unposted` whether nothing of it is in Slack, as it learns.
+/// Check the exact workspace and account. An automation rechecks after any waits to open
+/// the DM or recover an earlier attempt, immediately before posting.
+fn recipient(db: &Store, dsp: &str, item: &Due) -> Result<String> {
+    ensure(
+        db.feature_enabled(dsp, crate::FEATURE.name)?,
+        OFF.as_str(),
+        409,
+    )?;
+    let workspace = kit::workspaces(db, dsp)?
+        .into_iter()
+        .find(|workspace| workspace.team == item.team)
+        .ok_or_else(|| Error::new(kit::NOT_CONNECTED.as_str(), 404))?;
+    ensure(!workspace.broken, kit::CONNECTION_BROKEN.as_str(), 409)?;
+    ensure(
+        kit::workspaces_on(db, dsp, ID)?.contains(&item.team),
+        OFF.as_str(),
+        409,
+    )?;
+    if item.chat.is_some() {
+        ensure(
+            messages::approved(&workspace),
+            kit::NEEDS_UPDATE.as_str(),
+            409,
+        )?;
+    }
+    kit::members(db, dsp)?
+        .into_iter()
+        .find(|(team, member)| *team == item.team && member.user == item.user && member.active)
+        .map(|(_, member)| member.name)
+        .ok_or_else(|| Error::new(GONE.as_str(), 404))
+}
+
+struct Post {
+    text: String,
+    name: String,
+    email: Option<String>,
+    initials: Option<String>,
+    photos: Vec<files::File>,
+    uploaded: Vec<(String, String)>,
+}
+
+fn prepare(db: &Store, dsp: &str, item: &Due) -> Result<Post> {
+    if let Some(chat) = &item.chat {
+        return Ok(Post {
+            text: chat.body.clone(),
+            name: chat.name.clone(),
+            email: None,
+            initials: None,
+            photos: Vec::new(),
+            uploaded: Vec::new(),
+        });
+    }
+    let message = db
+        .communications_group_message(dsp, &item.message)?
+        .ok_or_else(|| Error::new("communications_group_not_found", 404))?;
+    let email = db
+        .members(dsp)?
+        .into_iter()
+        .find(|each| each.user_id == message.sent_by)
+        .map(|each| each.email);
+    Ok(Post {
+        text: message.text,
+        name: message.sender_name,
+        email,
+        initials: message.sender_initials,
+        photos: db.communications_group_files(dsp, std::slice::from_ref(&item.message))?,
+        uploaded: db.communications_group_uploads(dsp, &item.message, &item.team)?,
+    })
+}
+
+/// Opens the DM if needed, recovers a possible post before sending and never starts a
+/// new post past its deadline. `unposted` tells the next attempt whether to search Slack.
 async fn deliver(
     state: &Arc<State>,
     dsp: &str,
@@ -449,7 +593,10 @@ async fn deliver(
     since: Option<i64>,
     unposted: &mut bool,
 ) -> Result<Outcome> {
-    let deadline = item.written + FRESH_MS;
+    let (event, deadline) = match &item.chat {
+        Some(chat) => ("dispatch_automated_message", chat.until),
+        None => (EVENT, item.written + FRESH_MS),
+    };
     let too_late = || Outcome::Failed {
         reason: TOO_LATE.into(),
     };
@@ -457,72 +604,40 @@ async fn deliver(
         return Ok(too_late());
     }
     let (at, due) = (dsp.to_owned(), item.clone());
-    let found = state
+    let (message, member, channel) = state
         .read(move |db| {
-            let message = db
-                .communications_group_message(&at, &due.message)?
-                .ok_or_else(|| Error::new("communications_group_not_found", 404))?;
-            let on = kit::workspaces_on(db, &at, ID)?.contains(&due.team);
-            let working = kit::workspaces(db, &at)?
-                .into_iter()
-                .find(|workspace| workspace.team == due.team)
-                .map(|workspace| !workspace.broken);
-            let member = kit::members(db, &at)?
-                .into_iter()
-                .find(|(team, member)| *team == due.team && member.user == due.user)
-                .map(|(_, member)| member)
-                .filter(|member| member.active);
+            let member = recipient(db, &at, &due)?;
             let channel = db
                 .communications_conversation_with(&at, &due.team, &due.user)?
                 .map(|conversation| conversation.channel);
-            // Their email address as it is now, for their Slack photo.
-            let email = db
-                .members(&at)?
-                .into_iter()
-                .find(|each| each.user_id == message.sent_by)
-                .map(|each| each.email);
-            let photos = db.communications_group_files(&at, std::slice::from_ref(&due.message))?;
-            let uploaded = db.communications_group_uploads(&at, &due.message, &due.team)?;
-            Ok((
-                message, on, working, member, channel, email, photos, uploaded,
-            ))
+            Ok((prepare(db, &at, &due)?, member, channel))
         })
         .await?;
-    let (message, on, working, member, channel, email, photos, uploaded) = found;
-    // Waiting on its workspace to be reconnected; else Communications is off there.
-    match (on, working) {
-        (true, _) => {}
-        (false, Some(true)) => {
-            return Ok(Outcome::Failed {
-                reason: OFF.as_str().into(),
-            });
-        }
-        (false, Some(false)) => return Err(Error::new(kit::CONNECTION_BROKEN.as_str(), 409)),
-        (false, None) => return Err(Error::new(kit::NOT_CONNECTED.as_str(), 404)),
-    }
-    let Some(member) = member else {
-        return Ok(Outcome::Failed {
-            reason: GONE.as_str().into(),
-        });
-    };
-    pace(dsp, &item.team).await;
-    // Nobody waits on it: Slack asking to slow down is waited out as long as it says.
-    let bot = Bot::new(state, dsp, &item.team).patient();
+    // A throttled DM open returns to the queue so known channels can still post.
+    let (at, due) = (dsp.to_owned(), item.clone());
+    let bot = Bot::new(state, dsp, &item.team)
+        .patient()
+        .before_call(move |db| recipient(db, &at, &due).map(drop));
     let channel = match channel {
         Some(channel) => channel,
-        None => reply::opened(&bot, &item.user).await?,
+        None => match reply::opened(&bot, &item.user).await {
+            Err(error) if error.is(kit::RATE_LIMITED) => {
+                return Ok(throttled(dsp, &item.team, OPEN, error, *unposted));
+            }
+            result => result?,
+        },
     };
     let mut shown: Vec<(String, String, String)> = Vec::new();
-    for photo in &photos {
-        let slack_id = match uploaded.iter().find(|(file, _)| *file == photo.id) {
+    for photo in &message.photos {
+        let slack_id = match message.uploaded.iter().find(|(file, _)| *file == photo.id) {
             Some((_, slack_id)) => slack_id.clone(),
-            None => upload(state, &bot, &message, photo).await?,
+            None => upload(state, &bot, &item.message, photo).await?,
         };
         shown.push((photo.id.clone(), slack_id, photo.name.clone()));
     }
     let sent = |ts: String| -> Result<Outcome> {
         Ok(Outcome::Sent {
-            name: member.name.clone(),
+            name: member.clone(),
             channel: channel.clone(),
             at: model::millis(&ts).ok_or_else(|| Error::new("slack_refused", 502))?,
             ts,
@@ -533,7 +648,7 @@ async fn deliver(
         })
     };
     if let Some(since) = since
-        && let Some(ts) = reply::posted(&bot, &channel, EVENT, &message.id, since).await?
+        && let Some(ts) = reply::posted(&bot, &channel, event, &item.message, since).await?
     {
         return sent(ts);
     }
@@ -545,27 +660,24 @@ async fn deliver(
         state,
         dsp,
         &item.team,
-        &message.sender_name,
-        email.as_deref(),
-        message.sender_initials.as_deref(),
+        &message.name,
+        message.email.as_deref(),
+        message.initials.as_deref(),
     )
     .await;
     let mut args = reply::message(&channel, &message.text, &shown, &identity);
-    args["metadata"] = reply::tag(EVENT, &message.id);
-    // No post starts past its deadline, a photo's post tried again or a token renewed included,
-    // nor waits on Slack asking it to slow down.
-    let poster = Bot::new(state, dsp, &item.team).until(deadline);
+    args["metadata"] = reply::tag(event, &item.message);
+    // Check again after any pacing delay, including a token renewal or a photo retry.
+    let (at, due) = (dsp.to_owned(), item.clone());
+    let poster = Bot::new(state, dsp, &item.team)
+        .until(deadline)
+        .before_call(move |db| recipient(db, &at, &due).map(drop));
     *unposted = false;
     let answer = match reply::post(&poster, &args, !shown.is_empty()).await {
         Err(error) if error.is(kit::PAST_DEADLINE) => return Ok(too_late()),
         // Slack took nothing, and no earlier try's post is there: the next needn't look for one.
         Err(error) if error.is(kit::RATE_LIMITED) => {
-            return Ok(Outcome::Later {
-                reason: error.code,
-                at: now() + SLOWED_MS,
-                counted: false,
-                unposted: true,
-            });
+            return Ok(throttled(dsp, &item.team, POST, error, true));
         }
         answer => answer?,
     };
@@ -577,7 +689,7 @@ async fn deliver(
 async fn upload(
     state: &Arc<State>,
     bot: &Bot,
-    message: &GroupMessage,
+    message: &str,
     photo: &files::File,
 ) -> Result<String> {
     let sha256 = photo.sha256.as_deref().unwrap_or_default();
@@ -586,7 +698,7 @@ async fn upload(
     let (dsp, team, of, file, kept) = (
         bot.dsp.clone(),
         bot.team.clone(),
-        message.id.clone(),
+        message.to_owned(),
         photo.id.clone(),
         slack_id.clone(),
     );

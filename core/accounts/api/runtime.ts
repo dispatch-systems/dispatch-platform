@@ -9,6 +9,7 @@ import {
   type DspSummary,
   type SessionView,
   type SecurityStatus,
+  type AccountLink,
   type AccountSession,
   type AuthenticatorSetup,
   type PasskeySummary,
@@ -115,6 +116,13 @@ const accountSession = z.object({
   expiresAt: milliseconds,
   device: z.nullable(text),
 }) satisfies z.ZodMiniType<AccountSession>;
+const accountLink = z.object({
+  dspId: filled,
+  dspName: text,
+  name: text,
+  email: text,
+  role: text,
+}) satisfies z.ZodMiniType<AccountLink>;
 const dspInvitation = z.object({
   email: text,
   role: text,
@@ -190,6 +198,8 @@ const preferenceSaved = z.union([
 const viewSchema = z
   .object({
     dsp,
+    acting: userSchema,
+    actingRole: z.optional(filled),
     token: filled,
     role: viewRole,
     roles: z.optional(z.array(viewRole)),
@@ -259,6 +269,7 @@ export const replies: Replies = (route, method) => {
     if (route === '/api/auth/security/status') return securityStatus;
     if (route === '/api/auth/security/passkeys') return z.array(passkeySummary);
     if (route === '/api/auth/security/sessions') return z.array(accountSession);
+    if (route === '/api/auth/security/link') return z.nullable(accountLink);
     if (route === '/api/platform/dsps') return z.array(dspSummary);
     if (route === '/api/dsp/invitations') return z.array(dspInvitation);
     return undefined;

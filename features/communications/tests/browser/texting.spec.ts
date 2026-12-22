@@ -150,11 +150,13 @@ test('with its phone and no Slack, Communications opens on Recents, where its te
     .first()
     .click();
 
-  // Answered by text, it goes from the DSP's phone, which delivers it.
+  // Answered by text, it goes from the DSP's phone, which delivers it, as it did the reminder an
+  // automation sent them before.
   const jamie = page.getByRole('region', { name: 'Jamie Ortiz' });
+  await expect(jamie.getByText('Delivered')).toHaveCount(1);
   await jamie.getByLabel('Message').fill('See you Monday at 7');
   await jamie.getByLabel('Message').press('Enter');
-  await expect(jamie.getByText('Delivered')).toBeVisible();
+  await expect(jamie.getByText('Delivered')).toHaveCount(2);
   // Recents lists the texts still waiting under Waiting, above it, now answered, under Today.
   const headings = list.getByRole('heading');
   await expect(headings.first()).toHaveText(/^Waiting/);
@@ -195,6 +197,11 @@ test('with its phone and no Slack, Communications opens on Recents, where its te
   });
   await jamie.getByLabel('More').click();
   await jamie.getByRole('button', { name: 'Unblock', exact: true }).click();
+  // Still so once the list is read again, as the server has it: blocked.
+  const readAgain = page.waitForResponse('**/api/dsp/communications');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await readAgain;
+  await expect(list.getByRole('listitem').filter({ hasText: 'Jamie Ortiz' })).toHaveCount(0);
   await jamie.getByLabel('More').click();
   await expect(jamie.getByRole('button', { name: 'Block', exact: true })).toBeVisible();
   const unblocked = page.waitForResponse((response) => response.url().endsWith('/unblock'));
@@ -285,7 +292,7 @@ test('Today’s Routes reads before it says No routes, a read that fails says so
   await expect(page.getByText('No routes', { exact: true })).toBeVisible();
 });
 
-test('with Slack too, the sections switch, each with how many wait, stay as chosen, and a link opens its section unless Recents shows and lists it, the board chosen or not', async ({
+test('with Slack too, the sections switch, each with how many wait, stay as chosen, and a link opens its section unless Recents shows and lists it, as it does none of Slack’s, the board chosen or not', async ({
   page,
   dispatch,
 }) => {
@@ -315,13 +322,19 @@ test('with Slack too, the sections switch, each with how many wait, stay as chos
   const sections = page.getByRole('tablist', { name: 'Sections' });
   const recents = sections.getByRole('tab', { name: /Recents/ });
   const slack = sections.getByRole('tab', { name: /Slack/ });
-  // Recents counts everyone waiting: the texts and Slack's.
-  await expect(recents).toHaveText('Recents4');
+  // Recents counts those waiting by text, and Slack its own.
+  await expect(recents).toHaveText('Recents3');
   await expect(slack).toHaveText('Slack1');
   const list = page.getByRole('region', { name: 'Conversations' });
   await recents.click();
   await expect(list).toContainText('(425) 555-0199');
-  await expect(list.getByRole('listitem').filter({ hasText: 'Jordan Ellis' })).toBeVisible();
+  // Slack's conversation is listed in Slack alone, and Recents' Search doesn't find it.
+  const jordan = list.getByRole('listitem').filter({ hasText: 'Jordan Ellis' });
+  await expect(jordan).toHaveCount(0);
+  await list.getByLabel('Search', { exact: true }).fill('Jordan Ellis');
+  await expect(list).toContainText('No matches');
+  await list.getByLabel('Search', { exact: true }).fill('');
+  await expect(list).toContainText('(425) 555-0199');
   await slack.click();
   await expect(list.getByRole('listitem').filter({ hasText: 'Jordan Ellis' })).toBeVisible();
   await expect(list).not.toContainText('(425) 555-0199');
@@ -352,7 +365,7 @@ test('with Slack too, the sections switch, each with how many wait, stay as chos
   await expect(recents).toHaveAttribute('aria-selected', 'true');
 
   // From Today's Routes, which lists no group, a link to a group opens it in Slack, and one to the
-  // text again, Recents; from Recents, which lists groups too, a link to the group stays there.
+  // text again, Recents; from Recents, which lists no group either, a link to the group opens Slack.
   const group = await owner.post('/api/dsp/communications/groups', {
     name: 'Morning wave',
     people: [{ teamId: 'T0FIXTURE1', userId: 'U0FIXJORDAN' }],
@@ -370,7 +383,7 @@ test('with Slack too, the sections switch, each with how many wait, stay as chos
   await expect(recents).toHaveAttribute('aria-selected', 'true');
   await page.goto(toGroup);
   await expect(page.getByRole('region', { name: 'Morning wave' })).toBeVisible();
-  await expect(recents).toHaveAttribute('aria-selected', 'true');
+  await expect(slack).toHaveAttribute('aria-selected', 'true');
 });
 
 test('the section switch keeps its three tabs on one line, each whole, whichever of Settings and Communications opens first', async ({

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { paycomFixture, credentials } from '../support/browseros-paycom-fixture.js';
+import { jobEnded } from '../../../../core/collection/tests/support/collect.js';
 import { until } from '../../../../core/shell/tests/support/support.js';
 
 test(
@@ -81,10 +82,8 @@ test(
     f.state.expiredTimecard = true;
     const expired = (await owner.post('/api/dsp/jobs', { requestId: 'page-expired-auth' })).value
       .id;
-    await until(async () => {
-      failed = (await owner.read('/api/dsp/jobs')).find((j: { id: string }) => j.id === expired);
-      return failed.status === 'failed';
-    }, 15000);
+    failed = await jobEnded(owner, '/api/dsp/jobs', expired, 15000);
+    assert.equal(failed.status, 'failed', JSON.stringify(failed));
     assert.equal(failed.error, 'authentication_failed');
     assert.equal(failed.metrics[0].pageReads.retries, 0);
     assert.equal(failed.metrics[0].pageReads.failures[0].stage, 'navigation');
@@ -103,13 +102,8 @@ test(
     await owner.select(dsp.id);
     await owner.post('/api/dsp/connections/paycom', credentials);
     const complete = async (id: string, expected: string) => {
-      let result: any;
-      await until(async () => {
-        result = (await owner.read('/api/dsp/jobs')).find((job: { id: string }) => job.id === id);
-        if (!['succeeded', 'failed', 'cancelled'].includes(result.status)) return false;
-        assert.equal(result.status, expected, JSON.stringify(result));
-        return true;
-      }, 60000);
+      const result = await jobEnded(owner, '/api/dsp/jobs', id, 60000);
+      assert.equal(result.status, expected, JSON.stringify(result));
       return result;
     };
     const full = await owner.post('/api/dsp/jobs', { requestId: 'baseline' });
