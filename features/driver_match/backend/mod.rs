@@ -25,8 +25,9 @@ mod sources;
 
 pub(crate) use audit::name_driver_events;
 pub(crate) use directory::Directory;
+pub use overview::Overview;
 
-use crate::api::types::{DriverMatch, GivenRole, IdLink, PersonDetails};
+use crate::api::types::{GivenRole, IdLink, PersonDetails};
 use dispatch_core::{
     Error, Result,
     accounts::Context,
@@ -95,8 +96,8 @@ pub trait DriverMatchStore {
     fn read_pass(&self, dsp: &str) -> Result<Collected>;
     /// Writes what a pass found: a person for every new ID. Answers how many IDs were new.
     fn write_pass(&self, dsp: &str, collected: Collected) -> Result<usize>;
-    /// The Driver Match page: the questions waiting, then every person with a code.
-    fn driver_match(&self, dsp: &str) -> Result<DriverMatch>;
+    /// Every person with a code, and the questions waiting about them.
+    fn driver_match(&self, dsp: &str) -> Result<Overview>;
     fn person_details(&self, dsp: &str, code: &str) -> Result<PersonDetails>;
     fn merge_people(&self, c: &Context, code: &str, into: &str) -> Result<()>;
     fn split_off(&self, c: &Context, code: &str, source: Source, id: &str) -> Result<()>;
@@ -113,8 +114,8 @@ impl DriverMatchStore for Store {
     fn write_pass(&self, dsp: &str, collected: Collected) -> Result<usize> {
         assign::write(self, dsp, collected, false)
     }
-    fn driver_match(&self, dsp: &str) -> Result<DriverMatch> {
-        overview::driver_match(self, dsp, &Known::read(self, dsp)?)
+    fn driver_match(&self, dsp: &str) -> Result<Overview> {
+        overview::overview(self, dsp, &Known::read(self, dsp)?)
     }
     fn person_details(&self, dsp: &str, code: &str) -> Result<PersonDetails> {
         details::details(self, dsp, code, || Known::read(self, dsp).map(Arc::new))

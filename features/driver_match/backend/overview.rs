@@ -1,33 +1,69 @@
 //! What the page and its count read: everyone with a code, as the sources the DSP has on
-//! describe them, and the questions waiting for a person.
+//! describe them, and the questions waiting for a person. The page opens with those still there;
+//! those who have left are read apart.
 use super::gather::{Gathered, Known};
 use super::{CHECKED, IdRow, pairs};
-use crate::api::types::{DriverMatch, IdLink, Person, Question};
+use crate::api::types::{DriverMatch, IdLink, LeftCounts, Person, Question};
 use dispatch_core::{
     Result, State,
     db::Store,
     foundation::names,
-    manifest::people::Source,
+    manifest::people::{PersonRole, Source},
     server::cache::{PEOPLE, Scope},
 };
+use serde::Serialize;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, atomic::Ordering},
 };
 
-/// The page, kept among the DSP's people as what it is made from is (`Known::shared`).
-pub(crate) fn shared(store: &Store, state: &State, dsp: &str) -> Result<Arc<DriverMatch>> {
+/// Everyone with a code, by name, and the questions waiting about them.
+#[derive(Serialize)]
+pub struct Overview {
+    pub checked_at: Option<String>,
+    pub sources: Vec<Source>,
+    pub questions: Vec<Question>,
+    pub people: Vec<Person>,
+}
+impl Overview {
+    /// The Driver Match page, as it opens.
+    pub(crate) fn page(&self) -> DriverMatch {
+        let asked: BTreeSet<&str> = self.questions.iter().flat_map(Question::people).collect();
+        let having = |role| self.people.iter().filter(|p| p.role == role).count();
+        DriverMatch {
+            checked_at: self.checked_at.clone(),
+            sources: self.sources.clone(),
+            questions: self.questions.clone(),
+            people: self
+                .people
+                .iter()
+                .filter(|p| !p.role.left() || asked.contains(p.code.as_str()))
+                .cloned()
+                .collect(),
+            left: LeftCounts {
+                former: having(PersonRole::Former),
+                offboarded: having(PersonRole::Offboarded),
+            },
+        }
+    }
+    /// Everyone who has left.
+    pub(crate) fn left(&self) -> Vec<&Person> {
+        self.people.iter().filter(|p| p.role.left()).collect()
+    }
+}
+
+/// The overview, kept among the DSP's people as what it is made from is (`Known::shared`).
+pub(crate) fn shared(store: &Store, state: &State, dsp: &str) -> Result<Arc<Overview>> {
     state.read_cache.shared(
         Scope::tenant(PEOPLE, dsp),
-        "driver_match.page".to_owned(),
+        "driver_match.overview".to_owned(),
         state.data_revision.load(Ordering::Relaxed),
-        || driver_match(store, dsp, &*Known::shared(store, state, dsp)?),
+        || overview(store, dsp, &*Known::shared(store, state, dsp)?),
     )
 }
 
-/// The Driver Match page: the questions waiting, then every person with a code, by name.
-pub(super) fn driver_match(store: &Store, dsp: &str, known: &Known) -> Result<DriverMatch> {
+pub(super) fn overview(store: &Store, dsp: &str, known: &Known) -> Result<Overview> {
     let gathered = &known.gathered;
     let held = gathered.held();
     let people = people(gathered, &held);
@@ -39,7 +75,7 @@ pub(super) fn driver_match(store: &Store, dsp: &str, known: &Known) -> Result<Dr
         .map(str::to_owned);
     let mut people: Vec<Person> = people.into_values().collect();
     people.sort_by(|a, b| names::compare(&a.name, &b.name).then_with(|| a.code.cmp(&b.code)));
-    Ok(DriverMatch {
+    Ok(Overview {
         checked_at,
         sources: gathered.sources.clone(),
         questions,
@@ -96,3 +132,7 @@ fn questions(
         .chain(variants)
         .collect())
 }
+
+#[cfg(test)]
+#[path = "../tests/backend/overview.rs"]
+mod tests;
