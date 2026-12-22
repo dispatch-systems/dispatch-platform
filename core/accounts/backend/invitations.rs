@@ -300,7 +300,7 @@ impl Store {
         if self.platform_owner(&sender)? {
             return Ok(self
                 .support_visible(dsp)
-                .then(|| "Platform support".to_owned()));
+                .then(|| PLATFORM_SUPPORT.to_owned()));
         }
         self.actor_name(dsp, &sender)
     }

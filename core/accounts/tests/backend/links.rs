@@ -1,7 +1,11 @@
 use super::LinkProof;
 use crate::{
     Result, State,
-    accounts::{Auth, SessionLifetime, SignIn, api::types::PublicUser, browser},
+    accounts::{
+        Auth, SessionLifetime, SignIn,
+        api::types::{PLATFORM_SUPPORT, PublicUser},
+        browser,
+    },
     foundation::config::Site,
     tenancy::roles,
     testing,
@@ -112,7 +116,15 @@ async fn a_linked_platform_owner_acts_as_their_account_in_its_dsp_and_as_themsel
         })
         .await
         .unwrap();
-    assert_eq!(at.acting(&at.owner, &at.summit).await, at.owner.user.id);
+    // Another DSP knows them only as Platform support.
+    let (owner, summit) = (at.owner.clone(), at.summit.clone());
+    let elsewhere = at
+        .state
+        .read(move |db| Ok(db.context(&owner, &summit, roles::ACCESS)?.acting))
+        .await
+        .unwrap();
+    assert_eq!(elsewhere.id, at.owner.user.id);
+    assert_eq!(elsewhere.name(), PLATFORM_SUPPORT);
     // Looking through one of the DSP's roles, they are still that person.
     let (north, people) = (at.north.clone(), at.north.clone());
     let role: (String,) = at
@@ -283,8 +295,8 @@ async fn unlinking_makes_them_the_platform_owner_there_again_and_ends_the_views_
             let token = db.view_token(&db.context(&owner, &north, roles::ACCESS)?);
             db.unlink_account(&owner)?;
             assert_eq!(
-                db.context(&owner, &north, roles::ACCESS)?.acting,
-                owner.user
+                db.context(&owner, &north, roles::ACCESS)?.acting.id,
+                owner.user.id
             );
             let stale = db.from_view(&owner, &token, roles::ACCESS).err().unwrap();
             assert_eq!(stale.code, "dsp_view_expired");
@@ -322,8 +334,8 @@ async fn a_link_ends_when_its_account_is_removed_or_its_dsp_deleted() {
             db.set_role(&before, &membership.0, None)?;
             assert_eq!(db.link_of(&owner.user.id)?, None);
             assert_eq!(
-                db.context(&owner, &north, roles::ACCESS)?.acting,
-                owner.user
+                db.context(&owner, &north, roles::ACCESS)?.acting.id,
+                owner.user.id
             );
             Ok(())
         })
@@ -359,13 +371,13 @@ async fn a_link_to_an_account_since_disabled_has_ended_and_does_not_come_back_wi
             };
             status("disabled")?;
             assert_eq!(
-                db.context(&owner, &north, roles::ACCESS)?.acting,
-                owner.user
+                db.context(&owner, &north, roles::ACCESS)?.acting.id,
+                owner.user.id
             );
             status("active")?;
             assert_eq!(
-                db.context(&owner, &north, roles::ACCESS)?.acting,
-                owner.user
+                db.context(&owner, &north, roles::ACCESS)?.acting.id,
+                owner.user.id
             );
             assert!(db.account_link(&owner.user.id)?.is_none());
             Ok(())

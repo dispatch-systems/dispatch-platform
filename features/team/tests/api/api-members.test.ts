@@ -20,7 +20,7 @@ test('Rust provisioning, invitation acceptance, profile setup, disabling and ena
   const message = await capturedMail(f.root, 'new@dispatch.test');
   assert.match(message.subject, /^\[Dispatch Dev\]/);
   assert.match(message.html, />Start DSP onboarding<\/a>/);
-  assert.match(message.text, / invited you to set up a new DSP on Dispatch as its owner\./);
+  assert.match(message.text, /Platform support invited you to set up a new DSP on Dispatch as its owner\./);
   assert.equal(message.origin, f.env.DISPATCH_ORIGIN);
   const raw = /token=([A-Za-z0-9_-]{43})/.exec(message.text)![1];
   // A new DSP's first owner sets it up at the invite page, and its short code gives it its
