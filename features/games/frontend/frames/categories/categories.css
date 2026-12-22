@@ -57,16 +57,20 @@
 }
 .categories-board {
   display: grid;
+  --gap: 8px;
+  container-type: inline-size;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  gap: var(--gap);
   grid-area: board;
 }
 .categories-tile {
   position: relative;
   min-height: var(--tile-height);
-  padding: 12px 4px;
+  padding: 12px 1px;
   line-height: 1.15;
-  font-size: clamp(12px, 3.3vw, 18px);
+  /* As large as its text fits, `--wide` ems across, and never too small to read. */
+  --room: calc((100cqi - 3 * var(--gap)) * 0.23);
+  font-size: clamp(9px, var(--room) / var(--wide), clamp(12px, 3.3vw, 18px));
   font-weight: 710;
   letter-spacing: -0.015em;
   background: var(--muted);
@@ -74,12 +78,6 @@
   overflow-wrap: anywhere;
   text-wrap: balance;
   user-select: none;
-}
-.categories-tile[data-size='medium'] {
-  font-size: clamp(11px, 2.7vw, 16px);
-}
-.categories-tile[data-size='small'] {
-  font-size: clamp(10px, 2.3vw, 14px);
 }
 .categories-tile svg {
   position: absolute;
@@ -172,7 +170,7 @@
     display: flex;
   }
   .categories-board {
-    gap: 6px;
+    --gap: 6px;
   }
   .categories-status {
     font-size: 12px;
@@ -190,9 +188,6 @@
 @media (max-width: 350px) {
   .categories {
     padding-inline: 6px;
-  }
-  .categories-tile {
-    font-size: 11px;
   }
   .categories-actions svg {
     display: none;
