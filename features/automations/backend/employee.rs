@@ -55,7 +55,7 @@ pub(crate) fn send(
     };
     let period = Period::of(timing.next(db, dsp, at)?.0, template.covers);
     let backups = v::boolean(body, "backups")?;
-    let person = audience::scheduled(db, c.state, dsp, period, backups, &options)?
+    let person = audience::scheduled(db, c.state, dsp, period, 0, backups, &options)?
         .filter(|a| !a.incomplete)
         .and_then(|a| {
             a.people

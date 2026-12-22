@@ -8,7 +8,7 @@ use super::{
 };
 use crate::api::types::{
     Automation, AutomationsOverview, History, LastRun, Phone, Preview, PreviewPerson, Run,
-    RunStatus, SentText, TextOutcome, Word,
+    RunDetails, RunStatus, SentText, TextOutcome, Word,
 };
 use dispatch_communications_contract::{self as texts, Outcome};
 use dispatch_core::{
@@ -126,27 +126,8 @@ pub fn shown(
     let last = match last {
         None => None,
         Some(run) => {
-            let texts = db.automation_texts(dsp, &run.id)?;
-            let outcomes = results(db, dsp, &kept.id, &texts)?;
-            Some(LastRun {
-                day: run.day.clone(),
-                status: status(&run.status),
-                reason: run.reason.clone(),
-                asked: texts.iter().filter(|text| text.left_out.is_none()).count(),
-                total: texts.len(),
-                delivered: outcomes
-                    .values()
-                    .filter(|o| matches!(o, Outcome::Delivered))
-                    .count(),
-                sent: outcomes
-                    .values()
-                    .filter(|o| matches!(o, Outcome::Sent))
-                    .count(),
-                failed: outcomes
-                    .values()
-                    .filter(|o| matches!(o, Outcome::Failed(_)))
-                    .count(),
-            })
+            let asks = db.automation_asks(dsp, &run.id)?;
+            Some(went(run, &asks, &results(db, dsp, &kept.id, &asks)?))
         }
     };
     Ok(Automation {
@@ -244,7 +225,7 @@ pub fn preview(
     // Keep a future reminder available for inspection without offering it as
     // today's test. A weekly message names its actual date range.
     let can_test = !message.trim().is_empty() && (weekly || due == clock::day(&zone(db, dsp)?, at));
-    let audience = audience::scheduled(db, state, dsp, period, backups, options)?;
+    let audience = audience::scheduled(db, state, dsp, period, 0, backups, options)?;
     Ok(Preview {
         can_test,
         day: period.first.to_string(),
@@ -281,17 +262,20 @@ fn results(
     db: &Store,
     dsp: &str,
     automation: &str,
-    kept: &[storage::Text],
+    asks: &[storage::Ask],
 ) -> Result<HashMap<String, Outcome>> {
     let Some(sender) = texts::for_dsp(db, dsp)? else {
         return Ok(HashMap::new());
     };
-    let (chat, sms): (Vec<_>, Vec<_>) = kept
+    let (chat, sms): (Vec<_>, Vec<_>) = asks
         .iter()
-        .filter(|t| t.left_out.is_none())
-        .partition(|t| t.channel == "slack");
-    let keys =
-        |rows: Vec<&storage::Text>| rows.into_iter().map(|t| t.key.clone()).collect::<Vec<_>>();
+        .filter(|ask| !ask.left_out)
+        .partition(|ask| ask.channel == "slack");
+    let keys = |rows: Vec<&storage::Ask>| {
+        rows.into_iter()
+            .map(|ask| ask.key.clone())
+            .collect::<Vec<_>>()
+    };
     let mut outcomes = HashMap::new();
     if !sms.is_empty() {
         outcomes.extend(sender.outcomes(db, dsp, automation, &keys(sms))?);
@@ -302,76 +286,107 @@ fn results(
     Ok(outcomes)
 }
 
-/// The automation's latest runs, with how each one's texts went, as Dispatch Phone says now.
+/// Whether a text is still to go.
+fn pending(outcome: &Outcome) -> bool {
+    matches!(outcome, Outcome::Waiting | Outcome::Sending)
+}
+/// How `run` went, by its `asks` and the `outcomes` of its texts.
+fn went(run: &storage::Run, asks: &[storage::Ask], outcomes: &HashMap<String, Outcome>) -> LastRun {
+    let count = |of: fn(&Outcome) -> bool| outcomes.values().filter(|outcome| of(outcome)).count();
+    LastRun {
+        day: run.day.clone(),
+        status: status(&run.status),
+        reason: run.reason.clone(),
+        asked: asks.iter().filter(|ask| !ask.left_out).count(),
+        total: asks.len(),
+        delivered: count(|outcome| matches!(outcome, Outcome::Delivered)),
+        sent: count(|outcome| matches!(outcome, Outcome::Sent)),
+        failed: count(|outcome| matches!(outcome, Outcome::Failed(_))),
+        pending: count(pending),
+    }
+}
+
+/// The automation's latest runs, with how many each reached, as Dispatch Phone says now.
 pub fn history(db: &Store, dsp: &str, automation: &str) -> Result<History> {
     db.automation(dsp, automation)?;
-
     let mut runs = Vec::new();
-    let mut progress = None;
     for run in db.automation_runs(dsp, automation, MOST_RUNS)? {
-        let kept = db.automation_texts(dsp, &run.id)?;
-        let mut went = results(db, dsp, automation, &kept)?;
-        let active = |outcome: &Outcome| matches!(outcome, Outcome::Waiting | Outcome::Sending);
-        if progress.is_none()
-            && went.values().any(active)
-            && let Some(sender) = texts::for_dsp(db, dsp)?
-        {
-            progress = Some(sender.progress(db, dsp, automation)?);
-        }
-        let mut eta_seconds = None;
-        let mut stalled = false;
-        let texts = kept
-            .into_iter()
-            .map(|text| {
-                let (outcome, mut reason) = match (text.left_out.as_deref(), went.remove(&text.key))
-                {
-                    (Some("no_number"), _) => (TextOutcome::NoNumber, None),
-                    (Some(why), _) => (TextOutcome::Refused, Some(why.to_owned())),
-                    (None, None) => (TextOutcome::Unknown, None),
-                    (None, Some(Outcome::Waiting)) => (TextOutcome::Waiting, None),
-                    (None, Some(Outcome::Sending)) => (TextOutcome::Sending, None),
-                    (None, Some(Outcome::Sent)) => (TextOutcome::Sent, None),
-                    (None, Some(Outcome::Delivered)) => (TextOutcome::Delivered, None),
-                    (None, Some(Outcome::Failed(why))) => (TextOutcome::Failed, Some(why)),
-                };
-                if matches!(outcome, TextOutcome::Waiting | TextOutcome::Sending) {
-                    if let Some(estimate) = progress.as_ref().and_then(|rows| rows.get(&text.key)) {
-                        eta_seconds = Some(eta_seconds.unwrap_or(0).max(estimate.seconds as usize));
-                        if estimate.offline {
-                            stalled = true;
-                            reason = Some("waiting_for_phone".into());
-                        } else if estimate.slowed {
-                            reason = Some(
-                                if text.channel == "slack" {
-                                    "slack_slowed"
-                                } else {
-                                    "phone_slowed"
-                                }
-                                .into(),
-                            );
-                        }
-                    } else {
-                        stalled = true;
-                    }
-                }
-                SentText {
-                    name: text.name,
-                    body: text.body,
-                    channel: text.channel,
-                    outcome,
-                    reason,
-                }
-            })
-            .collect();
+        let asks = db.automation_asks(dsp, &run.id)?;
+        let outcomes = results(db, dsp, automation, &asks)?;
         runs.push(Run {
-            eta_seconds: if stalled { None } else { eta_seconds },
-            manual_by: run.manual_by,
+            went: went(&run, &asks, &outcomes),
             id: run.id,
-            day: run.day,
-            status: status(&run.status),
-            reason: run.reason,
-            texts,
+            manual_by: run.manual_by,
         });
     }
     Ok(History { runs })
+}
+
+/// The run `id` of the automation, with how each of its texts went and, while some are still to
+/// go, how long they have to wait.
+pub fn run(db: &Store, dsp: &str, automation: &str, id: &str) -> Result<RunDetails> {
+    let run = db.automation_run(dsp, automation, id)?;
+    let kept = db.automation_texts(dsp, &run.id)?;
+    let asks: Vec<_> = kept.iter().map(storage::Ask::from).collect();
+    let mut outcomes = results(db, dsp, automation, &asks)?;
+    let went = went(&run, &asks, &outcomes);
+    let progress = match texts::for_dsp(db, dsp)? {
+        Some(sender) if went.pending > 0 => sender.progress(db, dsp, automation)?,
+        _ => HashMap::new(),
+    };
+    let mut eta_seconds = None;
+    let mut stalled = false;
+    let texts = kept
+        .into_iter()
+        .map(|text| {
+            let went = outcomes.remove(&text.key);
+            let waits = went.as_ref().is_some_and(pending);
+            let (outcome, mut reason) = match (text.left_out.as_deref(), went) {
+                (Some("no_number"), _) => (TextOutcome::NoNumber, None),
+                (Some(why), _) => (TextOutcome::Refused, Some(why.to_owned())),
+                (None, None) => (TextOutcome::Unknown, None),
+                (None, Some(Outcome::Waiting)) => (TextOutcome::Waiting, None),
+                (None, Some(Outcome::Sending)) => (TextOutcome::Sending, None),
+                (None, Some(Outcome::Sent)) => (TextOutcome::Sent, None),
+                (None, Some(Outcome::Delivered)) => (TextOutcome::Delivered, None),
+                (None, Some(Outcome::Failed(why))) => (TextOutcome::Failed, Some(why)),
+            };
+            if waits {
+                if let Some(estimate) = progress.get(&text.key) {
+                    eta_seconds = Some(eta_seconds.unwrap_or(0).max(estimate.seconds as usize));
+                    if estimate.offline {
+                        stalled = true;
+                        reason = Some("waiting_for_phone".into());
+                    } else if estimate.slowed {
+                        reason = Some(
+                            if text.channel == "slack" {
+                                "slack_slowed"
+                            } else {
+                                "phone_slowed"
+                            }
+                            .into(),
+                        );
+                    }
+                } else {
+                    stalled = true;
+                }
+            }
+            SentText {
+                name: text.name,
+                body: text.body,
+                channel: text.channel,
+                outcome,
+                reason,
+            }
+        })
+        .collect();
+    Ok(RunDetails {
+        run: Run {
+            id: run.id,
+            manual_by: run.manual_by,
+            went,
+        },
+        eta_seconds: if stalled { None } else { eta_seconds },
+        texts,
+    })
 }

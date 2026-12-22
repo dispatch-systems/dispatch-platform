@@ -4,6 +4,7 @@
 GET /api/dsp/automations Dsp("automations.view") Read
 GET /api/dsp/automations/preview Dsp("automations.view") Read
 GET /api/dsp/automations/{id}/runs Dsp("automations.view") Read
+GET /api/dsp/automations/{id}/runs/{run} Dsp("automations.view") Read
 GET /api/dsp/automations/{id}/review Dsp("automations.manage") Read
 POST /api/dsp/automations Dsp("automations.manage") Scoped(DataDomain("automations"))
 POST /api/dsp/automations/test Dsp("automations.manage") Scoped(DataDomain("automations"))
