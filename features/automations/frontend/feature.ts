@@ -3,7 +3,7 @@ import { Zap } from 'lucide-react';
 import { begins } from '../../../core/shell/frontend/runtime/data-policy.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import type { FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
-import { automationsUrl } from '../api/client.js';
+import { automationsUrl } from '../api/urls.js';
 
 // Automations's frontend manifest, loaded up front: it stays small and loads the rest lazily.
 

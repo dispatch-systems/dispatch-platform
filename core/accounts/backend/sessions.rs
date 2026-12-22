@@ -222,10 +222,14 @@ impl Store {
             }
             features
         };
-        let acting = self.acting_member(a, &dsp.id)?;
+        let acting = match self.acting_member(a, &dsp.id)? {
+            Some(person) => person,
+            None if a.user.platform_owner => a.user.as_support(),
+            None => a.user.clone(),
+        };
         let c = Context {
             auth: a.clone(),
-            acting: acting.unwrap_or_else(|| a.user.clone()),
+            acting,
             dsp,
             role: grant.id,
             role_name: grant.name,

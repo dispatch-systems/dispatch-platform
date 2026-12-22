@@ -7,7 +7,7 @@ use crate::api::{
     status::DailySyncStatus,
     types::{DailyTimecards, EmployeeTimecardResponse, EmployeesResponse},
 };
-use dispatch_core::{Result, db::Store, manifest::people::Everyone};
+use dispatch_core::{Result, accounts::Asker, db::Store, manifest::people::Everyone};
 use dispatch_cortex::{discovery::Scope, meals::Capture};
 use dispatch_paycom::timecards::EmployeeTimecardPeriod;
 use serde_json::Value;
@@ -23,7 +23,7 @@ pub trait TimecardStore {
     fn enqueue_employee_sync(
         &self,
         id: &str,
-        actor: &str,
+        actor: Asker<'_>,
         key: &str,
         period: &EmployeeTimecardPeriod,
     ) -> Result<EmployeeSyncStatus>;
@@ -76,18 +76,18 @@ pub trait TimecardStore {
         active: Option<bool>,
     ) -> Result<EmployeesResponse>;
     fn publish_timecards(&self, id: &str, value: &Value) -> Result<Value>;
-    fn enqueue_timecards(&self, id: &str, actor: Option<&str>, key: &str) -> Result<Value>;
+    fn enqueue_timecards(&self, id: &str, actor: Option<Asker<'_>>, key: &str) -> Result<Value>;
     fn enqueue_paycom_date(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         date: &str,
     ) -> Result<Value>;
     fn enqueue_employee_timecard(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         code: &str,
         period: &EmployeeTimecardPeriod,
@@ -127,11 +127,12 @@ pub trait TimecardStore {
     fn enqueue_meals(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         scope: &Scope,
     ) -> Result<Value>;
-    fn enqueue_meal_sync(&self, id: &str, actor: &str, key: &str, date: &str) -> Result<Value>;
+    fn enqueue_meal_sync(&self, id: &str, actor: Asker<'_>, key: &str, date: &str)
+    -> Result<Value>;
 }
 impl TimecardStore for Store {
     fn employee_sync_status(
@@ -145,7 +146,7 @@ impl TimecardStore for Store {
     fn enqueue_employee_sync(
         &self,
         id: &str,
-        actor: &str,
+        actor: Asker<'_>,
         key: &str,
         period: &EmployeeTimecardPeriod,
     ) -> Result<EmployeeSyncStatus> {
@@ -214,13 +215,13 @@ impl TimecardStore for Store {
     fn publish_timecards(&self, id: &str, value: &Value) -> Result<Value> {
         super::punches::publication::publish_timecards(self, id, value)
     }
-    fn enqueue_timecards(&self, id: &str, actor: Option<&str>, key: &str) -> Result<Value> {
+    fn enqueue_timecards(&self, id: &str, actor: Option<Asker<'_>>, key: &str) -> Result<Value> {
         super::punches::queue::enqueue_timecards(self, id, actor, key)
     }
     fn enqueue_paycom_date(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         date: &str,
     ) -> Result<Value> {
@@ -229,7 +230,7 @@ impl TimecardStore for Store {
     fn enqueue_employee_timecard(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         code: &str,
         period: &EmployeeTimecardPeriod,
@@ -282,13 +283,19 @@ impl TimecardStore for Store {
     fn enqueue_meals(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         scope: &Scope,
     ) -> Result<Value> {
         super::meals::sync::enqueue_meals(self, id, actor, key, scope)
     }
-    fn enqueue_meal_sync(&self, id: &str, actor: &str, key: &str, date: &str) -> Result<Value> {
+    fn enqueue_meal_sync(
+        &self,
+        id: &str,
+        actor: Asker<'_>,
+        key: &str,
+        date: &str,
+    ) -> Result<Value> {
         super::meals::sync::enqueue_meal_sync(self, id, actor, key, date)
     }
 }

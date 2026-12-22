@@ -37,10 +37,10 @@ pub(super) enum Writes {
 /// left inactive, each of the new one's itineraries that shows no work phone keeps the one its
 /// most recent store had for it, none if none: `stored`'s, where it stores the itinerary, else the
 /// last read's (`work_phones`), and what the new one sent of the drivers and addresses the days
-/// share is written over them. A day collected no later is left inactive itself, changing none of
-/// them. Either way `sweep_routes` deletes what's inactive in small steps; only flags, the new
-/// read's kept phones and the day's shared rows change here, so the platform lock is held for
-/// moments. Answers whether it is the day's read now.
+/// share is written over them. A day collected no later is left inactive itself, changing nothing
+/// a read shows. Either way `sweep_routes` deletes what's inactive in small steps; only flags, the
+/// new read's kept phones, its drivers and the few addresses `share_ahead` left change here, so
+/// the platform lock is held for moments. Answers whether it is the day's read now.
 pub(super) fn publish_day(db: &Db, job: &str, staged: &Staged, stored: Stored) -> Result<bool> {
     db.transaction(|| {
         let row = db
@@ -676,24 +676,72 @@ pub(super) fn tasks(itinerary: &PreparedItinerary) -> impl Iterator<Item = (&Tas
         .map(|t| (t, 1))
         .chain(removed.map(|t| (t, 0)))
 }
-/// Writes what `publication`'s read sent of the drivers and addresses the days share over
-/// them, as its day's read, `day`, now is, widening the days each was seen; then drops it from
-/// staging. Inside the caller's transaction.
+/// How many addresses one step of `share_ahead` takes.
+const SHARED_STEP: i64 = 1000;
+
+/// Shares the next of the addresses `publication`'s read sent, after the ID `after`, before `day`
+/// becomes its read, so publishing it has few to write: those new to the DSP, and those that only
+/// widen the days they were seen, which no read shows. One held with other words waits for `share`.
+/// All stay staged, since another day may be published over them before this one is, and `share`
+/// writes what then differs. Answers the last ID it took, none once no more are left.
+pub(super) fn share_ahead(
+    db: &Db,
+    publication: &str,
+    day: &str,
+    after: &str,
+) -> Result<Option<String>> {
+    let last = db.one_as::<(Option<String>,)>(
+        "SELECT max(address_id) FROM (SELECT address_id FROM staged_addresses \
+         WHERE publication_id=? AND address_id>? ORDER BY address_id LIMIT ?)",
+        params![publication, after, SHARED_STEP],
+    )?;
+    let Some((Some(last),)) = last else {
+        return Ok(None);
+    };
+    let of = |table: &str| {
+        let columns = ADDRESS_COLUMNS.iter().map(|c| format!("{table}.{c}"));
+        columns.collect::<Vec<_>>().join(",")
+    };
+    let step = format!(
+        "publication_id=?1 AND address_id>?2 AND address_id<=?3 AND NOT EXISTS (SELECT 1 \
+         FROM addresses held WHERE held.address_id=staged_addresses.address_id \
+         AND ({}) IS NOT ({}))",
+        of("held"),
+        of("staged_addresses"),
+    );
+    db.exec(
+        &merged("addresses", "address_id", ADDRESS_COLUMNS, "?4", &step),
+        params![publication, after, last, day],
+    )?;
+    Ok(Some(last))
+}
+
+/// The staged rows of `table` that `rows` picks, written over the ones the days share as seen on
+/// `day`.
+fn merged(table: &str, key: &str, columns: &[&str], day: &str, rows: &str) -> String {
+    let all = std::iter::once(key).chain(columns.iter().copied());
+    let names = all.clone().chain(["first_seen_day", "last_seen_day"]);
+    let selected = all.chain([day, day]);
+    format!(
+        "INSERT INTO {table}({}) SELECT {} FROM staged_{table} WHERE {rows} {}",
+        names.collect::<Vec<_>>().join(","),
+        selected.collect::<Vec<_>>().join(","),
+        shared_update(table, key, columns),
+    )
+}
+
+/// Writes what `publication`'s read sent of the drivers and addresses the days share over them,
+/// where they differ, as its day's read, `day`, now is, widening the days each was seen; then
+/// drops it from staging. Inside the caller's transaction.
 pub(super) fn share(db: &Db, publication: &str, day: &str) -> Result<()> {
     for (table, key, columns) in [
         ("addresses", "address_id", ADDRESS_COLUMNS),
         ("drivers", "transporter_id", DRIVER_COLUMNS),
     ] {
-        let all = std::iter::once(key).chain(columns.iter().copied());
-        let names = all.clone().chain(["first_seen_day", "last_seen_day"]);
-        let selected = all.chain(["?2", "?2"]);
-        let sql = format!(
-            "INSERT INTO {table}({}) SELECT {} FROM staged_{table} WHERE publication_id=?1 {}",
-            names.collect::<Vec<_>>().join(","),
-            selected.collect::<Vec<_>>().join(","),
-            shared_update(table, key, columns),
-        );
-        db.exec(&sql, params![publication, day])?;
+        db.exec(
+            &merged(table, key, columns, "?2", "publication_id=?1"),
+            params![publication, day],
+        )?;
     }
     for table in ["staged_addresses", "staged_drivers"] {
         db.exec(

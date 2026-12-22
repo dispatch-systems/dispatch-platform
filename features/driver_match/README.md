@@ -33,7 +33,9 @@ what was decided.
   minutes. It was a tab of Settings once: a link to `settings?tab=driver-match` opens it.
 - **API**, all behind `driver_match.manage`: `GET /api/dsp/driver-match` (the sources on, the
   questions waiting, as pairs that may be one person or name variants to confirm, by people's
-  codes, and everyone), `…/counts` (how many questions wait), `…/people/{code}` (one person's
+  codes, everyone still there and whoever a question names, and how many have left), `…/left`
+  (everyone who has left, whom the page reads only for the Inactive and Offboarded filters and to
+  merge someone: most a DSP has ever named have left), `…/counts` (how many questions wait), `…/people/{code}` (one person's
   IDs, what they appear in, their days and history), and the decisions `POST …/merge` (two codes become one), `…/split` (one ID moves to a new
   person), `…/apart` (two people are kept apart), `…/confirm` (a match by a name or a
   contact was right), `…/role` (a person is given a role, or with `null` has theirs from

@@ -1,0 +1,35 @@
+@import './bands.css';
+.categories-guide {
+  display: grid;
+  gap: 16px;
+}
+.categories-guide dl {
+  margin: 0;
+  display: grid;
+  gap: 16px;
+  font-size: 13px;
+}
+.categories-guide dl div {
+  display: flex;
+  justify-content: space-between;
+}
+.categories-guide dt {
+  color: var(--muted-foreground);
+}
+.categories-guide dd {
+  font-weight: 600;
+  margin: 0;
+}
+.categories-scale {
+  display: flex;
+  gap: 6px;
+}
+.categories-scale b {
+  flex: 1;
+  text-align: center;
+  background: var(--group);
+  color: #142135;
+  font-size: clamp(10px, 3vw, 12px);
+  padding: 8px 0;
+  border-radius: 5px;
+}

@@ -204,6 +204,19 @@ impl ReadCache {
         revision: u64,
         load: impl FnOnce() -> Result<T>,
     ) -> Result<Arc<T>> {
+        self.shared_sized(scope, key, revision, load, |value| {
+            Ok(serde_json::to_vec(value)?.len().saturating_mul(2))
+        })
+    }
+    /// `shared`, for what is never sent as it is kept: `size` estimates its bytes.
+    pub fn shared_sized<T: Send + Sync + 'static>(
+        &self,
+        scope: Scope,
+        key: String,
+        revision: u64,
+        load: impl FnOnce() -> Result<T>,
+        size: impl FnOnce(&T) -> Result<usize>,
+    ) -> Result<Arc<T>> {
         if let Some(value) = self.cached(&scope, &key, revision) {
             return Ok(value);
         }
@@ -218,7 +231,7 @@ impl ReadCache {
                 key,
                 revision,
                 || Ok(Arc::new(load()?)),
-                |value| Ok(serde_json::to_vec(value.as_ref())?.len().saturating_mul(2)),
+                |value| size(value),
             )
         })
     }

@@ -4,12 +4,11 @@ use super::templates::{Words, day_name, first_name, time_of_day, written};
 use crate::api::types::{Contact, Covers, Options};
 use dispatch_communications_contract::{self as texts, AutomatedTexts, ChatWorkspace};
 use dispatch_core::{Result, State, db::Store, foundation::crypto, manifest::people};
-use dispatch_shifts_contract::{self as shifts, Kind, Shift};
+use dispatch_shifts_contract::{self as shifts, Day, Kind, ScheduledShifts, Shift};
 use jiff::{ToSpan, civil::Date};
 use std::collections::{BTreeMap, HashMap};
 
 pub struct Audience {
-    pub read_at: i64,
     pub incomplete: bool,
     pub people: Vec<Recipient>,
 }
@@ -130,11 +129,50 @@ fn lines(period: Period, shifts: &[(Date, Shift)], backups: bool, options: &Opti
     rows.join("\n")
 }
 
+/// Each day of a period, as Schedules read them at once.
+struct Days {
+    read_at: i64,
+    days: Vec<(Date, Day)>,
+}
+/// The days of `period`: none until Schedules has read them all at once.
+fn read(
+    db: &Store,
+    dsp: &str,
+    reader: &dyn ScheduledShifts,
+    period: Period,
+) -> Result<Option<Days>> {
+    let mut days: Vec<(Date, Day)> = Vec::new();
+    for date in period.days() {
+        let Some(day) = reader.day(db, dsp, &date.to_string())? else {
+            return Ok(None);
+        };
+        if days
+            .last()
+            .is_some_and(|(_, last)| last.read_at != day.read_at)
+        {
+            return Ok(None);
+        }
+        days.push((date, day));
+    }
+    let read_at = days.last().map(|(_, day)| day.read_at);
+    Ok(read_at.map(|read_at| Days { read_at, days }))
+}
+/// When Schedules read `period`, as `scheduled` takes it: cheap beside making the audience.
+pub fn read_at(db: &Store, dsp: &str, period: Period) -> Result<Option<i64>> {
+    let Some(reader) = shifts::for_dsp(db, dsp)? else {
+        return Ok(None);
+    };
+    Ok(read(db, dsp, reader, period)?.map(|read| read.read_at))
+}
+
+/// Whom a message about `period` goes to, by a schedule read at `since` or later: none until
+/// Schedules has one.
 pub fn scheduled(
     db: &Store,
     state: &State,
     dsp: &str,
     period: Period,
+    since: i64,
     backups: bool,
     options: &Options,
 ) -> Result<Option<Audience>> {
@@ -142,22 +180,15 @@ pub fn scheduled(
         return Ok(None);
     };
     let weekly = period.weekly;
+    let Some(read) = read(db, dsp, reader, period)?.filter(|read| read.read_at >= since) else {
+        return Ok(None);
+    };
     let everyone = people::everyone(db, state, dsp)?;
     let mut groups: Vec<Vec<(Date, Shift)>> = Vec::new();
     let mut index = HashMap::new();
-    let mut read_at = None;
     let mut incomplete = false;
-    for day in period.days() {
-        let Some(read) = reader.day(db, dsp, &day.to_string())? else {
-            return Ok(None);
-        };
-        if read_at
-            .replace(read.read_at)
-            .is_some_and(|at| at != read.read_at)
-        {
-            return Ok(None);
-        }
-        for shift in read.shifts {
+    for (date, day) in read.days {
+        for shift in day.shifts {
             if shift.kind == Kind::Off {
                 continue;
             }
@@ -173,7 +204,7 @@ pub fn scheduled(
                 groups.push(Vec::new());
                 groups.len() - 1
             });
-            groups[at].push((day, shift));
+            groups[at].push((date, shift));
         }
     }
     let sender = texts::for_dsp(db, dsp)?;
@@ -230,7 +261,6 @@ pub fn scheduled(
         })
         .collect::<Vec<_>>();
     Ok(Some(Audience {
-        read_at: read_at.unwrap_or_default(),
         incomplete: incomplete || weekly && people.is_empty(),
         people,
     }))

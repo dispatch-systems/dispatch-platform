@@ -1,13 +1,9 @@
-// Writes Wordy's two lists from SCOWL (http://wordlist.aspell.net), whose `final/` folder
-// holds its words by how common they are:
+// Refresh valid guesses from SCOWL (http://wordlist.aspell.net).
 //
 //   npx tsx features/games/tooling/wordy-lists.ts <scowl>/final
 //
-// `answers.txt` is what a day's word is picked from: the five-letter words of the sizes a
-// small dictionary has, American spelling, less those in `wordy-blocked.txt`, which no
-// one should meet as the day's word at work. `guesses.txt` is every word a guess may be: those
-// of the larger sizes too, in American, British and Canadian spelling. SCOWL's copyright notice
-// goes beside them, as its license asks.
+// New dictionary entries are guesses only. The daily answer list is curated by hand.
+// Keep old guesses valid, including answers from puzzles already in progress.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -16,8 +12,7 @@ if (!scowl) throw new Error('Name SCOWL’s final/ folder.');
 const here = path.dirname(new URL(import.meta.url).pathname);
 const out = path.join(here, '../backend/wordy');
 
-const ANSWER_SIZES = [10, 20, 35, 40, 50];
-const GUESS_SIZES = [...ANSWER_SIZES, 55, 60, 70, 80];
+const GUESS_SIZES = [10, 20, 35, 40, 50, 55, 60, 70, 80];
 
 /** The five-letter words of `kinds` at `sizes`: plain lower-case letters alone. */
 function words(kinds: string[], sizes: number[]) {
@@ -32,17 +27,12 @@ function words(kinds: string[], sizes: number[]) {
   return found;
 }
 
-const blocked = new Set(
-  fs.readFileSync(path.join(here, 'wordy-blocked.txt'), 'utf8').split(/\s+/).filter(Boolean),
-);
-const answers = [...words(['english', 'american'], ANSWER_SIZES)]
-  .filter((word) => !blocked.has(word))
-  .sort();
-const guesses = [
-  ...words(['english', 'american', 'british', 'british_z', 'canadian'], GUESS_SIZES),
-].sort();
+const guesses = words(['english', 'american', 'british', 'british_z', 'canadian'], GUESS_SIZES);
+const file = path.join(out, 'guesses.txt');
+for (const word of fs.readFileSync(file, 'utf8').split(/\s+/)) {
+  if (word) guesses.add(word);
+}
 
-fs.writeFileSync(path.join(out, 'answers.txt'), `${answers.join('\n')}\n`);
-fs.writeFileSync(path.join(out, 'guesses.txt'), `${guesses.join('\n')}\n`);
+fs.writeFileSync(file, `${[...guesses].sort().join('\n')}\n`);
 fs.copyFileSync(path.join(scowl, '../Copyright'), path.join(out, 'SCOWL-COPYRIGHT.txt'));
-console.log(`${answers.length} answers, ${guesses.length} guesses`);
+console.log(`${guesses.size} guesses`);

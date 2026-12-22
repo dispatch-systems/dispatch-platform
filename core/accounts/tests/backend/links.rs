@@ -1,7 +1,11 @@
 use super::LinkProof;
 use crate::{
     Result, State,
-    accounts::{Auth, SessionLifetime, SignIn, api::types::PublicUser, browser},
+    accounts::{
+        Auth, SessionLifetime, SignIn,
+        api::types::{PLATFORM_SUPPORT, PublicUser},
+        browser,
+    },
     foundation::config::Site,
     tenancy::roles,
     testing,
@@ -31,7 +35,8 @@ async fn linking() -> Linking {
         .one_as("SELECT * FROM users WHERE email='member@dispatch.test'", [])
         .unwrap()
         .unwrap();
-    let config = db.config.clone();
+    let mut config = db.config.clone();
+    config.mail_mode = "capture".into();
     drop(db);
     let state = State::new(config).unwrap();
     let signed = state
@@ -112,7 +117,15 @@ async fn a_linked_platform_owner_acts_as_their_account_in_its_dsp_and_as_themsel
         })
         .await
         .unwrap();
-    assert_eq!(at.acting(&at.owner, &at.summit).await, at.owner.user.id);
+    // Another DSP knows them only as Platform support.
+    let (owner, summit) = (at.owner.clone(), at.summit.clone());
+    let elsewhere = at
+        .state
+        .read(move |db| Ok(db.context(&owner, &summit, roles::ACCESS)?.acting))
+        .await
+        .unwrap();
+    assert_eq!(elsewhere.id, at.owner.user.id);
+    assert_eq!(elsewhere.name(), PLATFORM_SUPPORT);
     // Looking through one of the DSP's roles, they are still that person.
     let (north, people) = (at.north.clone(), at.north.clone());
     let role: (String,) = at
@@ -274,6 +287,51 @@ async fn work_done_later_for_a_linked_account_is_allowed_through_its_platform_ow
 }
 
 #[tokio::test]
+async fn an_invitation_a_linked_platform_owner_sent_stands_on_their_access_while_they_are_linked() {
+    let at = linking().await;
+    at.link(PASSWORD).await.unwrap();
+    let (owner, north, member) = (at.owner.clone(), at.north.clone(), at.member.clone());
+    at.state
+        .run(move |db| {
+            // To the owner's role, which the member they act as could never invite to.
+            let c = db.context(&owner, &north, roles::ACCESS)?;
+            let raw = db.invite(&c, "new@dispatch.test", &db.owner_role(&north)?)?;
+            let site = db.invitation_site(&north)?;
+            assert_eq!(
+                db.invitation(&raw, &site)?["email"].as_str(),
+                Some("new@dispatch.test")
+            );
+            // The member signed in to the DSP themselves asks for nothing with that access, and
+            // what they sent stands on their own role, linked or not.
+            let themselves = Auth {
+                user: member.clone(),
+                site: Site::Dsp("nll".into()),
+                ..owner.clone()
+            };
+            let c = db.context(&themselves, &north, roles::ACCESS)?;
+            assert_eq!(c.asker().id, member.id);
+            assert_eq!(c.asker().platform_owner, None);
+            let sender = |owner: Option<&str>| {
+                db.dsp(&north)?.exec(
+                    "UPDATE invitations SET platform_owner_id=? WHERE email='new@dispatch.test'",
+                    [owner],
+                )
+            };
+            sender(None)?;
+            let own = db.invitation(&raw, &site).unwrap_err();
+            assert_eq!(own.code, "invitation_expired");
+            sender(Some(&owner.user.id))?;
+            db.invitation(&raw, &site)?;
+            db.unlink_account(&owner)?;
+            let ended = db.invitation(&raw, &site).unwrap_err();
+            assert_eq!(ended.code, "invitation_expired");
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn unlinking_makes_them_the_platform_owner_there_again_and_ends_the_views_opened_before() {
     let at = linking().await;
     at.link(PASSWORD).await.unwrap();
@@ -284,7 +342,7 @@ async fn unlinking_makes_them_the_platform_owner_there_again_and_ends_the_views_
             db.unlink_account(&owner)?;
             assert_eq!(
                 db.context(&owner, &north, roles::ACCESS)?.acting,
-                owner.user
+                owner.user.as_support()
             );
             let stale = db.from_view(&owner, &token, roles::ACCESS).err().unwrap();
             assert_eq!(stale.code, "dsp_view_expired");
@@ -323,7 +381,7 @@ async fn a_link_ends_when_its_account_is_removed_or_its_dsp_deleted() {
             assert_eq!(db.link_of(&owner.user.id)?, None);
             assert_eq!(
                 db.context(&owner, &north, roles::ACCESS)?.acting,
-                owner.user
+                owner.user.as_support()
             );
             Ok(())
         })
@@ -360,12 +418,12 @@ async fn a_link_to_an_account_since_disabled_has_ended_and_does_not_come_back_wi
             status("disabled")?;
             assert_eq!(
                 db.context(&owner, &north, roles::ACCESS)?.acting,
-                owner.user
+                owner.user.as_support()
             );
             status("active")?;
             assert_eq!(
                 db.context(&owner, &north, roles::ACCESS)?.acting,
-                owner.user
+                owner.user.as_support()
             );
             assert!(db.account_link(&owner.user.id)?.is_none());
             Ok(())

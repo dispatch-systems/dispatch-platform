@@ -1,7 +1,10 @@
 use crate::collection::registry::Provider;
 use crate::{
     Code, Error, Result,
-    accounts::api::types::{Dsp, UserStatus},
+    accounts::{
+        Asker,
+        api::types::{Dsp, UserStatus},
+    },
     collection::{
         api::jobs::{ActiveJobStatus, JobKind, JobRow, JobStatus, PublicJob},
         metrics::Metrics,
@@ -27,8 +30,8 @@ const LEASED_COUNT: &str = concat!(
     job_statuses!(leased)
 );
 const INSERT: &str = "INSERT INTO jobs(id,dsp_id,environment,kind,status,available_at,created_at,\
-    release,actor_id,connection_revision,idempotency_key,request) \
-    VALUES (?,?,?,?,'queued',?,?,?,?,?,?,?)";
+    release,actor_id,platform_owner_id,connection_revision,idempotency_key,request) \
+    VALUES (?,?,?,?,'queued',?,?,?,?,?,?,?,?)";
 // How many claimable jobs a claim reads at a time.
 const CLAIM_PAGE_SIZE: i64 = 200;
 /// How long a worker keeps a job it claimed without a heartbeat, in milliseconds.
@@ -140,7 +143,7 @@ impl Store {
     pub fn enqueue_for(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         provider: Provider,
         request: &Value,
@@ -153,7 +156,7 @@ impl Store {
     pub fn enqueue_batch(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         requests: &[(String, Provider, Value)],
     ) -> Result<Vec<PublicJob>> {
         self.ensure_dsp_active(id)?;
@@ -239,7 +242,7 @@ impl Store {
     pub fn insert_job(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         kind: &str,
         revision: i64,
@@ -261,7 +264,8 @@ impl Store {
                 now(),
                 iso(),
                 self.config.release,
-                actor,
+                actor.map(|asker| asker.id),
+                actor.and_then(|asker| asker.platform_owner),
                 revision,
                 key,
                 serde_json::to_string(request)?
@@ -340,7 +344,12 @@ impl Store {
             409,
         )?;
         if let Some(actor) = row.actor_id.as_deref() {
-            // Whoever asked: a platform owner, or one of the DSP's own people.
+            // Whoever asked: a platform owner, as themselves or as the person there they are
+            // linked to, or one of the DSP's own people.
+            let asker = Asker {
+                id: actor,
+                platform_owner: row.platform_owner_id.as_deref(),
+            };
             let owner: Option<(UserStatus, bool)> = self.platform.one_as(
                 "SELECT status,platform_owner FROM users WHERE id=? AND platform_owner=1",
                 [actor],
@@ -356,6 +365,7 @@ impl Store {
             ensure(
                 status == UserStatus::Active
                     && (platform_owner
+                        || self.asked_as_platform_owner(&row.dsp_id, asker)?
                         || self.grant(actor, &row.dsp_id)?.is_some_and(|grant| {
                             grant.owner
                                 || grant.permissions.iter().any(|p| {

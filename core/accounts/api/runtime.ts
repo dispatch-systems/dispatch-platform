@@ -199,6 +199,7 @@ const viewSchema = z
   .object({
     dsp,
     acting: userSchema,
+    actingRole: z.optional(filled),
     token: filled,
     role: viewRole,
     roles: z.optional(z.array(viewRole)),

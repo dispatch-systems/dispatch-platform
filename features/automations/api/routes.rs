@@ -2,7 +2,7 @@
 //! session and the permission before a handler runs.
 use crate::backend::{
     DOMAIN, manual, reading, runs,
-    storage::{AutomationsStore, Written},
+    storage::{Automation, AutomationsStore, Written},
     templates::{MOST_MESSAGE, minutes, template},
 };
 use dispatch_core::{
@@ -25,6 +25,7 @@ pub fn routes() -> Vec<Route> {
         read("/api/dsp/automations", VIEW, overview),
         read("/api/dsp/automations/preview", VIEW, preview),
         read("/api/dsp/automations/{id}/runs", VIEW, history),
+        read("/api/dsp/automations/{id}/runs/{run}", VIEW, run),
         write("/api/dsp/automations", MANAGE, add).changes(DOMAIN),
         write("/api/dsp/automations/test", MANAGE, test).changes(DOMAIN),
         write("/api/dsp/automations/test/employee", MANAGE, employee_test).changes(DOMAIN),
@@ -32,6 +33,7 @@ pub fn routes() -> Vec<Route> {
         read("/api/dsp/automations/{id}/review", MANAGE, manual::review),
         write("/api/dsp/automations/{id}/run", MANAGE, manual::confirm).changes(DOMAIN),
         write("/api/dsp/automations/{id}/save", MANAGE, save).changes(DOMAIN),
+        write("/api/dsp/automations/{id}/switch", MANAGE, switch).changes(DOMAIN),
         write("/api/dsp/automations/{id}/delete", MANAGE, delete).changes(DOMAIN),
     ]
 }
@@ -117,6 +119,11 @@ fn history(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     Reply::of(&reading::history(db, c.dsp_id(), input.param("id"))?)
 }
 
+fn run(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
+    let (automation, run) = (input.param("id"), input.param("run"));
+    Reply::of(&reading::run(db, c.dsp_id(), automation, run)?)
+}
+
 fn add(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     v::fields(
         &input.body,
@@ -151,8 +158,35 @@ fn save(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
         400,
     )?;
     let written = written(db, c, &input.body, &before.name)?;
-    let kept = db.change_automation(dsp, id, &written, now())?;
-    let stands = |each: &crate::backend::storage::Automation| {
+    change(db, c, &before, &written)
+}
+
+/// Turns it on or off, and leaves the rest as it is saved: one switched on needs a time, and
+/// somewhere to send from, as one saved on does.
+fn switch(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
+    v::fields(&input.body, &["enabled"])?;
+    let enabled = v::boolean(&input.body, "enabled")?;
+    let before = db.automation(c.dsp_id(), input.param("id"))?;
+    ensure(!enabled || !before.send_at.is_empty(), "invalid_input", 400)?;
+    crate::backend::delivery::validate(db, c.dsp_id(), &before.options, enabled)?;
+    let kept = before.clone();
+    let written = Written {
+        name: kept.name,
+        enabled,
+        send_at: kept.send_at,
+        backups: kept.backups,
+        phone: kept.phone,
+        message: kept.message,
+        options: kept.options,
+    };
+    change(db, c, &before, &written)
+}
+
+/// Keeps `before` as `written`, records what that changed, and answers with it as it is now.
+fn change(db: &Store, c: &Member, before: &Automation, written: &Written) -> Result<Reply> {
+    let (dsp, id) = (c.dsp_id(), before.id.as_str());
+    let kept = db.change_automation(dsp, id, written, now())?;
+    let stands = |each: &Automation| {
         (
             each.send_at.clone(),
             each.backups,
@@ -161,7 +195,7 @@ fn save(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
             each.options.clone(),
         )
     };
-    let changed = stands(&before) != stands(&kept);
+    let changed = stands(before) != stands(&kept);
     if changed {
         c.audit(db, "automations.changed", &kept.name)?;
     }

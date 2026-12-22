@@ -17,7 +17,7 @@ use dispatch_core::{
     db::{Store, now},
     ensure,
     foundation::{clock, crypto, observability},
-    manifest::{Maintenance, Upkeep},
+    manifest::{Maintenance, Upkeep, people},
 };
 use dispatch_shifts_contract as shifts;
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
@@ -79,8 +79,32 @@ struct Owed {
     /// Each automation whose time today has come since it stood as it is, with no run today,
     /// with that time.
     due: Vec<(Automation, i64)>,
-    /// The runs still reading the schedule.
+    /// The runs that were reading the schedule and now can go on, or can't any more.
     reading: Vec<Run>,
+}
+/// What a run reading the schedule comes to at some moment.
+enum Next {
+    Waits,
+    Sends(Period),
+    Skipped(&'static str),
+}
+/// What comes of `run`, reading the schedule for `automation`, at `at`: it sends once Schedules
+/// has read its days since it started, and is skipped once it has waited too long for that, or
+/// its automation was switched off or moved meanwhile.
+fn next(db: &Store, dsp: &str, automation: &Automation, run: &Run, at: i64) -> Result<Next> {
+    if !automation.enabled {
+        return Ok(Next::Skipped("turned_off"));
+    }
+    let day = clock::date(&run.day)?;
+    if automation.since > run.started_at || !on_day(automation, day) {
+        return Ok(Next::Skipped("rescheduled"));
+    }
+    let period = Period::of(day, templates::covers(&automation.template)?);
+    Ok(match audience::read_at(db, dsp, period)? {
+        Some(read) if read >= run.started_at => Next::Sends(period),
+        _ if at - run.started_at > READ_WAIT_MS => Next::Skipped("schedule_not_read"),
+        _ => Next::Waits,
+    })
 }
 /// What's owed of the DSP's at `at`.
 fn owed(db: &Store, dsp: &str, at: i64) -> Result<Owed> {
@@ -101,10 +125,19 @@ fn owed(db: &Store, dsp: &str, at: i64) -> Result<Owed> {
             due.push((automation, time));
         }
     }
+    let mut reading = db.reading_automation_runs(dsp)?;
+    // One that can't be read is owed: `carry_on` says what's wrong with it.
+    reading.retain(|run| {
+        !matches!(
+            db.automation(dsp, &run.automation_id)
+                .and_then(|automation| next(db, dsp, &automation, run, at)),
+            Ok(Next::Waits)
+        )
+    });
     Ok(Owed {
         today,
         due,
-        reading: db.reading_automation_runs(dsp)?,
+        reading,
     })
 }
 
@@ -159,34 +192,26 @@ fn start(
     }
 }
 
-/// Carries on the run `run`, reading the schedule: sent once Schedules has read tomorrow since
-/// it started, skipped once it has waited too long for that, or its automation was switched off
-/// meanwhile.
+/// Carries on the run `run`, reading the schedule, as `next` says.
 fn carry_on(db: &Store, state: &State, dsp: &str, run: &Run, at: i64) -> Result<()> {
     let automation = db.automation(dsp, &run.automation_id)?;
-    if !automation.enabled {
-        return skip(db, dsp, &automation, run, "turned_off");
-    }
-    let day = clock::date(&run.day)?;
-    if automation.since > run.started_at || !on_day(&automation, day) {
-        return skip(db, dsp, &automation, run, "rescheduled");
-    }
-    let period = Period::of(day, templates::covers(&automation.template)?);
-    let read = audience::scheduled(
+    let period = match next(db, dsp, &automation, run, at)? {
+        Next::Waits => return Ok(()),
+        Next::Skipped(reason) => return skip(db, dsp, &automation, run, reason),
+        Next::Sends(period) => period,
+    };
+    let audience = audience::scheduled(
         db,
         state,
         dsp,
         period,
+        run.started_at,
         automation.backups,
         &automation.options,
-    )?
-    .filter(|audience| audience.read_at >= run.started_at);
-    match read {
+    )?;
+    match audience {
         Some(audience) if audience.incomplete => skip(db, dsp, &automation, run, "incomplete"),
         Some(audience) => send(db, dsp, &automation, run, audience, at),
-        None if at - run.started_at > READ_WAIT_MS => {
-            skip(db, dsp, &automation, run, "schedule_not_read")
-        }
         None => Ok(()),
     }
 }
@@ -264,8 +289,17 @@ fn tick(db: &Store, state: &State, dsp: &str, at: i64) -> Result<()> {
 
 /// Does what's owed of the DSP's at `at`, writing only when something is.
 pub(crate) async fn running(state: &Arc<State>, dsp: &str, at: i64) -> Result<()> {
-    let of = dsp.to_owned();
-    let owed = state.read(move |db| owed(db, &of, at)).await?;
+    let (of, shared) = (dsp.to_owned(), state.clone());
+    let read = state.read(move |db| {
+        let owed = owed(db, &of, at)?;
+        if !owed.reading.is_empty() {
+            // Who everyone is, kept once read here, is most of what sending reads, and a write
+            // holds up every page while it reads. The run that needs it says when it can't be.
+            let _ = people::everyone(db, &shared, &of);
+        }
+        Ok(owed)
+    });
+    let owed = read.await?;
     if owed.due.is_empty() && owed.reading.is_empty() {
         return Ok(());
     }

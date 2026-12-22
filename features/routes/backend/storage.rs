@@ -15,6 +15,7 @@ use crate::api::types::{
 };
 use dispatch_core::{
     Error, Result,
+    accounts::Asker,
     collection::registry::AddedStorage,
     db::{Db, DspLease, Kind, Store, migrations::add_column, s},
     ensure,
@@ -128,7 +129,7 @@ pub trait RoutesStore {
     fn enqueue_routes(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         day: Option<&str>,
         mode: Mode,
@@ -169,7 +170,7 @@ impl RoutesStore for Store {
     fn enqueue_routes(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         day: Option<&str>,
         mode: Mode,

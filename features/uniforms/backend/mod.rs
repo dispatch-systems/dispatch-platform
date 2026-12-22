@@ -39,13 +39,6 @@ pub(super) fn advance(db: &Db) -> Result<i64> {
     )?;
     revision(db)
 }
-pub(super) fn actor_name(c: &Context) -> String {
-    if c.acting.platform_owner {
-        "Platform support".into()
-    } else {
-        c.acting.name()
-    }
-}
 pub(super) fn catalog_event(
     db: &Db,
     c: &Context,
@@ -55,7 +48,7 @@ pub(super) fn catalog_event(
 ) -> Result<()> {
     db.exec(
         "INSERT INTO uniform_events (revision,kind,uniform_id,uniform_name,actor_id,actor_name,at) VALUES (?,?,?,?,?,?,?)",
-        params![revision, kind, uniform.map(|u| &u.id), uniform.map_or("", |u| u.name.as_str()), c.acting.id, actor_name(c), iso()],
+        params![revision, kind, uniform.map(|u| &u.id), uniform.map_or("", |u| u.name.as_str()), c.acting.id, c.acting.name(), iso()],
     )?;
     Ok(())
 }

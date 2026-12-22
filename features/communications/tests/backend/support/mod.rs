@@ -36,7 +36,7 @@ use crate::backend::{
 use crate::integrations::messages::incoming;
 use dispatch_core::{
     State,
-    accounts::{Context, SessionLifetime},
+    accounts::{Context, SessionLifetime, api::types::PublicUser},
     db::{
         self, Kind, Store,
         migrations::{Apply, Migration},
@@ -291,8 +291,8 @@ pub async fn workspace(state: &Arc<State>, dsp: &str, team: &str) -> Bot {
     slack::read_members(&bot).await.unwrap();
     bot
 }
-/// The DSP's owner, Test Owner, signed in and acting with Communications, under the name
-/// `first` `last` and the email address `email` in place of theirs.
+/// Someone at the DSP acting with Communications, named `first` `last`, with the email address
+/// `email`, in the platform owner's session.
 pub async fn member(
     state: &Arc<State>,
     dsp: &str,
@@ -321,9 +321,15 @@ pub async fn member(
     );
     state
         .read(move |db| {
-            let mut auth = db.authenticate(&raw, &Site::Admin)?;
-            (auth.user.first_name, auth.user.last_name, auth.user.email) = (first, last, email);
-            db.context(&auth, &dsp, USE.0)
+            let mut c = db.context(&db.authenticate(&raw, &Site::Admin)?, &dsp, USE.0)?;
+            c.acting = PublicUser {
+                id: c.acting.id,
+                email,
+                first_name: first,
+                last_name: last,
+                platform_owner: false,
+            };
+            Ok(c)
         })
         .await
         .unwrap()

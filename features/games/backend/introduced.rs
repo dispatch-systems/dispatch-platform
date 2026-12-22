@@ -29,3 +29,10 @@ impl IntroducedStore for Store {
         Ok(added == 1)
     }
 }
+
+pub(super) fn forget_member(store: &Store, dsp: &str, user: &str) -> Result<()> {
+    store
+        .dsp(dsp)?
+        .exec("DELETE FROM games_introduced WHERE user_id=?", [user])?;
+    Ok(())
+}

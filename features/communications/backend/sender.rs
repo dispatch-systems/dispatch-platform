@@ -34,7 +34,8 @@ pub async fn identity(state: &Arc<State>, dsp: &str, team: &str, user: &PublicUs
         dsp,
         team,
         &name(user),
-        Some(&user.email),
+        // Platform support has no photo: the account behind it isn't the DSP's to know.
+        (!user.platform_owner).then_some(user.email.as_str()),
         letters.as_deref(),
     )
     .await
