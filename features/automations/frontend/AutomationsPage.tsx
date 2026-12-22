@@ -40,8 +40,8 @@ function Heading({
 }
 
 export function AutomationsPage({ view }: { view: DspView }) {
-  const { data, current, error, refresh } = useAutomations();
   const [at, setAt] = useHashQuery(showing);
+  const { data, current, error, refresh } = useAutomations(at.view === 'edit' ? at.id : undefined);
   // A switch shows where it was put at once, until it is saved.
   const [switched, setSwitched] = useState<Record<string, boolean>>({});
   const manages = can(view, 'automations.manage');

@@ -31,14 +31,18 @@ const call = wordedApi({
 
 /**
  * The DSP's automations, and the templates one is made from. They show at once as they were
- * last read, and are `current` once the server has answered this page too.
+ * last read, and are `current` once read again for `editing`, the automation opened to edit.
  */
-export function useAutomations() {
+export function useAutomations(editing?: string) {
   // A key that changes has them read again, however lately they were.
-  const [key, setKey] = useState<string>();
-  useEffect(() => setKey('current'), []);
+  const [opened, setOpened] = useState<{ id?: string; key: number }>({ key: 0 });
+  useEffect(
+    () => setOpened(({ key }) => ({ id: editing, key: editing ? key + 1 : key })),
+    [editing],
+  );
+  const key = String(opened.key);
   const read = useCachedData<AutomationsOverview>(automationsUrl, 0, key);
-  return { ...read, current: read.validatedKey === 'current' };
+  return { ...read, current: opened.id === editing && read.validatedKey === key };
 }
 const previewUrl = `${automationsUrl}/preview`;
 /** Only show recipients and wording for the current schedule choices. */

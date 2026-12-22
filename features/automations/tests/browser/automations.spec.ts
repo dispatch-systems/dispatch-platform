@@ -117,6 +117,23 @@ test('an editor with changes asks before it is left, by its own Back or the brow
   await expect(page.getByText('Everyone scheduled tomorrow and backups')).toBeVisible();
 });
 
+test('the list opens on what was asked for ahead, without asking again', async ({ page }) => {
+  await login(page);
+  let asked = 0;
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/dsp/automations') asked++;
+  });
+  const read = page.waitForResponse('**/api/dsp/automations');
+  await openDsp(page, 'Northline Logistics');
+  const link = page.getByRole('link', { name: 'Automations', exact: true });
+  await link.hover();
+  await read;
+  await link.click();
+  await page.getByRole('button', { name: 'New automation' }).click();
+  await expect(page.getByRole('heading', { name: 'New automation' })).toBeVisible();
+  expect(asked).toBe(1);
+});
+
 test('coming back to an automation edits it as it is saved now, not as the list last read it', async ({
   page,
 }) => {
