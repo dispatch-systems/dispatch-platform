@@ -6,9 +6,9 @@ mod backend;
 /// What its API answers with, which the app writes to TypeScript.
 pub use api::types::{
     Categories, CategoryGroup, CategoryResult, CategoryStats, Game, GameLeaderboard, GameRank,
-    GameStanding, GamesLibrary, Huey, HueyResult, HueyRound, Introduction, Slice, SliceResult,
-    SliceRound, Vault, VaultGuess, VaultStats, Wordy, WordyGuess, WordyMark, WordyOutcome,
-    WordyResult,
+    GameStanding, GamesLibrary, Huey, HueyResult, HueyRound, Introduction, PinCity, PinCityResult,
+    PinCityRound, Slice, SliceResult, SliceRound, Vault, VaultGuess, VaultStats, Wordy, WordyGuess,
+    WordyMark, WordyOutcome, WordyResult,
 };
 pub use backend::DOMAIN;
 
@@ -31,6 +31,9 @@ pub const FEATURE: Feature = Feature {
                 "games_huey_players",
                 "games_huey_plays",
                 "games_huey_reports",
+                "games_pin_city_days",
+                "games_pin_city_players",
+                "games_pin_city_plays",
                 "games_slice_days",
                 "games_slice_players",
                 "games_slice_plays",
@@ -84,6 +87,11 @@ pub const FEATURE: Feature = Feature {
                     name: "slice",
                     apply: Sql(include_str!("migrations/platform/0007_slice.sql")),
                 },
+                Migration {
+                    id: 8,
+                    name: "pin_city",
+                    apply: Sql(include_str!("migrations/platform/0008_pin_city.sql")),
+                },
             ],
         },
         OwnMigrations {
@@ -132,6 +140,9 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         Huey,
         HueyResult,
         HueyRound,
+        PinCity,
+        PinCityResult,
+        PinCityRound,
         Slice,
         SliceResult,
         SliceRound,

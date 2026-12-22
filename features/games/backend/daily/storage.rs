@@ -14,6 +14,7 @@ pub(crate) enum Game {
     Vault,
     Categories,
     Slice,
+    PinCity,
 }
 
 impl Game {
@@ -24,6 +25,7 @@ impl Game {
             Self::Vault => ("games_vault_plays", "games_vault_players"),
             Self::Huey => ("games_huey_plays", "games_huey_players"),
             Self::Slice => ("games_slice_plays", "games_slice_players"),
+            Self::PinCity => ("games_pin_city_plays", "games_pin_city_players"),
         }
     }
 }
@@ -190,7 +192,7 @@ impl Game {
     ) -> Result<GameStanding> {
         let sql = match self {
             Self::Wordy => WORDY_STANDING,
-            Self::Huey | Self::Vault | Self::Categories | Self::Slice => &format!(
+            Self::Huey | Self::Vault | Self::Categories | Self::Slice | Self::PinCity => &format!(
                 "SELECT played, points, best_streak, {STORED_STREAK} AS streak \
                  FROM {} WHERE dsp_id=?1 AND user_id=?2",
                 self.tables().1
@@ -209,7 +211,9 @@ impl Game {
         let (plays, players) = self.tables();
         let streak = match self {
             Self::Wordy => WORDY_STREAK,
-            Self::Huey | Self::Vault | Self::Categories | Self::Slice => STORED_STREAK,
+            Self::Huey | Self::Vault | Self::Categories | Self::Slice | Self::PinCity => {
+                STORED_STREAK
+            }
         };
         let scored = match ranking.days {
             None => format!(
@@ -326,5 +330,6 @@ pub(crate) fn forget_member(store: &Store, dsp: &str, user: &str) -> Result<()> 
     Game::Huey.forget_player(store, dsp, user)?;
     Game::Vault.forget_player(store, dsp, user)?;
     Game::Categories.forget_player(store, dsp, user)?;
-    Game::Slice.forget_player(store, dsp, user)
+    Game::Slice.forget_player(store, dsp, user)?;
+    Game::PinCity.forget_player(store, dsp, user)
 }

@@ -321,3 +321,45 @@ pub struct SliceResult {
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub rank: Option<i64>,
 }
+
+/// The member's five pins so far, and the city to find next.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct PinCity {
+    pub day: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub number: i64,
+    /// Next Pacific midnight in Unix milliseconds.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub resets_at: i64,
+    /// The city to find next, with its state when another has its name. None once all are
+    /// pinned.
+    pub ask: Option<String>,
+    pub rounds: Vec<PinCityRound>,
+    pub result: Option<PinCityResult>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct PinCityRound {
+    pub city: String,
+    pub state: String,
+    /// Where the city is, and where the pin went, in tenths of the map's units.
+    pub at: [i32; 2],
+    pub pin: [i32; 2],
+    pub miles: u32,
+    pub points: u8,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct PinCityResult {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub streak: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub rank: Option<i64>,
+}

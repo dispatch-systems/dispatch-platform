@@ -23,6 +23,8 @@ export const isGameCall = (message: unknown): message is GameCall => {
 export type PaletteScore = { number: number; streak: number; scores: number[] };
 /** Slice's also says how much each cut took off, in percent, never a shape. */
 export type CutScore = PaletteScore & { shares: number[] };
+/** Pin City's also says how far off each pin was, never which city it was for. */
+export type PinScore = PaletteScore & { miles: number[] };
 function isPaletteScore(value: unknown): value is PaletteScore {
   if (!value || typeof value !== 'object') return false;
   const { number, streak, scores } = value as PaletteScore;
@@ -47,6 +49,16 @@ function isCutScore(value: unknown): value is CutScore {
   );
 }
 
+function isPinScore(value: unknown): value is PinScore {
+  if (!isPaletteScore(value)) return false;
+  const { miles } = value as PinScore;
+  return (
+    Array.isArray(miles) &&
+    miles.length === 5 &&
+    miles.every((away) => Number.isInteger(away) && away >= 0 && away < 4000)
+  );
+}
+
 // Only the color trace and totals travel to the share dialog, never puzzle text.
 export type CategoryScore = {
   number: number;
@@ -56,7 +68,7 @@ export type CategoryScore = {
   points: number;
   contrast: boolean;
 };
-export type GameShare = string | PaletteScore | CutScore | CategoryScore;
+export type GameShare = string | PaletteScore | CutScore | PinScore | CategoryScore;
 
 function isCategoryScore(value: unknown): value is CategoryScore {
   if (!value || typeof value !== 'object') return false;
@@ -87,6 +99,7 @@ export type ValidatedShare =
   | string
   | { game: 'huey'; score: PaletteScore }
   | { game: 'slice'; score: CutScore }
+  | { game: 'pin-city'; score: PinScore }
   | { game: 'categories'; score: CategoryScore };
 
 // Only the host knows which game sent this. Never infer it from fields provided by the frame.
@@ -98,6 +111,8 @@ export function validateShare(game: string, value: unknown): ValidatedShare | un
       return isPaletteScore(value) ? { game, score: value } : undefined;
     case 'slice':
       return isCutScore(value) ? { game, score: value } : undefined;
+    case 'pin-city':
+      return isPinScore(value) ? { game, score: value } : undefined;
     case 'vault':
     case 'wordy':
       return typeof value === 'string' ? value : undefined;

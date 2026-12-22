@@ -1,0 +1,75 @@
+/* The day's five pins on one map, beside what they came to. */
+.pin-city .results {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: clamp(26px, 5vw, 76px);
+  align-items: center;
+  width: 100%;
+  max-width: 1120px;
+  margin: auto;
+}
+.pin-city .title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pin-city .results h2 {
+  font-size: 19px;
+  letter-spacing: -0.5px;
+}
+.pin-city .title span {
+  color: var(--muted-foreground);
+  font-weight: 550;
+  white-space: nowrap;
+}
+.pin-city .results .pin-map {
+  margin: 14px 0 16px;
+}
+.pin-city .results .pin {
+  width: 28px;
+}
+.pin-city .strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.pin-city .strip button {
+  flex-direction: column;
+  gap: 1px;
+  padding: 9px 2px 8px;
+  border: 0;
+  background: var(--surface);
+}
+.pin-city .strip button:hover {
+  background: var(--accent);
+}
+.pin-city .strip [aria-pressed='true'] {
+  outline: 2px solid var(--primary);
+  background: var(--selection);
+}
+.pin-city .strip b {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 17px;
+  font-weight: 680;
+}
+.pin-city .strip b svg {
+  color: var(--warning);
+}
+.pin-city .strip span {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+@media (max-width: 700px) {
+  .pin-city .results {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 420px;
+    gap: 22px;
+  }
+  .pin-city .results .pin {
+    width: 24px;
+  }
+}

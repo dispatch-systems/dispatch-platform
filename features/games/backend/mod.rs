@@ -10,6 +10,7 @@ pub(crate) mod daily;
 pub(crate) mod demo;
 pub(crate) mod huey;
 pub(crate) mod introduced;
+pub(crate) mod pin_city;
 pub(crate) mod slice;
 pub(crate) mod vault;
 pub(crate) mod wordy;
@@ -26,6 +27,7 @@ pub const GAMES: &[Frame] = &[
     vault::GAME,
     categories::GAME,
     slice::GAME,
+    pin_city::GAME,
 ];
 
 /// Remove both the DSP-local guide record and the platform-wide game history.

@@ -30,7 +30,7 @@ export const callGame = (id: string, path: string, body?: unknown) =>
 
 /** A daily game's leaderboard: the days it counts, and every DSP's players or the member's own DSP's. */
 export const useGameLeaderboard = (
-  game: 'wordy' | 'huey' | 'vault' | 'categories' | 'slice',
+  game: 'wordy' | 'huey' | 'vault' | 'categories' | 'slice' | 'pin-city',
   period: 'today' | 'month' | 'all',
   scope: 'all' | 'dsp',
   revision: number,

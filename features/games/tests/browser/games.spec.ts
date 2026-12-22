@@ -951,3 +951,103 @@ test.describe('Slice', () => {
     await expect(game.getByRole('button', { name: /^Round 5, Fifth/ })).toBeVisible();
   });
 });
+
+test.describe('Pin City', () => {
+  test.use({ hasTouch: true });
+  test('pins a city with a click, a tap or a drag, and keeps a pin it could not save', async ({
+    page,
+  }) => {
+    await login(page);
+    await openDsp(page, 'Northline Logistics');
+    await page.getByRole('link', { name: 'Games', exact: true }).click();
+    await page.getByRole('button', { name: 'Pin City' }).click();
+    const guide = page.getByRole('dialog', { name: 'How to play' });
+    await expect(guide.getByText('Closer is better')).toBeVisible();
+    await page.keyboard.press('Escape');
+    const game = page.frameLocator('iframe[title="Pin City"]');
+    const map = game.getByRole('img', { name: /^Where’s .+\?$/ });
+    const [pin, lens] = [game.locator('.pin'), game.locator('.lens')];
+    const lock = game.getByRole('button', { name: 'Lock in' });
+    const next = game.getByRole('button', { name: 'Next city' });
+    const at = async (x: number, y: number) => {
+      const box = (await map.boundingBox())!;
+      return { x: box.x + box.width * x, y: box.y + box.height * y };
+    };
+    /** How far across the map the pin's point is. */
+    const across = () => pin.evaluate((drawn: SVGElement) => parseFloat(drawn.style.left) / 100);
+    const click = async (x: number, y: number) => {
+      const point = await at(x, y);
+      await page.mouse.click(point.x, point.y);
+    };
+    const cdp = await page.context().newCDPSession(page);
+    const touch = async (type: 'touchStart' | 'touchMove' | 'touchEnd', x = 0, y = 0) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: type === 'touchEnd' ? [] : [await at(x, y)],
+      });
+
+    // Nothing to lock in until there is a pin, which can still be moved.
+    await expect(lock).toBeDisabled();
+    await click(0.3, 0.4);
+    await expect(lock).toBeEnabled();
+    expect(await across()).toBeCloseTo(0.3, 1);
+    const [from, to] = [await at(0.3, 0.4), await at(0.6, 0.5)];
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 3 });
+    await page.mouse.up();
+    expect(await across()).toBeCloseTo(0.6, 1);
+    await expect(lens).toBeHidden();
+    // A finger sees what is under it, and dragged past the edge leaves the pin on it.
+    await touch('touchStart', 0.5, 0.5);
+    await expect(lens).toBeVisible();
+    await touch('touchMove', 1.02, 0.5);
+    await touch('touchEnd');
+    await expect(lens).toBeHidden();
+    expect(await across()).toBe(1);
+    await click(0.5, 0.5);
+
+    // The first request never arrives. The second is kept, but its answer is lost.
+    let posts = 0;
+    await page.route(
+      '**/pin-city/pin',
+      async (route) => {
+        if (++posts === 2) expect((await route.fetch()).ok()).toBe(true);
+        await route.abort();
+      },
+      { times: 2 },
+    );
+    await lock.click();
+    await expect(game.getByRole('alert')).toBeVisible();
+    await expect(next).toBeHidden();
+    expect(await across()).toBeCloseTo(0.5, 1);
+    await game.getByRole('button', { name: 'Retry' }).click();
+    await expect(next).toBeVisible();
+    await expect(game.getByRole('status')).toHaveText(/^\d+ \/ 100$/);
+    await expect(game.getByText(/^\d+ miles? off$/)).toBeVisible();
+    const points = (await game.getByRole('status').textContent())!.split(' ')[0];
+
+    for (let round = 2; round <= 5; round++) {
+      await next.click();
+      await expect(game.getByText(`Round ${round}`)).toBeVisible();
+      await expect(lock).toBeDisabled();
+      await click(0.5, 0.5);
+      await lock.click();
+    }
+    await game.getByRole('button', { name: 'View results' }).click();
+    await expect(pin).toHaveCount(5);
+    const first = game.getByRole('button', { name: new RegExp(`^Round 1, .+, ${points} points$`) });
+    await first.click();
+    await expect(first).toHaveAttribute('aria-pressed', 'true');
+    await game.getByRole('button', { name: 'Share result' }).click();
+    const share = page.getByRole('dialog', { name: 'Share result' });
+    await expect(share.getByRole('img')).toHaveAccessibleName(
+      /^📍 Pin City #\d+ · \d+\/500 \d+ · \d+ · \d+ · \d+ · \d+ 🏆 Best \d+ · 🔥 1 day$/,
+    );
+    const download = page.waitForEvent('download');
+    await share.getByRole('button', { name: 'Save image' }).click();
+    expect((await download).suggestedFilename()).toMatch(/^Pin City-\d+\.png$/);
+    await page.reload();
+    await expect(first).toBeVisible();
+  });
+});

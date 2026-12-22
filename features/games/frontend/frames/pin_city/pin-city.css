@@ -1,0 +1,104 @@
+/* The map beside what is asked of it, below it when there is room for only one column. */
+.pin-city {
+  height: 100%;
+  display: grid;
+  align-items: safe center;
+  overflow: auto;
+  padding: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.pin-city .round {
+  --gap: clamp(28px, 4vw, 72px);
+  --map: max(320px, min(100vw - 332px - var(--gap), (100vh - 100px) * 1.568, 1080px));
+  display: grid;
+  grid-template:
+    'progress progress' auto
+    'map ask' 1fr
+    'map foot' 1.25fr / var(--map) 300px;
+  gap: 0 var(--gap);
+  justify-content: center;
+  margin: auto;
+}
+.pin-city .rounds-progress {
+  grid-area: progress;
+  margin-bottom: clamp(14px, 3vh, 32px);
+}
+.pin-city h2 {
+  font-size: 32px;
+  font-weight: 710;
+  line-height: 1.16;
+  letter-spacing: -0.8px;
+  text-wrap: balance;
+}
+.pin-city .round h2 {
+  grid-area: ask;
+  align-self: end;
+  margin-bottom: 24px;
+}
+.pin-city .round .pin-map {
+  grid-area: map;
+  touch-action: none;
+  cursor: crosshair;
+}
+.pin-city [data-locked='true'] .pin-map {
+  cursor: default;
+}
+.pin-city .foot {
+  grid-area: foot;
+}
+.pin-city .foot .primary {
+  width: 100%;
+  min-height: 48px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.pin-city .foot .score {
+  font-size: 60px;
+  font-weight: 740;
+  letter-spacing: -2px;
+  line-height: 1;
+}
+.pin-city .foot small {
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: -0.4px;
+  color: var(--muted-foreground);
+}
+.pin-city .miles {
+  margin: 10px 0 24px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.pin-city [role='alert'] {
+  margin-bottom: 12px;
+  color: var(--destructive);
+}
+@media (max-width: 700px) {
+  .pin-city .round {
+    grid-template: 'progress' auto 'ask' auto 'map' auto 'foot' 176px / minmax(0, 1fr);
+    width: 100%;
+    max-width: 520px;
+  }
+  .pin-city .rounds-progress {
+    margin-bottom: 22px;
+  }
+  .pin-city .round h2 {
+    margin: 0 0 32px;
+    font-size: 26px;
+    text-align: center;
+  }
+  .pin-city .round .pin-map {
+    width: auto;
+    margin: 0 -14px 24px;
+  }
+  .pin-city .foot {
+    text-align: center;
+  }
+  .pin-city .foot .score {
+    font-size: 46px;
+  }
+  .pin-city .miles {
+    margin: 6px 0 18px;
+  }
+}
