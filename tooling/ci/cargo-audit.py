@@ -13,12 +13,6 @@ ALLOWED_YANKED = {}
 
 # Advisories the lockfile may hold, each on one exact version, with why it is safe and when it
 # goes.
-WEBAUTHN_RSA = (
-    "rsa has no fixed release. The Marvin attack recovers an RSA private key from the timing of "
-    "decryption with it; webauthn-rs, the only user of rsa here, through crypto-glue, only "
-    "verifies authenticators' RS256 signatures with their public keys, and Dispatch holds no RSA "
-    "private key. Goes once rsa releases a fix or webauthn-rs moves off it."
-)
 CHRONO = (
     "chrono is declared unmaintained, with no vulnerability named and no release to move to. "
     "Dispatch's own crates keep their times with jiff; rmcp, which the MCP server is built on, "
@@ -26,7 +20,6 @@ CHRONO = (
     "releases without it."
 )
 ALLOWED_ADVISORIES = {
-    ("RUSTSEC-2023-0071", "rsa", "0.10.0-rc.19"): WEBAUTHN_RSA,
     ("RUSTSEC-2026-0543", "chrono", "0.4.45"): CHRONO,
 }
 
