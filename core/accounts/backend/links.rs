@@ -55,13 +55,14 @@ impl Store {
         )?;
         Ok(owner.map(|(owner,)| owner))
     }
-    /// Whether an active platform owner acts at `dsp` as its person `member`, by their link:
-    /// what was done there as that person then had a platform owner's access.
-    pub(crate) fn platform_owner_as(&self, dsp: &str, member: &str) -> Result<bool> {
-        Ok(match self.link_owner(dsp, member)? {
-            Some(owner) => self.active_platform_owner(&owner)?.is_some(),
-            None => false,
-        })
+    /// Whether what `asker` asked for at `dsp` still has a platform owner's access: they asked
+    /// as its person their account is linked to, and both the link and their account stand.
+    pub(crate) fn asked_as_platform_owner(&self, dsp: &str, asker: Asker<'_>) -> Result<bool> {
+        let Some(owner) = asker.platform_owner else {
+            return Ok(false);
+        };
+        Ok(self.link_owner(dsp, asker.id)?.as_deref() == Some(owner)
+            && self.active_platform_owner(owner)?.is_some())
     }
     /// Where the platform owner `owner` is linked: a DSP and its person.
     fn link_of(&self, owner: &str) -> Result<Option<(String, String)>> {

@@ -6,6 +6,7 @@
 use common::{seeded, store};
 use dispatch_core::testing as common;
 use dispatch_core::{
+    accounts::Asker,
     collection::{jobs::JobFacts, schedules::Scheduled},
     db::{self, Store, s},
 };
@@ -51,7 +52,7 @@ fn accepted_employee_batches_replay_after_their_connections_are_disabled() {
         common::ready_connection(&db, &id, provider).unwrap();
     }
     let queued = db
-        .enqueue_employee_sync(&id, &actor, "disabled-replay", &period)
+        .enqueue_employee_sync(&id, actor.as_str().into(), "disabled-replay", &period)
         .unwrap();
     db.cancel_dsp(&id).unwrap();
     // This fixture changes core's connection state; the replay itself must still
@@ -63,7 +64,7 @@ fn accepted_employee_batches_replay_after_their_connections_are_disabled() {
             .unwrap();
     }
     let replay = db
-        .enqueue_employee_sync(&id, &actor, "disabled-replay", &period)
+        .enqueue_employee_sync(&id, actor.as_str().into(), "disabled-replay", &period)
         .unwrap();
     assert!(!replay.paycom.enabled && !replay.cortex.enabled);
     assert_eq!(queued.paycom.jobs[0].id, replay.paycom.jobs[0].id);
@@ -101,11 +102,11 @@ fn a_collection_a_linked_platform_owner_asked_for_runs_with_their_access() {
         )
         .unwrap()
         .unwrap();
-    db.enqueue_timecards(&id, Some(&member.0), "request")
+    let owner: (String,) = db
+        .platform
+        .one_as("SELECT id FROM users WHERE platform_owner=1", [])
+        .unwrap()
         .unwrap();
-    let job = db.claim_job("worker", |_, _| true).unwrap().unwrap();
-    let refused = || db.guard(&job.id, "worker").unwrap_err().code;
-    assert_eq!(refused(), "permission_denied");
     db.platform
         .exec(
             "INSERT INTO account_links(owner_id,dsp_id,member_id,linked_at) \
@@ -113,6 +114,20 @@ fn a_collection_a_linked_platform_owner_asked_for_runs_with_their_access() {
             [&id, &member.0],
         )
         .unwrap();
+    // What the person asks for signed in to the DSP themselves has their own role's access.
+    db.enqueue_timecards(&id, Some(member.0.as_str().into()), "themselves")
+        .unwrap();
+    let theirs = db.claim_job("worker", |_, _| true).unwrap().unwrap();
+    let refused = |job: &str| db.guard(job, "worker").unwrap_err().code;
+    assert_eq!(refused(&theirs.id), "permission_denied");
+    db.finish(&theirs.id, "worker", Some("permission_denied"))
+        .unwrap();
+    let linked = Asker {
+        id: &member.0,
+        platform_owner: Some(&owner.0),
+    };
+    db.enqueue_timecards(&id, Some(linked), "linked").unwrap();
+    let job = db.claim_job("worker", |_, _| true).unwrap().unwrap();
     db.guard(&job.id, "worker").unwrap();
     // A platform owner no longer active lends no access.
     db.platform
@@ -121,7 +136,7 @@ fn a_collection_a_linked_platform_owner_asked_for_runs_with_their_access() {
             [],
         )
         .unwrap();
-    assert_eq!(refused(), "permission_denied");
+    assert_eq!(refused(&job.id), "permission_denied");
 }
 
 #[cfg(feature = "timecard")]
@@ -141,9 +156,10 @@ fn queue_limits_and_authority_are_checked_again_before_publication() {
         .unwrap()
         .unwrap();
     let actor = s(&user, "id");
-    db.enqueue_timecards(id, Some(actor), "request-0").unwrap();
+    db.enqueue_timecards(id, Some(actor.into()), "request-0")
+        .unwrap();
     assert_eq!(
-        db.enqueue_timecards(id, Some(actor), "another-manual")
+        db.enqueue_timecards(id, Some(actor.into()), "another-manual")
             .unwrap_err()
             .code,
         "sync_in_progress"
@@ -323,7 +339,7 @@ fn a_retryable_failure_is_queued_again_until_the_attempts_run_out() {
         .unwrap();
     let actor = s(&user, "id");
     let fail = |key: &str, error: &str| {
-        db.enqueue_timecards(id, Some(actor), key).unwrap();
+        db.enqueue_timecards(id, Some(actor.into()), key).unwrap();
         let job = db.claim_job("worker", |_, _| true).unwrap().unwrap();
         db.finish(&job.id, "worker", Some(error)).unwrap();
         db.job_row(&job.id, Some(id)).unwrap()
@@ -345,7 +361,8 @@ fn a_retryable_failure_is_queued_again_until_the_attempts_run_out() {
     }
     assert_eq!(fail("other", "queue_full").status.as_str(), "failed");
     // The last attempt fails whatever its code.
-    db.enqueue_timecards(id, Some(actor), "last").unwrap();
+    db.enqueue_timecards(id, Some(actor.into()), "last")
+        .unwrap();
     db.jobs
         .exec(
             "UPDATE jobs SET attempt=max_attempts-1 WHERE idempotency_key='last'",
@@ -375,7 +392,8 @@ fn nothing_collects_for_a_dsp_without_the_timecard() {
         .unwrap()
         .unwrap();
     let actor = s(&user, "id");
-    db.enqueue_timecards(id, Some(actor), "request-0").unwrap();
+    db.enqueue_timecards(id, Some(actor.into()), "request-0")
+        .unwrap();
     let job = db.claim_job("worker", |_, _| true).unwrap().unwrap();
     let jid = job.id.as_str();
     db.guard(jid, "worker").unwrap();

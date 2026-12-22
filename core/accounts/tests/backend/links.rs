@@ -290,7 +290,7 @@ async fn work_done_later_for_a_linked_account_is_allowed_through_its_platform_ow
 async fn an_invitation_a_linked_platform_owner_sent_stands_on_their_access_while_they_are_linked() {
     let at = linking().await;
     at.link(PASSWORD).await.unwrap();
-    let (owner, north) = (at.owner.clone(), at.north.clone());
+    let (owner, north, member) = (at.owner.clone(), at.north.clone(), at.member.clone());
     at.state
         .run(move |db| {
             // To the owner's role, which the member they act as could never invite to.
@@ -301,6 +301,27 @@ async fn an_invitation_a_linked_platform_owner_sent_stands_on_their_access_while
                 db.invitation(&raw, &site)?["email"].as_str(),
                 Some("new@dispatch.test")
             );
+            // The member signed in to the DSP themselves asks for nothing with that access, and
+            // what they sent stands on their own role, linked or not.
+            let themselves = Auth {
+                user: member.clone(),
+                site: Site::Dsp("nll".into()),
+                ..owner.clone()
+            };
+            let c = db.context(&themselves, &north, roles::ACCESS)?;
+            assert_eq!(c.asker().id, member.id);
+            assert_eq!(c.asker().platform_owner, None);
+            let sender = |owner: Option<&str>| {
+                db.dsp(&north)?.exec(
+                    "UPDATE invitations SET platform_owner_id=? WHERE email='new@dispatch.test'",
+                    [owner],
+                )
+            };
+            sender(None)?;
+            let own = db.invitation(&raw, &site).unwrap_err();
+            assert_eq!(own.code, "invitation_expired");
+            sender(Some(&owner.user.id))?;
+            db.invitation(&raw, &site)?;
             db.unlink_account(&owner)?;
             let ended = db.invitation(&raw, &site).unwrap_err();
             assert_eq!(ended.code, "invitation_expired");

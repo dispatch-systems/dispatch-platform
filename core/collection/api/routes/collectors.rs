@@ -135,7 +135,7 @@ fn preview(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
 fn collect(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     let scheduled = named(db, c, input, |scheduled| scheduled.keeper.permission())?;
     let id = c.dsp_id();
-    let jobs = db.collect_now(id, c.actor(), scheduled, &input.body)?;
+    let jobs = db.collect_now(id, c.asker(), scheduled, &input.body)?;
     db.audit(
         Some(c.actor()),
         Some(id),

@@ -34,7 +34,7 @@ fn only_a_kind_a_registered_collector_collects_is_queued() {
         let job = store
             .insert_job(
                 &dsp,
-                Some("user"),
+                Some("user".into()),
                 kind,
                 kind,
                 3,

@@ -60,6 +60,7 @@ impl Store {
         )?;
         let raw = crypto::token()?;
         let hash = crypto::sha(&raw);
+        let asker = c.asker();
         self.across(&people, || {
             // A resend replaces the outstanding grant rather than accumulating links.
             people.exec(
@@ -67,8 +68,8 @@ impl Store {
                 [dsp, email],
             )?;
             people.exec(
-                "INSERT INTO invitations(hash,dsp_id,email,role,role_id,expires_at,created_by) \
-                 VALUES (?,?,?,?,?,?,?)",
+                "INSERT INTO invitations(hash,dsp_id,email,role,role_id,expires_at,created_by,\
+                 platform_owner_id) VALUES (?,?,?,?,?,?,?,?)",
                 params![
                     hash,
                     dsp,
@@ -76,7 +77,8 @@ impl Store {
                     role.legacy(),
                     role.id,
                     now() + INVITATION_TTL,
-                    c.actor()
+                    asker.id,
+                    asker.platform_owner
                 ],
             )?;
             self.platform.exec(
@@ -217,15 +219,15 @@ impl Store {
         }))
     }
     /// An outstanding invitation never outlives the authority that issued it: an active
-    /// platform owner's, as themselves or as the person there they are linked to, or the DSP's
-    /// own member's while they may still invite to its role.
+    /// platform owner's, sent as themselves or as the person there they are linked to, or the
+    /// DSP's own member's while they may still invite to its role.
     fn inviter_authorized(&self, dsp: &str, hash: &str) -> Result<bool> {
         let people = self.dsp(dsp)?;
-        let row: Option<(String, String)> = people.one_as(
-            "SELECT created_by,role_id FROM invitations WHERE hash=?",
+        let row: Option<(String, String, Option<String>)> = people.one_as(
+            "SELECT created_by,role_id,platform_owner_id FROM invitations WHERE hash=?",
             [hash],
         )?;
-        let Some((actor, role)) = row else {
+        let Some((actor, role, platform_owner)) = row else {
             return Ok(false);
         };
         if let Some(owner) = UserRow::find(&self.platform, "id", &actor)?
@@ -239,7 +241,11 @@ impl Store {
         if !user.active() {
             return Ok(false);
         }
-        if self.platform_owner_as(dsp, &actor)? {
+        let asker = Asker {
+            id: &actor,
+            platform_owner: platform_owner.as_deref(),
+        };
+        if self.asked_as_platform_owner(dsp, asker)? {
             return Ok(true);
         }
         let Some(grant) = self.grant(&actor, dsp)? else {

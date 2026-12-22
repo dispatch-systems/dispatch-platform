@@ -142,6 +142,8 @@ pub struct JobRow {
     pub error: Option<String>,
     pub release: String,
     pub actor_id: Option<String>,
+    /// The platform owner who asked as `actor_id`, the DSP's person they are linked to.
+    pub platform_owner_id: Option<String>,
     pub lease_owner: Option<String>,
     pub lease_until: Option<i64>,
     pub connection_revision: i64,
@@ -167,6 +169,7 @@ impl FromRow for JobRow {
             error: row.get("error")?,
             release: row.get("release")?,
             actor_id: row.get("actor_id")?,
+            platform_owner_id: row.get("platform_owner_id")?,
             lease_owner: row.get("lease_owner")?,
             lease_until: row.get("lease_until")?,
             connection_revision: row.get("connection_revision")?,

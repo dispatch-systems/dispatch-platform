@@ -77,7 +77,8 @@ own address. Inside that DSP they then act as that person, with the access a pla
 has: what they do there is logged and shown as that person's, and what a member keeps there
 (their settings, what they have read, their scores) is that person's; the DSP's team sees them
 online, and a collection they start or an invitation they send stands on a platform owner's
-access while they are linked. Opening it is logged as that person's visit, marked as the
+access while they are linked, as it keeps which platform owner asked (`Context::asker`); what
+the person asks for signed in to the DSP themselves stands on their own role. Opening it is logged as that person's visit, marked as the
 platform owner's access (`dsp.linked_view_opened`), which, as any platform owner's visit, only
 the platform's log lists. Every other DSP knows them as before, and so does the linked one for
 a session an operator issued, an agent's or one that only reads. A platform owner has at most

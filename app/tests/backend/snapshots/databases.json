@@ -68,7 +68,8 @@
       [7, "live_days_stopping", "code"],
       [8, "jobs_completed", "5d59505e155be78c"],
       [9, "one_active_provider", "0110c9109b27e8df"],
-      [10, "jobs_by_kind", "59a06530ca511802"]
+      [10, "jobs_by_kind", "59a06530ca511802"],
+      [11, "jobs_platform_owner", "code"]
     ]
   },
   {
@@ -91,7 +92,8 @@
       [13, "schedule_rules", "75f9e9840423f306"],
       [14, "beta_testers", "784fce94ff618581"],
       [15, "member_preferences", "9459cf4571edc91a"],
-      [16, "browser_notices", "code"]
+      [16, "browser_notices", "code"],
+      [17, "invitations_platform_owner", "code"]
     ],
     "owned": [
       ["driver_match", 1, "open_sources", "02b0e6057d57f3fb"],
