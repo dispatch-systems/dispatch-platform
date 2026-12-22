@@ -110,11 +110,14 @@ test('a switch put on and off again before the first is saved ends where it was 
   await expect(shift).not.toBeChecked();
 });
 
-test('a switch still waiting to be saved as its DSP is left is not sent', async ({ page }) => {
+test('a switch still waiting to be saved as its DSP is left is not sent, and says so', async ({
+  page,
+}) => {
   const { shift, steps, answer } = await switchTwice(page);
   await page.getByRole('button', { name: 'Exit view' }).click();
   await expect(shift).toHaveCount(0);
   answer();
+  await expect(page.getByText('The request could not be completed.')).toBeVisible();
   await openDsp(page, 'Northline Logistics');
   await page.getByRole('link', { name: 'Automations', exact: true }).click();
   await expect(shift).toBeChecked();

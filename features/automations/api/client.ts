@@ -91,12 +91,14 @@ const changing = new Map<string, Promise<void>>();
 /**
  * Changes it, and shows it as it was saved wherever the DSP's automations are. Its changes go one
  * after another, so the last one asked for is the last saved and shown; one still waiting when
- * its DSP or account is left isn't sent.
+ * its DSP or account is left fails without being sent.
  */
 function change(id: string, how: 'save' | 'switch', body: object) {
   const session = dataCache.session;
   const changed = (changing.get(id) ?? Promise.resolve()).then(async () => {
-    if (session === dataCache.session) await send(session, id, how, body);
+    if (session !== dataCache.session)
+      throw new DOMException('The request could not be completed.', 'AbortError');
+    await send(session, id, how, body);
   });
   changing.set(
     id,
