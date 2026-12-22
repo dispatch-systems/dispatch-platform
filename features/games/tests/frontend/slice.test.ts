@@ -6,7 +6,7 @@ import { validateShare } from '../../frontend/game/calls.js';
 
 type Case = { name: string; shape: string; line: Line; goal: number; points: number | null };
 const { shapes, cuts } = JSON.parse(
-  readFileSync('features/games/tests/fixtures/slice-cuts.json', 'utf8'),
+  readFileSync('features/games/tests/support/slice-cuts.json', 'utf8'),
 ) as { shapes: Record<string, Point[]>; cuts: Case[] };
 
 // `tests/backend/slice.rs` holds the server to the same answers.

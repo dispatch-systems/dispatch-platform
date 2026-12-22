@@ -227,7 +227,7 @@ until midnight Pacific.
   reject a stale board. `GET leaderboard` takes the same period and scope as Wordy's.
 - The page draws a cut and its points at once and sends only the line. The server works out
   the points it keeps (`backend/slice/cut.rs`) and the page's come from the same sums
-  (`frontend/frames/slice/cut.ts`). `tests/fixtures/slice-cuts.json` holds both to one set of
+  (`frontend/frames/slice/cut.ts`). `tests/support/slice-cuts.json` holds both to one set of
   answers. A cut that couldn't be saved stays on the board to send again.
 - `backend/slice/shapes.rs` draws the day's shapes from the server's key and the date, later
   ones with more corners and deeper dents, straight edges and curves by turns. The first

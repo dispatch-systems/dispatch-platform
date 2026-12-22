@@ -6,7 +6,7 @@ use dispatch_core::testing;
 #[test]
 fn a_cut_scores_by_how_near_its_smaller_piece_is_to_the_goal() {
     let cases: serde_json::Value =
-        serde_json::from_str(include_str!("../fixtures/slice-cuts.json")).unwrap();
+        serde_json::from_str(include_str!("../support/slice-cuts.json")).unwrap();
     for case in cases["cuts"].as_array().unwrap() {
         let shape = &cases["shapes"][case["shape"].as_str().unwrap()];
         let shape: Vec<Point> = serde_json::from_value(shape.clone()).unwrap();
