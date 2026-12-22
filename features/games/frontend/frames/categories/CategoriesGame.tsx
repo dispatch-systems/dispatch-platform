@@ -1,8 +1,9 @@
+import type { CSSProperties } from 'react';
 import { CalendarCheck2, Check, CircleCheck, Shuffle, X } from 'lucide-react';
 import type { GameServer } from '../../game/index.js';
 import { DailyResult } from '../../game/DailyResult.js';
 import { useCategories } from './useCategories.js';
-import { symbols, tileSize } from './board.js';
+import { symbols, tileText, tileWidth } from './board.js';
 import './categories.css';
 
 export function CategoriesGame({ server, contrast }: { server: GameServer; contrast: boolean }) {
@@ -106,13 +107,13 @@ export function CategoriesGame({ server, contrast }: { server: GameServer; contr
                 key={i}
                 className="categories-tile"
                 data-tile={i}
-                data-size={tileSize(tiles[i]!)}
+                style={{ '--wide': tileWidth(tiles[i]!) } as CSSProperties}
                 aria-pressed={picked}
                 data-miss={picked && (message === 'One away!' || message === 'Try again')}
                 aria-disabled={sending}
                 onClick={() => toggle(i)}
               >
-                {tiles[i]}
+                {tileText(tiles[i]!)}
                 {picked && <Check size={14} aria-hidden="true" />}
               </button>
             );
