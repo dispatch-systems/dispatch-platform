@@ -201,7 +201,10 @@ any groups solved. `POST guess` accepts four distinct positions on the shown day
 Repeated guesses in any order cost nothing. A miss with three matching tiles is one away.
 The third correct group completes the fourth. Four mistakes end the game. Each mistake
 costs 25 of 100 points. Only the final reply includes the whole solution and the color
-history for sharing.
+history for sharing. Correct groups gather into their row before the title appears.
+Reduced motion skips the sequence. Categories and Huey share the PNG export controls.
+The Categories card contains the puzzle number, score, solved count, streak and guess
+colors, with shapes in high contrast. Words and answers stay off the card.
 
 `GET stats` and `GET leaderboard` use `games_categories_plays` (guesses and solved group
 indices as JSON, plus final points) and `games_categories_players` (standing and shared

@@ -213,8 +213,14 @@
   .categories-tile[data-miss='true'] {
     animation: categories-shake 0.32s;
   }
-  .categories-group {
-    animation: categories-solved 0.25s ease-out;
+  .categories-board[aria-busy='true'] .categories-tile[aria-pressed='true'] {
+    z-index: 1;
+    animation: categories-lift 120ms ease-out forwards;
+  }
+}
+@keyframes categories-lift {
+  to {
+    transform: translateY(-6px) scale(1.025);
   }
 }
 @keyframes categories-shake {
@@ -225,11 +231,5 @@
   40%,
   80% {
     transform: translateX(4px);
-  }
-}
-@keyframes categories-solved {
-  from {
-    opacity: 0.3;
-    transform: scale(0.94);
   }
 }
