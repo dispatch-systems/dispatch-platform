@@ -53,6 +53,8 @@ export function useAppAdmission(
     [view, setView] = useState<DspView>(),
     [address, setAddress] = useState(() => parseHash(window.location.hash)),
     [switching, setSwitching] = useState(false),
+    // The code only a platform owner's own pages use, while a DSP opened without it.
+    [platformCode, setPlatformCode] = useState<'loading' | 'failed'>(),
     [sessionError, setSessionError] = useState('');
   const { perform, fail } = useFeedback();
   const securityRequired = Boolean(session?.security.required && !session.security.verified);
@@ -91,12 +93,20 @@ export function useAppAdmission(
           location.reload();
           return;
         }
-        const installPlatform = await preparePlatformFeatures(
-          next,
-          () => request === sessionRequest.current,
-        );
-        if (request !== sessionRequest.current) return;
-        installPlatform?.();
+        const current = () => request === sessionRequest.current;
+        const installing = preparePlatformFeatures(next, current).then((install) => {
+          if (!current()) return;
+          install?.();
+          setPlatformCode(undefined);
+        });
+        // A DSP opens without waiting for it: the owner's pages do, once they are gone to.
+        if (parseHash(window.location.hash).dspId) {
+          setPlatformCode('loading');
+          installing.catch(() => {
+            if (current()) setPlatformCode('failed');
+          });
+        } else await installing;
+        if (!current()) return;
         credentials(next.csrf);
         setView(undefined);
         setSession(next);
@@ -115,6 +125,7 @@ export function useAppAdmission(
           setSession(null);
         } else {
           setSessionError(messageOf(error));
+          setPlatformCode((waiting) => waiting && 'failed');
           fail(messageOf(error));
         }
       }
@@ -373,6 +384,7 @@ export function useAppAdmission(
     view,
     address,
     switching,
+    platformCode,
     sessionError,
     pending,
     showAuth,

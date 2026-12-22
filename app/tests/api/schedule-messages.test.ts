@@ -59,11 +59,14 @@ test('a manual run requires a current selection and claims the weekly slot only 
   assert.equal(confirmed.status, 200, confirmed.body);
   const [history] = (await owner.read(path + '/runs')).runs;
   assert.ok(history.manualBy);
+  assert.equal(history.asked, 1);
+  const went = await owner.read(`${path}/runs/${history.id}`);
+  assert.deepEqual(went.run, history);
   assert.deepEqual(
-    history.texts.map((t: { name: string }) => t.name),
+    went.texts.map((t: { name: string }) => t.name),
     [first.name],
   );
-  assert.match(history.texts[0].body, /^Updated /);
+  assert.match(went.texts[0].body, /^Updated /);
   assert.equal((await run([first.code], fresh.revision)).status, 409);
   assert.equal((await owner.post(path + '/prepare', {})).status, 409);
 });

@@ -70,11 +70,8 @@ pub(crate) fn board(db: &Store, c: &Context, made: Option<(&str, usize, Line)>) 
         ensure(kept, "slice_moved", 409)?;
     }
     let result = if rounds.len() == ROUNDS {
-        let scores = daily::standings(SCORES, db, c, &day, daily::Period::Today, true)?;
-        Some(SliceResult {
-            streak: scores.mine.streak,
-            rank: scores.rows.iter().find(|row| row.you).map(|row| row.rank),
-        })
+        let (streak, rank) = daily::placed(SCORES, db, c, &day)?;
+        Some(SliceResult { streak, rank })
     } else {
         None
     };
