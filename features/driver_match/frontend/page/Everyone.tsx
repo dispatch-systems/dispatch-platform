@@ -114,37 +114,39 @@ export function Everyone({
       </div>
       {people.length + left.former + left.offboarded === 0 ? (
         <Empty title="No one to match yet" />
-      ) : !among ? (
-        <DataState data={among} error={gone.error} retry={gone.refresh}>
-          {() => null}
-        </DataState>
-      ) : listed.length === 0 ? (
-        <Empty title="No matching people" />
-      ) : view === 'list' ? (
-        <div aria-busy={searching} inert={searching}>
-          <PeopleTable
-            people={listed}
-            sources={sources}
-            queued={queued}
-            state={list}
-            today={today}
-            onOpen={onOpen}
-            onCheck={onCheck}
-          />
-        </div>
       ) : (
-        <ul className="driver-cards" aria-busy={searching} inert={searching}>
-          {listed.slice(0, shown).map((person) => (
-            <PersonCard
-              key={person.code}
-              person={person}
-              sources={sources}
-              queued={queued.has(person.code)}
-              onOpen={onOpen}
-              onCheck={onCheck}
-            />
-          ))}
-        </ul>
+        <DataState data={among} error={gone.error} retry={gone.refresh}>
+          {() =>
+            listed.length === 0 ? (
+              <Empty title="No matching people" />
+            ) : view === 'list' ? (
+              <div aria-busy={searching} inert={searching}>
+                <PeopleTable
+                  people={listed}
+                  sources={sources}
+                  queued={queued}
+                  state={list}
+                  today={today}
+                  onOpen={onOpen}
+                  onCheck={onCheck}
+                />
+              </div>
+            ) : (
+              <ul className="driver-cards" aria-busy={searching} inert={searching}>
+                {listed.slice(0, shown).map((person) => (
+                  <PersonCard
+                    key={person.code}
+                    person={person}
+                    sources={sources}
+                    queued={queued.has(person.code)}
+                    onOpen={onOpen}
+                    onCheck={onCheck}
+                  />
+                ))}
+              </ul>
+            )
+          }
+        </DataState>
       )}
       {view === 'cards' && listed.length > shown && (
         <button className="driver-more" onClick={() => setShown(shown + PAGE)}>
