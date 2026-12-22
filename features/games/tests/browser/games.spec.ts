@@ -1,7 +1,7 @@
 import type { Categories } from '../../api/generated/Categories.js';
 import type { Vault } from '../../api/generated/Vault.js';
 import type { Wordy } from '../../api/generated/Wordy.js';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
 
 // The seeded DSP has every feature switched on, and its owner holds every permission.
@@ -756,6 +756,36 @@ async function openCategories(page: Page) {
   await page.keyboard.press('Escape');
   return page.frameLocator('iframe[title="Categories"]');
 }
+
+test('a game keeps its name in the middle of the page, with its buttons in a menu where they would push it aside', async ({
+  page,
+}) => {
+  // The game with the most beside its name.
+  await openCategories(page);
+  const name = page.getByRole('heading', { name: /^Categories #\d+$/, level: 1 });
+  await expect(name).toBeVisible();
+  const frame = page.locator('iframe[title="Categories"]');
+  const leaderboard = page.getByRole('button', { name: 'Leaderboard' });
+  const middle = async (part: Locator) => {
+    const box = (await part.boundingBox())!;
+    return box.x + box.width / 2;
+  };
+  for (const [width, beside] of [
+    [1440, true],
+    [1280, true],
+    [1024, false],
+    [390, false],
+    [320, false],
+  ] as const) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(leaderboard).toBeVisible({ visible: beside });
+    expect(Math.abs((await middle(name)) - (await middle(frame)))).toBeLessThan(1);
+    if (beside) continue;
+    await page.getByLabel('More', { exact: true }).click();
+    await expect(leaderboard).toBeVisible();
+    await page.keyboard.press('Escape');
+  }
+});
 
 test('Categories preserves a selection through shuffle and recovers a saved turn after a lost reply', async ({
   page,
