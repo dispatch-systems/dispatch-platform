@@ -26,3 +26,16 @@ export function typing(typed: string, key: string) {
   if (key === 'Backspace') return typed.slice(0, -1);
   return /^[a-zA-Z]$/.test(key) && typed.length < LETTERS ? typed + key.toLowerCase() : typed;
 }
+
+/** Only the marks leave the board. No letters, names or DSP identifiers. */
+export function shareResult(day: Wordy, contrast: boolean) {
+  if (!day.result) return '';
+  const symbols = contrast
+    ? { right: '🟦', elsewhere: '🟠', absent: '➖' }
+    : { right: '🟩', elsewhere: '🟨', absent: '⬛' };
+  const grid = day.guesses
+    .map(({ marks }) => marks.map((mark) => symbols[mark]).join(''))
+    .join('\n');
+  const used = day.outcome === 'solved' ? day.guesses.length : 'X';
+  return `Wordy #${day.number} · ${used}/${day.limit}\n\n${grid}\n\n🔥 ${day.result.streak}-day streak`;
+}

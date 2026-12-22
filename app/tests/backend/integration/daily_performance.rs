@@ -38,7 +38,7 @@ fn daily_backfills_read_31_dates_as_one_job_with_idempotency_and_existing_bounds
     let queued = store
         .enqueue_daily_performance(
             &dsp,
-            Some(&testing::platform_owner(&store)),
+            Some(testing::platform_owner(&store).as_str().into()),
             "month",
             "2026-09-01",
             "2026-10-01",
@@ -57,7 +57,7 @@ fn daily_backfills_read_31_dates_as_one_job_with_idempotency_and_existing_bounds
         store
             .enqueue_daily_performance(
                 &dsp,
-                Some(&testing::platform_owner(&store)),
+                Some(testing::platform_owner(&store).as_str().into()),
                 "month",
                 "2026-09-01",
                 "2026-10-01"

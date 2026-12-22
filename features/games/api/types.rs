@@ -41,12 +41,33 @@ pub struct Introduction {
 pub struct Wordy {
     /// Wordy's day, the same at every DSP, YYYY-MM-DD.
     pub day: String,
+    /// Numbered from the first shared Wordy day.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub number: i64,
+    /// Next Pacific midnight in Unix milliseconds.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub resets_at: i64,
+    pub result: Option<WordyResult>,
     /// How many guesses the day has.
     pub limit: usize,
     pub guesses: Vec<WordyGuess>,
     pub outcome: WordyOutcome,
     /// The day's word, once the member's day is over.
     pub answer: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct WordyResult {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub points: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub streak: i64,
+    /// Today's rank in the player's own DSP, absent for an unranked visit.
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub rank: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -80,15 +101,15 @@ pub enum WordyOutcome {
     Missed,
 }
 
-/// `GET /api/dsp/games/wordy/leaderboard`: the member's own standing, and the players ranked
+/// `GET /api/dsp/games/{game}/leaderboard`: the member's own standing, and the players ranked
 /// for the period asked, the first fifty and the member wherever they stand.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
 #[serde(rename_all = "camelCase")]
-pub struct WordyLeaderboard {
-    pub mine: WordyStanding,
-    pub rows: Vec<WordyRank>,
+pub struct GameLeaderboard {
+    pub mine: GameStanding,
+    pub rows: Vec<GameRank>,
 }
 
 /// A player's standing over every day they have played.
@@ -96,8 +117,8 @@ pub struct WordyLeaderboard {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
 #[serde(rename_all = "camelCase")]
-pub struct WordyStanding {
-    /// The days in a row they have solved, up to today or yesterday.
+pub struct GameStanding {
+    /// The days in a row they have completed, up to today or yesterday.
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub streak: i64,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
@@ -114,7 +135,7 @@ pub struct WordyStanding {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
 #[serde(rename_all = "camelCase")]
-pub struct WordyRank {
+pub struct GameRank {
     /// Where they stand: players with the same points share it.
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub rank: i64,
@@ -126,4 +147,219 @@ pub struct WordyRank {
     pub streak: i64,
     /// Whether they are the member asking.
     pub you: bool,
+}
+
+/// Today's palette so far. Only the current color's name is visible before guessing.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct Huey {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub number: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub resets_at: i64,
+    pub result: Option<HueyResult>,
+    pub day: String,
+    pub name: Option<String>,
+    pub rounds: Vec<HueyRound>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct HueyResult {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub streak: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub rank: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct HueyRound {
+    pub reported: bool,
+    pub name: String,
+    pub guess: String,
+    pub target: String,
+    pub points: u8,
+}
+
+/// A player's Vault board. Only a finished board discloses the combination.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct Vault {
+    pub streak: usize,
+    /// Today's My DSP rank, only for a finished, ranked player.
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub rank: Option<i64>,
+    /// Next Pacific midnight in Unix milliseconds.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub resets_at: i64,
+    pub day: String,
+    pub number: usize,
+    pub limit: usize,
+    pub hint_limit: usize,
+    pub guesses: Vec<VaultGuess>,
+    pub hints: Vec<String>,
+    pub answer: Option<String>,
+    pub points: Option<usize>,
+    /// Opaque local draft namespace, separate for each member at each DSP.
+    pub draft_key: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct VaultGuess {
+    pub code: String,
+    pub placed: usize,
+    pub misplaced: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct VaultStats {
+    pub mine: GameStanding,
+    pub opened: usize,
+    pub without_hints: usize,
+    pub best: Option<usize>,
+    pub hints: usize,
+}
+
+/// The tiles are in their initial shuffled order. Only solved groups are shown during play.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct Categories {
+    pub day: String,
+    pub number: usize,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub resets_at: i64,
+    pub tiles: Vec<String>,
+    pub turn: usize,
+    pub mistakes: usize,
+    pub one_away: bool,
+    pub last_guess: Option<[usize; 4]>,
+    pub groups: Vec<CategoryGroup>,
+    pub result: Option<CategoryResult>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct CategoryGroup {
+    pub title: String,
+    pub level: u8,
+    pub tiles: [usize; 4],
+    pub solved: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct CategoryResult {
+    pub points: usize,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub streak: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub rank: Option<i64>,
+    pub history: Vec<[u8; 4]>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryStats {
+    pub mine: GameStanding,
+    pub solved: usize,
+    pub perfect: usize,
+    pub hardest_first: usize,
+}
+
+/// The member's five cuts so far, and the shape to cut next.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct Slice {
+    pub day: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub number: i64,
+    /// Next Pacific midnight in Unix milliseconds.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub resets_at: i64,
+    /// The corners of the shape to cut next, in a square 4000 across. None once all are cut.
+    pub shape: Option<Vec<[i32; 2]>>,
+    pub rounds: Vec<SliceRound>,
+    pub result: Option<SliceResult>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct SliceRound {
+    pub shape: Vec<[i32; 2]>,
+    /// Two places the cut runs through, and on past.
+    pub line: [[i32; 2]; 2],
+    pub points: u8,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct SliceResult {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub streak: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub rank: Option<i64>,
+}
+
+/// The member's five pins so far, and the city to find next.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct PinCity {
+    pub day: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub number: i64,
+    /// Next Pacific midnight in Unix milliseconds.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub resets_at: i64,
+    /// The city to find next, with its state when another has its name. None once all are
+    /// pinned.
+    pub ask: Option<String>,
+    pub rounds: Vec<PinCityRound>,
+    pub result: Option<PinCityResult>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct PinCityRound {
+    pub city: String,
+    pub state: String,
+    /// Where the city is, and where the pin went, in tenths of the map's units.
+    pub at: [i32; 2],
+    pub pin: [i32; 2],
+    pub miles: u32,
+    pub points: u8,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct PinCityResult {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub streak: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub rank: Option<i64>,
 }

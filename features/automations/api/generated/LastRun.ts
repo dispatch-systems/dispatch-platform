@@ -2,7 +2,7 @@
 import type { RunStatus } from "./RunStatus";
 
 /**
- * An automation's latest run.
+ * An automation's run, and how many it reached so far.
  */
 export type LastRun = {
 /**
@@ -16,4 +16,8 @@ reason: string | null,
 /**
  * How many it asked Dispatch Phone to text, of how many were scheduled.
  */
-asked: number, total: number, delivered: number, failed: number, sent: number, };
+asked: number, total: number, delivered: number, failed: number, sent: number,
+/**
+ * How many are still to go.
+ */
+pending: number, };

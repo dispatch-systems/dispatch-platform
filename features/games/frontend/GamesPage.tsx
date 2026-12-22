@@ -1,56 +1,50 @@
-import { useCallback, useEffect, useState, type ComponentType } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { lazy, Suspense, useEffect } from 'react';
 import type { DspView } from '../../../core/accounts/api/index.js';
-import { ApiError } from '../../../core/shell/frontend/runtime/api.js';
-import { useFillsWindow } from '../../../core/shell/frontend/runtime/fills.js';
 import {
   pushHashQuery,
   replaceHashQuery,
   useHashQuery,
 } from '../../../core/shell/frontend/runtime/navigation.js';
-import { Frame } from '../../../core/shell/frontend/runtime/Frame.js';
-import { DataState, Header, Modal } from '../../../core/shell/frontend/ui/index.js';
-import { callGame, gameFrame, introduceGame, useGamesLibrary } from '../api/client.js';
+import { DataState, Header } from '../../../core/shell/frontend/ui/index.js';
+import { useGamesLibrary } from '../api/client.js';
 import type { Game } from '../api/generated/Game.js';
-import { isGameCall, type GameAnswer } from './game/calls.js';
 import './games.css';
+
+// Defer frame controls, guides and results until a game opens.
+const loadPlaying = () => import('./Playing.js');
+const Playing = lazy(loadPlaying);
 
 // Each game's cover is the `cover.svg` in its folder.
 const covers = import.meta.glob<string>('./frames/*/cover.svg', { eager: true, import: 'default' });
 const folderOf = (game: Game) => `./frames/${game.id.replaceAll('-', '_')}`;
 const coverOf = (game: Game) => covers[`${folderOf(game)}/cover.svg`];
-// How a game is played is the `HowToPlay` its folder exports.
-const guides = import.meta.glob<ComponentType>('./frames/*/HowToPlay.tsx', {
-  eager: true,
-  import: 'HowToPlay',
-});
-// A game's leaderboard is the `Leaderboard` its folder exports, when it has one.
-const leaderboards = import.meta.glob<ComponentType>('./frames/*/Leaderboard.tsx', {
-  eager: true,
-  import: 'Leaderboard',
-});
-
 /** The game the address names as open, `?game=<id>`. */
 const opened = (query: URLSearchParams) => query.get('game') ?? '';
 
 export function GamesPage(_: { view: DspView }) {
   const { data, error, refresh } = useGamesLibrary();
   const [open, setOpen] = useHashQuery(opened);
+  // It loads beside the library, so the first game opened doesn't wait for it.
+  useEffect(() => void loadPlaying().catch(() => undefined), []);
   const game = data?.games.find((each) => each.id === open);
   if (game)
     return (
-      <Playing
-        game={game}
-        introduced={refresh}
-        close={() => {
-          // Back to the library the game was opened from, or to it in the game's place.
-          if ((history.state as { fromLibrary?: boolean } | null)?.fromLibrary) history.back();
-          else {
-            replaceHashQuery({});
-            setOpen('');
-          }
-        }}
-      />
+      <Suspense fallback={<p role="status">Loading…</p>}>
+        <Playing
+          folder={folderOf(game)}
+          key={game.id}
+          game={game}
+          introduced={refresh}
+          close={() => {
+            // Back to the library the game was opened from, or to it in the game's place.
+            if ((history.state as { fromLibrary?: boolean } | null)?.fromLibrary) history.back();
+            else {
+              replaceHashQuery({});
+              setOpen('');
+            }
+          }}
+        />
+      </Suspense>
     );
   return (
     <>
@@ -76,94 +70,6 @@ export function GamesPage(_: { view: DspView }) {
           </ul>
         )}
       </DataState>
-    </>
-  );
-}
-
-/** A game, open: its page in a frame that fills the window, and its calls to its own routes. */
-function Playing({
-  game,
-  introduced,
-  close,
-}: {
-  game: Game;
-  /** Told once the member has been shown how to play, which the library then says. */
-  introduced: () => void;
-  close: () => void;
-}) {
-  useFillsWindow();
-  // How to play shows by itself the first time a member ever opens the game, on whichever
-  // screen asks first, and from then on only when they ask for it.
-  const HowToPlay = guides[`${folderOf(game)}/HowToPlay.tsx`];
-  // Whether it is showing, none until it first has in this visit.
-  const [guided, setGuided] = useState<boolean>();
-  const Leaderboard = leaderboards[`${folderOf(game)}/Leaderboard.tsx`];
-  const [ranking, setRanking] = useState(false);
-  const fresh = !!HowToPlay && !game.introduced;
-  useEffect(() => {
-    if (!fresh) return;
-    introduceGame(game.id).then(
-      ({ first }) => {
-        // Not over a game they have gone on with: they may have asked for it and read it
-        // while this was on its way.
-        if (first) setGuided((shown) => shown ?? true);
-        introduced();
-      },
-      // Not kept: their next visit asks again.
-      () => undefined,
-    );
-  }, [fresh, game.id, introduced]);
-  const heard = useCallback(
-    (message: unknown, answer: (message: GameAnswer) => void) => {
-      if (!isGameCall(message)) return;
-      const { call } = message;
-      callGame(game.id, message.path, message.body).then(
-        (value) => answer({ call, value }),
-        (error: unknown) =>
-          answer({ call, refused: error instanceof ApiError ? error.code : 'request_failed' }),
-      );
-    },
-    [game.id],
-  );
-  return (
-    <>
-      <Header title={game.name}>
-        <div className="games-actions">
-          {Leaderboard && (
-            <button type="button" onClick={() => setRanking(true)}>
-              Leaderboard
-            </button>
-          )}
-          {HowToPlay && (
-            <button type="button" onClick={() => setGuided(true)}>
-              How to play
-            </button>
-          )}
-          <button type="button" onClick={close}>
-            <ArrowLeft size={16} />
-            Games
-          </button>
-        </div>
-      </Header>
-      <Frame
-        key={game.id}
-        className="games-frame"
-        path={gameFrame(game.id)}
-        title={game.name}
-        focused={!guided && !ranking}
-        heard={heard}
-      />
-      {/* One at a time: how to play, come by itself behind the leaderboard, waits for it. */}
-      {HowToPlay && guided && !ranking && (
-        <Modal title="How to play" onClose={() => setGuided(false)}>
-          <HowToPlay />
-        </Modal>
-      )}
-      {Leaderboard && ranking && (
-        <Modal title="Leaderboard" onClose={() => setRanking(false)}>
-          <Leaderboard />
-        </Modal>
-      )}
     </>
   );
 }

@@ -948,14 +948,39 @@ async fn open_update_waits_reauthorize_after_the_session_expires() {
 }
 
 #[tokio::test]
-async fn remembered_sessions_have_a_fixed_seven_day_deadline() {
+async fn a_remembered_session_outlasts_a_restart() {
+    let server = Server::start().await;
+    let login = server
+        .send(Call::post(
+            "/api/auth/login",
+            json!({
+                "email":"owner@dispatch.test", "password":"Dispatch-demo-2026!", "rememberMe":true
+            }),
+        ))
+        .await;
+    assert_eq!(login.status, 200, "{}", login.body);
+    let (pair, _) = login.header("set-cookie").split_once(';').unwrap();
+    let who = Who {
+        cookie: pair.to_owned(),
+        csrf: String::new(),
+        view: None,
+        host: None,
+    };
+    // An update stops the server and starts the new one on the same data.
+    let server = server.restart().await;
+    let session = server.send(Call::get("/api/session").who(&who)).await;
+    assert_eq!(session.status, 200, "{}", session.body);
+}
+
+#[tokio::test]
+async fn remembered_sessions_have_a_fixed_fourteen_day_deadline() {
     let server = Server::start().await;
     for value in [json!("true"), json!(1), Value::Null] {
         server.expect(Call::post("/api/auth/login", json!({
             "email":"owner@dispatch.test", "password":"Dispatch-demo-2026!", "rememberMe":value
         })), 400, "invalid_input").await;
     }
-    for (remember, seconds) in [(false, 28800), (true, 604800)] {
+    for (remember, seconds) in [(false, 28800), (true, 1209600)] {
         let login = server.send(Call::post("/api/auth/login", json!({
             "email":"owner@dispatch.test", "password":"Dispatch-demo-2026!", "rememberMe":remember
         }))).await;

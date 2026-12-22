@@ -1,14 +1,18 @@
 import { useEffect, useState } from 'react';
 import { wordedApi } from '../../../core/shell/frontend/runtime/api.js';
-import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
+import { dataCache } from '../../../core/shell/frontend/runtime/data-cache.js';
+import { useCachedData, useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import type {
   Automation,
   AutomationInput,
   AutomationsOverview,
   History,
   Preview,
+  Run,
+  RunDetails,
   RunReview,
 } from './index.js';
+import { automationsUrl } from './urls.js';
 
 // Automations's endpoints, as its screens call them.
 
@@ -27,9 +31,22 @@ const call = wordedApi({
   invalid_input: 'Check the message, time and delivery settings.',
 });
 
-export const automationsUrl = '/api/dsp/automations';
-/** The DSP's automations, and the templates one is made from. */
-export const useAutomations = () => useData<AutomationsOverview>(automationsUrl);
+/**
+ * The DSP's automations, and the templates one is made from. They show at once as they were
+ * last read, and are `current` once read again for `editing`, the automation opened to edit.
+ */
+export function useAutomations(editing?: string) {
+  // A key that changes has them read again, however lately they were: by a read of its own, as one
+  // already on its way may hold them as they were before.
+  const [opened, setOpened] = useState<{ id?: string; key: number }>({ key: 0 });
+  useEffect(() => {
+    if (editing) dataCache.invalidate((url) => url === automationsUrl);
+    setOpened(({ key }) => ({ id: editing, key: editing ? key + 1 : key }));
+  }, [editing]);
+  const key = String(opened.key);
+  const read = useCachedData<AutomationsOverview>(automationsUrl, 0, key);
+  return { ...read, current: opened.id === editing && read.validatedKey === key };
+}
 const previewUrl = `${automationsUrl}/preview`;
 /** Only show recipients and wording for the current schedule choices. */
 export const usePreview = (
@@ -48,31 +65,59 @@ export const usePreview = (
 export const useSample = (message: string) =>
   useData<{ example: string }>(`${previewUrl}?${new URLSearchParams({ message, sample: '1' })}`);
 
-/** The automation's latest runs. */
-export function useHistory(id: string) {
+/** Reads `url`, and again each `every` milliseconds while `going` says it has more to come. */
+function useGoing<T>(url: string, every: number, going: (data: T) => boolean) {
   const [active, setActive] = useState(false);
-  const result = useData<History>(
-    `${automationsUrl}/${encodeURIComponent(id)}/runs`,
-    active ? 5_000 : 0,
-  );
-  useEffect(() => {
-    setActive(
-      Boolean(
-        result.data?.runs.some(
-          (run) =>
-            run.status === 'reading' ||
-            run.texts.some((text) => text.outcome === 'waiting' || text.outcome === 'sending'),
-        ),
-      ),
-    );
-  }, [result.data]);
+  const result = useCachedData<T>(url, active ? every : 0);
+  const { data } = result;
+  useEffect(() => setActive(data !== undefined && going(data)), [data, going]);
   return result;
 }
+const going = (run: Run) => run.status === 'reading' || run.pending > 0;
+const anyGoing = ({ runs }: History) => runs.some(going);
+const runGoing = ({ run }: RunDetails) => going(run);
+const runsUrl = (id: string) => `${automationsUrl}/${encodeURIComponent(id)}/runs`;
+
+/** The automation's latest runs, and how many each reached. */
+export const useHistory = (id: string) => useGoing(runsUrl(id), 30_000, anyGoing);
+
+/** The run `run` of the automation and each person it wrote to: nothing until there is one. */
+export const useRun = (id: string, run: string | undefined) =>
+  useGoing(run ? `${runsUrl(id)}/${encodeURIComponent(run)}` : '', 5_000, runGoing);
 
 export const addAutomation = (template: string, input: AutomationInput) =>
   call<Automation>(automationsUrl, { template, ...input });
-export const saveAutomation = (id: string, input: AutomationInput) =>
-  call<Automation>(`${automationsUrl}/${encodeURIComponent(id)}/save`, input);
+const changing = new Map<string, Promise<void>>();
+/**
+ * Changes it, and shows it as it was saved wherever the DSP's automations are. Its changes go one
+ * after another, so the last one asked for is the last saved and shown; one still waiting when
+ * its DSP or account is left fails without being sent.
+ */
+function change(id: string, how: 'save' | 'switch', body: object) {
+  const session = dataCache.session;
+  const changed = (changing.get(id) ?? Promise.resolve()).then(async () => {
+    if (session !== dataCache.session)
+      throw new DOMException('The request could not be completed.', 'AbortError');
+    await send(session, id, how, body);
+  });
+  changing.set(
+    id,
+    changed.catch(() => undefined),
+  );
+  return changed;
+}
+async function send(session: number, id: string, how: 'save' | 'switch', body: object) {
+  const saved = await call<Automation>(`${automationsUrl}/${encodeURIComponent(id)}/${how}`, body);
+  const held = dataCache.peek(automationsUrl).data as AutomationsOverview | undefined;
+  if (held && session === dataCache.session)
+    dataCache.put(automationsUrl, {
+      ...held,
+      automations: held.automations.map((each) => (each.id === saved.id ? saved : each)),
+    });
+}
+export const saveAutomation = (id: string, input: AutomationInput) => change(id, 'save', input);
+/** Turns it on or off alone: the rest stays as saved, which a list shown from memory may be behind. */
+export const switchAutomation = (id: string, enabled: boolean) => change(id, 'switch', { enabled });
 export const deleteAutomation = (id: string) =>
   call(`${automationsUrl}/${encodeURIComponent(id)}/delete`, {});
 export const sendTest = (

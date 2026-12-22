@@ -53,6 +53,8 @@ export function useAppAdmission(
     [view, setView] = useState<DspView>(),
     [address, setAddress] = useState(() => parseHash(window.location.hash)),
     [switching, setSwitching] = useState(false),
+    // The code only a platform owner's own pages use, while a DSP opened without it.
+    [platformCode, setPlatformCode] = useState<'loading' | 'failed'>(),
     [sessionError, setSessionError] = useState('');
   const { perform, fail } = useFeedback();
   const securityRequired = Boolean(session?.security.required && !session.security.verified);
@@ -91,14 +93,24 @@ export function useAppAdmission(
           location.reload();
           return;
         }
-        const installPlatform = await preparePlatformFeatures(
-          next,
-          () => request === sessionRequest.current,
-        );
-        if (request !== sessionRequest.current) return;
-        installPlatform?.();
+        const current = () => request === sessionRequest.current;
+        const installing = preparePlatformFeatures(next, current).then((install) => {
+          if (!current()) return;
+          install?.();
+          setPlatformCode(undefined);
+        });
+        // A DSP opens without waiting for it: the owner's pages do, once they are gone to.
+        if (parseHash(window.location.hash).dspId) {
+          setPlatformCode('loading');
+          installing.catch(() => {
+            if (current()) setPlatformCode('failed');
+          });
+        } else await installing;
+        if (!current()) return;
         credentials(next.csrf);
         setView(undefined);
+        // Its DSP opens once the session shows, which nothing drawn meanwhile may take for a failure.
+        setSwitching(Boolean(parseHash(window.location.hash).dspId));
         setSession(next);
         if (
           !next.user.platformOwner &&
@@ -115,6 +127,7 @@ export function useAppAdmission(
           setSession(null);
         } else {
           setSessionError(messageOf(error));
+          setPlatformCode((waiting) => waiting && 'failed');
           fail(messageOf(error));
         }
       }
@@ -246,8 +259,9 @@ export function useAppAdmission(
     if (route && listed(route, access)) rememberDestination(dspId, page as DspRouteId);
   }, [view, dspId, page, session]);
   useBrowserUpdate(Boolean(session) && (!dspId || Boolean(view)) && !switching);
-  // A platform owner looking into a DSP is never shown to its team.
-  usePresence(session?.user.platformOwner ? undefined : view?.token);
+  // A platform owner looking into a DSP is never shown to its team, but as the person there
+  // their account is linked to.
+  usePresence(view?.acting.platformOwner ? undefined : view?.token);
   const reopen = useCallback(async () => {
     if (
       !session ||
@@ -372,6 +386,7 @@ export function useAppAdmission(
     view,
     address,
     switching,
+    platformCode,
     sessionError,
     pending,
     showAuth,

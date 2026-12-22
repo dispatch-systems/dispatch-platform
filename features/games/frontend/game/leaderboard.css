@@ -1,16 +1,16 @@
-/* Wordy's leaderboard, in the Games page's dialog. It keeps its size whatever it lists, so
+/* A daily game's leaderboard, in the Games page's dialog. It keeps its size whatever it lists, so
    nothing moves as a period or the players are picked. */
-.wordy-leaderboard {
+.games-leaderboard {
   display: grid;
   gap: 14px;
 }
-.wordy-leaderboard dl {
+.games-leaderboard dl {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   margin: 0;
 }
-.wordy-leaderboard dl div {
+.games-leaderboard dl div {
   display: flex;
   flex-direction: column-reverse;
   align-items: center;
@@ -19,11 +19,12 @@
   border-radius: var(--radius);
   background: var(--surface);
 }
-.wordy-leaderboard dt {
+.games-leaderboard dt {
   color: var(--muted-foreground);
   font-size: 12px;
+  text-align: center;
 }
-.wordy-leaderboard dd {
+.games-leaderboard dd {
   min-height: 26px;
   margin: 0;
   font-size: 20px;
@@ -34,20 +35,20 @@
 
 /* The periods and whose players: a group of buttons each, the one in use filled, side by side
    where they fit and one above the other, each as wide as the dialog, where they don't. */
-.wordy-choices {
+.games-choices {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 8px;
 }
-.wordy-choice {
+.games-choice {
   display: flex;
   gap: 2px;
   padding: 3px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
-.wordy-choice button {
+.games-choice button {
   flex: 1;
   min-height: 30px;
   padding: 0 12px;
@@ -58,7 +59,7 @@
   font-size: 13px;
   white-space: nowrap;
 }
-.wordy-choice button[aria-pressed='true'] {
+.games-choice button[aria-pressed='true'] {
   background: var(--selection);
   color: var(--primary);
   font-weight: 550;
@@ -66,23 +67,23 @@
 
 /* The players, scrolled within the dialog, which shows half a row at its foot when there are
    more. The member's own row stays in sight, at the edge they would scroll to for it. */
-.wordy-players {
+.games-players {
   height: min(380px, 45dvh);
   overflow-y: auto;
 }
-.wordy-players > :is(p, .loading) {
+.games-players > :is(p, .loading) {
   display: flex;
   align-items: center;
   justify-content: center;
   height: 100%;
   margin: 0;
 }
-.wordy-players ol {
+.games-players ol {
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.wordy-players li {
+.games-players li {
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr) auto 62px;
   align-items: center;
@@ -91,12 +92,12 @@
   padding: 0 8px;
   border-top: 1px solid var(--border);
 }
-.wordy-players li:first-child,
-.wordy-players li[data-you='true'],
-.wordy-players li[data-you='true'] + li {
+.games-players li:first-child,
+.games-players li[data-you='true'],
+.games-players li[data-you='true'] + li {
   border-top-color: transparent;
 }
-.wordy-players li[data-you='true'] {
+.games-players li[data-you='true'] {
   position: sticky;
   top: 0;
   bottom: 0;
@@ -105,7 +106,7 @@
   background: var(--selection);
 }
 /* A rank, the first three in a medal's place. */
-.wordy-rank {
+.games-rank {
   display: grid;
   place-items: center;
   min-width: 24px;
@@ -116,29 +117,29 @@
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
-.wordy-players li[data-rank='1'] .wordy-rank {
+.games-players li[data-rank='1'] .games-rank {
   background: var(--warning-surface);
   box-shadow: inset 0 0 0 1px var(--warning-border);
   color: var(--warning);
 }
-.wordy-players li:is([data-rank='2'], [data-rank='3']) .wordy-rank {
+.games-players li:is([data-rank='2'], [data-rank='3']) .games-rank {
   background: var(--slate-surface);
   color: var(--slate);
 }
 /* The player: their name, their DSP's short code, and which of them the member is. */
-.wordy-player {
+.games-player {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
 }
-.wordy-player b {
+.games-player b {
   overflow: hidden;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.wordy-player small {
+.games-player small {
   flex: none;
   padding: 1px 6px;
   border-radius: 999px;
@@ -149,14 +150,14 @@
   letter-spacing: 0.02em;
   text-transform: uppercase;
 }
-.wordy-player em {
+.games-player em {
   flex: none;
   color: var(--primary);
   font-size: 12px;
   font-style: normal;
   font-weight: 600;
 }
-.wordy-streak {
+.games-streak {
   display: flex;
   grid-column: 3;
   align-items: center;
@@ -166,24 +167,24 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.wordy-points {
+.games-points {
   grid-column: 4;
   color: var(--muted-foreground);
   font-size: 13px;
   text-align: right;
   white-space: nowrap;
 }
-.wordy-points b {
+.games-points b {
   color: var(--foreground);
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 @media (max-width: 520px) {
-  .wordy-choice {
+  .games-choice {
     flex: 1 1 100%;
   }
   /* A streak is its flame and its days, the words kept for those the page is read to. */
-  .wordy-streak span {
+  .games-streak span {
     position: absolute;
     width: 1px;
     height: 1px;

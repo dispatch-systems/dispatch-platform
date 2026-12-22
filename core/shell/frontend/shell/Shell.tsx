@@ -202,7 +202,9 @@ export function Shell({
   const actions = session.readOnly ? [] : accountActions({ session, view });
   const openedAction = actions.find((action) => action.id === accountAction);
   const drawer = useRef<HTMLElement>(null);
-  const name = `${session.user.firstName} ${session.user.lastName}`;
+  // Who the person is here: in the DSP a platform owner's account is linked to, its person.
+  const user = view && !view.acting.platformOwner ? view.acting : session.user;
+  const name = `${user.firstName} ${user.lastName}`;
   const source = sourceLink(session.source);
   const filled = useFillRequested() || fills;
   const covered = useBarCovered();
@@ -444,16 +446,16 @@ export function Shell({
             trigger={
               <>
                 <span className="avatar">
-                  {session.user.firstName[0]}
-                  {session.user.lastName[0]}
+                  {user.firstName[0]}
+                  {user.lastName[0]}
                 </span>
                 <span className="account-copy">
                   <strong>{name}</strong>
                   <span>
-                    {session.user.platformOwner
+                    {user.platformOwner
                       ? `Platform owner${view ? ' · Viewing DSP' : ''}`
                       : view
-                        ? view.role.name
+                        ? (view.actingRole ?? view.role.name)
                         : 'Team member'}
                   </span>
                 </span>

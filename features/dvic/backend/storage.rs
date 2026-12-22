@@ -1,6 +1,7 @@
 use super::*;
 use crate::api::types::{DvicCoverage, DvicInspection, DvicInspections, DvicStatus};
 use dispatch_core::{
+    accounts::Asker,
     db::{DspLease, Store, at, s},
     foundation::clock,
     manifest::Keeper,
@@ -28,7 +29,7 @@ pub trait DvicStore {
     fn enqueue_dvic(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         week: Option<&str>,
         weeks: usize,
@@ -64,7 +65,7 @@ impl DvicStore for Store {
     fn enqueue_dvic(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         week: Option<&str>,
         weeks: usize,

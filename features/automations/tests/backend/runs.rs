@@ -7,7 +7,7 @@ use super::*;
 use crate::api::types::{Covers, Options};
 use crate::backend::{
     storage::{READING, Written},
-    support::{DESK, driver, know, reads, schedule, shift, started, texts},
+    support::{DESK, driver, know, reads, schedule, shift, started, texts, unreadable},
     templates::{NEXT_WEEK, SHIFT_REMINDER, THIS_WEEK, day_name},
 };
 use dispatch_shifts_contract::Kind;
@@ -147,6 +147,10 @@ async fn at_its_time_the_schedule_is_read_again_then_everyone_on_tomorrow_is_ask
     assert_eq!((run.status.as_str(), written.len()), (READING, 0));
     assert_eq!(reads(&dsp), std::slice::from_ref(&run.id));
     assert!(texts(&dsp).is_empty());
+    // Until then nothing is owed, so a pass leaves every page its turn.
+    let of = dsp.clone();
+    let waiting = state.read(move |db| owed(db, &of, time + MINUTE)).await;
+    assert!(waiting.unwrap().reading.is_empty());
 
     // Read since, it's sent: to those on a published shift, each once by their earliest, backups
     // left out, and those with no number kept as that.
@@ -191,6 +195,8 @@ async fn a_run_whose_schedule_isnt_read_in_time_is_skipped_and_says_why() {
     schedule(&dsp, &tomorrow.to_string(), time - MINUTE, on);
     let automation = reminder(&state, &dsp, time - 60 * MINUTE).await;
     running(&state, &dsp, time).await.unwrap();
+    // It writes to nobody, so it needs nobody read.
+    unreadable(&dsp);
     running(&state, &dsp, time + READ_WAIT_MS + MINUTE)
         .await
         .unwrap();
@@ -483,7 +489,7 @@ async fn a_pinned_number_tracks_the_sms_address_across_format_changes() {
             .read(move |db| {
                 let period = Period::of(tomorrow - 1.day(), Covers::Tomorrow);
                 let audience =
-                    audience::scheduled(db, &shared, &of, period, false, &Default::default())?
+                    audience::scheduled(db, &shared, &of, period, 0, false, &Default::default())?
                         .unwrap();
                 Ok(audience.people.into_iter().next().unwrap().sms)
             })

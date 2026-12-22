@@ -19,6 +19,7 @@ export type { History } from './generated/History';
 export type { RunReview } from './generated/RunReview';
 export type { RunRecipient } from './generated/RunRecipient';
 export type { Run } from './generated/Run';
+export type { RunDetails } from './generated/RunDetails';
 export type { SentText } from './generated/SentText';
 export type { TextOutcome } from './generated/TextOutcome';
 

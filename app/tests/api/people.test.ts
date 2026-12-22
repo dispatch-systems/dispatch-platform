@@ -44,7 +44,8 @@ test("Driver Match, Timecard's employees and the directory show the photo Driver
   assert.deepEqual([detail.employee.person, detail.employee.photo], [person.code, person.photo]);
 
   // An older merge may have kept the offboarded code and linked the active ID last.
-  const former = people.find((p) => p.role === 'offboarded' && p.photo);
+  const left: Person[] = await owner.read('/api/dsp/driver-match/left');
+  const former = left.find((p) => p.role === 'offboarded' && p.photo);
   const active = people.find((p) => p.role === 'driver' && p.photo && p.photo !== former?.photo);
   assert.ok(former && active);
   const merge = await owner.post('/api/dsp/driver-match/merge', {

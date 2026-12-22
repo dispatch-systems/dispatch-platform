@@ -105,6 +105,16 @@ async fn a_text_asked_for_is_handed_once_at_a_phones_pace_and_fails_once_none_to
     assert!(waiting.iter().all(|(number, body, by)| {
         number == DRIVER && body == "You're on tomorrow at 9:40" && by.is_empty()
     }));
+    // How long is left counts the one its phone already has, as well as those behind it.
+    let id = dsp.clone();
+    let left = state
+        .read(move |db| {
+            crate::backend::progress::progress(db, &id, "shift-reminder", &["run-1-00", "run-1-01"])
+        })
+        .await
+        .unwrap();
+    assert_eq!(left["run-1-00"].seconds, 0);
+    assert!(left["run-1-01"].seconds > 0);
     let last = format!("run-1-{PARTS:02}");
     assert_eq!(
         went(&state, &dsp, &["run-1-00", &last]).await,

@@ -1,0 +1,85 @@
+.vault-finished {
+  display: grid;
+  grid-template: 'heading' auto 'board' auto 'result' auto / minmax(0, 370px);
+  gap: 16px;
+  flex: none;
+  width: 100%;
+  justify-content: center;
+}
+.vault-finished .vault-attempts {
+  grid-area: board;
+  align-self: center;
+}
+.vault-heading {
+  grid-area: heading;
+  align-self: end;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+.vault-heading h2,
+.vault-answer {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.vault-heading h2 {
+  font-size: 19px;
+  font-weight: 670;
+  letter-spacing: -0.03em;
+}
+.vault-answer b {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  aspect-ratio: 1;
+  border-radius: var(--radius);
+  border: 2px solid var(--input);
+  font-size: 23px;
+}
+.vault-heading svg,
+.vault-heading[data-opened='true'] b {
+  color: var(--success);
+  border-color: currentColor;
+}
+.vault-attempt[data-opened='true'] b {
+  background: color-mix(in srgb, var(--success) 15%, var(--background));
+  color: var(--success);
+}
+.vault-finished .vault-row .muted {
+  font-size: 13px;
+}
+@media (min-width: 596px), (min-width: 540px) and (max-height: 420px) {
+  .vault-finished {
+    grid-template: 'board heading' auto 'board result' auto / minmax(0, 400px) minmax(216px, 260px);
+    gap: 16px clamp(20px, 5vw, 52px);
+  }
+  .vault-finished .vault-heading svg {
+    display: none;
+  }
+}
+@media (max-height: 650px) {
+  .vault-finished {
+    row-gap: 9px;
+  }
+  .vault-heading {
+    gap: 5px;
+  }
+  .vault-answer b {
+    width: 36px;
+    font-size: 20px;
+  }
+  .vault-finished .vault-history {
+    margin-top: 2px;
+    gap: 4px;
+  }
+  .vault-finished .vault-feedback {
+    line-height: 1.2;
+  }
+  .vault-finished .daily-result {
+    gap: 9px;
+  }
+  .vault-finished .daily-result dl {
+    padding-block: 6px;
+  }
+}

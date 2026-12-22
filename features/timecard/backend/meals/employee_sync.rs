@@ -9,6 +9,7 @@ use crate::{
 };
 use dispatch_core::{
     Result,
+    accounts::Asker,
     collection::{
         api::jobs::{JobRow, JobStatus},
         registry::Provider,
@@ -251,7 +252,7 @@ pub(crate) fn employee_sync_status(
 pub(crate) fn enqueue_employee_sync(
     store: &Store,
     id: &str,
-    actor: &str,
+    actor: Asker<'_>,
     key: &str,
     period: &EmployeeTimecardPeriod,
 ) -> Result<EmployeeSyncStatus> {

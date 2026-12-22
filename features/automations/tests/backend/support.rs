@@ -53,8 +53,16 @@ static NAMING: Feature = Feature {
 };
 struct Naming;
 static PEOPLE: Known<Vec<Person>> = Known::new();
+static UNREADABLE: Known<bool> = Known::new();
+/// Has reading who the DSP's people are fail.
+pub fn unreadable(dsp: &str) {
+    UNREADABLE.of(dsp, |known| *known = true);
+}
 impl Directory for Naming {
     fn everyone(&self, _: &Store, dsp: &str) -> Result<Everyone> {
+        if UNREADABLE.of(dsp, |known| *known) {
+            return Err(Error::new("directory_unreadable", 500));
+        }
         Ok(Everyone::new(
             PEOPLE.of(dsp, |known| known.clone()),
             BTreeMap::new(),

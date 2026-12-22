@@ -121,7 +121,11 @@ async fn an_answer_that_failed_leaves_it_waiting_and_retry_sends_it_again() {
             failed.error.as_deref(),
             failed.sender.unwrap().name.as_str()
         ),
-        (Some(TextStatus::Failed), Some("No service"), "Test Owner")
+        (
+            Some(TextStatus::Failed),
+            Some("No service"),
+            "Platform support"
+        )
     );
     assert_eq!(state_of().await.unwrap(), ConversationState::Waiting);
 

@@ -1,5 +1,6 @@
 use crate::{
     Result,
+    accounts::api::types::PLATFORM_SUPPORT,
     db::{Store, at, iso, n, now, s},
     manifest::registry,
     tenancy::api::audit::AuditPage,
@@ -11,7 +12,7 @@ const VISIT_WINDOW: i64 = 30 * 60 * 1000;
 // Activity older than a year is removed by the collector's periodic cleanup.
 const AUDIT_RETENTION: i64 = 365 * 24 * 60 * 60 * 1000;
 // Managing a DSP from the platform is never part of that DSP's own log.
-const PLATFORM_ONLY: [&str; 26] = [
+const PLATFORM_ONLY: [&str; 28] = [
     "account.linked",
     "account.unlinked",
     "dsp.created",
@@ -35,6 +36,8 @@ const PLATFORM_ONLY: [&str; 26] = [
     "dsp.suspended",
     "dsp.resumed",
     "dsp.deleted",
+    "dsp.owner_view_opened",
+    "dsp.linked_view_opened",
     "dsp.support_visibility_changed",
     "diagnostics.fixtures_loaded",
     "development.fixtures_loaded",
@@ -149,13 +152,11 @@ impl Store {
         })
     }
     // Opening a DSP happens on every load; one entry per half hour says as much.
-    // A hidden visit does not stand in for one the DSP would now be shown.
     pub fn audit_visit(&self, actor: &str, dsp: &str, action: &str, detail: &str) -> Result<()> {
-        let shown = self.shown(Some(actor), Some(dsp), action)?;
         let recent = self.platform.one(
             "SELECT 1 FROM audit WHERE COALESCE(actor_id,member_id)=? AND dsp_id=? AND action=? \
-             AND detail=? AND at>=? AND COALESCE(shown,0)=? LIMIT 1",
-            rusqlite::params![actor, dsp, action, detail, at(now() - VISIT_WINDOW), shown],
+             AND detail=? AND at>=? LIMIT 1",
+            rusqlite::params![actor, dsp, action, detail, at(now() - VISIT_WINDOW)],
         )?;
         if recent.is_some() {
             return Ok(());
@@ -245,14 +246,16 @@ impl Store {
             .is_ok_and(|profile| profile.support_visible)
     }
     // A DSP's log lists its members' and the system's actions. A platform owner's
-    // appear only where the DSP shows Platform support, and never under their name.
+    // appear only where the DSP shows Platform support, and never under their name; their
+    // visits never do, not even as the person there they are linked to.
     pub fn audit_page(&self, query: &AuditQuery) -> Result<AuditPage> {
         // Inside a DSP a platform owner is only ever "Platform support".
         const SUPPORT: &str = "(?1 IS NOT NULL AND COALESCE(u.platform_owner,0)=1)";
         const FROM: &str = "FROM audit a LEFT JOIN users u ON u.id=a.actor_id LEFT JOIN dsps \
-            d ON d.id=a.dsp_id WHERE (?1 IS NULL OR (a.dsp_id=?1 AND (COALESCE(u.platform_owner,0)=0 OR a.shown=1)))";
+            d ON d.id=a.dsp_id WHERE (?1 IS NULL OR (a.dsp_id=?1 AND (COALESCE(u.platform_owner,0)=0 OR a.shown=1) \
+            AND a.action NOT IN ('dsp.owner_view_opened','dsp.linked_view_opened')))";
         let name = format!(
-            "CASE WHEN {SUPPORT} THEN 'Platform support' ELSE COALESCE(u.first_name||' '||u.last_name,a.actor_name,'System') END"
+            "CASE WHEN {SUPPORT} THEN '{PLATFORM_SUPPORT}' ELSE COALESCE(u.first_name||' '||u.last_name,a.actor_name,'System') END"
         );
         let actor = format!(
             "CASE WHEN {SUPPORT} THEN 'support' ELSE COALESCE(a.actor_id,a.member_id,CASE WHEN \

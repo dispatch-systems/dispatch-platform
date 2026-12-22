@@ -137,8 +137,8 @@ fn plan<'a>(
         409,
     )?;
     let period = Period::of(day, templates::covers(&a.template)?);
-    let Some(audience) = audience::scheduled(db, c.state, dsp, period, a.backups, &a.options)?
-        .filter(|audience| audience.read_at >= since)
+    let Some(audience) =
+        audience::scheduled(db, c.state, dsp, period, since, a.backups, &a.options)?
     else {
         return Ok(None);
     };

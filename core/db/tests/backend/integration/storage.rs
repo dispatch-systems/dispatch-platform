@@ -66,6 +66,34 @@ fn an_open_core_database_is_refused_once_its_file_or_its_dsps_folder_is_not_as_i
 }
 
 #[test]
+fn a_change_under_way_is_seen_and_joined_however_many_databases_its_work_opens() {
+    common::install(&[], &[]);
+    let (_root, db, id) = bootstrapped();
+    let others: Vec<String> = (0..16)
+        .map(|n| {
+            db.new_dsp(&format!("Other {n}"), "UTC", "test", false)
+                .unwrap()
+                .id
+        })
+        .collect();
+    db.dsp(&id)
+        .unwrap()
+        .transaction(|| {
+            db.dsp(&id)?.set("witness", &json!(1))?;
+            for other in &others {
+                db.dsp(other)?;
+            }
+            assert_eq!(db.dsp(&id)?.setting("witness", json!(0))?, 1);
+            db.dsp(&id)?.set("witness", &json!(2))
+        })
+        .unwrap();
+    assert_eq!(
+        db.dsp(&id).unwrap().setting("witness", json!(0)).unwrap(),
+        2
+    );
+}
+
+#[test]
 fn recorded_core_identity_is_not_recreated_when_missing() {
     common::install(&[], &[]);
     let (_root, db, id) = bootstrapped();

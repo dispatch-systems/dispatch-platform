@@ -53,7 +53,7 @@ pub struct Automation {
     pub last: Option<LastRun>,
 }
 
-/// An automation's latest run.
+/// An automation's run, and how many it reached so far.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
@@ -70,6 +70,8 @@ pub struct LastRun {
     pub delivered: usize,
     pub failed: usize,
     pub sent: usize,
+    /// How many are still to go.
+    pub pending: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -188,12 +190,21 @@ pub struct History {
 #[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
-    pub eta_seconds: Option<usize>,
-    pub manual_by: Option<String>,
     pub id: String,
-    pub day: String,
-    pub status: RunStatus,
-    pub reason: Option<String>,
+    pub manual_by: Option<String>,
+    #[serde(flatten)]
+    pub went: LastRun,
+}
+
+/// `GET /api/dsp/automations/{id}/runs/{run}`: one of its runs, with each person it wrote to.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct RunDetails {
+    pub run: Run,
+    /// How long its last message still has to wait, unless nothing says.
+    pub eta_seconds: Option<usize>,
     pub texts: Vec<SentText>,
 }
 

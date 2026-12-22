@@ -4,7 +4,7 @@
  * A player on the leaderboard, as every DSP sees them: their first name and last initial, and
  * their DSP's short code.
  */
-export type WordyRank = {
+export type GameRank = {
 /**
  * Where they stand: players with the same points share it.
  */
