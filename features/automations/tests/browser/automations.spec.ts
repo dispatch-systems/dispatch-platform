@@ -129,7 +129,7 @@ test('the list opens on what was asked for ahead, without asking again', async (
   await link.hover();
   await read;
   await link.click();
-  await page.getByRole('button', { name: 'New automation' }).click();
+  await page.getByRole('button', { name: 'New automation' }).first().click();
   await expect(page.getByRole('heading', { name: 'New automation' })).toBeVisible();
   expect(asked).toBe(1);
 });
