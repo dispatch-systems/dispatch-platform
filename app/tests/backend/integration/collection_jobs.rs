@@ -85,6 +85,47 @@ fn accepted_employee_batches_replay_after_their_connections_are_disabled() {
 
 #[cfg(feature = "timecard")]
 #[test]
+fn a_collection_a_linked_platform_owner_asked_for_runs_with_their_access() {
+    dispatch_backend::install();
+    let (_root, db) = seeded();
+    let id = db.dsp_at("nll").unwrap().unwrap().id;
+    let people = db.dsp(&id).unwrap();
+    // Their own role may collect nothing.
+    people
+        .exec("UPDATE roles SET permissions='[]' WHERE system=0", [])
+        .unwrap();
+    let member: (String,) = people
+        .one_as(
+            "SELECT id FROM users WHERE email='member@dispatch.test'",
+            [],
+        )
+        .unwrap()
+        .unwrap();
+    db.enqueue_timecards(&id, Some(&member.0), "request")
+        .unwrap();
+    let job = db.claim_job("worker", |_, _| true).unwrap().unwrap();
+    let refused = || db.guard(&job.id, "worker").unwrap_err().code;
+    assert_eq!(refused(), "permission_denied");
+    db.platform
+        .exec(
+            "INSERT INTO account_links(owner_id,dsp_id,member_id,linked_at) \
+             SELECT id,?,?,'2026-01-01T00:00:00.000Z' FROM users WHERE platform_owner=1",
+            [&id, &member.0],
+        )
+        .unwrap();
+    db.guard(&job.id, "worker").unwrap();
+    // A platform owner no longer active lends no access.
+    db.platform
+        .exec(
+            "UPDATE users SET status='disabled' WHERE platform_owner=1",
+            [],
+        )
+        .unwrap();
+    assert_eq!(refused(), "permission_denied");
+}
+
+#[cfg(feature = "timecard")]
+#[test]
 fn queue_limits_and_authority_are_checked_again_before_publication() {
     dispatch_backend::install();
     let (_root, db) = seeded();

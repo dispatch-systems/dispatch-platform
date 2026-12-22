@@ -55,6 +55,14 @@ impl Store {
         )?;
         Ok(owner.map(|(owner,)| owner))
     }
+    /// Whether an active platform owner acts at `dsp` as its person `member`, by their link:
+    /// what was done there as that person then had a platform owner's access.
+    pub(crate) fn platform_owner_as(&self, dsp: &str, member: &str) -> Result<bool> {
+        Ok(match self.link_owner(dsp, member)? {
+            Some(owner) => self.active_platform_owner(&owner)?.is_some(),
+            None => false,
+        })
+    }
     /// Where the platform owner `owner` is linked: a DSP and its person.
     fn link_of(&self, owner: &str) -> Result<Option<(String, String)>> {
         self.platform.one_as(

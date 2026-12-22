@@ -340,7 +340,8 @@ impl Store {
             409,
         )?;
         if let Some(actor) = row.actor_id.as_deref() {
-            // Whoever asked: a platform owner, or one of the DSP's own people.
+            // Whoever asked: a platform owner, as themselves or as the person there they are
+            // linked to, or one of the DSP's own people.
             let owner: Option<(UserStatus, bool)> = self.platform.one_as(
                 "SELECT status,platform_owner FROM users WHERE id=? AND platform_owner=1",
                 [actor],
@@ -356,6 +357,7 @@ impl Store {
             ensure(
                 status == UserStatus::Active
                     && (platform_owner
+                        || self.platform_owner_as(&row.dsp_id, actor)?
                         || self.grant(actor, &row.dsp_id)?.is_some_and(|grant| {
                             grant.owner
                                 || grant.permissions.iter().any(|p| {

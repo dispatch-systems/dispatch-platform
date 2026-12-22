@@ -25,11 +25,19 @@ test('a platform owner links their account at a DSP, and views that DSP as thems
   await expect(panel.getByText('Northline Logistics')).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Link account' })).toHaveCount(0);
 
-  // Their own DSP opens as them; another as the platform owner.
+  // Their own DSP opens as them, shown to its team as there; another as the platform owner.
   const viewing = page.getByRole('region', { name: 'DSP viewing mode' });
   await page.getByRole('link', { name: 'DSPs', exact: true }).click();
+  const present = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === '/api/dsp/presence' && response.status() === 200,
+  );
   await openDsp(page, 'Northline Logistics');
   await expect(viewing).toContainText('Viewing Northline Logistics as Jordan Ellis');
+  await present;
+  const account = page.getByRole('button', { name: 'Account menu', exact: true });
+  await expect(account).toContainText('Jordan Ellis');
+  await expect(account).toContainText('Member');
   // The drawer, which stands in for the banner on a phone, says the same.
   const desktop = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });

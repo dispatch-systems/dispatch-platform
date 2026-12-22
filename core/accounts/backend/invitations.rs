@@ -217,7 +217,8 @@ impl Store {
         }))
     }
     /// An outstanding invitation never outlives the authority that issued it: an active
-    /// platform owner's, or the DSP's own member's while they may still invite to its role.
+    /// platform owner's, as themselves or as the person there they are linked to, or the DSP's
+    /// own member's while they may still invite to its role.
     fn inviter_authorized(&self, dsp: &str, hash: &str) -> Result<bool> {
         let people = self.dsp(dsp)?;
         let row: Option<(String, String)> = people.one_as(
@@ -237,6 +238,9 @@ impl Store {
         };
         if !user.active() {
             return Ok(false);
+        }
+        if self.platform_owner_as(dsp, &actor)? {
+            return Ok(true);
         }
         let Some(grant) = self.grant(&actor, dsp)? else {
             return Ok(false);

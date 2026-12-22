@@ -31,7 +31,8 @@ async fn linking() -> Linking {
         .one_as("SELECT * FROM users WHERE email='member@dispatch.test'", [])
         .unwrap()
         .unwrap();
-    let config = db.config.clone();
+    let mut config = db.config.clone();
+    config.mail_mode = "capture".into();
     drop(db);
     let state = State::new(config).unwrap();
     let signed = state
@@ -271,6 +272,30 @@ async fn work_done_later_for_a_linked_account_is_allowed_through_its_platform_ow
     assert!(!may(&at.owner.user.id, &at.north).await.unwrap());
     assert!(may(&at.owner.user.id, &at.summit).await.unwrap());
     assert!(!may(&at.member.id, &at.summit).await.unwrap());
+}
+
+#[tokio::test]
+async fn an_invitation_a_linked_platform_owner_sent_stands_on_their_access_while_they_are_linked() {
+    let at = linking().await;
+    at.link(PASSWORD).await.unwrap();
+    let (owner, north) = (at.owner.clone(), at.north.clone());
+    at.state
+        .run(move |db| {
+            // To the owner's role, which the member they act as could never invite to.
+            let c = db.context(&owner, &north, roles::ACCESS)?;
+            let raw = db.invite(&c, "new@dispatch.test", &db.owner_role(&north)?)?;
+            let site = db.invitation_site(&north)?;
+            assert_eq!(
+                db.invitation(&raw, &site)?["email"].as_str(),
+                Some("new@dispatch.test")
+            );
+            db.unlink_account(&owner)?;
+            let ended = db.invitation(&raw, &site).unwrap_err();
+            assert_eq!(ended.code, "invitation_expired");
+            Ok(())
+        })
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
