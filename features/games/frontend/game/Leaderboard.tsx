@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { DataState } from '../../../../core/shell/frontend/ui/index.js';
 import { useGameLeaderboard } from '../../api/client.js';
 import type { GameStanding } from '../../api/generated/GameStanding.js';
-import { useRollover } from './rollover.js';
+import { pacificDay, useRollover } from './rollover.js';
 import './leaderboard.css';
 
 const periods = [
@@ -58,17 +58,23 @@ export function DailyLeaderboard({
 }) {
   const [period, setPeriod] = useState<(typeof periods)[number][0]>('today');
   const [scope, setScope] = useState<(typeof scopes)[number][0]>('dsp');
-  const { data, stale, error, refresh } = useGameLeaderboard(game, period, scope, revision);
+  const { data, stale, error, paused, refresh } = useGameLeaderboard(
+    game,
+    period,
+    scope,
+    pacificDay(),
+    revision,
+  );
   useRollover(refresh);
-  // Their own standing is the same whatever is chosen.
-  const mine = (data ?? stale)?.mine;
+  // The last choice's players stay until those of a new one arrive, while they can.
+  const shown = data ?? (paused ? undefined : stale);
   return (
     <div className="games-leaderboard">
       <dl>
         {standing.map(([key, label]) => (
           <div key={key}>
             <dt>{label}</dt>
-            <dd>{mine?.[key]}</dd>
+            <dd>{(data ?? stale)?.mine[key]}</dd>
           </div>
         ))}
       </dl>
@@ -76,8 +82,8 @@ export function DailyLeaderboard({
         <Choice label="Period" value={period} options={periods} onChange={setPeriod} />
         <Choice label="Players" value={scope} options={scopes} onChange={setScope} />
       </div>
-      <div className="games-players">
-        <DataState data={data} error={error} retry={refresh}>
+      <div className="games-players" aria-busy={Boolean(stale)}>
+        <DataState data={shown} error={error} retry={refresh}>
           {({ rows }) =>
             rows.length ? (
               <ol>

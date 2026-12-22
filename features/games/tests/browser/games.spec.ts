@@ -1,10 +1,32 @@
 import type { Categories } from '../../api/generated/Categories.js';
+import type { GameLeaderboard } from '../../api/generated/GameLeaderboard.js';
 import type { Vault } from '../../api/generated/Vault.js';
 import type { Wordy } from '../../api/generated/Wordy.js';
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
 
 // The seeded DSP has every feature switched on, and its owner holds every permission.
+
+/** Holds the answer to the first read of `url` back until it is let go, as it was when asked. */
+function held(page: Page, url: string) {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const asked = new Promise<void>((resolve) => {
+    void page.route(
+      url,
+      async (route) => {
+        const response = await route.fetch();
+        resolve();
+        await released;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+  });
+  return { asked, release };
+}
 
 /**
  * Holds the answer to whether a game is new to the member: `asked` once the page has asked,
@@ -169,13 +191,22 @@ test("a member opens Wordy's leaderboard from the game, and picks its days and p
   );
   await expect(players).toHaveCount(8);
 
-  // Offline, a choice shows nothing of the one before it: its own players can't be read.
+  // They stay while another choice's are read.
+  const month = held(page, '**/wordy/leaderboard?period=month*');
+  await board.getByRole('button', { name: 'This month' }).click();
+  await month.asked;
+  await expect(players).toHaveCount(8);
+  month.release();
+  await expect(board.locator('.games-players')).toHaveAttribute('aria-busy', 'false');
+
+  // Offline, a choice shows nothing of the one before it, but its own players once read.
   await page.context().setOffline(true);
   await board.getByRole('button', { name: 'My DSP' }).click();
   await expect(board.getByRole('status')).toContainText('offline');
   await expect(players).toHaveCount(0);
-  await page.context().setOffline(false);
+  await board.getByRole('button', { name: 'All time' }).click();
   await expect(players).toHaveCount(4);
+  await page.context().setOffline(false);
 
   // Closed, the game has the keyboard again.
   await page.keyboard.press('Escape');
@@ -366,6 +397,32 @@ test('a finished Wordy board reopens at Pacific midnight after the daylight savi
   await expect(page.getByRole('heading', { name: 'Wordy #129' })).toBeVisible();
   await expect(game.getByRole('button', { name: 'Enter' })).toBeEnabled();
   await expect(game.getByRole('img', { name: 'empty' })).toHaveCount(30);
+});
+
+test("Today's players read just before midnight are not shown as the next day's", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date('2030-03-11T06:59:50Z') });
+  let players = ['Yesterday P.'];
+  await page.route('**/wordy/leaderboard?*', (route) =>
+    route.fulfill({
+      json: {
+        mine: { streak: 0, bestStreak: 0, played: 0, points: 0 },
+        rows: players.map((name) => ({ you: false, rank: 1, name, dsp: '', points: 6, streak: 1 })),
+      } satisfies GameLeaderboard,
+    }),
+  );
+  await openWordy(page);
+  await page.getByRole('button', { name: 'Leaderboard' }).click();
+  const board = page.getByRole('dialog', { name: 'Leaderboard' });
+  await expect(board.getByText('Yesterday P.')).toBeVisible();
+  await board.getByRole('button', { name: 'All time' }).click();
+  await expect(board.locator('.games-players')).toHaveAttribute('aria-busy', 'false');
+  players = [];
+  await page.clock.fastForward(15_000);
+  await board.getByRole('button', { name: 'Today' }).click();
+  await expect(board.getByText('No games yet')).toBeVisible();
+  await expect(board.getByText('Yesterday P.')).toHaveCount(0);
 });
 
 /** Opens Wordy, holding its own page back until it is let go, and waits for `asked` meanwhile. */
@@ -717,10 +774,19 @@ test('Vault accepts guesses directly on the keypad and restores a draft and hint
   await page.keyboard.press('4');
   await expect(button('Digit 4, 4')).toBeVisible();
   await page.keyboard.press('Backspace');
+  // Reading the board again, as on reconnecting, holds nothing up: digits go in and a guess is
+  // sent, and the older answer, once it comes, takes neither back.
+  const read = held(page, '**/vault/today');
+  await game.locator('main').evaluate(() => window.dispatchEvent(new Event('online')));
+  await read.asked;
   await button('5').click();
   const guess = page.waitForRequest('**/api/dsp/games/vault/guess');
   await page.keyboard.press('Enter');
   expect((await guess).postDataJSON()).toMatchObject({ code: '0315', turn: 1 });
+  await expect(game.locator('.vault-history .vault-tiles')).toHaveText('0315');
+  const older = page.waitForResponse('**/vault/today');
+  read.release();
+  await (await older).finished();
   await expect(game.locator('.vault-history .vault-tiles')).toHaveText('0315');
 });
 

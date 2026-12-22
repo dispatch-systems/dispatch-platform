@@ -47,6 +47,7 @@
         "GET /api/dsp/automations/{id}/review",
         "POST /api/dsp/automations/{id}/run",
         "POST /api/dsp/automations/{id}/save",
+        "POST /api/dsp/automations/{id}/switch",
         "POST /api/dsp/automations/{id}/delete"
       ],
       "exposes": [],

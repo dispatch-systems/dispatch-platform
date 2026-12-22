@@ -1,7 +1,9 @@
 import { createElement, lazy } from 'react';
 import { Gamepad2 } from 'lucide-react';
+import { path } from '../../../core/shell/frontend/runtime/data-policy.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import type { FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
+import { gamesLibraryUrl, introducedUrl } from '../api/urls.js';
 
 // Games's frontend manifest, loaded up front: it stays small and loads the rest lazily.
 
@@ -18,8 +20,12 @@ export const feature: FrontendFeature = {
   name: 'games',
   replies: () => import('../api/runtime.js'),
   cache: {
-    write: (write, url) =>
-      write.startsWith('/api/dsp/games/') ? url.startsWith('/api/dsp/games') : undefined,
+    // A turn changes its own game's boards; only being shown how to play changes the library.
+    write: (write, url) => {
+      if (!write.startsWith('/api/dsp/games/')) return undefined;
+      if (path(write) === introducedUrl) return path(url) === gamesLibraryUrl;
+      return url.startsWith(write.slice(0, write.lastIndexOf('/') + 1));
+    },
   },
   routes: [
     {
@@ -31,6 +37,9 @@ export const feature: FrontendFeature = {
       feature: 'games',
       permission: ({ view }) => can(view, 'games.play'),
       preload: loadPage,
+      prefetch: ({ view, warm }) => {
+        if (can(view, 'games.play')) warm([gamesLibraryUrl]);
+      },
       render: ({ view }) => createElement(GamesPage, { key: view.token, view }),
     },
   ],

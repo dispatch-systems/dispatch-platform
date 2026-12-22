@@ -108,7 +108,6 @@ export function VaultGame({ server }: { server: GameServer }) {
               <button
                 type="button"
                 className="text-button"
-                disabled={busy && !answer}
                 onClick={() => setPanel(hints.length ? 'history' : 'offer')}
               >
                 <Lightbulb size={16} />
@@ -135,24 +134,18 @@ export function VaultGame({ server }: { server: GameServer }) {
                 type="button"
                 className="vault-digit"
                 key={digit}
-                disabled={busy}
                 onClick={() => enter(digit)}
               >
                 {digit}
               </button>
             ))}
-            <button type="button" aria-label="Backspace" disabled={busy} onClick={erase}>
+            <button type="button" aria-label="Backspace" onClick={erase}>
               <Delete size={21} />
             </button>
-            <button
-              type="button"
-              className="vault-digit"
-              disabled={busy}
-              onClick={() => enter('0')}
-            >
+            <button type="button" className="vault-digit" onClick={() => enter('0')}>
               0
             </button>
-            <button type="button" className="primary" disabled={busy} onClick={unlock}>
+            <button type="button" className="primary" onClick={unlock}>
               <Lock size={15} />
               Unlock
             </button>
