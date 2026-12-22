@@ -1,5 +1,4 @@
 //! Historical daily sources loaded once for a range, including guarded employee overlays.
-use super::payloads::{COLUMNS, capture_join, punches_join};
 use dispatch_core::{
     Result,
     db::{Store, s},
@@ -94,15 +93,12 @@ pub(crate) fn daily_sources(
     let selected = codes.map(serde_json::to_string).transpose()?;
     for mut row in super::daily::cards(
         &db,
-        &format!(
-            "SELECT t.publication_id,t.employee_code employeeCode,e.name,e.department,e.station,\
-             t.date,t.hours,t.status,t.punches,{COLUMNS},u.url sourceUrl FROM timecards t {} \
-             JOIN employees e ON e.publication_id=t.publication_id AND e.code=t.employee_code \
-             LEFT JOIN timecard_sources u ON u.publication_id=t.publication_id AND u.employee_code=t.employee_code \
-             WHERE t.publication_id IN (SELECT value FROM json_each(?1)) AND t.date BETWEEN ?2 AND ?3 \
-             AND (?4 IS NULL OR t.employee_code IN (SELECT value FROM json_each(?4)))",
-            punches_join()
-        ),
+        "SELECT t.publication_id,t.employee_code employeeCode,e.name,e.department,e.station,\
+         t.date,t.hours,t.status,t.punches,u.url sourceUrl FROM timecards t \
+         JOIN employees e ON e.publication_id=t.publication_id AND e.code=t.employee_code \
+         LEFT JOIN timecard_sources u ON u.publication_id=t.publication_id AND u.employee_code=t.employee_code \
+         WHERE t.publication_id IN (SELECT value FROM json_each(?1)) AND t.date BETWEEN ?2 AND ?3 \
+         AND (?4 IS NULL OR t.employee_code IN (SELECT value FROM json_each(?4)))",
         params![ids, from, to, selected],
     )? {
         let Some(source) = days.get_mut(s(&row, "date")) else {
@@ -120,15 +116,11 @@ pub(crate) fn daily_sources(
     }
     let wanted = |code: &str| codes.is_none_or(|codes| codes.iter().any(|c| c == code));
     for sync in db.all(
-        &format!(
-            "SELECT s.period_from,s.period_to,s.collected_at,s.data,{COLUMNS},\
-             r.payload_collected_at FROM employee_timecard_syncs s {} \
-             WHERE s.period_from<=? AND s.period_to>=? ORDER BY s.collected_at,s.employee_code",
-            capture_join()
-        ),
+        "SELECT period_from,period_to,collected_at,data FROM employee_timecard_syncs \
+         WHERE period_from<=? AND period_to>=? ORDER BY collected_at,employee_code",
         [to, from],
     )? {
-        let data = super::payloads::capture(&sync)?;
+        let data: Value = serde_json::from_str(s(&sync, "data"))?;
         let employee = &data["employees"][0];
         let code = s(employee, "code");
         let cards: BTreeMap<_, _> = super::sync::synced_cards(&data)

@@ -233,11 +233,12 @@ test('the owner replies to a request by email, and what they answer joins its co
 
   // Their answer, as the mail Worker passes it on: kept once, without what it quotes, unread,
   // and each time it comes forwarded as it came to whoever reads the address, with no email
-  // about it to the owners.
+  // about it to the owners. Its author is who the mail service took it from, whatever its From
+  // line says.
   const answer = email(
     'Thursday works. Can my ops manager join?\r\n\r\nOn Tue, Nov 24, 2026 at 1:40 PM Dispatch <contact@dispatch.test> wrote:\r\n> Hi Maria, does Thursday at 2 PM work?',
     'answer-1',
-  );
+  ).replace('Maria Alvarez <maria@northline.example>', 'Someone Else <someone@elsewhere.example>');
   const mailKinds = async () =>
     (await owner.read('/api/platform/mail')).map((mail: { kind: string }) => mail.kind);
   const mailedBefore = await mailKinds();

@@ -16,9 +16,14 @@
   font-weight: 400;
   text-align: left;
 }
-.convo-open:hover,
-.convo:focus-within .convo-open {
+/* Pointed at, or reached by keyboard: a touch leaves neither behind on the row it pressed. */
+.convo:has(:focus-visible) .convo-open {
   background: var(--accent);
+}
+@media (hover: hover) {
+  .convo-open:hover {
+    background: var(--accent);
+  }
 }
 .convo.selected .convo-open {
   background: var(--selection);
@@ -114,11 +119,48 @@
   height: 47%;
 }
 /* Where a pointer can hover, the check shows only while its row is pointed at or reached by
-   keyboard, over the row's end; on a touch screen it always shows, the row kept clear of it so
-   when it was written and how long it waits still show. */
+   keyboard, over the row's end. On a touch screen it always shows, beside the row's first two
+   lines, which keep clear of it: how long it has waited takes the place of when it was written,
+   and what the row shows below runs under the check, the row's whole width. */
 @media (hover: none) {
-  .convo.waits .convo-open {
-    padding-right: calc(var(--round-size) + var(--gap) * 1.4);
+  .convo.waits .convo-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 2px 8px;
+  }
+  .convo.waits :is(.line1, .line2) {
+    display: contents;
+  }
+  .convo.waits .line1 strong {
+    grid-area: 1 / 1;
+  }
+  .convo.waits :is(.line1 time, .wait) {
+    grid-area: 1 / 2;
+    align-self: center;
+  }
+  .convo.waits .preview {
+    grid-area: 2 / 1 / auto / span 2;
+  }
+  .convo.waits .line3 {
+    grid-column: 1 / -1;
+  }
+  /* The check's room. */
+  .convo.waits .convo-body::after {
+    content: '';
+    grid-area: 1 / 3 / span 2;
+    width: var(--round-size);
+    min-height: var(--round-size);
+  }
+  .convo-done {
+    top: calc(var(--gap) * 0.7);
+    right: calc(var(--gap) * 0.8);
+    transform: none;
+  }
+}
+/* With how long it has waited shown, that says when. */
+@media (hover: none) {
+  .communications:not([data-hide~='waiting-time']) .convo.waits:has(.wait) .line1 time {
+    display: none;
   }
 }
 @media (hover: hover) {

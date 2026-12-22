@@ -241,9 +241,3 @@ pub fn checkpoint(db: &Store, job: &str, lease: &str) -> Result<Value> {
         .ok_or_else(|| crate::Error::new("support_lease_lost", 409))?;
     decode(&body)
 }
-pub fn status(db: &Store, job: &str, lease: &str) -> Result<Value> {
-    let run = leased(db, job, lease)?;
-    Ok(
-        json!({"ticket":tickets::view(db, &run.ticket, true)?, "checkpoint":checkpoint(db, job, lease)?}),
-    )
-}

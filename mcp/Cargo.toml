@@ -15,7 +15,7 @@ doctest = false
 # Each feature a tool needs is the MCP's own Cargo feature: it brings the feature's crate, and
 # the crates its tests install with it. Every one is on by default, for the MCP's own tests;
 # the app, which has no default of the MCP's, turns on each it has.
-# Every feature the MCP's tools need: written from mcp/tools/ by `npm run contracts:generate`, to the blank line.
+# Every feature the MCP's tools need: written from mcp/tools/ by `dispatchdev generate`, to the blank line.
 default = [
     "driver_match",
     "dvic",
@@ -44,7 +44,7 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 tokio = { workspace = true }
 ts-rs = { workspace = true, optional = true }
 url = { workspace = true }
-# Every feature the MCP's tools need: written from mcp/tools/ by `npm run contracts:generate`, to the blank line.
+# Every feature the MCP's tools need: written from mcp/tools/ by `dispatchdev generate`, to the blank line.
 dispatch-cortex = { path = "../collectors/cortex", optional = true }
 dispatch-daily-performance-contract = { path = "../features/daily_performance/contract" }
 dispatch-driver-match = { path = "../features/driver_match", optional = true }

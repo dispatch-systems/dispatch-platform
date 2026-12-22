@@ -2,10 +2,10 @@
 use crate::{
     Code, Result, State,
     accounts::Auth,
-    collection::{api::jobs::JobStatus, registry::Provider},
+    collection::registry::Provider,
     db::{Store, iso},
     ensure,
-    foundation::{config::ProviderMode, validate as v},
+    foundation::validate as v,
     manifest::{
         events::{self, PeopleChanged},
         registry,
@@ -21,7 +21,7 @@ use crate::{
         },
         mail, operations,
     },
-    tenancy::{catalog, deletion},
+    tenancy::{catalog, deletion, roles},
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -130,8 +130,9 @@ fn create_dsp(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
     let mut out = json!({"dsp":dsp});
     if let Some(email) = email {
         db.platform.transaction(|| {
-            let raw = db.invite(owner, id, &email, &db.owner_role(id)?)?;
-            db.invitation_mail(owner, &email, &name, "Owner", &raw, !named)
+            let c = db.context(owner, id, roles::ACCESS)?;
+            let raw = db.invite(&c, &email, &db.owner_role(id)?)?;
+            db.invitation_mail(&c.acting, &email, &name, "Owner", &raw, !named)
         })?;
         out["invitation"] = json!({"email":email,"status":"queued"});
     }
@@ -464,28 +465,14 @@ fn discard_mail(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
 }
 fn health(db: &Store, owner: &User, _: &Input) -> Result<Reply> {
     let state = owner.state;
-    let counts = db
-        .jobs
-        .query_as::<(JobStatus, u32)>("SELECT status,count(*) n FROM jobs GROUP BY status", [])?
-        .into_iter()
-        .collect();
     Reply::of(&PlatformHealth {
-        environment: db.config.environment,
         release: db.config.release.clone(),
-        jobs: counts,
         browsers: BrowserHealth {
             active: state.browsers.active(),
             capacity: db.config.browser_capacity,
             memory: state.browsers.admission(),
         },
-        dsps: db.platform.count("SELECT count(*) FROM dsps", [])?,
-        email: db.config.mail_available(),
         mail: mail::health(db, state)?,
-        provider_mode: if db.config.fixture {
-            ProviderMode::Fixture
-        } else {
-            ProviderMode::Native
-        },
     })
 }
 

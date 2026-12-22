@@ -49,21 +49,22 @@ fn dsp_audit_log_hides_platform_owner_actions() {
     assert!(platform.contains(&"collection.requested".to_owned()));
     assert!(platform.contains(&"development.fixtures_loaded".to_owned()));
 
-    // Once the DSP shows Platform support, later owner actions appear there
-    // without a name. Earlier ones, and managing the DSP itself, stay out.
+    // Once the DSP shows Platform support, later owner actions appear there without a name.
+    // Earlier ones, managing the DSP itself and visiting it, as themselves or as the person
+    // there they are linked to, stay out.
     db.set_profile(id, json!({"supportVisible":true})).unwrap();
-    let owner_id = s(&owner, "id");
-    db.audit(Some(owner_id), Some(id), "dsp.owner_view_opened", "")
+    let (owner_id, member_id) = (s(&owner, "id"), s(&member, "id"));
+    db.audit(Some(owner_id), Some(id), "role.created", "Loaders")
+        .unwrap();
+    db.audit_visit(owner_id, id, "dsp.owner_view_opened", "")
+        .unwrap();
+    db.audit_visit(member_id, id, "dsp.linked_view_opened", "")
         .unwrap();
     db.audit(Some(owner_id), Some(id), "dsp.suspended", "")
         .unwrap();
     assert_eq!(
         actions(Some(id)),
-        [
-            "dsp.owner_view_opened",
-            "collection.completed",
-            "schedule.updated"
-        ]
+        ["role.created", "collection.completed", "schedule.updated"]
     );
     let log = audits(&db, Some(id)).unwrap();
     assert_eq!(s(&log[0], "actorName"), "Platform support");
@@ -88,7 +89,7 @@ fn dsp_audit_log_hides_platform_owner_actions() {
     let named = audits(&db, None).unwrap();
     assert_ne!(s(&named[0], "actorName"), "Platform support");
     db.set_profile(id, json!({"supportVisible":false})).unwrap();
-    db.audit(Some(owner_id), Some(id), "dsp.owner_view_opened", "")
+    db.audit(Some(owner_id), Some(id), "role.created", "Sorters")
         .unwrap();
     assert_eq!(actions(Some(id)).len(), 3);
 }

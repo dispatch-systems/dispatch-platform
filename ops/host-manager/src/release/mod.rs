@@ -658,4 +658,5 @@ pub fn run(args: &[String], system: &dyn System) -> Result<Value> {
 }
 
 #[cfg(test)]
+#[path = "../../tests/release/mod.rs"]
 mod tests;

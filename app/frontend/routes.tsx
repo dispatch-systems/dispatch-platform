@@ -162,9 +162,6 @@ function PageContent({
     );
   }
   if (open?.scope === 'platform') return open.render(context);
-  // Members have one platform page: the DSPs they belong to.
-  const dsps = findRoute('platform', 'dsps');
-  if (!session.user.platformOwner && dsps?.scope === 'platform') return dsps.render(context);
   return <ErrorBox message="Page not found." />;
 }
 

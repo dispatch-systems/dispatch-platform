@@ -1,7 +1,6 @@
 //! Driver Profiles: everyone Amazon lists for the DSP, with their contacts, roles and photos,
 //! collected from Cortex's associates page. Driver Match reads them as it reads every
 //! feature's people. Its README says more.
-mod api;
 mod backend;
 
 /// What the app uses: the roster's storage and the cache domain its collections change.
@@ -26,7 +25,6 @@ pub const FEATURE: Feature = Feature {
         "Collect Driver Profiles",
         59,
     )],
-    routes: api::routes::routes,
     live: &["driver_profiles.collect"],
     keeps: &[&backend::keeper::Roster],
     tables: &[(

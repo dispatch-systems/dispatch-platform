@@ -62,6 +62,6 @@ export const feature: FrontendFeature = {
       render: ({ view }) => view && createElement(HrLineCard, { view }),
     },
   ],
-  // Its switch's icon on the DSPs page, and how its events read in the audit log.
+  // How its events read in the audit log.
   platformSlots: () => import('./platform-slots.js'),
 };

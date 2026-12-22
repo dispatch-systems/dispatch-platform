@@ -71,7 +71,7 @@ fn person(
         photo: None,
     }
 }
-/// The DSP's owner, sending as Test Owner.
+/// A platform owner, whom the DSP knows as Platform support.
 async fn owner(state: &Arc<State>, dsp: &str) -> Context {
     support::member(state, dsp, "Test", "Owner", "owner@example.test").await
 }
@@ -195,8 +195,8 @@ async fn a_group_message_goes_once_to_each_person_in_their_own_direct_message() 
     let jordans = posts(DRIVERS_TEAM, "U0FIXJORDAN", &message.id);
     assert_eq!(jordans.len(), 1);
     assert_eq!(jordans[0].text, "Station is 20 minutes behind");
-    assert_eq!(jordans[0].username.as_deref(), Some("Test Owner"));
-    assert!(jordans[0].icon_url.as_deref().unwrap().ends_with("/TO.png"));
+    assert_eq!(jordans[0].username.as_deref(), Some("Platform support"));
+    assert!(jordans[0].icon_url.as_deref().unwrap().ends_with("/PS.png"));
     assert!(posts(OPERATIONS, "U0FIXJORDAN", &message.id).is_empty());
     assert_eq!(posts(DRIVERS_TEAM, "U0FIXCAM", &message.id).len(), 1);
 
@@ -365,7 +365,7 @@ async fn answers_are_the_groups_until_the_dsp_writes_to_them_alone() {
 async fn a_groups_answers_of_one_millisecond_are_shown_and_marked_done_in_slacks_order() {
     let (_root, state, bot) = support::connected(DRIVERS_TEAM).await;
     let dsp = bot.dsp.clone();
-    let by = owner(&state, &dsp).await.auth.user.id;
+    let by = owner(&state, &dsp).await.acting.id;
     // A group delivered to Casey and Jordan at 100.000, both answering at 100.123: Casey first by
     // Slack's `ts`, their IDs, random, made to say otherwise.
     let at = dsp.clone();
@@ -391,7 +391,7 @@ async fn a_groups_answers_of_one_millisecond_are_shown_and_marked_done_in_slacks
                 photos: &[],
             };
             let group = db.create_communications_group(&at, "Drivers", &members, &writing)?;
-            for due in db.due_communications_deliveries(&at, i64::MAX, 0, 10)? {
+            for due in db.due_communications_deliveries(&at, DRIVERS_TEAM, i64::MAX, 0, 10)? {
                 let channel = format!("D{}", &due.user[1..]);
                 let delivered = Delivered {
                     channel: &channel,
@@ -472,7 +472,7 @@ async fn sending_picks_up_after_a_restart_without_a_second_copy() {
     // claimed and posted nothing; both claims have since run out.
     let at = dsp.clone();
     let due = state
-        .read(move |db| db.due_communications_deliveries(&at, now(), 0, 10))
+        .read(move |db| db.due_communications_deliveries(&at, DRIVERS_TEAM, now(), 0, 10))
         .await
         .unwrap();
     for item in &due {
@@ -533,7 +533,7 @@ async fn a_message_waiting_its_turn_waits_while_the_dsp_is_disabled() {
         let progress = listed(&state, &dsp, &group.id).await.last.unwrap().progress;
         progress.map(|p| (p.sent, p.failed))
     };
-    // Cam's goes at once; Casey's waits its turn in the workspace, a second, and the DSP is
+    // Cam's goes at once; Casey's waits its turn in the workspace, two seconds, and the DSP is
     // disabled meanwhile: it isn't sent, nor given up.
     let sending = tokio::spawn({
         let (state, dsp) = (state.clone(), dsp.clone());
@@ -584,7 +584,7 @@ async fn one_that_cant_go_is_not_sent() {
         .unwrap();
     assert_eq!(panel.people[0].state, GroupPersonState::NotSent);
     assert_eq!(panel.people[0].not_sent, Some(NotSent::Off));
-    assert_eq!(panel.sent_by, "Test Owner");
+    assert_eq!(panel.sent_by, "Platform support");
 }
 
 #[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]
@@ -623,7 +623,7 @@ async fn past_two_hours_a_try_that_may_have_posted_is_looked_for_and_nothing_is_
     // claimed and stopped before posting; it's back past the two hours.
     let at = dsp.clone();
     let due = state
-        .read(move |db| db.due_communications_deliveries(&at, now(), 0, 10))
+        .read(move |db| db.due_communications_deliveries(&at, DRIVERS_TEAM, now(), 0, 10))
         .await
         .unwrap();
     for item in &due {

@@ -23,7 +23,7 @@ export function SettingsPage({ session, view }: { session: SessionView; view: Ds
         // pointed out of the last one's carries over. The same view opened again, as once the
         // DSP's profile is saved, keeps its edits (drafts.ts).
         <Page
-          key={whoseSettings(session, view)}
+          key={whoseSettings(view)}
           session={session}
           view={view}
           settings={data}

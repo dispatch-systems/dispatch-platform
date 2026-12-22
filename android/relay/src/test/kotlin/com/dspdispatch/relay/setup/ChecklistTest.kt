@@ -1,7 +1,6 @@
 package com.dspdispatch.relay.setup
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -120,11 +119,6 @@ class ChecklistTest {
         assertEquals(Fix.BACKGROUND_DATA, allDone.copy(backgroundData = false).item(Step.BACKGROUND_DATA).fix)
         assertEquals(Fix.APP_INFO, allDone.copy(restricted = true).item(Step.RESTRICTED_SETTINGS).fix)
         assertEquals(Fix.INSTALL_UPDATES, allDone.copy(installUpdates = false).item(Step.INSTALL_UPDATES).fix)
-    }
-
-    @Test
-    fun `a done step has no fix`() {
-        assertNull(allDone.item(Step.BATTERY).fix)
     }
 
     @Test

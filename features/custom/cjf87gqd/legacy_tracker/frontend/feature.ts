@@ -1,3 +1,4 @@
+import { ExternalLink } from 'lucide-react';
 import type { FrontendFeature } from '../../../../../core/shell/frontend/runtime/slots.js';
 import { useDspCjf87gqdLegacyTrackerSummary } from '../api/client.js';
 
@@ -5,6 +6,8 @@ import { useDspCjf87gqdLegacyTrackerSummary } from '../api/client.js';
 
 export const feature: FrontendFeature = {
   name: 'cjf87gqd_legacy_tracker',
+  // Its switch's icon on the DSPs page, as it has no page of its own.
+  icon: ExternalLink,
   pageTabs: [
     {
       page: 'conduct',
@@ -15,6 +18,4 @@ export const feature: FrontendFeature = {
       useLink: () => useDspCjf87gqdLegacyTrackerSummary().data?.link ?? undefined,
     },
   ],
-  // Its switch's icon on the DSPs page.
-  platformSlots: () => import('./platform-slots.js'),
 };

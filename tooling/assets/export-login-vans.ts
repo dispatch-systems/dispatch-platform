@@ -26,7 +26,7 @@ try {
   const page = await browser.newPage();
   await page.goto(server.resolvedUrls!.local[0]! + '__van-export');
   await page.evaluate(`(async () => {
-    const font = new FontFace('Inter', 'url(/app/frontend/public/assets/inter.woff2)');
+    const font = new FontFace('Inter', 'url(/app/frontend/fonts/inter.woff2)');
     document.fonts.add(await font.load());
   })()`);
   for (const van of vans) {

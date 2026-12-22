@@ -3,12 +3,23 @@ import type { CustomFeatures } from "./CustomFeatures";
 import type { Dsp } from "./Dsp";
 import type { DspProfile } from "./DspProfile";
 import type { KeptPreference } from "./KeptPreference";
+import type { PublicUser } from "./PublicUser";
 import type { RoleSummary } from "./RoleSummary";
 
 /**
  * What opening a DSP answers with: the signed view token and what the role may do.
  */
-export type DspView = { custom?: CustomFeatures, dsp: Dsp, role: RoleSummary,
+export type DspView = { custom?: CustomFeatures, dsp: Dsp,
+/**
+ * Who the session acts as here: whose name what they do carries, and who a page means
+ * by "you".
+ */
+acting: PublicUser,
+/**
+ * The name of the role the person a platform owner is linked to holds here, sent only to
+ * that platform owner: `role` is the access they have.
+ */
+actingRole?: string, role: RoleSummary,
 /**
  * What the role may do, within the DSP's features.
  */

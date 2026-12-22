@@ -1,6 +1,7 @@
 use super::*;
 use crate::api::types::{DvicCoverage, DvicInspection, DvicInspections, DvicStatus};
 use dispatch_core::{
+    accounts::Asker,
     db::{DspLease, Store, at, s},
     foundation::clock,
     manifest::Keeper,
@@ -28,7 +29,7 @@ pub trait DvicStore {
     fn enqueue_dvic(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         week: Option<&str>,
         weeks: usize,
@@ -64,7 +65,7 @@ impl DvicStore for Store {
     fn enqueue_dvic(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         week: Option<&str>,
         weeks: usize,
@@ -221,13 +222,13 @@ impl DvicStore for Store {
         let station = self.profile(id)?.station_code;
         let db = self.dvic_db(id)?;
         let decode = |sql: &str| db.all(sql, [&station]);
+        let checked: Option<(String,)> = db.one_as(
+            "SELECT checked_at FROM dvic_weeks WHERE station=? AND scope_verified=1 \
+             ORDER BY checked_at DESC LIMIT 1",
+            [&station],
+        )?;
         Ok(DvicStatus {
-            latest_week: report_week(clock::today(&jiff::tz::TimeZone::UTC)),
-            short_inspections: db.count(
-                "SELECT count(*) FROM dvic_inspections \
-                 WHERE station=? AND short=1 AND scope_verified=1",
-                [&station],
-            )? as usize,
+            checked: checked.map(|(at,)| at),
             weeks: decode(
                 "SELECT week,checked_at AS checkedAt,report_count AS reportCount \
                  FROM dvic_weeks WHERE station=? AND scope_verified=1 \
@@ -236,10 +237,6 @@ impl DvicStore for Store {
             .into_iter()
             .map(serde_json::from_value)
             .collect::<std::result::Result<_, _>>()?,
-            reports: decode("SELECT name,week,report_date AS reportDate,row_count AS rowCount,short_count AS \
-                    shortCount,min_date AS minDate,max_date AS maxDate,checked_at AS checkedAt FROM dvic_reports WHERE \
-                    station=? AND scope_verified=1 ORDER BY report_date DESC LIMIT 366")?
-                .into_iter().map(serde_json::from_value).collect::<std::result::Result<_,_>>()?,
             covered: covered(&db, &station)?,
             jobs: self.recent_jobs_of(id, JOB_KIND)?,
             station,

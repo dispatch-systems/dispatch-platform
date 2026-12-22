@@ -508,32 +508,29 @@ async fn turning_a_kind_of_app_off_stops_its_waiting_requests_and_codes() {
 }
 
 #[tokio::test]
-async fn only_disabling_or_enabling_a_dsp_asks_the_owner_to_verify_again() {
+async fn lasting_agent_access_and_a_dsp_switch_ask_the_owner_to_verify_again() {
     let server = Server::paired().await;
     let earlier = server.signed_in(OWNER, db::now() - DAY).await;
+    let fresh = server.signed_in(OWNER, db::now()).await;
     let north = server.dsp("Northline Logistics").await;
     let key = |name: &str| json!({"name":name,"allDsps":true,"dsps":[],"access":"read","allTools":true,"tools":{},"expiresAt":null});
     let request = server
         .requested(CLAUDE_CODE, "http://localhost:50022/callback")
         .await;
-    // A day after signing in, the owner still makes and changes a key, and approves an app.
     let made = server
-        .as_owner(&earlier, "POST", "/api/platform/agents/keys", key("Desk"))
+        .as_owner(&fresh, "POST", "/api/platform/agents/keys", key("Desk"))
         .await;
     assert_eq!(made.status, 200, "{}", made.body);
     let id = s(&made.body["key"], "id").to_owned();
+    // A day after signing in, what outlasts the session waits until the owner verifies: a
+    // key made or changed, an app approved, a DSP disabled or enabled, a second factor added.
     for (path, body) in [
+        ("/api/platform/agents/keys".to_owned(), key("Laptop")),
         (format!("/api/platform/agents/keys/{id}"), key("Desk")),
         (
             format!("/api/platform/oauth/requests/{request}/approve"),
             everything("Laptop"),
         ),
-    ] {
-        let answer = server.as_owner(&earlier, "POST", &path, body).await;
-        assert_eq!(answer.status, 200, "{path}: {}", answer.body);
-    }
-    // Disabling or enabling a DSP waits until they verify, as the account's own security does.
-    for (path, body) in [
         (format!("/api/platform/dsps/{north}/disable"), json!({})),
         (format!("/api/platform/dsps/{north}/enable"), json!({})),
         (

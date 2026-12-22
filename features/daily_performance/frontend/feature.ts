@@ -7,7 +7,7 @@ export const feature: FrontendFeature = {
   name: 'daily_performance',
   // The icon its collection shows on Settings' Collectors page, as it has no page in the sidebar.
   icon: LayoutGrid,
-  // Its switch's icon on the DSPs page.
+  // How its events read in the audit log.
   platformSlots: () => import('./platform-slots.js'),
   collected: () => import('./collected.js'),
 };

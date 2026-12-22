@@ -1,5 +1,5 @@
 //! The product's features the MCP's tools need, with the features those use and the
-//! collectors whose collections they keep, written by `npm run contracts:generate`: its tests
+//! collectors whose collections they keep, written by `dispatchdev generate`: its tests
 //! install them, each while the MCP's Cargo feature of a feature that brings it is on.
 use dispatch_core::manifest::{Collector, Feature};
 

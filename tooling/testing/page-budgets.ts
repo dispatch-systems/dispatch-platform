@@ -18,13 +18,6 @@ type Graph = {
 export const graphs: Graph[] = [
   { name: 'initial', entries: [], raw: 500_000, transferred: 115_000, styles: 30_000 },
   {
-    name: 'DSP picker',
-    entries: ['../../core/platform_owner/frontend/dsps/picker.ts'],
-    raw: 500_000,
-    transferred: 120_000,
-    styles: 60_000,
-  },
-  {
     name: 'Settings profile',
     // The page, the Profile panel and Driver Match's tab badge load together.
     entries: [
@@ -106,7 +99,8 @@ function sent(file: string, compressed: boolean) {
   const brotli = `${file}.br`;
   return fs.statSync(compressed && fs.existsSync(brotli) ? brotli : file).size;
 }
-/** Each asset's size in the dashboard built at `root`, or none where the build has no such file. */
+/** Each asset's size in the dashboard built at `root`: the largest of the files it names, or none
+ * where the build has no such file. */
 export const assetSizes = (root: string) => {
   const folder = path.join(root, 'assets');
   const names = fs.readdirSync(folder);
@@ -114,8 +108,9 @@ export const assetSizes = (root: string) => {
     .readFileSync(path.join(root, 'index.html'), 'utf8')
     .match(/src="\.?\/assets\/([^"]+\.js)"/)?.[1];
   return assets.map((each) => {
-    const name = each.file ? names.find((file) => each.file!.test(file)) : main;
-    return { asset: each, size: name ? sent(path.join(folder, name), each.compressed) : undefined };
+    const files = each.file ? names.filter((file) => each.file!.test(file)) : main ? [main] : [];
+    const sizes = files.map((file) => sent(path.join(folder, file), each.compressed));
+    return { asset: each, size: sizes.length ? Math.max(...sizes) : undefined };
   });
 };
 

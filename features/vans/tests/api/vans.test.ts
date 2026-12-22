@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { collectNow } from '../../../../core/collection/tests/support/collect.js';
 import { demo, fixture } from '../../../../core/shell/tests/support/support.js';
-import { connectFleet } from '../support/fleet.js';
+import { connectCortex } from '../../../../collectors/cortex/tests/support/connect.js';
 
 test('the fleet collects, for those who may collect it', async (t) => {
   const f = await fixture();
   t.after(f.close);
-  const { owner, dsp } = await connectFleet(f);
+  const owner = await f.client();
+  const dsp = await connectCortex(owner);
   await collectNow(owner, 'vans', 'fleet');
   // The vans it lists that the DSP runs, apart from those it lists as inactive.
   const counted = f.database(`dsps/${dsp.id}/data/vans/vans.sqlite`, (db) =>

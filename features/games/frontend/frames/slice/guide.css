@@ -1,0 +1,46 @@
+@import '../../game/guide.css';
+@import './pieces.css';
+
+.slice-guide .illustration {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 26px;
+  padding: 18px 30px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+.slice-guide .illustration > svg {
+  width: 34%;
+  overflow: visible;
+}
+.slice-guide .illustration > .lucide {
+  width: 26px;
+  color: var(--muted-foreground);
+}
+.slice-guide .illustration text {
+  font-size: 400px;
+}
+.slice-guide .illustration line {
+  stroke-width: 70;
+  stroke-dasharray: 10 170;
+}
+.slice-guide .illustration circle {
+  stroke-width: 90;
+}
+.slice-guide .goals {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 20px;
+  font-size: 12px;
+  font-weight: 550;
+  text-align: center;
+  color: var(--muted-foreground);
+}
+.slice-guide .goals i {
+  display: block;
+  height: 12px;
+  margin-bottom: 6px;
+  border-radius: 4px;
+}

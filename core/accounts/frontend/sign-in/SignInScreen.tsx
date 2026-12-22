@@ -19,7 +19,9 @@ export function SignInScreen({ onLogin }: { onLogin: () => Promise<void> }) {
   const [handoff] = useState(getSignInHandoff);
   useEffect(clearSignInHandoff, []);
   const [token] = useState(() => consumeHashToken('reset'));
-  const initial = token !== undefined ? 'reset' : 'login';
+  // An email about the account's security links to the sign-in page's Forgot password.
+  const initial =
+    token !== undefined ? 'reset' : window.location.hash === '#forgot' ? 'forgot' : 'login';
   const [mode, setMode] = useState(initial),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),

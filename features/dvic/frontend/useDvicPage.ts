@@ -28,7 +28,8 @@ import {
 } from '../../../core/shell/frontend/runtime/navigation.js';
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
 import { isCollected, latestCollected, weekDays, weekStart, type VehicleClass } from './dvic.js';
-import { localDate, shiftDate } from '../../../core/shell/frontend/lib/day.js';
+import { addDays } from '../../../core/shell/frontend/lib/calendar.js';
+import { localDate } from '../../../core/shell/frontend/lib/day.js';
 import { performancePolicy } from '../../../core/shell/frontend/lib/performance-policy.js';
 import { randomId } from '../../../core/shell/frontend/lib/random-id.js';
 import { usePublished } from './published.js';
@@ -84,7 +85,7 @@ export function isDvicPageReady(view: DspView) {
   const vehicles = linked ? '' : readUpdateState<VehicleClass>('dvic-vehicles', '', hash);
   const page = linked ? 0 : readUpdateState('dvic-week-page', 0, hash);
   return (
-    dataCache.peek(summaryUrl(start, shiftDate(start, 6), query, vehicles, page)).data !== undefined
+    dataCache.peek(summaryUrl(start, addDays(start, 6), query, vehicles, page)).data !== undefined
   );
 }
 

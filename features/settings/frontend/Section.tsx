@@ -13,7 +13,7 @@ import { useUnsavedEdits } from '../../../core/shell/frontend/runtime/useUnsaved
 import { ConfirmDialog, ErrorBox } from '../../../core/shell/frontend/ui/index.js';
 import { useDraft } from './drafts.js';
 import { sectionElement } from './find.js';
-import { FieldRow, held, saved, valid } from './fields/index.js';
+import { FieldRow, saved, valid } from './fields/index.js';
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -44,17 +44,17 @@ export function Section({
   const [draft, setDraft] = useDraft(whose, section.id);
   const [warning, setWarning] = useState<string>();
   const { notify } = useFeedback();
-  const values = section.fields.filter(held);
   const before = (field: SettingsField) => section.values[field.id] ?? null;
   const edited = draft?.values ?? {};
   const holds = (field: SettingsField) => (field.id in edited ? edited[field.id]! : before(field));
   const changes = (edits: Record<string, SettingsValue>) =>
-    values.filter(
+    section.fields.filter(
       (field) => field.id in edits && !same(saved(field, edits[field.id]!), before(field)),
     );
   const changed = changes(edited);
   const ready =
-    changed.length > 0 && values.every((field) => valid(field, holds(field), before(field)));
+    changed.length > 0 &&
+    section.fields.every((field) => valid(field, holds(field), before(field)));
   // Edits begin at the section as read now, unless some made before are still unsaved.
   const edit = (field: SettingsField, value: SettingsValue) =>
     setDraft((old) => ({
@@ -107,7 +107,6 @@ export function Section({
       value={holds(field)}
       before={before(field)}
       change={(value) => edit(field, value)}
-      alone={section.fields.length === 1}
     />
   );
   return (
@@ -118,7 +117,7 @@ export function Section({
       {section.reader && (
         <LiveReading reader={section.reader} timezone={timezone} revision={section.revision} />
       )}
-      {values.length > 0 && (
+      {section.fields.length > 0 && (
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -126,7 +125,7 @@ export function Section({
           }}
         >
           <fieldset className="settings-fields" disabled={save.busy}>
-            {values.map(row)}
+            {section.fields.map(row)}
           </fieldset>
           <div className="settings-section-actions">
             <ErrorBox message={save.error} />
@@ -136,8 +135,6 @@ export function Section({
           </div>
         </form>
       )}
-      {/* Each in a form of its own, outside the section's. */}
-      {section.fields.filter((field) => !held(field)).map(row)}
       {warning && (
         <ConfirmDialog
           title={section.label}

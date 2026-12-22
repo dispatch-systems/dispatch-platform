@@ -2,13 +2,13 @@
 use crate::{
     Result, State,
     accounts::{
-        SessionLifetime,
+        SessionLifetime, SignIn,
         api::requests::{LoginRequest, PasswordRequest, ResetRequest},
     },
     db::Store,
     foundation::validate as v,
     server::http::{
-        input::{Input, Reply},
+        input::{Input, Reply, known_browser_cookie},
         route::{Grant, Public, Route, Session, User, async_post, write},
     },
 };
@@ -42,18 +42,17 @@ async fn login(state: Arc<State>, input: Input, _: Public) -> Result<Reply> {
     } else {
         SessionLifetime::Standard
     };
-    let user_agent = input.header("user-agent").to_owned();
-    let raw = state
-        .login(
-            login.email,
-            login.password,
-            input.ip,
-            user_agent,
-            lifetime,
-            input.site,
-        )
-        .await?;
-    Ok(Reply::signed_in(&raw, state.config.development, lifetime))
+    let development = state.config.development;
+    let sign_in = SignIn {
+        email: login.email,
+        password: login.password,
+        user_agent: input.header("user-agent").to_owned(),
+        browser: input.known_browser(development).to_owned(),
+        ip: input.ip,
+    };
+    let signed = state.login(sign_in, lifetime, input.site).await?;
+    Ok(Reply::signed_in(&signed.session, development, lifetime)
+        .cookie(known_browser_cookie(&signed.browser, development)))
 }
 
 fn logout(db: &Store, user: &User, _: &Input) -> Result<Reply> {

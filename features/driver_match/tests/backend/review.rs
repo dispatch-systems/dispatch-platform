@@ -22,6 +22,7 @@ fn side(source: &'static SourceInfo, code: &'static str, name: &'static str) -> 
         sources: BTreeSet::from([Source::new(source)]),
         names: vec![name],
         contacts: BTreeSet::new(),
+        roster_phones: BTreeSet::new(),
         asked: true,
     }
 }
@@ -174,4 +175,32 @@ fn a_short_form_is_a_reason_however_common_the_name() {
         kinds(&found[0].evidence),
         [EvidenceKind::SameLastName, EvidenceKind::ShortForm]
     );
+}
+
+#[test]
+fn a_returning_driver_needs_a_decision_before_their_old_id_joins_them() {
+    let roster = |code, name, asked| {
+        let mut record = side(&AMAZON_IDS, code, name);
+        record.contacts.insert((Contact::Phone, "6125550123"));
+        record
+            .roster_phones
+            .insert((Source::new(&AMAZON_IDS), "6125550123"));
+        record.asked = asked;
+        record
+    };
+    let mut records = vec![
+        roster("OLD", "Sam Lee", false),
+        roster("NEW", "Sam J Lee", true),
+    ];
+    let found = suggest(&records, &BTreeSet::new());
+    assert_eq!(found.len(), 1);
+    assert_eq!((&*found[0].first, &*found[0].second), ("OLD", "NEW"));
+    assert!(kinds(&found[0].evidence).contains(&EvidenceKind::SamePhone));
+    let apart = BTreeSet::from([("NEW".into(), "OLD".into())]);
+    assert!(suggest(&records, &apart).is_empty());
+    records.push(roster("OTHER", "Jo Carter", false));
+    assert!(suggest(&records, &BTreeSet::new()).is_empty());
+    records.pop();
+    records[0].roster_phones.clear();
+    assert!(suggest(&records, &BTreeSet::new()).is_empty());
 }

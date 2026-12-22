@@ -18,7 +18,7 @@ import type { Party } from './party.js';
 /** What the pane knows of the conversation open. */
 export type Open = {
   conversation: Conversation;
-  /** Their route today, as its head and profile both show it (`dayOf`): for a driver's, with the
+  /** Their route today, as its head and profile both show it (`todayOf`): for a driver's, with the
    * work phone they hold now, while there's a live day; for anyone else's, whose van its head
    * shows. */
   today: Today | null;

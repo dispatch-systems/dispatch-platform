@@ -9,7 +9,6 @@ GET /api/support/tickets Session Read
 GET /api/support/tickets/{id} Session Read
 GET /api/v1/support/worker/jobs/{id}/attachments/{image} Agent("support worker") Read
 GET /api/v1/support/worker/jobs/{id}/diagnostics Agent("support worker") Read
-GET /api/v1/support/worker/jobs/{id}/status Agent("support worker") Read
 POST /api/platform/support/tickets/{id}/decision PlatformOwner Write
 POST /api/platform/support/tickets/{id}/resume PlatformOwner Write
 POST /api/support/attachments Session Upload

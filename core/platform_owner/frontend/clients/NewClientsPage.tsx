@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Columns3, List } from 'lucide-react';
 import type { DemoRequest, DemoStatus } from '../../api/index.js';
 import {
@@ -23,6 +23,8 @@ import {
   ErrorBox,
   Header,
   Modal,
+  useKeptView,
+  useNarrow,
   ViewSwitch,
   type ViewOption,
 } from '../../../shell/frontend/ui/index.js';
@@ -40,16 +42,9 @@ const views: ViewOption<View>[] = [
 /** Where this browser keeps the view the owner last chose. */
 const VIEW = 'new-clients.view';
 const none: DemoRequest[] = [];
-// A phone's width, where the page scrolls and a request opens over the list, not beside it.
-// Wider, the page fills the window and its list and board scroll within it.
-const narrow = '(max-width: 760px)';
+// At a phone's width the page scrolls and a request opens over the list, not beside it. Wider,
+// the page fills the window and its list and board scroll within it.
 const wide = '(min-width: 761px)';
-const watchNarrow = (changed: () => void) => {
-  const query = matchMedia(narrow);
-  query.addEventListener('change', changed);
-  return () => query.removeEventListener('change', changed);
-};
-const useNarrow = () => useSyncExternalStore(watchNarrow, () => matchMedia(narrow).matches);
 
 /** How often the requests are read again, in ms: an answer shows within that of arriving. */
 const POLL_MS = 20_000;
@@ -62,9 +57,7 @@ export function NewClientsPage() {
   }, [data]);
   const phone = useNarrow();
   useFillsWindow(wide);
-  const [view, setView] = useState<View>(() =>
-      localStorage.getItem(VIEW) === 'board' ? 'board' : 'inbox',
-    ),
+  const [view, setView] = useKeptView(VIEW, views, 'inbox'),
     [showing, show] = useUpdateState<Showing>('clients-status', 'all'),
     // The open request rides in the address, so a reload, a link and Back keep it.
     [chosenId, setChosen] = useState(() => hashQuery().get('request') ?? ''),
@@ -128,7 +121,6 @@ export function NewClientsPage() {
   // A view opens with no request over it: the one open beside the inbox's list isn't the board's.
   const switchTo = (to: View) => {
     setView(to);
-    localStorage.setItem(VIEW, to);
     if (chosenId) choose('');
   };
   // A wide inbox always has a request open beside its list: the newest shown, until another is

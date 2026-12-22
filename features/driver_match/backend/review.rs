@@ -18,8 +18,9 @@ pub(crate) struct Side<'a> {
     pub sources: BTreeSet<Source>,
     pub names: Vec<&'a str>,
     pub contacts: BTreeSet<(Contact, &'a str)>,
-    /// Whether they're asked about: someone who has left counts among those carrying a
-    /// contact, but is never asked about.
+    /// Public roster numbers eligible for a current / offboarded comparison.
+    pub roster_phones: BTreeSet<(Source, &'a str)>,
+    /// Whether they take part in ordinary suggestions.
     pub asked: bool,
 }
 pub(crate) struct Suggestion {
@@ -73,6 +74,10 @@ fn reasons(a: &Name, b: &Name) -> Vec<Evidence> {
     out
 }
 
+fn ordered(a: &str, b: &str) -> (String, String) {
+    (a.min(b).to_owned(), a.max(b).to_owned())
+}
+
 /// Every pair worth a look, with the contacts only the two of them share and the strongest
 /// reasons their names give. Two people one source knows both of are a pair only by a
 /// shared contact, as a rehire under a second ID is. `apart` holds the pairs someone already
@@ -89,20 +94,50 @@ pub(crate) fn suggest(sides: &[Side<'_>], apart: &BTreeSet<(String, String)>) ->
         .iter()
         .map(|side| side.names.iter().map(|n| Name::new(n)).collect())
         .collect();
+    // Index the old roster numbers once. Never compare all former employees pairwise.
+    let mut previous = BTreeMap::new();
+    for (i, side) in sides.iter().enumerate().filter(|(_, side)| !side.asked) {
+        for phone in &side.roster_phones {
+            if carried.get(&(Contact::Phone, phone.1)) == Some(&2) {
+                previous.insert(phone, i);
+            }
+        }
+    }
     let mut out = vec![];
     for (i, a) in sides.iter().enumerate().filter(|(_, side)| side.asked) {
+        let former: BTreeSet<_> = a
+            .roster_phones
+            .iter()
+            .filter_map(|phone| previous.get(phone).copied())
+            .collect();
+        for j in former {
+            let b = &sides[j];
+            if apart.contains(&ordered(a.code, b.code)) {
+                continue;
+            }
+            let mut found = vec![evidence(EvidenceKind::SamePhone)];
+            if let Some((x, y)) = names[i]
+                .iter()
+                .flat_map(|x| names[j].iter().map(move |y| (x, y)))
+                .find(|(x, y)| x.matches(y))
+            {
+                found.extend(reasons(x, y));
+            }
+            // A rehire always keeps the current employee's code, even when the old
+            // employment record holds more IDs.
+            out.push(Suggestion {
+                first: b.code.to_owned(),
+                second: a.code.to_owned(),
+                evidence: found,
+            });
+        }
         for (j, b) in sides
             .iter()
             .enumerate()
             .skip(i + 1)
             .filter(|(_, side)| side.asked)
         {
-            let key = if a.code < b.code {
-                (a.code.to_owned(), b.code.to_owned())
-            } else {
-                (b.code.to_owned(), a.code.to_owned())
-            };
-            if apart.contains(&key) {
+            if apart.contains(&ordered(a.code, b.code)) {
                 continue;
             }
             let mut found: Vec<Evidence> = Contact::ALL

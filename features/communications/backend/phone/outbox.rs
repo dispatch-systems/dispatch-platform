@@ -18,7 +18,7 @@ pub fn send(db: &Store, dsp: &str, outgoing: &Outgoing, at: i64) -> Result<Text>
 }
 
 /// Queues again the text `id`, one Dispatch sent that failed, as a new attempt from the phone a
-/// new text to its number would go from: waiting again, and expiring anew, as `send`'s is. Inside
+/// new text to its number would go from, or an automation's from the phone it named: waiting again, and expiring anew, as `send`'s is. Inside
 /// a write.
 pub fn retry(db: &Store, dsp: &str, id: &str, at: i64) -> Result<Text> {
     let text = db.phones_retry(dsp, id, at)?;

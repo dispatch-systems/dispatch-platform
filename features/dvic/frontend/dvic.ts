@@ -1,10 +1,10 @@
 import type { DvicCoverage, DvicInspection, DvicStatus } from '../api/index.js';
-import { shiftDate } from '../../../core/shell/frontend/lib/day.js';
+import { addDays } from '../../../core/shell/frontend/lib/calendar.js';
 import { dateFormatter } from '../../../core/shell/frontend/lib/date-format.js';
 
 export const weekStart = (date: string) =>
-  shiftDate(date, -new Date(date + 'T12:00:00Z').getUTCDay());
-export const weekDays = (start: string) => Array.from({ length: 7 }, (_, i) => shiftDate(start, i));
+  addDays(date, -new Date(date + 'T12:00:00Z').getUTCDay());
+export const weekDays = (start: string) => Array.from({ length: 7 }, (_, i) => addDays(start, i));
 /** Whether a checked report covers the day; if none does, its short inspections are unknown. */
 export const isCollected = (covered: DvicCoverage[], date: string) =>
   covered.some((stretch) => stretch.from <= date && date <= stretch.through);
@@ -23,10 +23,7 @@ export function publication(status: DvicStatus | undefined) {
     .map((job) => job.completedAt ?? '')
     .sort()
     .at(-1);
-  const checked = status?.weeks
-    .map((week) => week.checkedAt)
-    .sort()
-    .at(-1);
+  const checked = status?.checked ?? undefined;
   return { completed, checked, publication: (completed ?? '') + ':' + (checked ?? '') };
 }
 export const inspectionDate = (date: string, weekday = false) =>

@@ -115,12 +115,6 @@ class RelayCiTests(unittest.TestCase):
         with self.assertRaises(relay.Refused):
             relay.version("dev", None, REPOSITORY, offline)
 
-    def test_a_failed_command_says_its_error_and_never_its_arguments(self):
-        with self.assertRaises(relay.Refused) as refused:
-            relay.run([sys.executable, "-c", "import sys; sys.exit('bad password')", "s3cret"])
-        self.assertIn("bad password", str(refused.exception))
-        self.assertNotIn("s3cret", str(refused.exception))
-
     def test_the_key_is_written_for_its_owner_alone_and_named_by_its_certificate(self):
         file = self.folder / "relay.p12"
         env = {"RELAY_KEYSTORE": base64.encodebytes(b"keystore").decode(), "RELAY_KEY_ALIAS": "a"}

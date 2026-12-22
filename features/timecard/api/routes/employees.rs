@@ -102,7 +102,7 @@ pub(super) fn sync_employee(db: &Store, c: &Member, input: &Input) -> Result<Rep
     let code = input.param("code");
     let job = db.enqueue_employee_timecard(
         c.dsp_id(),
-        Some(c.actor()),
+        Some(c.asker()),
         v::text(body, "requestId", 1, 128)?,
         code,
         &period,
@@ -131,7 +131,7 @@ pub(super) fn sync_employees(db: &Store, c: &Member, input: &Input) -> Result<Re
     let period = sent_period(body)?;
     let status = db.enqueue_employee_sync(
         c.dsp_id(),
-        c.actor(),
+        c.asker(),
         v::text(body, "requestId", 1, 128)?,
         &period,
     )?;

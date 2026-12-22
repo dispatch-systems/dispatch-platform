@@ -33,7 +33,6 @@ test('with no flags, a feature is a crate with a switch and a view permission, a
     'README.md',
     'feature.rs',
     'frontend/feature.ts',
-    'frontend/platform-slots.ts',
   ]);
   const cargo = file(plan, 'features/parking/Cargo.toml');
   assert.match(cargo, /^name = "dispatch-parking"$/m);
@@ -73,15 +72,11 @@ test('with no flags, a feature is a crate with a switch and a view permission, a
     ])
     .map((match) => Number(match[1]));
   assert(place % 10 === 0 && places.every((other) => other < place), `${place} follows ${places}`);
-  // The DSPs page shows its switch with the icon its frontend gives.
-  assert.match(
+  // The DSPs page shows its switch with the icon its manifest gives, as it has no page.
+  assert.match(file(plan, 'features/parking/frontend/feature.ts'), /^ {2}icon: LayoutGrid,$/m);
+  assert.doesNotMatch(
     file(plan, 'features/parking/frontend/feature.ts'),
-    /platformSlots: \(\) => import\('.\/platform-slots.js'\),/,
-  );
-  assert.doesNotMatch(file(plan, 'features/parking/frontend/feature.ts'), /from 'react'|can\(/);
-  assert.match(
-    file(plan, 'features/parking/frontend/platform-slots.ts'),
-    /switch: \{ id: 'parking', icon: LayoutGrid \},/,
+    /from 'react'|can\(|platformSlots/,
   );
 
   // The workspace's members cover it already, so Cargo.toml is no change, and the frontend's
@@ -413,7 +408,6 @@ test('--page and --tab-of write frontend/feature.ts, the screen and a browser te
       'frontend/ParkingPage.tsx',
       'frontend/feature.ts',
       'frontend/index.ts',
-      'frontend/platform-slots.ts',
       'tests/browser/parking.spec.ts',
     ],
   );
@@ -484,20 +478,13 @@ test('--settings declares a section its backend reads, which Settings draws: no 
   // Its frontend is its switch's alone, with no screen for a browser test.
   assert.deepEqual(
     writes(plan, 'features/notes').filter((name) => /^(backend|frontend|tests)\//.test(name)),
-    [
-      'backend/mod.rs',
-      'backend/settings.rs',
-      'frontend/feature.ts',
-      'frontend/platform-slots.ts',
-      'tests/backend/settings.rs',
-    ],
+    ['backend/mod.rs', 'backend/settings.rs', 'frontend/feature.ts', 'tests/backend/settings.rs'],
   );
   const frontend = file(plan, 'features/notes/frontend/feature.ts');
   assert.doesNotMatch(frontend, /settingsSections/);
-  assert.match(file(plan, 'features/notes/frontend/platform-slots.ts'), /icon: Truck \}/);
-  // With no page of its own, its manifest gives the icon its page of Settings shows.
+  // With no page of its own, its manifest gives the icon its switch and its page of Settings show.
   assert.match(frontend, /^import \{ Truck \} from 'lucide-react';$/m);
-  assert.match(frontend, /^ {2}\/\/ The icon its page of Settings shows\.\n {2}icon: Truck,$/m);
+  assert.match(frontend, /^ {2}icon: Truck,$/m);
   assert.match(
     plan.notes.join('\n'),
     /`dispatchdev shot --dsp dev --page settings --tab notes` shows its page of Settings\./,
@@ -555,7 +542,6 @@ test('--no-backend writes a frontend-only feature, and refuses the pieces that n
     'frontend/FrontPage.tsx',
     'frontend/feature.ts',
     'frontend/index.ts',
-    'frontend/platform-slots.ts',
     'tests/browser/front.spec.ts',
   ]);
   const manifest = file(plan, 'features/front/feature.rs');
@@ -634,7 +620,6 @@ test('--sidebar writes a sidebar of pages, each a page under it, and refuses ids
       'frontend/SwapsPage.tsx',
       'frontend/feature.ts',
       'frontend/index.ts',
-      'frontend/platform-slots.ts',
       'tests/browser/rota.spec.ts',
     ],
   );

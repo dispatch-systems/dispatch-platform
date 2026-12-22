@@ -40,7 +40,7 @@ export function SettingsSections({
   const reveal = (id: string) => (found?.section === id ? found.reveal : undefined);
   const sections = sectionsOn(settings, view, page);
   const label = settings.pages.find((each) => each.id === page)?.label;
-  const whose = whoseSettings(session, view);
+  const whose = whoseSettings(view);
   const withCollections = drawnSections(settings, view).filter(
     (section) => section.page === page && section.collection,
   );

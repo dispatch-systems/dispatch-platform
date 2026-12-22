@@ -1,5 +1,5 @@
 // Generated from the collectors' collections.
-// Run `npm run contracts:generate` after changing them.
+// Run `dispatchdev generate` after changing them.
 export const collections = [
   {
     "kind": "paycom.collect",

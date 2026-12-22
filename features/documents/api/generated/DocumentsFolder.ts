@@ -3,8 +3,8 @@ import type { DocumentsItem } from "./DocumentsItem";
 import type { FolderStep } from "./FolderStep";
 
 /**
- * `GET /api/dsp/documents/folder`: a folder of the DSP's Documents and what it holds, or what
- * a search inside it found.
+ * A folder of the DSP's Documents and what it holds, or what a search inside it found, as
+ * `GET /api/dsp/documents/folder/read` answers.
  */
 export type DocumentsFolder = {
 /**

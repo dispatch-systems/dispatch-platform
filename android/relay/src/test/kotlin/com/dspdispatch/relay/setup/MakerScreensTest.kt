@@ -6,10 +6,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MakerScreensTest {
-    private val makers = listOf(
-        "samsung", "xiaomi", "redmi", "poco", "huawei", "honor", "oppo", "realme", "oneplus", "vivo", "iqoo",
-        "asus", "lenovo", "motorola", "tecno", "infinix", "itel", "meizu", "letv", "htc", "hmd global",
-    )
+    // Every maker `MakerScreens` names, read where it names them: a maker added there is checked here.
+    private val makers = Regex("""^ {8}"([^"]+)" to """, RegexOption.MULTILINE)
+        .findAll(File("src/main/kotlin/com/dspdispatch/relay/setup/MakerScreens.kt").readText())
+        .map { it.groupValues[1] }
+        .toList()
     private val controls = makers.flatMap(MakerScreens::controls)
 
     @Test
@@ -40,6 +41,12 @@ class MakerScreensTest {
             samsung.action,
         )
         assertTrue(samsung.screens.isNotEmpty())
+    }
+
+    @Test
+    fun `has controls for each maker it names`() {
+        assertTrue(makers.toString(), "samsung" in makers && "hmd global" in makers)
+        makers.forEach { assertTrue(it, MakerScreens.controls(it).isNotEmpty()) }
     }
 
     @Test

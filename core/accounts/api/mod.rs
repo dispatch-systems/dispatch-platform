@@ -13,6 +13,7 @@ pub(crate) mod routes {
 pub fn typescript(cfg: &ts_rs::Config) -> crate::Typescript {
     crate::typescript!(
         cfg,
+        types::AccountLink,
         types::AccountSession,
         types::CustomFeatures,
         types::CustomFeature,

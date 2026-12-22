@@ -6,7 +6,7 @@ use super::capture::{Capture, Collection, MAX_VANS, Request, Van};
 use crate as cortex;
 use crate::connection::{
     Driver,
-    companies::{COMPANIES, refusal, sole_company},
+    companies::{refusal, sole_company},
     gate::{self, Turn},
 };
 use dispatch_core::{
@@ -101,17 +101,7 @@ impl Driver {
         let http = self.http().await?;
         // It exits while the fleet is read, rather than holding it up.
         self.stop_browser();
-        let companies = match self.companies.take() {
-            Some(companies) => companies,
-            None => http
-                .json(
-                    &format!("{}{COMPANIES}", self.origin),
-                    &format!("{}/workforce", self.origin),
-                    LIMIT,
-                )
-                .await
-                .map_err(refusal)?,
-        };
+        let companies = self.company_list(&http).await?;
         let (company_id, company_code) = sole_company(&companies, &request.dsp_abbreviation)?;
         run.progress(40, "Reading the fleet".into()).await?;
         let turn = Turn::of(&self.origin, &company_id, gate::job(run));

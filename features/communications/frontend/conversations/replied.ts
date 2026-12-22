@@ -2,16 +2,20 @@ import { useEffect, useMemo } from 'react';
 import type { Message } from '../../api/index.js';
 
 // Before what's written goes, whether a teammate answered meanwhile: someone else at the DSP, or
-// the phone itself, wrote in the conversation a message the page didn't hold as the member
+// the phone itself, never an automation, wrote in the conversation a message the page didn't hold as the member
 // started writing, as it opened with what they'd written, or as they last answered that it had.
 // Each reply is kept once it's been held, whatever the page holds after, until the member saw it.
 // Told by which messages were held, never by when each was written, as a phone's clock may run
 // minutes ahead of the server's: what the page holds is its latest read and the last message
 // each update brings, never older pages read from further back, which are no news.
 
-/** Whether `message` is a teammate's: the DSP's, by anyone but the member `me`. */
+/** Whether `message` is a teammate's: the DSP's, by anyone but the member `me`, and by someone:
+ * an automation's text answers nothing. */
 const teammates = (message: Message, me: string) =>
-  message.direction === 'out' && message.sender !== null && message.sender.userId !== me;
+  message.direction === 'out' &&
+  message.sender !== null &&
+  message.sender.userId !== me &&
+  !message.sender.automationId;
 
 /** "Keisha just replied": a teammate by their first name, the phone by its own; "Someone" for
  * one without a name. */

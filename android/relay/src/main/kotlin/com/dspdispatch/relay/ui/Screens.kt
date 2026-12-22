@@ -213,6 +213,19 @@ private fun ScanButton(scan: () -> Unit, pairing: Boolean, problem: Int?) = Colu
     }
 }
 
+/** Asks before pairing with the DSP at [address], which a link named. */
+@Composable
+fun PairScreen(address: String, pair: () -> Unit, cancel: () -> Unit) = Page {
+    BackHandler(onBack = cancel)
+    Top()
+    Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.Center, Alignment.CenterHorizontally) {
+        Text(stringResource(R.string.pair_phone), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(address, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Button(pair, Modifier.fillMaxWidth().height(48.dp)) { Text(stringResource(R.string.pair)) }
+    OutlinedButton(cancel, Modifier.fillMaxWidth().padding(top = 12.dp).height(48.dp)) { Text(stringResource(R.string.cancel)) }
+}
+
 /** The scanner, filling the screen, with a way back. */
 @Composable
 fun ScanScreen(read: (String) -> Unit, back: () -> Unit) = Page {

@@ -12,7 +12,7 @@ use super::shrink::shrink;
 use crate as cortex;
 use crate::connection::{
     Driver,
-    companies::{COMPANIES, company, refusal},
+    companies::{company, refusal},
     gate::{self, Turn},
 };
 use dispatch_core::{
@@ -392,17 +392,7 @@ impl Driver {
         let started_at = now();
         run.progress(15, "Finding the DSP's company".into()).await?;
         let http = self.http().await?;
-        let companies = match self.companies.take() {
-            Some(companies) => companies,
-            None => http
-                .json(
-                    &format!("{}{COMPANIES}", self.origin),
-                    &format!("{}/workforce", self.origin),
-                    LIMIT,
-                )
-                .await
-                .map_err(refusal)?,
-        };
+        let companies = self.company_list(&http).await?;
         let (company_id, company_code) = company(&companies, &request.dsp_abbreviation)?;
         run.progress(30, "Reading the roster".into()).await?;
         let referer = page(

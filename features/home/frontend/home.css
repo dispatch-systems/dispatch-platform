@@ -48,18 +48,6 @@
   margin-top: 10px;
   font-size: 14px;
 }
-.workspace-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 20px;
-}
-.workspace-card {
-  display: flex;
-  justify-content: flex-start;
-  padding: 24px;
-  gap: 16px;
-  text-align: left;
-}
 .page-container:has(.dsp-home),
 .page-container > div:has(> .dsp-home) {
   display: flex;

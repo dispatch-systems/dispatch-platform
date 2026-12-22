@@ -14,17 +14,18 @@ fn request(date: &str) -> Request {
 }
 
 #[test]
-fn a_run_reads_amazons_sunday_to_saturday_week() {
-    let week = |date: &str| {
-        let (start, end) = request(date).week().unwrap();
+fn a_run_reads_amazons_sunday_to_saturday_week_and_the_next() {
+    let weeks = |date: &str| {
+        let (start, end) = request(date).weeks().unwrap();
         (start.to_string(), end.to_string())
     };
-    // 2026-11-15 is a Sunday: the week starts on it and ends on Saturday.
-    let expected = ("2026-11-15".to_owned(), "2026-11-21".to_owned());
+    // 2026-11-15 is a Sunday: its week starts on it, and the next ends on a Saturday, so the
+    // Saturday's run holds the Sunday after.
+    let expected = ("2026-11-15".to_owned(), "2026-11-28".to_owned());
     for date in ["2026-11-15", "2026-11-18", "2026-11-21"] {
-        assert_eq!(week(date), expected, "{date}");
+        assert_eq!(weeks(date), expected, "{date}");
     }
-    assert_eq!(week("2026-11-22").0, "2026-11-22");
+    assert_eq!(weeks("2026-11-22").0, "2026-11-22");
 }
 
 #[test]
@@ -89,7 +90,7 @@ fn an_assignment_reads_bounded_and_stays_at_its_service_area_and_day() {
 }
 
 #[test]
-fn a_capture_holds_its_requests_week_each_assignment_once() {
+fn a_capture_holds_its_requests_weeks_each_assignment_once() {
     let request = request("2026-11-18");
     let mut capture = fixture(&request).unwrap();
     capture.validate(&request).unwrap();
@@ -99,7 +100,7 @@ fn a_capture_holds_its_requests_week_each_assignment_once() {
         twice.validate(&request).unwrap_err().code,
         "shifts_capture_invalid"
     );
-    capture.assignments[0].date = "2026-11-22".into();
+    capture.assignments[0].date = "2026-11-29".into();
     assert_eq!(
         capture.validate(&request).unwrap_err().code,
         "shifts_capture_invalid"

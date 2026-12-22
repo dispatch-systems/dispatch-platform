@@ -66,8 +66,27 @@ test('Driver Match asks who might be listed twice and makes them one person', as
   const show = page.getByRole('group', { name: 'Show' });
   await show.getByRole('button', { name: /^Inactive/ }).click();
   await expect(row('Riley Quinn')).toContainText('Inactive');
+  await expect(row('Taylor Brooks')).toHaveCount(0);
   await show.getByRole('button', { name: /^Not in every system/ }).click();
   await expect(row('Dmitri Volkov')).toContainText('Not in Paycom');
+  // Someone still there can be merged with someone who left.
+  await row('Dmitri Volkov')
+    .getByRole('button', { name: /^Dmitri Volkov/ })
+    .click();
+  await page.getByRole('button', { name: 'Merge with…', exact: true }).click();
+  const merging = page.getByRole('dialog', { name: 'Merge with Dmitri Volkov' });
+  await merging.getByLabel('Search people').fill('riley');
+  await expect(merging.getByRole('radio', { name: /^Riley Quinn/ })).toBeVisible();
+  // Whoever is chosen can be merged only while they are listed.
+  const merge = merging.getByRole('button', { name: 'Merge', exact: true });
+  await expect(merge).toBeDisabled();
+  await merging.getByRole('radio', { name: /^Riley Quinn/ }).check();
+  await expect(merge).toBeEnabled();
+  await merging.getByLabel('Search people').fill('collins');
+  await expect(merging.getByRole('radio', { name: /^Riley Quinn/ })).toHaveCount(0);
+  await expect(merge).toBeDisabled();
+  await merging.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close dialog' }).click();
   await show.getByRole('button', { name: /^All/ }).click();
 
   await page.getByLabel('Search people').fill('collins');
@@ -149,4 +168,17 @@ test('Driver Match asks who might be listed twice and makes them one person', as
     'true',
   );
   await expect(people.getByRole('table')).toHaveCount(0);
+  // Where the browser refuses to keep anything, the page still opens, as a list until cards
+  // are picked.
+  await page.addInitScript(() =>
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new DOMException('Storage is blocked.', 'SecurityError');
+      },
+    }),
+  );
+  await page.reload();
+  await expect(people.getByRole('table')).toBeVisible();
+  await views.getByRole('button', { name: 'Cards', exact: true }).click();
+  await expect(card('Benjamin Collins')).toContainText('Dispatch');
 });

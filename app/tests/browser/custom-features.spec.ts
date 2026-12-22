@@ -189,7 +189,7 @@ async function custom(page: Page, dispatch: Dispatch, hold = false) {
   await page.route(`**${style}`, (route) =>
     route.fulfill({ contentType: 'text/css', body: ':root { --owner-fuel-style: 1; }' }),
   );
-  return { own, id, entry, lazy, held, module, platform, platformEntry, catalog };
+  return { own, id, entry, style, lazy, held, module, platform, platformEntry, catalog };
 }
 
 const ownerImage = (page: Page) =>
@@ -356,6 +356,32 @@ test('an owner sees the custom page and role choice while another DSP receives n
   ).toEqual(['1', '1']);
 });
 
+test('a DSP opens without the code of the platform’s own pages, which wait for it', async ({
+  page,
+  dispatch,
+}) => {
+  const feature = await custom(page, dispatch);
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**${feature.platformEntry}`, async (route) => {
+    await released;
+    await route.fallback();
+  });
+  await page.reload();
+  await expect(page.getByRole('link', { name: 'Fuel Log', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Exit view', exact: true }).click();
+  await page.getByRole('link', { name: 'Audit log', exact: true }).click();
+  const recorded = page.getByRole('listitem').filter({ hasText: 'Fixture owner' });
+  await expect(page.getByText('Loading…')).toBeVisible();
+  await expect(recorded).toHaveCount(0);
+  release();
+  await expect(recorded.filter({ hasText: 'logged fuel' })).toBeVisible();
+});
+
 test('a delayed custom import cannot install its page or styles into the next DSP', async ({
   page,
   dispatch,
@@ -394,6 +420,23 @@ test('a delayed custom import cannot install its page or styles into the next DS
       ),
     ),
   ).toBe(false);
+});
+
+test('a custom feature’s stylesheet is asked for with its code, not after it', async ({
+  page,
+  dispatch,
+}) => {
+  const feature = await custom(page, dispatch, true);
+  const styled = page.waitForRequest(
+    (request) => new URL(request.url()).pathname === feature.style,
+  );
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  const held = await feature.held;
+  // Its code still held, the stylesheet is on its way.
+  await styled;
+  await held.fulfill({ contentType: 'text/javascript', body: feature.module });
+  await expect(page.getByRole('link', { name: 'Fuel Log', exact: true })).toBeVisible();
 });
 
 test("the platform lists custom controls only on their owning DSP's Features tab", async ({
@@ -443,8 +486,6 @@ test("the platform lists custom controls only on their owning DSP's Features tab
       feature: id,
       enabled: id === part || enabled,
       visibility: id === part ? ('shown' as const) : visibility,
-      changedAt: null,
-      changedBy: null,
     }));
   await page.route(`**/api/platform/dsps/${own}/features`, async (route) => {
     if (route.request().method() === 'POST') {

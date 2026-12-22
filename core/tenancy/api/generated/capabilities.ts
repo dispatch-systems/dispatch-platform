@@ -1,5 +1,5 @@
 // Generated from the collectors' capabilities.
-// Run `npm run contracts:generate` after changing them.
+// Run `dispatchdev generate` after changing them.
 export const capabilityLabels = {
   "timecards": "a timecard source",
   "meal_breaks": "a meal-break source",

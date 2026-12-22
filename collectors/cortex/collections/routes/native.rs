@@ -259,23 +259,39 @@ fn passing(failure: &Failure) -> bool {
 
 /// What a read may still spend waiting on throttling, and until when it waits already:
 /// requests that wait out one cooldown together, as both lists may, spend it once.
-struct RetryBudget {
+pub(super) struct RetryBudget {
     remaining: Duration,
     waited: Option<Instant>,
+}
+impl RetryBudget {
+    /// All a read may wait: `RETRY_BUDGET`.
+    pub(super) fn whole() -> Mutex<Self> {
+        Mutex::new(Self {
+            remaining: RETRY_BUDGET,
+            waited: None,
+        })
+    }
 }
 
 /// What a read meets of the account's throttling: its gate, which every reader of the account
 /// shares, and the requests Cortex throttled during this read.
-struct Throttle {
-    gate: Arc<Gate>,
+pub(super) struct Throttle {
+    pub(super) gate: Arc<Gate>,
     /// Requests Cortex throttled during the read under way.
     refused: AtomicU64,
 }
 impl Throttle {
+    /// A read's, at the gate of `provider`, a company on Cortex, at `origin`.
+    pub(super) fn of(origin: &str, provider: &str) -> Self {
+        Self {
+            gate: gate::of(origin, provider),
+            refused: AtomicU64::new(0),
+        }
+    }
     fn failure(&self) -> Failure {
         Failure::Throttled(Error::new(cortex::codes::CORTEX_THROTTLED.as_str(), 502))
     }
-    fn refused(&self, endpoint: &'static str, error: WireError) -> Failure {
+    pub(super) fn refused(&self, endpoint: &'static str, error: WireError) -> Failure {
         observability::event(
             "warn",
             "cortex.routes_read_failed",
@@ -305,9 +321,31 @@ impl Throttle {
         }
         Ok(admitted)
     }
+    /// `admitted`, for a reader that cannot wait where it stands: a place free now, or none.
+    /// A cooldown under way, or one passed that no read has waited out yet, ends it as
+    /// throttled.
+    pub(super) async fn admitted_now(
+        &self,
+        check: &Check,
+    ) -> std::result::Result<Option<gate::Admitted>, Failure> {
+        if self.gate.cooldown().is_some() {
+            return Err(self.failure());
+        }
+        let Some(admitted) = self.gate.admit_now() else {
+            return Ok(None);
+        };
+        check().await.map_err(Failure::Stopped)?;
+        if self.gate.cooldown().is_some() {
+            return Err(self.failure());
+        }
+        Ok(Some(admitted))
+    }
     /// Whether a throttle was observed, including one whose delay passed while in-flight
     /// requests drained. A healthy read has no timer or added wait.
-    async fn wait(&self, budget: &Mutex<RetryBudget>) -> std::result::Result<bool, Failure> {
+    pub(super) async fn wait(
+        &self,
+        budget: &Mutex<RetryBudget>,
+    ) -> std::result::Result<bool, Failure> {
         let Some(until) = self.gate.cooldown() else {
             return Ok(false);
         };
@@ -535,15 +573,9 @@ impl Native {
         wanted: Option<&Wanted<'_>>,
         ask: impl for<'r> Fn(&'r Reading<'r>) -> Asked<'r, T>,
     ) -> std::result::Result<T, Failure> {
-        self.throttle = Some(Throttle {
-            gate: gate::of(&self.origin, &scope.provider),
-            refused: AtomicU64::new(0),
-        });
+        self.throttle = Some(Throttle::of(&self.origin, &scope.provider));
         let throttle = self.throttle.as_ref().expect("the read's throttle");
-        let retry_budget = Mutex::new(RetryBudget {
-            remaining: RETRY_BUDGET,
-            waited: None,
-        });
+        let retry_budget = RetryBudget::whole();
         throttle.wait(&retry_budget).await?;
         check().await.map_err(Failure::Stopped)?;
         let mut asked_again = false;

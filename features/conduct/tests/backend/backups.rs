@@ -50,17 +50,17 @@ async fn written(
             };
             let id = writeups::add(db, &c, &subject, &writing, TODAY)?;
             if photo {
-                copies::keep(db, &c, &id, 1, &PHOTO)?;
+                copies::keep(db, &c, &id, 1, &PHOTO, None)?;
             }
             let mut revision = if photo { 2 } else { 1 };
             if signed && photo {
-                writeups::sign(db, &c, &id, revision, "2026-11-03", TODAY)?;
+                writeups::sign(db, &c, &id, revision, "2026-11-03", TODAY, None)?;
                 revision += 1;
             } else if signed {
                 db.dsp(&c.dsp.id)?.exec(
                     "UPDATE conduct_writeups SET signed_on='2026-11-03',signed_by_name=?,\
                      signed_at='2026-11-03T12:00:00Z' WHERE id=?",
-                    [c.auth.user.name(), id.clone()],
+                    [c.acting.name(), id.clone()],
                 )?;
             }
             Ok((id, revision))
@@ -88,7 +88,7 @@ async fn deleted(state: &Arc<State>, c: &Context, id: &str, revision: i64) -> Re
 async fn replaced(state: &Arc<State>, c: &Context, id: &str, revision: i64, photo: &[u8]) -> i64 {
     let (by, of, photo) = (c.clone(), id.to_owned(), photo.to_vec());
     state
-        .run(move |db| copies::keep(db, &by, &of, revision, &photo))
+        .run(move |db| copies::keep(db, &by, &of, revision, &photo, None))
         .await
         .unwrap();
     revision + 1
@@ -368,7 +368,9 @@ async fn a_copy_saved_as_its_photo_is_replaced_is_taken_back_once_the_new_one_is
     let (id, at) = written(&state, &c, ConductTier::Verbal, true, true).await;
 
     let by = c.clone();
-    support::on_save(&dsp, move |db, _| copies::keep(db, &by, &id, at, &RETAKEN));
+    support::on_save(&dsp, move |db, _| {
+        copies::keep(db, &by, &id, at, &RETAKEN, None)
+    });
     back_up(&state, &dsp, 1000).await.unwrap();
     back_up(&state, &dsp, 2000).await.unwrap();
     back_up(&state, &dsp, 3000).await.unwrap();
