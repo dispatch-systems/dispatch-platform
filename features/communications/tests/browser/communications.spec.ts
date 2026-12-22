@@ -457,7 +457,8 @@ test('an owner messages a group from New message, its answers come back together
   await draft.getByLabel('Message').fill('Vests are by the door');
   await draft.getByRole('button', { name: 'Send to 2' }).click();
   const group = page.getByRole('region', { name: 'Cameron and Casey' });
-  await expect(group.getByText('Sent to 2')).toBeVisible();
+  // Slack's messages leave two seconds apart, the first up to two seconds after it's sent.
+  await expect(group.getByText('Sent to 2')).toBeVisible({ timeout: 15000 });
 
   // An answer comes back under the group, which waits.
   const answer = fromSlack(
