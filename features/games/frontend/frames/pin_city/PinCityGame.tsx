@@ -24,10 +24,15 @@ function spotAt({ currentTarget, clientX, clientY }: PointerEvent): Spot {
 function Round({ day: { rounds, ask }, state }: { day: PinCity; state: State }) {
   const { revealed, busy, unsent, reveal, next } = state;
   const [pin, setPin] = useState<Spot>();
-  // The pointer moving the pin, and whether it is a finger, which hides what is under it.
-  const [held, setHeld] = useState<{ pointer: number; finger: boolean }>();
+  // The pointer moving the pin, and where on the page it is.
+  const [held, setHeld] = useState<{ pointer: number; touch: boolean; x: number; y: number }>();
   const last = revealed ? rounds.at(-1) : undefined;
   const question = `Where’s ${ask}?`;
+  function hold(event: PointerEvent) {
+    const { pointerId: pointer, pointerType, clientX: x, clientY: y } = event;
+    setHeld({ pointer, touch: pointerType === 'touch', x, y });
+    setPin(spotAt(event));
+  }
   function drop({ pointerId }: PointerEvent) {
     if (held?.pointer === pointerId) setHeld(undefined);
   }
@@ -48,18 +53,22 @@ function Round({ day: { rounds, ask }, state }: { day: PinCity; state: State }) 
         onPointerDown={(event) => {
           if (last || busy || held || event.button) return;
           event.currentTarget.setPointerCapture(event.pointerId);
-          setHeld({ pointer: event.pointerId, finger: event.pointerType === 'touch' });
-          setPin(spotAt(event));
+          hold(event);
         }}
         onPointerMove={(event) => {
-          if (held?.pointer === event.pointerId) setPin(spotAt(event));
+          if (held?.pointer === event.pointerId) hold(event);
         }}
         onPointerUp={drop}
         onPointerCancel={drop}
       >
         {!last &&
           pin &&
-          (held?.finger ? <Lens spot={pin} /> : <Pin key={held ? 'held' : 'set'} spot={pin} />)}
+          (held?.touch ? (
+            // A finger hides what is under it.
+            <Lens spot={pin} x={held.x} y={held.y} />
+          ) : (
+            <Pin key={held ? 'held' : 'set'} spot={pin} />
+          ))}
       </Map>
       <div className="foot">
         {last ? (

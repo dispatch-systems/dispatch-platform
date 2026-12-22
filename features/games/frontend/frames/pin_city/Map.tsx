@@ -1,4 +1,4 @@
-import type { CSSProperties, HTMLAttributes, ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
 import type { PinCityRound } from '../../../api/generated/PinCityRound.js';
 import states from './states.json';
 import './map.css';
@@ -12,13 +12,15 @@ export const WHOLE: View = [80, 40, 9600, 6120];
 export const away = (miles: number) => `${miles} ${miles === 1 ? 'mile' : 'miles'} off`;
 
 /**
- * The side of a city its name goes on: away from the pin, or where there is only room beside
- * the pin, above or below the line to it.
+ * The side of a city its name goes on, on a map this wide: away from the pin, or where there is
+ * only room beside the pin, above or below the line to it.
  */
-function side({ at: [x, y], pin }: PinCityRound, [left, , across]: View) {
-  const place = (x - left) / across;
+function side({ at: [x, y], pin, city }: PinCityRound, [left, , across]: View, width: number) {
+  const place = (width * (x - left)) / across;
   const before = pin[0] > x;
-  if (before ? place > 0.24 : place < 0.76) return before ? 'before' : 'after';
+  // Its letters at their widest, with the space around them.
+  const name = 33 + 8.5 * city.length;
+  if (name < (before ? place : width - place)) return before ? 'before' : 'after';
   return (before ? 'after ' : 'before ') + (pin[1] - y > 900 ? 'above' : 'below');
 }
 
@@ -43,13 +45,18 @@ export function Pin({ spot, view, faded }: { spot: Spot; view?: View; faded?: bo
   );
 }
 
-/** What is under the finger, larger, held above it. */
-export function Lens({ spot }: { spot: Spot }) {
-  const [reach, { left, top }] = [620, at(spot)];
-  // Whole within the map, however near its edge the finger is.
-  const style: CSSProperties = { top, left: `clamp(58px, ${left}, 100% - 58px)` };
+/** The lens's middle from the finger, and from the page's edge at its nearest. */
+const [HELD, EDGE] = [86, 62];
+
+/** What is under the finger, larger, held above it, or round to its side at the page's top. */
+export function Lens({ spot, x, y }: { spot: Spot; x: number; y: number }) {
+  const reach = 620;
+  const top = Math.max(EDGE, y - HELD);
+  const aside = Math.sqrt(Math.max(0, HELD ** 2 - (y - top) ** 2));
+  const end = innerWidth - EDGE;
+  const left = Math.min(end, Math.max(EDGE, x + (x + aside > end ? -aside : aside)));
   return (
-    <span className="lens" style={style}>
+    <span className="lens" style={{ left, top }}>
       <svg viewBox={[spot[0] - reach, spot[1] - reach, 2 * reach, 2 * reach].join(' ')}>
         <States />
       </svg>
@@ -75,10 +82,17 @@ export function Map({
   children?: ReactNode;
 } & HTMLAttributes<HTMLDivElement>) {
   const [, , across, down] = view;
+  const root = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setWidth(entry!.contentRect.width));
+    observer.observe(root.current!);
+    return () => observer.disconnect();
+  }, []);
   const turns = rounds.map((_, turn) => turn).filter((turn) => turn !== shown);
   if (rounds[shown]) turns.push(shown);
   return (
-    <div className="pin-map" style={{ aspectRatio: across / down }} {...rest}>
+    <div ref={root} className="pin-map" style={{ aspectRatio: across / down }} {...rest}>
       <svg viewBox={view.join(' ')}>
         <States lit={rounds[shown]?.state} />
         {turns.map((turn) => {
@@ -101,7 +115,7 @@ export function Map({
           return (
             <div key={turn}>
               <span className="city" style={at(round.at, view)} data-faded={faded}>
-                {!faded && <b className={side(round, view)}>{round.city}</b>}
+                {!faded && <b className={side(round, view, width)}>{round.city}</b>}
               </span>
               <Pin spot={round.pin} view={view} faded={faded} />
             </div>

@@ -1046,6 +1046,15 @@ test.describe('Pin City', () => {
     await touch('touchEnd');
     await expect(lens).toBeHidden();
     expect(await across()).toBe(1);
+    // On a phone on its side the map is at the top of the page, with no room above the finger.
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: 844, height: 390 });
+    for (const x of [0.1, 0.95]) {
+      await touch('touchStart', x, 0.05);
+      await expect(lens).toBeInViewport({ ratio: 1 });
+      await touch('touchEnd');
+    }
+    await page.setViewportSize(size);
     await click(0.5, 0.5);
 
     // The first request never arrives. The second is kept, but its answer is lost.

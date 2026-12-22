@@ -101,12 +101,12 @@
   animation: none;
 }
 .pin-map .lens {
-  position: absolute;
+  position: fixed;
   z-index: 2;
   width: 116px;
   height: 116px;
   overflow: hidden;
-  transform: translate(-50%, calc(-100% - 28px));
+  transform: translate(-50%, -50%);
   border: 3px solid var(--background);
   border-radius: 50%;
   outline: 1.5px solid var(--border);
