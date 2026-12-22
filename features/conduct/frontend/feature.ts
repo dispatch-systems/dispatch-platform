@@ -33,7 +33,7 @@ export const feature: FrontendFeature = {
       feature: 'conduct',
       permission: ({ view }) => can(view, 'conduct.use'),
       preload: load,
-      render: ({ session, view }) => createElement(ConductPage, { key: view.token, session, view }),
+      render: ({ view }) => createElement(ConductPage, { key: view.token, view }),
       prefetch: ({ view, warm }) => {
         if (can(view, 'conduct.use')) warm([conductUrl]);
       },
@@ -57,6 +57,6 @@ export const feature: FrontendFeature = {
       prefetch: (view) => (offered('files', view) ? [backupUrl] : []),
     },
   ],
-  // Its switch's icon on the DSPs page, and how its events read in the activity log.
+  // How its events read in the activity log.
   platformSlots: () => import('./platform-slots.js'),
 };

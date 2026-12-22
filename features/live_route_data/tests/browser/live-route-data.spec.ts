@@ -1,4 +1,5 @@
 import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
+import { connectCortex } from '../../../../collectors/cortex/tests/support/connect.js';
 
 // A demo DSP has Live Route Data off, as it reads a provider: the platform owner switches it on.
 
@@ -86,16 +87,7 @@ test('Live Route Data shows its last read, its next and its last error on its pa
     revision,
   });
   expect(saved.status, saved.body).toBe(200);
-  const profile = { name: north.name, abbreviation: 'NLL', stationCode: 'TST1' };
-  expect(
-    (await owner.post('/api/dsp/profile', { ...profile, timezone: north.timezone })).status,
-  ).toBe(200);
-  await owner.select(north.id);
-  const connected = await owner.post('/api/dsp/connections/cortex', {
-    username: 'fixture@example.test',
-    password: 'fixture-password',
-  });
-  expect(connected.status, connected.body).toBe(200);
+  await connectCortex(owner);
   // Its reads today: one that failed with a code the platform words, then one kept.
   const now = Date.now();
   dispatch.database('data/preview/jobs.sqlite', (db) => {

@@ -382,7 +382,7 @@ impl Collector for Cortex {
             let capture = routes::fixture(&request)?;
             let scope = serde_json::to_value(&capture.scope)?;
             return Ok(Collected {
-                data: serde_json::to_value(capture)?,
+                data: capture.carried()?,
                 scope: Some(scope),
             });
         }

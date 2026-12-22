@@ -1,8 +1,8 @@
 import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
-import { connectFleet } from '../support/fleet.js';
+import { connectCortex } from '../../../../collectors/cortex/tests/support/connect.js';
 
 test('Collect now on Collectors collects the fleet', async ({ page, dispatch }) => {
-  await connectFleet(dispatch);
+  await connectCortex(await dispatch.client());
   await login(page);
   await openDsp(page, 'Northline Logistics');
   await page

@@ -22,9 +22,74 @@ fn core_storage_is_bound_to_its_dsp_on_every_open() {
     )
     .unwrap();
     drop(core);
+    // Whose it is is asked of each connection as it opens.
+    let reopened = db::Store::open(db.config.clone(), db.key.clone()).unwrap();
     assert_eq!(
-        db.dsp(&id).err().unwrap().code,
+        reopened.dsp(&id).err().unwrap().code,
         "dsp_storage_identity_mismatch"
+    );
+}
+
+#[test]
+fn an_open_core_database_is_refused_once_its_file_or_its_dsps_folder_is_not_as_it_was() {
+    common::install(&[], &[]);
+    let (_root, db, id) = bootstrapped();
+    let refused = || db.dsp(&id).err().map(|error| error.code);
+    assert_eq!(refused(), None);
+    let file = db.area(&id, "data").unwrap().join("dispatch.sqlite");
+    // Readable by others, or with a second name.
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(refused().as_deref(), Some("unsafe_storage_file"));
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(refused(), None);
+    let hard = file.with_extension("hard");
+    std::fs::hard_link(&file, &hard).unwrap();
+    assert_eq!(refused().as_deref(), Some("unsafe_storage_file"));
+    std::fs::remove_file(&hard).unwrap();
+    assert_eq!(refused(), None);
+    // Gone, or a link in its place.
+    let away = file.with_extension("away");
+    std::fs::rename(&file, &away).unwrap();
+    assert_eq!(refused().as_deref(), Some("storage_file_missing"));
+    symlink(&away, &file).unwrap();
+    assert_eq!(refused().as_deref(), Some("unsafe_storage_file"));
+    std::fs::remove_file(&file).unwrap();
+    std::fs::rename(&away, &file).unwrap();
+    assert_eq!(refused(), None);
+    // Its DSP's folder gone, as a deleted DSP's is.
+    let folder = db.dsp_folder(&id).unwrap();
+    let moved = folder.with_extension("moved");
+    std::fs::rename(&folder, &moved).unwrap();
+    assert_eq!(refused().as_deref(), Some("dsp_not_found"));
+    std::fs::rename(&moved, &folder).unwrap();
+    assert_eq!(refused(), None);
+}
+
+#[test]
+fn a_change_under_way_is_seen_and_joined_however_many_databases_its_work_opens() {
+    common::install(&[], &[]);
+    let (_root, db, id) = bootstrapped();
+    let others: Vec<String> = (0..16)
+        .map(|n| {
+            db.new_dsp(&format!("Other {n}"), "UTC", "test", false)
+                .unwrap()
+                .id
+        })
+        .collect();
+    db.dsp(&id)
+        .unwrap()
+        .transaction(|| {
+            db.dsp(&id)?.set("witness", &json!(1))?;
+            for other in &others {
+                db.dsp(other)?;
+            }
+            assert_eq!(db.dsp(&id)?.setting("witness", json!(0))?, 1);
+            db.dsp(&id)?.set("witness", &json!(2))
+        })
+        .unwrap();
+    assert_eq!(
+        db.dsp(&id).unwrap().setting("witness", json!(0)).unwrap(),
+        2
     );
 }
 

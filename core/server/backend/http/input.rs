@@ -51,6 +51,10 @@ impl Input {
     pub fn session_token(&self, development: bool) -> &str {
         self.only_cookie("dispatch_session", development)
     }
+    /// The browser's cookie of the accounts it has signed in to (`accounts::known_browsers`).
+    pub fn known_browser(&self, development: bool) -> &str {
+        self.only_cookie("dispatch_browser", development)
+    }
     /// A support investigation's separate, read-only identity. Duplicate cookies are refused.
     pub fn support_read_token(&self, development: bool) -> &str {
         self.only_cookie("dispatch_support_read", development)
@@ -86,6 +90,8 @@ enum Payload {
     Download(String, String, Option<u64>, axum::body::Body),
     /// A picture the page shows, with its content type.
     Picture(String, Bytes),
+    /// A frame's page, as `Frame::page` made it.
+    Frame(Response),
 }
 
 pub struct Reply {
@@ -145,6 +151,10 @@ impl Reply {
     /// DSP, since the view decides who may see it.
     pub fn picture(content_type: &str, body: Bytes) -> Self {
         Self::new(Payload::Picture(content_type.to_owned(), body), 200)
+    }
+    /// A frame's page, under its own rules.
+    pub(super) fn frame(page: Response) -> Self {
+        Self::new(Payload::Frame(page), 200)
     }
     /// A `302 Found` to `location`, which the server built from what it validated.
     pub fn redirect(location: String) -> Self {
@@ -229,6 +239,7 @@ impl IntoResponse for Reply {
                 body,
             )
                 .into_response(),
+            Payload::Frame(page) => page,
         };
         for cookie in self.cookies {
             if let Ok(value) = cookie.parse() {
@@ -279,6 +290,14 @@ fn session_cookie(raw: &str, seconds: i64, development: bool) -> String {
     let name = cookie_name("dispatch_session", development);
     let secure = if development { "" } else { "; Secure" };
     format!("{name}={raw}; Path=/; HttpOnly; SameSite=Strict; Max-Age={seconds}{secure}")
+}
+
+/// The browser's cookie of the accounts it has signed in to, `value`, kept for 400 days, as
+/// long as browsers keep any; outside development it is sent over HTTPS alone.
+pub fn known_browser_cookie(value: &str, development: bool) -> String {
+    let name = cookie_name("dispatch_browser", development);
+    let secure = if development { "" } else { "; Secure" };
+    format!("{name}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=34560000{secure}")
 }
 
 /// `Content-Disposition` for saving a file as `name`: a plain ASCII name for any client, and

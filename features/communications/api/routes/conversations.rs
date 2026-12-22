@@ -176,7 +176,7 @@ pub async fn typing_of(
         })
         .await?;
     v::fields(&input.body, &[])?;
-    live::writing(&state, &c.dsp.id, line, reference.id(), &c.auth.user);
+    live::writing(&state, &c.dsp.id, line, reference.id(), &c.acting);
     Ok(Reply::ok())
 }
 

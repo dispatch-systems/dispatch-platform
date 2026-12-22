@@ -164,10 +164,10 @@ pub fn database_path(dsp_root: &Path, provider: Provider) -> Result<PathBuf> {
 
 impl Store {
     pub fn collector(&self, id: &str, provider: Provider) -> Result<DspLease<'_>> {
-        let path = self.area(id, "data")?.join(provider.relative_path());
-        let db = self.cached_database(&path, provider.database())?;
-        identity(&db, id, provider)?;
-        Ok(db)
+        let file = provider.relative_path();
+        self.verified_database(id, &file, provider.database(), provider.id(), |db| {
+            identity(db, id, provider)
+        })
     }
 
     pub(crate) fn initialize_collectors(&self, id: &str) -> Result<()> {
@@ -189,13 +189,11 @@ impl Store {
         provider: Provider,
         storage: &AddedStorage,
     ) -> Result<DspLease<'_>> {
-        let path = self
-            .area(id, "data")?
-            .join(storage.id)
-            .join(format!("{}.sqlite", storage.id));
-        let db = self.cached_database(&path, storage.kind)?;
-        added_identity(&db, id, provider, storage)?;
-        Ok(db)
+        let file = Path::new(storage.id).join(format!("{}.sqlite", storage.id));
+        let identity = format!("{} {}", provider.id(), storage.source);
+        self.verified_database(id, &file, storage.kind, &identity, |db| {
+            added_identity(db, id, provider, storage)
+        })
     }
     // Added databases follow the same path as added providers: created for a DSP
     // that lacks the marker, migrated and verified for one that has it.

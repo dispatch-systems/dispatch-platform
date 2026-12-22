@@ -16,6 +16,9 @@
     <string name="texts_waiting">Waiting</string>
     <string name="last_text">Last text</string>
     <string name="mms_when_busy">Send as MMS when busy</string>
+    <string name="pair_phone">Pair phone</string>
+    <string name="pair">Pair</string>
+    <string name="cancel">Cancel</string>
     <string name="pairing_invalid">Code expired or already used</string>
     <string name="pairing_other_server">Code is for another server</string>
     <string name="pairing_not_a_code">Not a pairing code</string>

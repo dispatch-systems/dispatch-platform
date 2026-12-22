@@ -60,7 +60,7 @@ impl Operation<'_> {
             return Ok(None);
         };
         ensure(
-            actor == c.auth.user.id.as_str()
+            actor == c.acting.id.as_str()
                 && writeup == self.writeup
                 && kind == self.kind
                 && revision == self.revision
@@ -72,7 +72,7 @@ impl Operation<'_> {
     }
     pub fn record(&self, db: &Db, c: &Context, result: i64) -> Result<()> {
         if let Some(request) = self.request {
-            db.exec("INSERT INTO conduct_requests (id,actor_id,writeup_id,kind,expected_revision,payload,result_revision) VALUES (?,?,?,?,?,?,?)", params![request,c.auth.user.id,self.writeup,self.kind,self.revision,self.payload,result])?;
+            db.exec("INSERT INTO conduct_requests (id,actor_id,writeup_id,kind,expected_revision,payload,result_revision) VALUES (?,?,?,?,?,?,?)", params![request,c.acting.id,self.writeup,self.kind,self.revision,self.payload,result])?;
         }
         Ok(())
     }

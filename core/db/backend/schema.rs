@@ -59,6 +59,7 @@ pub const TABLES: Tables = &[
             "audit",
             "outbox",
             "invitation_routes",
+            "account_links",
             "support_tickets",
             "support_messages",
             "support_attachments",
@@ -256,6 +257,25 @@ const PLATFORM: &[Migration] = &[
         name: "demo_conversations",
         apply: Code(demo_conversations),
     },
+    Migration {
+        id: 34,
+        name: "audit_by_action",
+        apply: Sql(include_str!(
+            "../../tenancy/migrations/platform/0034_audit_by_action.sql"
+        )),
+    },
+    Migration {
+        id: 35,
+        name: "browser_notices",
+        apply: Code(browser_notices),
+    },
+    Migration {
+        id: 36,
+        name: "account_links",
+        apply: Sql(include_str!(
+            "../../accounts/migrations/platform/0036_account_links.sql"
+        )),
+    },
 ];
 const JOBS: &[Migration] = &[
     Migration {
@@ -316,6 +336,18 @@ const JOBS: &[Migration] = &[
         apply: Sql(include_str!(
             "../../collection/migrations/jobs/0009_one_active_provider.sql"
         )),
+    },
+    Migration {
+        id: 10,
+        name: "jobs_by_kind",
+        apply: Sql(include_str!(
+            "../../collection/migrations/jobs/0010_jobs_by_kind.sql"
+        )),
+    },
+    Migration {
+        id: 11,
+        name: "jobs_platform_owner",
+        apply: Code(jobs_platform_owner),
     },
 ];
 const DSP: &[Migration] = &[
@@ -387,11 +419,31 @@ const DSP: &[Migration] = &[
             "../../accounts/migrations/dsp/0015_member_preferences.sql"
         )),
     },
+    Migration {
+        id: 16,
+        name: "browser_notices",
+        apply: Code(browser_notices),
+    },
+    Migration {
+        id: 17,
+        name: "invitations_platform_owner",
+        apply: Code(invitations_platform_owner),
+    },
 ];
 // When each live day's stop began: once it has, the day reads no more and its stop is
 // finished first, after a restart too (`collection/backend/readers`).
 fn live_days_stopping(db: &Db) -> Result<()> {
     add_column(db, "live_days", "stopping_at", "INTEGER")
+}
+// The platform owner who asked for a job as the DSP's person their account is linked to, whose
+// access it runs with. The previous release never reads it, and holds the job to that person's
+// own role.
+fn jobs_platform_owner(db: &Db) -> Result<()> {
+    add_column(db, "jobs", "platform_owner_id", "TEXT")
+}
+// The same of an invitation, which stands on that platform owner's access.
+fn invitations_platform_owner(db: &Db) -> Result<()> {
+    add_column(db, "invitations", "platform_owner_id", "TEXT")
 }
 fn role_columns(db: &Db) -> Result<()> {
     add_column(db, "memberships", "role_id", "TEXT REFERENCES roles(id)")?;
@@ -452,6 +504,11 @@ fn dsp_directories(db: &Db) -> Result<()> {
          dsp_id TEXT NOT NULL REFERENCES dsps(id))",
     )?;
     Ok(())
+}
+// When an account began being told of sign-ins from browsers it hadn't signed in from: its
+// first sign-in since. Nobody hears of a browser they used before then.
+fn browser_notices(db: &Db) -> Result<()> {
+    add_column(db, "users", "browser_notices_at", "INTEGER")
 }
 fn audit_actor_name(db: &Db) -> Result<()> {
     add_column(db, "audit", "actor_name", "TEXT")

@@ -18,7 +18,7 @@ declare module '../../shell/frontend/runtime/slots.js' {
   }
 }
 
-// The DSPs page opens with what every owner puts in its slots, such as each switch's icon.
+// The DSPs page opens with what every owner puts in its slots, such as how its events read.
 const loadDsps = () =>
   Promise.all([import('./dsps/index.js'), loadPlatformSlots()]).then(([module]) => module);
 // Diagnostics words each collection's runs as an owner does.

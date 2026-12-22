@@ -1,11 +1,12 @@
 use crate::{
     Code, Result,
+    accounts::LinkProof,
     db::Store,
     ensure,
     foundation::validate as v,
     server::http::{
-        input::{Input, Reply},
-        route::{Grant, Route, Session, User, async_post, read, write},
+        input::{Input, Reply, optional},
+        route::{Grant, PlatformOwner, Route, Session, User, async_post, read, write},
     },
 };
 use serde_json::json;
@@ -84,7 +85,47 @@ pub fn routes() -> Vec<Route> {
             revoke_all,
         ),
         async_post("/api/auth/security/reauthenticate", Session, reauthenticate),
+        read("/api/auth/security/link", PlatformOwner, link),
+        async_post("/api/auth/security/link/add", PlatformOwner, add_link),
+        write("/api/auth/security/link/remove", PlatformOwner, remove_link),
     ]
+}
+
+fn link(db: &Store, owner: &User, _: &Input) -> Result<Reply> {
+    db.ensure_mfa(owner)?;
+    Reply::of(&db.account_link(owner.actor())?)
+}
+
+async fn add_link(
+    state: std::sync::Arc<crate::State>,
+    input: Input,
+    access: PlatformOwner,
+) -> Result<Reply> {
+    let b = &input.body;
+    v::fields(b, &["dspId", "email", "password", "code"])?;
+    let proof = LinkProof {
+        dsp: v::text(b, "dspId", 1, 100)?.to_owned(),
+        email: v::email(b, "email")?,
+        password: v::text(b, "password", 1, 128)?.to_owned(),
+        code: optional(b, "code", |b, key| v::text(b, key, 6, 6).map(str::to_owned))?,
+        ip: input.ip.clone(),
+    };
+    let auth = state
+        .read(move |db| {
+            let auth = access.authorize(db, &input)?;
+            db.ensure_recent(&auth)?;
+            Ok(auth)
+        })
+        .await?;
+    state.link_account(auth, proof).await?;
+    Ok(Reply::ok())
+}
+
+fn remove_link(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
+    v::fields(&input.body, &[])?;
+    db.ensure_recent(owner)?;
+    db.unlink_account(owner)?;
+    Ok(Reply::ok())
 }
 
 async fn reauthenticate(
@@ -190,12 +231,14 @@ fn sessions(db: &Store, user: &User, _: &Input) -> Result<Reply> {
 
 fn revoke(db: &Store, user: &User, input: &Input) -> Result<Reply> {
     v::fields(&input.body, &[])?;
+    db.ensure_recent(user)?;
     db.revoke_session(user, input.param("id"))?;
     Ok(Reply::ok())
 }
 
 fn revoke_others(db: &Store, user: &User, input: &Input) -> Result<Reply> {
     v::fields(&input.body, &[])?;
+    db.ensure_recent(user)?;
     db.revoke_other_sessions(user)?;
     db.audit_account(
         &user.user,
@@ -208,6 +251,7 @@ fn revoke_others(db: &Store, user: &User, input: &Input) -> Result<Reply> {
 
 fn revoke_all(db: &Store, user: &User, input: &Input) -> Result<Reply> {
     v::fields(&input.body, &[])?;
+    db.ensure_recent(user)?;
     let people = db.people(user)?;
     people.transaction(|| {
         people.exec("DELETE FROM sessions WHERE user_id=?", [&user.user.id])?;

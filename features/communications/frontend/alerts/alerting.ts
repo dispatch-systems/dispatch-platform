@@ -55,7 +55,7 @@ export function inFront(page: string): InFront {
  */
 export function alertMember(access: () => Watching, line: TextingLine = DISPATCH_PHONE) {
   const dsp = access().view.dsp.id;
-  const user = access().session.user.id;
+  const user = access().view.acting.id;
   // What the member's tabs saw of the line, and the turn alerting them of it, are the line's own.
   const at = keptAt(line, dsp);
   const { texting } = line;

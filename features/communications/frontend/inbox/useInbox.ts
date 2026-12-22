@@ -22,15 +22,18 @@ export type Changed = { at: number; ids: readonly string[] | 'all' };
 /**
  * The DSP's conversations and groups of the page's line as they are now: every one waiting, and those answered of
  * every workspace or the one `chosen` (`team`, while it's one of two or more Communications works
- * in); read, then kept up to date by waiting on each change (`updates`), and read afresh when the
+ * in, and the list as read shows `ofWorkspace`, a section of workspaces); read, then kept up to date by waiting on each change (`updates`), and read afresh when the
  * server says to, the page comes back into view, the browser comes back online or another
  * workspace is chosen. `changed` says which conversations and groups the latest update changed,
  * for the one open to read again.
  */
-export function useInbox(chosen?: string) {
+export function useInbox(
+  chosen: string | undefined,
+  ofWorkspace: (inbox: Communications) => boolean,
+) {
   const { texting } = useLine();
   const [inbox, setInbox] = useState<Communications>();
-  const team = shownWorkspace(chosen, inbox?.workspaces);
+  const team = inbox && ofWorkspace(inbox) ? shownWorkspace(chosen, inbox.workspaces) : undefined;
   const [changed, setChanged] = useState<Changed>({ at: 0, ids: 'all' });
   const [error, setError] = useState('');
   const [generation, setGeneration] = useState(0);

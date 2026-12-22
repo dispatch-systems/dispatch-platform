@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { jobSucceeded } from '../../../../core/collection/tests/support/collect.js';
 import { fixture, until } from '../../../../core/shell/tests/support/support.js';
 import { routesSite } from '../../../../collectors/cortex/tests/support/routes-site.js';
+import { connectCortex } from '../../../../collectors/cortex/tests/support/connect.js';
 
 const MINUTE = 60_000;
 const EVERY = 5 * MINUTE;
@@ -38,17 +40,7 @@ test(
     });
     t.after(f.close);
     const owner = await f.client();
-    const dsp = owner.session.dsps.find((d: any) => d.name === 'Northline Logistics');
-    await owner.select(dsp.id);
-    const profile = { name: 'Northline Logistics', abbreviation: 'NLL', stationCode: 'TST1' };
-    const set = await owner.post('/api/dsp/profile', { ...profile, timezone: zone });
-    assert.equal(set.status, 200, set.body);
-    await owner.select(dsp.id);
-    const saved = await owner.post('/api/dsp/connections/cortex', {
-      username: 'fixture@example.test',
-      password: 'fixture-password',
-    });
-    assert.equal(saved.value.status, 'ready', saved.body);
+    const dsp = await connectCortex(owner, zone);
     // A snapshot collected first names the scope today's reads are in, and its job's end
     // closes the browser signing in opened.
     const queued = await owner.post('/api/dsp/routes/collect', {
@@ -57,12 +49,7 @@ test(
       mode: 'snapshot',
     });
     assert.equal(queued.status, 202, queued.body);
-    await until(async () => {
-      const jobs = await owner.read('/api/dsp/routes/jobs');
-      const job = jobs.find((j: any) => j.id === queued.value[0].id);
-      assert.notEqual(job.status, 'failed', JSON.stringify(job));
-      return job.status === 'succeeded';
-    }, 120000);
+    await jobSucceeded(owner, '/api/dsp/routes/jobs', queued.value[0].id, 120000);
 
     // Each read's record: kept, its counts, and how it read.
     const reads = () =>

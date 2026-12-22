@@ -25,6 +25,7 @@ pub struct Message {
     pub direction: Direction,
     /// Who at the DSP sent it, by their account, and the name it went out under.
     pub sent_by: Option<String>,
+    pub automation: Option<String>,
     pub sender_name: Option<String>,
     pub text: String,
     pub at: i64,
@@ -45,6 +46,7 @@ impl FromRow for Message {
             thread_ts: row.get("thread_ts")?,
             direction: row.get("direction")?,
             sent_by: row.get("sent_by")?,
+            automation: row.get("automation")?,
             sender_name: row.get("sender_name")?,
             text: row.get("text")?,
             at: row.get("at")?,
@@ -79,13 +81,19 @@ pub struct Attached {
     pub size: i64,
 }
 
+/// Who sent an outgoing Slack message.
+pub enum Author<'a> {
+    Member(&'a str),
+    Automation(&'a str),
+}
+
 /// A message someone at the DSP sent, as Slack took it: its `ts`, its text, who sent it under
 /// what name, and its photos, as kept and as Slack has each.
 pub struct Sent<'a> {
     pub ts: &'a str,
     pub text: &'a str,
     pub at: i64,
-    pub by: &'a str,
+    pub by: Author<'a>,
     pub name: &'a str,
     pub photos: &'a [(String, String)],
     /// The GIF it carries in place of photos, if any.
@@ -323,15 +331,20 @@ pub(crate) fn sent_out(
     group: Option<&str>,
 ) -> Result<(String, Vec<String>)> {
     let id = crypto::id("msg")?;
+    let (member, automation) = match sent.by {
+        Author::Member(id) => (Some(id), None),
+        Author::Automation(id) => (None, Some(id)),
+    };
     origins::place(db, Transport::Slack, &id, Some(conversation), || {
         db.exec(
             "INSERT INTO communications_messages (id,conversation_id,ts,direction,sent_by,\
-         sender_name,text,at,group_id,gif) VALUES (?,?,?,'out',?,?,?,?,?,?)",
+         automation,sender_name,text,at,group_id,gif) VALUES (?,?,?,'out',?,?,?,?,?,?,?)",
             params![
                 id,
                 conversation,
                 sent.ts,
-                sent.by,
+                member,
+                automation,
                 sent.name,
                 sent.text,
                 sent.at,

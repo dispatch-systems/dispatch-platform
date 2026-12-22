@@ -32,7 +32,6 @@ pub async fn unmatched(AxumState(state): AxumState<Arc<State>>, request: Request
 }
 async fn refuse(state: Arc<State>, request: Request) -> Result<std::convert::Infallible> {
     let input = middleware::input(&state, request, "").await?;
-    let reading = input.method == Method::GET && !input.path.starts_with("/api/invitations/");
     // The agent API's gate stands before every path of it, one no route serves included.
     if input.path.starts_with("/api/v1/")
         && let Some(agents) = registry().agents
@@ -57,9 +56,5 @@ async fn refuse(state: Arc<State>, request: Request) -> Result<std::convert::Inf
         }
         Err(Error::new("not_found", 404))
     };
-    if reading {
-        state.read(work).await
-    } else {
-        state.run(work).await
-    }
+    state.read(work).await
 }

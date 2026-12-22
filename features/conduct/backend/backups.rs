@@ -148,6 +148,10 @@ fn due(store: &Store, state: &State, dsp: &str, at: i64, most: usize) -> Result<
         ),
         params![at, most as i64],
     )?;
+    // Most passes find none due, and the directory is read from every source.
+    if due.is_empty() {
+        return Ok(due);
+    }
     let everyone = people::everyone(store, state, dsp)?;
     for photo in &mut due {
         if let Some(person) = everyone.person(&photo.person) {

@@ -3,6 +3,7 @@ use super::{keeper, publication, reads};
 use crate::api::types::WeeklyScorecardWeeks;
 use dispatch_core::{
     Result,
+    accounts::Asker,
     collection::registry::AddedStorage,
     db::{Db, DspLease, Kind, Store, migrations::add_column, s},
     ensure,
@@ -81,7 +82,7 @@ pub trait WeeklyScorecardStore {
     fn enqueue_weekly_scorecard(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         week: Option<&str>,
     ) -> Result<Value>;
@@ -105,7 +106,7 @@ impl WeeklyScorecardStore for Store {
     fn enqueue_weekly_scorecard(
         &self,
         id: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         week: Option<&str>,
     ) -> Result<Value> {

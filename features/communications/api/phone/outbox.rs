@@ -97,6 +97,8 @@ impl Contact {
 }
 #[derive(Serialize)]
 struct Outgoing {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    automated: bool,
     id: String,
     number: String,
     body: String,
@@ -133,6 +135,7 @@ impl Outgoing {
             ),
         };
         Self {
+            automated: text.automation.is_some(),
             attempt,
             // Waiting, its status last moved as it was queued, or tried again.
             expires: text.status_at.unwrap_or(text.at) + EXPIRY_MS,

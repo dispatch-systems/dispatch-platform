@@ -127,6 +127,13 @@ async fn counts(server: &Server, who: &Who) -> Value {
     assert_eq!(answer.status, 200, "{}", answer.body);
     answer.body
 }
+/// The name on `code`'s sheet.
+async fn sheet(server: &Server, who: &Who, code: &str) -> Value {
+    let path = format!("/api/dsp/driver-match/people/{code}");
+    let answer = server.send(Call::get(&path).who(who)).await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    answer.body["person"]["name"].clone()
+}
 fn rename(read: &mut Capture, n: usize, first: Value) {
     read.summaries["transporters"][n]["firstName"] = first.clone();
     read.route_summaries["transporters"][n]["firstName"] = first.clone();
@@ -611,6 +618,20 @@ async fn acknowledging_a_delivered_note_keeps_people_and_cached_counts() {
     );
 }
 
+// Every dashboard load opens a DSP, and its one write is the visit in the log.
+#[tokio::test]
+async fn opening_a_dsp_keeps_every_dsps_cached_people() {
+    let (server, a, b, who, _read) = ready().await;
+    let state = &server.state;
+    let (here, there) = (everyone(state, &a).await, everyone(state, &b).await);
+    let view = server
+        .send(Call::post("/api/session/dsp", json!({"dspId":a})).who(&who))
+        .await;
+    assert_eq!(view.status, 200, "{}", view.body);
+    assert!(Arc::ptr_eq(&here, &everyone(state, &a).await));
+    assert!(Arc::ptr_eq(&there, &everyone(state, &b).await));
+}
+
 // Cached questions consume complete contributor/matching inputs, beyond Everyone's fields.
 #[tokio::test]
 async fn cached_questions_and_decisions_refresh_while_unchanged_live_inputs_reuse_them() {
@@ -642,6 +663,8 @@ async fn cached_questions_and_decisions_refresh_while_unchanged_live_inputs_reus
     keep(state, &a, read.clone()).await.unwrap();
     assert!(Arc::ptr_eq(&before, &everyone(state, &a).await));
     assert_eq!(counts(&server, &who).await, json!({"questions":1}));
+    let driver = before.holding(cortex::SOURCE, "driver-1").unwrap();
+    assert_eq!(sheet(&server, &who, &driver.code).await, "Tony Reyes");
     // An existing driver's spelling ceases to suggest the pair; no new ID/event supplies
     // invalidation. This catches preserving cached counts using only new-driver counts.
     read = later(&read);
@@ -651,6 +674,7 @@ async fn cached_questions_and_decisions_refresh_while_unchanged_live_inputs_reus
     let renamed = everyone(state, &a).await;
     assert!(!Arc::ptr_eq(&before, &renamed));
     assert_eq!(name(&renamed, "driver-1"), "Zelda Unique");
+    assert_eq!(sheet(&server, &who, &driver.code).await, "Zelda Unique");
     assert_eq!(counts(&server, &who).await, json!({"questions":0}));
     // Restore the pair, then a real authorized decision removes the question without
     // changing the exported person's name. The whole PEOPLE scope still invalidates.

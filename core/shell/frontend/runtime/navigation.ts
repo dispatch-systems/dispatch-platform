@@ -88,8 +88,9 @@ export const signInHash = '#signin';
 export function navigate(hash: string) {
   window.location.hash = hash;
 }
-/** Signing in, or following an invitation or reset link: outside any DSP, at every address. */
-const signedOut = /^(?:signin$|invite\?|reset\?)/;
+/** Signing in, asking for a reset link, or following an invitation or reset link: outside any
+ * DSP, at every address. */
+const signedOut = /^(?:signin$|forgot$|invite\?|reset\?)/;
 /**
  * Where the address points: `#dsp/<id>/<page>?…` inside a DSP, `#<page>?…` outside one. At a
  * DSP's own address, every `#<page>?…` is that DSP's but signing in and the links mailed there.

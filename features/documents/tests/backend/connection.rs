@@ -50,15 +50,17 @@ async fn a_sign_in_under_way_keeps_the_google_account_a_deleted_dsp_connected() 
     let (_root, state, signing) = platform();
     let raw = state
         .login(
-            "owner@example.test".into(),
-            "test-password-long".into(),
-            "127.0.0.1".into(),
-            "test".into(),
+            dispatch_core::accounts::SignIn {
+                email: "owner@example.test".into(),
+                password: "test-password-long".into(),
+                ..Default::default()
+            },
             SessionLifetime::Standard,
             Site::Admin,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .session;
     let at = signing.clone();
     let (c, started) = state
         .run(move |db| {

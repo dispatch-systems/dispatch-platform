@@ -8,7 +8,6 @@ import {
   cacheRules,
   connectionCard,
   connectionCards,
-  loadPlatformSlots,
   switchIcon,
 } from '../../../core/shell/frontend/runtime/slots.js';
 
@@ -19,13 +18,7 @@ const once = (ids: readonly string[], what: string) =>
     `${what} declared more than once`,
   );
 
-test("each page's switch has its icon, declared once", async () => {
-  const modules = await Promise.all(features.map((feature) => feature.platformSlots?.()));
-  once(
-    modules.flatMap((module) => (module?.slots.switch ? [module.slots.switch.id] : [])),
-    'switches',
-  );
-  await loadPlatformSlots();
+test("each page's switch has its icon", () => {
   for (const page of featureCatalog.filter((entry) => entry.kind === 'page'))
     assert(switchIcon(page.id), `${page.id} has no icon`);
 });

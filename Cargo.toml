@@ -93,6 +93,11 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
+# The CLI and the tests hash whole files, a debug backend's 240 MB among them, with SHA-256:
+# unoptimised that takes seconds, at every `dispatchdev dev status`.
+[profile.dev.package.sha2]
+opt-level = 3
+
 # rustls's crypto, built from C, maps its sources' paths out of what it builds only when
 # optimised, as in release; unoptimised, its error messages name this machine's Cargo folder.
 [profile.dev.package.aws-lc-sys]

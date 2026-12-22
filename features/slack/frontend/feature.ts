@@ -91,6 +91,6 @@ export const feature: FrontendFeature = {
   ],
   // Its own integrations, beside those other features add.
   connectionIntegrations: [importFiles, syncCanvases],
-  // Its switch's icon on the DSPs page, and how its events read in the audit log.
+  // How its events read in the audit log.
   platformSlots: () => import('./platform-slots.js'),
 };

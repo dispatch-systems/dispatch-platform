@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
-import type { DspView, SessionView } from '../../../core/accounts/api/index.js';
+import type { DspView } from '../../../core/accounts/api/index.js';
 import { DataState, ErrorBox, Header, Tabs } from '../../../core/shell/frontend/ui/index.js';
 import type { ConductOverview, ConductSaved, ConductWriteup } from '../api/index.js';
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
@@ -105,7 +105,7 @@ function Lists({
 }
 
 /** Conduct: its drivers and writeups, one driver, one writeup, or one being written. */
-export function ConductPage({ session, view }: { session: SessionView; view: DspView }) {
+export function ConductPage({ view }: { view: DspView }) {
   const { overview, error, refresh, take, reload } = useConduct(view.dsp.timezone);
   const [guards] = useState<Guards>(() => new Set());
   const { address, open, back, filters } = useConductAddress(guards);
@@ -127,7 +127,7 @@ export function ConductPage({ session, view }: { session: SessionView; view: Dsp
     if (started === navigation.current && from === window.location.hash)
       open({ view: 'write', person });
   });
-  const supervisorName = `${session.user.firstName} ${session.user.lastName}`;
+  const supervisorName = `${view.acting.firstName} ${view.acting.lastName}`;
   return (
     <LeaveGuards value={guards}>
       <DataState data={overview} error={error} retry={refresh}>

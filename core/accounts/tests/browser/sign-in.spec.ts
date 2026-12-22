@@ -1,12 +1,5 @@
 import type { Page } from '@playwright/test';
-import {
-  test,
-  expect,
-  demo,
-  dspAddress,
-  login,
-  signIn,
-} from '../../../shell/tests/support/fixtures.js';
+import { test, expect, demo, dspAddress, signIn } from '../../../shell/tests/support/fixtures.js';
 import { capturedMail } from '../../../shell/tests/support/mail-support.js';
 
 test.use({ launchOptions: { args: ['--enable-unsafe-swiftshader'] } });
@@ -20,7 +13,8 @@ async function signOut(page: Page) {
 for (const preference of ['Light', 'Dark', 'System'] as const) {
   test(`sign-in remembers ${preference} after sign-out and reload`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: preference === 'Dark' ? 'light' : 'dark' });
-    await login(page);
+    await page.goto('/');
+    await signIn(page);
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     await page.getByRole('tab', { name: 'Theme', exact: true }).click();
     await page.getByRole('radio', { name: preference, exact: true }).check();
@@ -47,7 +41,8 @@ for (const preference of ['Light', 'Dark', 'System'] as const) {
 
 test('remembering sign-in appearance keeps different accounts independent', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' });
-  await login(page);
+  await page.goto('/');
+  await signIn(page);
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Theme', exact: true }).click();
   await page.getByRole('radio', { name: 'Dark', exact: true }).check();
@@ -64,7 +59,7 @@ test('remembering sign-in appearance keeps different accounts independent', asyn
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 });
 
-test('remember me uses seven days and unchecked sign-in keeps eight hours', async ({
+test('remember me uses fourteen days and unchecked sign-in keeps eight hours', async ({
   page,
   context,
 }) => {
@@ -79,8 +74,8 @@ test('remember me uses seven days and unchecked sign-in keeps eight hours', asyn
   )!;
   expect(cookie.httpOnly).toBe(true);
   expect(cookie.sameSite).toBe('Strict');
-  expect(cookie.expires - Date.now() / 1000).toBeGreaterThan(604_700);
-  expect(cookie.expires - Date.now() / 1000).toBeLessThanOrEqual(604_800);
+  expect(cookie.expires - Date.now() / 1000).toBeGreaterThan(1_209_500);
+  expect(cookie.expires - Date.now() / 1000).toBeLessThanOrEqual(1_209_600);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'DSPs', exact: true })).toBeVisible();
   await context.clearCookies();
@@ -121,7 +116,9 @@ test('mobile loads only the form; reset and password reveal still work', async (
   await expect(page.getByRole('checkbox')).toHaveCount(0);
   await page.getByRole('button', { name: 'Send reset link' }).click();
   await expect(page.getByRole('status')).toContainText('reset link has been requested');
-  const mail = await capturedMail(dispatch.root, demo.email);
+  const mail = await capturedMail(dispatch.root, demo.email, undefined, {
+    subject: '[Dispatch Dev] Reset your Dispatch password',
+  });
   const token = /token=([A-Za-z0-9_-]{43})/.exec(mail.text)![1];
   await page.goto(`/#reset?token=${token}`);
   await expect(page).toHaveURL(/#reset$/);
@@ -153,4 +150,19 @@ test.describe('desktop animation lifecycle', () => {
     await signIn(page);
     await expect(page.getByRole('heading', { name: 'DSPs', exact: true })).toBeVisible();
   });
+});
+
+test('a security email’s reset link asks for a reset link, signed in or not', async ({ page }) => {
+  for (const signedIn of [false, true]) {
+    await page.goto('/');
+    if (signedIn) {
+      await signIn(page);
+      await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
+    }
+    // Followed in the open tab, or opened from the email in a new one.
+    await page.goto('/#forgot');
+    await expect(page.getByRole('button', { name: 'Send reset link' })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Send reset link' })).toBeVisible();
+  }
 });

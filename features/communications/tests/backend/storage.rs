@@ -5,7 +5,7 @@ use crate::backend::{
     model::ConversationState,
     storage::{
         conversations::ConversationStore,
-        messages::{MessageStore, Sent, Written},
+        messages::{Author, MessageStore, Sent, Written},
         replies::ReplyStore,
     },
     support::{ReadBudget, written},
@@ -18,7 +18,7 @@ fn sent(ts: &str, at: i64) -> Sent<'_> {
         ts,
         text: "On my way",
         at,
-        by: "user_1",
+        by: Author::Member("user_1"),
         name: "Morgan Lane",
         photos: &[],
         gif: None,

@@ -3,7 +3,9 @@
 //! app's and declared dependants' entry points.
 pub(crate) mod access;
 pub(crate) mod attachments;
+pub(crate) mod audited;
 pub(crate) mod automated;
+pub(crate) mod automated_chat;
 pub(crate) mod bytes;
 pub(crate) mod changes;
 pub(crate) mod compose;
@@ -24,10 +26,12 @@ pub(crate) mod live;
 pub(crate) mod logged;
 pub(crate) mod model;
 pub(crate) mod origins;
+mod pace;
 pub(crate) mod people;
 pub(crate) mod phone;
 pub(crate) mod previews;
 pub(crate) mod profile;
+mod progress;
 pub(crate) mod push;
 pub(crate) mod quick_replies;
 pub(crate) mod reply;

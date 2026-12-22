@@ -19,18 +19,9 @@ pub(crate) const LIMIT: u64 = 8 * 1024 * 1024;
 /// it's signed, only a member who manages Conduct keeps one, noted in the activity log, and the
 /// copy backed up of the photo before is taken back once the new one is saved. Keeping one
 /// moves the writeup to its next revision, which signing it names, so a sign that read it
-/// before another photo was kept is refused.
+/// before another photo was kept is refused. A retry under the same `request` never keeps the
+/// photo twice.
 pub(crate) fn keep(
-    store: &Store,
-    c: &Context,
-    id: &str,
-    revision: i64,
-    bytes: &[u8],
-) -> Result<()> {
-    keep_requested(store, c, id, revision, bytes, None)
-}
-
-pub(crate) fn keep_requested(
     store: &Store,
     c: &Context,
     id: &str,
@@ -58,7 +49,7 @@ pub(crate) fn keep_requested(
             "INSERT INTO conduct_copies (writeup_id,media_type,bytes,added_by_name,added_at) \
              VALUES (?,?,?,?,?) ON CONFLICT(writeup_id) DO UPDATE SET media_type=excluded.media_type,\
              bytes=excluded.bytes,added_by_name=excluded.added_by_name,added_at=excluded.added_at",
-            params![id, media_type, bytes, c.auth.user.name(), iso()],
+            params![id, media_type, bytes, c.acting.name(), iso()],
         )?;
         db.exec(
             "UPDATE conduct_writeups SET revision=revision+1,updated_at=? WHERE id=?",

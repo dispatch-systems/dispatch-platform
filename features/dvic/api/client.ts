@@ -35,7 +35,8 @@ export const useDayInspections = (
     performancePolicy.recoveryPollMs,
     publication,
   );
-/** Every short inspection of `date`, shortest first, read a page at a time; none without a day. */
+/** Every short inspection of `date`, shortest first, read a page at a time; none without a day.
+ * Kept apart from the day's first page, whose address it would otherwise share. */
 export function useWholeDay(date: string, publication: string) {
   const load = useCallback(
     async (signal: AbortSignal) => {
@@ -51,7 +52,7 @@ export function useWholeDay(date: string, publication: string) {
     [date],
   );
   return useCachedData<DvicInspectionPage>(
-    date ? dayUrl(date, '', '', 0) : '',
+    date ? `${dayUrl(date, '', '', 0)}&whole=1` : '',
     performancePolicy.recoveryPollMs,
     publication,
     load,

@@ -1,6 +1,7 @@
 //! What a routes collection reads from Cortex: a day's route list, the newer routes
 //! page's list and every itinerary, each kept as Amazon sent it.
 use crate::discovery::{CollectionRequest, Discovery, Scope};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use dispatch_core::{Error, Result, db::now, ensure, text_enum};
 use flate2::{read::GzDecoder, write::GzEncoder};
 use serde::{Deserialize, Serialize};
@@ -123,7 +124,8 @@ pub struct ItineraryCapture {
 }
 /// An itinerary's response, kept gzip-compressed, as Amazon sent it or as it is stored: a
 /// day's are tens of megabytes as text and a few compressed, so each is text only while
-/// something reads it. Outside this process it is its JSON text.
+/// something reads it. Outside this process it is its JSON text; a job carries it to its
+/// keeper compressed (`Capture::carried`), and it reads from either.
 #[derive(Clone, Debug)]
 pub struct Detail {
     /// Shared, so a reader that keeps a settled route's for its next read copies nothing.
@@ -180,9 +182,28 @@ impl<'de> Deserialize<'de> for Detail {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> std::result::Result<Self, D::Error> {
-        let text = String::deserialize(deserializer)?;
-        Self::of_text(&text).map_err(serde::de::Error::custom)
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Read {
+            Text(String),
+            Carried(Carried),
+        }
+        match Read::deserialize(deserializer)? {
+            Read::Text(text) => Self::of_text(&text).map_err(serde::de::Error::custom),
+            Read::Carried(Carried { gzip, bytes }) => STANDARD
+                .decode(gzip)
+                .map(|gzip| Self::of_gzip(gzip, bytes))
+                .map_err(serde::de::Error::custom),
+        }
     }
+}
+/// A response as a job carries it: compressed as it is held, in base64, and how long its
+/// text is.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Carried {
+    gzip: String,
+    bytes: usize,
 }
 /// A day's routes as collected, before they are stored: the two lists and every
 /// itinerary, each as Amazon sent it.
@@ -198,6 +219,46 @@ pub struct Capture {
     pub summaries: Value,
     pub route_summaries: Value,
     pub itineraries: Vec<ItineraryCapture>,
+}
+impl Capture {
+    /// The capture as a job carries it to its keeper, within this process: as it serializes,
+    /// but with each itinerary's response compressed as it is held, never inflated to its text
+    /// only to be compressed again where it's read.
+    pub fn carried(self) -> Result<Value> {
+        let details: Vec<Value> = self
+            .itineraries
+            .iter()
+            .map(|itinerary| {
+                serde_json::to_value(Carried {
+                    gzip: STANDARD.encode(itinerary.detail.gzip()),
+                    bytes: itinerary.detail.bytes(),
+                })
+            })
+            .collect::<std::result::Result<_, _>>()?;
+        // Everything else as it serializes, each response left out for the one above.
+        let none = Detail::of_text("")?;
+        let listed = Self {
+            itineraries: self
+                .itineraries
+                .into_iter()
+                .map(|itinerary| ItineraryCapture {
+                    detail: none.clone(),
+                    ..itinerary
+                })
+                .collect(),
+            ..self
+        };
+        let mut carried = serde_json::to_value(listed)?;
+        for (itinerary, detail) in carried["itineraries"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .zip(details)
+        {
+            itinerary["detail"] = detail;
+        }
+        Ok(carried)
+    }
 }
 /// Only what validation reads of an itinerary: whose it is and how many stops and
 /// tasks it has, without building the rest of its tree.
@@ -252,6 +313,14 @@ impl Capture {
             total = add_capture_bytes(total, itinerary.detail.bytes())?;
         }
         Ok(())
+    }
+    /// The capture, once `validate` passes it against `request`, checked away from the threads
+    /// serving requests: the checks inflate and read every itinerary.
+    pub async fn checked(self, request: &Request) -> Result<Self> {
+        let request = request.clone();
+        tokio::task::spawn_blocking(move || self.validate(&request).map(|()| self))
+            .await
+            .map_err(|_| Error::new("routes_capture_invalid", 502))?
     }
     pub fn validate(&self, request: &Request) -> Result<()> {
         request.validate()?;

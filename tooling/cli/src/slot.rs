@@ -26,7 +26,7 @@ pub struct Kind {
     folder: &'static str,
     held: &'static str,
 }
-/// Heavy build steps, two at once on this machine's four cores.
+/// Heavy build steps, two at once.
 pub const BUILD: Kind = Kind {
     name: "build",
     slots: 2,

@@ -122,21 +122,18 @@ const COMMANDS: &[Spec] = &[
             "review take --pass <n>",
             "review record --pass <n>",
             "       --model <model>",
-            "       [--security-model <model>]",
         ],
         "A pushed change's review, a pass at a time. prepare judges its tier from the paths it \
          changes, light needing no review, and writes the pass's brief: the whole change first, \
-         with a security brief beside it for a sensitive change, then what changed since the \
-         pass before, up to three passes, with a security brief only for something sensitive in \
-         it or a fix the security review asked for. The reviewers read a checkout of the pinned \
-         head made for them in the pass's folder, so the worktree is free meanwhile; take \
-         removes it and starts the answers to their findings; record checks each is answered, pushes the fixes as pr does and writes the \
-         Review line into the PR's body. Commits after a pass that no answer accounts for \
-         need another, unless they hold documentation alone or main merged in as git merges \
-         it.",
+         then what changed since the pass before, up to three passes. The reviewer reads a \
+         checkout of the pinned head made for them in the pass's folder, so the worktree is free \
+         meanwhile; take removes it and starts the answers to their findings; record checks each \
+         is answered, pushes the fixes as pr does and writes the Review line into the PR's body. \
+         Commits after a pass that no answer accounts for need another, unless they hold \
+         documentation alone or main merged in as git merges it.",
     )
     .flags(&["--over-cap"])
-    .options(&["--pass", "--tier", "--model", "--security-model"])
+    .options(&["--pass", "--tier", "--model"])
     .arguments(1),
     spec(
         "merge",
@@ -670,7 +667,7 @@ fn run() -> Result<()> {
             let allowed: &[&str] = match action {
                 "prepare" => &["--pass", "--tier"],
                 "take" => &["--pass"],
-                "record" => &["--pass", "--model", "--security-model"],
+                "record" => &["--pass", "--model"],
                 _ => return Err("Choose review prepare, take or record.".into()),
             };
             if let Some(option) = line
@@ -701,13 +698,9 @@ fn run() -> Result<()> {
                 _ => review::record(
                     &root,
                     pass,
-                    &review::Models {
-                        model: line
-                            .option("--model")
-                            .filter(|model| !model.is_empty())
-                            .ok_or("review record needs --model <model>.")?,
-                        security: line.option("--security-model"),
-                    },
+                    line.option("--model")
+                        .filter(|model| !model.is_empty())
+                        .ok_or("review record needs --model <model>.")?,
                     &std::env::vars().collect(),
                     &Native,
                 ),
