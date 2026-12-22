@@ -324,19 +324,9 @@ test('its schedule is set on Collectors: saved together, switched off, stale edi
   await page.goBack();
   await expect(ask).toBeVisible();
   await expect(page).toHaveURL(settings);
-  // Staying keeps the page, and the browser's history as it was: Forward still leads on, asking.
+  // Escape doesn't get past the question.
   await page.keyboard.press('Escape');
-  await expect(ask).toHaveCount(0);
-  // Signing out asks first too, and staying keeps the session.
-  await page.locator('.account-menu summary').click();
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(ask).toBeVisible();
-  await ask.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(ask).toHaveCount(0);
-  await expect(page).toHaveURL(settings);
-  await page.goForward();
-  await expect(ask).toBeVisible();
-  await expect(page).toHaveURL(settings);
   await ask.getByRole('button', { name: 'Discard changes' }).click();
   await expect(page).toHaveURL(/\/dvic$/);
   const collected = page.waitForResponse(
@@ -348,6 +338,23 @@ test('its schedule is set on Collectors: saved together, switched off, stale edi
   await expect(page.getByRole('button', { name: 'Sync now', exact: true })).toBeEnabled({
     timeout: 15000,
   });
+  // Going forward asks first too, and so does signing out.
+  await page.goForward();
+  await expect(page).toHaveURL(settings);
+  await draft();
+  await page.goForward();
+  await expect(ask).toBeVisible();
+  await expect(page).toHaveURL(settings);
+  await ask.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(page).toHaveURL(/\/dvic$/);
+  await page.goBack();
+  await expect(page).toHaveURL(settings);
+  await draft();
+  await page.locator('.account-menu summary').click();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(ask).toBeVisible();
+  await ask.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
 });
 
 test('a run started elsewhere shows on an open DVIC page as soon as it finishes', async ({

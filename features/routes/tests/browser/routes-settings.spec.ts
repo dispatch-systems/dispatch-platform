@@ -49,7 +49,7 @@ test('Settings draws route data from its declaration, and a window that deletes 
   await days.fill('10');
   await expect(save).toBeDisabled();
   // Unsaved, the page asks before it moves on, as closing the tab does; an edit that can't be
-  // saved is discarded, or kept by staying.
+  // saved can only be discarded.
   expect(
     await page.evaluate(
       () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
@@ -63,10 +63,15 @@ test('Settings draws route data from its declaration, and a window that deletes 
     .click();
   const ask = page.getByRole('dialog', { name: 'Save changes?' });
   await expect(ask.getByRole('button', { name: 'Save changes' })).toBeDisabled();
-  await ask.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(ask).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(ask).toBeVisible();
   await expect(page).toHaveURL(/\/settings\?tab=data$/);
-  await expect(days).toHaveValue('10');
+  await ask.getByRole('button', { name: 'Discard changes', exact: true }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(page).not.toHaveURL(/\/settings/);
+  await page.goBack();
+  await expect(keep).toHaveValue('none');
+  await keep.selectOption('custom');
   await days.fill('120');
   await expect(save).toBeEnabled();
   // Thirty days passes the stored day: the server's words ask before anything is kept.
