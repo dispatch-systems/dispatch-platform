@@ -210,3 +210,29 @@ colors, with shapes in high contrast. Words and answers stay off the card.
 indices as JSON, plus final points) and `games_categories_players` (standing and shared
 name). The same Games permission, completion streaks, period and DSP choices, ranking
 and deletion rules apply as for Vault.
+
+## Slice
+
+Five shapes a day, the same at every DSP, each cut in two with one straight line. The rounds
+ask for a half, a half, a third, a quarter and a fifth. The smaller piece counts, whichever
+side it is on: a round earns 100 points less 8 for each percent it is from the goal, never
+under zero. Five cuts earn their sum and extend the streak. An unfinished day can be resumed
+until midnight Pacific.
+
+- A finger swipes across the shape. A mouse clicks where the cut starts and then where it
+  ends, or drags. Escape or a click back on the start takes the start away. A line that
+  misses the shape, or takes off less than half a percent, costs nothing.
+- Under `/api/dsp/games/slice/`, `GET today` gives the cuts made and the next shape, never one
+  after it. `POST cut` takes the line as two points, with the day and turn it was made on to
+  reject a stale board. `GET leaderboard` takes the same period and scope as Wordy's.
+- The page draws a cut and its points at once and sends only the line. The server works out
+  the points it keeps (`backend/slice/cut.rs`) and the page's come from the same sums
+  (`frontend/frames/slice/cut.ts`). `tests/fixtures/slice-cuts.json` holds both to one set of
+  answers. A cut that couldn't be saved stays on the board to send again.
+- `backend/slice/shapes.rs` draws the day's shapes from the server's key and the date, later
+  ones with more corners and deeper dents, straight edges and curves by turns. The first
+  opener's are kept, numbered, in `games_slice_days`, so a change to how they are drawn never
+  touches a day already played. `games_slice_plays` keeps each player's lines and points and
+  `games_slice_players` their standing. Ranking, streaks and deletion work as in Huey.
+- The share card has the puzzle number, scores, streak and how much each cut took off. It
+  never shows a shape.

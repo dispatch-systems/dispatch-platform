@@ -1,8 +1,9 @@
-import { Check, Flag, Star } from 'lucide-react';
+import { Check, Flag } from 'lucide-react';
 import { useState } from 'react';
 import type { Huey } from '../../../api/generated/Huey.js';
 import type { HueyRound } from '../../../api/generated/HueyRound.js';
 import { type GameServer, startGame } from '../../game/index.js';
+import { Progress } from '../../game/Rounds.js';
 import { Picker } from './Picker.js';
 import { Results } from './Results.js';
 import { usePalette } from './usePalette.js';
@@ -77,37 +78,17 @@ function Palette({
   }
   const last = revealed ? rounds.at(-1) : undefined;
   const number = rounds.length + (last ? 0 : 1);
-  const total = rounds.reduce((sum, r) => sum + r.points, 0);
   return (
     <>
       {result && !last ? (
-        <Results
-          day={day}
-          result={result}
-          server={server}
-          total={total}
-          reportButton={reportButton}
-        />
+        <Results day={day} result={result} server={server} reportButton={reportButton} />
       ) : (
         <div className="board">
-          <div className="progress">
-            <div>
-              Round {number} <span>/ 5</span>
-            </div>
-            <div className="steps" aria-hidden="true">
-              {Array.from({ length: 5 }, (_, i) => (
-                <i
-                  key={i}
-                  className={i === number - 1 ? 'current' : ''}
-                  style={{ backgroundColor: rounds[i] ? '#' + rounds[i].target : undefined }}
-                />
-              ))}
-            </div>
-            <div className="points">
-              <Star size={17} aria-hidden="true" />
-              {total} <span>pts</span>
-            </div>
-          </div>
+          <Progress
+            round={number}
+            total={rounds.reduce((sum, r) => sum + r.points, 0)}
+            fills={rounds.map((round) => '#' + round.target)}
+          />
           {last ? (
             <div className="comparison">
               <Comparison round={last} last={!name} next={next} />

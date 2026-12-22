@@ -1,0 +1,173 @@
+/* The line above a round, and what a day of five rounds came to. */
+.rounds-progress,
+.rounds-progress .points,
+.rounds-progress .steps {
+  display: flex;
+  align-items: center;
+}
+.rounds-progress {
+  justify-content: space-between;
+  gap: 16px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+}
+.rounds-progress span {
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+.rounds-progress .points {
+  gap: 6px;
+}
+.rounds-progress .points svg {
+  fill: #ffca45;
+  color: #cc8500;
+}
+.rounds-progress .steps {
+  flex: 1;
+  max-width: 300px;
+  gap: 7px;
+}
+.rounds-progress .steps i {
+  flex: 1;
+  height: 10px;
+  border-radius: 4px;
+  background: var(--muted);
+  box-shadow: inset 0 0 0 1px #00000008;
+}
+.rounds-progress .current {
+  outline: 1.5px solid var(--foreground);
+  outline-offset: 2px;
+}
+@media (max-width: 590px) {
+  .rounds-progress {
+    gap: 10px;
+    font-size: 13px;
+  }
+  .rounds-progress .steps {
+    gap: 5px;
+  }
+  .rounds-progress .steps i {
+    height: 8px;
+  }
+}
+
+.rounds-summary {
+  text-align: center;
+}
+.rounds-summary .stats,
+.rounds-summary .buttons {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.rounds-summary .done,
+.rounds-summary .stats b {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.rounds-summary .done {
+  font-size: 16px;
+  font-weight: 620;
+}
+.rounds-summary .done svg {
+  color: var(--success);
+}
+.rounds-summary .score {
+  margin: 15px 0 24px;
+  font-size: clamp(44px, 7vw, 64px);
+  font-weight: 740;
+  letter-spacing: -2px;
+  line-height: 1;
+}
+.rounds-summary small {
+  color: var(--muted-foreground);
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: -0.4px;
+}
+.rounds-summary .stats {
+  gap: 0;
+  padding: 15px 0;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.rounds-summary .stats > * {
+  display: block;
+  flex: 1;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 490;
+}
+.rounds-summary .stats > * + * {
+  border-left: 1px solid var(--border);
+}
+.rounds-summary .stats b {
+  min-height: 26px;
+  margin-bottom: 3px;
+  color: var(--foreground);
+  font-size: 19px;
+  font-weight: 670;
+  letter-spacing: -0.5px;
+}
+.rounds-summary .stats .unranked {
+  font-size: 14px;
+  gap: 1px;
+}
+.rounds-summary .stats div:first-child svg {
+  color: var(--primary);
+}
+.rounds-summary .stats div + div svg {
+  color: #e86f2a;
+}
+.rounds-summary .stats button svg:first-child {
+  flex: none;
+  color: var(--warning);
+}
+.rounds-summary .stats button:hover b {
+  color: var(--primary);
+}
+.rounds-summary .buttons {
+  margin: 18px 0;
+}
+.rounds-summary .buttons [type='button'] {
+  flex: 1;
+  min-height: 46px;
+  padding-inline: 5px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+@media (max-width: 820px) {
+  .rounds-summary .score {
+    margin: 8px 0 14px;
+    font-size: 46px;
+  }
+  .rounds-summary .buttons {
+    margin: 13px 0;
+  }
+  .rounds-summary .stats {
+    padding: 12px 0;
+  }
+  .rounds-summary .stats b {
+    font-size: 17px;
+  }
+}
+@media (max-width: 370px) {
+  .rounds-summary .buttons [type='button'] {
+    font-size: 13px;
+    gap: 4px;
+  }
+  .rounds-summary .stats b {
+    gap: 3px;
+    font-size: 15px;
+  }
+  .rounds-summary .stats b.unranked {
+    font-size: 12px;
+  }
+}

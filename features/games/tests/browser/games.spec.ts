@@ -835,3 +835,112 @@ test('Categories reveals the last two groups and downloads a spoiler-free result
   await expect(share.getByRole('img')).toHaveAccessibleName(/●●●●/);
   await expect(share.getByRole('button', { name: 'Save image' })).toBeEnabled();
 });
+
+test.describe('Slice', () => {
+  test.use({ hasTouch: true });
+  test('cuts with two clicks or a swipe, never with a tap or a cancelled one, and keeps a cut it could not save', async ({
+    page,
+  }) => {
+    await login(page);
+    await openDsp(page, 'Northline Logistics');
+    await page.getByRole('link', { name: 'Games', exact: true }).click();
+    await page.getByRole('button', { name: 'Slice' }).click();
+    await expect(page.getByRole('dialog', { name: 'How to play' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    const game = page.frameLocator('iframe[title="Slice"]');
+    const board = game.getByRole('img', { name: /^Cut/ });
+    const [start, line] = [board.locator('circle'), board.locator('line')];
+    const next = game.getByRole('button', { name: 'Next shape' });
+    const at = async (x: number, y: number) => {
+      const box = (await board.boundingBox())!;
+      return { x: box.x + box.width * x, y: box.y + box.height * y };
+    };
+    const mouse = async (x: number, y: number) => {
+      const point = await at(x, y);
+      await page.mouse.move(point.x, point.y);
+    };
+    const click = async (x: number, y: number) => {
+      await mouse(x, y);
+      await page.mouse.down();
+      await page.mouse.up();
+    };
+    const cdp = await page.context().newCDPSession(page);
+    const touch = async (
+      type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel',
+      x = 0,
+      y = 0,
+    ) => {
+      const touchPoints = type.endsWith('Start') || type.endsWith('Move') ? [await at(x, y)] : [];
+      await cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+    };
+    await expect(board).toBeVisible();
+
+    // A start can be taken back, and a line beside the shape costs nothing.
+    await click(0.02, 0.5);
+    await expect(start).toBeVisible();
+    await mouse(0.9, 0.5);
+    await expect(line).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(start).toBeHidden();
+    await click(0.02, 0.5);
+    await click(0.02, 0.5);
+    await expect(start).toBeHidden();
+    await click(0.02, 0.01);
+    await click(0.98, 0.01);
+    await expect(start).toBeHidden();
+    await touch('touchStart', 0.5, 0.5);
+    await touch('touchEnd');
+    await touch('touchStart', 0.02, 0.5);
+    await touch('touchMove', 0.9, 0.5);
+    await expect(line).toBeVisible();
+    await touch('touchCancel');
+    await expect(line).toBeHidden();
+    await expect(game.getByText('Round 1')).toBeVisible();
+    await expect(next).toBeHidden();
+
+    // The first request never arrives, and the second is kept but its answer is lost.
+    let posts = 0;
+    await page.route(
+      '**/slice/cut',
+      async (route) => {
+        if (++posts === 2) expect((await route.fetch()).ok()).toBe(true);
+        await route.abort();
+      },
+      { times: 2 },
+    );
+    await click(0.02, 0.5);
+    await click(0.98, 0.5);
+    await expect(game.getByRole('alert')).toBeVisible();
+    const points = await game.getByRole('status').textContent();
+    await game.getByRole('button', { name: 'Retry' }).click();
+    await expect(next).toBeVisible();
+    await expect(game.getByRole('status')).toHaveText(points!);
+    await next.click();
+
+    await expect(game.getByText('Round 2')).toBeVisible();
+    await touch('touchStart', 0.5, 0.02);
+    await touch('touchMove', 0.5, 0.9);
+    await touch('touchEnd');
+    for (let round = 3; round <= 5; round++) {
+      await next.click();
+      await expect(game.getByText(`Round ${round}`)).toBeVisible();
+      await click(0.02, 0.5);
+      await click(0.98, 0.5);
+    }
+    await game.getByRole('button', { name: 'View results' }).click();
+
+    await expect(
+      game.getByRole('button', { name: `Round 1, Half, ${points!.split(' ')[0]}` }),
+    ).toBeVisible();
+    await game.getByRole('button', { name: 'Share result' }).click();
+    const share = page.getByRole('dialog', { name: 'Share result' });
+    await expect(share.getByRole('img')).toHaveAccessibleName(
+      /^✂️ Slice #\d+ · \d+\/500 \d+ · \d+ · \d+ · \d+ · \d+ 🏆 Best \d+ · 🔥 1 day$/,
+    );
+    const download = page.waitForEvent('download');
+    await share.getByRole('button', { name: 'Save image' }).click();
+    expect((await download).suggestedFilename()).toMatch(/^Slice-\d+\.png$/);
+    await page.reload();
+    await expect(game.getByRole('button', { name: /^Round 5, Fifth/ })).toBeVisible();
+  });
+});

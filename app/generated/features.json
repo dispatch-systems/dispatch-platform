@@ -1002,7 +1002,10 @@
         "GET /api/dsp/games/categories/today",
         "POST /api/dsp/games/categories/guess",
         "GET /api/dsp/games/categories/stats",
-        "GET /api/dsp/games/categories/leaderboard"
+        "GET /api/dsp/games/categories/leaderboard",
+        "GET /api/dsp/games/slice/today",
+        "POST /api/dsp/games/slice/cut",
+        "GET /api/dsp/games/slice/leaderboard"
       ],
       "exposes": [],
       "env": [],
@@ -1022,6 +1025,9 @@
         "games_huey_players",
         "games_huey_plays",
         "games_huey_reports",
+        "games_slice_days",
+        "games_slice_players",
+        "games_slice_plays",
         "games_vault_days",
         "games_vault_players",
         "games_vault_plays",

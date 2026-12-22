@@ -13,6 +13,7 @@ pub(crate) enum Game {
     Huey,
     Vault,
     Categories,
+    Slice,
 }
 
 impl Game {
@@ -22,6 +23,7 @@ impl Game {
             Self::Categories => ("games_categories_plays", "games_categories_players"),
             Self::Vault => ("games_vault_plays", "games_vault_players"),
             Self::Huey => ("games_huey_plays", "games_huey_players"),
+            Self::Slice => ("games_slice_plays", "games_slice_players"),
         }
     }
 }
@@ -96,7 +98,7 @@ SELECT played, points, coalesce(max(length),0) AS best_streak,
 FROM games_wordy_players LEFT JOIN runs ON true
 WHERE dsp_id=?1 AND user_id=?2 GROUP BY dsp_id,user_id";
 
-/// Huey, Vault and Categories store completion streaks, including zero-point finishes.
+/// Every game since Wordy stores completion streaks, including zero-point finishes.
 const STORED_STREAK: &str = "CASE WHEN solved_on>=?3 THEN streak ELSE 0 END";
 
 impl Game {
@@ -188,7 +190,7 @@ impl Game {
     ) -> Result<GameStanding> {
         let sql = match self {
             Self::Wordy => WORDY_STANDING,
-            Self::Huey | Self::Vault | Self::Categories => &format!(
+            Self::Huey | Self::Vault | Self::Categories | Self::Slice => &format!(
                 "SELECT played, points, best_streak, {STORED_STREAK} AS streak \
                  FROM {} WHERE dsp_id=?1 AND user_id=?2",
                 self.tables().1
@@ -207,7 +209,7 @@ impl Game {
         let (plays, players) = self.tables();
         let streak = match self {
             Self::Wordy => WORDY_STREAK,
-            Self::Huey | Self::Vault | Self::Categories => STORED_STREAK,
+            Self::Huey | Self::Vault | Self::Categories | Self::Slice => STORED_STREAK,
         };
         let scored = match ranking.days {
             None => format!(
@@ -306,7 +308,8 @@ fn reconcile_removals(game: Game, store: &Store, players: &[(String, String)]) -
     Ok(())
 }
 
-/// Huey, Vault and Categories cascade from the DSP row even on an older release. Wordy predates that constraint.
+/// Every game since Wordy cascades from the DSP row, even on an older release. Wordy predates
+/// that constraint.
 pub(crate) fn forget_dsp(store: &Store, dsp: &str) -> Result<()> {
     let (plays, players) = Game::Wordy.tables();
     for table in [plays, players] {
@@ -322,5 +325,6 @@ pub(crate) fn forget_member(store: &Store, dsp: &str, user: &str) -> Result<()> 
     Game::Wordy.forget_player(store, dsp, user)?;
     Game::Huey.forget_player(store, dsp, user)?;
     Game::Vault.forget_player(store, dsp, user)?;
-    Game::Categories.forget_player(store, dsp, user)
+    Game::Categories.forget_player(store, dsp, user)?;
+    Game::Slice.forget_player(store, dsp, user)
 }

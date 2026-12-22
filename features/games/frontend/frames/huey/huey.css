@@ -18,48 +18,17 @@
   min-width: min(100%, 520px);
   margin: auto;
 }
-.huey .progress,
-.huey .points,
-.huey .steps,
 .huey .light {
   display: flex;
   align-items: center;
 }
-.huey .progress {
-  justify-content: space-between;
-  font-weight: 620;
-  font-variant-numeric: tabular-nums;
-  gap: 16px;
+.huey .rounds-progress {
   margin-bottom: clamp(22px, 5vh, 48px);
 }
-.huey .progress span,
 .huey small,
 .huey code {
   color: var(--muted-foreground);
   font-weight: 500;
-}
-.huey .points {
-  gap: 6px;
-}
-.huey .points svg {
-  fill: #ffca45;
-  color: #cc8500;
-}
-.huey .steps {
-  flex: 1;
-  max-width: 300px;
-  gap: 7px;
-}
-.huey .steps i {
-  background: var(--muted);
-  flex: 1;
-  height: 10px;
-  border-radius: 4px;
-  box-shadow: inset 0 0 0 1px #00000008;
-}
-.huey .current {
-  outline: 1.5px solid var(--foreground);
-  outline-offset: 2px;
 }
 
 .huey .mix {
@@ -289,7 +258,7 @@
 .huey .pair > div + div .sample {
   border-radius: 0 10px 10px 0;
 }
-.huey .score {
+.huey .comparison .score {
   font-size: clamp(44px, 7vw, 64px);
   font-weight: 740;
   letter-spacing: -2px;
@@ -308,16 +277,8 @@
     width: min(100%, 370px);
     min-width: 0;
   }
-  .huey .progress {
-    gap: 10px;
-    font-size: 13px;
+  .huey .rounds-progress {
     margin-bottom: clamp(14px, 3vh, 24px);
-  }
-  .huey .steps {
-    gap: 5px;
-  }
-  .huey .steps i {
-    height: 8px;
   }
   .huey .mix {
     display: flex;

@@ -10,6 +10,7 @@ pub(crate) mod daily;
 pub(crate) mod demo;
 pub(crate) mod huey;
 pub(crate) mod introduced;
+pub(crate) mod slice;
 pub(crate) mod vault;
 pub(crate) mod wordy;
 
@@ -19,7 +20,13 @@ use dispatch_core::server::{cache::DataDomain, http::Frame};
 pub const DOMAIN: DataDomain = DataDomain::new("games");
 
 /// Every game, in the library's order.
-pub const GAMES: &[Frame] = &[wordy::GAME, huey::GAME, vault::GAME, categories::GAME];
+pub const GAMES: &[Frame] = &[
+    wordy::GAME,
+    huey::GAME,
+    vault::GAME,
+    categories::GAME,
+    slice::GAME,
+];
 
 /// Remove both the DSP-local guide record and the platform-wide game history.
 pub(crate) fn forget_member(

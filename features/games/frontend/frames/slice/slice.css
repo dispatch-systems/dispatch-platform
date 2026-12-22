@@ -1,0 +1,147 @@
+/* The shape beside what is asked of it, below it when there is room for only one column. */
+@import './pieces.css';
+
+.slice {
+  height: 100%;
+  display: grid;
+  align-items: safe center;
+  overflow: auto;
+  padding: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.slice .round {
+  --board: min(50vw, 100vh - 90px, 540px);
+  display: grid;
+  grid-template:
+    'progress progress' auto
+    'board ask' 1fr
+    'board foot' 1.25fr / var(--board) 300px;
+  gap: 0 clamp(36px, 6vw, 84px);
+  justify-content: center;
+  margin: auto;
+}
+.slice .rounds-progress {
+  grid-area: progress;
+  margin-bottom: clamp(10px, 3vh, 28px);
+}
+.slice h2 {
+  font-size: 30px;
+  font-weight: 710;
+  line-height: 1.16;
+  letter-spacing: -0.8px;
+}
+.slice .round h2 {
+  grid-area: ask;
+  align-self: end;
+  margin-bottom: 26px;
+}
+.slice .board {
+  grid-area: board;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: visible;
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+}
+.slice .board[data-cut='true'] {
+  cursor: default;
+}
+.slice .foot {
+  grid-area: foot;
+  display: grid;
+  align-content: start;
+  gap: 24px;
+}
+.slice .bar {
+  position: relative;
+  height: 14px;
+  border-radius: 5px;
+  background: var(--muted);
+}
+.slice .bar[data-cut='true'] {
+  background: #ff7560;
+}
+.slice .bar i {
+  display: block;
+  height: 100%;
+  border-radius: 5px 0 0 5px;
+  background: #23bcb0;
+  transition: width 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.slice .bar b {
+  position: absolute;
+  top: -5px;
+  bottom: -5px;
+  width: 3px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: var(--foreground);
+  box-shadow: 0 0 0 2px var(--background);
+}
+.slice .reading {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 11px;
+  color: var(--muted-foreground);
+  font-weight: 520;
+}
+.slice .reading strong {
+  color: var(--foreground);
+  font-weight: 650;
+}
+.slice .outcome {
+  display: grid;
+  gap: 20px;
+}
+.slice .outcome .score {
+  font-size: 60px;
+  font-weight: 740;
+  letter-spacing: -2px;
+  line-height: 1;
+}
+.slice .outcome small {
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: -0.4px;
+  color: var(--muted-foreground);
+}
+.slice .outcome button {
+  min-height: 48px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.slice [role='alert'] {
+  margin-bottom: -8px;
+  color: var(--destructive);
+}
+@media (max-width: 700px) {
+  .slice .round {
+    --board: min(100%, 100vh - 285px, 420px);
+    grid-template: 'progress' auto 'ask' auto 'board' auto 'foot' 190px / minmax(0, 1fr);
+    width: 100%;
+    max-width: 420px;
+  }
+  .slice .rounds-progress {
+    margin-bottom: 18px;
+  }
+  .slice .round h2 {
+    margin: 0;
+    font-size: 24px;
+    text-align: center;
+  }
+  .slice .round .board {
+    width: var(--board);
+    justify-self: center;
+  }
+  .slice .foot,
+  .slice .outcome {
+    gap: 14px;
+  }
+  .slice .outcome {
+    text-align: center;
+  }
+  .slice .outcome .score {
+    font-size: 46px;
+  }
+}
