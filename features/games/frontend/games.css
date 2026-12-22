@@ -24,10 +24,72 @@
   font-size: 15px;
   font-weight: 600;
 }
+/* An open game's heading. The way back is a link above the title, in the page's own margin, so
+   the game keeps its height. */
+.games-heading {
+  position: relative;
+}
+.games-back {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+}
 .games-actions {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+/* On a narrow screen it is one bar where the app's own was (layout.css): the way back, the
+   title in the middle, and the menu. */
+@media (width <= 980px) {
+  .games-heading {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 8px;
+    min-height: var(--bar-height);
+    margin-bottom: 8px;
+  }
+  .games-heading h1 {
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.3px;
+    white-space: nowrap;
+  }
+  .games-heading .games-back {
+    position: static;
+    justify-self: start;
+    min-height: 44px;
+  }
+  .games-menu {
+    justify-self: end;
+    margin-right: -10px;
+  }
+  .games-menu summary {
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius);
+  }
+  .games-menu [open] summary {
+    background: var(--accent);
+  }
+  /* While the menu is open its button lies over the whole window, under the menu, so any press
+     closes it, and one on the game does nothing more. */
+  .games-menu [open] summary::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: 49;
+  }
+  .games-menu .account-popover button {
+    gap: 12px;
+    min-height: 44px;
+    font-size: 15px;
+  }
+  .games-menu .account-popover svg {
+    width: 18px;
+    height: 18px;
+  }
 }
 .games-frame {
   flex: 1;
@@ -35,31 +97,7 @@
   min-height: 0;
   border: 0;
 }
-@media (max-width: 590px) {
-  .games-actions button span {
-    display: none;
-  }
-  .games-actions button {
-    padding: 8px 10px;
-  }
-}
-
-@media (max-width: 400px) {
-  .games-actions {
-    gap: 4px;
-  }
-  .games-actions button {
-    padding-inline: 8px;
-    gap: 4px;
-  }
-}
-@media (max-width: 350px) {
-  .games-actions button {
-    padding-inline: 5px;
-  }
-}
-
-:is(.games-actions, .wordy-guide) button[aria-pressed='true'] {
+:is(.games-actions, .games-menu, .wordy-guide) button[aria-pressed='true'] {
   background: var(--selection);
   color: var(--primary);
   border-color: currentColor;
@@ -80,26 +118,13 @@
   overflow-wrap: anywhere;
 }
 
-.games-actions[data-game='wordy'] button:has(span) svg {
+/* High contrast is its icon alone beside the others, and Wordy's others are words alone. */
+.games-actions button[aria-pressed] span,
+.games-actions[data-game='wordy'] button:not([aria-pressed]) svg {
   display: none;
-}
-.games-actions[data-game='wordy'] button span {
-  display: inline;
 }
 .games-actions[data-game='wordy'] button[aria-pressed] {
   padding-inline: 10px;
-}
-@media (max-width: 410px) {
-  .games-actions[data-game='wordy'] button {
-    font-size: 13px;
-    gap: 4px;
-  }
-}
-@media (max-width: 355px) {
-  .games-actions[data-game='wordy'] button {
-    font-size: 12px;
-    padding-inline: 5px;
-  }
 }
 .games-puzzle {
   color: var(--muted-foreground);
@@ -135,34 +160,5 @@
     flex-basis: calc(50% - 5px);
     font-size: 13px;
     gap: 5px;
-  }
-}
-
-@media (max-width: 600px) {
-  .games-actions:is([data-game='vault'], [data-game='categories']) {
-    gap: 2px;
-  }
-  .games-actions:is([data-game='vault'], [data-game='categories']) button {
-    min-height: 34px;
-    width: 34px;
-    padding: 0;
-    border: 0;
-  }
-  .games-actions:is([data-game='vault'], [data-game='categories']) span {
-    display: none;
-  }
-}
-@media (max-width: 840px) {
-  .games-actions[data-game='categories'] button span {
-    display: none;
-  }
-  .games-actions[data-game='categories'] button {
-    padding-inline: 8px;
-  }
-}
-@media (max-width: 370px) {
-  .games-actions[data-game='categories'] button {
-    width: 27px;
-    padding: 0;
   }
 }
