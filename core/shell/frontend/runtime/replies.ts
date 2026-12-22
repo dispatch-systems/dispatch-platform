@@ -1,10 +1,9 @@
 import { checkReply, type Method, type ReplyContext } from '../../../foundation/api/runtime.js';
 import { replies as accounts } from '../../../accounts/api/runtime.js';
-import { replies as collection } from '../../../collection/api/runtime.js';
 import { replies as settings } from '../../../settings/api/runtime.js';
 import { loadReplyChecks } from './slots.js';
 
-const core = [accounts, collection, settings];
+const core = [accounts, settings];
 
 /**
  * A reply, checked by core's validators for its route or else by those an installed owner gives
