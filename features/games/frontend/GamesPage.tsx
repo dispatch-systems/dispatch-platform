@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import type { DspView } from '../../../core/accounts/api/index.js';
 import {
   pushHashQuery,
@@ -11,7 +11,8 @@ import type { Game } from '../api/generated/Game.js';
 import './games.css';
 
 // Defer frame controls, guides and results until a game opens.
-const Playing = lazy(() => import('./Playing.js'));
+const loadPlaying = () => import('./Playing.js');
+const Playing = lazy(loadPlaying);
 
 // Each game's cover is the `cover.svg` in its folder.
 const covers = import.meta.glob<string>('./frames/*/cover.svg', { eager: true, import: 'default' });
@@ -23,6 +24,8 @@ const opened = (query: URLSearchParams) => query.get('game') ?? '';
 export function GamesPage(_: { view: DspView }) {
   const { data, error, refresh } = useGamesLibrary();
   const [open, setOpen] = useHashQuery(opened);
+  // It loads beside the library, so the first game opened doesn't wait for it.
+  useEffect(() => void loadPlaying().catch(() => undefined), []);
   const game = data?.games.find((each) => each.id === open);
   if (game)
     return (

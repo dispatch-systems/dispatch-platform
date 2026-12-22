@@ -322,12 +322,12 @@ async function openWordy(page: Page) {
 test('Wordy retries an unreadable board and recovers a saved guess whose reply was lost', async ({
   page,
 }) => {
-  await page.route(
-    '**/wordy/today',
-    (route) => route.fulfill({ contentType: 'text/html', body: '<html></html>' }),
-    { times: 1 },
+  await page.route('**/wordy/today', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<html></html>' }),
   );
   const game = await openWordy(page);
+  await expect(game.getByRole('button', { name: 'Retry loading' })).toBeVisible();
+  await page.unroute('**/wordy/today');
   await game.getByRole('button', { name: 'Retry loading' }).click();
   let writes = 0;
   await page.route('**/wordy/guess', async (route) => {
@@ -423,6 +423,57 @@ test("Today's players read just before midnight are not shown as the next day's"
   await board.getByRole('button', { name: 'Today' }).click();
   await expect(board.getByText('No games yet')).toBeVisible();
   await expect(board.getByText('Yesterday P.')).toHaveCount(0);
+});
+
+/** Opens Wordy, holding its own page back until it is let go, and waits for `asked` meanwhile. */
+async function openWordyLate<T>(page: Page, asked: () => Promise<T>) {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/games/frames/wordy', async (route) => {
+    await released;
+    await route.continue();
+  });
+  const early = asked();
+  const game = await openWordy(page);
+  await early;
+  return { game, release };
+}
+
+test('a game whose page comes after Pacific midnight opens on the new day', async ({ page }) => {
+  await page.clock.install({ time: new Date('2030-03-11T06:59:00Z') });
+  let next = false;
+  await page.route('**/wordy/today', (route) =>
+    route.fulfill({
+      json: {
+        day: next ? '2030-03-11' : '2030-03-10',
+        number: next ? 129 : 128,
+        resetsAt: Date.parse(next ? '2030-03-12T07:00:00Z' : '2030-03-11T07:00:00Z'),
+        result: null,
+        limit: 6,
+        guesses: [],
+        outcome: 'playing',
+        answer: null,
+      } satisfies Wordy,
+    }),
+  );
+  const { release } = await openWordyLate(page, () => page.waitForResponse('**/wordy/today'));
+  next = true;
+  await page.clock.fastForward(60_000);
+  release();
+  await expect(page.getByRole('heading', { name: /^Wordy #/ })).toHaveText('Wordy #129');
+});
+
+test('a game asks again for a day that could not be read before its page came', async ({
+  page,
+}) => {
+  await page.route('**/wordy/today', (route) => route.abort(), { times: 1 });
+  const { game, release } = await openWordyLate(page, () =>
+    page.waitForEvent('requestfailed', (request) => request.url().endsWith('/wordy/today')),
+  );
+  release();
+  await expect(game.getByRole('img', { name: 'empty' })).toHaveCount(30);
 });
 
 test('an open leaderboard picks up a guess that was still on its way', async ({ page }) => {
