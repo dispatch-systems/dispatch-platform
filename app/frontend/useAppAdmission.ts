@@ -109,6 +109,8 @@ export function useAppAdmission(
         if (!current()) return;
         credentials(next.csrf);
         setView(undefined);
+        // Its DSP opens once the session shows, which nothing drawn meanwhile may take for a failure.
+        setSwitching(Boolean(parseHash(window.location.hash).dspId));
         setSession(next);
         if (
           !next.user.platformOwner &&
