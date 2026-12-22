@@ -14,7 +14,12 @@ export type DspView = { custom?: CustomFeatures, dsp: Dsp,
  * Who the session acts as here: whose name what they do carries, and who a page means
  * by "you".
  */
-acting: PublicUser, role: RoleSummary,
+acting: PublicUser,
+/**
+ * The name of the role the person a platform owner is linked to holds here, sent only to
+ * that platform owner: `role` is the access they have.
+ */
+actingRole?: string, role: RoleSummary,
 /**
  * What the role may do, within the DSP's features.
  */

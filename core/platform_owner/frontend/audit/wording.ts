@@ -106,7 +106,7 @@ const phrases: AuditPhrases = {
   ],
   'dsp.owner_view_opened': (e) => [
     'opened ',
-    ...(support(e) ? ['this DSP'] : [dsp(e)]),
+    dsp(e),
     ...(e.detail ? [' as ', strong(e.detail)] : []),
   ],
   'dsp.support_visibility_changed': (e) => [

@@ -243,6 +243,7 @@ pub enum PreferenceSaved {
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "core/accounts/api/generated/"))]
+#[serde(rename_all = "camelCase")]
 pub struct DspView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -251,6 +252,11 @@ pub struct DspView {
     /// Who the session acts as here: whose name what they do carries, and who a page means
     /// by "you".
     pub acting: PublicUser,
+    /// The name of the role the person a platform owner is linked to holds here, sent only to
+    /// that platform owner: `role` is the access they have.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub acting_role: Option<String>,
     pub role: RoleSummary,
     /// What the role may do, within the DSP's features.
     pub permissions: Vec<String>,

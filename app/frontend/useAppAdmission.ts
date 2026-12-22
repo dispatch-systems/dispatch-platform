@@ -259,8 +259,9 @@ export function useAppAdmission(
     if (route && listed(route, access)) rememberDestination(dspId, page as DspRouteId);
   }, [view, dspId, page, session]);
   useBrowserUpdate(Boolean(session) && (!dspId || Boolean(view)) && !switching);
-  // A platform owner looking into a DSP is never shown to its team.
-  usePresence(session?.user.platformOwner ? undefined : view?.token);
+  // A platform owner looking into a DSP is never shown to its team, but as the person there
+  // their account is linked to.
+  usePresence(view?.acting.platformOwner ? undefined : view?.token);
   const reopen = useCallback(async () => {
     if (
       !session ||

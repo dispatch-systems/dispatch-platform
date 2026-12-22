@@ -556,7 +556,7 @@ fn a_newer_releases_schedule_and_job_wait_untouched_for_it() {
     assert!(db.claim_job("worker", |_, _| true).unwrap().is_none());
     db.enqueue_for(
         &id,
-        Some("usr_sync"),
+        Some("usr_sync".into()),
         "manual",
         paycom::PROVIDER,
         &json!({}),

@@ -242,7 +242,31 @@ impl Context {
             .any(|wanted| wanted == crate::tenancy::roles::ACCESS || self.can(wanted))
     }
 }
+/// Who asked for what outlives the request asking: a job, or an invitation.
+#[derive(Clone, Copy)]
+pub struct Asker<'a> {
+    /// The id of who was acting, whose it is.
+    pub id: &'a str,
+    /// The platform owner who asked as the DSP's person their account is linked to: it has
+    /// their access. Nobody for what that person asked for themselves, signed in to the DSP.
+    pub platform_owner: Option<&'a str>,
+}
+impl<'a> From<&'a str> for Asker<'a> {
+    fn from(id: &'a str) -> Self {
+        Self {
+            id,
+            platform_owner: None,
+        }
+    }
+}
 impl Context {
+    /// Who asks, for what is checked again after the request.
+    pub fn asker(&self) -> Asker<'_> {
+        Asker {
+            id: self.actor(),
+            platform_owner: self.linked().then_some(self.auth.user.id.as_str()),
+        }
+    }
     /// The id of who is acting, for the audit log and whatever else names them.
     pub fn actor(&self) -> &str {
         &self.acting.id

@@ -344,6 +344,11 @@ const JOBS: &[Migration] = &[
             "../../collection/migrations/jobs/0010_jobs_by_kind.sql"
         )),
     },
+    Migration {
+        id: 11,
+        name: "jobs_platform_owner",
+        apply: Code(jobs_platform_owner),
+    },
 ];
 const DSP: &[Migration] = &[
     Migration {
@@ -419,11 +424,26 @@ const DSP: &[Migration] = &[
         name: "browser_notices",
         apply: Code(browser_notices),
     },
+    Migration {
+        id: 17,
+        name: "invitations_platform_owner",
+        apply: Code(invitations_platform_owner),
+    },
 ];
 // When each live day's stop began: once it has, the day reads no more and its stop is
 // finished first, after a restart too (`collection/backend/readers`).
 fn live_days_stopping(db: &Db) -> Result<()> {
     add_column(db, "live_days", "stopping_at", "INTEGER")
+}
+// The platform owner who asked for a job as the DSP's person their account is linked to, whose
+// access it runs with. The previous release never reads it, and holds the job to that person's
+// own role.
+fn jobs_platform_owner(db: &Db) -> Result<()> {
+    add_column(db, "jobs", "platform_owner_id", "TEXT")
+}
+// The same of an invitation, which stands on that platform owner's access.
+fn invitations_platform_owner(db: &Db) -> Result<()> {
+    add_column(db, "invitations", "platform_owner_id", "TEXT")
 }
 fn role_columns(db: &Db) -> Result<()> {
     add_column(db, "memberships", "role_id", "TEXT REFERENCES roles(id)")?;

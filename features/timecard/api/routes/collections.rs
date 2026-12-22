@@ -36,14 +36,14 @@ pub(super) fn paycom_settings(db: &Store, c: &Member, _: &Input) -> Result<Reply
 
 pub(super) fn collect(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     let request = CollectionRequest::parse(&input.body, false)?;
-    let (id, actor) = (c.dsp_id(), Some(c.actor()));
+    let (id, asker) = (c.dsp_id(), Some(c.asker()));
     let job = if let Some(date) = &request.date {
-        db.enqueue_paycom_date(id, actor, &request.request_id, date)?
+        db.enqueue_paycom_date(id, asker, &request.request_id, date)?
     } else {
-        db.enqueue_timecards(id, actor, &request.request_id)?
+        db.enqueue_timecards(id, asker, &request.request_id)?
     };
     let date = request.date.as_deref().unwrap_or("");
-    db.audit(actor, Some(id), "collection.requested", date)?;
+    db.audit(Some(c.actor()), Some(id), "collection.requested", date)?;
     Ok(Reply::status(job, 202))
 }
 
@@ -61,17 +61,22 @@ pub(super) fn sync_meal_breaks(db: &Store, c: &Member, input: &Input) -> Result<
         .date
         .as_deref()
         .ok_or_else(|| Error::new("invalid_input", 400))?;
-    let (id, actor) = (c.dsp_id(), c.actor());
-    let result = db.enqueue_meal_sync(id, actor, &request.request_id, date)?;
-    db.audit(Some(actor), Some(id), "meal_breaks.sync_requested", date)?;
+    let id = c.dsp_id();
+    let result = db.enqueue_meal_sync(id, c.asker(), &request.request_id, date)?;
+    db.audit(
+        Some(c.actor()),
+        Some(id),
+        "meal_breaks.sync_requested",
+        date,
+    )?;
     Ok(Reply::status(result, 202))
 }
 
 pub(super) fn collect_cortex_meal_breaks(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     let b = &input.body;
     let scope = Scope::request(b, c.dsp.timezone.as_str())?;
-    let (id, actor) = (c.dsp_id(), Some(c.actor()));
-    let job = db.enqueue_meals(id, actor, v::text(b, "requestId", 1, 128)?, &scope)?;
-    db.audit(actor, Some(id), "cortex.collection.requested", "")?;
+    let (id, asker) = (c.dsp_id(), Some(c.asker()));
+    let job = db.enqueue_meals(id, asker, v::text(b, "requestId", 1, 128)?, &scope)?;
+    db.audit(Some(c.actor()), Some(id), "cortex.collection.requested", "")?;
     Ok(Reply::status(job, 202))
 }
