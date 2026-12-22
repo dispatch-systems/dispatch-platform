@@ -16,3 +16,7 @@ POST /api/dsp/games/vault/guess Dsp("games.play") Scoped(DataDomain("games"))
 POST /api/dsp/games/vault/hint Dsp("games.play") Scoped(DataDomain("games"))
 GET /api/dsp/games/vault/stats Dsp("games.play") Read
 GET /api/dsp/games/vault/leaderboard Dsp("games.play") Read
+GET /api/dsp/games/categories/today Dsp("games.play") Read
+POST /api/dsp/games/categories/guess Dsp("games.play") Scoped(DataDomain("games"))
+GET /api/dsp/games/categories/stats Dsp("games.play") Read
+GET /api/dsp/games/categories/leaderboard Dsp("games.play") Read

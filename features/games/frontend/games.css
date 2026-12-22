@@ -139,16 +139,30 @@
 }
 
 @media (max-width: 600px) {
-  .games-actions[data-game='vault'] {
+  .games-actions:is([data-game='vault'], [data-game='categories']) {
     gap: 2px;
   }
-  .games-actions[data-game='vault'] button {
+  .games-actions:is([data-game='vault'], [data-game='categories']) button {
     min-height: 34px;
     width: 34px;
     padding: 0;
     border: 0;
   }
-  .games-actions[data-game='vault'] span {
+  .games-actions:is([data-game='vault'], [data-game='categories']) span {
     display: none;
+  }
+}
+@media (max-width: 840px) {
+  .games-actions[data-game='categories'] button span {
+    display: none;
+  }
+  .games-actions[data-game='categories'] button {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 370px) {
+  .games-actions[data-game='categories'] button {
+    width: 27px;
+    padding: 0;
   }
 }

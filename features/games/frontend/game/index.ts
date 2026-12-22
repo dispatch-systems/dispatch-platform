@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { performancePolicy } from '../../../../core/shell/frontend/lib/performance-policy.js';
 import { frameHost } from '../../../../core/shell/frontend/runtime/frames.js';
-import type { GameAnswer, GameCall, PaletteScore } from './calls.js';
+import type { GameAnswer, GameCall, GameShare } from './calls.js';
 import './game.css';
 
 // What every game starts from. A game is a folder in `frames/` whose `frame.tsx` calls
@@ -13,7 +13,7 @@ import './game.css';
 export type GameServer = {
   leaderboard(): void;
   puzzle(number: number): void;
-  share(result: string | PaletteScore): void;
+  share(result: GameShare): void;
   read<T>(path: string): Promise<T>;
   send<T>(path: string, body: unknown): Promise<T>;
 };

@@ -1,3 +1,4 @@
+import type { Categories } from '../../api/generated/Categories.js';
 import type { Vault } from '../../api/generated/Vault.js';
 import type { Wordy } from '../../api/generated/Wordy.js';
 import type { Page } from '@playwright/test';
@@ -703,4 +704,48 @@ test('Vault shows the code and streak after six misses, shares only counts and s
   await expect(game.getByRole('img', { name: '0123' })).toHaveText('0123');
   await expect(game.getByText('5 days')).toBeVisible();
   await expect(game.getByText('+10')).toBeVisible();
+});
+
+test('Categories preserves a selection through shuffle and recovers a saved turn after a lost reply', async ({
+  page,
+}) => {
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Games', exact: true }).click();
+  await page.getByRole('button', { name: 'Categories' }).click();
+  await expect(page.getByRole('dialog', { name: 'How to play' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  const game = page.frameLocator('iframe[title="Categories"]');
+  const tiles = game.getByRole('group', { name: 'Puzzle' }).getByRole('button', { pressed: false });
+  await expect(tiles).toHaveCount(16);
+  const first = tiles.first();
+  await first.dispatchEvent('pointerdown', { pointerId: 5 });
+  await first.dispatchEvent('pointercancel', { pointerId: 5 });
+  await expect(game.getByRole('button', { pressed: true })).toHaveCount(0);
+  for (let i = 0; i < 4; i++) await tiles.first().click();
+  const selected = game.getByRole('button', { pressed: true });
+  const chosen = await selected.allTextContents();
+  await game.getByRole('button', { name: 'Shuffle' }).click();
+  expect((await selected.allTextContents()).sort()).toEqual(chosen.sort());
+  await page.route('**/games/categories/guess', async (route) => {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    await route.abort();
+  });
+  const recovery = page.waitForResponse('**/games/categories/today');
+  await game.getByRole('button', { name: 'Submit' }).click();
+  const saved = (await (await recovery).json()) as Categories;
+  expect(saved.turn).toBe(1);
+  if (saved.mistakes) {
+    await expect(game.getByText(saved.oneAway ? 'One away!' : 'Try again')).toBeVisible();
+    await expect(game.getByRole('img', { name: '3' })).toBeVisible();
+    expect((await selected.allTextContents()).sort()).toEqual(chosen);
+  } else {
+    await expect(selected).toHaveCount(0);
+    await expect(game.getByText('1 of 4')).toBeVisible();
+  }
+  await page.getByRole('button', { name: 'Statistics' }).click();
+  await expect(
+    page.getByRole('dialog', { name: 'Statistics' }).getByText('Played').locator('..'),
+  ).toContainText('1');
 });

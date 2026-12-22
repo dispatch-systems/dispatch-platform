@@ -1,7 +1,9 @@
 //! Games's endpoints, each registered with its path and access. The server checks the
 //! session and the permission before a handler runs.
 use super::types::{Game, GamesLibrary, Introduction};
-use crate::backend::{DOMAIN, GAMES, daily, huey, introduced::IntroducedStore, vault, wordy};
+use crate::backend::{
+    DOMAIN, GAMES, categories, daily, huey, introduced::IntroducedStore, vault, wordy,
+};
 use dispatch_core::{
     Result,
     db::Store,
@@ -79,6 +81,26 @@ pub fn routes() -> Vec<Route> {
         read("/api/dsp/games/vault/leaderboard", PLAY, |db, c, input| {
             leaderboard(db, c, input, daily::Game::Vault)
         }),
+        read("/api/dsp/games/categories/today", PLAY, |db, c, _| {
+            Reply::of(&categories::board(db, c, None)?)
+        }),
+        write("/api/dsp/games/categories/guess", PLAY, |db, c, input| {
+            v::fields(&input.body, &["day", "turn", "tiles"])?;
+            let day = v::text(&input.body, "day", 10, 10)?;
+            let turn = v::integer(&input.body, "turn", 0, 5)? as usize;
+            let tiles = serde_json::from_value(input.body["tiles"].clone())
+                .map_err(|_| dispatch_core::Error::new("invalid_input", 400))?;
+            Reply::of(&categories::board(db, c, Some((day, turn, tiles)))?)
+        })
+        .changes(DOMAIN),
+        read("/api/dsp/games/categories/stats", PLAY, |db, c, _| {
+            Reply::of(&categories::statistics(db, c)?)
+        }),
+        read(
+            "/api/dsp/games/categories/leaderboard",
+            PLAY,
+            |db, c, input| leaderboard(db, c, input, daily::Game::Categories),
+        ),
     ]
 }
 

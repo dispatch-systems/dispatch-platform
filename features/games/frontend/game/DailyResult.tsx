@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ChevronRight, Clock3, Flame, Share2, Star, Trophy } from 'lucide-react';
+import type { GameShare } from './calls.js';
 import type { GameServer } from './index.js';
 import './daily-result.css';
 
@@ -35,7 +36,7 @@ export function DailyResult({
   game: string;
   resetsAt: number;
   score: { points: number; streak: number; rank: number | null };
-  share: string;
+  share: GameShare;
   server: GameServer;
   retry?: () => void;
 }) {

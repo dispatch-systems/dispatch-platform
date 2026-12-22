@@ -185,3 +185,25 @@ points and hint count. Ranking periods, DSP scope and player removal work as in 
   Prefer a different kind that divides the remaining possibilities roughly in half.
   Choose randomly among comparable facts. Never charge for a redundant hint, a fourth
   hint or reopening one already used.
+
+## Categories
+
+Every DSP plays the same shuffled board each Pacific day. The server assigns the first
+opener a numbered board drawn at random from the least-used puzzles. It saves the source
+date and permutation in `games_categories_days`. The source is the supplied Connections
+archive, keyed by original date in `backend/categories/puzzles.json`. The empty board
+on April 1, 2025 is omitted. Group order is yellow, green, blue, purple, including the
+entries without explicit difficulty from September 20, 2025. Keep assigned dates and tile
+positions stable. The contributor confirmed redistribution rights for this archive.
+
+Under `/api/dsp/games/categories/`, `GET today` gives the player the shuffled tiles and
+any groups solved. `POST guess` accepts four distinct positions on the shown day and turn.
+Repeated guesses in any order cost nothing. A miss with three matching tiles is one away.
+The third correct group completes the fourth. Four mistakes end the game. Each mistake
+costs 25 of 100 points. Only the final reply includes the whole solution and the color
+history for sharing.
+
+`GET stats` and `GET leaderboard` use `games_categories_plays` (guesses and solved group
+indices as JSON, plus final points) and `games_categories_players` (standing and shared
+name). The same Games permission, completion streaks, period and DSP choices, ranking
+and deletion rules apply as for Vault.
