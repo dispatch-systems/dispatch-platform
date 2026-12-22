@@ -39,8 +39,8 @@ pub(super) enum Writes {
 /// last read's (`work_phones`), and what the new one sent of the drivers and addresses the days
 /// share is written over them. A day collected no later is left inactive itself, changing nothing
 /// a read shows. Either way `sweep_routes` deletes what's inactive in small steps; only flags, the
-/// new read's kept phones, its drivers and the addresses `share_ahead` left change here, so the
-/// platform lock is held for moments. Answers whether it is the day's read now.
+/// new read's kept phones, its drivers and the few addresses `share_ahead` left change here, so
+/// the platform lock is held for moments. Answers whether it is the day's read now.
 pub(super) fn publish_day(db: &Db, job: &str, staged: &Staged, stored: Stored) -> Result<bool> {
     db.transaction(|| {
         let row = db
@@ -680,10 +680,10 @@ pub(super) fn tasks(itinerary: &PreparedItinerary) -> impl Iterator<Item = (&Tas
 const SHARED_STEP: i64 = 1000;
 
 /// Shares the next of the addresses `publication`'s read sent, after the ID `after`, before `day`
-/// becomes its read, so publishing it has few left: those new to the DSP, which no read names yet,
-/// and those that only widen the days they were seen, which none shows. One that would change what
-/// a read shows of it stays staged for `share`. Answers the last ID it took, none once no more
-/// are left.
+/// becomes its read, so publishing it has few to write: those new to the DSP, and those that only
+/// widen the days they were seen, which no read shows. One held with other words waits for `share`.
+/// All stay staged, since another day may be published over them before this one is, and `share`
+/// writes what then differs. Answers the last ID it took, none once no more are left.
 pub(super) fn share_ahead(
     db: &Db,
     publication: &str,
@@ -709,16 +709,10 @@ pub(super) fn share_ahead(
         of("held"),
         of("staged_addresses"),
     );
-    db.transaction(|| {
-        db.exec(
-            &merged("addresses", "address_id", ADDRESS_COLUMNS, "?4", &step),
-            params![publication, after, last, day],
-        )?;
-        db.exec(
-            &format!("DELETE FROM staged_addresses WHERE {step}"),
-            [publication, after, &last],
-        )
-    })?;
+    db.exec(
+        &merged("addresses", "address_id", ADDRESS_COLUMNS, "?4", &step),
+        params![publication, after, last, day],
+    )?;
     Ok(Some(last))
 }
 
@@ -736,9 +730,9 @@ fn merged(table: &str, key: &str, columns: &[&str], day: &str, rows: &str) -> St
     )
 }
 
-/// Writes what `publication`'s read sent of the drivers and addresses the days share, and
-/// `share_ahead` left, over them, as its day's read, `day`, now is, widening the days each was
-/// seen; then drops it from staging. Inside the caller's transaction.
+/// Writes what `publication`'s read sent of the drivers and addresses the days share over them,
+/// where they differ, as its day's read, `day`, now is, widening the days each was seen; then
+/// drops it from staging. Inside the caller's transaction.
 pub(super) fn share(db: &Db, publication: &str, day: &str) -> Result<()> {
     for (table, key, columns) in [
         ("addresses", "address_id", ADDRESS_COLUMNS),
