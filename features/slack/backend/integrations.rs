@@ -53,9 +53,9 @@ pub fn switch(db: &Store, c: &Context, team: &str, id: &str, on: bool) -> Result
     let workspace = workspace.ok_or_else(|| Error::new("slack_workspace_not_found", 404))?;
     ensure(!workspace.broken, "slack_connection_broken", 409)?;
     let switched = if on {
-        db.turn_on_slack_integration(&c.dsp.id, team, id, &c.auth.user.id)?
+        db.turn_on_slack_integration(&c.dsp.id, team, id, &c.acting.id)?
     } else {
-        db.turn_off_slack_integration(&c.dsp.id, team, id, &c.auth.user.id)?
+        db.turn_off_slack_integration(&c.dsp.id, team, id, &c.acting.id)?
     };
     if switched {
         let named = workspace.label.as_deref().unwrap_or(&workspace.name);

@@ -99,6 +99,7 @@ const DASHBOARD: &[&str] = &[
     "vite.config.ts",
     "tooling/build/compress-assets.ts",
     "tooling/build/dashboard.ts",
+    "tooling/build/emoji-data.ts",
     "tooling/build/page-sizes.ts",
     "tooling/build/private-features.ts",
     "tooling/shared/features.ts",

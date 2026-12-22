@@ -100,7 +100,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/relay-apps
-          key: relay-dev-${{ steps.version.outputs.changed }}-${{ steps.version.outputs.next }}-${{ steps.key.outputs.cert }}
+          key: relay-dev-${{ steps.version.outputs.changed }}-${{ steps.version.outputs.next }}-${{ steps.key.outputs.cert }}-${{ vars.RELAY_DEV_DOMAIN }}
       - if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78
         with:
@@ -123,9 +123,13 @@ jobs:
           RELAY_KEY_PASSWORD: ${{ secrets.RELAY_KEY_PASSWORD }}
           CODE: ${{ steps.version.outputs.code }}
           NAME: ${{ steps.version.outputs.name }}
+          # The domain of Dev's DSPs, the only ones Dev's app pairs with.
+          DEV_DOMAIN: ${{ vars.RELAY_DEV_DOMAIN }}
         run: >-
+          test -n "$DEV_DOMAIN" &&
           ./gradlew --no-configuration-cache --no-build-cache
-          -Prelay.versionCode="$CODE" -Prelay.versionName="$NAME" :relay:assembleDevRelease
+          -Prelay.versionCode="$CODE" -Prelay.versionName="$NAME" -Prelay.devDomain="$DEV_DOMAIN"
+          :relay:assembleDevRelease
       - if: steps.cache.outputs.cache-hit != 'true'
         env:
           COMMIT: ${{ steps.version.outputs.commit }}
@@ -252,6 +256,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-tools
       - uses: ./.github/actions/setup-build
+        id: tools
         with:
           profile: ${{ github.event_name == 'pull_request' && 'debug' || 'release' }}
           save: 'false'
@@ -280,6 +285,17 @@ jobs:
             export DISPATCH_RELAY_APPS="$RUNNER_TEMP/relay-apps"
           fi
           npm run check:ci -- build ${{ github.event_name == 'pull_request' && '--debug' || '' }}
+      # Main's run saves the release backend and worker it compiled, for every later run from
+      # the same Rust inputs: a merge that changes none of them restores these.
+      - name: Save the release backend and support worker
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          steps.tools.outputs.binary-key != '' && steps.tools.outputs.binary-hit != 'true' &&
+          hashFiles('.ci-rust-cache/**/sha256') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .ci-rust-cache/
+          key: dispatch-rust-binary-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.binary-key }}
       # Where the release compile spent its time, when it compiled.
       - name: Preserve the compile's timings
         if: always()
@@ -394,11 +410,14 @@ jobs:
           path: test-results/**/attachments/documents-performance*.json
           if-no-files-found: ignore
           retention-days: 30
-  # The packaged runtime starts, signs in and serves: what a release's smoke test asks of the
-  # same bytes, so a release never finds out first. Beside it, the package's own test checks
-  # its manifest through the host tool, which setup-tools restores, its build paths, caching
-  # and bundle budgets. Both speak HTTP only, so it needs no browser. A release's run that
-  # names main's runs it too: the package it publishes is its own.
+  # First the host tool, which setup-tools restores, verifies that the package carries the
+  # run's own commit and a complete inventory, which `publish` and the gate rely on: before
+  # anything of the package runs, so what is verified is what `publish` uploads. Then the
+  # packaged runtime starts, signs in and serves: what a release's smoke test asks of the same
+  # bytes, so a release never finds out first. Beside it, the package's own test checks its
+  # manifest through the host tool, its build paths, caching and bundle budgets. Both speak
+  # HTTP only, so it needs no browser. A release's run that names main's runs it too: the
+  # package it publishes is its own.
   smoke:
     needs: build
     if: ${{ !cancelled() && needs.build.result == 'success' }}
@@ -417,6 +436,8 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: ${{ needs.build.outputs.candidate }}
+      - name: Verify the build's source commit and inventory
+        run: python3 tooling/ci/ci-verify.py dispatch-dev.tar.gz
       - run: mkdir .build && tar -xzf dispatch-dev.tar.gz -C .build
       - run: npm run check:ci -- smoke
   # Source privacy, types, formatting, the linter and the dashboard logic tests.
@@ -468,8 +489,14 @@ jobs:
           fetch-depth: 2
       - uses: ./.github/actions/changes
         id: changes
-      - if: steps.changes.outputs.core == 'true'
+      # The tests' sandbox installs from apt while the rest sets up, as the API tests' does. A
+      # step that waits takes no condition, so the action itself installs nothing when nothing
+      # of core changed.
+      - id: sandbox
+        background: true
         uses: ./.github/actions/setup-support-sandbox
+        with:
+          needed: ${{ steps.changes.outputs.core }}
       - if: steps.changes.outputs.core == 'true'
         uses: ./.github/actions/setup-tools
       - if: steps.changes.outputs.core == 'true'
@@ -477,6 +504,7 @@ jobs:
         with:
           profile: debug
           save: 'false'
+      - wait: sandbox
       - if: steps.changes.outputs.core == 'true'
         run: npm run check:ci -- core tests unit
   core-integration:
@@ -490,8 +518,11 @@ jobs:
           fetch-depth: 2
       - uses: ./.github/actions/changes
         id: changes
-      - if: steps.changes.outputs.core == 'true'
+      - id: sandbox
+        background: true
         uses: ./.github/actions/setup-support-sandbox
+        with:
+          needed: ${{ steps.changes.outputs.core }}
       - if: steps.changes.outputs.core == 'true'
         uses: ./.github/actions/setup-tools
       - if: steps.changes.outputs.core == 'true'
@@ -499,6 +530,7 @@ jobs:
         with:
           profile: debug
           save: 'false'
+      - wait: sandbox
       - if: steps.changes.outputs.core == 'true'
         run: npm run check:ci -- core tests integration
   # What every generator writes, made in a copy of the checkout: scaffold-lint holds it to
@@ -583,9 +615,10 @@ jobs:
         with:
           path: ~/.cache/sccache
           key: dispatch-sccache-scaffold-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}
-  # The Android apps in android/: their unit tests, lint (the dev debug and production release
-  # builds) and debug builds, only when a change touches them or CI's own files (the changes
-  # job), so any other change skips it. Release builds are signed only in relay-dev and
+  # The Android apps in android/: their unit tests, once, since no test differs by the server
+  # or build it is compiled for, lint (the dev debug and production release builds) and debug
+  # builds, only when a change touches them or CI's own files (the changes job), so any other
+  # change skips it. Release builds are signed only in relay-dev and
   # relay-production. A dispatched run always runs it, a release's that names main's too: main's
   # run of the commit tested the apps only if the commit changed them.
   android:
@@ -605,7 +638,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
       - name: Test, lint and build
         working-directory: android
-        run: ./gradlew test lintDevDebug lintProductionRelease assembleDebug
+        run: ./gradlew testDevDebugUnitTest lintDevDebug lintProductionRelease assembleDebug
   # The debug backend and worker, built when the change reaches what they compile from (the
   # changes job), and saved for api and the collectors, which restore it instead of each
   # building their own, and for the build job of the PR's later pushes. Otherwise they restore main's, which main's own run of
@@ -802,12 +835,13 @@ jobs:
         with:
           path: .ci-tools/fixture/
           key: ${{ steps.restore.outputs.fixture-key }}
-  # The build under the commit's name, once every suite but the browser one passed and it carries
-  # the run's own commit and a complete inventory: on a PR only checked, outside one published.
-  # Dev installs main's from here, about a minute and a half before the browser suite ends, so it
-  # can serve a commit whose browser tests then fail; a release stamps its own run's only once the
-  # whole run passed. A suite the change can't reach, or one a release's run leaves to main's,
-  # skips, and `platform` judges whether it may; here none may have failed.
+  # The build under the commit's name, once every suite but the browser one passed: `smoke`
+  # among them, which verified that it carries the run's own commit and a complete inventory. A
+  # PR publishes nothing, so it runs outside one only. Dev installs main's from here, about a
+  # minute and a half before the browser suite ends, so it can serve a commit whose browser tests
+  # then fail; a release stamps its own run's only once the whole run passed. A suite the change
+  # can't reach, or one a release's run leaves to main's, skips, and `platform` judges whether it
+  # may; here none may have failed.
   publish:
     needs:
       - changes
@@ -827,25 +861,16 @@ jobs:
       - android
       - relay-dev
       - relay-production
-    if: ${{ !cancelled() && !failure() && needs.smoke.result == 'success' }}
+    if: >-
+      ${{ !cancelled() && !failure() && needs.smoke.result == 'success' &&
+      github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-tools
-        id: tools
-      # The host tool the verification runs builds with Cargo when its cache missed.
-      - uses: ./.github/actions/setup-rust
-        if: steps.tools.outputs.tools-hit != 'true'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: ${{ needs.build.outputs.candidate }}
-      - name: Verify the build's source commit and inventory
-        run: python3 tooling/ci/ci-verify.py dispatch-dev.tar.gz
       - name: Publish the verified build
-        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: dispatch-main-${{ github.sha }}
@@ -854,10 +879,10 @@ jobs:
           # A release downloads this build; keep it as long as GitHub allows.
           retention-days: 90
   # The one required check. It passes only when every suite passed, the relay apps' builds too
-  # wherever they ran, and `publish` found the build to carry the run's own commit and a complete
-  # inventory. In a release's run that names main's, the source's suites passed there: GitHub
-  # must answer that the run it names is main's passed push run of these checks on the same
-  # commit.
+  # wherever they ran, `smoke` found the build to carry the run's own commit and a complete
+  # inventory, and outside a PR `publish` published it. In a release's run that names main's,
+  # the source's suites passed there: GitHub must answer that the run it names is main's passed
+  # push run of these checks on the same commit.
   platform:
     needs:
       - changes
@@ -890,8 +915,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # The relay apps' builds may be skipped: they run outside PRs, Production's in a
-          # release's run. So may the source's suites, in a release's run naming main's.
+          # release's run. So may `publish` on a PR, which publishes nothing, and the source's
+          # suites in a release's run naming main's.
           skippable='["relay-dev", "relay-production"]'
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            skippable='["relay-dev", "relay-production", "publish"]'
+          fi
           if [ -n "$TESTED_RUN" ]; then
             if ! [[ "$TESTED_RUN" =~ ^[1-9][0-9]*$ ]] ||
               ! tested=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TESTED_RUN") ||

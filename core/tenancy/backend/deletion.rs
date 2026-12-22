@@ -102,6 +102,7 @@ impl Store {
                 forget(self, id)?;
             }
             self.forget_legacy_people(id)?;
+            self.forget_links(id)?;
             self.platform
                 .exec("DELETE FROM dsp_features WHERE dsp_id=?", [id])?;
             self.platform.exec("DELETE FROM dsps WHERE id=?", [id])?;

@@ -10,8 +10,8 @@ use serde_json::json;
 type Day = Option<(&'static str, i64, &'static str)>;
 const ROSTER: [(&str, &str, [Day; 7]); 4] = [
     (
-        "A1FIXTURE00001",
-        "Avery Example",
+        "driver-1",
+        "Jordan Ellis",
         [
             None,
             Some(("Standard Parcel", 600, "PRIMARY")),
@@ -23,8 +23,8 @@ const ROSTER: [(&str, &str, [Day; 7]); 4] = [
         ],
     ),
     (
-        "A1FIXTURE00002",
-        "Blake Example",
+        "driver-4",
+        "Cam Hayes",
         [
             Some(("Standard Parcel", 630, "PRIMARY")),
             Some(("Standard Parcel", 630, "PRIMARY")),
@@ -36,8 +36,8 @@ const ROSTER: [(&str, &str, [Day; 7]); 4] = [
         ],
     ),
     (
-        "A1FIXTURE00003",
-        "Casey Example",
+        "driver-5",
+        "Casey Rivera",
         [
             Some(("Nursery Route", 660, "PRIMARY")),
             None,
@@ -49,8 +49,8 @@ const ROSTER: [(&str, &str, [Day; 7]); 4] = [
         ],
     ),
     (
-        "A1FIXTURE00004",
-        "Drew Example",
+        "driver-2",
+        "Morgan Reed",
         [
             None,
             Some(("Dispatcher AM", 420, "PRIMARY")),
@@ -69,7 +69,13 @@ pub fn fixture(request: &Request) -> Result<Capture> {
     let (start, end) = request.weeks()?;
     let service_area = "area-fixture";
     let mut assignments = Vec::new();
-    for (driver_index, (transporter, name, days)) in ROSTER.iter().enumerate() {
+    let extra = super::super::extra_drivers();
+    let drivers = extra.iter().enumerate().map(|(i, (id, name))| {
+        let mut days = ROSTER[i % ROSTER.len()].2;
+        days.rotate_left(i % 7);
+        (id.as_str(), name.as_str(), days)
+    });
+    for (driver_index, (transporter, name, days)) in ROSTER.into_iter().chain(drivers).enumerate() {
         let driver = json!({"driverPersonId": transporter, "driverName": name});
         for (day_index, day) in days.iter().cycle().take(14).enumerate() {
             let Some((shift, start_at, kind)) = day else {
@@ -109,7 +115,7 @@ pub fn fixture(request: &Request) -> Result<Capture> {
         week_end: end.to_string(),
         started_at,
         finished_at: now().max(started_at),
-        drivers: ROSTER.len(),
+        drivers: ROSTER.len() + extra.len(),
         assignments,
     };
     capture.validate(request)?;

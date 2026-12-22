@@ -178,19 +178,8 @@ fn writeup_sign(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     let id = input.param("id");
     let revision = v::integer(&input.body, "revision", 1, i64::MAX)?;
     let request = optional(&input.body, "request", |b, k| v::text(b, k, 16, 100))?;
-    if request.is_some() {
-        writeups::sign_requested(
-            db,
-            c,
-            id,
-            revision,
-            signed_on,
-            &overview::today(c)?,
-            request,
-        )?;
-    } else {
-        writeups::sign(db, c, id, revision, signed_on, &overview::today(c)?)?;
-    }
+    let today = overview::today(c)?;
+    writeups::sign(db, c, id, revision, signed_on, &today, request)?;
     Reply::of(&saved(db, c, id)?)
 }
 /// Deletes a writeup, a signed one only for a member who manages Conduct. Its copies where the
@@ -245,11 +234,7 @@ async fn copy_keep(state: Arc<State>, input: Input, access: Dsp, upload: Upload)
             let c = access.authorize(db, &input)?;
             let id = input.param("id");
             let request = optional(&input.query, "request", |q, k| v::text(q, k, 16, 100))?;
-            if request.is_some() {
-                copies::keep_requested(db, &c, id, revision, &bytes, request)?;
-            } else {
-                copies::keep(db, &c, id, revision, &bytes)?;
-            }
+            copies::keep(db, &c, id, revision, &bytes, request)?;
             Reply::of(&ConductSaved {
                 writeup: overview::writeup(db, &ran, &c.dsp.id, id)?,
             })

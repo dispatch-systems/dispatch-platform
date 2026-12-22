@@ -86,6 +86,10 @@ export const feature: FrontendFeature = {
       return changes.some((change) => {
         if (change.provider === 'all') return true;
         if (change.provider === 'cortex' && !route.startsWith(mealBreaksPath)) return false;
+        // The period's gaps read who Paycom lists and none of its days, so an employee's days
+        // arriving, many a second while Paycom is collected, leave them as they are.
+        if (route === mealPeriodGapsPath && change.provider === 'paycom')
+          return Boolean(change.roster);
         // A day's publication or match can change any summary whose pay period contains it.
         if (route === mealPeriodPath || route === mealPeriodGapsPath) return true;
         // Its settings list the roster's departments and stations.

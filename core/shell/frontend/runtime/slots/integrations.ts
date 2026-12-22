@@ -12,9 +12,8 @@ import type { SettingsContext } from './settings.js';
 /**
  * Something a feature does through another's connection, which the connection's settings switch
  * on and off for each of its accounts, as Documents saves the files posted in Slack. Its backend
- * declares it under the same id, with what it needs and hears of. Here it says what it is, for
- * members who don't know: what it does, how it's used and what it sees, on its card, and what
- * switching it on or off means, before it's switched.
+ * declares it under the same id, with what it needs and hears of. Here it names itself, and loads
+ * what it says of itself for members who don't know it.
  */
 export type ConnectionIntegration = {
   /** The connection it works through, as that connection's owner names it. */
@@ -23,21 +22,16 @@ export type ConnectionIntegration = {
   id: string;
   label: string;
   icon: LucideIcon;
-  /** What it does, in a sentence or two. */
-  description: string;
   /**
    * The line under its name, for the view: where it saves, say. Without one, the card names the
    * feature it's part of.
    */
   byline?: (view: DspView) => string | undefined;
-  /** How it's used, step by step. */
-  steps: readonly string[];
-  /** What Dispatch sees through the connection while it's on. */
-  sees: readonly IntegrationNote[];
-  /** What switching it on means, said before it's switched on. */
-  turningOn: readonly IntegrationNote[];
-  /** What switching it off means, said before it's switched off. */
-  turningOff: readonly IntegrationNote[];
+  /**
+   * Loads what it says of itself. Only the connection's settings show that, so it stays out of
+   * the manifest, which every page loads.
+   */
+  words: () => Promise<IntegrationWords>;
   /** Where it sits among the connection's integrations, lowest first. */
   order: number;
   /** Who sees it; omitted means everyone who sees the connection's settings. */
@@ -46,6 +40,22 @@ export type ConnectionIntegration = {
   part?: Feature;
   /** What it's doing in the account, on its card while it's on. */
   summary?: (context: SettingsContext & { account: string }) => ReactNode;
+};
+/**
+ * What an integration says of itself: what it does, how it's used and what it sees, on its card,
+ * and what switching it on or off means, before it's switched.
+ */
+export type IntegrationWords = {
+  /** What it does, in a sentence or two. */
+  description: string;
+  /** How it's used, step by step. */
+  steps: readonly string[];
+  /** What Dispatch sees through the connection while it's on. */
+  sees: readonly IntegrationNote[];
+  /** What switching it on means, said before it's switched on. */
+  turningOn: readonly IntegrationNote[];
+  /** What switching it off means, said before it's switched off. */
+  turningOff: readonly IntegrationNote[];
 };
 /** One thing an integration says of itself, with its mark; without one, a tick. */
 export type IntegrationNote = { text: string; icon?: LucideIcon };
@@ -72,3 +82,20 @@ export const connectionIntegrations = (connection: string, view: DspView): Liste
       from: featureCatalog.find((f) => f.id === owner.name)?.label ?? owner.name,
     }))
     .sort((a, b) => a.order - b.order);
+
+const loading = new WeakMap<ConnectionIntegration['words'], Promise<IntegrationWords>>();
+/**
+ * What an integration says of itself, loaded once however often it's asked for: the same promise
+ * each time, as `use` needs. A load that failed stays failed, as a `lazy` page's does, so the
+ * render that asks again reaches the page's boundary, which reloads.
+ */
+export function integrationWords({ words }: Pick<ConnectionIntegration, 'words'>) {
+  let load = loading.get(words);
+  if (!load) {
+    load = words();
+    loading.set(words, load);
+    // A render that left before it failed never comes back for the failure.
+    load.catch(() => {});
+  }
+  return load;
+}

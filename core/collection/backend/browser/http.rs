@@ -708,24 +708,13 @@ impl Http {
         referer: &str,
         limit: usize,
     ) -> std::result::Result<Value, WireError> {
-        let text = self.text(url, &[], referer, limit).await?;
+        let text = self.json_text(url, &[], referer, limit).await?;
         serde_json::from_str(&text).map_err(|_| Refusal::Unreadable("http_not_json").into())
     }
     /// A JSON document's text within `limit` bytes, unparsed, sent with `headers` as well:
     /// those a page signed this exact address with, which its own request would carry.
+    /// Refused as `json_with_status` refuses.
     pub async fn json_text(
-        &self,
-        url: &str,
-        headers: &[(String, String)],
-        referer: &str,
-        limit: usize,
-    ) -> std::result::Result<String, Refusal> {
-        self.text(url, headers, referer, limit)
-            .await
-            .map_err(|error| error.refusal)
-    }
-    /// `json_text`'s read, refused as `json_with_status` refuses.
-    async fn text(
         &self,
         url: &str,
         headers: &[(String, String)],

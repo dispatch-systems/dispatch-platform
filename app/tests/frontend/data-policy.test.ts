@@ -17,9 +17,15 @@ test('a driver checkpoint touches its employee and days, not another driver, ros
     '/api/dsp/timecards?date=2026-09-22',
     '/api/dsp/paycom/meal-breaks?date=2026-09-22',
     '/api/dsp/jobs/meal-breaks?date=2026-09-22',
+    '/api/dsp/paycom/meal-breaks/period?date=2026-09-22&source=paycom%3AA',
   ])
     assert.equal(collectionAffects(url, changes), true, url);
+  // The period's gaps read who Paycom lists, never its days: only a roster or Cortex moves them.
+  const gaps = '/api/dsp/paycom/meal-breaks/period-gaps?date=2026-09-22';
+  assert.equal(collectionAffects(gaps, [{ ...changes[0]!, roster: true }]), true);
+  assert.equal(collectionAffects(gaps, [{ ...changes[0]!, provider: 'cortex' }]), true);
   for (const url of [
+    gaps,
     '/api/dsp/employees/B',
     '/api/dsp/employees?limit=100',
     '/api/dsp/timecards?date=2026-09-21',
@@ -82,4 +88,44 @@ test('roster changes refresh department options without treating each driver as 
   };
   assert.equal(collectionAffects(settingsRead, [change]), true);
   assert.equal(collectionAffects(settingsRead, [{ ...change, roster: false }]), false);
+});
+
+test('answering in Communications reads again how many wait and nothing else; its other writes, every read of its own', () => {
+  const base = '/api/dsp/communications';
+  const kept = [`${base}/quick-replies`, `${base}/texts/people`, `${base}/push`, `${base}/phones`];
+  for (const answer of [
+    `${base}/conversations/C1/messages`,
+    `${base}/conversations/C1/messages/M1/retry`,
+    `${base}/conversations/C1/done`,
+    `${base}/groups/G1/messages`,
+    `${base}/groups/G1/done`,
+  ]) {
+    assert.equal(mutationAffects(answer, `${base}/waiting`), true, answer);
+    for (const read of [...kept, '/api/dsp/timecards?date=2026-09-22'])
+      assert.equal(mutationAffects(answer, read), false, `${answer} ${read}`);
+  }
+  // A contact saved, a group made, the quick replies or a phone changed: each may change any.
+  for (const write of [
+    `${base}/conversations/C1/contact`,
+    `${base}/groups`,
+    `${base}/quick-replies`,
+    `${base}/phones/P1/rename`,
+  ]) {
+    for (const read of [...kept, `${base}/waiting`])
+      assert.equal(mutationAffects(write, read), true, `${write} ${read}`);
+    assert.equal(mutationAffects(write, '/api/dsp/timecards?date=2026-09-22'), false, write);
+  }
+  // Saying who is typing changes no read, Communications' or another page's.
+  for (const read of [...kept, `${base}/waiting`, settingsRead, '/api/dsp/timecards'])
+    assert.equal(mutationAffects(`${base}/conversations/C1/typing`, read), false, read);
+});
+
+test('an automation saved, made, deleted or tried reads Automations again and no other page', () => {
+  const base = '/api/dsp/automations';
+  for (const write of [base, `${base}/A1/save`, `${base}/A1/delete`, `${base}/test`]) {
+    assert.equal(mutationAffects(write, base), true, write);
+    assert.equal(mutationAffects(write, `${base}/A1/runs`), true, write);
+    for (const read of [settingsRead, '/api/dsp/communications/waiting', '/api/dsp/timecards'])
+      assert.equal(mutationAffects(write, read), false, `${write} ${read}`);
+  }
 });

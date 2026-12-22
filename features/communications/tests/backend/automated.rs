@@ -3,12 +3,13 @@
 //! its number's texts are, under its automation's name, answering nothing that waits there.
 use super::*;
 use crate::ConversationState;
+use crate::backend::phone::storage::Line;
 use crate::backend::{
     phone::model::Status,
     support::{self, filed, started},
     texts::reading,
 };
-use dispatch_core::db::now;
+use dispatch_core::{accounts::Context, db::now};
 
 const DRIVER: &str = "+12535550177";
 
@@ -62,6 +63,10 @@ async fn text(state: &Arc<State>, dsp: &str, key: &str) -> String {
 async fn a_text_asked_for_is_handed_once_at_a_phones_pace_and_fails_once_none_took_it_in_time() {
     let (_root, state, dsp) = started();
     let (at, minute) = (now(), 60 * 1000);
+    // With nothing asked for, a pass takes no write turn.
+    support::unwritten(&state, handing(&state, &dsp, at))
+        .await
+        .unwrap();
     // More than a pass hands, the first asked twice, the last to be handed within the minute.
     for index in 0..PARTS + 2 {
         let key = format!("run-1-{index:02}");
@@ -96,30 +101,52 @@ async fn a_text_asked_for_is_handed_once_at_a_phones_pace_and_fails_once_none_to
 
     handing(&state, &dsp, at + minute / 4).await.unwrap();
     let waiting = support::sent(&state, &dsp).await;
-    assert_eq!(waiting.len(), PARTS);
+    assert_eq!(waiting.len(), 1);
     assert!(waiting.iter().all(|(number, body, by)| {
         number == DRIVER && body == "You're on tomorrow at 9:40" && by.is_empty()
     }));
+    // How long is left counts the one its phone already has, as well as those behind it.
+    let id = dsp.clone();
+    let left = state
+        .read(move |db| {
+            crate::backend::progress::progress(db, &id, "shift-reminder", &["run-1-00", "run-1-01"])
+        })
+        .await
+        .unwrap();
+    assert_eq!(left["run-1-00"].seconds, 0);
+    assert!(left["run-1-01"].seconds > 0);
     let last = format!("run-1-{PARTS:02}");
     assert_eq!(
         went(&state, &dsp, &["run-1-00", &last]).await,
         [Outcome::Sending, Outcome::Waiting]
     );
 
-    // The next pass hands what the first left, but the one whose time passed meanwhile.
-    handing(&state, &dsp, at + minute).await.unwrap();
-    assert_eq!(support::sent(&state, &dsp).await.len(), PARTS + 1);
+    // Even after a long disconnect the outbox holds only one. Once it reports
+    // success there's no catch-up burst, including on a second pass at the same time.
+    let first = text(&state, &dsp, "run-1-00").await;
+    handing(&state, &dsp, at + minute / 2 + 100).await.unwrap();
+    assert_eq!(support::sent(&state, &dsp).await.len(), 1);
+    support::reported(&state, &dsp, &first, Status::Delivered).await;
+    handing(&state, &dsp, at + minute / 2 + 100).await.unwrap();
+    let second = text(&state, &dsp, "run-1-01").await;
+    support::reported(&state, &dsp, &second, Status::Failed).await;
+    for index in 2..=PARTS {
+        let due = at + minute + 100 + (index as i64 - 2) * GAP;
+        handing(&state, &dsp, due - 1).await.unwrap();
+        assert!(support::sent(&state, &dsp).await.is_empty());
+        handing(&state, &dsp, due).await.unwrap();
+        assert_eq!(support::sent(&state, &dsp).await.len(), 1);
+        if index < PARTS {
+            let id = text(&state, &dsp, &format!("run-1-{index:02}")).await;
+            support::reported(&state, &dsp, &id, Status::Sent).await;
+        }
+    }
     let late = format!("run-1-{:02}", PARTS + 1);
     assert_eq!(
         went(&state, &dsp, &[&last, &late]).await,
         [Outcome::Sending, Outcome::Failed("too_late".into())]
     );
 
-    // How each went is as its phone says.
-    let first = text(&state, &dsp, "run-1-00").await;
-    support::reported(&state, &dsp, &first, Status::Delivered).await;
-    let second = text(&state, &dsp, "run-1-01").await;
-    support::reported(&state, &dsp, &second, Status::Failed).await;
     assert_eq!(
         went(&state, &dsp, &["run-1-00", "run-1-01"]).await,
         [Outcome::Delivered, Outcome::Failed("No service".into())]
@@ -236,4 +263,206 @@ async fn an_automations_text_is_filed_under_its_name_and_answers_nothing_that_wa
         (Some("shift-reminder"), "Shift reminder")
     );
     assert_eq!((sender.user_id, sender.phone_id), (None, None));
+}
+
+#[tokio::test]
+async fn a_member_may_text_from_a_phone_only_with_what_its_lines_page_takes() {
+    let (_root, state, dsp) = started();
+    let owner = support::member(&state, &dsp, "Test", "Owner", "owner@example.test").await;
+    let without = Context {
+        owner: false,
+        permissions: vec!["phones.manage".into()],
+        ..owner.clone()
+    };
+    let desk = Line {
+        id: "front_desk",
+        name: "Front Desk",
+    };
+    let of = dsp.clone();
+    let may = state
+        .run(move |db| {
+            let own = support::paired_phone(db, &of)?;
+            // A line whose feature keeps no Message display has no page to text from.
+            let desk = support::pair_to(db, &of, desk, "+12065550144");
+            Ok([
+                may_text(db, &owner, &own)?,
+                may_text(db, &without, &own)?,
+                may_text(db, &owner, &desk)?,
+                may_text(db, &owner, "phone_gone")?,
+            ])
+        })
+        .await
+        .unwrap();
+    assert_eq!(may, [true, false, false, false]);
+}
+
+#[tokio::test]
+async fn held_messages_wait_for_their_own_receipt_without_blocking_other_texts() {
+    use crate::backend::automated_chat;
+    use dispatch_communications_contract::ChatAsked;
+
+    let (_root, state, dsp) = started();
+    let at = now();
+    asked(&state, &dsp, "regular", "Regular reminder", at, 60_000).await;
+    let of = dsp.clone();
+    state.run(move |db| {
+        let phone = support::paired_phone(db, &of)?;
+        for key in ["confirmed", "abandoned"] {
+            let text = Asked {
+                key, automation: "test", name: "Test", from: &phone, to: DRIVER, body: key, until: at + 60_000,
+            };
+            insert(db, &of, &text, at, Some(key))?;
+        }
+        let chat = ChatAsked {
+            key: "chat", automation: "test", name: "Test", team: "T1", user: "U1", body: "Held", until: at + 60_000,
+        };
+        automated_chat::insert(db, &of, &chat, at, Some("unconfirmed"))?;
+        assert!(automated_chat::due(db, &of, "T1", at)?.is_none());
+        // A rollback worker knows only the original delivery predicates. It must
+        // see the regular reminder and neither held queue, even before recovery.
+        let queue = db.dsp(&of)?;
+        let legacy_sms = queue.query_as::<(String,)>(
+            "SELECT body FROM communications_automated_texts \
+             WHERE device=? AND text_id IS NULL AND failed IS NULL",
+            [&phone],
+        )?;
+        let legacy_chat = queue.count(
+            "SELECT count(*) FROM communications_automated_chat \
+             WHERE delivered_id IS NULL AND failed IS NULL AND due_at<=?1 AND coalesce(claimed_until,0)<=?1",
+            [at],
+        )?;
+        assert_eq!((legacy_sms, legacy_chat), (vec![("Regular reminder".into(),)], 0));
+        db.platform.exec(
+            "INSERT INTO communications_audit_receipts(dsp_id, receipt) VALUES (?, 'confirmed')", [&of],
+        )?;
+        db.platform.exec("CREATE TRIGGER interrupt_release BEFORE DELETE ON communications_audit_receipts \
+            BEGIN SELECT RAISE(ABORT, 'release unavailable'); END", [])?;
+        Ok(())
+    }).await.unwrap();
+
+    // Even if recovery is unavailable, the normal run can proceed on the same phone.
+    assert!(handing(&state, &dsp, at).await.is_err());
+    let first = support::sent(&state, &dsp).await;
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].1, "Regular reminder");
+
+    state
+        .run(|db| {
+            db.platform.exec("DROP TRIGGER interrupt_release", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    handing(&state, &dsp, at).await.unwrap();
+    assert_eq!(support::sent(&state, &dsp).await.len(), 1);
+    support::reported(
+        &state,
+        &dsp,
+        &text(&state, &dsp, "regular").await,
+        Status::Sent,
+    )
+    .await;
+    handing(&state, &dsp, now() + GAP).await.unwrap();
+    let sent = support::sent(&state, &dsp).await;
+    assert_eq!(sent.len(), 1);
+    assert!(sent.iter().any(|(_, body, _)| body == "confirmed"));
+    state
+        .read(move |db| {
+            assert!(!audited::pending(db, &dsp)?);
+            assert!(automated_chat::due(db, &dsp, "T1", at)?.is_none());
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[test]
+fn large_queues_share_a_rolling_part_budget_without_bursts() {
+    assert_eq!(parts(&"^".repeat(81)), 2);
+    assert_eq!(parts(&"🌤".repeat(36)), 2);
+    for count in [80, 200, 500] {
+        for cost in [1, 2, 3] {
+            let mut pace = Pace::default();
+            let mut handed = Vec::new();
+            for index in 0..count {
+                let slot = pace.slot(0, cost);
+                if index > 0 {
+                    assert!(slot - handed[index - 1] >= GAP);
+                }
+                handed.push(slot);
+                assert!(
+                    handed.iter().filter(|time| **time > slot - 60_000).count() * cost <= PARTS
+                );
+            }
+            let per_minute = PARTS / cost;
+            let last = count - 1;
+            assert_eq!(
+                handed[last],
+                (last / per_minute) as i64 * 60_000 + (last % per_minute) as i64 * GAP
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn oversized_texts_do_not_cost_the_next_text_its_slot() {
+    let (_root, state, dsp) = started();
+    let start = now() + 1_000;
+    asked(&state, &dsp, "oversize", &"😀".repeat(510), start, 600_000).await;
+    asked(
+        &state,
+        &dsp,
+        "oversize-2",
+        &"😀".repeat(510),
+        start,
+        600_000,
+    )
+    .await;
+    asked(&state, &dsp, "ready", "Reminder", start, GAP).await;
+    handing(&state, &dsp, start).await.unwrap();
+    assert_eq!(
+        went(&state, &dsp, &["oversize", "oversize-2", "ready"]).await,
+        [
+            Outcome::Failed("sms_too_long".into()),
+            Outcome::Failed("sms_too_long".into()),
+            Outcome::Sending
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_failure_pause_survives_the_first_failure_aging_out() {
+    let (_root, state, dsp) = started();
+    let start = now() + 1_000;
+    for (index, seconds) in [0, 60, 120].into_iter().enumerate() {
+        let at = start + seconds * 1_000;
+        let key = format!("failed-{index}");
+        let of = dsp.clone();
+        state
+            .run(move |db| db.phones_seen(&of, &support::paired_phone(db, &of)?, at))
+            .await
+            .unwrap();
+        asked(&state, &dsp, &key, "Reminder", at, 600_000).await;
+        handing(&state, &dsp, at).await.unwrap();
+        support::reported(
+            &state,
+            &dsp,
+            &text(&state, &dsp, &key).await,
+            Status::Failed,
+        )
+        .await;
+    }
+    asked(
+        &state,
+        &dsp,
+        "next",
+        "Next reminder",
+        start + 121_000,
+        600_000,
+    )
+    .await;
+    handing(&state, &dsp, start + 239_999).await.unwrap();
+    assert_eq!(went(&state, &dsp, &["next"]).await, [Outcome::Waiting]);
+    handing(&state, &dsp, start + 240_000).await.unwrap();
+    assert_eq!(went(&state, &dsp, &["next"]).await, [Outcome::Sending]);
 }

@@ -19,6 +19,32 @@ test('startup reads the session while the address is still loading', async ({ pa
   await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
 });
 
+test('startup asks for the address and the session once each, before its scripts have come', async ({
+  page,
+}) => {
+  const asked: string[] = [];
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/site' || pathname === '/api/session') asked.push(pathname);
+  });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\.(?:js|tsx?)(?:\?|$)/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  try {
+    await page.goto('/', { waitUntil: 'commit' });
+    await expect.poll(() => asked.toSorted()).toEqual(['/api/session', '/api/site']);
+  } finally {
+    release();
+  }
+  await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
+  expect(asked).toHaveLength(2);
+});
+
 test('an idle dashboard renews an expired presence view once and signs out when its session expires', async ({
   page,
   dispatch,

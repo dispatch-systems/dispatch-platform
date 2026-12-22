@@ -49,6 +49,11 @@ uses separate dedicated bearer files for the Dev and Production origins. Both or
 explicitly configured with `environment` equal to `dev` or `production`. Never put bearer
 values in the repository, command arguments, profiles or Hermes tool environments.
 
+A Cloudflare WAF rule on dspdispatch.com, "Support worker API only from Dev", blocks
+`/api/v1/support/worker/` from every address but Dev's public IPv4 and IPv6 /64, so the
+Production bearer works only from Dev. If Dev's public addresses change, update the rule's
+list before the worker next reaches Production.
+
 The private `collection-reference.json` contains only the current Dev state root and the
 verification DSP ID, as `sourceRoot` and `sourceDsp`. It references the existing vault. No persistent
 copy of a verification password or OAuth refresh token is made. `support-collection.py`

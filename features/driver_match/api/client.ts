@@ -1,6 +1,7 @@
 import { wordedApi } from '../../../core/shell/frontend/runtime/api.js';
 import { useCachedData } from '../../../core/shell/frontend/runtime/data-reads.js';
-import type { DriverMatch, GivenRole, PeopleSource, PersonDetails } from './index.js';
+import { prefetchData } from '../../../core/shell/frontend/runtime/prefetch.js';
+import type { DriverMatch, GivenRole, PeopleSource, Person, PersonDetails } from './index.js';
 
 // Driver Match's endpoints, as its page calls them. A decision answers with nothing: the page
 // reads itself again.
@@ -12,8 +13,13 @@ const api = wordedApi({
   person_single_id: 'This person has only one ID, so there is nothing to split off.',
   person_code_unavailable: 'Dispatch could not give the new person a code. Try again.',
 });
-/** Everyone with a Driver Match code, and the questions waiting. */
+/** Everyone still there with a Driver Match code, and the questions waiting. */
 export const useDriverMatch = () => useCachedData<DriverMatch>(driverMatch);
+const left = `${driverMatch}/left`;
+/** Everyone who has left, read only while they are `wanted`. */
+export const usePeopleLeft = (wanted = true) => useCachedData<Person[]>(wanted ? left : '');
+/** Reads them ahead, as what shows them is pointed at. */
+export const warmPeopleLeft = () => prefetchData([left], { priority: true });
 const personPath = (code: string) => `${driverMatch}/people/${encodeURIComponent(code)}`;
 export const usePersonDetails = (code: string) => useCachedData<PersonDetails>(personPath(code));
 /** `code`'s IDs move to `into`, whose code both keep from then on. */

@@ -111,15 +111,16 @@ and every other number's in Recents.
   list. The conversation open is in the address (`?open=<id>`), and a link to one opens it, the
   page open or not.
 - **Sections:** the list's, at its top while there are two or more, each with how many wait in
-  it: **Recents**, always, every other section's conversations and groups and the numbers that
-  text the DSP's phones ([Messaging](#messaging)), counting everyone waiting; **Today's Routes**
+  it: **Recents**, the numbers that text the DSP's phones ([Messaging](#messaging)) and Today's
+  Routes' conversations, never Slack's, counting those waiting by text, while the DSP has a
+  phone, live route data or a text kept, or no workspace; **Today's Routes**
   (Routes on a phone or beside two others), the drivers on a route today and their work phones,
   while the DSP has live route data ([Today's Routes](#todays-routes)); and **Slack**, its
   workspaces' direct messages and the groups it messaged, while it has a workspace. The one shown
   is remembered in the browser for each member at each DSP; until one is chosen, the page opens
   on the first that lists a conversation as it first reads, else the first; a conversation or
   group opened, as from a link, shows its section, unless the one shown lists it too, as Recents
-  does; choosing a section leaves open what it lists.
+  does a work conversation; choosing a section leaves open what it lists.
 - **Phones offline:** in the heading, a chip for each of the DSP's dispatch phones that isn't
   online, with how long since it was last seen, by its name when the DSP has several (Phone
   offline · 14m), as the overview and each update bring them.
@@ -137,11 +138,11 @@ and every other number's in Recents.
   first; older ones read as the list is scrolled to its end, and once a read of them failed, as
   Try again is pressed. Each shows who it's with, by their
   photo, when they last wrote, and what was written last, under the first name of whoever at the
-  DSP wrote it, or a phone's or an automation's whole name, or who at the DSP is writing in it. In Recents, every section's, Waiting, then
+  DSP wrote it, or a phone's or an automation's whole name, or who at the DSP is writing in it. In Recents, its own and Today's Routes', Waiting, then
   those answered under the day each was last written in (Today, Yesterday, then the day), the
-  latest written in first under each, each face marked with where it is (Today's Routes, by text, or Slack), a driver's with their
+  latest written in first under each, each face marked with where it is (Today's Routes or by text), a driver's with their
   route as Today's Routes shows it; down to where the first of the sections it pages stops, the
-  next of them read as it's scrolled to its end; and Search finds them in every section.
+  next of them read as it's scrolled to its end; and Search finds them in each section it lists.
 - **Contacts:** everyone the DSP can message, A to Z under each first letter: their photo, name
   and role, and with every workspace shown, the one they're in; how long they've waited, or
   when they last wrote. Each opens their conversation, or starts one, as New message does.
@@ -302,7 +303,7 @@ from people who may or may not work for the DSP.
 - **Who:** each number's conversation is with the person Driver Match has that phone number for,
   by its last ten digits (of several, one who hasn't left first, then by name), by their name and
   photo; else by the name the DSP saved for it; else the number, `(425) 555-0199`, by a phone.
-- **Messages:** in Recents, among every section's, with Search finding them by name, misspelt or
+- **Messages:** in Recents, among Today's Routes', with Search finding them by name, misspelt or
   not, or by a number's digits; a blocked number's isn't listed.
 - **Contacts:** Recents', while the DSP texts: everyone Driver Match has a phone number for who hasn't left, by each number they have, and
   every number the DSP saved a name for, each number once, A to Z, each with its number and how
@@ -605,10 +606,15 @@ queues a text for a phone.
   once however often it's asked for, so asking again after a restart sends no second. Every
   minute's upkeep (`backend/automated.rs`) hands what waits to the phone each was asked from,
   one of the DSP's connected phones of any line, and never to another, the earliest asked first,
-  while that phone is online and its line on: twenty message parts' worth a phone a pass, under
-  the thirty a minute Android sends before it asks its owner,
-  leaving room for what members write (a part is 160 characters, 153 of a longer text, or 70 and
-  67 where any is outside ASCII). Handed, it's a text like any other, queued and filed in that
+  while that phone is online and its line on. Each phone takes one at a time, at least four
+  seconds apart, with at most fifteen estimated SMS parts in a rolling minute including recent
+  replies. Relay rejects a message that exceeds the allowance even on an idle phone.
+  A waiting reply or an unreported attempt
+  holds the queue. Each phone’s latest failure and pause deadline are kept in
+  `phones_sms_pauses` when Dispatch receives the report. Consecutive failures slow the next
+  handoff by 30, 60 or 120 seconds. A successful new send clears the pause. Relay checks
+  the actual split and its own limit before sending, keeps room for replies and never converts
+  an automated text to MMS because the phone is busy. Handed, it's queued and filed in that
   write, on its phone's line, expiring as a member's does; its
   sender is its automation (`phones_texts.automation`, by the ID its feature gave it), shown
   under the name it was asked with, by an automation's mark in place of a face. One its phone
@@ -648,12 +654,14 @@ in their own direct message with the app, and their answers come back together.
 - **Writing it:** as in a conversation, photos too, sent with Send to and how many it goes to.
   Whom it's to and what's written are kept while another is open, and Message a group comes back
   to them, until it's sent.
-- **Sending:** in the background, one at a time, at most one a second in each workspace, as Slack
-  asks of an app posting messages (`chat:write`), in each person's direct message, opened first if
+- **Sending:** in the background, sharing a two-second interval per workspace with automated DMs.
+  Dispatcher replies take priority. Each message goes to Slack (`chat:write`), in each person's direct message, opened first if
   need be (`im:write`), under the sender's full name and photo as an answer goes
   (`chat:write.customize`), its photos uploaded once to each workspace (`files:write`). Slack
-  asking Dispatch to slow down (429, Retry-After) is waited out as long as it says, up to two
-  minutes, and beyond that tried again two minutes later; one to a workspace where Slack needs
+  sets a cooldown for the affected method in that workspace (429, Retry-After). A throttled
+  DM open goes back into the queue until that cooldown ends, so existing DMs can still receive
+  posts. Each idle workspace wakes for its earliest queued retry, even between maintenance
+  passes. Other background calls wait up to two minutes. A message to a workspace where Slack needs
   updating or reconnecting waits, uncounted, five minutes at a time; a try that fails is tried
   again after a minute, five and fifteen, then given up; one to a workspace where Dispatch Phone
   no longer works, or someone no longer in it, isn't sent at all. None goes out more than two
@@ -1242,8 +1250,31 @@ server, at a DSP's own address, by a phone's key, the phones' own:
   `ask` keeps a text to send for an automation, in the caller's own write; `outcomes` says how
   each went, by the keys they were asked with; `phones` lists the DSP's connected phones, of
   every line that is on, one of which each text names; `unready` says why that phone wouldn't
-  be handed one now, removed or offline. Whom an automation texts, from which phone, when and
+  be handed one now, removed or offline; `may_text` says whether a member may write a text of
+  their own from a phone, by what its line's page takes, for a caller that sends one by hand. Whom an automation texts, from which phone, when and
   what it says are its feature's; pacing and the conversation are Dispatch Phone's.
+
+  The same contract offers private Slack DMs. `workspaces` gives the active members of each
+  connected workspace with Dispatch Phone enabled and its scopes approved. `ask_chat` queues
+  personalized text for exactly one workspace and Slack user, once per automation and key.
+  Migration 30 keeps those requests in `communications_automated_chat`. The group sender
+  shares its pacing and retries with them, checks the account again before posting, and uses
+  a random message ID in Slack metadata to find interrupted posts even after expiry. No new
+  post starts after the deadline. The automation name appears on the app's post and in the
+  conversation (`communications_messages.automation` identifies the sender). It answers no
+  waiting message. `chat_outcomes` reports waiting, sending, sent or failed for requested keys.
+
+  For an audited request, DSP migration 31 adds a nullable `pending_audit` receipt to
+  each queue. Workers skip held messages. The queue commits first, while the platform
+  transaction keeps the audit event and a matching temporary receipt together.
+  Platform migration 1 stores only the DSP ID and random receipt in
+  `communications_audit_receipts`. A failed DSP commit rolls back the event.
+  After both commits the queue releases the message and consumes the receipt.
+  On an interruption, the next audited request or minute of upkeep releases
+  confirmed messages and drops unconfirmed ones. Recovery preserves keys and expiry.
+  Held rows also carry the delivery block `audit_unconfirmed` in the existing
+  `failed` column so earlier workers skip them on rollback. The current worker
+  reports them as waiting and clears the block when it confirms the receipt.
 
 ## Conversation window protocol
 

@@ -164,7 +164,6 @@ impl Fixture {
             email: "owner@example.test".into(),
             first: "First Name".into(),
             last: "Last Name".into(),
-            provider: if production { "native" } else { "fixture" }.into(),
             sandbox: production.then(|| Path::new("/usr/bin/true").canonicalize().unwrap()),
             archive,
             commit: production.then(|| COMMIT.into()),

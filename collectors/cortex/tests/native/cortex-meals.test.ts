@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fixture, until } from '../../../../core/shell/tests/support/support.js';
+import { jobSucceeded } from '../../../../core/collection/tests/support/collect.js';
+import { fixture } from '../../../../core/shell/tests/support/support.js';
 const request = {
   requestId: 'meal-1',
   date: '2026-01-10',
@@ -43,12 +44,7 @@ test('Cortex meal jobs publish tenant-owned data and preserve provider isolation
       .status,
     409,
   );
-  await until(async () => {
-    const jobs = await owner.read('/api/dsp/jobs');
-    const j = jobs.find((j: any) => j.id === job.value.id);
-    assert.notEqual(j.status, 'failed', JSON.stringify(j));
-    return j.status === 'succeeded';
-  });
+  await jobSucceeded(owner, '/api/dsp/jobs', job.value.id);
   const publications = (await owner.get('/api/dsp/cortex/meal-breaks?date=2026-01-10')).value;
   assert.equal(publications.length, 1);
   assert.equal(publications[0].mealCount, 1);

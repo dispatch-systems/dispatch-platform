@@ -27,12 +27,7 @@ export const {{camel}}: ConnectionIntegration = {
   id: {{constant}},
   label: '{{label}}',
   icon: {{icon}},
-  // Supporting copy stays empty unless the user explicitly requests it.
-  description: '',
-  steps: [],
-  sees: [],
-  turningOn: [],
-  turningOff: [],
+  words: () => import('./words.js').then((module) => module.words),
   order: {{order}},
 };
 {{#own}}

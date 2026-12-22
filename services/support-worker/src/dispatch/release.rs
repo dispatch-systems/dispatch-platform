@@ -12,6 +12,10 @@ use crate::{
 use dispatch_core::support::api::types::SupportJob;
 use serde_json::json;
 
+/// How long a merged ticket is left between looks for the release that holds its merge:
+/// each look claims the job again and fetches from GitHub.
+const RELEASE_CHECK_MS: u64 = 300_000;
+
 pub(super) async fn run(
     config: &Config,
     platform: &Platform,
@@ -23,25 +27,12 @@ pub(super) async fn run(
         .iter()
         .find(|origin| origin.environment == "production")
         .ok_or("Production support origin is not configured")?;
-    let grant = if job.environment == "production" {
-        Some(platform.metadata(job).await?)
-    } else {
-        None
-    };
-    let metadata = if let Some(grant) = &grant {
-        serde_json::to_value(grant)?
-    } else {
-        Platform::new(production)?.deployment().await?
-    };
-    let source = match &grant {
-        Some(grant) => grant.source_sha.as_deref(),
-        None => metadata["sourceSha"].as_str(),
-    }
-    .ok_or("Production runtime source is not available")?;
-    let release = match &grant {
-        Some(grant) => json!(grant.release),
-        None => metadata["release"].clone(),
-    };
+    // What Production runs, as its public health names it: learning whether the release has
+    // arrived opens no reporter's view.
+    let deployment = Platform::new(production)?.deployment().await?;
+    let source = deployment["sourceSha"]
+        .as_str()
+        .ok_or("Production runtime source is not available")?;
     let merge = job
         .detail
         .ticket
@@ -59,9 +50,26 @@ pub(super) async fn run(
         .is_err()
     {
         let reason = "The merged change is awaiting a production release";
-        checkpoint.wait(platform, job, reason, 60_000).await?;
+        checkpoint
+            .wait(platform, job, reason, RELEASE_CHECK_MS)
+            .await?;
         return Ok(());
     }
+    // The release holds the merge: a Production ticket's reporter's view opens only now.
+    let grant = if job.environment == "production" {
+        let grant = platform.metadata(job).await?;
+        require(
+            grant.source_sha.as_deref() == Some(source),
+            "Production advanced during release verification; verify the new deployed head",
+        )?;
+        Some(grant)
+    } else {
+        None
+    };
+    let (metadata, release) = match &grant {
+        Some(grant) => (serde_json::to_value(grant)?, json!(grant.release)),
+        None => (deployment.clone(), deployment["release"].clone()),
+    };
     let proposal = super::approved_proposal(job)?;
     let tree = Worktree::prepare(config, job, Some(source)).await?;
     let mut target = if let Some(grant) = &grant {

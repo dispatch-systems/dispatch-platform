@@ -168,6 +168,41 @@
       "id": 27,
       "name": "feature_defaults",
       "sha256": "775253484a47ed79bfc4c199492c0b256bf01b77eb746be8fe5392c732fbd715"
+    },
+    {
+      "id": 28,
+      "name": "deleted_dsp_code",
+      "sha256": "4acc8da9573ec39868932646c4c13ed89e32e7eb01d90e7094352e384776950b"
+    },
+    {
+      "id": 29,
+      "name": "dsp_custom_ids",
+      "sha256": "5b24e53e59dd533ca5e56a7b117baac99aa56c722c9af70cee578010cfa586ed"
+    },
+    {
+      "id": 30,
+      "name": "demo_requests",
+      "sha256": "6f4b91d7e19f6b43141d261731995a2ddb14ea0c26a3215698e5b4900da4e641"
+    },
+    {
+      "id": 31,
+      "name": "deleted_demo_requests",
+      "sha256": "05d8961d3b012549bf7a600051e6bab291dc7ee4713fc893564df28b91ea5e4f"
+    },
+    {
+      "id": 32,
+      "name": "demo_messages",
+      "sha256": "869dc0f0e0ea99fafcd488268ba75de2d1b251bc50e4743faa913de4df01bbab"
+    },
+    {
+      "id": 33,
+      "name": "demo_conversations",
+      "sha256": "46d09f355546e2682785e694b37a18346497d944bb5a1578bdee806a0368e09a"
+    },
+    {
+      "id": 34,
+      "name": "audit_by_action",
+      "sha256": "833e73c38b86b616cc2e94de717fd8a0e9aef9d2f82da6e5087af64ec4f6fa32"
     }
   ],
   "jobs": [
@@ -210,6 +245,16 @@
       "id": 8,
       "name": "jobs_completed",
       "sha256": "5d59505e155be78cf4c55716f219bc11ce8e89d40b55549ec8bf18661ca7d283"
+    },
+    {
+      "id": 9,
+      "name": "one_active_provider",
+      "sha256": "0110c9109b27e8df14f4ac8ea09d54e08806f5273c250b1b24ba06d828301394"
+    },
+    {
+      "id": 10,
+      "name": "jobs_by_kind",
+      "sha256": "59a06530ca511802fdff1d3128d30ad5b53c4b4a670223eabe6a588c56787e2e"
     }
   ],
   "dsp": [
@@ -282,6 +327,11 @@
       "id": 14,
       "name": "beta_testers",
       "sha256": "784fce94ff6185811acb9a5cd858f70b3e478fd95f924d13fa0936fb6b673c63"
+    },
+    {
+      "id": 15,
+      "name": "member_preferences",
+      "sha256": "9459cf4571edc91a3209c485776376b553bc775030606448fc92ada22d8c8563"
     }
   ],
   "dvic": [
@@ -361,6 +411,11 @@
       "id": 12,
       "name": "days_untold",
       "sha256": "a6a4e6203e9c787925245d62df61f84eb7d227211cb6c96425b70ae3bb0db496"
+    },
+    {
+      "id": 13,
+      "name": "old_days",
+      "sha256": "1e43f871a2f9d820c78e2eb19f16d72853a73b27a2e2f801b7f6d6448eb73c7a"
     }
   ],
   "scorecard": [
@@ -419,6 +474,11 @@
       "id": 3,
       "name": "photo_etags",
       "sha256": "69a2da83b0f0124e8f1ad8436d8c9d90d026fb77bb8a25e42b3c6526bde43d59"
+    },
+    {
+      "id": 4,
+      "name": "unserved_photos",
+      "sha256": "6d32f79035f197e275f0ae236af8903c1ebf4b7eca57bc76103bb5796543b5a8"
     }
   ],
   "vans": [
@@ -550,6 +610,46 @@
       "id": 20,
       "name": "communications_incoming_indexes",
       "sha256": "335900985ea6cf10b685a0b4195db866fcb50d43f759def7989103381e930ad8"
+    },
+    {
+      "id": 21,
+      "name": "communications_outgoing_indexes",
+      "sha256": "d784644800b9f04cb0bacac45eb1ac6f4f985e3d0a1cd35394b072ed9f85f055"
+    },
+    {
+      "id": 22,
+      "name": "communications_origins",
+      "sha256": "0632ef4d6ba8579b9f82e408b50fdf720b27fece6cb001c5cc84dad72d683558"
+    },
+    {
+      "id": 23,
+      "name": "phones_lines",
+      "sha256": "f198d8f779a9ab1dedf1cc35524318f0282133378d8e994c356e7441d805d78b"
+    },
+    {
+      "id": 24,
+      "name": "communications_lines",
+      "sha256": "62b767bf8b3916f2a92c842955b80f95799a665fa5149fb1a383c09d1f09f1c3"
+    },
+    {
+      "id": 25,
+      "name": "communications_picked_dropped",
+      "sha256": "be9a490899e9c216f6a9ca717fff86e0010edeb43a72b8847fe0602eb6210963"
+    },
+    {
+      "id": 26,
+      "name": "communications_work_phones_refiled",
+      "sha256": "139a19322a43b16c9d373efe24e895f79acc58e364158b4fdc8bd33018f97b31"
+    },
+    {
+      "id": 27,
+      "name": "phones_contacts",
+      "sha256": "2f44f3bba59fc70da2832afdfeb8d613dc44ec0ef2ef5bafa95b483a87f62d19"
+    },
+    {
+      "id": 28,
+      "name": "communications_automated_texts",
+      "sha256": "82279603558d39d91091406b65e5892f43f4ef8a6fc293fb68a43df1c5f43960"
     }
   ],
   "dsp@features/documents": [
@@ -567,6 +667,11 @@
       "id": 3,
       "name": "documents_outside_names",
       "sha256": "eac7af3a9084d716ad401648f06e0d329ab337bd96fe2db2b7ccbdce4538adf6"
+    },
+    {
+      "id": 4,
+      "name": "documents_grant_generation",
+      "sha256": "9449344dce897756e0a4136932cb0b35ae27f1680f7f497358639124e2d959ac"
     }
   ],
   "dsp@features/driver_match": [
@@ -658,6 +763,11 @@
       "id": 11,
       "name": "slack_logos",
       "sha256": "b75a1f564d324b29c905f273e9de5ba541ad07e290adfb15f1c3a128de1a9baf"
+    },
+    {
+      "id": 12,
+      "name": "slack_member_pictures",
+      "sha256": "a463c1404333eeafa347e4120544b1888716acd0accb2bd700a7d02e69a96672"
     }
   ],
   "cortex@features/timecard": [
@@ -677,6 +787,47 @@
       "id": 2,
       "name": "payload_compatibility",
       "sha256": "b7192b5e0baacb55abbe401db34f08e1c155d48d6d22852f0a6b57545ffdfc72"
+    }
+  ],
+  "shifts": [
+    {
+      "id": 1,
+      "name": "baseline",
+      "sha256": "e21234263bfb2eb5f856077f3be7445298dcb30e66aaa25bc62f0fc7798cb8f4"
+    }
+  ],
+  "dsp@features/automations": [
+    {
+      "id": 1,
+      "name": "automations",
+      "sha256": "3c0191c6ef0448edd5fb2a4dd8b385a4b93ec36b9b5939db71882f69bf5c73eb"
+    }
+  ],
+  "dsp@features/conduct": [
+    {
+      "id": 1,
+      "name": "conduct",
+      "sha256": "310bff4c6d9f57d43f003ebf6e1c32ab26c1f2e81020051edb5da788bbc28e9a"
+    },
+    {
+      "id": 2,
+      "name": "conduct_backups",
+      "sha256": "9ff3abe01501a3fe75ad6b903ac3791aa36d8340f2bfca4d6781ee72f2846f32"
+    },
+    {
+      "id": 3,
+      "name": "conduct_requests",
+      "sha256": "3bd801964443c98ffd0e14dc5af289d5b66a6c814aabe6370a7691c90b05ea5d"
+    },
+    {
+      "id": 4,
+      "name": "conduct_backup_replaced",
+      "sha256": "ece93656ada2b2d7f8fe17422b5208d9b9d47072bf94ee52d77d7b320e9aac9d"
+    },
+    {
+      "id": 5,
+      "name": "conduct_signed_by",
+      "sha256": "d7cd1687587e933f161b58b6ceee96f5011e11af2dd1f996be08387606207878"
     }
   ]
 }

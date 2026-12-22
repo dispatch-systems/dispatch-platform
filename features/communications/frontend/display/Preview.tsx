@@ -115,6 +115,7 @@ export function Preview({
                   opens={{}}
                   back={nothing}
                   done={nothing}
+                  phone={phone}
                 />
                 {profile && (
                   <aside className="panel profile" aria-labelledby={title}>

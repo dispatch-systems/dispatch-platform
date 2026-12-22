@@ -1,8 +1,6 @@
 import type { ComponentType } from 'react';
-import type { LucideIcon } from 'lucide-react';
 import type { AuditEvent } from '../../../../platform_owner/api/index.js';
 import type { Job, JobMetrics, PageReads } from '../../../../collection/api/index.js';
-import type { PageFeature } from '../../../../tenancy/api/index.js';
 import { installPlatformFeatures, platformManifests, type FrontendFeature } from './installed.js';
 import { featureLabel } from '../features.js';
 import { permissionLabels } from '../permissions.js';
@@ -57,8 +55,6 @@ export type RunWording = {
  * such as the read toggles' and the collections', are generated from the backend instead.
  */
 export type PlatformSlots = {
-  /** Its page's switch, as the DSPs page lists it. */
-  switch?: { id: PageFeature; icon: LucideIcon };
   /** How its events read in the audit log. */
   auditWording?: AuditWording;
   /** How Diagnostics words the runs of its collections, by their jobs' kind. */
@@ -123,12 +119,11 @@ const loadedSlots = () => (loaded?.of === platformManifests() ? loaded.slots : [
 /** How the mail log names an owner's kind of email, once the slots have loaded. */
 export const mailKindLabel = (kind: string) =>
   loadedSlots().find((slots) => slots.mailKinds?.[kind])?.mailKinds?.[kind];
-/** The icon of a feature's switch: the one its platform slots name, else its page's. */
-export const switchIcon = (id: string) =>
-  loadedSlots().find((slots) => slots.switch?.id === id)?.switch?.icon ??
-  platformManifests()
-    .find((feature) => feature.name === id)
-    ?.routes?.find((route) => route.icon)?.icon;
+/** The icon of a feature's switch: its manifest's own, else its page's. */
+export const switchIcon = (id: string) => {
+  const feature = platformManifests().find((feature) => feature.name === id);
+  return feature?.icon ?? feature?.routes?.find((route) => route.icon)?.icon;
+};
 
 /** Every owner's audit wording, in the order the owners are listed. */
 export const auditWording = () => loadedSlots().flatMap((slots) => slots.auditWording ?? []);

@@ -4,6 +4,7 @@ export type { Evidence } from './generated/Evidence.js';
 export type { EvidenceKind } from './generated/EvidenceKind.js';
 export type { GivenRole } from './generated/GivenRole.js';
 export type { IdLink } from './generated/IdLink.js';
+export type { LeftCounts } from './generated/LeftCounts.js';
 export type { MatchCounts } from './generated/MatchCounts.js';
 export type { PeopleKind } from '../../../core/manifest/api/generated/PeopleKind.js';
 export type { PeopleSource } from '../../../core/manifest/api/generated/PeopleSource.js';

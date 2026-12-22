@@ -32,6 +32,7 @@ export function CheckDialog({
   const index = Math.min(at, left.length - 1);
   const check = left[index];
   if (!check) return null;
+  const rehire = check.sides.some((side) => side.role === 'offboarded');
   const decide = async (same: boolean) => {
     if (await answer.run(check, same)) setAnswered((done) => new Set(done).add(check.key));
   };
@@ -39,7 +40,7 @@ export function CheckDialog({
     <Modal
       title={
         <>
-          Same person?
+          {rehire ? 'Returning employee?' : 'Same person?'}
           {left.length > 1 && (
             <>
               {' '}
@@ -93,7 +94,7 @@ export function CheckDialog({
           </button>
           <button className="primary" disabled={answer.busy} onClick={() => void decide(true)}>
             <Yes size={17} aria-hidden="true" />
-            Same person
+            {rehire ? 'Merge profiles' : 'Same person'}
           </button>
         </div>
       </div>

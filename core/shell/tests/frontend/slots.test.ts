@@ -17,6 +17,7 @@ import {
   connectionCard,
   connectionCards,
   connectionIntegrations,
+  integrationWords,
   connectionPieces,
   connectionSections,
   errorLabelOf,
@@ -61,7 +62,6 @@ import type { Feature, PageFeature } from '../../../tenancy/api/index.js';
 // loader resolves to the module. The pages and switches they declare are the test's own too,
 // whatever features this build has.
 const pageId = (id: string) => id as DspRouteId;
-const switchId = (id: string) => id as PageFeature;
 const loads = (slots: PlatformSlots) => async () => ({ slots });
 
 test('custom platform slots and labels survive DSP boundaries without installing DSP pages', async (t) => {
@@ -114,22 +114,6 @@ test('a late platform slot import cannot replace the next identity’s loaded wo
     auditWording().map((wording) => wording.spoken),
     [['new']],
   );
-});
-
-test("a page's switch shows the icon its feature declares, once loaded", async () => {
-  installFeatures([
-    { name: 'alpha', platformSlots: loads({ switch: { id: switchId('uniforms'), icon: Shirt } }) },
-    { name: 'beta' },
-    {
-      name: 'gamma',
-      platformSlots: loads({ switch: { id: switchId('weekly_scorecard'), icon: Award } }),
-    },
-  ]);
-  assert.equal(switchIcon('uniforms'), undefined);
-  await loadPlatformSlots();
-  assert.equal(switchIcon('uniforms'), Shirt);
-  assert.equal(switchIcon('weekly_scorecard'), Award);
-  assert.equal(switchIcon('timecard'), undefined);
 });
 
 test("the platform owner's slots load once, in the order the owners are listed, and again after a failure", async () => {
@@ -262,6 +246,7 @@ test('an owner says what its error codes, schedule issues and long reads are', (
   assert.equal(isLongPoll('/api/dsp/gamma'), false);
 });
 
+const switchId = (id: string) => id as PageFeature;
 const page = (id: string, remembered?: boolean): DspRoute => ({
   id: pageId(id),
   scope: 'dsp',
@@ -270,6 +255,18 @@ const page = (id: string, remembered?: boolean): DspRoute => ({
   preload: () => Promise.resolve(),
   render: () => null,
   ...(remembered === undefined ? {} : { remembered }),
+});
+
+test("a feature's switch shows its manifest's own icon, else its page's", () => {
+  installFeatures([
+    { name: 'uniforms', routes: [page('quiet'), { ...page('uniforms'), icon: Shirt }] },
+    { name: 'weekly_scorecard', icon: Award, routes: [{ ...page('scores'), icon: Shirt }] },
+    { name: 'timecard', routes: [page('timecard')] },
+  ]);
+  assert.equal(switchIcon('uniforms'), Shirt);
+  assert.equal(switchIcon('weekly_scorecard'), Award);
+  assert.equal(switchIcon('timecard'), undefined);
+  assert.equal(switchIcon('vans'), undefined);
 });
 
 test('opening a DSP again returns to the last page open, unless that page is not remembered', () => {
@@ -542,11 +539,7 @@ test("what a feature adds to another's page goes with it, and a part's with the 
     id,
     label: id,
     icon: Award,
-    description: id,
-    steps: [],
-    sees: [],
-    turningOn: [],
-    turningOff: [],
+    words: async () => ({ description: id, steps: [], sees: [], turningOn: [], turningOff: [] }),
     order,
     ...extra,
   });
@@ -605,4 +598,27 @@ test("what a feature adds to another's page goes with it, and a part's with the 
   assert.deepEqual(connectionPieces('dsp', view(part.id)), []);
   assert.deepEqual(ids(connectionSections('chat', view(part.id))), ['core']);
   assert.deepEqual(connectionIntegrations('chat', view(part.id)), []);
+});
+
+test('what an integration says of itself loads once, a failure too', async () => {
+  let loads = 0;
+  const said = { description: 'said', steps: [], sees: [], turningOn: [], turningOff: [] };
+  const integration = {
+    words: async () => {
+      loads += 1;
+      return said;
+    },
+  };
+  // As the connection's settings list it, a copy of what its feature declared.
+  const listed = { ...integration };
+  assert.equal(integrationWords(listed), integrationWords(integration));
+  assert.equal(await integrationWords(listed), said);
+  assert.equal(loads, 1);
+  // A render that asks again after a failure is given the failure, not a load to wait for, and
+  // a failure no render came back for goes unhandled nowhere.
+  const offline = { words: () => Promise.reject(new Error('offline')) };
+  const failed = integrationWords(offline);
+  await new Promise(setImmediate);
+  await assert.rejects(failed, /offline/);
+  assert.equal(integrationWords(offline), failed);
 });

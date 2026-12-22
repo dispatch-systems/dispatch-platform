@@ -14,7 +14,7 @@ import { PaneHead } from '../shared/PaneHead.js';
 import { ThreadPending } from '../shared/ThreadFrame.js';
 import { usePanel } from '../shared/usePanel.js';
 import { NoWorkPhone } from '../todays-routes/NoWorkPhone.js';
-import { dayOf, type TodaysRead } from '../todays-routes/todays-routes.js';
+import { todayOf, type TodaysRead } from '../todays-routes/todays-routes.js';
 import { Composer } from './Composer.js';
 import { ElsewhereChips } from './ElsewhereChips.js';
 import { elsewhereNow, targetOf } from './elsewhere.js';
@@ -46,6 +46,7 @@ export function ConversationPane({
   conversations,
   workspaces,
   texting,
+  phone,
   docked,
   kept,
   drafts,
@@ -74,6 +75,8 @@ export function ConversationPane({
   workspaces: readonly CommunicationsWorkspace[];
   /** Whether the DSP texts. */
   texting: boolean;
+  /** Whether one pane shows at a time, as on a phone. */
+  phone: boolean;
   /** Whether the profile, open, is a column of its own beside the conversation. */
   docked: boolean;
   /** Whether the profile is open as the conversation opens, as the member may keep it. */
@@ -142,7 +145,7 @@ export function ConversationPane({
   };
   // Whom it's with today, as the conversation or Today's Routes read it last.
   const day =
-    conversation && dayOf(conversation, opened && { value: opened, at: opened.readAt }, todays);
+    conversation && todayOf(conversation, opened && { value: opened, at: opened.readAt }, todays);
   const shown: Open | undefined = conversation && {
     conversation,
     today: day?.today ?? null,
@@ -227,8 +230,9 @@ export function ConversationPane({
         done={done}
         next={next}
         actions={shown && party?.actions?.(shown)}
+        phone={phone}
+        under={<ElsewhereChips elsewhere={elsewhere} current={id} go={go} />}
       />
-      <ElsewhereChips elsewhere={elsewhere} current={id} go={go} />
       {profile.drawn && person && profiled && (
         <Profile
           id={profile.id}

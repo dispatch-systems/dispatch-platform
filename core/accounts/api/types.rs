@@ -20,9 +20,19 @@ pub struct PublicUser {
     pub last_name: String,
     pub platform_owner: bool,
 }
+/// The name a DSP knows every platform owner by, never their own.
+pub const PLATFORM_SUPPORT: &str = "Platform support";
 impl PublicUser {
     pub fn name(&self) -> String {
         format!("{} {}", self.first_name, self.last_name)
+    }
+    /// A platform owner's account as a DSP knows it, its `name` `PLATFORM_SUPPORT`.
+    pub fn as_support(&self) -> Self {
+        Self {
+            first_name: "Platform".to_owned(),
+            last_name: "support".to_owned(),
+            ..self.clone()
+        }
     }
 }
 impl FromRow for PublicUser {
@@ -233,11 +243,20 @@ pub enum PreferenceSaved {
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "core/accounts/api/generated/"))]
+#[serde(rename_all = "camelCase")]
 pub struct DspView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub custom: Option<CustomFeatures>,
     pub dsp: Dsp,
+    /// Who the session acts as here: whose name what they do carries, and who a page means
+    /// by "you".
+    pub acting: PublicUser,
+    /// The name of the role the person a platform owner is linked to holds here, sent only to
+    /// that platform owner: `role` is the access they have.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub acting_role: Option<String>,
     pub role: RoleSummary,
     /// What the role may do, within the DSP's features.
     pub permissions: Vec<String>,
@@ -330,6 +349,21 @@ pub struct RuntimeSource {
     /// Set only on Production, which runs published releases.
     pub version: Option<String>,
     pub commit: Option<String>,
+}
+
+/// A platform owner's own account at one DSP, as their Settings shows it: inside that DSP what
+/// they do is this person's.
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "core/accounts/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct AccountLink {
+    pub dsp_id: String,
+    pub dsp_name: String,
+    pub name: String,
+    pub email: String,
+    /// The role the DSP gives the account.
+    pub role: String,
 }
 
 #[derive(Serialize)]

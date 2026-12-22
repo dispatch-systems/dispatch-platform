@@ -4,6 +4,8 @@
 use dispatch_core::manifest::Feature;
 
 pub const FEATURES: &[&Feature] = &[
+    #[cfg(feature = "automations")]
+    &dispatch_automations::FEATURE.registered(None, "automations"),
     #[cfg(feature = "cjf87gqd_hr_line")]
     &dispatch_cjf87gqd_hr_line::FEATURE.registered(Some("cjf87gqd"), "cjf87gqd_hr_line"),
     #[cfg(feature = "cjf87gqd_legacy_tracker")]
@@ -23,6 +25,8 @@ pub const FEATURES: &[&Feature] = &[
     &dispatch_driver_profiles::FEATURE.registered(None, "driver_profiles"),
     #[cfg(feature = "dvic")]
     &dispatch_dvic::FEATURE.registered(None, "dvic"),
+    #[cfg(feature = "games")]
+    &dispatch_games::FEATURE.registered(None, "games"),
     #[cfg(feature = "home")]
     &dispatch_home::FEATURE.registered(None, "home"),
     #[cfg(feature = "live_route_data")]
@@ -54,6 +58,8 @@ pub const FEATURES: &[&Feature] = &[
 pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
     #[allow(unused_mut)]
     let mut all = dispatch_core::Typescript::new();
+    #[cfg(feature = "automations")]
+    all.extend(dispatch_automations::typescript(cfg));
     #[cfg(feature = "cjf87gqd_legacy_tracker")]
     all.extend(dispatch_cjf87gqd_legacy_tracker::typescript(cfg));
     #[cfg(feature = "communications")]
@@ -68,6 +74,8 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
     all.extend(dispatch_driver_match::typescript(cfg));
     #[cfg(feature = "dvic")]
     all.extend(dispatch_dvic::typescript(cfg));
+    #[cfg(feature = "games")]
+    all.extend(dispatch_games::typescript(cfg));
     #[cfg(feature = "home")]
     all.extend(dispatch_home::typescript(cfg));
     #[cfg(feature = "routes")]

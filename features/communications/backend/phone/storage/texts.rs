@@ -18,7 +18,7 @@ use crate::backend::phone::{
 use crate::backend::{gifs, lines::On};
 use dispatch_core::{
     Error, Result,
-    db::{Db, Store, n, s},
+    db::{Db, Store, n, now, s},
     ensure,
     foundation::crypto,
 };
@@ -182,7 +182,7 @@ impl TextStore for Store {
         let db = self.dsp(dsp)?;
         let rows = db.all(
             "SELECT * FROM phones_texts WHERE device_id=? AND origin='dispatch' \
-             AND status='waiting' ORDER BY at,rowid LIMIT ?",
+             AND status='waiting' ORDER BY automation IS NOT NULL,at,rowid LIMIT ?",
             params![device, MOST_TEXTS as i64],
         )?;
         drop(db);
@@ -193,7 +193,7 @@ impl TextStore for Store {
         let db = self.dsp(dsp)?;
         db.transaction(|| {
             let found = db.one(
-                "SELECT status,attempt,error,device_id=?2 AS current FROM phones_texts t \
+                "SELECT status,attempt,error,at,device_id=?2 AS current FROM phones_texts t \
                  WHERE id=?1 AND origin='dispatch' AND (device_id=?2 OR EXISTS (\
                  SELECT 1 FROM phones_attempts a WHERE a.text_id=t.id AND a.device_id=?2 \
                  AND a.attempt=?3))",
@@ -215,6 +215,13 @@ impl TextStore for Store {
             };
             if !moves {
                 return Ok(false);
+            }
+            // A late delivery receipt for an earlier send says nothing about whether
+            // the phone has recovered. Only a fresh attempt can clear its pause.
+            if report.status == Status::Failed {
+                pause(&db, device, now().max(n(&found, "at")))?;
+            } else if latest && from == Some(Status::Waiting) {
+                db.exec("DELETE FROM phones_sms_pauses WHERE device_id=?", [device])?;
             }
             let change = next_change(&db)?;
             db.exec(
@@ -385,6 +392,25 @@ impl TextStore for Store {
             Ok(())
         })
     }
+}
+
+/// Start the pause when Dispatch hears of a failure, even for an old handoff.
+/// Store the deadline with the report so a retry or a restart cannot shorten it.
+fn pause(db: &Db, device: &str, at: i64) -> Result<()> {
+    let previous = db.one_as::<(i64, i64)>(
+        "SELECT failed_at,until FROM phones_sms_pauses WHERE device_id=?",
+        [device],
+    )?;
+    let delay = match previous {
+        Some((failed, until)) if failed >= at - 180_000 => ((until - failed) * 2).min(120_000),
+        _ => 30_000,
+    };
+    db.exec(
+        "INSERT INTO phones_sms_pauses(device_id,failed_at,until) VALUES (?,?,?) \
+         ON CONFLICT(device_id) DO UPDATE SET failed_at=excluded.failed_at,until=excluded.until",
+        params![device, at, at + delay],
+    )?;
+    Ok(())
 }
 
 /// The phone a text to `to` goes from at `at`, of the line `line`'s paired ones (Dispatch

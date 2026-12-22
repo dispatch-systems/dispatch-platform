@@ -69,7 +69,8 @@ class DispatchTest {
             json(
                 200,
                 """{"texts":[{"id":"text_1","number":"+14255550199","body":"On my way","attempt":41,
-                   "files":[{"id":"file_1","name":"door.jpg","mime":"image/jpeg","size":48213}]}]}""",
+                   "files":[{"id":"file_1","name":"door.jpg","mime":"image/jpeg","size":48213}]},
+                   {"id":"text_2","number":"+14255550198","body":"Schedule","attempt":42,"automated":true}]}""",
             ),
         )
         val health = Health(
@@ -83,7 +84,10 @@ class DispatchTest {
         )
         val outbox = dispatch.outbox(site, "k".repeat(64), health)
         assertEquals(
-            listOf(OutgoingText("text_1", "+14255550199", "On my way", 41, listOf(OutgoingFile("file_1", "door.jpg", "image/jpeg", 48213)))),
+            listOf(
+                OutgoingText("text_1", "+14255550199", "On my way", 41, listOf(OutgoingFile("file_1", "door.jpg", "image/jpeg", 48213))),
+                OutgoingText("text_2", "+14255550198", "Schedule", 42, automated = true),
+            ),
             outbox.texts,
         )
         assertNull(outbox.app)

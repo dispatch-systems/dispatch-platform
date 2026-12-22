@@ -33,7 +33,9 @@ what was decided.
   minutes. It was a tab of Settings once: a link to `settings?tab=driver-match` opens it.
 - **API**, all behind `driver_match.manage`: `GET /api/dsp/driver-match` (the sources on, the
   questions waiting, as pairs that may be one person or name variants to confirm, by people's
-  codes, and everyone), `…/counts` (how many questions wait), `…/people/{code}` (one person's
+  codes, everyone still there and whoever a question names, and how many have left), `…/left`
+  (everyone who has left, whom the page reads only for the Inactive and Offboarded filters and to
+  merge someone: most a DSP has ever named have left), `…/counts` (how many questions wait), `…/people/{code}` (one person's
   IDs, what they appear in, their days and history), and the decisions `POST …/merge` (two codes become one), `…/split` (one ID moves to a new
   person), `…/apart` (two people are kept apart), `…/confirm` (a match by a name or a
   contact was right), `…/role` (a person is given a role, or with `null` has theirs from
@@ -88,9 +90,13 @@ what was decided.
   A list of people the DSP can reach may list one person twice, as an account in each of two
   workspaces under different addresses, so its knowing both keeps no pair apart. The one
   holding fewer IDs joins the other, whose code both keep. Then the IDs a name written another
-  way joined to someone. Nobody who has left, offboarded or not, is asked about.
+  way joined to someone. An offboarded ID can be reviewed against an active one from
+  the same roster when only those two people share a public phone number. A manager decides.
+  The suggested merge retains the current code and prefers the active ID within that source.
+  Keeping them apart suppresses the question and leaves the number shared. A link with
+  `?phone=<code>` opens that person's phone comparisons, otherwise their profile.
 - **Photos:** a person's photo is the first a kind of data holds under one of their IDs, their
-  IDs in the sources' order and each ID's kinds in the order their data is read
+  IDs in the sources' order (offboarded IDs last within a source), and each ID's kinds in read order
   (`backend/photos.rs`). The page, a person's photo and the directory answer by that one rule,
   so every feature showing people shows the same photo.
 - **Added numbers:** a phone number someone at the DSP adds to a person, as a driver's new or

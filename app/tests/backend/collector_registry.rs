@@ -1,6 +1,8 @@
 //! The collector registry and the storage it opens for each collector, with Paycom and
 //! Cortex registered and Timecard's data in their databases.
 use crate::testing;
+#[cfg(feature = "routes")]
+use dispatch_core::collection::registry::AddedStorage;
 use dispatch_core::{
     collection::registry::{LAYOUT, Provider, database_path},
     db::{self, Db, Store},
@@ -247,7 +249,12 @@ fn cortex_storage_recovers_initialization_and_preserves_provider_identity() {
         .unwrap()
         .exec("UPDATE storage_identity SET dsp_id='another-dsp'", [])
         .unwrap();
-    assert!(store.open_collectors(&id).is_err());
+    // As a server starting finds it: each connection is asked whose it is as it opens.
+    let store = Store::open(store.config.clone(), store.key.clone()).unwrap();
+    assert_eq!(
+        store.open_collectors(&id).err().unwrap().code,
+        "collector_storage_identity_mismatch"
+    );
 }
 #[cfg(feature = "timecard")]
 #[test]
@@ -315,12 +322,15 @@ fn refuses_missing_cross_tenant_and_unsafe_storage() {
         .unwrap()
         .exec("UPDATE storage_identity SET dsp_id='another-tenant'", [])
         .unwrap();
+    // Whose it is is asked of each connection as it opens.
+    let config = store.config.clone();
+    let key = store.key.clone();
+    drop(store);
+    let store = Store::open(config.clone(), key.clone()).unwrap();
     assert_eq!(
         store.collector(&id, paycom::PROVIDER).err().unwrap().code,
         "collector_storage_identity_mismatch"
     );
-    let config = store.config.clone();
-    let key = store.key.clone();
     drop(store);
     std::fs::remove_file(data.join("paycom/paycom.sqlite")).unwrap();
     let store = Store::open(config, key).unwrap();
@@ -328,6 +338,43 @@ fn refuses_missing_cross_tenant_and_unsafe_storage() {
     assert!(!data.join("paycom/paycom.sqlite").exists());
     assert!(Provider::from_job_kind("../../unknown.collect").is_err());
     assert!(store.collector("../../escape", paycom::PROVIDER).is_err());
+}
+// Routes keeps storages of its own beside its provider's.
+#[cfg(feature = "routes")]
+#[test]
+fn a_database_found_one_storages_is_not_taken_for_another_providers_or_another_storage() {
+    crate::install();
+    let (_root, store) = platform();
+    let id = pending(&store);
+    store.provision(&id).unwrap();
+    let (provider, storage) = Provider::all()
+        .find_map(|provider| Some((provider, provider.added_storages().next()?)))
+        .unwrap();
+    let refused = |provider: Provider, storage: &AddedStorage| {
+        let leased = store.added_storage(&id, provider, storage);
+        leased.err().map(|error| error.code)
+    };
+    assert_eq!(refused(provider, storage), None);
+    // The same file, open and found its own, asked for as another provider's.
+    let other = Provider::all().find(|other| *other != provider).unwrap();
+    assert_eq!(
+        refused(other, storage).as_deref(),
+        Some("collector_storage_identity_mismatch")
+    );
+    assert_eq!(refused(provider, storage), None);
+    // And as another storage kept under its name.
+    let another = AddedStorage {
+        id: storage.id,
+        kind: storage.kind,
+        marker: storage.marker,
+        source: "another-v1",
+        verify: storage.verify,
+    };
+    assert_eq!(
+        refused(provider, &another).as_deref(),
+        Some("collector_storage_identity_mismatch")
+    );
+    assert_eq!(refused(provider, storage), None);
 }
 #[test]
 fn startup_rejects_provider_database_as_core_storage() {

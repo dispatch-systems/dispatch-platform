@@ -117,7 +117,10 @@ test('single files are held to their own budgets, as sent, and one a build lacks
   fs.mkdirSync(path.join(root, 'assets'));
   fs.writeFileSync(path.join(root, 'index.html'), '<script src="./assets/index-a1.js"></script>');
   fs.writeFileSync(path.join(root, 'assets/index-a1.js'), 'x'.repeat(1_000));
-  // The van is sent as its Brotli file, the map as itself, having none worth writing.
+  // A van is sent as its Brotli file, the map as itself, having none worth writing. The larger
+  // van is the one held to the budget.
+  fs.writeFileSync(path.join(root, 'assets/login-van-a1.glb'), 'v'.repeat(4_000));
+  fs.writeFileSync(path.join(root, 'assets/login-van-a1.glb.br'), 'v'.repeat(300));
   fs.writeFileSync(path.join(root, 'assets/login-van-b2.glb'), 'v'.repeat(5_000));
   fs.writeFileSync(path.join(root, 'assets/login-van-b2.glb.br'), 'v'.repeat(400));
   fs.writeFileSync(path.join(root, 'assets/route-map-c3.svg'), 'm'.repeat(700));

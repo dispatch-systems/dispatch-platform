@@ -118,29 +118,28 @@ export async function prepareCustomFeatures(view: DspView, current: () => boolea
   const signal = pending.signal;
   const entries = view.custom?.frontends ?? [];
   watchSourceStyles();
-  const modules = await Promise.all(
+  // The modules and the stylesheets are read together: the view names both.
+  const loading = Promise.all(
     entries.map(async (entry): Promise<Loaded> => {
       const loaded = (await import(/* @vite-ignore */ entry.url)) as Loaded;
       if (loaded.feature?.name !== entry.name) throw unavailable();
       return loaded;
     }),
   ).catch(() => {
-    sourceStyles();
     throw unavailable();
   });
-  sourceStyles();
-  if (!current() || signal.aborted) return;
-  let css: HTMLLinkElement[];
+  const styling = Promise.all(
+    [...new Set(entries.flatMap((entry) => entry.styles))].map((url) => prepareStyle(url, signal)),
+  );
+  let modules: Loaded[], css: HTMLLinkElement[];
   try {
-    css = await Promise.all(
-      [...new Set(entries.flatMap((entry) => entry.styles))].map((url) =>
-        prepareStyle(url, signal),
-      ),
-    );
+    [modules, css] = await Promise.all([loading, styling]);
   } catch (error) {
+    sourceStyles();
     if (current() && !signal.aborted) clearCustomFeatures();
     throw error;
   }
+  sourceStyles();
   if (!current() || signal.aborted) return;
   return () => {
     installCustomCatalog(view.custom);

@@ -1,0 +1,177 @@
+Abilene|Texas|32.4487|-99.7331
+Akron|Ohio|41.0814|-81.5190
+Albany|New York|42.6526|-73.7562|shared
+Albuquerque|New Mexico|35.0845|-106.6511
+Allentown|Pennsylvania|40.6084|-75.4902
+Amarillo|Texas|35.2220|-101.8313
+Ann Arbor|Michigan|42.2709|-83.7263
+Athens|Georgia|33.9609|-83.3779
+Atlanta|Georgia|33.7490|-84.3880
+Augusta|Georgia|33.4710|-81.9748
+Aurora|Illinois|41.7606|-88.3201|shared
+Austin|Texas|30.2672|-97.7431
+Bakersfield|California|35.3733|-119.0187
+Baltimore|Maryland|39.2904|-76.6122
+Baton Rouge|Louisiana|30.4507|-91.1546
+Beaumont|Texas|30.0860|-94.1018|shared
+Bend|Oregon|44.0582|-121.3153
+Billings|Montana|45.7833|-108.5007
+Birmingham|Alabama|33.5207|-86.8025
+Boise|Idaho|43.6135|-116.2035
+Boston|Massachusetts|42.3584|-71.0598
+Bridgeport|Connecticut|41.1670|-73.2048
+Brownsville|Texas|25.9017|-97.4975
+Buffalo|New York|42.8864|-78.8784
+Cape Coral|Florida|26.5629|-81.9495
+Cedar Rapids|Iowa|42.0083|-91.6441
+Charleston|South Carolina|32.7766|-79.9309|shared
+Charlotte|North Carolina|35.2271|-80.8431
+Chattanooga|Tennessee|35.0456|-85.3097
+Chicago|Illinois|41.8500|-87.6501
+Chico|California|39.7285|-121.8375
+Cincinnati|Ohio|39.1035|-84.5153
+Clarksville|Tennessee|36.5298|-87.3595
+Cleveland|Ohio|41.4995|-81.6954|shared
+College Station|Texas|30.6280|-96.3344
+Colorado Springs|Colorado|38.8339|-104.8214
+Columbia|Missouri|38.9517|-92.3341|shared
+Columbia|South Carolina|34.0007|-81.0348|shared
+Columbus|Georgia|32.4610|-84.9877|shared
+Columbus|Ohio|39.9612|-82.9988|shared
+Conroe|Texas|30.3119|-95.4561
+Corpus Christi|Texas|27.8006|-97.3964
+Dallas|Texas|32.7831|-96.8067
+Davenport|Iowa|41.5236|-90.5776
+Dayton|Ohio|39.7589|-84.1916
+Deltona|Florida|28.9005|-81.2637
+Denver|Colorado|39.7392|-104.9847
+Des Moines|Iowa|41.6005|-93.6091
+Detroit|Michigan|42.3314|-83.0458
+Durham|North Carolina|35.9940|-78.8986
+El Paso|Texas|31.7587|-106.4869
+Eugene|Oregon|44.0521|-123.0868
+Evansville|Indiana|37.9748|-87.5558
+Everett|Washington|47.9790|-122.2021|shared
+Fargo|North Dakota|46.8772|-96.7898
+Fayetteville|Arkansas|36.0626|-94.1574|shared
+Fayetteville|North Carolina|35.0527|-78.8784|shared
+Fort Collins|Colorado|40.5853|-105.0844
+Fort Lauderdale|Florida|26.1223|-80.1434
+Fort Wayne|Indiana|41.1306|-85.1289
+Fort Worth|Texas|32.7254|-97.3208
+Fresno|California|36.7477|-119.7724
+Gainesville|Florida|29.6516|-82.3248|shared
+Grand Rapids|Michigan|42.9634|-85.6681
+Greeley|Colorado|40.4233|-104.7091
+Green Bay|Wisconsin|44.5192|-88.0198
+Greensboro|North Carolina|36.0726|-79.7920
+Hartford|Connecticut|41.7637|-72.6851
+Houston|Texas|29.7633|-95.3633
+Huntsville|Alabama|34.7304|-86.5861|shared
+Indianapolis|Indiana|39.7684|-86.1580
+Jacksonville|Florida|30.3322|-81.6557|shared
+Jackson|Mississippi|32.2988|-90.1848|shared
+Kansas City|Missouri|39.0997|-94.5786|shared
+Killeen|Texas|31.1171|-97.7278
+Knoxville|Tennessee|35.9606|-83.9207
+Lafayette|Louisiana|30.2241|-92.0198|shared
+Lakeland|Florida|28.0395|-81.9498
+Lancaster|California|34.6980|-118.1367|shared
+Lansing|Michigan|42.7325|-84.5555
+Laredo|Texas|27.5064|-99.5075
+Las Cruces|New Mexico|32.3123|-106.7783
+Las Vegas|Nevada|36.1750|-115.1372
+Lexington|Kentucky|37.9887|-84.4777
+Lincoln|Nebraska|40.8000|-96.6670|shared
+Little Rock|Arkansas|34.7465|-92.2896
+Los Angeles|California|34.0522|-118.2437
+Louisville|Kentucky|38.2542|-85.7594
+Lowell|Massachusetts|42.6334|-71.3162
+Lubbock|Texas|33.5779|-101.8552
+Macon|Georgia|32.8407|-83.6324
+Madison|Wisconsin|43.0731|-89.4012|shared
+Manchester|New Hampshire|42.9956|-71.4548
+McAllen|Texas|26.2034|-98.2300
+Memphis|Tennessee|35.1495|-90.0490
+Miami|Florida|25.7743|-80.1937
+Midland|Texas|31.9973|-102.0779|shared
+Milwaukee|Wisconsin|43.0389|-87.9065
+Minneapolis|Minnesota|44.9800|-93.2638
+Mobile|Alabama|30.6944|-88.0431
+Modesto|California|37.6391|-120.9969
+Montgomery|Alabama|32.3668|-86.3000
+Murfreesboro|Tennessee|35.8456|-86.3903
+Nashville|Tennessee|36.1659|-86.7844
+New Bedford|Massachusetts|41.6362|-70.9342
+New Braunfels|Texas|29.7030|-98.1245
+New Orleans|Louisiana|29.9546|-90.0751
+New York|New York|40.7143|-74.0060
+Oceanside|California|33.1959|-117.3795
+Oklahoma City|Oklahoma|35.4676|-97.5164
+Omaha|Nebraska|41.2586|-95.9378
+Orlando|Florida|28.5383|-81.3792
+Oxnard|California|34.1975|-119.1771
+Palm Bay|Florida|28.0345|-80.5887
+Palm Coast|Florida|29.5850|-81.2078
+Peoria|Illinois|40.6936|-89.5890|shared
+Philadelphia|Pennsylvania|39.9523|-75.1638
+Phoenix|Arizona|33.4484|-112.0740
+Pittsburgh|Pennsylvania|40.4406|-79.9959
+Port St. Lucie|Florida|27.2939|-80.3503
+Portland|Oregon|45.5235|-122.6762|shared
+Providence|Rhode Island|41.8240|-71.4128
+Provo|Utah|40.2338|-111.6585
+Pueblo|Colorado|38.2544|-104.6091
+Raleigh|North Carolina|35.7721|-78.6386
+Reno|Nevada|39.5296|-119.8138
+Richmond|Virginia|37.5538|-77.4603|shared
+Riverside|California|33.9533|-117.3961
+Rochester|Minnesota|44.0216|-92.4699|shared
+Rochester|New York|43.1548|-77.6156|shared
+Rockford|Illinois|42.2711|-89.0940
+Sacramento|California|38.5816|-121.4944
+Salem|Oregon|44.9429|-123.0351|shared
+Salinas|California|36.6777|-121.6555
+Salt Lake City|Utah|40.7608|-111.8910
+San Angelo|Texas|31.4638|-100.4370
+San Antonio|Texas|29.4241|-98.4936
+San Diego|California|32.7153|-117.1573
+San Francisco|California|37.7750|-122.4194
+San Jose|California|37.3394|-121.8950
+Santa Clarita|California|34.3917|-118.5426
+Santa Maria|California|34.9530|-120.4357
+Santa Rosa|California|38.4405|-122.7144
+Savannah|Georgia|32.0835|-81.0998
+Seattle|Washington|47.6062|-122.3321
+Shreveport|Louisiana|32.5252|-93.7502
+Sioux Falls|South Dakota|43.5500|-96.7003
+South Bend|Indiana|41.6834|-86.2500
+Spokane|Washington|47.6588|-117.4260
+Springfield|Illinois|39.8017|-89.6437|shared
+Springfield|Massachusetts|42.1015|-72.5898|shared
+Springfield|Missouri|37.2153|-93.2982|shared
+St. George|Utah|37.1041|-113.5841
+St. Louis|Missouri|38.6273|-90.1979
+Stockton|California|37.9577|-121.2908
+Syracuse|New York|43.0481|-76.1474
+Tacoma|Washington|47.2529|-122.4443
+Tallahassee|Florida|30.4383|-84.2807
+Tampa|Florida|27.9475|-82.4584
+Toledo|Ohio|41.6639|-83.5552
+Topeka|Kansas|39.0483|-95.6780
+Tucson|Arizona|32.2217|-110.9265
+Tulsa|Oklahoma|36.1540|-95.9928
+Tuscaloosa|Alabama|33.2098|-87.5692
+Tyler|Texas|32.3513|-95.3011
+Victorville|California|34.5361|-117.2912
+Virginia Beach|Virginia|36.8529|-75.9780
+Visalia|California|36.3302|-119.2921
+Waco|Texas|31.5493|-97.1467
+Washington|District of Columbia|38.8951|-77.0364
+West Palm Beach|Florida|26.7153|-80.0534
+Wichita Falls|Texas|33.9137|-98.4934
+Wichita|Kansas|37.6922|-97.3375
+Wilmington|North Carolina|34.2257|-77.9447|shared
+Winston-Salem|North Carolina|36.0999|-80.2442
+Worcester|Massachusetts|42.2626|-71.8023
+Yuma|Arizona|32.7253|-114.6244
