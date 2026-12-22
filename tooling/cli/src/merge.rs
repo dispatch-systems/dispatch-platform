@@ -150,7 +150,7 @@ pub fn unreviewed(
              then `review record`."
         )),
         review::Progress::Prepared(pass) => Some(format!(
-            "Pass {pass}'s reviewers haven't answered: wait for them, then `dispatchdev review \
+            "Pass {pass}'s reviewer hasn't answered: wait for them, then `dispatchdev review \
              take --pass {pass}`."
         )),
         review::Progress::NotStarted => Some(

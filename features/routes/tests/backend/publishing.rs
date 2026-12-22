@@ -14,9 +14,10 @@ async fn publication_merges_skip_identical_shared_rows_but_keep_changes_and_seen
         .await
         .unwrap();
     let db = store.routes_db(&dsp).unwrap();
+    // The addresses, new to the DSP, were shared as the day was staged.
+    assert!(db.count("SELECT count(*) FROM addresses", []).unwrap() > 0);
     db.transaction(|| share(&db, &staged.publication, &staged.day))
         .unwrap();
-    assert!(db.count("SELECT count(*) FROM addresses", []).unwrap() > 0);
     assert!(db.count("SELECT count(*) FROM drivers", []).unwrap() > 0);
     db.0.execute_batch(
         "CREATE TEMP TABLE rewritten(table_name TEXT NOT NULL);
@@ -45,11 +46,28 @@ async fn publication_merges_skip_identical_shared_rows_but_keep_changes_and_seen
         .unwrap();
     assert_eq!(db.count("SELECT count(*) FROM rewritten", []).unwrap(), 0);
     stage_again();
+    let city = || {
+        let address = db.one("SELECT city FROM addresses LIMIT 1", []);
+        s(&address.unwrap().unwrap(), "city").to_owned()
+    };
+    let before = city();
     db.exec("UPDATE staged_addresses SET city='Changed city'", [])
         .unwrap();
+    // One a page would show differently waits for its day to be published.
+    let ahead = || share_ahead(&db, &staged.publication, &staged.day, "").unwrap();
+    assert!(ahead().is_some());
+    assert_eq!(city(), before);
+    // One shared ahead is written again if another day was published over it meanwhile.
+    db.exec("UPDATE addresses SET city='Changed city'", [])
+        .unwrap();
+    ahead();
+    db.exec("UPDATE addresses SET city='Another day''s'", [])
+        .unwrap();
+    db.exec("DELETE FROM rewritten", []).unwrap();
     db.transaction(|| share(&db, &staged.publication, "2026-09-24"))
         .unwrap();
-    assert!(db.count("SELECT count(*) FROM rewritten", []).unwrap() > 0);
+    let rewritten = "SELECT count(*) FROM rewritten WHERE table_name='addresses'";
+    assert!(db.count(rewritten, []).unwrap() > 0);
     let address = db
         .one(
             "SELECT city,first_seen_day,last_seen_day FROM addresses LIMIT 1",

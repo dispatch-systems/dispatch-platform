@@ -7,7 +7,10 @@ mod schema;
 mod store;
 pub use crate::tenancy::audit::{AuditChange, AuditQuery};
 pub use connection::{Db, boolean, flag, n, s};
-pub use files::{key_file, lock_file, private_dir, private_file, read_only, retire, write_private};
+pub use files::{
+    key_file, lock_file, private_dir, private_file, private_file_there, read_only, retire,
+    write_private,
+};
 pub use migrations::{
     Kind, Migration, Migrations, OwnMigrations, OwnedMigration, migrate, migrate_for, owned_ledger,
 };

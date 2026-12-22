@@ -23,6 +23,7 @@ test = false
 # it. A test that needs the whole product asks for `default`. A feature's own lists the features its crate uses.
 # Every feature: written from features/ by `dispatchdev generate`, to the blank line.
 default = [
+    "automations",
     "cjf87gqd_hr_line",
     "cjf87gqd_legacy_tracker",
     "communications",
@@ -32,6 +33,7 @@ default = [
     "driver_match",
     "driver_profiles",
     "dvic",
+    "games",
     "home",
     "live_route_data",
     "routes",
@@ -44,6 +46,7 @@ default = [
     "vans",
     "weekly_scorecard",
 ]
+automations = ["dep:dispatch-automations"]
 cjf87gqd_hr_line = ["dep:dispatch-cjf87gqd-hr-line", "communications"]
 cjf87gqd_legacy_tracker = ["dep:dispatch-cjf87gqd-legacy-tracker", "conduct"]
 communications = ["dep:dispatch-communications", "slack"]
@@ -53,6 +56,7 @@ documents = ["dep:dispatch-documents"]
 driver_match = ["dep:dispatch-driver-match", "dispatch-mcp/driver_match"]
 driver_profiles = ["dep:dispatch-driver-profiles"]
 dvic = ["dep:dispatch-dvic", "dispatch-mcp/dvic"]
+games = ["dep:dispatch-games"]
 home = ["dep:dispatch-home"]
 live_route_data = ["dep:dispatch-live-route-data", "routes"]
 routes = ["dep:dispatch-routes"]
@@ -76,6 +80,7 @@ dispatch-host = { path = "../../ops/host-manager" }
 dispatch-mcp = { path = "../../mcp", default-features = false }
 dispatch-paycom = { path = "../../collectors/paycom" }
 # Every feature: written from features/ by `dispatchdev generate`, to the blank line.
+dispatch-automations = { path = "../../features/automations", optional = true }
 dispatch-cjf87gqd-hr-line = { path = "../../features/custom/cjf87gqd/hr_line", optional = true }
 dispatch-cjf87gqd-legacy-tracker = { path = "../../features/custom/cjf87gqd/legacy_tracker", optional = true }
 dispatch-communications = { path = "../../features/communications", optional = true }
@@ -85,6 +90,7 @@ dispatch-documents = { path = "../../features/documents", optional = true }
 dispatch-driver-match = { path = "../../features/driver_match", optional = true }
 dispatch-driver-profiles = { path = "../../features/driver_profiles", optional = true }
 dispatch-dvic = { path = "../../features/dvic", optional = true }
+dispatch-games = { path = "../../features/games", optional = true }
 dispatch-home = { path = "../../features/home", optional = true }
 dispatch-live-route-data = { path = "../../features/live_route_data", optional = true }
 dispatch-routes = { path = "../../features/routes", optional = true }
@@ -111,6 +117,7 @@ dispatch-core = { path = "../../core", features = ["testing", "ts"] }
 dispatch-mcp = { path = "../../mcp", default-features = false, features = ["testing", "ts"] }
 dispatch-paycom = { path = "../../collectors/paycom", features = ["ts"] }
 # Every feature: written from features/ by `dispatchdev generate`, to the blank line.
+dispatch-automations = { path = "../../features/automations", features = ["ts"] }
 dispatch-cjf87gqd-legacy-tracker = { path = "../../features/custom/cjf87gqd/legacy_tracker", features = ["ts"] }
 dispatch-communications = { path = "../../features/communications", features = ["ts"] }
 dispatch-conduct = { path = "../../features/conduct", features = ["ts"] }
@@ -118,6 +125,7 @@ dispatch-daily-performance = { path = "../../features/daily_performance", featur
 dispatch-documents = { path = "../../features/documents", features = ["ts"] }
 dispatch-driver-match = { path = "../../features/driver_match", features = ["ts"] }
 dispatch-dvic = { path = "../../features/dvic", features = ["ts"] }
+dispatch-games = { path = "../../features/games", features = ["ts"] }
 dispatch-home = { path = "../../features/home", features = ["ts"] }
 dispatch-routes = { path = "../../features/routes", features = ["ts"] }
 dispatch-slack = { path = "../../features/slack", features = ["ts"] }

@@ -53,9 +53,15 @@ fn status_preserves_startup_provenance_and_never_serializes_credentials() {
     let root = fixture.path();
     let missing = status(root, &Native).unwrap();
     assert!(!missing.running);
+    assert!(running(root, &Native).unwrap().is_none());
     assert!(!root.join(".runtime").exists());
     let recorded = receipt(root);
     write(root, &recorded);
+    // The cheap look names the same process, without reading the checkout.
+    assert_eq!(
+        running(root, &Native).unwrap().map(|process| process.pid),
+        Some(std::process::id() as i32)
+    );
     let running = status(root, &Native).unwrap();
     assert!(running.running);
     assert_eq!(running.source_matches, Some(true));
@@ -131,6 +137,7 @@ fn stale_foreign_legacy_and_public_receipts_never_expose_a_link() {
         let state = status(root, &Native).unwrap();
         assert!(!state.running);
         assert!(state.link.is_none() && state.origin.is_none());
+        assert!(running(root, &Native).unwrap().is_none());
     }
     let mut unknown = original.clone();
     unknown["source"] = serde_json::Value::Null;

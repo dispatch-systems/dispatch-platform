@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Conversation, RouteDriver, Today } from '../../api/index.js';
 import {
-  dayOf,
+  todayOf,
   routeGroups,
   routeRows,
   routeToday,
@@ -109,10 +109,10 @@ test('a driver’s work phone at the stop stands through the two hours after, th
   const avery = work('avery', 500);
   const read = { value: { today: stopped, working: false }, at: 1_000 };
   const over = { value: { day: null, drivers: [], phones: [] }, at: 61_000 };
-  assert.equal(dayOf(avery, read, over).today?.phone, '+12065550101');
+  assert.equal(todayOf(avery, read, over).today?.phone, '+12065550101');
   // As the two hours end, the conversation is read again, with none.
   const none = { value: { today: null, working: false }, at: 7_200_000 };
-  assert.equal(dayOf(avery, none, over).today, null);
+  assert.equal(todayOf(avery, none, over).today, null);
 });
 
 test('whom a conversation is with is working as the read that answered last has them: Today’s Routes, read since, by their work conversation or as Driver Match knows them', () => {
@@ -135,40 +135,40 @@ test('whom a conversation is with is working as the read that answered last has 
   const read = { value: { today: null, working: false }, at: 1_000 };
   const on = day([routed('P1', 'CX1')]);
   assert.deepEqual(
-    [dayOf(work('avery', 500), read, on).working, dayOf(personal, read, on).working],
+    [todayOf(work('avery', 500), read, on).working, todayOf(personal, read, on).working],
     [true, true],
   );
-  assert.equal(dayOf(personal, read, on).today?.route, 'CX1');
+  assert.equal(todayOf(personal, read, on).today?.route, 'CX1');
   // Read since they had one, Today's Routes, since, has them on none.
   const before = { value: { today: on.value.drivers[0]!.today, working: true }, at: 1_000 };
   const off = day([routed('P1', null)]);
   assert.deepEqual(
-    [dayOf(work('avery', 500), before, off).working, dayOf(personal, before, off).working],
+    [todayOf(work('avery', 500), before, off).working, todayOf(personal, before, off).working],
     [false, false],
   );
   // Read after Today's Routes, the conversation's own stands.
   const later = { ...before, at: 3_000 };
-  assert.equal(dayOf(personal, later, off).working, true);
+  assert.equal(todayOf(personal, later, off).working, true);
   // On a route Today's Routes knows nothing of but that it's theirs: working all the same.
   const bare = day([{ ...routed('P1', null), routed: true }]);
-  assert.equal(dayOf(personal, read, bare).working, true);
+  assert.equal(todayOf(personal, read, bare).working, true);
   // Their work conversation by an earlier ID: working on today's route by another.
   const earlier = {
     ...work('avery-old', 400),
     with: { ...work('avery-old', 400).with, code: 'P1' },
   };
-  assert.equal(dayOf(earlier, read, on).working, true);
+  assert.equal(todayOf(earlier, read, on).working, true);
   // Their busiest route by one ID, a work phone by another: that phone, as the server picks it.
   const phone = { ...routed('P1', 'CX40'), driverId: 'avery-2' };
   const split = day([
     routed('P1', 'CX1'),
     { ...phone, today: { ...phone.today, stops: 12, phone: '+12065550101' } },
   ]);
-  const both = dayOf(personal, read, split).today;
+  const both = todayOf(personal, read, split).today;
   assert.deepEqual([both?.route, both?.phone], ['CX1', '+12065550101']);
   // Today's Routes, since, lists no day: no one is working, their route as the read had it.
   const over = { value: { day: null, drivers: [], phones: [] }, at: 2_000 };
-  assert.deepEqual(dayOf(personal, before, over), { ...before.value, working: false });
+  assert.deepEqual(todayOf(personal, before, over), { ...before.value, working: false });
 });
 
 test('Recents shows a driver’s route on each of their conversations Driver Match knows them in, while they have a route today', () => {

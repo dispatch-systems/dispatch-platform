@@ -39,8 +39,8 @@ export function NumberActions({
     show(await texting.blockNumber(conversation.id, blocked));
     setBlocking(false);
   });
-  // Unblock shows at once; one that fails has the page read the list afresh, as the server has it,
-  // in turn with every update.
+  // Unblock shows at once, whatever a list read before the server has it says; one that fails has
+  // the page read the list afresh, as the server has it, in turn with every update.
   const unblocking = useAction(async () => show(await texting.blockNumber(conversation.id, false)));
   const unblock = () => {
     show({ ...conversation, blocked: false });
@@ -72,7 +72,7 @@ export function NumberActions({
             Remove from {conversation.with.name}
           </button>
         )}
-        {conversation.blocked ? (
+        {conversation.blocked && !unblocking.busy ? (
           <button onClick={unblock}>
             <Phone size={15} />
             Unblock

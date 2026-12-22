@@ -1,0 +1,140 @@
+@import '../../game/guide.css';
+
+.huey-guide {
+  container-type: inline-size;
+  font-size: 14px;
+}
+.huey-guide .illustration {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(40px, 20cqi, 92px);
+  padding: 18px 0;
+  border-radius: 12px;
+  background:
+    radial-gradient(ellipse 64% 160% at 95% 15%, #332c5a, transparent),
+    radial-gradient(ellipse 65% 140% at 6% 100%, #1b3450, transparent), #191e30;
+}
+.huey-guide .wheel {
+  position: relative;
+  width: clamp(70px, 25cqi, 106px);
+  aspect-ratio: 1;
+}
+.huey-guide canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+.huey-guide .track {
+  position: relative;
+  height: 6px;
+  margin: 12px 3px 2px;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px #ffffff24;
+}
+.huey-guide .illustration span {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 14px;
+  aspect-ratio: 1;
+  border: 2px solid white;
+  border-radius: 50%;
+  box-shadow: 0 1px 4px #11182785;
+}
+.huey-guide .arrow {
+  position: absolute;
+  top: 36%;
+  width: 15%;
+  color: #c9ccea;
+}
+.huey-guide .illustration > svg:first-child {
+  position: absolute;
+  left: 6%;
+  top: 24%;
+  color: #ffd271;
+}
+.huey-guide .illustration > svg:last-child {
+  position: absolute;
+  right: 6%;
+  bottom: 24%;
+  color: #abaeff;
+}
+.huey-guide .chip {
+  transform: rotate(5deg);
+  width: clamp(79px, 27cqi, 117px);
+  padding: 6px 6px 9px;
+  border-radius: 8px;
+  box-shadow: 0 5px 16px #05071455;
+  background: white;
+  color: #1b2030;
+  font-size: clamp(12px, 3.5cqi, 15px);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+.huey-guide .chip div {
+  aspect-ratio: 1.4;
+  border-radius: 4px;
+  margin-bottom: 6px;
+}
+
+.huey-guide .match {
+  margin: 13px 0 0 39px;
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 1px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted-foreground);
+}
+.huey-guide .match span {
+  display: block;
+  height: 33px;
+  border-radius: 6px 0 0 6px;
+  margin-bottom: 5px;
+}
+.huey-guide .match div + div {
+  text-align: right;
+}
+.huey-guide .match div + div span {
+  border-radius: 0 6px 6px 0;
+}
+.huey-guide .match strong {
+  padding-left: clamp(12px, 4cqi, 19px);
+  font-size: 29px;
+  font-weight: 760;
+  line-height: 33px;
+  letter-spacing: -0.06em;
+  color: var(--foreground);
+}
+.huey-guide .match small {
+  font-size: 14px;
+  font-weight: 570;
+  letter-spacing: -0.02em;
+  color: var(--muted-foreground);
+}
+.huey-guide .maximum {
+  gap: clamp(5px, 2cqi, 12px);
+}
+
+@container (max-width: 370px) {
+  .huey-guide li {
+    margin-top: 15px;
+    font-size: 13px;
+  }
+  .huey-guide h3 {
+    font-size: 15px;
+  }
+  .huey-guide .match {
+    margin-left: 0;
+  }
+  .huey-guide .maximum {
+    font-size: 12px;
+  }
+  .huey-guide .illustration > svg:not(.arrow) {
+    width: 10px;
+    margin-inline: -5px;
+  }
+}

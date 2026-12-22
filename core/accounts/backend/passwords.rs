@@ -1,11 +1,16 @@
+use super::notices::Change;
 use super::*;
 impl Store {
-    fn replace_password(
+    /// Replaces `user`'s password with `encoded`, ending everything signed in with the old one,
+    /// and tells them, with the way back in at `site`.
+    pub(super) fn replace_password(
         &self,
         dsp: Option<&str>,
         user: &PublicUser,
         encoded: &str,
         action: &str,
+        site: &Site,
+        change: Change,
     ) -> Result<()> {
         let id = user.id.as_str();
         let people = self.directory(dsp)?;
@@ -16,16 +21,17 @@ impl Store {
             )?;
             people.exec("DELETE FROM sessions WHERE user_id=?", [id])?;
             people.exec("DELETE FROM resets WHERE user_id=?", [id])?;
-            // A reset can follow a stolen password, so whatever it may have made stops too,
-            // in the same step as the password itself: agents' credentials are platform
-            // owners'.
-            if action == "account.password_reset"
-                && dsp.is_none()
+            // A new password follows a stolen one or a stolen session, so whatever either may
+            // have made stops too, in the same step as the password itself: agents'
+            // credentials are platform owners'.
+            if dsp.is_none()
                 && let Some(agents) = crate::manifest::registry().agents
             {
-                (agents.password_reset)(self, id)?;
+                (agents.password_replaced)(self, id)?;
             }
-            self.audit_account(user, dsp, action, "")
+            self.audit_account(user, dsp, action, "")?;
+            self.tell(user, dsp, site, change);
+            Ok(())
         })
     }
     /// Mails a link to reset the password of the account `email` names in the directory of
@@ -192,6 +198,8 @@ impl crate::State {
                 &row.user,
                 &encoded,
                 "account.password_changed",
+                &a.site,
+                Change::PasswordChanged,
             )
         })
         .await
@@ -215,6 +223,8 @@ impl crate::State {
                 &row.user,
                 &encoded,
                 "account.password_reset",
+                &site,
+                Change::PasswordReset,
             )
         })
         .await

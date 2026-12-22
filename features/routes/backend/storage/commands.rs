@@ -10,6 +10,7 @@ use crate::backend::{
 };
 use dispatch_core::{
     Result,
+    accounts::Asker,
     db::{Store, at},
     ensure,
 };
@@ -26,7 +27,7 @@ use serde_json::Value;
 pub(super) fn enqueue_routes(
     store: &Store,
     id: &str,
-    actor: Option<&str>,
+    actor: Option<Asker<'_>>,
     key: &str,
     day: Option<&str>,
     mode: Mode,
@@ -141,8 +142,8 @@ pub(in crate::backend) fn stage_prepared_routes_start(
         )?;
         db.0.prepare_cached(
             "INSERT INTO route_publications(id,job_id,day,station,service_area_id,provider,timezone,mode,\
-             started_at,collected_at,active,route_count,itinerary_count,stop_count,task_count,adapter_version) \
-             VALUES (?,?,?,?,?,?,?,?,?,?,0,?,?,0,0,?)",
+             started_at,collected_at,active,route_count,itinerary_count,stop_count,task_count,adapter_version,\
+             tasks_pruned) VALUES (?,?,?,?,?,?,?,?,?,?,0,?,?,0,0,?,1)",
         )?
         .execute(params![
             publication,

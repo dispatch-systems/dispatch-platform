@@ -260,7 +260,6 @@ impl Tree {
     pub fn get(&self, id: &str) -> Option<&Row> {
         self.places.get(id).map(|place| &self.rows[*place as usize])
     }
-    /// Whether `id` is the main folder or a folder inside it.
     /// The files the shortcuts in Documents stand for.
     pub fn targets(&self) -> BTreeSet<String> {
         self.rows
@@ -274,6 +273,7 @@ impl Tree {
             .iter()
             .any(|row| row.target.as_deref() == Some(id))
     }
+    /// Whether `id` is the main folder or a folder inside it.
     pub fn is_folder(&self, id: &str) -> bool {
         id == &*self.root || self.get(id).is_some_and(Row::folder)
     }

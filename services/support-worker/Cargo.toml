@@ -17,6 +17,9 @@ url.workspace = true
 fs2.workspace = true
 libc.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [[bin]]
 name = "dispatch-support-worker"
 path = "src/main.rs"

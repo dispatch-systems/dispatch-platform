@@ -5,6 +5,7 @@ import type {
   Evidence,
   GivenRole,
   IdLink,
+  LeftCounts,
   Person,
   PersonEvent,
   PersonId,
@@ -58,6 +59,9 @@ export const peopleFilters: [PeopleFilter, string][] = [
   ]),
   ['missing', 'Not in every system'],
 ];
+/** Whether a filter shows those who have left, whom the page doesn't open with. */
+export const showsLeft = (filter: PeopleFilter): filter is keyof LeftCounts =>
+  filter === 'former' || filter === 'offboarded';
 /** Whether a source has an ID for someone. */
 export const knows = (person: Person, source: PeopleSource) =>
   person.ids.some((id) => id.source === source);

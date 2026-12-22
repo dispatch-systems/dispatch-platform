@@ -49,7 +49,7 @@ fn collect(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
         };
         (date, date)
     };
-    let jobs = db.enqueue_daily_performance(c.dsp_id(), Some(c.actor()), key, from, to)?;
+    let jobs = db.enqueue_daily_performance(c.dsp_id(), Some(c.asker()), key, from, to)?;
     db.audit(
         Some(c.actor()),
         Some(c.dsp_id()),

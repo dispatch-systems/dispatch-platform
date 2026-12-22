@@ -28,6 +28,9 @@ outputs:
   binary-hit:
     description: Whether the exact binaries were restored, main's or the pull request's own.
     value: ${{ steps.binary-cache.outputs.cache-hit }}
+  dependencies-hit:
+    description: Whether Cargo's dependency cache was restored from exactly these dependencies.
+    value: ${{ steps.dependencies.outputs.cache-hit }}
 runs:
   using: composite
   steps:
@@ -60,6 +63,7 @@ runs:
         path: .ci-rust-cache/
         key: dispatch-rust-binary-${{ inputs.profile }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.binary-key.outputs.key }}
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      id: dependencies
       if: steps.binary-cache.outputs.cache-hit != 'true' || inputs.dependencies == 'true'
       with:
         prefix-key: ${{ env.DISPATCH_RUST_CACHE }}

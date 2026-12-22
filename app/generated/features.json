@@ -1,4 +1,71 @@
 {
+  "automations": {
+    "directory": "features/automations",
+    "owner": null,
+    "collectors": [],
+    "depends_on": [],
+    "frontend": true,
+    "keeps": [],
+    "migrations": {},
+    "permissions": [
+      "automations.view",
+      "automations.manage"
+    ],
+    "slots": {
+      "audit": {
+        "areas": [
+          [
+            "automations.",
+            "schedules"
+          ]
+        ],
+        "names": false,
+        "subjects": []
+      },
+      "cached": [],
+      "commands": null,
+      "demo": true,
+      "domains": [
+        "automations"
+      ],
+      "integrations": [],
+      "live": [],
+      "maintenance": [
+        60
+      ],
+      "on": [],
+      "people": [],
+      "routes": [
+        "GET /api/dsp/automations",
+        "GET /api/dsp/automations/preview",
+        "GET /api/dsp/automations/{id}/runs",
+        "GET /api/dsp/automations/{id}/runs/{run}",
+        "POST /api/dsp/automations",
+        "POST /api/dsp/automations/test",
+        "POST /api/dsp/automations/test/employee",
+        "POST /api/dsp/automations/{id}/prepare",
+        "GET /api/dsp/automations/{id}/review",
+        "POST /api/dsp/automations/{id}/run",
+        "POST /api/dsp/automations/{id}/save",
+        "POST /api/dsp/automations/{id}/switch",
+        "POST /api/dsp/automations/{id}/delete"
+      ],
+      "exposes": [],
+      "env": [],
+      "settings": []
+    },
+    "switch": "automations",
+    "mandatory": false,
+    "tables": {
+      "dsp": [
+        "automations",
+        "automations_reviews",
+        "automations_runs",
+        "automations_texts"
+      ]
+    },
+    "subfeatures": []
+  },
   "cjf87gqd_hr_line": {
     "directory": "features/custom/cjf87gqd/hr_line",
     "owner": "cjf87gqd",
@@ -300,7 +367,7 @@
         {
           "name": "automated_texts",
           "contract": "dispatch_communications_contract::AutomatedTexts",
-          "about": "Sends a text for an automation from the DSP's dispatch phones, once however often it's asked for and no faster than a phone sends, and says how each went."
+          "about": "Queues automated texts and private Slack messages once per key, paces delivery and reports each outcome."
         }
       ],
       "env": [
@@ -323,6 +390,7 @@
     "mandatory": false,
     "tables": {
       "dsp": [
+        "communications_automated_chat",
         "communications_automated_texts",
         "communications_blocked",
         "communications_changes",
@@ -354,7 +422,11 @@
         "phones_devices",
         "phones_files",
         "phones_pairings",
+        "phones_sms_pauses",
         "phones_texts"
+      ],
+      "platform": [
+        "communications_audit_receipts"
       ]
     },
     "subfeatures": [
@@ -671,6 +743,7 @@
       "people": [],
       "routes": [
         "GET /api/dsp/driver-match",
+        "GET /api/dsp/driver-match/left",
         "GET /api/dsp/driver-match/counts",
         "GET /api/dsp/driver-match/people/{code}",
         "POST /api/dsp/driver-match/merge",
@@ -884,6 +957,95 @@
       "dvic.day",
       "dvic.week"
     ]
+  },
+  "games": {
+    "directory": "features/games",
+    "owner": null,
+    "collectors": [],
+    "depends_on": [],
+    "frontend": true,
+    "keeps": [],
+    "migrations": {},
+    "permissions": [
+      "games.play"
+    ],
+    "slots": {
+      "audit": {
+        "areas": [],
+        "names": false,
+        "subjects": []
+      },
+      "cached": [],
+      "commands": null,
+      "demo": true,
+      "domains": [
+        "games"
+      ],
+      "integrations": [],
+      "live": [],
+      "maintenance": [],
+      "on": [],
+      "people": [],
+      "routes": [
+        "GET /api/dsp/games",
+        "POST /api/dsp/games/introduced",
+        "GET /api/dsp/games/frames/{frame}",
+        "GET /api/dsp/games/wordy/today",
+        "POST /api/dsp/games/wordy/guess",
+        "GET /api/dsp/games/wordy/leaderboard",
+        "GET /api/dsp/games/huey/today",
+        "POST /api/dsp/games/huey/guess",
+        "POST /api/dsp/games/huey/report",
+        "GET /api/dsp/games/huey/leaderboard",
+        "GET /api/dsp/games/vault/today",
+        "POST /api/dsp/games/vault/guess",
+        "POST /api/dsp/games/vault/hint",
+        "GET /api/dsp/games/vault/stats",
+        "GET /api/dsp/games/vault/leaderboard",
+        "GET /api/dsp/games/categories/today",
+        "POST /api/dsp/games/categories/guess",
+        "GET /api/dsp/games/categories/stats",
+        "GET /api/dsp/games/categories/leaderboard",
+        "GET /api/dsp/games/slice/today",
+        "POST /api/dsp/games/slice/cut",
+        "GET /api/dsp/games/slice/leaderboard",
+        "GET /api/dsp/games/pin-city/today",
+        "POST /api/dsp/games/pin-city/pin",
+        "GET /api/dsp/games/pin-city/leaderboard"
+      ],
+      "exposes": [],
+      "env": [],
+      "settings": []
+    },
+    "switch": "games",
+    "mandatory": false,
+    "tables": {
+      "dsp": [
+        "games_introduced"
+      ],
+      "platform": [
+        "games_categories_days",
+        "games_categories_players",
+        "games_categories_plays",
+        "games_huey_days",
+        "games_huey_players",
+        "games_huey_plays",
+        "games_huey_reports",
+        "games_pin_city_days",
+        "games_pin_city_players",
+        "games_pin_city_plays",
+        "games_slice_days",
+        "games_slice_players",
+        "games_slice_plays",
+        "games_vault_days",
+        "games_vault_players",
+        "games_vault_plays",
+        "games_wordy_days",
+        "games_wordy_players",
+        "games_wordy_plays"
+      ]
+    },
+    "subfeatures": []
   },
   "home": {
     "directory": "features/home",

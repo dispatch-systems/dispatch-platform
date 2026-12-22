@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     Result,
+    accounts::api::types::Dsp,
     db::{Store, iso},
     ensure,
 };
@@ -17,6 +18,44 @@ use std::collections::BTreeMap;
 pub struct SwitchedFeatures {
     pub features: Vec<String>,
     pub changed: Vec<(&'static Feature, bool)>,
+}
+
+/// A DSP's features as stored: each one's row, and the custom ID that selects the custom
+/// features it owns.
+pub struct StoredFeatures {
+    owner: Option<String>,
+    /// Each stored feature: whether it is on, shown to the DSP's members, and in beta there.
+    rows: Vec<(String, bool, bool, bool)>,
+}
+impl StoredFeatures {
+    /// The catalog's features this DSP may have: every DSP's, and its own custom ones.
+    pub(super) fn offered(&self) -> impl Iterator<Item = &'static Feature> + '_ {
+        catalog()
+            .iter()
+            .filter(|f| f.owner.is_none_or(|of| Some(of) == self.owner.as_deref()))
+    }
+    pub(super) fn row(&self, id: &str) -> Option<&(String, bool, bool, bool)> {
+        self.rows.iter().find(|(feature, ..)| feature == id)
+    }
+    /// The DSP's features, in catalog order: what is switched on, less the tabs of a
+    /// page that is off.
+    pub fn features(&self) -> Vec<String> {
+        effective(&self.switches())
+    }
+    /// Every feature switched on, in catalog order: the mandatory ones whatever is stored. A
+    /// feature without a row of its own is at its default, which is how a DSP made before the
+    /// feature existed reads.
+    pub(super) fn switches(&self) -> Vec<String> {
+        self.offered()
+            .filter(|f| {
+                f.mandatory
+                    || self
+                        .row(f.id)
+                        .map_or(f.default, |(_, enabled, ..)| *enabled)
+            })
+            .map(|f| f.id.to_owned())
+            .collect()
+    }
 }
 
 impl Store {
@@ -37,27 +76,28 @@ impl Store {
     /// The DSP's features, in catalog order: what is switched on, less the tabs of a
     /// page that is off.
     pub fn features(&self, dsp: &str) -> Result<Vec<String>> {
-        Ok(effective(&self.switches(dsp)?))
+        Ok(self.stored(dsp)?.features())
     }
-    /// Every feature switched on, in catalog order: the mandatory ones whatever is stored. A
-    /// feature without a row of its own is at its default, which is how a DSP made before the
-    /// feature existed reads.
     pub(super) fn switches(&self, dsp: &str) -> Result<Vec<String>> {
-        let stored: BTreeMap<String, bool> = self
-            .platform
-            .query_as(
-                "SELECT feature,enabled FROM dsp_features WHERE dsp_id=?",
+        Ok(self.stored(dsp)?.switches())
+    }
+    /// What `dsp` has stored of its features, for a caller that holds its row: one read, for
+    /// all that is told from it.
+    pub fn stored_features(&self, dsp: &Dsp) -> Result<StoredFeatures> {
+        self.stored_for(&dsp.id, dsp.custom_id.clone())
+    }
+    /// The same for a caller with its id alone, one being deleted among them.
+    pub fn stored(&self, dsp: &str) -> Result<StoredFeatures> {
+        self.stored_for(dsp, self.feature_owner(dsp)?)
+    }
+    fn stored_for(&self, dsp: &str, owner: Option<String>) -> Result<StoredFeatures> {
+        Ok(StoredFeatures {
+            owner,
+            rows: self.platform.query_as(
+                "SELECT feature,enabled,shown,beta FROM dsp_features WHERE dsp_id=?",
                 [dsp],
-            )?
-            .into_iter()
-            .collect();
-        let owner = self.feature_owner(dsp)?;
-        Ok(catalog()
-            .iter()
-            .filter(|f| f.owner.is_none_or(|of| Some(of) == owner.as_deref()))
-            .filter(|f| f.mandatory || stored.get(f.id).copied().unwrap_or(f.default))
-            .map(|f| f.id.to_owned())
-            .collect())
+            )?,
+        })
     }
     /// Keeps what every DSP had: a feature or part that was mandatory when the server last
     /// started, and is optional now, is switched on, once, for every DSP there is, so making

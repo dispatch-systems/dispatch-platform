@@ -7,7 +7,6 @@ import type { FrontendFeature } from '../../../core/shell/frontend/runtime/slots
 export const feature: FrontendFeature = {
   name: 'shifts',
   icon: CalendarDays,
-  platformSlots: () => import('./platform-slots.js'),
   collected: () => import('./collected.js'),
   // Collecting the week meets them, so the manifest words them.
   errors: {

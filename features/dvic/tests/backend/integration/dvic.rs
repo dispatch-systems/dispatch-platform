@@ -84,6 +84,13 @@ fn publish(db: &Store, id: &str, key: &str, capture: &Capture) -> String {
     common::set_job_status(db, &job, "succeeded").unwrap();
     job
 }
+/// How many short inspections the DSP's station reads in September 2026, the fixture's month.
+fn shorts(db: &Store, id: &str) -> usize {
+    db.dvic_inspections(id, "2026-09-01", "2026-09-30", None, "", 100)
+        .unwrap()
+        .inspections
+        .len()
+}
 fn count(db: &Store, id: &str, table: &str) -> i64 {
     db.dvic_db(id)
         .unwrap()
@@ -122,7 +129,7 @@ fn rolling_overlap_updates_names_once_and_older_backfills_cannot_replace_correct
     newer.reports[0].modified_at += 1000;
     publish(&db, &id, "correction", &newer);
     publish(&db, &id, "older-again", &older);
-    assert_eq!(db.dvic_status(&id).unwrap().short_inspections, 0);
+    assert_eq!(shorts(&db, &id), 0);
     assert_eq!(count(&db, &id, "dvic_revisions"), 3);
 }
 
@@ -169,8 +176,12 @@ fn empty_reports_keep_history_and_missing_weeks_are_rechecked_without_inventing_
     capture.reports[0].sha256 = dvic::hash(b"headers only");
     capture.reports[0].modified_at += 1000;
     publish(&db, &id, "empty", &capture);
-    assert_eq!(db.dvic_status(&id).unwrap().short_inspections, 1);
-    assert_eq!(db.dvic_status(&id).unwrap().reports[0].min_date, None);
+    assert_eq!(shorts(&db, &id), 1);
+    let stored = db.dvic_db(&id).unwrap();
+    assert_eq!(
+        stored.all("SELECT min_date FROM dvic_reports", []).unwrap(),
+        vec![json!({"min_date":null})]
+    );
     capture.reports.clear();
     publish(&db, &id, "unposted", &capture);
     assert_eq!(db.dvic_status(&id).unwrap().weeks[0].report_count, 0);
@@ -272,7 +283,7 @@ fn publication_rejects_wrong_scope_and_reads_are_paginated_and_isolated() {
         .is_empty()
     );
     db.set_profile(&id, json!({"stationCode":"TST2"})).unwrap();
-    assert_eq!(db.dvic_status(&id).unwrap().short_inspections, 0);
+    assert_eq!(shorts(&db, &id), 0);
 }
 
 #[test]
@@ -313,15 +324,10 @@ fn legacy_unverified_reports_and_inspections_stay_quarantined() {
         .unwrap();
 
     let status = db.dvic_status(&id).unwrap();
-    assert_eq!(status.short_inspections, 0);
-    assert!(status.reports.is_empty());
+    assert_eq!(status.checked, None);
+    assert!(status.covered.is_empty());
     assert!(status.weeks.is_empty());
-    assert!(
-        db.dvic_inspections(&id, "2026-09-01", "2026-09-30", None, "", 100)
-            .unwrap()
-            .inspections
-            .is_empty()
-    );
+    assert_eq!(shorts(&db, &id), 0);
 
     let capture = dvic::fixture(&request(&["2026-W39"])).unwrap();
     let source_key = &capture.reports[0].source_key;
@@ -363,9 +369,10 @@ fn legacy_unverified_reports_and_inspections_stay_quarantined() {
 
     publish(&db, &id, "verified-after-legacy", &capture);
     let visible = db.dvic_status(&id).unwrap();
-    assert_eq!(visible.short_inspections, 1);
-    assert_eq!(visible.reports.len(), 1);
+    assert_ne!(visible.checked.as_deref(), Some("2026-09-27T00:00:00Z"));
+    assert_eq!(visible.covered.len(), 1);
     assert_eq!(visible.weeks.len(), 1);
+    assert_eq!(shorts(&db, &id), 1);
     assert_eq!(
         db.dvic_inspections(&id, "2026-09-01", "2026-09-30", None, "", 100)
             .unwrap()

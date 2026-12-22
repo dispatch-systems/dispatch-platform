@@ -108,11 +108,12 @@ async fn presence(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply>
     let member = state
         .read(move |db| {
             let c = access.authorize(db, &input)?;
-            // A platform owner looking into a DSP is never shown to its team.
-            Ok((!c.auth.user.platform_owner).then(|| {
+            // A platform owner looking into a DSP is never shown to its team, but as the person
+            // there their account is linked to.
+            Ok((!c.acting.platform_owner).then(|| {
                 (
                     c.dsp.id.as_str().to_owned(),
-                    c.auth.user.id.as_str().to_owned(),
+                    c.acting.id.as_str().to_owned(),
                 )
             }))
         })

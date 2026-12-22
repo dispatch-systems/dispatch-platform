@@ -56,7 +56,7 @@ async fn unkept(
         id: crypto::id("rpl").unwrap(),
         conversation: id.into(),
         text: text.into(),
-        by: c.auth.user.id.clone(),
+        by: c.acting.id.clone(),
         name: "Test Owner".into(),
         photos: Vec::new(),
         gif: None,
@@ -183,6 +183,13 @@ async fn an_answer_goes_out_as_written_under_its_writers_name_and_slack_photo_or
     send(&state, &jordan, USE, &id, "Thanks", (&[], None))
         .await
         .unwrap();
+    // A platform owner: Platform support, though a member has their email address and a photo.
+    let mut support = morgan.clone();
+    support.acting.platform_owner = true;
+    support.acting = support.acting.as_support();
+    send(&state, &support, USE, &id, "Looking into it", (&[], None))
+        .await
+        .unwrap();
     let initials = |letters: &str| Some(initials::address(&state.config.origin, letters));
     let posted: Vec<_> = slack::posted(TEAM, "D0REPLY")
         .into_iter()
@@ -202,6 +209,11 @@ async fn an_answer_goes_out_as_written_under_its_writers_name_and_slack_photo_or
                 Some("https://avatars.example.com/fixture/U0FIXOWNER_512.jpg".into())
             ),
             ("Thanks".into(), Some("Jordan Ellis".into()), initials("JE")),
+            (
+                "Looking into it".into(),
+                Some("Platform support".into()),
+                initials("PS")
+            ),
         ]
     );
     // Kept as written, under whoever wrote it; answered, the conversation waits no more.
@@ -220,6 +232,7 @@ async fn an_answer_goes_out_as_written_under_its_writers_name_and_slack_photo_or
             ("Keys <@here> & go", Some("Test Owner")),
             ("On my way", Some("Morgan Lane")),
             ("Thanks", Some("Jordan Ellis")),
+            ("Looking into it", Some("Platform support")),
         ]
     );
     let at = dsp.clone();
@@ -254,11 +267,7 @@ async fn an_answer_carries_the_photos_added_for_it_shown_in_slack() {
         .unwrap_err();
     assert_eq!(named.code, "invalid_input");
     // Going with one message, it can't go with another at once.
-    let (at, by, ids) = (
-        dsp.clone(),
-        owner.auth.user.id.clone(),
-        vec![photo.id.clone()],
-    );
+    let (at, by, ids) = (dsp.clone(), owner.acting.id.clone(), vec![photo.id.clone()]);
     let claim = move |db: &dispatch_core::db::Store| {
         db.claim_communications_uploads(&at, &by, &ids, now() + 60_000, None)
             .map(drop)
@@ -494,7 +503,7 @@ async fn an_answer_noted_on_its_way_to_slack_keeps_its_photos_until_its_settled_
         id: crypto::id("rpl").unwrap(),
         conversation: id.clone(),
         text: "Here's the van".into(),
-        by: owner.auth.user.id.clone(),
+        by: owner.acting.id.clone(),
         name: "Test Owner".into(),
         photos: vec![(added.id.clone(), "F0VANPHOTO".into())],
         gif: None,
@@ -542,7 +551,7 @@ async fn two_first_tries_of_an_answer_begun_together_share_one_note_and_one_is_r
     let dsp = bot.dsp.clone();
     let id = started(&state, &bot, "D0TOGETHER").await;
     let owner = support::member(&state, &dsp, "Test", "Owner", "owner@example.test").await;
-    let by = owner.auth.user.id.clone();
+    let by = owner.acting.id.clone();
     let begun = |until: i64| {
         let (at, of, by) = (dsp.clone(), id.clone(), by.clone());
         state.run(move |db| {

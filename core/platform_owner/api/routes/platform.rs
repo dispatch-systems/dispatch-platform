@@ -21,7 +21,7 @@ use crate::{
         },
         mail, operations,
     },
-    tenancy::{catalog, deletion},
+    tenancy::{catalog, deletion, roles},
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -130,8 +130,9 @@ fn create_dsp(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
     let mut out = json!({"dsp":dsp});
     if let Some(email) = email {
         db.platform.transaction(|| {
-            let raw = db.invite(owner, id, &email, &db.owner_role(id)?)?;
-            db.invitation_mail(owner, &email, &name, "Owner", &raw, !named)
+            let c = db.context(owner, id, roles::ACCESS)?;
+            let raw = db.invite(&c, &email, &db.owner_role(id)?)?;
+            db.invitation_mail(&c.acting, &email, &name, "Owner", &raw, !named)
         })?;
         out["invitation"] = json!({"email":email,"status":"queued"});
     }

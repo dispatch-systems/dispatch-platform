@@ -29,6 +29,7 @@ export function GroupPane({
   id,
   listed,
   workspaces,
+  phone,
   docked,
   drafts,
   seen,
@@ -47,6 +48,8 @@ export function GroupPane({
   /** The group as the list has it, which the page's own writes and each update keep. */
   listed?: Group;
   workspaces: readonly CommunicationsWorkspace[];
+  /** Whether one pane shows at a time, as on a phone. */
+  phone: boolean;
   /** Whether its people, open, are a column of their own beside it. */
   docked: boolean;
   /** What's written to each group, kept by the page. */
@@ -117,6 +120,7 @@ export function GroupPane({
         back={back}
         done={done}
         next={next}
+        phone={phone}
       />
       {people.drawn && group && (
         <GroupPeople

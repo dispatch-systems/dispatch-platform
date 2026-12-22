@@ -23,10 +23,7 @@ export function publication(status: DvicStatus | undefined) {
     .map((job) => job.completedAt ?? '')
     .sort()
     .at(-1);
-  const checked = status?.weeks
-    .map((week) => week.checkedAt)
-    .sort()
-    .at(-1);
+  const checked = status?.checked ?? undefined;
   return { completed, checked, publication: (completed ?? '') + ':' + (checked ?? '') };
 }
 export const inspectionDate = (date: string, weekday = false) =>

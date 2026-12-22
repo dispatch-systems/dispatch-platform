@@ -1,4 +1,7 @@
-import type { ListedIntegration } from '../../../../core/shell/frontend/runtime/slots.js';
+import type {
+  IntegrationWords,
+  ListedIntegration,
+} from '../../../../core/shell/frontend/runtime/slots.js';
 import { Modal } from '../../../../core/shell/frontend/ui/index.js';
 import { IntegrationNotes } from './IntegrationNotes.js';
 
@@ -7,11 +10,13 @@ import { IntegrationNotes } from './IntegrationNotes.js';
 
 export function IntegrationSwitch({
   integration,
+  words,
   on,
   confirm,
   close,
 }: {
   integration: ListedIntegration;
+  words: IntegrationWords;
   /** Whether it's being switched on, or off. */
   on: boolean;
   /** Once it's asked for. */
@@ -22,7 +27,7 @@ export function IntegrationSwitch({
   const turn = on ? 'Turn on' : 'Turn off';
   return (
     <Modal title={`${turn} ${integration.label}?`} onClose={close}>
-      <IntegrationNotes notes={on ? integration.turningOn : integration.turningOff} />
+      <IntegrationNotes notes={on ? words.turningOn : words.turningOff} />
       <div className="form-actions">
         <button onClick={close}>Cancel</button>
         <button className="primary" onClick={confirm}>

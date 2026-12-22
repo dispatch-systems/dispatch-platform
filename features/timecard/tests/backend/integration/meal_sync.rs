@@ -1,5 +1,6 @@
 use dispatch_core::testing as common;
 use dispatch_core::{
+    accounts::Asker,
     collection::{api::jobs::PublicJob, registry::Provider},
     db::{Store, s},
 };
@@ -45,6 +46,7 @@ fn jobs(db: &Store, id: &str) -> Vec<PublicJob> {
 fn first_sync_discovers_from_tenant_profile_and_replays_after_publication() {
     install();
     let (_root, db, id, actor) = fixture();
+    let actor = Asker::from(actor.as_str());
     enable(&db, &id, paycom::PROVIDER);
     enable(&db, &id, cortex::PROVIDER);
     db.set_profile(&id, json!({"stationCode":"TST1", "abbreviation":"NLOG"}))
@@ -54,7 +56,7 @@ fn first_sync_discovers_from_tenant_profile_and_replays_after_publication() {
         true
     );
     let queued = db
-        .enqueue_meal_sync(&id, &actor, "first:ñ", "2026-01-11")
+        .enqueue_meal_sync(&id, actor, "first:ñ", "2026-01-11")
         .unwrap();
     assert_eq!(queued["jobs"].as_array().unwrap().len(), 2);
     let row = db.job_row(s(&queued["jobs"][1], "id"), Some(&id)).unwrap();
@@ -67,14 +69,14 @@ fn first_sync_discovers_from_tenant_profile_and_replays_after_publication() {
     seed(&db, &id, "2026-01-11", 1);
     seed(&db, &id, "2026-01-11", 2);
     let replay = db
-        .enqueue_meal_sync(&id, &actor, "first:ñ", "2026-01-11")
+        .enqueue_meal_sync(&id, actor, "first:ñ", "2026-01-11")
         .unwrap();
     for index in 0..2 {
         assert_eq!(queued["jobs"][index]["id"], replay["jobs"][index]["id"]);
     }
     assert_eq!(jobs(&db, &id).len(), 2);
     assert_eq!(
-        db.enqueue_meal_sync(&id, &actor, "first:ñ", "2026-01-12")
+        db.enqueue_meal_sync(&id, actor, "first:ñ", "2026-01-12")
             .unwrap_err()
             .code,
         "idempotency_conflict"
@@ -84,10 +86,11 @@ fn first_sync_discovers_from_tenant_profile_and_replays_after_publication() {
 fn combined_sync_reuses_tenant_scope_records_date_and_is_idempotent() {
     install();
     let (_root, db, id, actor) = fixture();
+    let actor = Asker::from(actor.as_str());
     enable(&db, &id, paycom::PROVIDER);
     enable(&db, &id, cortex::PROVIDER);
     assert_eq!(
-        db.enqueue_meal_sync(&id, &actor, "first", "2026-01-11")
+        db.enqueue_meal_sync(&id, actor, "first", "2026-01-11")
             .unwrap_err()
             .code,
         "meal_sync_scope_required"
@@ -95,22 +98,22 @@ fn combined_sync_reuses_tenant_scope_records_date_and_is_idempotent() {
     assert!(jobs(&db, &id).is_empty());
     seed(&db, &id, "2026-01-10", 1);
     let queued = db
-        .enqueue_meal_sync(&id, &actor, "first", "2026-01-11")
+        .enqueue_meal_sync(&id, actor, "first", "2026-01-11")
         .unwrap();
     assert_eq!(queued["jobs"].as_array().unwrap().len(), 2);
     assert_eq!(
         queued,
-        db.enqueue_meal_sync(&id, &actor, "first", "2026-01-11")
+        db.enqueue_meal_sync(&id, actor, "first", "2026-01-11")
             .unwrap()
     );
     assert_eq!(
-        db.enqueue_meal_sync(&id, &actor, "first", "2026-01-12")
+        db.enqueue_meal_sync(&id, actor, "first", "2026-01-12")
             .unwrap_err()
             .code,
         "idempotency_conflict"
     );
     assert_eq!(
-        db.enqueue_meal_sync(&id, &actor, "second", "2026-01-11")
+        db.enqueue_meal_sync(&id, actor, "second", "2026-01-11")
             .unwrap_err()
             .code,
         "sync_in_progress"
@@ -143,10 +146,11 @@ fn combined_sync_reuses_tenant_scope_records_date_and_is_idempotent() {
 fn invalid_dates_missing_connections_and_capacity_never_queue_half_a_sync() {
     install();
     let (_root, db, id, actor) = fixture();
+    let actor = Asker::from(actor.as_str());
     seed(&db, &id, "2026-01-10", 1);
     enable(&db, &id, paycom::PROVIDER);
     assert_eq!(
-        db.enqueue_meal_sync(&id, &actor, "missing", "2026-01-10")
+        db.enqueue_meal_sync(&id, actor, "missing", "2026-01-10")
             .unwrap_err()
             .code,
         "meal_sync_flex_required"
@@ -154,7 +158,7 @@ fn invalid_dates_missing_connections_and_capacity_never_queue_half_a_sync() {
     enable(&db, &id, cortex::PROVIDER);
     for date in ["2026-02-30", "2099-01-01", "2026-1-10", "1999-12-31"] {
         assert_eq!(
-            db.enqueue_meal_sync(&id, &actor, "invalid", date)
+            db.enqueue_meal_sync(&id, actor, "invalid", date)
                 .unwrap_err()
                 .code,
             "invalid_date"
@@ -165,14 +169,14 @@ fn invalid_dates_missing_connections_and_capacity_never_queue_half_a_sync() {
         seed(&db, &id, "2026-01-10", i);
     }
     assert_eq!(
-        db.enqueue_meal_sync(&id, &actor, "full", "2026-01-10")
+        db.enqueue_meal_sync(&id, actor, "full", "2026-01-10")
             .unwrap_err()
             .code,
         "queue_full"
     );
     assert!(jobs(&db, &id).is_empty());
     assert_eq!(
-        db.enqueue_paycom_date(&id, Some(&actor), "day", "2026-01-09")
+        db.enqueue_paycom_date(&id, Some(actor), "day", "2026-01-09")
             .unwrap()["kind"],
         "paycom.collect"
     );
@@ -191,6 +195,7 @@ fn invalid_dates_missing_connections_and_capacity_never_queue_half_a_sync() {
 fn employee_period_batches_all_proven_scopes_without_an_employee_or_station_job_limit() {
     install();
     let (_root, db, id, actor) = fixture();
+    let actor = Asker::from(actor.as_str());
     let zone = db.find_dsp(&id).unwrap().timezone;
     db.publish_timecards(&id, &paycom::fixtures::fixture(&zone).unwrap())
         .unwrap();
@@ -205,9 +210,10 @@ fn employee_period_batches_all_proven_scopes_without_an_employee_or_station_job_
         seed(&db, &id, &date, index);
     }
     seed(&db, &id, &period.shift(-1).unwrap().from, 6);
-    let queued = db
-        .enqueue_employee_sync(&id, &actor, "period:ñ", &period)
-        .unwrap();
+    // A key may begin with the last character there is, and is still found by what it
+    // begins with.
+    let key = "\u{10ffff}period:ñ";
+    let queued = db.enqueue_employee_sync(&id, actor, key, &period).unwrap();
     assert_eq!(queued.paycom.total, 1);
     assert_eq!(queued.cortex.total, 14);
     assert_eq!(jobs(&db, &id).len(), 15);
@@ -241,9 +247,7 @@ fn employee_period_batches_all_proven_scopes_without_an_employee_or_station_job_
     assert_eq!(dates.last().unwrap(), &period.to);
     db.cancel_dsp(&id).unwrap();
     seed(&db, &id, &period.from, 7);
-    let replay = db
-        .enqueue_employee_sync(&id, &actor, "period:ñ", &period)
-        .unwrap();
+    let replay = db.enqueue_employee_sync(&id, actor, key, &period).unwrap();
     assert_eq!(queued.paycom.jobs[0].id, replay.paycom.jobs[0].id);
     assert_eq!(
         queued
@@ -260,7 +264,7 @@ fn employee_period_batches_all_proven_scopes_without_an_employee_or_station_job_
             .collect::<Vec<_>>(),
     );
     assert_eq!(
-        db.enqueue_employee_sync(&id, &actor, "period:ñ", &latest)
+        db.enqueue_employee_sync(&id, actor, key, &latest)
             .unwrap_err()
             .code,
         "idempotency_conflict"
@@ -270,7 +274,7 @@ fn employee_period_batches_all_proven_scopes_without_an_employee_or_station_job_
             .unwrap()
             .request_id
             .as_deref(),
-        Some("period:ñ")
+        Some(key)
     );
 }
 
@@ -278,13 +282,14 @@ fn employee_period_batches_all_proven_scopes_without_an_employee_or_station_job_
 fn employee_period_sync_reserves_both_sources_and_retains_cutoff_and_all_day_outcomes() {
     install();
     let (_root, db, id, actor) = fixture();
+    let actor = Asker::from(actor.as_str());
     let zone = db.find_dsp(&id).unwrap().timezone;
     db.publish_timecards(&id, &paycom::fixtures::fixture(&zone).unwrap())
         .unwrap();
     let period = db.timecard_period(&id, None, None, None).unwrap();
     enable(&db, &id, paycom::PROVIDER);
     assert_eq!(
-        db.enqueue_employee_sync(&id, &actor, "limited", &period)
+        db.enqueue_employee_sync(&id, actor, "limited", &period)
             .unwrap_err()
             .code,
         "meal_sync_flex_required"
@@ -292,7 +297,7 @@ fn employee_period_sync_reserves_both_sources_and_retains_cutoff_and_all_day_out
     assert!(jobs(&db, &id).is_empty());
     enable(&db, &id, cortex::PROVIDER);
     assert_eq!(
-        db.enqueue_employee_sync(&id, &actor, "limited", &period)
+        db.enqueue_employee_sync(&id, actor, "limited", &period)
             .unwrap_err()
             .code,
         "meal_sync_scope_required"
@@ -301,7 +306,7 @@ fn employee_period_sync_reserves_both_sources_and_retains_cutoff_and_all_day_out
     db.set_profile(&id, json!({"stationCode":"TST1","abbreviation":"TEST"}))
         .unwrap();
     let queued = db
-        .enqueue_employee_sync(&id, &actor, "limited", &period)
+        .enqueue_employee_sync(&id, actor, "limited", &period)
         .unwrap();
     let today = db.local_date(&id).unwrap();
     assert_eq!(queued.through, today);
@@ -332,7 +337,7 @@ fn employee_period_sync_reserves_both_sources_and_retains_cutoff_and_all_day_out
     let active = db.employee_sync_status(&id, &period, None).unwrap();
     assert!(active.active && active.cortex.active && !active.complete);
     assert_eq!(
-        db.enqueue_employee_sync(&id, &actor, "overlap", &period)
+        db.enqueue_employee_sync(&id, actor, "overlap", &period)
             .unwrap_err()
             .code,
         "sync_in_progress"
@@ -354,12 +359,13 @@ fn employee_period_sync_reserves_both_sources_and_retains_cutoff_and_all_day_out
 fn successful_station_does_not_hide_a_failed_station_in_the_same_sync() {
     install();
     let (_root, db, id, actor) = fixture();
+    let actor = Asker::from(actor.as_str());
     enable(&db, &id, paycom::PROVIDER);
     enable(&db, &id, cortex::PROVIDER);
     seed(&db, &id, "2026-01-10", 1);
     seed(&db, &id, "2026-01-10", 2);
     let result = db
-        .enqueue_meal_sync(&id, &actor, "stations", "2026-01-11")
+        .enqueue_meal_sync(&id, actor, "stations", "2026-01-11")
         .unwrap();
     common::set_every_status(&db, "succeeded").unwrap();
     let flex = s(&result["jobs"][1], "id");
@@ -375,6 +381,7 @@ fn successful_station_does_not_hide_a_failed_station_in_the_same_sync() {
 fn status_reads_allow_a_viewer_date_ahead_of_the_dsp_but_collection_does_not() {
     install();
     let (_root, db, id, actor) = fixture();
+    let actor = Asker::from(actor.as_str());
     let tomorrow = (dispatch_core::foundation::clock::local(
         &jiff::tz::TimeZone::UTC,
         dispatch_core::db::now(),
@@ -387,7 +394,7 @@ fn status_reads_allow_a_viewer_date_ahead_of_the_dsp_but_collection_does_not() {
         tomorrow
     );
     assert_eq!(
-        db.enqueue_meal_sync(&id, &actor, "future", &tomorrow)
+        db.enqueue_meal_sync(&id, actor, "future", &tomorrow)
             .unwrap_err()
             .code,
         "invalid_date"
@@ -402,11 +409,12 @@ fn status_reads_allow_a_viewer_date_ahead_of_the_dsp_but_collection_does_not() {
 fn a_manual_sync_holds_its_providers_until_their_jobs_stop_and_keeps_its_date() {
     install();
     let (_root, db, id, actor) = fixture();
+    let actor = Asker::from(actor.as_str());
     enable(&db, &id, paycom::PROVIDER);
     enable(&db, &id, cortex::PROVIDER);
     seed(&db, &id, "2026-01-10", 1);
     let original = db
-        .enqueue_meal_sync(&id, &actor, "original", "2026-01-11")
+        .enqueue_meal_sync(&id, actor, "original", "2026-01-11")
         .unwrap();
     let paycom = s(&original["jobs"][0], "id");
     let flex = s(&original["jobs"][1], "id");
@@ -429,20 +437,20 @@ fn a_manual_sync_holds_its_providers_until_their_jobs_stop_and_keeps_its_date() 
         // A request from Cortex waits for the batch's Cortex job; one from Paycom alone, whose
         // job finished, is queued.
         for rejected in [
-            db.enqueue_meals(&id, Some(&actor), "flex-only", &scope),
-            db.enqueue_meal_sync(&id, &actor, "other-day", "2026-01-12"),
+            db.enqueue_meals(&id, Some(actor), "flex-only", &scope),
+            db.enqueue_meal_sync(&id, actor, "other-day", "2026-01-12"),
         ] {
             assert_eq!(rejected.unwrap_err().code, "sync_in_progress");
         }
         let timecards = db
-            .enqueue_timecards(&id, Some(&actor), &format!("during-{status}"))
+            .enqueue_timecards(&id, Some(actor), &format!("during-{status}"))
             .unwrap();
         assert_eq!(timecards["status"], "queued");
         db.cancel(s(&timecards, "id"), &id).unwrap();
         // Retrying an accepted request returns its jobs without starting another sync.
         let before = jobs(&db, &id).len();
         let replay = db
-            .enqueue_meal_sync(&id, &actor, "original", "2026-01-11")
+            .enqueue_meal_sync(&id, actor, "original", "2026-01-11")
             .unwrap();
         assert_eq!(replay["jobs"][0]["id"], paycom);
         assert_eq!(replay["jobs"][1]["id"], flex);
@@ -456,7 +464,7 @@ fn a_manual_sync_holds_its_providers_until_their_jobs_stop_and_keeps_its_date() 
             false
         );
         let next = db
-            .enqueue_meals(&id, Some(&actor), &format!("after-{status}"), &scope)
+            .enqueue_meals(&id, Some(actor), &format!("after-{status}"), &scope)
             .unwrap();
         assert_eq!(next["status"], "queued");
         db.cancel(s(&next, "id"), &id).unwrap();

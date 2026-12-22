@@ -12,13 +12,12 @@ GET /api/dsp/live-readers/{reader} Dsp(<reading>) Read
 GET /api/platform/jobs PlatformOwner Read
 POST /api/dsp/collectors/{collection}/collect Dsp(<collecting>) Bookkeeping
 POST /api/dsp/collectors/{collection}/enabled Dsp(<scheduling>) Write wakes-scheduler
-POST /api/dsp/collectors/{collection}/preview Dsp(<scheduling>) Write
+POST /api/dsp/collectors/{collection}/preview Dsp(<scheduling>) Read
 POST /api/dsp/collectors/{collection}/schedule Dsp(<scheduling>) Write wakes-scheduler
 POST /api/dsp/connections/{provider} Dsp("connections.manage") Async
 POST /api/dsp/connections/{provider}/assist Dsp("connections.manage") Async
 POST /api/dsp/connections/{provider}/check Dsp("connections.manage") Async
 POST /api/dsp/connections/{provider}/disable Dsp("connections.manage") Async
-POST /api/dsp/connections/{provider}/save Dsp("connections.manage") Async
 POST /api/dsp/connections/{provider}/submit Dsp("connections.manage") Async
 POST /api/dsp/connections/{provider}/verify Dsp("connections.manage") Async
 POST /api/platform/live-readers/clock PlatformOwner Async

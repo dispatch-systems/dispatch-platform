@@ -28,7 +28,7 @@ import '../settings.css';
 export function SettingsSidebar({ session, view, page, back, close }: SidebarProps) {
   // The search outlives the view opening again for the same member, DSP and role viewed as, as
   // Settings' edits do, the sidebar being drawn throughout; for another, it starts afresh.
-  const whose = view && whoseSettings(session, view);
+  const whose = view && whoseSettings(view);
   const [search, setSearch] = useState({ whose, query: '' });
   return (
     <div className="settings-sidebar">

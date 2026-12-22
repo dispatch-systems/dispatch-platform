@@ -66,9 +66,10 @@ export {
 export type {
   ConnectionIntegration,
   IntegrationNote,
+  IntegrationWords,
   ListedIntegration,
 } from './slots/integrations.js';
-export { connectionIntegrations } from './slots/integrations.js';
+export { connectionIntegrations, integrationWords } from './slots/integrations.js';
 export type { DrawnTab, LinkTab, PageTab } from './slots/page-tabs.js';
 export { isLinkTab, pageTabs } from './slots/page-tabs.js';
 export type { AccountAction } from './slots/account.js';

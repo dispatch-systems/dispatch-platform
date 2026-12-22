@@ -262,8 +262,9 @@ test('DVIC collects into its own database and schedules run independently of tim
     return job.status === 'succeeded';
   });
   const status = (await member.get(`${base}/status`)).value;
-  assert.equal(status.shortInspections, 2);
-  assert.equal(status.reports.length, 2);
+  // Both weeks' reports, which meet, and when they were checked.
+  assert.deepEqual(status.covered, [{ from: '2026-09-12', through: '2026-09-26' }]);
+  assert.ok(Date.parse(status.checked) <= Date.now());
   assert.equal(status.jobs[0].metrics.at(-1).rows, 2);
   // DVIC's own permission sets its schedule, and no other collection's.
   assert.deepEqual(
@@ -331,7 +332,8 @@ test('DVIC collects into its own database and schedules run independently of tim
   await owner.select(dsp.id);
   const other = owner.session.dsps.find((d: any) => d.permanent);
   await owner.select(other.id);
-  assert.equal((await owner.get(`${base}/status`)).value.shortInspections, 0);
+  const theirs = (await owner.get(`${base}/status`)).value;
+  assert.deepEqual([theirs.covered, theirs.checked, theirs.jobs], [[], null, []]);
   assert.equal((await owner.post(`${base}/jobs/${queued.value.id}/cancel`, {})).status, 404);
   await owner.select(dsp.id);
   await owner.post('/api/dsp/connections/cortex/disable', { removeCredentials: false });

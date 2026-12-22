@@ -426,6 +426,8 @@ test('new integration writes one in a folder of its own, listed where its owner 
   // Another feature's is its declaration and its card, in its own integrations/.
   const other = (await planIntegration(root, ['notes', '--to', 'uniforms'])).plan;
   assert.match(file(other, 'features/uniforms/integrations/notes/mod.rs'), /"uniforms\.notes"/);
+  // What its card says is a file of its own, which its card loads.
+  assert(other.files.has('features/uniforms/integrations/notes/frontend/words.ts'));
   const manifest = changed(other, 'features/uniforms/feature.rs');
   assert.match(manifest, /^mod integrations;$/m);
   assert.match(manifest, /integrations: &\[integrations::notes::INTEGRATION\],/);

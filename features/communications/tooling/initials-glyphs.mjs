@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 
-const FONT = 'app/frontend/public/assets/inter.woff2';
+const FONT = 'app/frontend/fonts/inter.woff2';
 const OUT = 'features/communications/backend/initials/glyphs.rs';
 const WEIGHT = 600;
 

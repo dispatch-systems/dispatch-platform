@@ -314,6 +314,15 @@ const USERS: &[User] = &[
 /// The members of the workspace named `workspace`, as `users.list` describes them: each with
 /// their photo, the one they gave their profile or else Slack's own, drawn from their initials.
 fn users(workspace: &str) -> Vec<Value> {
+    let extra = std::env::var("DISPATCH_FIXTURE_EXTRA_SLACK").unwrap_or_default();
+    let drivers = extra.lines().take(80).enumerate().map(|(i, name)| {
+        json!({
+            "id": format!("U0PREVIEW{i:03}"), "deleted": false, "is_bot": false, "is_restricted": false,
+            "profile": {"real_name": name, "display_name": "",
+                "email": format!("{}@example.com", name.to_lowercase().replace(' ', ".")),
+                "phone": "", "is_custom_image": false, "image_512": "", "image_192": ""},
+        })
+    });
     USERS
         .iter()
         .filter(|user| user.teams.contains(&workspace))
@@ -339,6 +348,7 @@ fn users(workspace: &str) -> Vec<Value> {
                     "is_custom_image": user.photo, "image_512": photo, "image_192": kept},
             })
         })
+        .chain(drivers.filter(|_| workspace == "Drivers"))
         .collect()
 }
 /// Where its members' photos are, at the size Communications posts under.

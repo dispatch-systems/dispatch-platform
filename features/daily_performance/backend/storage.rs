@@ -3,6 +3,7 @@ use super::settings::{COLLECTION, Policy};
 use crate::api::types::{DailyPerformanceDataset, DailyPerformanceDay, DailyPerformanceSummary};
 use dispatch_core::{
     Error, Result,
+    accounts::Asker,
     collection::registry::AddedStorage,
     db::{Db, DspLease, FromRow, Kind, Row, Store, at, now, s},
     ensure,
@@ -249,7 +250,7 @@ pub trait DailyPerformanceStore {
     fn enqueue_daily_performance(
         &self,
         dsp: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         from: &str,
         to: &str,
@@ -334,7 +335,7 @@ impl DailyPerformanceStore for Store {
     fn enqueue_daily_performance(
         &self,
         dsp: &str,
-        actor: Option<&str>,
+        actor: Option<Asker<'_>>,
         key: &str,
         from: &str,
         to: &str,

@@ -252,7 +252,29 @@ pub enum Question {
         id: String,
     },
 }
-/// The Driver Match page: the sources the DSP has, the questions waiting, then everyone.
+impl Question {
+    /// The people it is about, by their codes.
+    pub(crate) fn people(&self) -> impl Iterator<Item = &str> {
+        let (person, candidate) = match self {
+            Self::Pair {
+                person, candidate, ..
+            } => (person, Some(candidate)),
+            Self::Variant { person, .. } => (person, None),
+        };
+        std::iter::once(person).chain(candidate).map(String::as_str)
+    }
+}
+/// How many people have left, by whether the DSP offboarded them.
+#[derive(Clone, Debug, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/driver_match/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct LeftCounts {
+    pub former: usize,
+    pub offboarded: usize,
+}
+/// The Driver Match page: the sources the DSP has, the questions waiting, then everyone still
+/// there. Most a DSP has ever named have left, so they are counted here and read apart.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/driver_match/api/generated/"))]
@@ -264,7 +286,9 @@ pub struct DriverMatch {
     pub sources: Vec<Source>,
     /// The pairs, the strongest first, then the name variants of anyone still there.
     pub questions: Vec<Question>,
+    /// Everyone still there, and whoever a question names, by name.
     pub people: Vec<Person>,
+    pub left: LeftCounts,
 }
 /// How much one kind of data has of a person, in its unit.
 #[derive(Clone, Debug, Serialize)]

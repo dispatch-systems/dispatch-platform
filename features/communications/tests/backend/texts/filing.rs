@@ -507,18 +507,27 @@ async fn a_text_marked_done_stays_done_filed_under_a_driver_whose_own_still_wait
 #[tokio::test]
 async fn a_text_dispatch_sent_filed_by_the_upkeep_is_under_whoever_at_the_dsp_sent_it() {
     let (_root, state, dsp) = started();
-    let owner = support::member(&state, &dsp, "Test", "Owner", "owner@example.test")
+    // One of the DSP's own people, whom only its directory has.
+    let at_dsp = dsp.clone();
+    let sender = state
+        .run(move |db| {
+            db.create_user(
+                Some(&at_dsp),
+                "casey@example.test",
+                "Casey",
+                "Reed",
+                "a-long-password-here",
+            )
+        })
         .await
-        .auth
-        .user
-        .id;
+        .unwrap();
     // Queued at the phone side alone, waiting to be filed, then filed by the upkeep.
     let outgoing = Outgoing {
         to: "+12535550177".into(),
         body: "Your shift moved to 9".into(),
         files: Vec::new(),
         gif: None,
-        by: By::Member(owner),
+        by: By::Member(sender.id),
         line: None,
     };
     let at_dsp = dsp.clone();
@@ -534,7 +543,7 @@ async fn a_text_dispatch_sent_filed_by_the_upkeep_is_under_whoever_at_the_dsp_se
         .read(move |db| reading::message(db, &shared, &at_dsp, None, &sent.id))
         .await
         .unwrap();
-    assert_eq!(message.sender.unwrap().name, "Test Owner");
+    assert_eq!(message.sender.unwrap().name, "Casey Reed");
 }
 
 #[tokio::test]
