@@ -42,8 +42,8 @@ function Heading({
 export function AutomationsPage({ view }: { view: DspView }) {
   const [at, setAt] = useHashQuery(showing);
   const { data, current, error, refresh } = useAutomations(at.view === 'edit' ? at.id : undefined);
-  // A switch shows where it was put at once, until it is saved.
-  const [switched, setSwitched] = useState<Record<string, boolean>>({});
+  // A switch shows where it was last put at once, until that is saved.
+  const [switched, setSwitched] = useState<Record<string, { enabled: boolean }>>({});
   const manages = can(view, 'automations.manage');
   const zone = view.dsp.timezone;
   // The editor open is asked before the page shows something else, or the address moves on.
@@ -61,11 +61,15 @@ export function AutomationsPage({ view }: { view: DspView }) {
   const go = (next: Showing) => leaving(guards, () => move(next));
   const back = () => go({ view: 'list' });
   const toggle = useAction(async (automation: Automation, enabled: boolean) => {
-    setSwitched((before) => ({ ...before, [automation.id]: enabled }));
+    const put = { enabled };
+    setSwitched((before) => ({ ...before, [automation.id]: put }));
     try {
       await switchAutomation(automation.id, enabled);
     } finally {
-      setSwitched(({ [automation.id]: _, ...rest }) => rest);
+      setSwitched((now) => {
+        const { [automation.id]: last, ...rest } = now;
+        return last === put ? rest : now;
+      });
     }
   });
   return (
@@ -74,7 +78,7 @@ export function AutomationsPage({ view }: { view: DspView }) {
         {(overview) => {
           const automations = overview.automations.map((each) => ({
             ...each,
-            enabled: switched[each.id] ?? each.enabled,
+            ...switched[each.id],
           }));
           const template = (id: string) => overview.templates.find((each) => each.id === id);
           if (at.view === 'templates' && manages) {

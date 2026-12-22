@@ -87,8 +87,20 @@ export const useRun = (id: string, run: string | undefined) =>
 
 export const addAutomation = (template: string, input: AutomationInput) =>
   call<Automation>(automationsUrl, { template, ...input });
-/** Changes it, and shows it as it was saved wherever the DSP's automations are. */
-async function change(id: string, how: 'save' | 'switch', body: object) {
+const changing = new Map<string, Promise<unknown>>();
+/**
+ * Changes it, and shows it as it was saved wherever the DSP's automations are. Its changes go one
+ * after another, so the last one asked for is the last saved and shown.
+ */
+function change(id: string, how: 'save' | 'switch', body: object) {
+  const changed = (changing.get(id) ?? Promise.resolve()).then(() => send(id, how, body));
+  changing.set(
+    id,
+    changed.catch(() => undefined),
+  );
+  return changed;
+}
+async function send(id: string, how: 'save' | 'switch', body: object) {
   const session = dataCache.session;
   const saved = await call<Automation>(`${automationsUrl}/${encodeURIComponent(id)}/${how}`, body);
   const held = dataCache.peek(automationsUrl).data as AutomationsOverview | undefined;

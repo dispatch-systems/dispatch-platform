@@ -72,6 +72,38 @@ test('an automation is made from a template, and the list shows it switched on',
   await expect(page.getByRole('switch', { checked: true })).toHaveCount(0);
 });
 
+test('a switch put on and off again before the first is saved ends where it was last put', async ({
+  page,
+}) => {
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Automations', exact: true }).click();
+  const shift = page.getByRole('switch', { name: 'Shift reminder on' });
+  await expect(shift).not.toBeChecked();
+  const steps: string[] = [];
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route('**/api/dsp/automations/*/switch', async (route) => {
+    const { enabled } = route.request().postDataJSON() as { enabled: boolean };
+    steps.push(enabled ? 'on' : 'off');
+    const response = await route.fetch();
+    if (enabled) await held;
+    await route.fulfill({ response });
+    steps.push(enabled ? 'on saved' : 'off saved');
+  });
+  await shift.click();
+  await expect(shift).toBeChecked();
+  await shift.click();
+  await expect(shift).not.toBeChecked();
+  answer();
+  await expect.poll(() => steps).toEqual(['on', 'on saved', 'off', 'off saved']);
+  await expect(shift).not.toBeChecked();
+  await page.reload();
+  await expect(shift).not.toBeChecked();
+});
+
 test('an editor with changes asks before it is left, by its own Back or the browser’s', async ({
   page,
 }) => {
