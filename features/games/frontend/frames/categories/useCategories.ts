@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Categories } from '../../../api/generated/Categories.js';
 import { GameRefused, type GameServer } from '../../game/index.js';
 import { useRollover } from '../../game/rollover.js';
+import { useReveal } from './useReveal.js';
 import { shuffled } from './board.js';
 
 export function useCategories(server: GameServer) {
   const [board, setBoard] = useState<Categories>();
+  const { grid, reveal } = useReveal(board);
   const [order, setOrder] = useState<number[]>([]);
   const [selected, select] = useState<number[]>([]);
   const [message, setMessage] = useState('');
@@ -55,6 +57,7 @@ export function useCategories(server: GameServer) {
         }
         if (before?.day !== next.day || before.turn !== next.turn) {
           const guess = submitted.current;
+          if (before && tiles) await reveal(before, next, tiles);
           const missed =
             guess &&
             before?.day === next.day &&
@@ -80,7 +83,7 @@ export function useCategories(server: GameServer) {
         }
       }
     },
-    [server],
+    [server, reveal],
   );
   const refresh = useCallback(() => {
     if (!document.hidden) void request();
@@ -109,6 +112,7 @@ export function useCategories(server: GameServer) {
   }
   return {
     board,
+    grid,
     order,
     selected,
     toggle,

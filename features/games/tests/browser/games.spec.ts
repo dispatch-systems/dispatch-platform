@@ -706,16 +706,20 @@ test('Vault shows the code and streak after six misses, shares only counts and s
   await expect(game.getByText('+10')).toBeVisible();
 });
 
-test('Categories preserves a selection through shuffle and recovers a saved turn after a lost reply', async ({
-  page,
-}) => {
+async function openCategories(page: Page) {
   await login(page);
   await openDsp(page, 'Northline Logistics');
   await page.getByRole('link', { name: 'Games', exact: true }).click();
   await page.getByRole('button', { name: 'Categories' }).click();
   await expect(page.getByRole('dialog', { name: 'How to play' })).toBeVisible();
   await page.keyboard.press('Escape');
-  const game = page.frameLocator('iframe[title="Categories"]');
+  return page.frameLocator('iframe[title="Categories"]');
+}
+
+test('Categories preserves a selection through shuffle and recovers a saved turn after a lost reply', async ({
+  page,
+}) => {
+  const game = await openCategories(page);
   const tiles = game.getByRole('group', { name: 'Puzzle' }).getByRole('button', { pressed: false });
   await expect(tiles).toHaveCount(16);
   const first = tiles.first();
@@ -748,4 +752,86 @@ test('Categories preserves a selection through shuffle and recovers a saved turn
   await expect(
     page.getByRole('dialog', { name: 'Statistics' }).getByText('Played').locator('..'),
   ).toContainText('1');
+});
+
+test('Categories reveals the last two groups and downloads a spoiler-free result', async ({
+  page,
+}) => {
+  const today: Categories = {
+    day: '2030-03-10',
+    number: 42,
+    resetsAt: Date.parse('2030-03-11T07:00:00Z'),
+    tiles: [
+      'OAK',
+      'PINE',
+      'FIR',
+      'ELM',
+      'MARS',
+      'EARTH',
+      'SATURN',
+      'VENUS',
+      'EAST',
+      'SPADE',
+      'WEST',
+      'CLUB',
+      'NORTH',
+      'HEART',
+      'SOUTH',
+      'DIAMOND',
+    ],
+    turn: 2,
+    mistakes: 0,
+    oneAway: false,
+    lastGuess: [4, 5, 6, 7],
+    groups: [
+      { title: 'Trees', level: 0, tiles: [0, 1, 2, 3], solved: true },
+      { title: 'Planets', level: 1, tiles: [4, 5, 6, 7], solved: true },
+    ],
+    result: null,
+  };
+  await page.route('**/categories/today', (route) => route.fulfill({ json: today }));
+  await page.route('**/categories/guess', (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({ tiles: [9, 11, 13, 15] });
+    today.turn = 4;
+    today.lastGuess = [8, 10, 12, 14];
+    today.groups.push(
+      { title: 'Card suits', level: 3, tiles: [9, 11, 13, 15], solved: true },
+      { title: 'Directions', level: 2, tiles: today.lastGuess, solved: true },
+    );
+    today.result = {
+      points: 100,
+      rank: 1,
+      streak: 7,
+      history: [
+        [0, 0, 0, 0],
+        [1, 1, 1, 1],
+        [3, 3, 3, 3],
+        [2, 2, 2, 2],
+      ],
+    };
+    return route.fulfill({ json: today });
+  });
+  const game = await openCategories(page);
+  for (const name of ['SPADE', 'CLUB', 'HEART', 'DIAMOND']) {
+    await game.getByRole('button', { name, exact: true }).click();
+  }
+  await game.getByRole('button', { name: 'Submit' }).click();
+  await expect(game.getByText('Card suits')).toBeVisible();
+  await expect(game.getByText('Directions')).toBeVisible();
+  await expect(game.getByText('Perfect!')).toBeVisible();
+  await game.getByRole('button', { name: 'Share result' }).click();
+  const share = page.getByRole('dialog', { name: 'Share result' });
+  await expect(share.getByRole('img')).toHaveAccessibleName(
+    'Categories #42 · 4/4 🟨🟨🟨🟨 🟩🟩🟩🟩 🟪🟪🟪🟪 🟦🟦🟦🟦 100 pts · 7-day streak',
+  );
+  const download = page.waitForEvent('download');
+  await share.getByRole('button', { name: 'Save image' }).click();
+  const image = await download;
+  expect(image.suggestedFilename()).toBe('Categories-42.png');
+  expect(await image.failure()).toBeNull();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'High contrast' }).click();
+  await game.getByRole('button', { name: 'Share result' }).click();
+  await expect(share.getByRole('img')).toHaveAccessibleName(/●●●●/);
+  await expect(share.getByRole('button', { name: 'Save image' })).toBeEnabled();
 });

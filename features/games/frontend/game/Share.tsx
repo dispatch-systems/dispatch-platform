@@ -3,8 +3,8 @@ import { Check, Copy, Download, Image as ImageIcon, Share2 } from 'lucide-react'
 import { toClipboard } from '../../../../core/shell/frontend/runtime/clipboard.js';
 import { Modal } from '../../../../core/shell/frontend/ui/index.js';
 import { drawCard, shareText } from '../frames/huey/share.js';
-import { CategoryCard, categoryText } from '../frames/categories/share.js';
-import type { CategoryScore, ValidatedShare, PaletteScore } from './calls.js';
+import { drawCategories, categoryText } from '../frames/categories/share.js';
+import type { ValidatedShare } from './calls.js';
 
 function CopyText({ text, label }: { text: string; label: string }) {
   const [status, setStatus] = useState(label);
@@ -28,22 +28,27 @@ function CopyText({ text, label }: { text: string; label: string }) {
   );
 }
 
-function PaletteShare({ result }: { result: PaletteScore }) {
+type ImageResult = Exclude<ValidatedShare, string>;
+
+function ImageShare({ result }: { result: ImageResult }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [file, setFile] = useState<File>();
   const [failed, setFailed] = useState(false);
   const [status, setStatus] = useState('');
-  const text = shareText(result);
+  const text = result.game === 'huey' ? shareText(result.score) : categoryText(result.score);
+  const name = result.game === 'huey' ? 'Huey' : 'Categories';
   useEffect(() => {
     let active = true;
     const draw = async () => {
       await document.fonts.load('700 32px Inter');
       const element = canvas.current;
       if (!active || !element) return;
-      drawCard(element, result);
+      if (result.game === 'huey') drawCard(element, result.score);
+      else drawCategories(element, result.score);
       element.toBlob((blob) => {
         if (!active) return;
-        if (blob) setFile(new File([blob], `Huey-${result.number}.png`, { type: 'image/png' }));
+        if (blob)
+          setFile(new File([blob], `${name}-${result.score.number}.png`, { type: 'image/png' }));
         else setFailed(true);
       });
     };
@@ -53,7 +58,7 @@ function PaletteShare({ result }: { result: PaletteScore }) {
     return () => {
       active = false;
     };
-  }, [result]);
+  }, [result, name]);
   function save() {
     if (!file) return;
     const link = document.createElement('a');
@@ -83,7 +88,7 @@ function PaletteShare({ result }: { result: PaletteScore }) {
       ) : (
         <canvas ref={canvas} role="img" aria-label={text} width={1800} height={1200} />
       )}
-      <div className="palette-share-actions">
+      <div className="image-share-actions">
         {!failed && (
           <button type="button" className="primary" onClick={save} disabled={!file}>
             <Download size={17} />
@@ -128,28 +133,10 @@ export default function Share({ result, close }: { result: ValidatedShare; close
             <pre>{result}</pre>
             <CopyText text={result} label="Copy result" />
           </>
-        ) : result.game === 'categories' ? (
-          <CategoryShare result={result.score} />
         ) : (
-          <PaletteShare result={result.score} />
+          <ImageShare key={result.game + result.score.number} result={result} />
         )}
       </div>
     </Modal>
-  );
-}
-
-function CategoryShare({ result }: { result: CategoryScore }) {
-  const [showText, toggle] = useState(false);
-  const text = categoryText(result);
-  return (
-    <>
-      {showText ? <pre>{text}</pre> : <CategoryCard result={result} />}
-      <div className="categories-share-actions">
-        <button type="button" onClick={() => toggle(!showText)}>
-          {showText ? 'Show card' : 'Show text'}
-        </button>
-        <CopyText text={text} label="Copy result" />
-      </div>
-    </>
   );
 }

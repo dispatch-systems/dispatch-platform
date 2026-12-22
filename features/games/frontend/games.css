@@ -115,23 +115,23 @@
   border-radius: 10px;
   aspect-ratio: 3/2;
 }
-.palette-share-actions {
+.image-share-actions {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
   justify-content: center;
 }
-.palette-share-actions button {
+.image-share-actions button {
   flex: 1 1 130px;
   min-height: 44px;
   padding-inline: 6px;
   white-space: nowrap;
 }
-.palette-share-actions button[aria-label] {
+.image-share-actions button[aria-label] {
   flex: 0 0 44px;
 }
 @media (max-width: 480px) {
-  .palette-share-actions button:not([aria-label]) {
+  .image-share-actions button:not([aria-label]) {
     flex-basis: calc(50% - 5px);
     font-size: 13px;
     gap: 5px;

@@ -8,6 +8,7 @@ import './categories.css';
 export function CategoriesGame({ server, contrast }: { server: GameServer; contrast: boolean }) {
   const {
     board,
+    grid,
     selected,
     order,
     toggle,
@@ -72,7 +73,13 @@ export function CategoriesGame({ server, contrast }: { server: GameServer; contr
             </div>
           </div>
         )}
-        <div className="categories-board" role="group" aria-label="Puzzle" aria-busy={sending}>
+        <div
+          ref={grid}
+          className="categories-board"
+          role="group"
+          aria-label="Puzzle"
+          aria-busy={sending}
+        >
           {groups.map((g) => (
             <div
               className="categories-group"
@@ -98,9 +105,10 @@ export function CategoriesGame({ server, contrast }: { server: GameServer; contr
                 type="button"
                 key={i}
                 className="categories-tile"
+                data-tile={i}
                 data-size={tileSize(tiles[i]!)}
                 aria-pressed={picked}
-                data-miss={picked && !!message}
+                data-miss={picked && (message === 'One away!' || message === 'Try again')}
                 aria-disabled={sending}
                 onClick={() => toggle(i)}
               >
