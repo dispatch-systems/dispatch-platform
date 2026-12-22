@@ -86,11 +86,8 @@ pub(crate) fn board(
         ensure(kept, "pin_city_moved", 409)?;
     }
     let result = if rounds.len() == ROUNDS {
-        let scores = daily::standings(SCORES, db, c, &day, daily::Period::Today, true)?;
-        Some(PinCityResult {
-            streak: scores.mine.streak,
-            rank: scores.rows.iter().find(|row| row.you).map(|row| row.rank),
-        })
+        let (streak, rank) = daily::placed(SCORES, db, c, &day)?;
+        Some(PinCityResult { streak, rank })
     } else {
         None
     };
