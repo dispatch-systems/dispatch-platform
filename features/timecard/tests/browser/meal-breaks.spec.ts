@@ -255,12 +255,14 @@ test('refreshing unmatched drivers offers the Driver Match review and returns to
   await page.getByRole('button', { name: 'Review in Driver Match', exact: true }).click();
   await expect(page).toHaveURL(/\/driver-match$/);
   // Driver Match is a page of Settings, whose sidebar shows beside it.
-  await expect(
-    page
-      .getByRole('navigation', { name: 'Settings', exact: true })
-      .getByRole('link', { name: /^Driver Match/ }),
-  ).toHaveAttribute('aria-current', 'page');
+  const settings = page.getByRole('navigation', { name: 'Settings', exact: true });
+  await expect(settings.getByRole('link', { name: /^Driver Match/ })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
   await page.getByRole('complementary').getByRole('button', { name: 'Back', exact: true }).click();
+  // Settings lists a Timecard of its own until its sidebar has gone.
+  await expect(settings).toHaveCount(0);
   await page.getByRole('link', { name: 'Timecard', exact: true }).click();
   await page.getByRole('tab', { name: 'Meal Breaks', exact: true }).click();
   await setDate(page, date);
