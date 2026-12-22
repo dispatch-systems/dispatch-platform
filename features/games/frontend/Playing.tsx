@@ -9,6 +9,7 @@ import type { Game } from '../api/generated/Game.js';
 import { Heading } from './Heading.js';
 import Share from './game/Share.js';
 import { isGameCall, validateShare, type ValidatedShare } from './game/calls.js';
+import { pacificDay } from './game/rollover.js';
 
 // How a game is played is the `HowToPlay` its folder exports.
 const guides = import.meta.glob<ComponentType<{ contrast: boolean; toggleContrast: () => void }>>(
@@ -92,11 +93,15 @@ export default function Playing({
       () => undefined,
     );
   }, [fresh, game.id, introduced]);
-  // Every game reads its day first. Asked for here, that doesn't wait for the game's own page.
-  const day = useRef<Promise<unknown>>(undefined);
+  // Every game reads its day first. Asked for here, that doesn't wait for the game's own page,
+  // which asks for itself if this one failed or the day has turned since.
+  const early = useRef<{ day: string; board: Promise<unknown> }>(undefined);
   useEffect(() => {
-    day.current = callGame(game.id, 'today');
-    day.current.catch(() => undefined);
+    const asked = { day: pacificDay(), board: callGame(game.id, 'today') };
+    early.current = asked;
+    asked.board.catch(() => {
+      if (early.current === asked) early.current = undefined;
+    });
   }, [game.id]);
   const heard = useCallback(
     (message: unknown, answer: (message: unknown) => void) => {
@@ -124,10 +129,11 @@ export default function Playing({
       }
       if (!isGameCall(message)) return;
       const { call } = message;
-      const first = message.path === 'today' ? day.current : undefined;
-      day.current = undefined;
+      const asked = early.current;
+      early.current = undefined;
+      const board = message.path === 'today' && asked?.day === pacificDay() && asked.board;
       // A board read may also confirm a write whose response was lost.
-      (first ?? callGame(game.id, message.path, message.body)).then(
+      (board || callGame(game.id, message.path, message.body)).then(
         (value) => {
           setRevision((before) => before + 1);
           answer({ call, value });
