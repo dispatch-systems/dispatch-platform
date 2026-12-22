@@ -1,3 +1,4 @@
+import type { Route } from '@playwright/test';
 import type { AutomationsOverview } from '../../api/index.js';
 import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
 
@@ -148,12 +149,42 @@ test('coming back to an automation edits it as it is saved now, not as the list 
   await expect(schedule).toHaveCount(0);
 
   // Another manager adds the backups a moment later.
-  await page.route('**/api/dsp/automations', async (route) => {
+  const overviews = '**/api/dsp/automations';
+  const answer = async (route: Route, backups: boolean, sent?: Promise<void>) => {
     const response = await route.fetch();
     const overview = (await response.json()) as AutomationsOverview;
-    for (const automation of overview.automations) automation.backups = true;
+    for (const automation of overview.automations) automation.backups = backups;
+    await sent;
     await route.fulfill({ json: overview });
-  });
+  };
+  await page.route(overviews, (route) => answer(route, true));
   await page.goBack();
   await expect(schedule).toContainText('Includes backups');
+
+  // Nor as a read already on its way as it is opened has it: they take the backups off again
+  // while the list is being read.
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  const shift = page.getByRole('button', { name: 'Shift reminder', exact: true });
+  await expect(shift).toBeVisible();
+  await page.route(overviews, (route) => answer(route, false));
+  let send!: () => void;
+  const sent = new Promise<void>((resolve) => {
+    send = resolve;
+  });
+  const reading = new Promise<void>((resolve) => {
+    void page.route(
+      overviews,
+      (route) => {
+        resolve();
+        return answer(route, true, sent);
+      },
+      { times: 1 },
+    );
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await reading;
+  await shift.click();
+  send();
+  await expect(schedule).toContainText('Every day');
+  await expect(schedule).not.toContainText('Includes backups');
 });

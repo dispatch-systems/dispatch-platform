@@ -36,12 +36,13 @@ const call = wordedApi({
  * last read, and are `current` once read again for `editing`, the automation opened to edit.
  */
 export function useAutomations(editing?: string) {
-  // A key that changes has them read again, however lately they were.
+  // A key that changes has them read again, however lately they were: by a read of its own, as one
+  // already on its way may hold them as they were before.
   const [opened, setOpened] = useState<{ id?: string; key: number }>({ key: 0 });
-  useEffect(
-    () => setOpened(({ key }) => ({ id: editing, key: editing ? key + 1 : key })),
-    [editing],
-  );
+  useEffect(() => {
+    if (editing) dataCache.invalidate((url) => url === automationsUrl);
+    setOpened(({ key }) => ({ id: editing, key: editing ? key + 1 : key }));
+  }, [editing]);
   const key = String(opened.key);
   const read = useCachedData<AutomationsOverview>(automationsUrl, 0, key);
   return { ...read, current: opened.id === editing && read.validatedKey === key };
@@ -100,11 +101,7 @@ export async function saveAutomation(id: string, input: AutomationInput) {
 }
 /** Turns it on or off as it is saved now, which a list shown from memory may be behind. */
 export async function switchAutomation(automation: Automation, enabled: boolean) {
-  const { automations } = await dataCache.read(
-    automationsUrl,
-    (signal) => api<AutomationsOverview>(automationsUrl, undefined, signal),
-    true,
-  );
+  const { automations } = await api<AutomationsOverview>(automationsUrl);
   const { sendAt, backups, phone, message, options } =
     automations.find((each) => each.id === automation.id) ?? automation;
   await saveAutomation(automation.id, { enabled, sendAt, backups, phone, message, options });
