@@ -454,6 +454,29 @@ test('a stalled guess releases the keyboard without automatically resending', as
 test.describe('on a touch screen', () => {
   test.use({ hasTouch: true });
 
+  test('a game has one bar: the way back, and a menu that a press on the game closes', async ({
+    page,
+  }) => {
+    const game = await openWordy(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const more = page.getByLabel('More', { exact: true });
+    const leaderboard = page.getByRole('button', { name: 'Leaderboard' });
+    await expect(page.getByRole('button', { name: 'Open navigation' })).toHaveCount(0);
+    await more.tap();
+    await expect(leaderboard).toBeVisible();
+    // The game is a page of its own, whose presses this one never hears.
+    const key = (await game.getByRole('button', { name: 'q', exact: true }).boundingBox())!;
+    await page.touchscreen.tap(key.x + key.width / 2, key.y + key.height / 2);
+    await expect(leaderboard).toBeHidden();
+    await expect(game.getByRole('img', { name: 'q', exact: true })).toHaveCount(0);
+    await more.tap();
+    await leaderboard.tap();
+    await expect(page.getByRole('dialog', { name: 'Leaderboard' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Games' }).tap();
+    await expect(page.getByRole('button', { name: 'Open navigation' })).toBeVisible();
+  });
+
   test('six misses fit a short phone and reveal the answer', async ({ page }) => {
     const game = await openWordy(page);
     await page.setViewportSize({ width: 320, height: 640 });

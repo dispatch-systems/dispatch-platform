@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
-import { ArrowLeft, ChartNoAxesColumn, CircleHelp, Contrast, Trophy } from 'lucide-react';
+import { ChartNoAxesColumn, CircleHelp, Contrast, Trophy } from 'lucide-react';
 import { ApiError } from '../../../core/shell/frontend/runtime/api.js';
 import { useFillsWindow } from '../../../core/shell/frontend/runtime/fills.js';
 import { Frame } from '../../../core/shell/frontend/runtime/Frame.js';
-import { Header, Modal } from '../../../core/shell/frontend/ui/index.js';
+import { Modal } from '../../../core/shell/frontend/ui/index.js';
 import { callGame, gameFrame, introduceGame } from '../api/client.js';
 import type { Game } from '../api/generated/Game.js';
+import { Heading } from './Heading.js';
 import Share from './game/Share.js';
 import { isGameCall, validateShare, type ValidatedShare } from './game/calls.js';
 
@@ -130,7 +131,7 @@ export default function Playing({
   );
   return (
     <>
-      <Header
+      <Heading
         title={
           puzzle ? (
             <>
@@ -143,45 +144,42 @@ export default function Playing({
             game.name
           )
         }
-      >
-        <div className="games-actions" data-game={game.id}>
-          <button type="button" className="games-back" aria-label="Games" onClick={close}>
-            <ArrowLeft size={16} />
-            {Statistics ? <span>Games</span> : 'Games'}
-          </button>
-          {(game.id === 'wordy' || game.id === 'categories') && (
+        game={game.id}
+        close={close}
+        contrast={
+          (game.id === 'wordy' || game.id === 'categories') && (
             <button
               type="button"
               aria-label="High contrast"
               title="High contrast"
               aria-pressed={contrast}
-              // A mouse click should leave physical typing in the game frame.
-              onMouseDown={(event) => event.preventDefault()}
               onClick={toggleContrast}
             >
               <Contrast size={17} />
+              <span>High contrast</span>
             </button>
-          )}
-          {Leaderboard && (
-            <button type="button" aria-label="Leaderboard" onClick={() => setPanel('leaderboard')}>
-              <Trophy size={16} aria-hidden="true" />
-              <span>Leaderboard</span>
-            </button>
-          )}
-          {Statistics && (
-            <button type="button" aria-label="Statistics" onClick={() => setPanel('statistics')}>
-              <ChartNoAxesColumn size={18} />
-              <span>Statistics</span>
-            </button>
-          )}
-          {HowToPlay && (
-            <button type="button" aria-label="How to play" onClick={() => setGuided(true)}>
-              <CircleHelp size={16} aria-hidden="true" />
-              <span>How to play</span>
-            </button>
-          )}
-        </div>
-      </Header>
+          )
+        }
+      >
+        {Leaderboard && (
+          <button type="button" onClick={() => setPanel('leaderboard')}>
+            <Trophy size={16} />
+            <span>Leaderboard</span>
+          </button>
+        )}
+        {Statistics && (
+          <button type="button" onClick={() => setPanel('statistics')}>
+            <ChartNoAxesColumn size={18} />
+            <span>Statistics</span>
+          </button>
+        )}
+        {HowToPlay && (
+          <button type="button" onClick={() => setGuided(true)}>
+            <CircleHelp size={16} />
+            <span>How to play</span>
+          </button>
+        )}
+      </Heading>
       <Frame
         className="games-frame"
         path={gameFrame(game.id)}
