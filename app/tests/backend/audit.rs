@@ -4,6 +4,8 @@
 use dispatch_core::{db::AuditQuery, foundation::config::Config, server::startup};
 use std::{collections::BTreeMap, os::unix::fs::PermissionsExt};
 
+/// A platform owner's visits, which a DSP's own log never lists.
+const VISITS: [&str; 2] = ["dsp.owner_view_opened", "dsp.linked_view_opened"];
 /// An action, then its area in the platform's log and in its DSP's.
 const AREAS: &[(&str, &str, &str)] = &[
     ("member.invited", "team", "team"),
@@ -125,13 +127,17 @@ fn each_action_keeps_its_area() {
             .collect();
         let area =
             |&(_, platform, own): &(&str, &'static str, &'static str)| [platform, own][index];
-        let expected: BTreeMap<String, String> = AREAS
+        let listed: Vec<_> = AREAS
+            .iter()
+            .filter(|(action, ..)| within.is_none() || !VISITS.contains(action))
+            .collect();
+        let expected: BTreeMap<String, String> = listed
             .iter()
             .map(|entry| (entry.0.into(), area(entry).into()))
             .collect();
         assert_eq!(found, expected, "{within:?}");
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-        for entry in AREAS {
+        for entry in &listed {
             *counts.entry(area(entry).into()).or_default() += 1;
         }
         let failures = AREAS

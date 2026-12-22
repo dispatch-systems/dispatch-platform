@@ -72,10 +72,8 @@ test('a writeup is written up for someone, suggests the next tier, and locks onc
   assert.equal(written.status, 201, written.body);
   const saved: ConductSaved = written.value;
   assert.equal(saved.writeup.personName, person.name);
-  assert.equal(
-    saved.writeup.supervisorName,
-    `${owner.session.user.firstName} ${owner.session.user.lastName}`,
-  );
+  // A platform owner wrote it, whom the DSP knows as Platform support.
+  assert.equal(saved.writeup.supervisorName, 'Platform support');
   const { standings } = (await owner.get(route)).value as ConductOverview;
   assert.deepEqual(others(standings), overview.standings);
   assert.deepEqual(

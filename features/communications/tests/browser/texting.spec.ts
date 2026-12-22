@@ -197,6 +197,11 @@ test('with its phone and no Slack, Communications opens on Recents, where its te
   });
   await jamie.getByLabel('More').click();
   await jamie.getByRole('button', { name: 'Unblock', exact: true }).click();
+  // Still so once the list is read again, as the server has it: blocked.
+  const readAgain = page.waitForResponse('**/api/dsp/communications');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await readAgain;
+  await expect(list.getByRole('listitem').filter({ hasText: 'Jamie Ortiz' })).toHaveCount(0);
   await jamie.getByLabel('More').click();
   await expect(jamie.getByRole('button', { name: 'Block', exact: true })).toBeVisible();
   const unblocked = page.waitForResponse((response) => response.url().endsWith('/unblock'));

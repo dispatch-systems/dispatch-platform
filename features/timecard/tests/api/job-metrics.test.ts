@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, until, seedQueuedJob } from '../../../../core/shell/tests/support/support.js';
 import { parseApiResponse } from '../../../../core/shell/frontend/runtime/replies.js';
+import { installFeatures } from '../../../../core/shell/frontend/runtime/slots.js';
 import type { Job } from '../../../../core/collection/api/index.js';
 
 const credentials = {
@@ -13,6 +14,11 @@ const credentials = {
 test('collection metrics survive restart, validate historical responses and preserve old jobs on upgrade', async (t) => {
   const f = await fixture();
   t.after(f.close);
+  // Its owners check a DSP's jobs and the platform's, as the app installs them.
+  installFeatures([
+    { name: 'timecard', replies: () => import('../../api/runtime.js') },
+    { name: 'collection', replies: () => import('../../../../core/collection/api/runtime.js') },
+  ]);
   let owner = await f.client();
   const dsp = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
   await owner.select(dsp.id);

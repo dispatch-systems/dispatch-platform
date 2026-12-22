@@ -65,21 +65,28 @@ A request in a DSP carries two people, the same one unless core says otherwise: 
 `actor()` for their id, `DspView.acting` in a page), whose name what they do there carries and
 whose own what they keep there is. A feature names only the second (`app/tests/rules/acting.test.ts`).
 
-The two differ in one case, a platform owner's link (`backend/links.rs`, the platform's
+A DSP never learns a platform owner's name: acting there, they are Platform support
+(`PublicUser::as_support`), on whatever they write, send or invite.
+
+The session's account and who is acting are two accounts in one case, a platform owner's link (`backend/links.rs`, the platform's
 `account_links`). A platform owner may link their account to the one they have at one DSP as
 one of its people, proved theirs as signing in to it is: its email and password, a wrong one
-counted and noted as one tried signing in, and its authenticator app's code where it has one. An
-account with a passkey and no app can't be linked, as a passkey answers only at its DSP's own
-address. Inside that DSP they then act as that person, with the access a platform owner has:
-what they do there is logged and shown as that person's, and what a member keeps there (their
-settings, what they have read, their scores) is that person's. Opening it is logged as that
-person's visit, marked as the platform owner's access (`dsp.linked_view_opened`). Every other
-DSP knows them as before, and so does the linked one for a session an operator issued, an
-agent's or one that only reads. A platform owner has at most one link and an account is at most
-one platform owner's; removing the account or deleting its DSP ends it, and so does Unlink, in
-the platform owner's Settings. Making and ending one asks for a recent sign-in, as the account's
-other security changes do, and each is in the platform's log alone. A view opened before a link
-was made or ended is stale, as its token covers who is acting.
+counted and noted as one tried signing in, and its authenticator app's code where it has one.
+An account with a passkey and no app can't be linked, as a passkey answers only at its DSP's
+own address. Inside that DSP they then act as that person, with the access a platform owner
+has: what they do there is logged and shown as that person's, and what a member keeps there
+(their settings, what they have read, their scores) is that person's; the DSP's team sees them
+online, and a collection they start or an invitation they send stands on a platform owner's
+access while they are linked, as it keeps which platform owner asked (`Context::asker`); what
+the person asks for signed in to the DSP themselves stands on their own role. Opening it is logged as that person's visit, marked as the
+platform owner's access (`dsp.linked_view_opened`), which, as any platform owner's visit, only
+the platform's log lists. Every other DSP knows them as before, and so does the linked one for
+a session an operator issued, an agent's or one that only reads. A platform owner has at most
+one link and an account is at most one platform owner's; removing the account or deleting its
+DSP ends it, and so does Unlink, in the platform owner's Settings. Making and ending one asks
+for a recent sign-in, as the account's other security changes do, and each is in the platform's
+log alone. A view opened before a link was made or ended is stale, as its token covers who is
+acting.
 
 Work done for someone without a request of theirs, such as telling them of something new, asks
 `Store::may` whether they would hold a permission at a DSP now, signed in at the address they

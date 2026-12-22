@@ -10,6 +10,7 @@ use crate::backend::{
 };
 use dispatch_core::{
     Result,
+    accounts::Asker,
     db::{Store, at},
     ensure,
 };
@@ -26,7 +27,7 @@ use serde_json::Value;
 pub(super) fn enqueue_routes(
     store: &Store,
     id: &str,
-    actor: Option<&str>,
+    actor: Option<Asker<'_>>,
     key: &str,
     day: Option<&str>,
     mode: Mode,

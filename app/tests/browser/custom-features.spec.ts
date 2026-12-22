@@ -356,6 +356,32 @@ test('an owner sees the custom page and role choice while another DSP receives n
   ).toEqual(['1', '1']);
 });
 
+test('a DSP opens without the code of the platform’s own pages, which wait for it', async ({
+  page,
+  dispatch,
+}) => {
+  const feature = await custom(page, dispatch);
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**${feature.platformEntry}`, async (route) => {
+    await released;
+    await route.fallback();
+  });
+  await page.reload();
+  await expect(page.getByRole('link', { name: 'Fuel Log', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Exit view', exact: true }).click();
+  await page.getByRole('link', { name: 'Audit log', exact: true }).click();
+  const recorded = page.getByRole('listitem').filter({ hasText: 'Fixture owner' });
+  await expect(page.getByText('Loading…')).toBeVisible();
+  await expect(recorded).toHaveCount(0);
+  release();
+  await expect(recorded.filter({ hasText: 'logged fuel' })).toBeVisible();
+});
+
 test('a delayed custom import cannot install its page or styles into the next DSP', async ({
   page,
   dispatch,

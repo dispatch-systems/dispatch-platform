@@ -133,6 +133,11 @@ fn open_dsp(db: &Store, user: &User, input: &Input) -> Result<Reply> {
     } else {
         None
     };
+    let acting_role = if c.linked() {
+        db.grant(c.actor(), &c.dsp.id)?.map(|grant| grant.name)
+    } else {
+        None
+    };
     let held = if c.owner {
         roles::all()
     } else {
@@ -156,6 +161,7 @@ fn open_dsp(db: &Store, user: &User, input: &Input) -> Result<Reply> {
         },
         preferences,
         acting: c.acting,
+        acting_role,
         dsp: c.dsp,
         roles,
     })

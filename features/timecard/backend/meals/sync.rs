@@ -2,6 +2,7 @@
 use crate::api::status::{DailySyncSource, DailySyncStatus};
 use dispatch_core::{
     Result,
+    accounts::Asker,
     collection::registry::Provider,
     db::{Store, s},
     ensure,
@@ -134,7 +135,7 @@ pub(crate) fn meal_sync_status(store: &Store, id: &str, date: &str) -> Result<Da
 pub(crate) fn enqueue_meals(
     store: &Store,
     id: &str,
-    actor: Option<&str>,
+    actor: Option<Asker<'_>>,
     key: &str,
     scope: &Scope,
 ) -> Result<Value> {
@@ -150,7 +151,7 @@ pub(crate) fn enqueue_meals(
 pub(crate) fn enqueue_meal_sync(
     store: &Store,
     id: &str,
-    actor: &str,
+    actor: Asker<'_>,
     key: &str,
     date: &str,
 ) -> Result<Value> {

@@ -2,6 +2,7 @@
 use super::{Scheduled, next_run, storage::ScheduleRow, timezone};
 use crate::{
     Error, Result,
+    accounts::Asker,
     collection::{
         api::{
             jobs::{JobKind, PublicJob},
@@ -36,7 +37,7 @@ impl Store {
     pub fn collect_now(
         &self,
         id: &str,
-        actor: &str,
+        actor: Asker<'_>,
         scheduled: Scheduled,
         value: &Value,
     ) -> Result<Vec<PublicJob>> {

@@ -71,7 +71,7 @@ fn person(
         photo: None,
     }
 }
-/// The DSP's owner, sending as Test Owner.
+/// A platform owner, whom the DSP knows as Platform support.
 async fn owner(state: &Arc<State>, dsp: &str) -> Context {
     support::member(state, dsp, "Test", "Owner", "owner@example.test").await
 }
@@ -195,8 +195,8 @@ async fn a_group_message_goes_once_to_each_person_in_their_own_direct_message() 
     let jordans = posts(DRIVERS_TEAM, "U0FIXJORDAN", &message.id);
     assert_eq!(jordans.len(), 1);
     assert_eq!(jordans[0].text, "Station is 20 minutes behind");
-    assert_eq!(jordans[0].username.as_deref(), Some("Test Owner"));
-    assert!(jordans[0].icon_url.as_deref().unwrap().ends_with("/TO.png"));
+    assert_eq!(jordans[0].username.as_deref(), Some("Platform support"));
+    assert!(jordans[0].icon_url.as_deref().unwrap().ends_with("/PS.png"));
     assert!(posts(OPERATIONS, "U0FIXJORDAN", &message.id).is_empty());
     assert_eq!(posts(DRIVERS_TEAM, "U0FIXCAM", &message.id).len(), 1);
 
@@ -584,7 +584,7 @@ async fn one_that_cant_go_is_not_sent() {
         .unwrap();
     assert_eq!(panel.people[0].state, GroupPersonState::NotSent);
     assert_eq!(panel.people[0].not_sent, Some(NotSent::Off));
-    assert_eq!(panel.sent_by, "Test Owner");
+    assert_eq!(panel.sent_by, "Platform support");
 }
 
 #[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]

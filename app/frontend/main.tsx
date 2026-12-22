@@ -45,6 +45,7 @@ function App({ initialSession }: { initialSession: Promise<Session> }) {
     view,
     address,
     switching,
+    platformCode,
     sessionError,
     pending,
     showAuth,
@@ -123,8 +124,8 @@ function App({ initialSession }: { initialSession: Promise<Session> }) {
       current={opened?.parent ?? page}
       label={routeLabel(scope, page)}
       pending={pending}
-      // Only once the DSP's view is admitted: what shows before it, as Retry connection, doesn't fill.
-      fills={Boolean(view) && opened?.scope === 'dsp' && opened.fills}
+      // From as its DSP opens, so the page doesn't move as it does: Retry connection doesn't fill.
+      fills={(switching || Boolean(view)) && opened?.scope === 'dsp' && opened.fills}
       navigation={items}
       sidebar={sidebarOf(scope, page, { session, view })}
       // Signing out asks about unsaved edits first, as leaving the page does.
@@ -160,6 +161,10 @@ function App({ initialSession }: { initialSession: Promise<Session> }) {
         ) : (
           <button onClick={() => void perform(reopen)}>Retry connection</button>
         )
+      ) : platformCode === 'loading' ? (
+        <Loading />
+      ) : platformCode ? (
+        <button onClick={() => void load()}>Retry connection</button>
       ) : (
         <Page session={session} page={page} reopen={reopen} />
       )}

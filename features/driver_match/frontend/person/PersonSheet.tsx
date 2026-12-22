@@ -1,7 +1,13 @@
 import { GitMerge } from 'lucide-react';
 import { useState } from 'react';
 import type { GivenRole, Person, PersonDetails, PersonId } from '../../api/index.js';
-import { giveRole, removePhone, splitOff, usePersonDetails } from '../../api/client.js';
+import {
+  giveRole,
+  removePhone,
+  splitOff,
+  usePersonDetails,
+  warmPeopleLeft,
+} from '../../api/client.js';
 import { useChanges } from '../../../../core/shell/frontend/runtime/changes.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
 import { phoneText, time } from '../../../../core/shell/frontend/lib/format.js';
@@ -76,7 +82,11 @@ export function PersonSheet({
             )}
             <History data={data} timezone={timezone} />
             <div className="driver-sheet-actions">
-              <button onClick={() => setMerging(true)}>
+              <button
+                onClick={() => setMerging(true)}
+                onPointerEnter={warmPeopleLeft}
+                onFocus={warmPeopleLeft}
+              >
                 <GitMerge size={15} aria-hidden="true" />
                 Merge with…
               </button>
