@@ -56,7 +56,7 @@
     letter-spacing: -0.3px;
     white-space: nowrap;
   }
-  .games-back {
+  .games-heading .games-back {
     position: static;
     justify-self: start;
     min-height: 44px;
