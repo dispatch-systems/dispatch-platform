@@ -4,6 +4,7 @@ import { toClipboard } from '../../../../core/shell/frontend/runtime/clipboard.j
 import { Modal } from '../../../../core/shell/frontend/ui/index.js';
 import { drawCard, shareText } from '../frames/huey/share.js';
 import { drawCategories, categoryText } from '../frames/categories/share.js';
+import { drawSlice, sliceText } from '../frames/slice/share.js';
 import type { ValidatedShare } from './calls.js';
 
 function CopyText({ text, label }: { text: string; label: string }) {
@@ -30,21 +31,44 @@ function CopyText({ text, label }: { text: string; label: string }) {
 
 type ImageResult = Exclude<ValidatedShare, string>;
 
+/** A game's name, its result in words, and the card it draws. */
+function cardOf(result: ImageResult) {
+  switch (result.game) {
+    case 'huey':
+      return {
+        name: 'Huey',
+        text: shareText(result.score),
+        draw: (canvas: HTMLCanvasElement) => drawCard(canvas, result.score),
+      };
+    case 'slice':
+      return {
+        name: 'Slice',
+        text: sliceText(result.score),
+        draw: (canvas: HTMLCanvasElement) => drawSlice(canvas, result.score),
+      };
+    case 'categories':
+      return {
+        name: 'Categories',
+        text: categoryText(result.score),
+        draw: (canvas: HTMLCanvasElement) => drawCategories(canvas, result.score),
+      };
+  }
+}
+
 function ImageShare({ result }: { result: ImageResult }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [file, setFile] = useState<File>();
   const [failed, setFailed] = useState(false);
   const [status, setStatus] = useState('');
-  const text = result.game === 'huey' ? shareText(result.score) : categoryText(result.score);
-  const name = result.game === 'huey' ? 'Huey' : 'Categories';
+  const { text } = cardOf(result);
   useEffect(() => {
     let active = true;
+    const { name, draw: drawOn } = cardOf(result);
     const draw = async () => {
       await document.fonts.load('700 32px Inter');
       const element = canvas.current;
       if (!active || !element) return;
-      if (result.game === 'huey') drawCard(element, result.score);
-      else drawCategories(element, result.score);
+      drawOn(element);
       element.toBlob((blob) => {
         if (!active) return;
         if (blob)
@@ -58,7 +82,7 @@ function ImageShare({ result }: { result: ImageResult }) {
     return () => {
       active = false;
     };
-  }, [result, name]);
+  }, [result]);
   function save() {
     if (!file) return;
     const link = document.createElement('a');

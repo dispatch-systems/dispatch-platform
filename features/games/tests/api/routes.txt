@@ -20,3 +20,6 @@ GET /api/dsp/games/categories/today Dsp("games.play") Read
 POST /api/dsp/games/categories/guess Dsp("games.play") Scoped(DataDomain("games"))
 GET /api/dsp/games/categories/stats Dsp("games.play") Read
 GET /api/dsp/games/categories/leaderboard Dsp("games.play") Read
+GET /api/dsp/games/slice/today Dsp("games.play") Read
+POST /api/dsp/games/slice/cut Dsp("games.play") Scoped(DataDomain("games"))
+GET /api/dsp/games/slice/leaderboard Dsp("games.play") Read

@@ -1,0 +1,77 @@
+/* The day's cuts, one of them large, beside what they came to. */
+.slice .results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr);
+  gap: clamp(26px, 6vw, 76px);
+  align-items: center;
+  width: 100%;
+  max-width: 900px;
+  margin: auto;
+}
+.slice .results .board {
+  display: block;
+  width: min(100%, 100vh - 190px, 400px);
+  margin: 4px auto 10px;
+}
+.slice .title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.slice .results h2 {
+  font-size: 19px;
+  letter-spacing: -0.5px;
+}
+.slice .title span {
+  color: var(--muted-foreground);
+  font-weight: 550;
+}
+.slice .strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.slice .strip button {
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 4px 7px;
+  border: 0;
+  background: var(--surface);
+}
+.slice .strip button:hover {
+  background: var(--accent);
+}
+.slice .strip [aria-pressed='true'] {
+  outline: 2px solid var(--primary);
+  background: var(--selection);
+}
+.slice .strip button > svg {
+  width: min(100%, 52px);
+  overflow: visible;
+}
+.slice .strip .piece,
+.slice .strip .piece polygon {
+  animation: none;
+}
+.slice .strip b {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 15px;
+  font-weight: 660;
+}
+.slice .strip b svg {
+  color: var(--warning);
+}
+@media (max-width: 700px) {
+  .slice .results {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 420px;
+    gap: 18px;
+  }
+  .slice .results .board {
+    width: min(74%, max(200px, 100vh - 465px));
+    margin-block: 0 8px;
+  }
+}

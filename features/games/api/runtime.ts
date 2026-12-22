@@ -93,6 +93,7 @@ export const replies: Replies = (route, method) => {
       route === '/api/dsp/games/wordy/leaderboard' ||
       route === '/api/dsp/games/huey/leaderboard' ||
       route === '/api/dsp/games/categories/leaderboard' ||
+      route === '/api/dsp/games/slice/leaderboard' ||
       route === '/api/dsp/games/vault/leaderboard'
     )
       return leaderboard;

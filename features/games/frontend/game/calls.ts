@@ -21,6 +21,8 @@ export const isGameCall = (message: unknown): message is GameCall => {
 
 // Only scores cross the frame boundary for a Huey share. The page draws the PNG.
 export type PaletteScore = { number: number; streak: number; scores: number[] };
+/** Slice's also says how much each cut took off, in percent, never a shape. */
+export type CutScore = PaletteScore & { shares: number[] };
 function isPaletteScore(value: unknown): value is PaletteScore {
   if (!value || typeof value !== 'object') return false;
   const { number, streak, scores } = value as PaletteScore;
@@ -35,6 +37,16 @@ function isPaletteScore(value: unknown): value is PaletteScore {
   );
 }
 
+function isCutScore(value: unknown): value is CutScore {
+  if (!isPaletteScore(value)) return false;
+  const { shares } = value as CutScore;
+  return (
+    Array.isArray(shares) &&
+    shares.length === 5 &&
+    shares.every((share) => typeof share === 'number' && share >= 0 && share <= 50)
+  );
+}
+
 // Only the color trace and totals travel to the share dialog, never puzzle text.
 export type CategoryScore = {
   number: number;
@@ -44,7 +56,7 @@ export type CategoryScore = {
   points: number;
   contrast: boolean;
 };
-export type GameShare = string | PaletteScore | CategoryScore;
+export type GameShare = string | PaletteScore | CutScore | CategoryScore;
 
 function isCategoryScore(value: unknown): value is CategoryScore {
   if (!value || typeof value !== 'object') return false;
@@ -72,7 +84,10 @@ function isCategoryScore(value: unknown): value is CategoryScore {
 }
 
 export type ValidatedShare =
-  string | { game: 'huey'; score: PaletteScore } | { game: 'categories'; score: CategoryScore };
+  | string
+  | { game: 'huey'; score: PaletteScore }
+  | { game: 'slice'; score: CutScore }
+  | { game: 'categories'; score: CategoryScore };
 
 // Only the host knows which game sent this. Never infer it from fields provided by the frame.
 export function validateShare(game: string, value: unknown): ValidatedShare | undefined {
@@ -81,6 +96,8 @@ export function validateShare(game: string, value: unknown): ValidatedShare | un
       return isCategoryScore(value) ? { game, score: value } : undefined;
     case 'huey':
       return isPaletteScore(value) ? { game, score: value } : undefined;
+    case 'slice':
+      return isCutScore(value) ? { game, score: value } : undefined;
     case 'vault':
     case 'wordy':
       return typeof value === 'string' ? value : undefined;

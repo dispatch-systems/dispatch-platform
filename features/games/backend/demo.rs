@@ -3,7 +3,7 @@
 use super::{
     categories,
     daily::{Game, Turn, day_before, today},
-    huey, vault,
+    huey, slice, vault,
     wordy::{EXHAUSTED, GUESSES, answer, points},
 };
 use dispatch_core::{Result, db::Store, foundation::crypto};
@@ -96,6 +96,21 @@ pub(crate) fn demo(db: &Store, dsp: &str, _timezone: &str) -> Result<()> {
                     before: &[],
                     after: &[play],
                     points: score,
+                },
+            )?;
+            let (cuts, total) = slice::demo_play(db, day, roll(&format!("slice {player} {day}")))?;
+            Game::Slice.keep_turn(
+                db,
+                &Turn {
+                    dsp,
+                    user: &user,
+                    name,
+                    ranked: true,
+                    day,
+                    yesterday: &yesterday,
+                    before: &[],
+                    after: &cuts,
+                    points: Some(total),
                 },
             )?;
             // Running out of daily answers must not interrupt setup of the demo DSP.

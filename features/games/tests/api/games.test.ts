@@ -2,6 +2,7 @@ import type { Huey } from '../../api/generated/Huey.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { demo, fixture } from '../../../../core/shell/tests/support/support.js';
+import type { Slice } from '../../api/generated/Slice.js';
 import type { Wordy } from '../../api/generated/Wordy.js';
 import type { GamesLibrary } from '../../api/generated/GamesLibrary.js';
 import type { GameLeaderboard } from '../../api/generated/GameLeaderboard.js';
@@ -298,4 +299,44 @@ test('Categories rejects invalid tiles and competing submissions without exposin
   assert.equal(today.result, null);
   assert.equal(today.groups.length, 1 - today.mistakes);
   assert.deepEqual(today, answers.find((a) => a.status === 200)?.value);
+});
+
+test('Slice sends one shape at a time, refuses what is no cut of it, and keeps one of two sent at once', async (t) => {
+  const { f, owner, member } = await setup();
+  t.after(f.close);
+  const base = '/api/dsp/games/slice';
+  const start: Slice = await owner.read(base + '/today');
+  // Across the middle, which every shape is centered on.
+  const line = [
+    [-100, 2000],
+    [4100, 2000],
+  ];
+  const body = { day: start.day, turn: 0, line };
+  assert.equal((await member.get(base + '/today')).status, 403);
+  assert.equal((await member.post(base + '/cut', body)).status, 403);
+  assert.equal((await member.get(base + '/leaderboard?period=today&scope=all')).status, 403);
+  const post = (change: object) => owner.post(base + '/cut', { ...body, ...change });
+  assert.equal((await post({ points: 100 })).status, 400);
+  assert.equal((await post({ line: [[-100, 2000]] })).status, 400);
+  assert.equal((await post({ line: [line[0], [4100.5, 2000]] })).status, 400);
+  assert.equal((await post({ line: [line[0], [9000, 2000]] })).status, 400);
+  assert.equal((await post({ day: '2000-01-01' })).status, 409);
+  const missed = await post({
+    line: [
+      [0, 0],
+      [4000, 0],
+    ],
+  });
+  assert.equal(missed.status, 422);
+  assert.equal(missed.value.error, 'missed_shape');
+  assert.deepEqual(await owner.read(base + '/today'), start);
+
+  const answers = await Promise.all([post({}), post({ line: [...line].reverse() })]);
+  assert.deepEqual(answers.map((a) => a.status).sort(), [200, 409]);
+  const kept: Slice = await owner.read(base + '/today');
+  assert.deepEqual(kept, answers.find((a) => a.status === 200)?.value);
+  assert.equal(kept.rounds.length, 1);
+  assert.deepEqual(kept.rounds[0]?.shape, start.shape);
+  assert.notDeepEqual(kept.shape, start.shape);
+  assert.equal(kept.result, null);
 });

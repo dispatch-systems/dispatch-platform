@@ -283,3 +283,41 @@ pub struct CategoryStats {
     pub perfect: usize,
     pub hardest_first: usize,
 }
+
+/// The member's five cuts so far, and the shape to cut next.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct Slice {
+    pub day: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub number: i64,
+    /// Next Pacific midnight in Unix milliseconds.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub resets_at: i64,
+    /// The corners of the shape to cut next, in a square 4000 across. None once all are cut.
+    pub shape: Option<Vec<[i32; 2]>>,
+    pub rounds: Vec<SliceRound>,
+    pub result: Option<SliceResult>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct SliceRound {
+    pub shape: Vec<[i32; 2]>,
+    /// Two places the cut runs through, and on past.
+    pub line: [[i32; 2]; 2],
+    pub points: u8,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct SliceResult {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub streak: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub rank: Option<i64>,
+}
