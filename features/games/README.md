@@ -229,10 +229,11 @@ until midnight Pacific.
   the points it keeps (`backend/slice/cut.rs`) and the page's come from the same sums
   (`frontend/frames/slice/cut.ts`). `tests/support/slice-cuts.json` holds both to one set of
   answers. A cut that couldn't be saved stays on the board to send again.
-- `backend/slice/shapes.rs` draws the day's shapes from the server's key and the date, later
-  ones with more corners and deeper dents, straight edges and curves by turns. The first
-  opener's are kept, numbered, in `games_slice_days`, so a change to how they are drawn never
-  touches a day already played. `games_slice_plays` keeps each player's lines and points and
-  `games_slice_players` their standing. Ranking, streaks and deletion work as in Huey.
+- `backend/slice/shapes.rs` draws the day's shapes at random for its first opener: five of
+  eight kinds in any order, each with its own corners, stretch and tilt. They are kept,
+  numbered, in `games_slice_days`, so every DSP gets the same ones and a change to how they
+  are drawn never touches a day already played. `games_slice_plays` keeps each player's lines
+  and points and `games_slice_players` their standing. Ranking, streaks and deletion work as
+  in Huey.
 - The share card has the puzzle number, scores, streak and how much each cut took off. It
   never shows a shape.

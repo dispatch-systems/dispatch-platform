@@ -1,6 +1,6 @@
 use super::*;
 use crate::backend::fixture::ready;
-use dispatch_core::testing;
+use dispatch_core::{foundation::crypto::hmac, testing};
 
 /// Worked out by hand. `tests/frontend/slice.test.ts` holds the page's own sums to the same.
 #[test]
@@ -28,10 +28,11 @@ fn every_shape_fills_its_square_without_crossing_itself() {
         ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).signum()
     };
     for day in 0..200 {
-        for (turn, shape) in shapes::shapes(b"a key", &day.to_string())
-            .iter()
-            .enumerate()
-        {
+        let blocks: Vec<_> = (0..8)
+            .map(|i| hmac(b"a key", &format!("{day} {i}")))
+            .collect();
+        let seed: shapes::Seed = blocks.concat().try_into().unwrap();
+        for (turn, shape) in shapes::shapes(&seed).iter().enumerate() {
             let of = format!("day {day}, turn {turn}");
             let wide = [0, 1].map(|k| {
                 let all = shape.iter().map(|p| p[k]);

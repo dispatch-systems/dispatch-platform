@@ -1,4 +1,4 @@
-//! The day's five shapes, the same at every DSP, each harder to judge than the one before.
+//! The day's five shapes, drawn at random and the same at every DSP.
 use super::{ROUNDS, cut::Point};
 use dispatch_core::{
     Error, Result,
@@ -6,65 +6,100 @@ use dispatch_core::{
     foundation::crypto,
 };
 use rusqlite::params;
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 
 pub(super) struct Puzzle {
     pub number: i64,
     pub shapes: Vec<Vec<Point>>,
 }
 
-/// The fewest corners a round's shape has, how many more it may, and how near its middle a
-/// corner may sit, as a share of the way out to the farthest.
-const KINDS: [(usize, usize, f64); ROUNDS] = [
-    (5, 1, 0.78),
-    (6, 2, 0.66),
-    (7, 1, 0.52),
-    (8, 2, 0.46),
-    (10, 2, 0.4),
-];
+/// What a shape is like, before chance has its say. Each is drawn with straight edges or
+/// curves, which makes eight kinds.
+#[derive(Clone, Copy)]
+enum Form {
+    /// A few corners, none far in.
+    Plain,
+    /// Many corners, near the middle and far from it.
+    Jagged,
+    /// Arms of uneven lengths.
+    Star,
+    /// Round but for one deep bite.
+    Bitten,
+}
+const FORMS: [Form; 4] = [Form::Plain, Form::Jagged, Form::Star, Form::Bitten];
 /// How many straight steps draw the curve from one corner to the next.
 const STEPS: usize = 12;
 
-/// Corners around a middle, each at its own distance from it, so no two edges ever cross.
-/// The last shape's corners go in and out by turns, as a star's do.
-pub(super) fn draw(turn: usize, curved: bool, seed: &[u8]) -> Vec<Point> {
-    let (fewest, more, nearest) = KINDS[turn];
-    let mut rolls = seed.iter().map(|&byte| f64::from(byte) / 255.0);
-    let mut roll = || rolls.next().expect("a seed longer than a shape needs");
-    let star = turn == ROUNDS - 1;
-    let count = fewest + ((more + 1) as f64 * roll()).min(more as f64) as usize;
-    let count = if star { count & !1 } else { count };
-    let tilt = roll();
-    let corners: Vec<_> = (0..count)
-        .map(|i| {
-            let apart = if star { 0.3 } else { 0.7 };
-            let angle = TAU * (i as f64 + tilt + apart * (roll() - 0.5)) / count as f64;
-            let far = match (star, i % 2) {
-                (true, 0) => 0.82 + 0.18 * roll(),
-                (true, _) => nearest + 0.16 * roll(),
-                _ => nearest + (1.0 - nearest) * roll(),
-            };
-            [far * angle.cos(), far * angle.sin()]
-        })
+/// Bytes to draw a day from: more than its longest shapes take.
+pub(super) type Seed = [u8; 256];
+
+/// A day's shapes: five of the eight kinds in any order, so no two are alike, each with its
+/// own corners, stretch and tilt.
+pub(super) fn shapes(seed: &Seed) -> Vec<Vec<Point>> {
+    let mut rolls = seed.iter().map(|&byte| f64::from(byte) / 256.0);
+    let mut roll = move || rolls.next().expect("a seed longer than a day needs");
+    let mut kinds: Vec<_> = FORMS
+        .into_iter()
+        .flat_map(|form| [(form, false), (form, true)])
         .collect();
-    fitted(&if curved { smooth(&corners) } else { corners })
+    (0..ROUNDS)
+        .map(|_| {
+            let pick = (kinds.len() as f64 * roll()) as usize;
+            let (form, curved) = kinds.swap_remove(pick);
+            let (narrow, tilt) = (0.55 + 0.45 * roll(), TAU * roll());
+            let corners = corners(form, &mut roll);
+            let edge = if curved { smooth(&corners) } else { corners };
+            // Narrowed one way and then turned, so a long shape lies at any slant.
+            let edge = edge.iter().map(|&(angle, far)| {
+                let (x, y) = (far * angle.cos(), narrow * far * angle.sin());
+                [
+                    x * tilt.cos() - y * tilt.sin(),
+                    x * tilt.sin() + y * tilt.cos(),
+                ]
+            });
+            fitted(&edge.collect::<Vec<_>>())
+        })
+        .collect()
 }
 
-/// A closed curve through the corners (Catmull-Rom).
-fn smooth(corners: &[[f64; 2]]) -> Vec<[f64; 2]> {
-    let at = |i: usize| corners[i % corners.len()];
-    (0..corners.len())
-        .flat_map(|i| {
-            let [before, from, to, after] = [i + corners.len() - 1, i, i + 1, i + 2].map(at);
+/// Corners around a middle, each an angle and its own distance out. The edge goes around
+/// once, so it never crosses itself.
+fn corners(form: Form, roll: &mut impl FnMut() -> f64) -> Vec<(f64, f64)> {
+    let mut between = |low: f64, high: f64| low + (high - low) * roll();
+    let count = match form {
+        Form::Plain => between(5.0, 8.0) as usize,
+        Form::Jagged => between(8.0, 12.0) as usize,
+        Form::Star => 2 * between(4.0, 8.0) as usize,
+        Form::Bitten => between(8.0, 11.0) as usize,
+    };
+    (0..count)
+        .map(|i| {
+            let far = match (form, i) {
+                (Form::Plain, _) => between(0.65, 1.0),
+                (Form::Jagged, _) => between(0.4, 1.0),
+                (Form::Star, _) if i % 2 == 1 => between(0.35, 0.55),
+                (Form::Star, _) => between(0.65, 1.0),
+                (Form::Bitten, 0 | 1) => between(0.2, 0.4),
+                (Form::Bitten, _) => between(0.8, 1.0),
+            };
+            let angle = TAU * (i as f64 + between(-0.3, 0.3)) / count as f64;
+            (angle, far)
+        })
+        .collect()
+}
+
+/// The corners joined by curves, the distance easing from each one's to the next's.
+fn smooth(corners: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let nexts = corners.iter().cycle().skip(1);
+    corners
+        .iter()
+        .zip(nexts)
+        .flat_map(|(&(angle, far), &(next, then))| {
+            let turn = (next - angle).rem_euclid(TAU);
             (0..STEPS).map(move |step| {
-                let t = step as f64 / STEPS as f64;
-                [0, 1].map(|k| {
-                    let [p, q, r, s] = [before[k], from[k], to[k], after[k]];
-                    0.5 * (2.0 * q
-                        + (r - p) * t
-                        + (2.0 * p - 5.0 * q + 4.0 * r - s) * t * t
-                        + (3.0 * q - p - 3.0 * r + s) * t * t * t)
-                })
+                let along = step as f64 / STEPS as f64;
+                let eased = (1.0 - (PI * along).cos()) / 2.0;
+                (angle + turn * along, far + (then - far) * eased)
             })
         })
         .collect()
@@ -89,17 +124,6 @@ fn fitted(corners: &[[f64; 2]]) -> Vec<Point> {
         .collect()
 }
 
-/// A day's shapes, straight edges and curves by turns.
-pub(super) fn shapes(key: &[u8], day: &str) -> Vec<Vec<Point>> {
-    let first = usize::from(crypto::hmac(key, &format!("games.slice:{day}"))[0]);
-    (0..ROUNDS)
-        .map(|turn| {
-            let seed = crypto::hmac(key, &format!("games.slice:{day}:{turn}"));
-            draw(turn, (first + turn) % 2 == 1, &seed)
-        })
-        .collect()
-}
-
 /// The day's shapes as they were first drawn, which every later opener gets.
 pub(super) fn puzzle(db: &Store, day: &str) -> Result<Puzzle> {
     let read = || {
@@ -113,7 +137,7 @@ pub(super) fn puzzle(db: &Store, day: &str) -> Result<Puzzle> {
         None => {
             db.platform.exec(
                 "INSERT INTO games_slice_days (day,shapes) VALUES (?,?) ON CONFLICT(day) DO NOTHING",
-                params![day, serde_json::to_string(&shapes(&db.key, day))?],
+                params![day, serde_json::to_string(&shapes(&crypto::random()?))?],
             )?;
             read()?.ok_or_else(|| Error::new("slice_missing", 500))?
         }
