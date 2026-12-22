@@ -65,6 +65,7 @@ fn huey_forgets_players_removed_while_running_the_wordy_only_release() {
         over: false,
         within: &codes,
         yesterday,
+        listed: LISTED,
         dsp: &home,
         user: &kept,
     };

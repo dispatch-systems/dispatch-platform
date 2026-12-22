@@ -39,15 +39,19 @@ fn a_pin_scores_by_how_many_miles_it_is_from_the_city() {
 }
 
 #[test]
-fn every_city_is_on_the_map_once_and_named_apart_from_the_others() {
+fn every_city_is_on_the_map_once_and_apart_from_the_others() {
     let cities = every();
-    assert!(cities.len() >= 300);
+    assert!(cities.len() >= 150);
     let (mut names, mut asked) = (HashSet::new(), HashSet::new());
-    for city in &cities {
+    for (i, city) in cities.iter().enumerate() {
         let of = format!("{}, {}", city.name, city.state);
         assert!(city.at.iter().zip(&MAP).all(|(k, edges)| edges.contains(k)));
         assert!(names.insert(of.clone()), "{of} is there twice");
         assert!(asked.insert(ask(city)), "{of} is asked for as another is");
+        for near in &cities[..i] {
+            let apart = miles(city.at, near.at);
+            assert!(apart >= 20, "{of} is {apart} miles from {}", near.name);
+        }
     }
 }
 

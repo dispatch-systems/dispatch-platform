@@ -9,6 +9,9 @@ pub(crate) use storage::{Game, Turn, forget_dsp, forget_member};
 /// Where the day turns, at midnight, for every DSP wherever it is.
 pub(super) const ZONE: &str = "America/Los_Angeles";
 
+/// How many players a leaderboard lists, beside the member asking.
+const LISTED: i64 = 50;
+
 /// The days a leaderboard counts.
 #[derive(Clone, Copy)]
 pub(crate) enum Period {
@@ -99,6 +102,7 @@ pub(crate) fn standings(
             over: matches!(period, Period::Today),
             within: &codes,
             yesterday: &yesterday,
+            listed: LISTED,
             dsp: &c.dsp.id,
             user: &c.acting.id,
         },
@@ -119,6 +123,29 @@ pub(crate) fn standings(
         mine: game.standing(db, &c.dsp.id, &c.acting.id, &yesterday)?,
         rows,
     })
+}
+
+/// The member's streak, and their rank among their own DSP's players on `day`: none while
+/// their day goes on, or when the leaderboard leaves them out.
+pub(crate) fn placed(game: Game, db: &Store, c: &Context, day: &str) -> Result<(i64, Option<i64>)> {
+    let yesterday = day_before(day)?;
+    let alone = game.ranked(
+        db,
+        &Ranking {
+            days: Some((day, day)),
+            over: true,
+            within: &HashMap::from([(c.dsp.id.clone(), String::new())]),
+            yesterday: &yesterday,
+            listed: 0,
+            dsp: &c.dsp.id,
+            user: &c.acting.id,
+        },
+    )?;
+    if let Some(player) = alone.first() {
+        return Ok((player.streak, Some(player.rank)));
+    }
+    let mine = game.standing(db, &c.dsp.id, &c.acting.id, &yesterday)?;
+    Ok((mine.streak, None))
 }
 
 #[cfg(test)]

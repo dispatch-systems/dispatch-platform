@@ -191,11 +191,7 @@ fn on(
     }
     let points = play.points(&answer);
     let (streak, rank) = if points.is_some() {
-        let scores = daily::standings(Game::Vault, db, c, &day, daily::Period::Today, true)?;
-        (
-            scores.mine.streak,
-            scores.rows.iter().find(|row| row.you).map(|row| row.rank),
-        )
+        daily::placed(Game::Vault, db, c, &day)?
     } else {
         (
             Game::Vault
