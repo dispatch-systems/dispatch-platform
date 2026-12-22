@@ -1,9 +1,17 @@
 import { useDeferredValue, useMemo, useState } from 'react';
-import type { PeopleSource, Person } from '../../api/index.js';
+import type { LeftCounts, PeopleSource, Person } from '../../api/index.js';
+import { usePeopleLeft, warmPeopleLeft } from '../../api/client.js';
 import { useUpdateState } from '../../../../core/shell/frontend/runtime/navigation-state.js';
 import { useTableState } from '../../../../core/shell/frontend/runtime/useTableState.js';
-import { Empty, SearchInput } from '../../../../core/shell/frontend/ui/index.js';
-import { found, peopleFilters, searchTerms, shows, type PeopleFilter } from '../driver-match.js';
+import { DataState, Empty, SearchInput } from '../../../../core/shell/frontend/ui/index.js';
+import {
+  found,
+  peopleFilters,
+  searchTerms,
+  shows,
+  showsLeft,
+  type PeopleFilter,
+} from '../driver-match.js';
 import { PeopleTable } from './PeopleTable.js';
 import { PersonCard } from './PersonCard.js';
 import type { View } from './view.js';
@@ -17,6 +25,7 @@ const PAGE = 48;
  */
 export function Everyone({
   people,
+  left,
   sources,
   queued,
   view,
@@ -24,7 +33,10 @@ export function Everyone({
   onOpen,
   onCheck,
 }: {
+  /** Those still there, and whoever a question names. */
   people: Person[];
+  /** How many have left, who are read once a filter shows them. */
+  left: LeftCounts;
   sources: readonly PeopleSource[];
   /** Who a question waits on, by code. */
   queued: ReadonlySet<string>;
@@ -42,24 +54,33 @@ export function Everyone({
     setShown(PAGE);
     list.setPage(0);
   };
-  // What each filter would show, counted once per answer, with what a search reads.
-  const prepared = useMemo(() => {
-    const searchable = people.map((person) => ({ person, terms: searchTerms(person) }));
-    const counts = Object.fromEntries(
-      peopleFilters.map(([key]) => [key, people.filter((p) => shows(key, p, sources)).length]),
-    ) as Record<PeopleFilter, number>;
-    return { searchable, counts };
-  }, [people, sources]);
+  const gone = usePeopleLeft(showsLeft(filter));
+  const among = showsLeft(filter) ? gone.data : people;
+  // What each filter would show, counted once per answer, and what a search reads.
+  const counts = useMemo(
+    () =>
+      Object.fromEntries(
+        peopleFilters.map(([key]) => [
+          key,
+          showsLeft(key) ? left[key] : people.filter((p) => shows(key, p, sources)).length,
+        ]),
+      ) as Record<PeopleFilter, number>,
+    [people, left, sources],
+  );
+  const searchable = useMemo(
+    () => among?.map((person) => ({ person, terms: searchTerms(person) })) ?? [],
+    [among],
+  );
   const deferredQuery = useDeferredValue(query);
   const searching = query !== deferredQuery;
   const listed = useMemo(
     () =>
-      prepared.searchable
+      searchable
         .filter(
           ({ person, terms }) => shows(filter, person, sources) && found(terms, deferredQuery),
         )
         .map(({ person }) => person),
-    [prepared, filter, sources, deferredQuery],
+    [searchable, filter, sources, deferredQuery],
   );
   return (
     <section aria-label="People">
@@ -69,13 +90,15 @@ export function Everyone({
             <button
               key={key}
               aria-pressed={filter === key}
+              onPointerEnter={showsLeft(key) ? warmPeopleLeft : undefined}
+              onFocus={showsLeft(key) ? warmPeopleLeft : undefined}
               onClick={() => {
                 setFilter(key);
                 restart();
               }}
             >
               {text}
-              <span>{prepared.counts[key]}</span>
+              <span>{counts[key]}</span>
             </button>
           ))}
         </div>
@@ -89,8 +112,12 @@ export function Everyone({
           }}
         />
       </div>
-      {people.length === 0 ? (
+      {people.length + left.former + left.offboarded === 0 ? (
         <Empty title="No one to match yet" />
+      ) : !among ? (
+        <DataState data={among} error={gone.error} retry={gone.refresh}>
+          {() => null}
+        </DataState>
       ) : listed.length === 0 ? (
         <Empty title="No matching people" />
       ) : view === 'list' ? (

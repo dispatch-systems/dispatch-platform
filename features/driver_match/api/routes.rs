@@ -20,6 +20,7 @@ const MANAGE: Dsp = Dsp("driver_match.manage");
 pub fn routes() -> Vec<Route> {
     vec![
         read("/api/dsp/driver-match", MANAGE, page),
+        read("/api/dsp/driver-match/left", MANAGE, left),
         // Every manager's sidebar asks for it on every page: they wait for one count, not one each.
         coalesced_read("/api/dsp/driver-match/counts", MANAGE, counts),
         read("/api/dsp/driver-match/people/{code}", MANAGE, person),
@@ -32,7 +33,10 @@ pub fn routes() -> Vec<Route> {
     ]
 }
 fn page(db: &Store, c: &Member, _: &Input) -> Result<Reply> {
-    Reply::of(&*overview::shared(db, c.state, c.dsp_id())?)
+    Reply::of(&overview::shared(db, c.state, c.dsp_id())?.page())
+}
+fn left(db: &Store, c: &Member, _: &Input) -> Result<Reply> {
+    Reply::of(&overview::shared(db, c.state, c.dsp_id())?.left())
 }
 fn counts(db: &Store, c: &Member, _: &Input) -> Result<Reply> {
     Reply::of(&MatchCounts {

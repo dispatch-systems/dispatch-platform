@@ -34,10 +34,7 @@ function People({ data, timezone, view }: { data: DriverMatch; timezone: string;
   const checks = useMemo(() => checkList(data.questions, data.people), [data]);
   const queued = useMemo(() => new Set(checks.flatMap((check) => check.codes)), [checks]);
   // A phone conflict opens just this employee's comparison, never another pending question.
-  const [focus, setFocus] = useState(() => {
-    const code = hashQuery().get('phone');
-    return code && data.people.some((person) => person.code === code) ? code : null;
-  });
+  const [focus, setFocus] = useState(() => hashQuery().get('phone'));
   const phoneChecks = useMemo(
     () =>
       focus
@@ -69,6 +66,7 @@ function People({ data, timezone, view }: { data: DriverMatch; timezone: string;
       <CheckBanner checks={checks} onStart={() => setChecking(0)} />
       <Everyone
         people={data.people}
+        left={data.left}
         sources={data.sources}
         queued={queued}
         view={view}

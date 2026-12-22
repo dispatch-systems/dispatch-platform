@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import type { Person } from '../../api/index.js';
-import { mergePeople } from '../../api/client.js';
+import { mergePeople, usePeopleLeft } from '../../api/client.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
-import { found, roleLabel, searchTerms } from '../driver-match.js';
-import { ErrorBox, Modal, SearchInput } from '../../../../core/shell/frontend/ui/index.js';
+import { found, left, roleLabel, searchTerms } from '../driver-match.js';
+import { ErrorBox, Loading, Modal, SearchInput } from '../../../../core/shell/frontend/ui/index.js';
 import { Face } from '../parts/Face.js';
 
 /** Chooses who else is this person: their IDs move here, and their code leads here. */
@@ -13,6 +13,7 @@ export function MergeDialog({
   onClose,
 }: {
   person: Person;
+  /** Everyone the page opened with: those who have left are read here, after them. */
   people: Person[];
   onClose: () => void;
 }) {
@@ -22,10 +23,12 @@ export function MergeDialog({
     inline: true,
     success: (other) => `${other.name} and ${person.name} are now one person`,
   });
-  const options = people
+  const gone = usePeopleLeft();
+  const everyone = [...people.filter((other) => !left(other)), ...(gone.data ?? [])];
+  const options = everyone
     .filter((other) => other.code !== person.code && found(searchTerms(other), query))
     .slice(0, 8);
-  const other = people.find((p) => p.code === chosen);
+  const other = everyone.find((p) => p.code === chosen);
   return (
     <Modal title={`Merge with ${person.name}`} onClose={onClose}>
       <SearchInput
@@ -52,9 +55,10 @@ export function MergeDialog({
             </span>
           </label>
         ))}
-        {!options.length && <p className="muted">No one else matches that search.</p>}
+        {!options.length &&
+          (gone.loading ? <Loading /> : <p className="muted">No one else matches that search.</p>)}
       </div>
-      <ErrorBox message={merge.error} />
+      <ErrorBox message={merge.error || gone.error} />
       <div className="form-actions">
         <button onClick={onClose}>Cancel</button>
         <button
