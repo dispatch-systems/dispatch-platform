@@ -6,14 +6,13 @@ import type { Introduction } from './generated/Introduction.js';
 import type { CategoryStats } from './generated/CategoryStats.js';
 import type { VaultStats } from './generated/VaultStats.js';
 import type { GameLeaderboard } from './generated/GameLeaderboard.js';
+import { gamesLibraryUrl, introducedUrl } from './urls.js';
 
 // Games's endpoints, as its page calls them.
 
-export const gamesLibraryUrl = '/api/dsp/games';
 /** The games, in the library's order. */
 export const useGamesLibrary = () => useCachedData<GamesLibrary>(gamesLibraryUrl);
 
-export const introducedUrl = `${gamesLibraryUrl}/introduced`;
 /** Keeps that the member has been shown how to play the game `id`, and whether it is new. */
 export const introduceGame = (id: string) => api<Introduction>(introducedUrl, { game: id });
 

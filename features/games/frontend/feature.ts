@@ -3,7 +3,7 @@ import { Gamepad2 } from 'lucide-react';
 import { path } from '../../../core/shell/frontend/runtime/data-policy.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import type { FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
-import { gamesLibraryUrl, introducedUrl } from '../api/client.js';
+import { gamesLibraryUrl, introducedUrl } from '../api/urls.js';
 
 // Games's frontend manifest, loaded up front: it stays small and loads the rest lazily.
 

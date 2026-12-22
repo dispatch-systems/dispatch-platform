@@ -10,6 +10,7 @@ import type {
   Preview,
   RunReview,
 } from './index.js';
+import { automationsUrl } from './urls.js';
 
 // Automations's endpoints, as its screens call them.
 
@@ -28,7 +29,6 @@ const call = wordedApi({
   invalid_input: 'Check the message, time and delivery settings.',
 });
 
-export const automationsUrl = '/api/dsp/automations';
 /** The DSP's automations, and the templates one is made from. */
 export const useAutomations = () => useCachedData<AutomationsOverview>(automationsUrl);
 const previewUrl = `${automationsUrl}/preview`;
