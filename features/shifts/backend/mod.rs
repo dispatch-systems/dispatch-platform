@@ -1,6 +1,7 @@
 //! Schedules' logic: the shifts Amazon's Scheduling lists for the DSP's drivers, and every
 //! change to them. It is private to the crate: `feature.rs` re-exports what the app or a
 //! declared dependant uses.
+pub(crate) mod exposed;
 pub(crate) mod keeper;
 pub(crate) mod storage;
 

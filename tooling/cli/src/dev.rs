@@ -191,6 +191,77 @@ fn backend_matches(root: &Path, runner: &dyn Runner) -> Option<bool> {
     Some(crate::hex(expected, 64) && crate::to_hex(&digest(&binary).ok()?) == expected)
 }
 
+/// A running server, as the checkout's record names it and its process confirms.
+struct Served {
+    origin: String,
+    link: String,
+    process: ProcessIdentity,
+    source: Option<Source>,
+}
+/// The server of the checkout at `root`, its real path: the one its record names, if the record
+/// is this user's own and the process still runs as recorded, or else why none is shown.
+fn served(root: &Path, runner: &dyn Runner) -> Result<std::result::Result<Served, String>> {
+    let path = root.join(api::RECORD);
+    if let Ok(metadata) = fs::symlink_metadata(&path)
+        && (!metadata.is_file()
+            || metadata.file_type().is_symlink()
+            || metadata.uid() != unsafe { libc::geteuid() }
+            || metadata.permissions().mode() & 0o077 != 0
+            || fs::canonicalize(path.parent().expect("receipt parent"))? != path.parent().unwrap())
+    {
+        return Ok(Err(
+            "Fixture receipt must be this user's private regular file inside the checkout.".into(),
+        ));
+    }
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Err(
+                "No fixture receipt. Start npm run dev in this checkout.".into(),
+            ));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let record: Record = match serde_json::from_str(&text) {
+        Ok(record) => record,
+        Err(_) => {
+            return Ok(Err("Invalid fixture receipt; inspect .runtime/dev-server.json without printing its credentials.".into()));
+        }
+    };
+    if record.version != Some(1) || record.root.as_deref() != root.to_str() {
+        return Ok(Err("Fixture ownership/provenance is unknown: inspect the legacy or foreign receipt before restarting it.".into()));
+    }
+    let Some(process) = record.process.filter(|process| process.pid > 0) else {
+        return Ok(Err("Fixture receipt has no valid process identity.".into()));
+    };
+    if identity(process.pid, runner).as_ref() != Some(&process) {
+        return Ok(Err(
+            "Fixture process ended or its identity changed; no sign-in link is exposed.".into(),
+        ));
+    }
+    let valid_origin = record.origin.strip_prefix("http://").is_some_and(|host| {
+        !host.contains(['/', '@', '?', '#'])
+            && host
+                .rsplit_once(':')
+                .is_some_and(|(_, port)| port.parse::<u16>().is_ok_and(|port| port > 0))
+    });
+    if !valid_origin
+        || !record
+            .link
+            .starts_with(&format!("{}/__preview/", record.origin))
+    {
+        return Ok(Err(
+            "Fixture receipt has an invalid origin or sign-in link.".into(),
+        ));
+    }
+    Ok(Ok(Served {
+        origin: record.origin,
+        link: record.link,
+        process,
+        source: record.source,
+    }))
+}
+
 pub fn status(root: &Path, runner: &dyn Runner) -> Result<Status> {
     let root = fs::canonicalize(root)?;
     let mut status = Status {
@@ -204,89 +275,45 @@ pub fn status(root: &Path, runner: &dyn Runner) -> Result<Status> {
         backend_matches: backend_matches(&root, runner),
         reason: None,
     };
-    let path = root.join(api::RECORD);
-    if let Ok(metadata) = fs::symlink_metadata(&path)
-        && (!metadata.is_file()
-            || metadata.file_type().is_symlink()
-            || metadata.uid() != unsafe { libc::geteuid() }
-            || metadata.permissions().mode() & 0o077 != 0
-            || fs::canonicalize(path.parent().expect("receipt parent"))? != path.parent().unwrap())
-    {
-        status.reason = Some(
-            "Fixture receipt must be this user's private regular file inside the checkout.".into(),
-        );
-        return Ok(status);
-    }
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            status.reason = Some("No fixture receipt. Start npm run dev in this checkout.".into());
-            return Ok(status);
-        }
-        Err(error) => return Err(error.into()),
-    };
-    let record: Record = match serde_json::from_str(&text) {
-        Ok(record) => record,
-        Err(_) => {
-            status.reason = Some("Invalid fixture receipt; inspect .runtime/dev-server.json without printing its credentials.".into());
+    let served = match served(&root, runner)? {
+        Ok(served) => served,
+        Err(reason) => {
+            status.reason = Some(reason);
             return Ok(status);
         }
     };
-    if record.version != Some(1) || record.root.as_deref() != root.to_str() {
-        status.reason = Some("Fixture ownership/provenance is unknown: inspect the legacy or foreign receipt before restarting it.".into());
-        return Ok(status);
-    }
-    let Some(process) = record.process.filter(|process| process.pid > 0) else {
-        status.reason = Some("Fixture receipt has no valid process identity.".into());
-        return Ok(status);
-    };
-    if identity(process.pid, runner).as_ref() != Some(&process) {
-        status.reason = Some(
-            "Fixture process ended or its identity changed; no sign-in link is exposed.".into(),
-        );
-        return Ok(status);
-    }
-    let valid_origin = record.origin.strip_prefix("http://").is_some_and(|host| {
-        !host.contains(['/', '@', '?', '#'])
-            && host
-                .rsplit_once(':')
-                .is_some_and(|(_, port)| port.parse::<u16>().is_ok_and(|port| port > 0))
-    });
-    if !valid_origin
-        || !record
-            .link
-            .starts_with(&format!("{}/__preview/", record.origin))
-    {
-        status.reason = Some("Fixture receipt has an invalid origin or sign-in link.".into());
-        return Ok(status);
-    }
     status.running = true;
-    status.origin = Some(record.origin);
-    status.link = Some(record.link);
-    status.process = Some(process);
+    status.origin = Some(served.origin);
+    status.link = Some(served.link);
+    status.process = Some(served.process);
     // The same files serve the same, whichever commit holds them: committing what a server
     // was started from changes nothing it serves.
-    status.source_matches = record
+    status.source_matches = served
         .source
         .as_ref()
         .map(|source| source.fingerprint == status.checkout.fingerprint);
-    status.source = record.source;
+    status.source = served.source;
     if status.source.is_none() {
         status.reason = Some("The running fixture has no verified served-source identity.".into());
     }
     Ok(status)
 }
+/// The process of the checkout's dev server, if one runs: by its record and that process alone,
+/// for whoever asks over and over. `status` reads every file of the checkout to say more.
+pub fn running(root: &Path, runner: &dyn Runner) -> Result<Option<ProcessIdentity>> {
+    let served = served(&fs::canonicalize(root)?, runner)?;
+    Ok(served.ok().map(|served| served.process))
+}
 
-/// Stops the checkout's dev server, once `status` has checked it's the server its record names,
+/// Stops the checkout's dev server, once `running` has checked it's the server its record names,
 /// and waits for it to end: the process it stopped, if one ran.
 pub fn stop(root: &Path, runner: &dyn Runner) -> Result<Option<i32>> {
-    let status = status(root, runner)?;
-    let Some(process) = status.process.filter(|_| status.running) else {
+    let Some(process) = running(root, runner)? else {
         return Ok(None);
     };
     unsafe { libc::kill(process.pid, libc::SIGTERM) };
     let stopping = std::time::Instant::now();
-    while self::status(root, runner)?.running {
+    while running(root, runner)?.is_some() {
         crate::require(
             stopping.elapsed() < std::time::Duration::from_secs(30),
             &format!(

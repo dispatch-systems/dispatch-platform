@@ -118,7 +118,7 @@ test('generate writes with the module tests that write: the API types and every 
     "---- catalog::pages stdout ----\nthread 'catalog::pages' panicked at app/tests/backend/snapshot.rs:40:5:\n" +
     'app/tests/backend/snapshots/catalog.json differs from what the test finds: `dispatchdev generate` rewrites it\n' +
     '- "x is out of date: no"\n' +
-    "an owner's api/generated/ is out of date: run `npm run contracts:generate`\n";
+    "an owner's api/generated/ is out of date: run `dispatchdev generate`\n";
   assert.deepEqual(differing(differs), [
     "an owner's api/generated/",
     'app/tests/backend/snapshots/catalog.json',

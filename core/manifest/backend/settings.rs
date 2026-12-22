@@ -325,11 +325,10 @@ pub enum Kind {
         default: Option<&'static str>,
         none: Option<&'static str>,
     },
-    /// Several of its options, in their order, or in the member's when `ordered`.
+    /// Several of its options, in their order.
     Many {
         options: Options,
         default: &'static [&'static str],
-        ordered: bool,
     },
     /// A whole number from `min` to `max` in `unit`, with `presets` offered, or with `none`
     /// (its label), none.
@@ -403,16 +402,7 @@ pub const fn many(
     options: Options,
     default: &'static [&'static str],
 ) -> Field {
-    let ordered = false;
-    field(
-        id,
-        label,
-        Kind::Many {
-            options,
-            default,
-            ordered,
-        },
-    )
+    field(id, label, Kind::Many { options, default })
 }
 /// A whole number from `min` to `max`; a default of none needs `.none(..)`.
 pub const fn number(
@@ -480,14 +470,6 @@ impl Field {
         match &mut self.kind {
             Kind::Number { none, .. } | Kind::Pick { none, .. } => *none = Some(label),
             _ => panic!("only a number or a pick may be none"),
-        }
-        self
-    }
-    /// A `many` whose order is the member's.
-    pub const fn ordered(mut self) -> Self {
-        match &mut self.kind {
-            Kind::Many { ordered, .. } => *ordered = true,
-            _ => panic!("only a many is ordered"),
         }
         self
     }

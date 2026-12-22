@@ -19,7 +19,25 @@ data class SmsLimit(val most: Int, val windowMs: Long) {
      */
     fun since(at: Long) = at - windowMs - windowMs / SLACK_SHARE
 
+    /**
+     * Whether an automation fits alongside [recent] SMS, replies included. A multipart message is
+     * indivisible. No amount of waiting helps one beyond the minute's allowance or the phone's
+     * own limit with room for replies.
+     */
+    internal fun automation(parts: Int, recent: List<SmsParts>, at: Long): SmsDecision {
+        if (parts > AUTOMATED_PARTS || crossedBy(0, parts)) return SmsDecision.TOO_LONG
+        if (recent.any { it.automated && it.at > at - GAP_MS }) return SmsDecision.WAIT
+        val minute = recent.filter { it.at > at - MINUTE_MS }.sumOf { it.parts }
+        if (minute + parts > AUTOMATED_PARTS) return SmsDecision.WAIT
+        val counted = recent.filter { it.at >= since(at) }.sumOf { it.parts }
+        return if (crossedBy(counted, parts)) SmsDecision.WAIT else SmsDecision.SEND
+    }
+
     companion object {
+        internal const val MINUTE_MS = 60_000L
+        private const val GAP_MS = 4_000L
+        private const val AUTOMATED_PARTS = 15
+
         /** Android's own where the phone doesn't say otherwise: `SmsUsageMonitor`'s defaults, 30 a minute. */
         val ANDROID = SmsLimit(30, 60_000L)
 
@@ -40,3 +58,6 @@ data class SmsLimit(val most: Int, val windowMs: Long) {
         )
     }
 }
+
+/** What to do with one automated SMS in this outbox. */
+internal enum class SmsDecision { SEND, WAIT, TOO_LONG }

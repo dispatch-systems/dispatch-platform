@@ -45,9 +45,14 @@ export function MessageRun({
 
 /** Whether two of the DSP's runs are by the same sender, so the later one needn't name them. */
 export const sameSender = (
-  a: Pick<Sender, 'userId' | 'phoneId' | 'name'> | null | undefined,
-  b: Pick<Sender, 'userId' | 'phoneId' | 'name'> | null | undefined,
-) => Boolean(a && b) && a!.userId === b!.userId && a!.phoneId === b!.phoneId && a!.name === b!.name;
+  a: Pick<Sender, 'userId' | 'phoneId' | 'automationId' | 'name'> | null | undefined,
+  b: Pick<Sender, 'userId' | 'phoneId' | 'automationId' | 'name'> | null | undefined,
+) =>
+  Boolean(a && b) &&
+  a!.userId === b!.userId &&
+  a!.phoneId === b!.phoneId &&
+  a!.automationId === b!.automationId &&
+  a!.name === b!.name;
 
 /**
  * Whom a run is by: their name, when it began while the messages are plain (`at`), and what else

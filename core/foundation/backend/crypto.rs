@@ -10,6 +10,7 @@ use argon2::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
+use std::{collections::HashSet, sync::LazyLock};
 use subtle::ConstantTimeEq;
 pub fn random<const N: usize>() -> Result<[u8; N]> {
     let mut out = [0; N];
@@ -90,28 +91,20 @@ pub fn hash_password(value: &str) -> Result<String> {
         .map(|h| h.to_string())
         .map_err(|_| Error::new("password_failed", 500))
 }
+/// Common passwords of 15 characters or more, in lowercase, one a line: those of SecLists'
+/// `xato-net-10-million-passwords-1000000.txt` (MIT, `COMMON-PASSWORDS-LICENSE.txt`), with the
+/// few Dispatch refused before it. Kept local so password material, even a derived prefix,
+/// never leaves Dispatch.
+static COMMON_PASSWORDS: LazyLock<HashSet<&str>> =
+    LazyLock::new(|| include_str!("common-passwords.txt").lines().collect());
 fn compromised_password(value: &str) -> bool {
-    // Kept local so password material (including a derived prefix) never leaves Dispatch.
-    const COMMON: &[&str] = &[
-        "123456789012345",
-        "1234567890123456",
-        "111111111111111",
-        "aaaaaaaaaaaaaaa",
-        "abcdefghijklmno",
-        "administrator123",
-        "changemechangeme",
-        "correcthorsebatterystaple",
-        "iloveyouiloveyou",
-        "letmeinletmeinletmein",
-        "passwordpassword",
-        "password123456",
-        "qwertyqwertyqwerty",
-        "qwertyuiopasdfgh",
-        "thisisapassword",
-        "welcome123456789",
-    ];
     let folded = value.trim().to_lowercase();
-    COMMON.contains(&folded.as_str())
+    COMMON_PASSWORDS.contains(folded.as_str()) || repeated(&folded)
+}
+/// Whether `value` is one short run over and over, as `aaaaaaaaaaaaaaa` or `abcabcabcabcabc`.
+fn repeated(value: &str) -> bool {
+    let chars: Vec<char> = value.chars().collect();
+    (1..=chars.len() / 2).any(|run| chars[run..].iter().zip(&chars).all(|(a, b)| a == b))
 }
 pub fn check_password(value: &str, encoded: &str) -> bool {
     PasswordHash::new(encoded).is_ok_and(|h| {

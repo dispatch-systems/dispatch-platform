@@ -78,8 +78,8 @@ pub(crate) fn add(
                 input.final_kind,
                 input.suspension,
                 input.written_on,
-                c.auth.user.id,
-                c.auth.user.name(),
+                c.acting.id,
+                c.acting.name(),
                 input.statement,
                 input.prior,
                 input.plan,
@@ -141,19 +141,9 @@ pub(crate) fn change(
 }
 
 /// Marks the writeup `id` signed on `signed_on`, a day from its own to `today`, once a photo of
-/// its signed paper is kept: its words never change again.
+/// its signed paper is kept: its words never change again. A retry under the same `request`
+/// never signs it twice.
 pub(crate) fn sign(
-    store: &Store,
-    c: &Context,
-    id: &str,
-    revision: i64,
-    signed_on: &str,
-    today: &str,
-) -> Result<()> {
-    sign_requested(store, c, id, revision, signed_on, today, None)
-}
-
-pub(crate) fn sign_requested(
     store: &Store,
     c: &Context,
     id: &str,
@@ -190,7 +180,7 @@ pub(crate) fn sign_requested(
         db.exec(
             "UPDATE conduct_writeups SET signed_on=?,signed_by_id=?,signed_by_name=?,signed_at=?,\
              revision=revision+1 WHERE id=?",
-            params![signed_on, c.auth.user.id, c.auth.user.name(), iso(), id],
+            params![signed_on, c.acting.id, c.acting.name(), iso(), id],
         )?;
         operation.record(&db, c, revision + 1)?;
         Ok(())

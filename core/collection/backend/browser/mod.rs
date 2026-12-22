@@ -29,6 +29,10 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{Mutex as AsyncMutex, watch};
+/// The longest a collection runs: its collect, its session and its browser each end by then.
+const LONGEST_COLLECTION: Duration = Duration::from_secs(1800);
+/// How long a sign-in waits for its page to be ready or to ask for a code, in seconds.
+const SIGN_IN_SECONDS: u64 = 180;
 #[derive(Default)]
 pub struct Manager {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
@@ -521,7 +525,7 @@ impl Session {
         let response = worker.collect(run);
         let collected = tokio::select! {
             _=cancellation.wait_for(|closed|*closed)=>Err(Error::new("job_cancelled",409)),
-            result=tokio::time::timeout(Duration::from_secs(1800),response)=>result.map_err(|_|Error::new("provider_timeout",504))?,
+            result=tokio::time::timeout(LONGEST_COLLECTION,response)=>result.map_err(|_|Error::new("provider_timeout",504))?,
         };
         if collected.is_ok() {
             self.keep_session(&mut **worker, run.state, authority).await;
@@ -663,11 +667,11 @@ impl State {
                                     .lock()
                                     .is_ok_and(|time| time.elapsed() > Duration::from_secs(60)))
                             || s.started.elapsed()
-                                > Duration::from_secs(if s.collecting.load(Ordering::SeqCst) {
-                                    1800
+                                > if s.collecting.load(Ordering::SeqCst) {
+                                    LONGEST_COLLECTION
                                 } else {
-                                    600
-                                })
+                                    Duration::from_secs(600)
+                                }
                     })
                     .cloned()
                     .collect::<Vec<_>>()
@@ -781,7 +785,7 @@ impl State {
                     .request_guarded(
                         json!({"action":"check","credentials":credentials}),
                         &["ready", "challenge"],
-                        180,
+                        SIGN_IN_SECONDS,
                         self,
                         &authority,
                     )
@@ -901,7 +905,7 @@ impl State {
                 .request_guarded(
                     command.clone(),
                     &["ready", "challenge"],
-                    180,
+                    SIGN_IN_SECONDS,
                     self,
                     &authority,
                 )
@@ -910,7 +914,13 @@ impl State {
                 Err(error) if error.is(crate::Code::BrowserRequired) && session.saved() => {
                     self.refused(&session, &authority, retry).await?;
                     session
-                        .request_guarded(command, &["ready", "challenge"], 180, self, &authority)
+                        .request_guarded(
+                            command,
+                            &["ready", "challenge"],
+                            SIGN_IN_SECONDS,
+                            self,
+                            &authority,
+                        )
                         .await
                 }
                 started => started,
@@ -1034,7 +1044,13 @@ impl State {
                 .await?;
             let command = self.start_command(&credentials, &session.timezone, false);
             session
-                .request_guarded(command, &["ready", "challenge"], 180, self, authority)
+                .request_guarded(
+                    command,
+                    &["ready", "challenge"],
+                    SIGN_IN_SECONDS,
+                    self,
+                    authority,
+                )
                 .await
         }
         .await;

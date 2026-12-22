@@ -3,16 +3,18 @@
 Dispatch combines a Rust backend, React dashboard, and an email delivery Worker.
 Run commands from the repository root.
 
-| Directory                   | Owns                                                                                 |
-| --------------------------- | ------------------------------------------------------------------------------------ |
-| `core/`                     | The platform, in parts; names no collector or feature                                |
-| `collectors/`               | One directory per outside site: `paycom/`, `cortex/`                                 |
-| `features/`                 | One directory per feature: backend, API, frontend, migrations and tests              |
-| `mcp/`                      | The MCP, whole: how outside agents connect, the tools they use and the Agents page   |
-| `app/`                      | The assembly: the `dispatch-backend` binary, the frontend entry, whole-product tests |
-| `services/cloudflare-mail/` | Email Worker and its generated environment types                                     |
-| `tooling/`                  | Build, CI, dev, scaffolding, testing, agent eval, asset, security and mail helpers   |
-| `ops/`                      | Host manager, launchers, systemd units and host scripts                              |
+| Directory                   | Owns                                                                                                                                                                                                        |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `core/`                     | The platform, in parts; names no collector or feature                                                                                                                                                       |
+| `collectors/`               | One directory per outside site: `paycom/`, `cortex/`                                                                                                                                                        |
+| `features/`                 | One directory per feature: backend, API, frontend, migrations and tests                                                                                                                                     |
+| `mcp/`                      | The MCP, whole: how outside agents connect, the tools they use and the Agents page                                                                                                                          |
+| `app/`                      | The assembly: the `dispatch-backend` binary, the frontend entry, whole-product tests                                                                                                                        |
+| `android/`                  | The Android apps, one Gradle build: DSP Dispatch: Relay                                                                                                                                                     |
+| `services/cloudflare-mail/` | Email Worker and its generated environment types                                                                                                                                                            |
+| `services/support-worker/`  | The AI Support worker and the Hermes profiles it runs                                                                                                                                                       |
+| `tooling/`                  | `dispatchdev` (`cli/`), what it shares with the host manager (`shared/`), the rules a review is held to (`review/`), and build, CI, dev, scaffolding, testing, agent eval, asset, security and mail helpers |
+| `ops/`                      | Host manager, launchers, systemd units and host scripts                                                                                                                                                     |
 
 Dependencies point one way: `app → mcp → features → collectors → core`. Core, each collector,
 each feature, the MCP and the app is its own crate, and each feature and collector declares what it
@@ -23,8 +25,37 @@ Rust owns punch interpretation and meal assessment; the dashboard formats typed 
 results. Each owner's frontend fills the shell's slots from `frontend/feature.ts`, which loads
 its `index.ts` lazily, and the platform owner's pages from `frontend/platform-slots.ts`; only
 `app/frontend/features.ts` lists them. Styles live with their owner;
-`core/shell/frontend/styles.css` sets the global import order. API types and tooling never
-import frontend code.
+`core/shell/frontend/styles.css` sets the global import order. An owner's API types
+(`api/index.ts`, `api/generated/`) and tooling never import frontend code; its `api/client.ts`,
+the calls its pages make, runs on the shell's runtime.
+
+## An owner's folder
+
+A feature, a collector and a part of core are made of the same few folders, one kind of piece
+in each. `app/tests/rules/anatomy.test.ts` refuses anything else at an owner's root, and
+`dispatchdev new` writes them.
+
+| Folder          | Holds                                                                                                                |
+| --------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `backend/`      | Its logic and storage, in Rust                                                                                       |
+| `api/`          | Its routes, their types, the TypeScript written from them (`generated/`), and the calls its pages make (`client.ts`) |
+| `frontend/`     | Its screens and styles; `feature.ts` fills the shell's slots                                                         |
+| `migrations/`   | Its SQL, a folder for each database                                                                                  |
+| `tests/<kind>/` | Its tests: `backend`, `api`, `browser`, `frontend`, `native`, and `support` for what they share                      |
+| `tooling/`      | Scripts that make what it ships, such as artwork                                                                     |
+| `integrations/` | A feature's integrations through a connection, a folder each                                                         |
+| `contract/`     | What a feature exposes to other features and to agent tools, a crate of its own                                      |
+
+A feature's root holds these beside its `Cargo.toml`, its manifest `feature.rs` and its
+`README.md`. A part of core has no crate or manifest of its own: core is one crate, its parts
+folders beside `core/Cargo.toml` and `core/core.rs`. A collector's root holds `collector.rs` and,
+in place of `backend/`, a folder for each thing it does: `connection/` (signing in and staying
+signed in), `discovery/` (what a collection covers), `collections/` (one folder each),
+`scripts/` (what runs in the site's pages), `fixtures/` (what fixture mode answers instead of the
+site) and `probes/` (operator-only measurements); its `api/` holds `generated/` alone. The MCP
+is one owner in `mcp/`, with a feature's pieces and its tools in `tools/`. What each manifest
+declares is in [core/manifest/README.md](core/manifest/README.md), and what `app/` adds in
+[app/README.md](app/README.md).
 
 ## Development
 
@@ -74,7 +105,9 @@ repository paths. Building the backend and checking a branch before its PR run t
 `dispatchdev` (`tooling/cli/`), and artifact verification, releases, fresh setup and the
 updaters through the Rust host manager (`ops/host-manager/`); what both use is in
 `tooling/shared/`. See [tooling/ci/README.md](tooling/ci/README.md) for the pipeline and
-[ops/releasing.md](ops/releasing.md) for Dev-only backup and upgrade verification.
+[ops/releasing.md](ops/releasing.md) for Dev-only backup and upgrade verification;
+[ops/rollback-storage.md](ops/rollback-storage.md) lists the storage kept only so a release can
+be rolled back.
 
 ## License
 

@@ -26,8 +26,6 @@ const kinds: { [K in SettingsField['kind']]: FieldKind<K> } = {
 const kindOf = (field: SettingsField) =>
   kinds[field.kind] as unknown as FieldKind<SettingsField['kind']>;
 
-/** Whether a field is saved with its section: one that saves itself is not. */
-export const held = (field: SettingsField) => !kindOf(field).apart;
 /** The value to save for what a field holds. */
 export const saved = (field: SettingsField, value: SettingsValue) =>
   kindOf(field).saved?.(value) ?? value;

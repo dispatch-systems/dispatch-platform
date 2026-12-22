@@ -239,7 +239,11 @@ async fn the_hourly_catch_up_saves_what_slack_did_not_tell_of() {
     // Run again, it saves nothing twice.
     catch_up::catch_up(&state, &dsp).await.unwrap();
     assert_eq!(support::kept(&dsp).len(), 1);
-    // Switched off in the workspace, nothing it lists is noticed.
+}
+
+#[tokio::test]
+async fn the_hourly_catch_up_notices_nothing_where_it_is_switched_off() {
+    let (_root, state, dsp, _) = importing().await;
     let at = dsp.clone();
     state
         .run(move |db| {
@@ -248,9 +252,8 @@ async fn the_hourly_catch_up_saves_what_slack_did_not_tell_of() {
         })
         .await
         .unwrap();
-    let before = noticed(&state, &dsp).await;
     catch_up::catch_up(&state, &dsp).await.unwrap();
-    assert_eq!(noticed(&state, &dsp).await, before);
+    assert_eq!(noticed(&state, &dsp).await, []);
 }
 
 // Removing a workspace clears every table Slack declares by its team, an integration's as well

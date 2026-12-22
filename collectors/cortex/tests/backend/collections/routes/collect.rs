@@ -2,8 +2,81 @@ use crate::collections::routes::{
     page::patterns,
     protocol::{CaptureBudget, ITINERARY, owned_by},
 };
+use crate::routes::{Capture, Collection, Detail, Mode, Request, fixture};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use flate2::{Compression, GzBuilder};
 use serde_json::json;
-use std::sync::Arc;
+use std::{io::Write, sync::Arc};
+
+#[test]
+fn a_job_carries_a_capture_compressed_and_it_reads_as_it_was() {
+    let request = Request {
+        collection: Collection::Routes,
+        mode: Mode::Final,
+        date: "2026-09-25".into(),
+        station: "TST1".into(),
+        timezone: "America/Los_Angeles".into(),
+        dsp_name: "Fixture Logistics".into(),
+        dsp_abbreviation: "FXTR".into(),
+        service_area_id: None,
+        provider: None,
+    };
+    let mut capture = fixture(&request).unwrap();
+    // One response compressed as nothing here would compress it again.
+    let first = &mut capture.itineraries[0].detail;
+    let text = first.text().unwrap();
+    let mut encoder = GzBuilder::new()
+        .mtime(1)
+        .write(Vec::new(), Compression::fast());
+    encoder.write_all(text.as_bytes()).unwrap();
+    *first = Detail::of_gzip(encoder.finish().unwrap(), text.len());
+    let texts = |capture: &Capture| -> Vec<String> {
+        let text = |itinerary: &crate::routes::ItineraryCapture| itinerary.detail.text().unwrap();
+        capture.itineraries.iter().map(text).collect()
+    };
+    let held = texts(&capture);
+    let gzips = |capture: &Capture| -> Vec<Vec<u8>> {
+        let gzip = |itinerary: &crate::routes::ItineraryCapture| itinerary.detail.gzip().to_vec();
+        capture.itineraries.iter().map(gzip).collect()
+    };
+    let compressed = gzips(&capture);
+    let written = serde_json::to_value(&capture).unwrap();
+    let mut carried = capture.carried().unwrap();
+    let details = |capture: &serde_json::Value| -> Vec<serde_json::Value> {
+        let itineraries = capture["itineraries"].as_array().unwrap();
+        itineraries
+            .iter()
+            .map(|itinerary| itinerary["detail"].clone())
+            .collect()
+    };
+    // Each response goes as the bytes it was held as, and is written as its text.
+    for ((detail, text), gzip) in details(&carried).iter().zip(&held).zip(&compressed) {
+        assert_eq!(detail["bytes"], json!(text.len()));
+        assert_eq!(
+            &STANDARD.decode(detail["gzip"].as_str().unwrap()).unwrap(),
+            gzip
+        );
+    }
+    assert_eq!(
+        details(&written),
+        held.iter().map(|text| json!(text)).collect::<Vec<_>>()
+    );
+    // It reads as the capture it was, as a capture written as text still does.
+    let read: Capture = serde_json::from_value(carried.clone()).unwrap();
+    assert_eq!(gzips(&read), compressed);
+    let read: Capture = serde_json::from_value(written.clone()).unwrap();
+    assert_eq!(texts(&read), held);
+    // And everything but the responses goes as it is written.
+    for (itinerary, detail) in carried["itineraries"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip(details(&written))
+    {
+        itinerary["detail"] = detail;
+    }
+    assert_eq!(carried, written);
+}
 
 #[test]
 fn concurrent_lanes_cannot_overbook_the_capture_budget() {

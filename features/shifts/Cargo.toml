@@ -19,6 +19,7 @@ rusqlite = { workspace = true }
 serde = { workspace = true }
 # Its answers keep the order their fields are written in.
 serde_json = { workspace = true, features = ["preserve_order"] }
+dispatch-shifts-contract = { path = "contract" }
 
 [dev-dependencies]
 dispatch-core = { path = "../../core", features = ["testing"] }

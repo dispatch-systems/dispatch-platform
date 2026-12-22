@@ -125,10 +125,10 @@ fn collect(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     } else {
         1
     };
-    let (id, actor) = (c.dsp_id(), Some(c.actor()));
-    let jobs = db.enqueue_routes(id, actor, key, date, mode, days)?;
+    let id = c.dsp_id();
+    let jobs = db.enqueue_routes(id, Some(c.asker()), key, date, mode, days)?;
     db.audit(
-        actor,
+        Some(c.actor()),
         Some(id),
         "routes.collection_requested",
         date.unwrap_or(backend::COLLECTION),

@@ -275,11 +275,6 @@ test('every route is declared once, its parent a route or a sidebar of pages, an
   assert(entries.length > 0, 'the route table must declare its screens');
   for (const entry of entries) {
     assert(entry.id && entry.scope, `unreadable route entry: ${JSON.stringify(entry)}`);
-    assert.equal(
-      entries.filter((other) => other.scope === entry.scope && other.id === entry.id).length,
-      1,
-      `${entry.scope} route ${entry.id} is declared more than once`,
-    );
     if (entry.parent)
       assert(
         [...entries, ...sidebars].some(

@@ -42,6 +42,12 @@ struct Fixture {
     name: String,
     head: String,
 }
+/// A test that failed before `finish` ran leaves its scratch folder: it goes with the fixture.
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(workspace::scratch(&self.name).unwrap());
+    }
+}
 impl Fixture {
     fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();

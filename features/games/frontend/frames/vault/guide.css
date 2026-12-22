@@ -1,0 +1,17 @@
+.vault-guide {
+  display: grid;
+  gap: 12px;
+  line-height: 1.5;
+}
+.vault-guide .vault-tiles b {
+  width: 28px;
+  height: 30px;
+  font-size: 16px;
+}
+.vault-guide .vault-attempt {
+  gap: 10px;
+  font-size: 13px;
+}
+.vault-guide .vault-feedback {
+  gap: 6px;
+}

@@ -1,6 +1,5 @@
 import { LayoutGrid, List } from 'lucide-react';
-import { useState } from 'react';
-import type { ViewOption } from '../../../../core/shell/frontend/ui/index.js';
+import { useKeptView, type ViewOption } from '../../../../core/shell/frontend/ui/index.js';
 
 /** How the page shows people: a row each, or a card each. */
 export type View = 'list' | 'cards';
@@ -15,13 +14,4 @@ export const VIEWS: readonly ViewOption<View>[] = [
 const VIEW = 'driver-match.view';
 
 /** How the page shows people, a list until someone chooses cards, and the way to choose. */
-export function useView(): [View, (view: View) => void] {
-  const [view, setView] = useState<View>(() =>
-    localStorage.getItem(VIEW) === 'cards' ? 'cards' : 'list',
-  );
-  const choose = (next: View) => {
-    setView(next);
-    localStorage.setItem(VIEW, next);
-  };
-  return [view, choose];
-}
+export const useView = () => useKeptView(VIEW, VIEWS, 'list');

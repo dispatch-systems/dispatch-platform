@@ -1,5 +1,6 @@
 package com.dspdispatch.relay.pairing
 
+import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 
@@ -8,6 +9,9 @@ import java.net.URLEncoder
  * address, and the one-time code that pairs a phone with it.
  */
 data class PairingLink(val site: String, val code: String) {
+    /** The DSP's address as a person reads it, its host alone: `bh.dspdispatch.com`. */
+    val address: String get() = runCatching { URI(site).host }.getOrNull() ?: site
+
     /** The link as a QR code holds it, which [parse] reads back. */
     val text get() = "${PREFIX}site=${encode(site)}&code=${encode(code)}"
 

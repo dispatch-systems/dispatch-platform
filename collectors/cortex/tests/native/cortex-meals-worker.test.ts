@@ -2,6 +2,7 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { jobEnded } from '../../../../core/collection/tests/support/collect.js';
 import { fixture, until } from '../../../../core/shell/tests/support/support.js';
 import {
   executionPage,
@@ -122,12 +123,7 @@ async function site(t: TestContext, answer: Answer, keyed = false) {
       requestId,
     });
     assert.equal(response.status, 202, response.body);
-    let job: any;
-    await until(async () => {
-      job = (await owner.read('/api/dsp/jobs')).find((j: any) => j.id === response.value.id);
-      return ['succeeded', 'failed'].includes(job.status);
-    }, wait);
-    return job;
+    return jobEnded(owner, '/api/dsp/jobs', response.value.id, wait);
   };
   return { f, owner, dsp, collect, seen, ignored };
 }

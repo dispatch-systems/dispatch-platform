@@ -33,6 +33,7 @@ pub struct Server {
     pub state: Arc<State>,
     /// Never follows a redirect, so a test reads where one goes.
     pub client: reqwest::Client,
+    serving: tokio::task::JoinHandle<()>,
 }
 /// Someone signed in: their session's cookie and CSRF token, and the DSP they view, if any.
 pub struct Who {
@@ -114,6 +115,19 @@ impl<'a> Call<'a> {
         self
     }
 }
+/// Serves `state`'s router on `listener` until the task is stopped.
+fn serve(listener: tokio::net::TcpListener, state: Arc<State>) -> tokio::task::JoinHandle<()> {
+    let app = dispatch_core::server::http::router(state)
+        .into_make_service_with_connect_info::<std::net::SocketAddr>();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() })
+}
+fn client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+}
 impl Server {
     /// The router on the development fixtures.
     pub async fn start() -> Self {
@@ -143,7 +157,6 @@ impl Server {
         config.development = true;
         config.fixture = true;
         config.environment = Environment::Preview;
-        config.standalone = true;
         config.dashboard = dashboard;
         config.port = port;
         config.origin = origin.clone();
@@ -154,22 +167,37 @@ impl Server {
         let prepared = prepare(&store);
         drop(store);
         let state = State::new(config).unwrap();
-        let app = dispatch_core::server::http::router(state.clone())
-            .into_make_service_with_connect_info::<std::net::SocketAddr>();
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap();
+        let serving = serve(listener, state.clone());
         let server = Self {
             _root: root,
             port,
             origin,
             state,
-            client,
+            client: client(),
+            serving,
         };
         (server, prepared)
+    }
+    /// The server stopped and started again on the data it had, at the same address, as an
+    /// update does: what it kept in memory is gone, and so are its open connections.
+    pub async fn restart(self) -> Self {
+        self.serving.abort();
+        let _ = self.serving.await;
+        let config = self.state.config.clone();
+        drop(self.state);
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", self.port))
+            .await
+            .unwrap();
+        let state = State::new(config).unwrap();
+        let serving = serve(listener, state.clone());
+        Self {
+            _root: self._root,
+            port: self.port,
+            origin: self.origin,
+            state,
+            client: client(),
+            serving,
+        }
     }
     /// `path` at the admin's address.
     pub fn url(&self, path: &str) -> String {

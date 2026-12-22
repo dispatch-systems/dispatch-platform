@@ -58,11 +58,6 @@ impl Grant for Worker {
 pub(super) fn routes() -> Vec<Route> {
     vec![
         async_post("/api/v1/support/worker/claim", Worker(false), claim),
-        read(
-            "/api/v1/support/worker/jobs/{id}/status",
-            Worker(false),
-            status,
-        ),
         write(
             "/api/v1/support/worker/jobs/{id}/heartbeat",
             Worker(false),
@@ -140,13 +135,6 @@ async fn claim(state: Arc<State>, input: Input, access: Worker) -> Result<Reply>
             Reply::of(&jobs::claim(db)?)
         })
         .await
-}
-fn status(db: &Store, _: &Ctx<'_, ()>, input: &Input) -> Result<Reply> {
-    Ok(Reply::json(jobs::status(
-        db,
-        input.param("id"),
-        input.header("x-support-lease"),
-    )?))
 }
 fn heartbeat(db: &Store, _: &Ctx<'_, ()>, input: &Input) -> Result<Reply> {
     v::fields(&input.body, &["lease", "checkpoint"])?;

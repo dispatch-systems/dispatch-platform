@@ -20,7 +20,7 @@ pub mod windows;
 
 pub use budget::ReadBudget;
 pub use live::{read_live, routed};
-pub use phone::{pair_to, reported, sent, texted, texted_on};
+pub use phone::{pair_own, pair_to, paired_phone, reported, sent, texted, texted_on};
 pub use routes::failing;
 
 use crate::api::types::Message;
@@ -36,9 +36,9 @@ use crate::backend::{
 use crate::integrations::messages::incoming;
 use dispatch_core::{
     State,
-    accounts::{Context, SessionLifetime},
+    accounts::{Context, SessionLifetime, api::types::PublicUser},
     db::{
-        self, Store,
+        self, Kind, Store,
         migrations::{Apply, Migration},
         now,
     },
@@ -240,8 +240,13 @@ pub fn van(vin: &str, name: &str) -> Van {
 /// as the runner runs those a database hasn't recorded: a server starting on a newer build.
 pub fn migrate(db: &Store, dsp: &str, ids: &[u32]) {
     let database = db.dsp(dsp).unwrap();
+    let migrations = crate::FEATURE
+        .own_migrations
+        .iter()
+        .find(|migrations| migrations.kind == Kind::DSP)
+        .expect("Communications declares DSP migrations");
     for id in ids {
-        let declared: &Migration = crate::FEATURE.own_migrations[0]
+        let declared: &Migration = migrations
             .list
             .iter()
             .find(|migration| migration.id == *id)
@@ -286,8 +291,8 @@ pub async fn workspace(state: &Arc<State>, dsp: &str, team: &str) -> Bot {
     slack::read_members(&bot).await.unwrap();
     bot
 }
-/// The DSP's owner, Test Owner, signed in and acting with Communications, under the name
-/// `first` `last` and the email address `email` in place of theirs.
+/// Someone at the DSP acting with Communications, named `first` `last`, with the email address
+/// `email`, in the platform owner's session.
 pub async fn member(
     state: &Arc<State>,
     dsp: &str,
@@ -297,15 +302,17 @@ pub async fn member(
 ) -> Context {
     let raw = state
         .login(
-            "owner@example.test".into(),
-            "test-password-long".into(),
-            "127.0.0.1".into(),
-            "test".into(),
+            dispatch_core::accounts::SignIn {
+                email: "owner@example.test".into(),
+                password: "test-password-long".into(),
+                ..Default::default()
+            },
             SessionLifetime::Standard,
             Site::Admin,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .session;
     let (dsp, first, last, email) = (
         dsp.to_owned(),
         first.to_owned(),
@@ -314,9 +321,15 @@ pub async fn member(
     );
     state
         .read(move |db| {
-            let mut auth = db.authenticate(&raw, &Site::Admin)?;
-            (auth.user.first_name, auth.user.last_name, auth.user.email) = (first, last, email);
-            db.context(&auth, &dsp, USE.0)
+            let mut c = db.context(&db.authenticate(&raw, &Site::Admin)?, &dsp, USE.0)?;
+            c.acting = PublicUser {
+                id: c.acting.id,
+                email,
+                first_name: first,
+                last_name: last,
+                platform_owner: false,
+            };
+            Ok(c)
         })
         .await
         .unwrap()

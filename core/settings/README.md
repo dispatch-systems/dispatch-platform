@@ -23,7 +23,7 @@ let policy: Policy = dispatch_core::settings::read(db, dsp, &POLICY)?;
 ```
 
 - **Fields** are `toggle`, `choice` (fixed options), `pick` (options the feature lists as it's
-  read: one indexed query), `many` (several, `.ordered()` when their order is the member's),
+  read: one indexed query), `many` (several, kept in their options' order),
   `number` (`.unit`, `.presets`, `.none` for a labelled none), `text` (`.code` for uppercase
   letters and digits, `.locked` once set; empty only until set, when its default is), `days`
   (days of the week, kept `mon` to `sun`, read as `Vec<Weekday>`), `time` and `timezone`. Each field's id is the serde name its feature reads it by; every field reads

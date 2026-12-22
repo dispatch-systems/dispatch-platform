@@ -28,7 +28,6 @@ All endpoints use the existing authenticated DSP context and CSRF rules.
 | Endpoint                                                            | Permission     | Purpose                                                                                                   |
 | ------------------------------------------------------------------- | -------------- | --------------------------------------------------------------------------------------------------------- |
 | `GET /api/dsp/dvic/status`                                          | `dvic.view`    | Recent jobs, report inventory, checked weeks, days covered, exception count                               |
-| `GET /api/dsp/dvic/inspections?from=2026-09-01&to=2026-09-30`       | `dvic.view`    | Exceptions by actual inspection date; optional `driver`, `limit` (1–500), `after` cursor                  |
 | `GET /api/dsp/dvic/summary?from=2026-09-20&to=2026-09-26`           | `dvic.view`    | Complete counts and repeat drivers, and a 25-driver page; optional `q`, `vehicles`, `offset`              |
 | `GET /api/dsp/dvic/day?date=2026-09-26`                             | `dvic.view`    | A 100-inspection page ordered by share of minimum, start and identity; optional `q`, `vehicles`, `offset` |
 | `GET /api/dsp/dvic/inspection?from=2026-09-20&to=2026-09-26&id=...` | `dvic.view`    | One inspection and its 50 most recent related records, with the complete related count                    |
@@ -127,13 +126,6 @@ Every release from this one on enforces the list, and Production only falls back
 release an update replaced, so a hidden driver stays out once hidden. A release from before
 migration 2 ignores the table: if one ever collects for the DSP again, rerun `dvic-hide` for
 each listed driver to remove what it stored.
-
-## Release order
-
-The `feat/dvic-schema` commit widens the jobs/schedules CHECK constraints without
-queueing the new values. Release that preparation first. `feat/dvic-collection` adds
-the collector on top and must ship in a subsequent release, so the rollback target
-already accepts DVIC job/schedule values. The feature is off by default.
 
 ## Verification
 

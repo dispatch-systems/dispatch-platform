@@ -117,6 +117,8 @@ fn check_source(git: &dyn Fn(&[&str]) -> Result<String>, commit: &str) -> Result
 /// The `gh` Production verifies releases with, by its root-owned path, so a user-writable `gh`
 /// earlier on PATH can't fake `gh attestation verify`.
 pub const GH: &str = "/usr/local/bin/gh";
+/// The branch Dev follows, which `clean_checkout` holds its checkout to.
+const BRANCH: &str = "main";
 pub struct Updater<'a> {
     pub root: PathBuf,
     pub active: PathBuf,
@@ -198,17 +200,11 @@ impl<'a> Updater<'a> {
                 .to_owned(),
         )
     }
-    /// The branch Dev follows: main. A checkout still on `dev`, as a legacy host handing
-    /// over from the Python updater is, keeps following it until it is moved onto main.
-    pub fn tracked_branch(&self) -> Result<&'static str> {
-        let branch = self.git(&["branch", "--show-current"])?;
-        ["main", "dev"]
-            .into_iter()
-            .find(|trusted| *trusted == branch)
-            .ok_or_else(|| "Dev checkout must be on main".into())
-    }
     pub fn clean_checkout(&self) -> Result<()> {
-        self.tracked_branch()?;
+        require(
+            self.git(&["branch", "--show-current"])? == BRANCH,
+            "Dev checkout must be on main",
+        )?;
         require(
             self.git(&["status", "--porcelain", "--untracked-files=all"])?
                 .is_empty(),
@@ -363,7 +359,7 @@ impl<'a> Updater<'a> {
         )?;
         if let Some(current) = &current {
             self.git(&["merge-base", "--is-ancestor", current, commit])?;
-            let tracked = format!("origin/{}", self.tracked_branch()?);
+            let tracked = format!("origin/{BRANCH}");
             self.git(&["merge-base", "--is-ancestor", commit, &tracked])?;
         } else {
             require(

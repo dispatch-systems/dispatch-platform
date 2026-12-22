@@ -2,6 +2,7 @@
 use crate::api::status::{DailySyncSource, DailySyncStatus};
 use dispatch_core::{
     Result,
+    accounts::Asker,
     collection::registry::Provider,
     db::{Store, s},
     ensure,
@@ -134,7 +135,7 @@ pub(crate) fn meal_sync_status(store: &Store, id: &str, date: &str) -> Result<Da
 pub(crate) fn enqueue_meals(
     store: &Store,
     id: &str,
-    actor: Option<&str>,
+    actor: Option<Asker<'_>>,
     key: &str,
     scope: &Scope,
 ) -> Result<Value> {
@@ -150,7 +151,7 @@ pub(crate) fn enqueue_meals(
 pub(crate) fn enqueue_meal_sync(
     store: &Store,
     id: &str,
-    actor: &str,
+    actor: Asker<'_>,
     key: &str,
     date: &str,
 ) -> Result<Value> {
@@ -172,13 +173,11 @@ pub(crate) fn enqueue_meal_sync(
         })
         .collect();
     if !existing.is_empty() {
-        let mut jobs = Vec::new();
-        for row in existing {
+        for row in &existing {
             let request: Value = serde_json::from_str(&row.request)?;
             ensure(s(&request, "date") == date, "idempotency_conflict", 409)?;
-            jobs.push(store.public_job(row)?);
         }
-        return Ok(json!({"date":date,"jobs":jobs}));
+        return Ok(json!({"date":date,"jobs":store.public_jobs(existing)?}));
     }
     let scopes = meal_sync_scopes(store, id, date)?;
     let mut requests = vec![(

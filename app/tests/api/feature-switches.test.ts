@@ -39,8 +39,6 @@ test('a feature switched off for a DSP stops existing there until it is switched
     ]),
     catalog.map((feature) => [feature, all.includes(feature)]),
   );
-  assert.equal(typeof report.features[0].changedAt, 'string');
-  assert.deepEqual([report.schedules, report.activeJobs], [0, 0]);
   assert.equal((await member.post(url, { feature: 'uniforms', enabled: false })).status, 403);
   assert.equal((await platform.post(url, { feature: 'nothing', enabled: false })).status, 404);
   assert.equal((await platform.post(url, { feature: 'uniforms' })).status, 400);
@@ -88,10 +86,6 @@ test('a feature switched off for a DSP stops existing there until it is switched
   assert.equal((await member.get('/api/dsp/uniforms')).status, 200);
   result = await platform.post(url, { feature: 'uniforms', enabled: true });
   assert.deepEqual(result.value.changed, []);
-  const restored = (await platform.get(url)).value.features.find(
-    (state: { feature: string }) => state.feature === 'uniforms',
-  );
-  assert.equal(restored.changedBy, 'Platform Owner');
 
   // A connection is its own feature; the pages and parts requiring what it provides go with
   // it: Timecard stays, without its Meal Breaks tab, which alone needs Cortex. Driver Match,

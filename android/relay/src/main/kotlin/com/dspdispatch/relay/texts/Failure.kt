@@ -10,6 +10,7 @@ object Failure {
     const val TOO_LARGE = "Too large for a picture message"
     const val MMS_OFF = "Picture messages are off for this carrier"
     const val NO_RESULT = "The phone never said whether it sent"
+    const val SMS_TOO_LONG = "Too long for the phone's SMS limit"
     const val NOT_SENT = "Couldn't send"
     const val MMS_REFUSED = "The carrier refused the picture message"
     const val FILE_UNAVAILABLE = "Couldn't download the picture"
@@ -30,6 +31,9 @@ object Failure {
         BLOCKED_DURING_EMERGENCY -> "Blocked during an emergency call"
         else -> "$NOT_SENT (code $code)"
     }
+
+    /** Pause automation after a sending error, except for restrictions specific to the destination. */
+    fun slowsSms(error: String?) = error != null && error != sms(FDN_CHECK_FAILURE) && error != sms(SHORT_CODE_NOT_ALLOWED)
 
     /** Why Android failed a picture message, by its result code (`SmsManager.MMS_ERROR_*`), or null for sent. */
     fun mms(code: Int): String? = when (code) {

@@ -3,7 +3,7 @@ use crate::backend::{
     maintenance::sweep_routes_step,
     saving,
     scope::{day_allowed, default_day},
-    shaping::{Shaper, gunzip, gzip, stamp},
+    shaping::{Shaper, gunzip, gzip, prepare_lists, stamp},
     stage,
     staging::stage_capture,
 };
@@ -15,7 +15,7 @@ use dispatch_core::{
     server::startup,
 };
 use dispatch_cortex::routes::{
-    Capture, Collection, Detail, ItineraryCapture, MAX_CAPTURE_BYTES, Mode, Request,
+    Capture, Collection, Detail, ItineraryCapture, MAX_BODY, MAX_CAPTURE_BYTES, Mode, Request,
     add_capture_bytes,
 };
 use dispatch_cortex::{
@@ -285,6 +285,16 @@ fn aggregate_response_bytes_stop_at_the_daily_limit() {
     total = add_capture_bytes(total, MAX_CAPTURE_BYTES - total).unwrap();
     assert_eq!(total, MAX_CAPTURE_BYTES);
     let error = add_capture_bytes(total, 1).unwrap_err();
+    assert_eq!(error.code, "routes_source_too_large");
+}
+#[test]
+fn a_list_too_large_to_read_back_is_refused() {
+    let mut capture = fixture(&request(Mode::Final)).unwrap();
+    assert!(prepare_lists(&capture).is_ok());
+    // Within the day's limit, and over what a read inflates of one response.
+    capture.route_summaries = json!([" ".repeat(MAX_BODY)]);
+    assert!(capture.validate_response_budget().is_ok());
+    let error = prepare_lists(&capture).err().unwrap();
     assert_eq!(error.code, "routes_source_too_large");
 }
 #[test]

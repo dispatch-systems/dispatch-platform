@@ -196,10 +196,13 @@ mod tests {
 
     #[test]
     fn a_name_too_long_for_a_socket_in_its_scratch_folder_is_refused_with_the_most_it_may_be() {
+        // The longest name leaves its socket's path, `<scratch>/<name>/tsx-<uid>/<pid>.pipe`, the
+        // 103 bytes macOS takes.
         let scratch = Path::new("/workspace/dispatch-platform/scratch");
-        for uid in [501, 100_000] {
-            let most = SOCKET_PATH_MOST - socket_room(uid) - scratch.as_os_str().len() - 1;
+        for (uid, most) in [(501, 47), (100_000, 44)] {
             let longest = "x".repeat(most);
+            let socket = format!("{}/{longest}/tsx-{uid}/99999.pipe", scratch.display());
+            assert_eq!(socket.len(), 103);
             assert!(fits_sockets(&longest, &scratch.join(&longest), uid).is_ok());
             let over = "x".repeat(most + 1);
             let refused = fits_sockets(&over, &scratch.join(&over), uid)

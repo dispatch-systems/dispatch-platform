@@ -96,15 +96,17 @@ async fn every_listing_and_change_page_rechecks_the_captured_member_and_connecti
             let site = dispatch_core::foundation::config::Site::Dsp("adm".into());
             let raw = state
                 .login(
-                    "reader@example.test".into(),
-                    "test-password-long".into(),
-                    "127.0.0.1".into(),
-                    "test".into(),
+                    dispatch_core::accounts::SignIn {
+                        email: "reader@example.test".into(),
+                        password: "test-password-long".into(),
+                        ..Default::default()
+                    },
                     dispatch_core::accounts::SessionLifetime::Standard,
                     site.clone(),
                 )
                 .await
-                .unwrap();
+                .unwrap()
+                .session;
             let at = dsp.clone();
             let c = state
                 .read(move |db| {
@@ -170,7 +172,7 @@ async fn every_listing_and_change_page_rechecks_the_captured_member_and_connecti
             let (at, original, member) = (
                 dsp.clone(),
                 captured.connection.clone(),
-                c.auth.user.id.clone(),
+                c.acting.id.clone(),
             );
             state
                 .run(move |db| {
@@ -396,7 +398,11 @@ async fn confirmed_undo_survives(refresh: OlderRefresh) {
     .await
     .unwrap();
     assert_eq!(undone.from.as_deref(), Some(destination.as_str()));
-    let before = files::folder(&state, &c, None, None).await.unwrap();
+    let before = files::folder_read(&state, c.clone(), Dsp("documents.use"), None, None, None)
+        .await
+        .unwrap()
+        .folder
+        .unwrap();
     let before_count = before
         .items
         .iter()
@@ -456,7 +462,11 @@ async fn confirmed_undo_survives(refresh: OlderRefresh) {
             .await
             .unwrap();
     }
-    let after = files::folder(&state, &c, None, None).await.unwrap();
+    let after = files::folder_read(&state, c.clone(), Dsp("documents.use"), None, None, None)
+        .await
+        .unwrap()
+        .folder
+        .unwrap();
     let after_count = after
         .items
         .iter()

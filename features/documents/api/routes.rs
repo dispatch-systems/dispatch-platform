@@ -41,7 +41,6 @@ pub fn routes() -> Vec<Route> {
         write("/api/dsp/documents/connect", CONNECTIONS, connect),
         async_post("/api/dsp/documents/connect/finish", CONNECTIONS, finish),
         async_post("/api/dsp/documents/disconnect", CONNECTIONS, disconnect),
-        async_get("/api/dsp/documents/folder", USE, folder),
         async_get("/api/dsp/documents/folder/read", USE, folder_read),
         async_post("/api/dsp/documents/new", USE, create),
         upload("/api/dsp/documents/upload", USE, UPLOAD_LIMIT, upload_file),
@@ -126,19 +125,8 @@ fn file_name(body: &serde_json::Value) -> Result<String> {
     Ok(name.to_owned())
 }
 
-async fn folder(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
-    let asked = input.clone();
-    let c = state.read(move |db| access.authorize(db, &asked)).await?;
-    v::fields(&input.query, &["id", "q"])?;
-    let id = optional(&input.query, "id", |q, key| {
-        file_id(v::text(q, key, 1, 128)?)
-    })?;
-    let query = optional(&input.query, "q", |q, key| {
-        Ok(v::text(q, key, 0, 100)?.to_owned())
-    })?;
-    Reply::of(&files::folder(&state, &c, id, query).await?)
-}
-/// The same complete folder, omitted only when its exact scoped revision still matches.
+/// A folder and what it holds, or what a search inside it found: complete, or omitted when
+/// its exact scoped revision still matches.
 async fn folder_read(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
     let c = state.read(move |db| access.authorize(db, &asked)).await?;

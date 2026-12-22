@@ -97,20 +97,9 @@ async fn made(
 }
 
 /// The folder `id` of the DSP's Documents, or its main folder, with what it holds; with
-/// `query`, everything inside it whose name holds its words.
-pub async fn folder(
-    state: &Arc<State>,
-    c: &Context,
-    id: Option<String>,
-    query: Option<String>,
-) -> Result<DocumentsFolder> {
-    projected_folder(state, c, id, query)
-        .await
-        .map(|(_, folder)| folder)
-}
-
-/// The complete existing projection, including current provenance names and thumbnail
-/// capability registration, even when the conditional response will omit its items.
+/// `query`, everything inside it whose name holds its words. The complete projection,
+/// including current provenance names and thumbnail capability registration, even when the
+/// conditional response will omit its items.
 async fn projected_folder(
     state: &Arc<State>,
     c: &Context,

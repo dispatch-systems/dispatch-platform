@@ -44,15 +44,16 @@ async fn a_dsp_disabled_while_its_member_signs_in_gives_them_no_session() {
     let state = crate::State::new(config).unwrap();
     let refused = state
         .login(
-            "member@dispatch.test".into(),
-            "Dispatch-demo-2026!".into(),
-            "127.0.0.1".into(),
-            String::new(),
+            crate::accounts::SignIn {
+                email: "member@dispatch.test".into(),
+                password: "Dispatch-demo-2026!".into(),
+                ..Default::default()
+            },
             crate::accounts::SessionLifetime::Standard,
             crate::foundation::config::Site::Dsp("nll".into()),
         )
         .await;
-    assert_eq!(refused.unwrap_err().code, "dsp_disabled");
+    assert_eq!(refused.err().unwrap().code, "dsp_disabled");
     let sessions = state
         .read(move |db| db.dsp(&north)?.count("SELECT count(*) FROM sessions", []))
         .await

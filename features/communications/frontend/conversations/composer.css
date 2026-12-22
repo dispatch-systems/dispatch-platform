@@ -159,24 +159,42 @@
   .composer {
     padding: 8px 10px 10px;
   }
-  /* A message to a group, or a box with Quick replies by its word, gets the box's width, with
-     attaching and sending under it. */
-  .composer .box.writing,
-  .composer .box:has(.quick-replies) {
+  /* Sending is its arrow alone, round, but to a group, which says how many it goes to. */
+  .communications button.send-to:not(.counted) {
+    width: var(--round-size);
+    padding: 0;
+    border-radius: 50%;
+  }
+  .communications button.send-to:not(.counted) span {
+    display: none;
+  }
+  /* A box with Quick replies by its word, or a message to a group, has two lines: what's written,
+     and under it attaching, the smiley and Quick replies. */
+  .composer .box:is(.writing, :has(.quick-replies)) {
     flex-wrap: wrap;
     align-items: center;
-    padding: 8px;
+    padding: 6px;
     border-radius: 22px;
   }
-  .composer .box.writing textarea,
-  .composer .box:has(.quick-replies) textarea {
-    order: -1;
+  .composer .box:is(.writing, :has(.quick-replies)) textarea {
+    order: -2;
     flex-basis: 100%;
-    padding: 2px 8px 6px;
+    padding-inline: 10px;
   }
-  .composer .box.writing .send-to,
-  .composer .box:has(.quick-replies) .send-to {
+  /* Sending is beside what's written, and the number it goes to at the end of the line under;
+     to a group, sending is there. */
+  .composer .box:is(.writing, :has(.quick-replies)) textarea:has(~ .send-to:not(.counted)) {
+    flex-basis: calc(100% - var(--round-size) - 4px);
+  }
+  .composer .box:is(.writing, :has(.quick-replies)) .send-to:not(.counted) {
+    order: -1;
+    align-self: flex-end;
+  }
+  .composer .box:is(.writing, :has(.quick-replies)) :is(.texting-to, .send-to.counted) {
     margin-left: auto;
+  }
+  .composer .box:is(.writing, :has(.quick-replies)) .texting-to {
+    margin-right: 6px;
   }
 }
 /* On a touch screen, what's typed in is 16px, so a phone's browser doesn't zoom in on it. */

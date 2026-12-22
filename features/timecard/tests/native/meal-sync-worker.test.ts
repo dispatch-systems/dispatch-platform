@@ -1,6 +1,7 @@
 // Timecard's meal sync queues Paycom and Cortex together; both publish through BrowserOS.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { jobSucceeded } from '../../../../core/collection/tests/support/collect.js';
 import { until } from '../../../../core/shell/tests/support/support.js';
 import {
   paycomFixture,
@@ -221,12 +222,7 @@ test(
         );
       assert.equal(Number(inserted.changes), 1);
     });
-    let bundled: any;
-    await until(async () => {
-      bundled = (await owner.read('/api/dsp/jobs')).find((job: any) => job.id === bundleId);
-      assert.notEqual(bundled?.status, 'failed', JSON.stringify(bundled));
-      return bundled?.status === 'succeeded';
-    }, 60000);
+    const bundled = await jobSucceeded(owner, '/api/dsp/jobs', bundleId, 60000);
     const both = (await owner.get(`/api/dsp/cortex/meal-breaks?date=${date}`)).value;
     assert.equal(both.length, 2);
     assert.deepEqual(

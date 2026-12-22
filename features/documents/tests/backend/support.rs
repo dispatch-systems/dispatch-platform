@@ -77,15 +77,17 @@ pub async fn context(state: &Arc<State>, dsp: &str) -> dispatch_core::accounts::
     use dispatch_core::{accounts::SessionLifetime, foundation::config::Site};
     let raw = state
         .login(
-            "owner@example.test".into(),
-            "test-password-long".into(),
-            "127.0.0.1".into(),
-            "test".into(),
+            dispatch_core::accounts::SignIn {
+                email: "owner@example.test".into(),
+                password: "test-password-long".into(),
+                ..Default::default()
+            },
             SessionLifetime::Standard,
             Site::Admin,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .session;
     let at = dsp.to_owned();
     state
         .read(move |db| {

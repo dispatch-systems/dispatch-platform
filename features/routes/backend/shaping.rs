@@ -19,6 +19,8 @@ pub(super) struct PreparedResponse {
     pub bytes: usize,
     pub body: Vec<u8>,
 }
+/// A day's two lists, compressed as they are stored. One larger than a read inflates
+/// (`gunzip`) is refused here: a day's itineraries are read through both.
 pub(super) fn prepare_lists(capture: &Capture) -> Result<Vec<PreparedResponse>> {
     [
         ("summaries", &capture.summaries),
@@ -27,6 +29,7 @@ pub(super) fn prepare_lists(capture: &Capture) -> Result<Vec<PreparedResponse>> 
     .into_iter()
     .map(|(name, list)| {
         let bytes = serde_json::to_vec(list)?;
+        ensure(bytes.len() <= MAX_BODY, "routes_source_too_large", 502)?;
         Ok(PreparedResponse {
             name,
             bytes: bytes.len(),

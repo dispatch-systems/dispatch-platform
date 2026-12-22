@@ -84,7 +84,6 @@ export async function prepare(options: boolean | FixtureOptions = true) {
     const env = {
       ...process.env,
       NODE_ENV: 'development',
-      DISPATCH_STANDALONE: '1',
       DISPATCH_ENVIRONMENT: 'preview',
       DISPATCH_DEV_MAIL_MODE: 'capture',
       DISPATCH_PRODUCTION_MAIL_MODE: 'capture',

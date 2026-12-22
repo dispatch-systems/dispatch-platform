@@ -69,7 +69,7 @@ async fn shown(state: Arc<State>, input: Input, access: Dsp, preview: bool) -> R
         .filter(|file| {
             file.message.is_some()
                 || file.group_message.is_some()
-                || file.uploaded_by.as_ref() == Some(&c.auth.user.id)
+                || file.uploaded_by.as_ref() == Some(&c.acting.id)
         })
         .ok_or_else(|| Error::new("communications_file_not_found", 404))?;
     let sha256 = file.sha256.unwrap_or_default();

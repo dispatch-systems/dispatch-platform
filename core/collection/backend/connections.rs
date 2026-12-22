@@ -167,15 +167,12 @@ impl Store {
         self.revalidate(c, "connections.manage")?;
         let id = c.dsp.id.as_str();
         let db = self.collector(id, provider)?;
-        db.transaction(|| {
-            db.exec(
-                "UPDATE connections SET \
-                enabled=0,status='not_connected',error=NULL,revision=revision+1,updated_at=? \
-                WHERE provider=?",
-                [iso(), provider.id().into()],
-            )?;
-            provider.collector().disabled(&db)
-        })?;
+        db.exec(
+            "UPDATE connections SET \
+            enabled=0,status='not_connected',error=NULL,revision=revision+1,updated_at=? \
+            WHERE provider=?",
+            [iso(), provider.id().into()],
+        )?;
         self.pause_provider_schedules(id, provider)?;
         self.clear_collector_browser_state(id, provider)?;
         if remove {

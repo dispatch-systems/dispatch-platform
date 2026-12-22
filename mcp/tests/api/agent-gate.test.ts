@@ -36,7 +36,7 @@ function from(
   );
 }
 
-test('made-up keys never reach the database, and an address presenting them waits out the minute', async (t) => {
+test('a made-up key and a revoked one are each refused, and an address presenting them waits out the minute', async (t) => {
   const f = await fixture();
   t.after(f.close);
   const origin = `http://127.0.0.1:${f.env.PORT}`;
@@ -55,8 +55,8 @@ test('made-up keys never reach the database, and an address presenting them wait
   assert.equal((await owner.post(`/api/platform/agents/keys/${gone.key.id}/revoke`)).status, 200);
   const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
-  // A key not shaped like one is refused at once, before the database; one shaped like a
-  // key but revoked is refused by the database. Each counts against the address.
+  // A key not shaped like one is refused as no key, one shaped like a key but revoked as
+  // revoked. Each counts against the address.
   const malformed = await from(
     '127.0.0.2',
     origin,

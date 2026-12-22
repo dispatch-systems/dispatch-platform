@@ -1,5 +1,5 @@
 // Generated from settings section declarations.
-// Run `npm run contracts:generate` after changing them.
+// Run `dispatchdev generate` after changing them.
 export const sectionIdentities = [
   {
     "id": "communications.display",

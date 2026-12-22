@@ -9,6 +9,7 @@ import type {
   Watching,
 } from '../../../core/shell/frontend/runtime/slots.js';
 import type { TextingLine } from './line.js';
+import { lineWrites } from './writes.js';
 
 // What another feature's line of the DSP's phones puts in that feature's manifest, Dispatch
 // Phone's own parts drawn for its line alone (`TextingLine`): its page, the count beside it in the
@@ -44,7 +45,7 @@ export function lineSlots(line: TextingLine) {
     fills: true,
     permission: ({ view }) => can(view, line.permission),
     preload: loadPage,
-    render: ({ session, view }) => createElement(LinePage, { view, user: session.user.id, line }),
+    render: ({ view }) => createElement(LinePage, { view, user: view.acting.id, line }),
   } satisfies Partial<DspRoute>;
   const display: CustomSection = {
     id: line.display,
@@ -80,11 +81,8 @@ export function lineSlots(line: TextingLine) {
     watchers,
     // Its page waits on changes to its conversations, and who is typing in them.
     longPolls: [`${url}/updates`],
-    // Each of its writes changes its reads, but saying who is typing, which changes none.
-    cache: {
-      write: (write, read) =>
-        begins(write, url) && !write.endsWith('/typing') ? begins(read, url) : undefined,
-    },
+    // What its writes change of its reads.
+    cache: { write: lineWrites((path) => begins(path, url)) },
   } satisfies Partial<FrontendFeature>;
   return { page, ...slots };
 }

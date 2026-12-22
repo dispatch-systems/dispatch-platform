@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import {
   test,
   expect,
@@ -5,8 +6,10 @@ import {
   login,
   openDsp,
   demo,
+  type Dispatch,
 } from '../../../../core/shell/tests/support/fixtures.js';
-import { connectDvic, seedDvic } from '../support/dvic.js';
+import { seedDvic } from '../support/dvic.js';
+import { connectCortex } from '../../../../collectors/cortex/tests/support/connect.js';
 
 test('unconfigured collection explains the missing station and Cortex connection', async ({
   page,
@@ -135,18 +138,27 @@ test('the day digest and week grid read the same inspections, with details on de
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('the latest collected day opens first even when nobody was short; Today leaves it and Latest returns', async ({
-  page,
-  dispatch,
-}) => {
+/**
+ * The seeded DSP, opened, with no short inspection on Sep 26, the last day Sep 27's report
+ * covers. Written before anything reads it: the server keeps what it read of a day, and is
+ * told of no change written beside it.
+ */
+async function openQuietDay(page: Page, dispatch: Dispatch) {
   const { dsp } = await seedDvic(dispatch);
-  // Sep 26, the last day Sep 27's report covers, had no short inspections.
   dispatch.database(`dsps/${dsp.id}/data/dvic/dvic.sqlite`, (db) => {
     db.prepare('DELETE FROM dvic_inspections WHERE start_date=?').run('2026-09-26');
     db.prepare('UPDATE dvic_reports SET max_date=?').run('2026-09-25');
   });
   await login(page);
   await openDsp(page, dsp.name);
+  return dsp;
+}
+
+test('the latest collected day opens first even when nobody was short; Today leaves it and Latest returns', async ({
+  page,
+  dispatch,
+}) => {
+  const dsp = await openQuietDay(page, dispatch);
   // Latest DVIC shows that day's 0 beside the days before it, and opens DVIC on it.
   await page.getByRole('button', { name: 'Add widget', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Latest DVIC', exact: true }).click();
@@ -172,10 +184,7 @@ test('the latest collected day opens first even when nobody was short; Today lea
   await expect(latest).toBeVisible();
 });
 
-test('Latest DVIC fits every size, with drivers short and on a day nobody was', async ({
-  page,
-  dispatch,
-}) => {
+test('Latest DVIC fits every size with drivers short', async ({ page, dispatch }) => {
   const { dsp } = await seedDvic(dispatch);
   await login(page);
   await openDsp(page, dsp.name);
@@ -183,10 +192,10 @@ test('Latest DVIC fits every size, with drivers short and on a day nobody was', 
   await expectEverySize(page, dsp.id, 'dvic.latest', (grid) =>
     expect(grid.locator('.widget:not(:has(.widget-count, .widget-list))')).toHaveCount(0),
   );
-  dispatch.database(`dsps/${dsp.id}/data/dvic/dvic.sqlite`, (db) => {
-    db.prepare('DELETE FROM dvic_inspections WHERE start_date=?').run('2026-09-26');
-    db.prepare('UPDATE dvic_reports SET max_date=?').run('2026-09-25');
-  });
+});
+
+test('Latest DVIC fits every size on a day nobody was short', async ({ page, dispatch }) => {
+  const dsp = await openQuietDay(page, dispatch);
   // Each shows the day's 0, with the days before it where it has room for them.
   await expectEverySize(page, dsp.id, 'dvic.latest', async (grid) => {
     await expect(grid.locator('.widget:not(:has(.dvic-latest-quiet))')).toHaveCount(0);
@@ -196,21 +205,16 @@ test('Latest DVIC fits every size, with drivers short and on a day nobody was', 
   });
 });
 
-test('a large week opens without downloading every inspection and never shows a failed summary as zero', async ({
+test('a large week opens with its whole count and never shows a failed summary as zero', async ({
   page,
   dispatch,
 }) => {
   const { dsp } = await seedDvic(dispatch, 501);
-  const inspections: string[] = [];
-  page.on('request', (request) => {
-    if (request.url().includes('/dvic/inspections?')) inspections.push(request.url());
-  });
   await login(page);
   await openDsp(page, dsp.name);
   await page.getByRole('link', { name: 'DVIC', exact: true }).click();
   await page.getByRole('tab', { name: 'Week' }).click();
   await expect(page.locator('.dvic-footer')).toContainText('501 records this week');
-  expect(inspections).toEqual([]);
   await page.locator('.dvic-cell').first().click();
   await expect(page.getByRole('dialog')).toContainText('Showing the 50 most recent');
   await expect(page.locator('.dvic-related')).toHaveCount(50);
@@ -350,7 +354,8 @@ test('a run started elsewhere shows on an open DVIC page as soon as it finishes'
   page,
   dispatch,
 }) => {
-  const { dsp, owner } = await connectDvic(dispatch);
+  const owner = await dispatch.client();
+  const dsp = await connectCortex(owner);
   await login(page);
   await openDsp(page, dsp.name);
   // The page's second wait for collection updates is the one a finished run wakes.

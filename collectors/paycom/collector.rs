@@ -25,7 +25,7 @@ use dispatch_core::{
         metrics::{Counted, Counts},
         registry,
     },
-    db::{self, Db, Kind, Migration, Migrations, Store, migrations::Apply::Sql, s},
+    db::{self, Kind, Migration, Migrations, Store, migrations::Apply::Sql, s},
     ensure,
     foundation::{crypto, validate as v},
     manifest::{
@@ -94,7 +94,8 @@ const MIGRATIONS: &[Migrations] = &[Migrations {
 }];
 
 /// What it keeps in its database, beside core's and its collection's keeper's: where an
-/// unfinished collection resumes from, and the schedule v0.0.9 still reads.
+/// unfinished collection resumes from. Nothing reads or writes `schedules` now: v0.0.63 still
+/// writes it, so the table goes in a release after the next.
 const TABLES: Tables = &[(
     "paycom",
     &[
@@ -152,16 +153,9 @@ impl Collector for Paycom {
     fn opened(&self, store: &Store, dsp: &str) -> Result<()> {
         store.prune_paycom_checkpoints(dsp)
     }
-    fn provision(&self, store: &Store, dsp: &str, timezone: &str) -> Result<()> {
+    fn provision(&self, store: &Store, dsp: &str) -> Result<()> {
         let db = store.collector(dsp, PROVIDER)?;
-        registry::add_connection(&db, PROVIDER)?;
-        // v0.0.9 reads this row on every Paycom status request. Drop it, and the
-        // table, once a release without that reader has shipped.
-        db.exec(
-            "INSERT OR IGNORE INTO schedules(provider,timezone) VALUES ('paycom',?)",
-            [timezone],
-        )?;
-        Ok(())
+        registry::add_connection(&db, PROVIDER)
     }
     fn demo(&self, store: &Store, dsp: &str) -> Result<()> {
         let area = store.area(dsp, "secrets")?;
@@ -275,15 +269,6 @@ impl Collector for Paycom {
     }
     fn prune(&self, store: &Store, dsp: &str) -> Result<()> {
         store.prune_paycom_checkpoints(dsp)
-    }
-    // v0.0.9 refuses Paycom settings saves while its old schedule row is on
-    // and Paycom is disconnected. Drop this with the table.
-    fn disabled(&self, db: &Db) -> Result<()> {
-        db.exec(
-            "UPDATE schedules SET enabled=0,next_run=NULL WHERE provider=?",
-            [self.id()],
-        )?;
-        Ok(())
     }
 }
 

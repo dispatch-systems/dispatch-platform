@@ -152,7 +152,7 @@ fn concurrent_legacy_dsp_adoption_accepts_the_identity_committed_while_waiting()
     });
 
     verify_dsp_identity(&first, &id).unwrap();
-    assert_eq!(ids(&first), (1..=15).collect::<Vec<i64>>());
+    assert_eq!(ids(&first), (1..=17).collect::<Vec<i64>>());
 }
 
 #[test]
@@ -410,7 +410,7 @@ fn jobs_and_schedules_from_before_the_dvic_collection_keep_their_rows_through_th
     let db = Db::open(&file, Kind::DSP).unwrap();
     migrate_dsp(&db, &id, None).unwrap();
     verify_dsp_identity(&db, &id).unwrap();
-    assert_eq!(ids(&db), (1..=15).collect::<Vec<i64>>());
+    assert_eq!(ids(&db), (1..=17).collect::<Vec<i64>>());
     assert_eq!(dump(&db), recorded(Kind::DSP));
     assert_eq!(
         db.all("SELECT id,collection,enabled FROM collection_schedules", [])
@@ -446,7 +446,7 @@ fn jobs_from_before_kinds_were_open_keep_their_rows_through_the_rebuild() {
         .unwrap();
     let db = Db::create(&file, Kind::JOBS, "").unwrap();
     assert_eq!(dump(&db), recorded(Kind::JOBS));
-    assert_eq!(ids(&db), (1..=9).collect::<Vec<i64>>());
+    assert_eq!(ids(&db), (1..=11).collect::<Vec<i64>>());
     assert_eq!(
         db.all("SELECT id,kind FROM jobs", []).unwrap(),
         vec![json!({"id":"job_1","kind":"cortex.dvic.collect"})]
@@ -498,7 +498,7 @@ fn schedules_from_before_collections_were_open_keep_their_rows_through_the_rebui
     let db = Db::open(&file, Kind::DSP).unwrap();
     migrate_dsp(&db, &id, None).unwrap();
     verify_dsp_identity(&db, &id).unwrap();
-    assert_eq!(ids(&db), (1..=15).collect::<Vec<i64>>());
+    assert_eq!(ids(&db), (1..=17).collect::<Vec<i64>>());
     assert_eq!(dump(&db), recorded(Kind::DSP));
     assert_eq!(
         db.all("SELECT id,collection,enabled FROM collection_schedules", [])
@@ -959,11 +959,18 @@ fn owner_aliases_follow_the_tenants_selected_migration_declarations() {
         migration_aliases: &["next_shared"],
         own_migrations: &[OwnMigrations {
             kind: Kind::DSP,
-            list: &[Migration {
-                id: 1,
-                name: "shared_note",
-                apply: Apply::Sql("CREATE TABLE shared_note(id TEXT);"),
-            }],
+            list: &[
+                Migration {
+                    id: 1,
+                    name: "shared_note",
+                    apply: Apply::Sql("CREATE TABLE shared_note(id TEXT);"),
+                },
+                Migration {
+                    id: 2,
+                    name: "shared_more",
+                    apply: Apply::Sql("CREATE TABLE shared_more(id TEXT);"),
+                },
+            ],
         }],
         ..feature("shared")
     };
@@ -972,11 +979,18 @@ fn owner_aliases_follow_the_tenants_selected_migration_declarations() {
         migration_aliases: &["dota_next_note"],
         own_migrations: &[OwnMigrations {
             kind: Kind::DSP,
-            list: &[Migration {
-                id: 1,
-                name: "custom_note",
-                apply: Apply::Sql("CREATE TABLE custom_note(id TEXT);"),
-            }],
+            list: &[
+                Migration {
+                    id: 1,
+                    name: "custom_note",
+                    apply: Apply::Sql("CREATE TABLE custom_note(id TEXT);"),
+                },
+                Migration {
+                    id: 2,
+                    name: "custom_more",
+                    apply: Apply::Sql("CREATE TABLE custom_more(id TEXT);"),
+                },
+            ],
         }],
         ..feature("dota_note")
     };
@@ -999,9 +1013,15 @@ fn owner_aliases_follow_the_tenants_selected_migration_declarations() {
         if code == Some("dota") {
             db.exec("CREATE TABLE custom_note(id TEXT)", []).unwrap();
         }
-        let before = db
-            .all("SELECT * FROM owner_migrations ORDER BY owner", [])
-            .unwrap();
+        // Each owner's first step is recorded under its other name; its second is still to run.
+        let first = |db: &Db| {
+            db.all(
+                "SELECT * FROM owner_migrations WHERE id=1 ORDER BY owner",
+                [],
+            )
+            .unwrap()
+        };
+        let before = first(&db);
         run(
             &db,
             "dsp",
@@ -1009,11 +1029,29 @@ fn owner_aliases_follow_the_tenants_selected_migration_declarations() {
             &registry.owned_migrations_for(Kind::DSP, code),
         )
         .unwrap();
-        assert_eq!(db.has_table("custom_note").unwrap(), code == Some("dota"));
+        // The shared owner's second step runs in every tenant, the custom one's only in its own,
+        // and neither runs a first step again.
+        let own = code == Some("dota");
+        assert!(db.has_table("shared_more").unwrap());
+        assert_eq!(db.has_table("custom_more").unwrap(), own);
+        assert_eq!(db.has_table("custom_note").unwrap(), own);
+        assert_eq!(first(&db), before);
+        let second: Vec<_> = db
+            .all(
+                "SELECT owner FROM owner_migrations WHERE id=2 ORDER BY owner",
+                [],
+            )
+            .unwrap()
+            .iter()
+            .map(|row| row["owner"].as_str().unwrap().to_owned())
+            .collect();
         assert_eq!(
-            db.all("SELECT * FROM owner_migrations ORDER BY owner", [])
-                .unwrap(),
-            before
+            second,
+            if own {
+                vec!["dota_note", "shared"]
+            } else {
+                vec!["shared"]
+            }
         );
     }
 }

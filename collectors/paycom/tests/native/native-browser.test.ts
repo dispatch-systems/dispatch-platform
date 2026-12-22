@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { paycomFixture, credentials } from '../support/browseros-paycom-fixture.js';
+import { jobEnded, jobSucceeded } from '../../../../core/collection/tests/support/collect.js';
 import { until } from '../../../../core/shell/tests/support/support.js';
 
 test(
@@ -22,17 +23,8 @@ test(
     const run = async (requestId: string, status: string) => {
       const queued = await owner.post('/api/dsp/jobs', { requestId });
       assert.equal(queued.status, 202, queued.body);
-      let job: any;
-      await until(async () => {
-        job = (await owner.read('/api/dsp/jobs')).find(
-          (j: { id: string }) => j.id === queued.value.id,
-        );
-        if (['succeeded', 'failed', 'cancelled'].includes(job.status)) {
-          assert.equal(job.status, status, JSON.stringify(job));
-          return true;
-        }
-        return false;
-      }, 60000);
+      const job = await jobEnded(owner, '/api/dsp/jobs', queued.value.id, 60000);
+      assert.equal(job.status, status, JSON.stringify(job));
       return job;
     };
     const first = await run('complete', 'succeeded');
@@ -100,14 +92,7 @@ test(
           first.id,
         ),
     );
-    await until(async () => {
-      const job = (await owner.read('/api/dsp/jobs')).find(
-        (job: { id: string }) => job.id === fullId,
-      );
-      if (!['succeeded', 'failed', 'cancelled'].includes(job.status)) return false;
-      assert.equal(job.status, 'succeeded', JSON.stringify(job));
-      return true;
-    }, 60000);
+    await jobSucceeded(owner, '/api/dsp/jobs', fullId, 60000);
     assert.equal(publication(), id, 'historical collection preserves the current roster');
     const retained = f.collector(north.id, (db) =>
       db
@@ -200,15 +185,8 @@ test(
     const run = async (requestId: string, expected: string) => {
       const queued = await owner.post('/api/dsp/jobs', { requestId });
       assert.equal(queued.status, 202, queued.body);
-      let job: any;
-      await until(async () => {
-        job = (await owner.read('/api/dsp/jobs')).find(
-          (j: { id: string }) => j.id === queued.value.id,
-        );
-        if (!['succeeded', 'failed', 'cancelled'].includes(job.status)) return false;
-        assert.equal(job.status, expected, JSON.stringify(job));
-        return true;
-      }, 60000);
+      const job = await jobEnded(owner, '/api/dsp/jobs', queued.value.id, 60000);
+      assert.equal(job.status, expected, JSON.stringify(job));
       await until(async () => (await owner.read('/api/platform/health')).browsers.active === 0);
       return job;
     };

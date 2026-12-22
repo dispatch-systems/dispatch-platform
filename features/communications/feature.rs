@@ -60,227 +60,273 @@ pub const FEATURE: Feature = Feature {
     ],
     routes: api::routes::routes,
     domains: &[backend::storage::DOMAIN],
-    tables: &[(
-        "dsp",
-        &[
-            "communications_conversations",
-            "communications_messages",
-            "communications_files",
-            "communications_changes",
-            "communications_groups",
-            "communications_group_people",
-            "communications_group_messages",
-            "communications_deliveries",
-            "communications_group_uploads",
-            "communications_replies",
-            "communications_text_conversations",
-            "communications_contacts",
-            "communications_blocked",
-            "communications_line_contacts",
-            "communications_line_blocked",
-            "communications_refiling",
-            "communications_live_days",
-            "phones_devices",
-            "phones_pairings",
-            "phones_texts",
-            "phones_attempts",
-            "phones_files",
-            "phones_change",
-            "phones_contacts",
-            "communications_push",
-            "communications_line_push",
-            "communications_origin_state",
-            "communications_origin_control",
-            "communications_origin_builds",
-            "communications_slack_origins",
-            "communications_text_origins",
-        ],
-    )],
+    tables: &[
+        ("platform", &["communications_audit_receipts"]),
+        (
+            "dsp",
+            &[
+                "communications_conversations",
+                "communications_messages",
+                "communications_files",
+                "communications_changes",
+                "communications_groups",
+                "communications_group_people",
+                "communications_group_messages",
+                "communications_deliveries",
+                "communications_group_uploads",
+                "communications_replies",
+                "communications_text_conversations",
+                "communications_contacts",
+                "communications_blocked",
+                "communications_line_contacts",
+                "communications_line_blocked",
+                "communications_refiling",
+                "communications_live_days",
+                "phones_devices",
+                "phones_sms_pauses",
+                "phones_pairings",
+                "phones_texts",
+                "phones_attempts",
+                "phones_files",
+                "phones_change",
+                "phones_contacts",
+                "communications_automated_texts",
+                "communications_automated_chat",
+                "communications_push",
+                "communications_line_push",
+                "communications_origin_state",
+                "communications_origin_control",
+                "communications_origin_builds",
+                "communications_slack_origins",
+                "communications_text_origins",
+            ],
+        ),
+    ],
     settings_keys: &[backend::quick_replies::KEPT],
     migration_aliases: &["dispatch_phone"],
-    own_migrations: &[OwnMigrations {
-        kind: Kind::DSP,
-        list: &[
-            Migration {
+    own_migrations: &[
+        OwnMigrations {
+            kind: Kind::PLATFORM,
+            list: &[Migration {
                 id: 1,
-                name: "communications",
-                apply: Sql(include_str!("migrations/dsp/0001_communications.sql")),
-            },
-            Migration {
-                id: 2,
-                name: "communications_groups",
+                name: "communications_audit_receipts",
                 apply: Sql(include_str!(
-                    "migrations/dsp/0002_communications_groups.sql"
+                    "migrations/platform/0001_communications_audit_receipts.sql"
                 )),
-            },
-            Migration {
-                id: 3,
-                name: "communications_grouped",
-                apply: Code(backend::storage::add_groups),
-            },
-            Migration {
-                id: 4,
-                name: "communications_texts",
-                apply: Sql(include_str!("migrations/dsp/0004_communications_texts.sql")),
-            },
-            Migration {
-                id: 5,
-                name: "communications_picked",
-                apply: Sql(include_str!(
-                    "migrations/dsp/0005_communications_picked.sql"
-                )),
-            },
-            Migration {
-                id: 6,
-                name: "communications_texts_done",
-                apply: Code(backend::texts::storage::add_text_done),
-            },
-            // The phones' tables, adopted from Phones as its migrations 1 and 2 made them: on a
-            // database they ran in, each finds what it makes there already.
-            Migration {
-                id: 7,
-                name: "phones",
-                apply: Sql(include_str!("migrations/dsp/0007_phones.sql")),
-            },
-            Migration {
-                id: 8,
-                name: "phones_pairing_ids",
-                apply: Code(backend::phone::storage::add_pairing_ids),
-            },
-            // Each text filed on the phone side's row of it, as its copy had it filed.
-            Migration {
-                id: 9,
-                name: "phones_texts_filed",
-                apply: Code(backend::texts::storage::add_filing),
-            },
-            // The copy of each text filed that migration 9 took the filing from, and how far it
-            // had read, dropped.
-            Migration {
-                id: 10,
-                name: "communications_texts_dropped",
-                apply: Sql(include_str!(
-                    "migrations/dsp/0010_communications_texts_dropped.sql"
-                )),
-            },
-            Migration {
-                id: 11,
-                name: "phones_app_version_codes",
-                apply: Code(backend::phone::storage::add_app_version_codes),
-            },
-            // Each earlier attempt at a text, by the phone it was given to, as Retry may move a
-            // text to another phone.
-            Migration {
-                id: 12,
-                name: "phones_attempts",
-                apply: Sql(include_str!("migrations/dsp/0012_phones_attempts.sql")),
-            },
-            // How far within its millisecond each conversation's latest Done covered.
-            Migration {
-                id: 13,
-                name: "communications_done_places",
-                apply: Code(backend::storage::add_done_places),
-            },
-            // How each phone last said it stands, with each wait on its outbox.
-            Migration {
-                id: 14,
-                name: "phones_health",
-                apply: Code(backend::phone::storage::add_health),
-            },
-            // Each answer noted before it goes to Slack.
-            Migration {
-                id: 15,
-                name: "communications_replies",
-                apply: Sql(include_str!(
-                    "migrations/dsp/0015_communications_replies.sql"
-                )),
-            },
-            // Videos a phone keeps until someone plays them, with a picture of each one's first
-            // frame.
-            Migration {
-                id: 16,
-                name: "phones_files_on_phone",
-                apply: Code(backend::phone::storage::add_on_phone),
-            },
-            // The days still to file again, when each live day ended, and since when each text
-            // waiting to be filed couldn't be placed.
-            Migration {
-                id: 17,
-                name: "communications_days",
-                apply: Code(backend::texts::storage::add_days),
-            },
-            // Each browser a member is told of new messages in, with Dispatch closed.
-            Migration {
-                id: 18,
-                name: "communications_push",
-                apply: Sql(include_str!("migrations/dsp/0018_communications_push.sql")),
-            },
-            // The GIF of KLIPY's a message carries, by its KLIPY addresses.
-            Migration {
-                id: 19,
-                name: "communications_gifs",
-                apply: Code(backend::gifs::add_gifs),
-            },
-            Migration {
-                id: 20,
-                name: "communications_incoming_indexes",
-                apply: Sql(include_str!(
-                    "migrations/dsp/0020_communications_incoming_indexes.sql"
-                )),
-            },
-            Migration {
-                id: 21,
-                name: "communications_outgoing_indexes",
-                apply: Sql(include_str!(
-                    "migrations/dsp/0021_communications_outgoing_indexes.sql"
-                )),
-            },
-            Migration {
-                id: 22,
-                name: "communications_origins",
-                apply: Sql(include_str!(
-                    "migrations/dsp/0022_communications_origins.sql"
-                )),
-            },
-            // The line each phone serves, and each code pairs a phone to: Dispatch Phone's own, or
-            // another feature's.
-            Migration {
-                id: 23,
-                name: "phones_lines",
-                apply: Code(backend::phone::storage::add_lines),
-            },
-            // Each line's texting its own: its conversations, the names it saved and the numbers
-            // it blocked, the changes its pages wait on, and the browsers told of its messages.
-            Migration {
-                id: 24,
-                name: "communications_lines",
-                apply: Code(backend::texts::storage::add_lines),
-            },
-            // The drivers picked for work phones, dropped with Pick driver.
-            Migration {
-                id: 25,
-                name: "communications_picked_dropped",
-                apply: Sql(include_str!(
-                    "migrations/dsp/0025_communications_picked_dropped.sql"
-                )),
-            },
-            // Each day with texts under a work phone nobody had, filed again, so a number someone in
-            // Driver Match has moves to its own conversation.
-            Migration {
-                id: 26,
-                name: "communications_work_phones_refiled",
-                apply: Sql(include_str!(
-                    "migrations/dsp/0026_communications_work_phones_refiled.sql"
-                )),
-            },
-            // Each phone's contacts, for a line that keeps its contacts on its phones, and the
-            // names saved for it to save.
-            Migration {
-                id: 27,
-                name: "phones_contacts",
-                apply: Sql(include_str!("migrations/dsp/0027_phones_contacts.sql")),
-            },
-        ],
-    }],
+            }],
+        },
+        OwnMigrations {
+            kind: Kind::DSP,
+            list: &[
+                Migration {
+                    id: 1,
+                    name: "communications",
+                    apply: Sql(include_str!("migrations/dsp/0001_communications.sql")),
+                },
+                Migration {
+                    id: 2,
+                    name: "communications_groups",
+                    apply: Sql(include_str!(
+                        "migrations/dsp/0002_communications_groups.sql"
+                    )),
+                },
+                Migration {
+                    id: 3,
+                    name: "communications_grouped",
+                    apply: Code(backend::storage::add_groups),
+                },
+                Migration {
+                    id: 4,
+                    name: "communications_texts",
+                    apply: Sql(include_str!("migrations/dsp/0004_communications_texts.sql")),
+                },
+                Migration {
+                    id: 5,
+                    name: "communications_picked",
+                    apply: Sql(include_str!(
+                        "migrations/dsp/0005_communications_picked.sql"
+                    )),
+                },
+                Migration {
+                    id: 6,
+                    name: "communications_texts_done",
+                    apply: Code(backend::texts::storage::add_text_done),
+                },
+                // The phones' tables, adopted from Phones as its migrations 1 and 2 made them: on a
+                // database they ran in, each finds what it makes there already.
+                Migration {
+                    id: 7,
+                    name: "phones",
+                    apply: Sql(include_str!("migrations/dsp/0007_phones.sql")),
+                },
+                Migration {
+                    id: 8,
+                    name: "phones_pairing_ids",
+                    apply: Code(backend::phone::storage::add_pairing_ids),
+                },
+                // Each text filed on the phone side's row of it, as its copy had it filed.
+                Migration {
+                    id: 9,
+                    name: "phones_texts_filed",
+                    apply: Code(backend::texts::storage::add_filing),
+                },
+                // The copy of each text filed that migration 9 took the filing from, and how far it
+                // had read, dropped.
+                Migration {
+                    id: 10,
+                    name: "communications_texts_dropped",
+                    apply: Sql(include_str!(
+                        "migrations/dsp/0010_communications_texts_dropped.sql"
+                    )),
+                },
+                Migration {
+                    id: 11,
+                    name: "phones_app_version_codes",
+                    apply: Code(backend::phone::storage::add_app_version_codes),
+                },
+                // Each earlier attempt at a text, by the phone it was given to, as Retry may move a
+                // text to another phone.
+                Migration {
+                    id: 12,
+                    name: "phones_attempts",
+                    apply: Sql(include_str!("migrations/dsp/0012_phones_attempts.sql")),
+                },
+                // How far within its millisecond each conversation's latest Done covered.
+                Migration {
+                    id: 13,
+                    name: "communications_done_places",
+                    apply: Code(backend::storage::add_done_places),
+                },
+                // How each phone last said it stands, with each wait on its outbox.
+                Migration {
+                    id: 14,
+                    name: "phones_health",
+                    apply: Code(backend::phone::storage::add_health),
+                },
+                // Each answer noted before it goes to Slack.
+                Migration {
+                    id: 15,
+                    name: "communications_replies",
+                    apply: Sql(include_str!(
+                        "migrations/dsp/0015_communications_replies.sql"
+                    )),
+                },
+                // Videos a phone keeps until someone plays them, with a picture of each one's first
+                // frame.
+                Migration {
+                    id: 16,
+                    name: "phones_files_on_phone",
+                    apply: Code(backend::phone::storage::add_on_phone),
+                },
+                // The days still to file again, when each live day ended, and since when each text
+                // waiting to be filed couldn't be placed.
+                Migration {
+                    id: 17,
+                    name: "communications_days",
+                    apply: Code(backend::texts::storage::add_days),
+                },
+                // Each browser a member is told of new messages in, with Dispatch closed.
+                Migration {
+                    id: 18,
+                    name: "communications_push",
+                    apply: Sql(include_str!("migrations/dsp/0018_communications_push.sql")),
+                },
+                // The GIF of KLIPY's a message carries, by its KLIPY addresses.
+                Migration {
+                    id: 19,
+                    name: "communications_gifs",
+                    apply: Code(backend::gifs::add_gifs),
+                },
+                Migration {
+                    id: 20,
+                    name: "communications_incoming_indexes",
+                    apply: Sql(include_str!(
+                        "migrations/dsp/0020_communications_incoming_indexes.sql"
+                    )),
+                },
+                Migration {
+                    id: 21,
+                    name: "communications_outgoing_indexes",
+                    apply: Sql(include_str!(
+                        "migrations/dsp/0021_communications_outgoing_indexes.sql"
+                    )),
+                },
+                Migration {
+                    id: 22,
+                    name: "communications_origins",
+                    apply: Sql(include_str!(
+                        "migrations/dsp/0022_communications_origins.sql"
+                    )),
+                },
+                // The line each phone serves, and each code pairs a phone to: Dispatch Phone's own, or
+                // another feature's.
+                Migration {
+                    id: 23,
+                    name: "phones_lines",
+                    apply: Code(backend::phone::storage::add_lines),
+                },
+                // Each line's texting its own: its conversations, the names it saved and the numbers
+                // it blocked, the changes its pages wait on, and the browsers told of its messages.
+                Migration {
+                    id: 24,
+                    name: "communications_lines",
+                    apply: Code(backend::texts::storage::add_lines),
+                },
+                // The drivers picked for work phones, dropped with Pick driver.
+                Migration {
+                    id: 25,
+                    name: "communications_picked_dropped",
+                    apply: Sql(include_str!(
+                        "migrations/dsp/0025_communications_picked_dropped.sql"
+                    )),
+                },
+                // Each day with texts under a work phone nobody had, filed again, so a number someone in
+                // Driver Match has moves to its own conversation.
+                Migration {
+                    id: 26,
+                    name: "communications_work_phones_refiled",
+                    apply: Sql(include_str!(
+                        "migrations/dsp/0026_communications_work_phones_refiled.sql"
+                    )),
+                },
+                // Each phone's contacts, for a line that keeps its contacts on its phones, and the
+                // names saved for it to save.
+                Migration {
+                    id: 27,
+                    name: "phones_contacts",
+                    apply: Sql(include_str!("migrations/dsp/0027_phones_contacts.sql")),
+                },
+                // The texts automations ask for, each kept once by its key until a phone takes it,
+                // and the automation a text was sent for.
+                Migration {
+                    id: 28,
+                    name: "communications_automated_texts",
+                    apply: Code(backend::automated::add_automated),
+                },
+                // The videos asked for and those whose bytes came, found by when.
+                Migration {
+                    id: 29,
+                    name: "phones_files_live",
+                    apply: Sql(include_str!("migrations/dsp/0029_phones_files_live.sql")),
+                },
+                Migration {
+                    id: 30,
+                    name: "communications_automated_chat",
+                    apply: Code(backend::automated_chat::migrate),
+                },
+                Migration {
+                    id: 31,
+                    name: "communications_pending_audit",
+                    apply: Code(backend::audited::migrate),
+                },
+                Migration {
+                    id: 32,
+                    name: "phones_sms_pauses",
+                    apply: Sql(include_str!("migrations/dsp/0032_phones_sms_pauses.sql")),
+                },
+            ],
+        },
+    ],
     // Its dispatch phones are the DSP's own, managed on DSP Connections.
     dsp_connection: true,
     // The key pair its pushes to members' browsers are signed with (VAPID); how many megabytes
@@ -330,6 +376,7 @@ pub const FEATURE: Feature = Feature {
         backend::texts::filing::MAINTENANCE,
         backend::origins::backfill::MAINTENANCE,
         backend::phone::tidy::MAINTENANCE,
+        backend::automated::MAINTENANCE,
         backend::push::MAINTENANCE,
         backend::copies::MAINTENANCE,
         backend::copies::CACHE,
@@ -349,11 +396,19 @@ pub const FEATURE: Feature = Feature {
     // On from the start in every workspace, in place of Slack's answer that DSP Messaging is
     // unavailable.
     integrations: &[integrations::messages::INTEGRATION],
-    // What it holds in memory of a deleted DSP's group messages goes.
+    // Drop a deleted DSP's temporary receipts and cached group messages.
     deleting: Deleting {
+        forget: Some(backend::audited::forget),
         forgotten: Some(|_, dsp| backend::groups::send::forgotten(dsp)),
         ..Deleting::NONE
     },
+    // What it offers every other feature and agent tool, through its contract.
+    exposes: &[dispatch_core::expose!(
+        dyn dispatch_communications_contract::AutomatedTexts,
+        &backend::exposed::EXPOSED,
+        "automated_texts",
+        "Queues automated texts and private Slack messages once per key, paces delivery and reports each outcome.",
+    )],
     ..feature("communications")
 };
 

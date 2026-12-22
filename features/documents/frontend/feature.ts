@@ -68,16 +68,15 @@ export const feature: FrontendFeature = {
       id: 'google-account',
       section: 'personal',
       order: 10,
-      // The platform owner isn't one of the DSP's members, so has no account of their own here:
-      // only they are sent the DSP's roles, to look through one.
-      visible: (view) => can(view, 'documents.use') && !view?.roles,
+      // A platform owner isn't one of the DSP's members, so has no account of their own here.
+      visible: (view) => can(view, 'documents.use') && !view?.acting.platformOwner,
       reads: ['/api/dsp/documents'],
       load: loadCards,
-      render: ({ session, view }) =>
-        view && createElement(GoogleAccountCard, { view, email: session.user.email }),
+      render: ({ view }) =>
+        view && createElement(GoogleAccountCard, { view, email: view.acting.email }),
     },
   ],
-  // Its switch's icon on the DSPs page, and how its events read in the audit log.
+  // How its events read in the audit log.
   platformSlots: () => import('./platform-slots.js'),
   cache: {
     // Making, adding, renaming or trashing a file changes only the folders read.

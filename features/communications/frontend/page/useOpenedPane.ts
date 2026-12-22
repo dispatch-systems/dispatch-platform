@@ -88,9 +88,11 @@ export function useOpenedPane({
     );
   }, []);
   /** Shows what `next` names, and keeps it in the address: one pane at a time, opened from the
-   * list, as a step of the browser's history, and closed, by going back that step. */
+   * list, as a step of the browser's history, and closed, by going back that step. An address
+   * that has moved to another page, this one not yet gone, is that page's and stays as it is. */
   const opening = useCallback(
     (next: Opened) => {
+      if (parseHash(location.hash).page !== page) return adopt(next);
       const { conversation, group } = next.address;
       const query: Record<string, string> = conversation
         ? { open: conversation }
@@ -103,7 +105,7 @@ export function useOpenedPane({
       else replaceHashQuery(query);
       adopt(next);
     },
-    [adopt, phone, reading],
+    [adopt, phone, reading, page],
   );
   // The address moved, by Back or Forward, or a link to a conversation or a group, as a new
   // message's notification is: what it names opens here, and one pane at a time, with nothing

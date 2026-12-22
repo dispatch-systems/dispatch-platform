@@ -117,6 +117,21 @@ class ContactsTest {
     }
 
     @Test
+    fun tellsAgainAChangeOfThePhonesOwnThatDispatchDidntAnswer() = runTest {
+        contacts.heard(paired, outbox())
+        book.contacts = mapOf(SAM to "Sam")
+        server.enqueue(MockResponse.Builder().code(503).body("""{"error":"platform_busy"}""").build())
+        server.enqueue(ok())
+
+        // With no name to save and no change since, the next try alone tells it.
+        runCatching { contacts.sync(paired, KEY) }
+        contacts.sync(paired, KEY)
+        sent()
+        assertEquals("""{"changed":[{"number":"$SAM","name":"Sam"}]}""", sent().body?.utf8())
+        assertEquals(mapOf(SAM to "Sam"), told.all(PHONE))
+    }
+
+    @Test
     fun stopsOnceDispatchSaysItsLineKeepsNone() = runTest {
         contacts.heard(paired, outbox())
         book.contacts = mapOf(SAM to "Sam")

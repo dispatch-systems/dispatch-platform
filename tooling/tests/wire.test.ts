@@ -16,7 +16,7 @@ import {
 } from '../scaffold/wire.js';
 import { rustfmt } from '../scaffold/source-editing.js';
 
-// The MCP's wiring, from its tools: what `npm run contracts:generate` writes so that a tool
+// The MCP's wiring, from its tools: what `dispatchdev generate` writes so that a tool
 // needing a feature can use its crate, in builds that have it and no other.
 
 const features: Crate[] = [
@@ -180,7 +180,7 @@ test("the MCP brings each needed feature's crate, and what its tests install, on
 
 test("the app turns on the MCP's Cargo feature of each feature its tools need", () => {
   const marker =
-    '# Every feature: written from features/ by `npm run contracts:generate`, to the blank line.';
+    '# Every feature: written from features/ by `dispatchdev generate`, to the blank line.';
   const manifest = [
     '[features]',
     marker,

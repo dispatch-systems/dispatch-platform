@@ -102,17 +102,7 @@ pub(crate) fn dsp(store: &Store, id: &str) -> Result<()> {
             split(&data, old, into)?;
         }
         Ok(())
-    })?;
-    for feature in registry()
-        .features
-        .iter()
-        .filter(|f| f.belongs_to(owner.as_deref()))
-    {
-        if let Some(upgrade) = feature.upgrade_storage {
-            upgrade(store, id)?;
-        }
-    }
-    Ok(())
+    })
 }
 
 /// Makes each schedule of the retired name `old` one of the first collection of `into`, and a

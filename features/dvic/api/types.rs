@@ -5,20 +5,6 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/dvic/api/generated/"))]
 #[serde(rename_all = "camelCase")]
-pub struct DvicReport {
-    pub name: String,
-    pub week: String,
-    pub report_date: String,
-    pub row_count: usize,
-    pub short_count: usize,
-    pub min_date: Option<String>,
-    pub max_date: Option<String>,
-    pub checked_at: String,
-}
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(export_to = "features/dvic/api/generated/"))]
-#[serde(rename_all = "camelCase")]
 pub struct DvicWeek {
     pub week: String,
     pub checked_at: String,
@@ -40,10 +26,10 @@ pub struct DvicCoverage {
 #[serde(rename_all = "camelCase")]
 pub struct DvicStatus {
     pub station: String,
-    pub latest_week: String,
-    pub short_inspections: usize,
+    /// When a report week was last checked; none before the first.
+    pub checked: Option<String>,
+    /// Its checked weeks, newest first: a dashboard a release before reads `checked` from them.
     pub weeks: Vec<DvicWeek>,
-    pub reports: Vec<DvicReport>,
     /// Every stretch of days the checked reports cover, oldest first.
     pub covered: Vec<DvicCoverage>,
     pub jobs: Vec<PublicJob>,
@@ -69,10 +55,8 @@ pub struct DvicInspection {
     pub short_by_seconds: f64,
     pub source_report_date: String,
 }
-#[derive(Clone, Debug, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(export_to = "features/dvic/api/generated/"))]
-#[serde(rename_all = "camelCase")]
+/// A page of short inspections by their dates, for the contract's readers.
+#[derive(Clone, Debug)]
 pub struct DvicInspections {
     pub inspections: Vec<DvicInspection>,
     pub next_cursor: Option<String>,

@@ -221,7 +221,7 @@ async fn a_live_reader_never_takes_over_a_browser_a_member_opened() {
             .unwrap();
         let owner = server.member("owner@dispatch.test").await;
         let credentials = json!({"username":"fixture@example.test","password":password});
-        let save = Call::post("/api/dsp/connections/cortex/save", credentials).who(&owner);
+        let save = Call::post("/api/dsp/connections/cortex", credentials).who(&owner);
         let saved = server.send(save).await;
         assert_eq!(saved.status, 200, "{}", saved.body);
         let opened = server
@@ -292,7 +292,7 @@ async fn a_connections_revision_moves_on_with_its_credentials_and_is_none_while_
     let mut revisions = Vec::new();
     for username in ["first@example.test", "second@example.test"] {
         let credentials = json!({"username":username,"password":"fixture-password"});
-        let save = Call::post("/api/dsp/connections/cortex/save", credentials).who(&owner);
+        let save = Call::post("/api/dsp/connections/cortex", credentials).who(&owner);
         assert_eq!(server.send(save).await.status, 200);
         revisions.push(revision().await.unwrap().unwrap());
     }
@@ -451,23 +451,23 @@ async fn the_request_pipeline_checks_host_origin_content_type_and_size() {
             "accelerometer=(), camera=(), geolocation=(), gyroscope=(), microphone=(), payment=(), usb=(), publickey-credentials-create=(self), publickey-credentials-get=(self)"
         );
         assert_eq!(answer.header("cache-control"), "no-store");
-        // With what features' pages load from outside, as their `page_sources` declare it.
-        let outside = |loads| {
-            dispatch_core::manifest::registry()
-                .page_origins(loads)
-                .iter()
-                .map(|origin| format!(" {origin}"))
-                .collect::<String>()
+        // With what features' pages load from outside: KLIPY, where Communications' page
+        // searches for GIFs and shows them from, in a build that has Communications.
+        let (images, calls) = if cfg!(feature = "communications") {
+            (
+                " https://static.klipy.com https://static1.klipy.com https://static2.klipy.com",
+                " https://api.klipy.com",
+            )
+        } else {
+            ("", "")
         };
         assert_eq!(
             answer.header("content-security-policy"),
             format!(
                 "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' \
-                 'unsafe-inline'; img-src 'self' data: blob:{}; media-src 'self' blob:; \
-                 connect-src 'self' blob:{} ws:; font-src 'self'; \
-                 object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
-                outside(dispatch_core::manifest::Loads::Images),
-                outside(dispatch_core::manifest::Loads::Calls),
+                 'unsafe-inline'; img-src 'self' data: blob:{images}; media-src 'self' blob:; \
+                 connect-src 'self' blob:{calls} ws:; font-src 'self'; \
+                 object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
             )
         );
     }
@@ -948,14 +948,39 @@ async fn open_update_waits_reauthorize_after_the_session_expires() {
 }
 
 #[tokio::test]
-async fn remembered_sessions_have_a_fixed_seven_day_deadline() {
+async fn a_remembered_session_outlasts_a_restart() {
+    let server = Server::start().await;
+    let login = server
+        .send(Call::post(
+            "/api/auth/login",
+            json!({
+                "email":"owner@dispatch.test", "password":"Dispatch-demo-2026!", "rememberMe":true
+            }),
+        ))
+        .await;
+    assert_eq!(login.status, 200, "{}", login.body);
+    let (pair, _) = login.header("set-cookie").split_once(';').unwrap();
+    let who = Who {
+        cookie: pair.to_owned(),
+        csrf: String::new(),
+        view: None,
+        host: None,
+    };
+    // An update stops the server and starts the new one on the same data.
+    let server = server.restart().await;
+    let session = server.send(Call::get("/api/session").who(&who)).await;
+    assert_eq!(session.status, 200, "{}", session.body);
+}
+
+#[tokio::test]
+async fn remembered_sessions_have_a_fixed_fourteen_day_deadline() {
     let server = Server::start().await;
     for value in [json!("true"), json!(1), Value::Null] {
         server.expect(Call::post("/api/auth/login", json!({
             "email":"owner@dispatch.test", "password":"Dispatch-demo-2026!", "rememberMe":value
         })), 400, "invalid_input").await;
     }
-    for (remember, seconds) in [(false, 28800), (true, 604800)] {
+    for (remember, seconds) in [(false, 28800), (true, 1209600)] {
         let login = server.send(Call::post("/api/auth/login", json!({
             "email":"owner@dispatch.test", "password":"Dispatch-demo-2026!", "rememberMe":remember
         }))).await;

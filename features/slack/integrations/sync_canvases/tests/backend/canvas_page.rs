@@ -29,8 +29,10 @@ fn photo() -> Picture {
 
 #[test]
 fn a_canvas_names_its_pictures_and_mentions_once_each() {
-    assert_eq!(pictures(CANVAS), ["F0FIXPHOTO1"]);
-    assert_eq!(mentioned(CANVAS), ["U0FIXOWNER"]);
+    // The picture and the member, each there twice.
+    let twice = format!("{CANVAS}{CANVAS}");
+    assert_eq!(pictures(&twice), ["F0FIXPHOTO1"]);
+    assert_eq!(mentioned(&twice), ["U0FIXOWNER"]);
 }
 
 #[test]

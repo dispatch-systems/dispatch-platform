@@ -1,5 +1,5 @@
 // Generated from backend feature, collector and permission catalogs.
-// Run `npm run contracts:generate` after changing them.
+// Run `dispatchdev generate` after changing them.
 export const pages = [
   "home",
   "timecard",
@@ -12,13 +12,15 @@ export const pages = [
   "daily_performance",
   "documents",
   "communications",
+  "automations",
   "team",
   "settings",
   "slack",
   "vans",
   "live_route_data",
   "conduct",
-  "shifts"
+  "shifts",
+  "games"
 ] as const;
 export const subfeatures = [
   "timecard.daily",
@@ -44,6 +46,7 @@ export const features = [
   "daily_performance",
   "documents",
   "communications",
+  "automations",
   "team",
   "settings",
   "slack",
@@ -51,6 +54,7 @@ export const features = [
   "live_route_data",
   "conduct",
   "shifts",
+  "games",
   "timecard.daily",
   "timecard.meal_breaks",
   "timecard.employees",
@@ -199,6 +203,17 @@ export const featureCatalog = [
     "connects": true
   },
   {
+    "id": "automations",
+    "label": "Automations",
+    "permissions": [
+      "automations.view",
+      "automations.manage"
+    ],
+    "requires": [],
+    "kind": "page",
+    "place": 97
+  },
+  {
     "id": "team",
     "label": "Team & Roles",
     "permissions": [],
@@ -273,6 +288,16 @@ export const featureCatalog = [
     ],
     "kind": "page",
     "place": 180
+  },
+  {
+    "id": "games",
+    "label": "Games",
+    "permissions": [
+      "games.play"
+    ],
+    "requires": [],
+    "kind": "page",
+    "place": 190
   },
   {
     "id": "timecard.daily",
@@ -359,6 +384,8 @@ export const featureCatalog = [
   }
 ] as const;
 export const permissions = [
+  "automations.manage",
+  "automations.view",
   "collections.run",
   "communications.use",
   "conduct.manage",
@@ -373,6 +400,7 @@ export const permissions = [
   "dvic.collect",
   "dvic.manage",
   "dvic.view",
+  "games.play",
   "live_route_data.manage",
   "members.invite",
   "members.manage",
@@ -395,6 +423,8 @@ export const permissions = [
   "weekly_scorecard.view"
 ] as const;
 export const permissionLabels = {
+  "automations.manage": "Create and change automations",
+  "automations.view": "View Automations",
   "collections.run": "Run Collections",
   "communications.use": "Use Dispatch Phone",
   "conduct.manage": "Manage Conduct",
@@ -409,6 +439,7 @@ export const permissionLabels = {
   "dvic.collect": "Collect DVIC",
   "dvic.manage": "Manage DVIC",
   "dvic.view": "View DVIC",
+  "games.play": "Play Games",
   "live_route_data.manage": "Manage Live Route Data",
   "members.invite": "Invite Members",
   "members.manage": "Manage Members",
@@ -505,6 +536,13 @@ export const permissionGroups = [
     ]
   ],
   [
+    "Automations",
+    [
+      "automations.view",
+      "automations.manage"
+    ]
+  ],
+  [
     "Slack",
     [
       "slack.manage"
@@ -536,6 +574,12 @@ export const permissionGroups = [
     ]
   ],
   [
+    "Games",
+    [
+      "games.play"
+    ]
+  ],
+  [
     "Team",
     [
       "members.invite",
@@ -552,6 +596,9 @@ export const permissionGroups = [
   ]
 ] as const;
 export const impliedPermissions = {
+  "automations.manage": [
+    "automations.view"
+  ],
   "conduct.manage": [
     "conduct.use"
   ],

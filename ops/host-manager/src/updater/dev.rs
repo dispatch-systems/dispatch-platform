@@ -1,4 +1,4 @@
-use super::{Environment, Updater};
+use super::{BRANCH, Environment, Updater};
 use crate::{Result, artifact, io, management, releases, require};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -85,7 +85,7 @@ impl Updater<'_> {
     }
     pub(super) fn update_dev(&self) -> Result<()> {
         self.clean_checkout()?;
-        let branch = self.tracked_branch()?;
+        let branch = BRANCH;
         let tracked = format!("origin/{branch}");
         self.git(&["fetch", "origin", branch])?;
         let head = self.git(&["rev-parse", &tracked])?;
@@ -93,7 +93,9 @@ impl Updater<'_> {
         if head == current {
             return Ok(());
         }
-        let current_manifest = artifact::verify(&self.active, Some(&current))?;
+        // Its manifest alone, for the status to name: hashing the runtime's files at every check
+        // that waits cost more than the rest of the check, and activation verifies them anyway.
+        let current_manifest = artifact::manifest(&self.active)?;
         let waiting = |run: &Value| {
             self.status(
                 if run["status"] == "completed" {

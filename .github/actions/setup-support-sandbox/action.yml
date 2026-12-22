@@ -1,9 +1,16 @@
 name: Support execution sandbox
 description: Install Bubblewrap and verify its isolated namespace support.
+inputs:
+  needed:
+    description: >-
+      Whether the job runs what needs the sandbox. A job that starts it in the background waits
+      for it with no condition, so one that may skip its tests says so here.
+    default: 'true'
 runs:
   using: composite
   steps:
     - name: Install the support execution sandbox
+      if: inputs.needed == 'true'
       shell: bash
       run: |
         bash tooling/ci/install-packages.sh --no-install-recommends apparmor bubblewrap

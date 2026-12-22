@@ -4,8 +4,10 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
+import { jobSucceeded } from '../../../../core/collection/tests/support/collect.js';
 import { fixture, until } from '../../../../core/shell/tests/support/support.js';
 import { fileContainsAny } from '../../../../core/shell/tests/support/files.js';
+import { connectCortex } from '../support/connect.js';
 
 // What only the collected rows carry, so any copy of them outside the databases shows.
 const MARKERS = ['TBA-SCORECARD-MARKER-1', 'WeeklyScorecard Marker Driver', 'QUALITY-MARKER-NOTE'];
@@ -286,25 +288,7 @@ test(
     });
     t.after(f.close);
     const owner = await f.client();
-    const dsp = owner.session.dsps.find((d: any) => d.name === 'Northline Logistics');
-    await owner.select(dsp.id);
-    assert.equal(
-      (
-        await owner.post('/api/dsp/profile', {
-          name: 'Northline Logistics',
-          abbreviation: 'NLL',
-          stationCode: 'TST1',
-          timezone: 'America/Los_Angeles',
-        })
-      ).status,
-      200,
-    );
-    await owner.select(dsp.id);
-    const saved = await owner.post('/api/dsp/connections/cortex', {
-      username: 'fixture@example.test',
-      password: 'fixture-password',
-    });
-    assert.equal(saved.value.status, 'ready', saved.body);
+    const dsp = await connectCortex(owner, 'America/Los_Angeles');
     const job = async (id: string) =>
       (await owner.read('/api/dsp/weekly-scorecard/jobs')).find((j: any) => j.id === id);
     const collect = async (requestId: string, week: string) => {
@@ -472,14 +456,7 @@ test(
       });
       assert.equal(daily.status, 202, daily.body);
       const id = daily.value[0].id;
-      let finished: any;
-      await until(async () => {
-        finished = (await owner.read('/api/dsp/daily-performance/jobs')).find(
-          (job: any) => job.id === id,
-        );
-        assert.notEqual(finished.status, 'failed', JSON.stringify(finished));
-        return finished.status === 'succeeded';
-      }, 120000);
+      const finished = await jobSucceeded(owner, '/api/dsp/daily-performance/jobs', id, 120000);
       assert.equal(
         finished.metrics.at(-1).savedSession,
         date === '2026-10-03' ? 'refused' : 'browserless',
@@ -509,13 +486,7 @@ test(
     });
     assert.equal(range.status, 202, range.body);
     assert.equal(range.value.length, 1);
-    await until(async () => {
-      const current = (await owner.read('/api/dsp/daily-performance/jobs')).find(
-        (job: any) => job.id === range.value[0].id,
-      );
-      assert.notEqual(current.status, 'failed', JSON.stringify(current));
-      return current.status === 'succeeded';
-    }, 120000);
+    await jobSucceeded(owner, '/api/dsp/daily-performance/jobs', range.value[0].id, 120000);
     const ranged = requests.filter((url) => /^2026-10-0[5-7]$/.test(url.searchParams.get('to')!));
     assert.equal(ranged.length, 22);
     assert.ok(
