@@ -92,6 +92,12 @@ export default function Playing({
       () => undefined,
     );
   }, [fresh, game.id, introduced]);
+  // Every game reads its day first. Asked for here, that doesn't wait for the game's own page.
+  const day = useRef<Promise<unknown>>(undefined);
+  useEffect(() => {
+    day.current = callGame(game.id, 'today');
+    day.current.catch(() => undefined);
+  }, [game.id]);
   const heard = useCallback(
     (message: unknown, answer: (message: unknown) => void) => {
       if (message && typeof message === 'object') {
@@ -118,8 +124,10 @@ export default function Playing({
       }
       if (!isGameCall(message)) return;
       const { call } = message;
+      const first = message.path === 'today' ? day.current : undefined;
+      day.current = undefined;
       // A board read may also confirm a write whose response was lost.
-      callGame(game.id, message.path, message.body).then(
+      (first ?? callGame(game.id, message.path, message.body)).then(
         (value) => {
           setRevision((before) => before + 1);
           answer({ call, value });
