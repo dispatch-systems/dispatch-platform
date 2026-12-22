@@ -129,7 +129,7 @@ test('coming back to an automation edits it as it is saved now, not as the list 
   const schedule = page.getByRole('button', { name: /^Schedule/ });
   await expect(schedule).toContainText('Every day');
   await expect(schedule).not.toContainText('Includes backups');
-  await page.getByRole('link', { name: 'Home', exact: true }).click();
+  await page.getByRole('link', { name: 'Home Page', exact: true }).click();
   await expect(schedule).toHaveCount(0);
 
   // Another manager adds the backups meanwhile, and the list kept is no longer fresh.
