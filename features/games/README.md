@@ -251,9 +251,10 @@ until midnight Pacific.
   `POST pin` takes a pin's place, with the day and turn it was placed on to reject a stale board.
   Where a city is, and the points, only come back once its pin is kept. `GET leaderboard` takes
   the same period and scope as Wordy's.
-- `backend/pin_city/cities.txt` has the lower 48's cities of 100,000 people or more, a line each:
-  name, state, latitude and longitude, then `shared` when another place of 40,000 or more has
-  the name, which is then asked for with its state. Who lives where is the Census Bureau's 2024
+- `backend/pin_city/cities.txt` has the lower 48's cities of 100,000 people or more, without
+  those within 20 miles of a bigger one, a line each: name, state, latitude and longitude, then
+  `shared` when another place of 40,000 or more has the name, which is then asked for with its
+  state. Who lives where is the Census Bureau's 2024
   estimate, and where a city is the Geological Survey's Geographic Names, both in the public
   domain.
 - The day's first opener has its five chosen at random from those asked for least, so none comes
