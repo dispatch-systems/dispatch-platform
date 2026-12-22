@@ -53,7 +53,7 @@ export function DailyLeaderboard({
   game,
   revision,
 }: {
-  game: 'wordy' | 'huey' | 'vault' | 'categories' | 'slice';
+  game: 'wordy' | 'huey' | 'vault' | 'categories' | 'slice' | 'pin-city';
   revision: number;
 }) {
   const [period, setPeriod] = useState<(typeof periods)[number][0]>('today');

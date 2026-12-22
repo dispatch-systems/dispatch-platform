@@ -3,7 +3,7 @@
 use super::{
     categories,
     daily::{Game, Turn, day_before, today},
-    huey, slice, vault,
+    huey, pin_city, slice, vault,
     wordy::{EXHAUSTED, GUESSES, answer, points},
 };
 use dispatch_core::{Result, db::Store, foundation::crypto};
@@ -110,6 +110,22 @@ pub(crate) fn demo(db: &Store, dsp: &str, _timezone: &str) -> Result<()> {
                     yesterday: &yesterday,
                     before: &[],
                     after: &cuts,
+                    points: Some(total),
+                },
+            )?;
+            let (pins, total) =
+                pin_city::demo_play(db, day, roll(&format!("pin_city {player} {day}")))?;
+            Game::PinCity.keep_turn(
+                db,
+                &Turn {
+                    dsp,
+                    user: &user,
+                    name,
+                    ranked: true,
+                    day,
+                    yesterday: &yesterday,
+                    before: &[],
+                    after: &pins,
                     points: Some(total),
                 },
             )?;

@@ -1,0 +1,48 @@
+/* How to play, for games of five rounds: its steps, and what a day can come to. */
+.rounds-guide li {
+  position: relative;
+  margin: 20px 0 0 39px;
+}
+.rounds-guide li::before {
+  content: counter(list-item);
+  position: absolute;
+  left: -39px;
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  background: var(--selection);
+  color: var(--primary);
+  font-weight: 700;
+}
+.rounds-guide h3 {
+  font-size: 16px;
+  font-weight: 670;
+  line-height: 27px;
+  letter-spacing: -0.025em;
+}
+.rounds-guide p {
+  margin-top: 2px;
+  color: var(--muted-foreground);
+  text-wrap: pretty;
+}
+.rounds-guide .maximum {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 20px;
+  padding-top: 17px;
+  border-top: 1px solid var(--border);
+  font-weight: 550;
+}
+.rounds-guide .maximum span {
+  color: var(--muted-foreground);
+}
+.rounds-guide .maximum b {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 700;
+}

@@ -4,6 +4,7 @@ import { toClipboard } from '../../../../core/shell/frontend/runtime/clipboard.j
 import { Modal } from '../../../../core/shell/frontend/ui/index.js';
 import { drawCard, shareText } from '../frames/huey/share.js';
 import { drawCategories, categoryText } from '../frames/categories/share.js';
+import { drawPinCity, pinCityText } from '../frames/pin_city/share.js';
 import { drawSlice, sliceText } from '../frames/slice/share.js';
 import type { ValidatedShare } from './calls.js';
 
@@ -45,6 +46,12 @@ function cardOf(result: ImageResult) {
         name: 'Slice',
         text: sliceText(result.score),
         draw: (canvas: HTMLCanvasElement) => drawSlice(canvas, result.score),
+      };
+    case 'pin-city':
+      return {
+        name: 'Pin City',
+        text: pinCityText(result.score),
+        draw: (canvas: HTMLCanvasElement) => drawPinCity(canvas, result.score),
       };
     case 'categories':
       return {

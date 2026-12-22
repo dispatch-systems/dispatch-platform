@@ -1,3 +1,5 @@
+@import '../../game/guide.css';
+
 .huey-guide {
   container-type: inline-size;
   font-size: 14px;
@@ -78,34 +80,6 @@
   margin-bottom: 6px;
 }
 
-.huey-guide li {
-  position: relative;
-  margin: 20px 0 0 39px;
-}
-.huey-guide li::before {
-  content: counter(list-item);
-  position: absolute;
-  left: -39px;
-  display: grid;
-  place-items: center;
-  width: 27px;
-  height: 27px;
-  border-radius: 50%;
-  background: var(--selection);
-  color: var(--primary);
-  font-weight: 700;
-}
-.huey-guide h3 {
-  font-size: 16px;
-  line-height: 27px;
-  font-weight: 670;
-  letter-spacing: -0.025em;
-}
-.huey-guide p {
-  margin-top: 2px;
-  color: var(--muted-foreground);
-  text-wrap: pretty;
-}
 .huey-guide .match {
   margin: 13px 0 0 39px;
   display: grid;
@@ -142,23 +116,7 @@
   color: var(--muted-foreground);
 }
 .huey-guide .maximum {
-  margin-top: 20px;
-  padding-top: 17px;
-  border-top: 1px solid var(--border);
-  display: flex;
-  align-items: center;
-  justify-content: center;
   gap: clamp(5px, 2cqi, 12px);
-  font-weight: 550;
-}
-.huey-guide .maximum span {
-  color: var(--muted-foreground);
-}
-.huey-guide .maximum b {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-weight: 700;
 }
 
 @container (max-width: 370px) {

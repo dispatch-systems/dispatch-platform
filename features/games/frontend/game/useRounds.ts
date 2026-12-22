@@ -1,18 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Huey } from '../../../api/generated/Huey.js';
-import type { GameServer } from '../../game/index.js';
-import { useRollover } from '../../game/rollover.js';
+import type { GameServer } from './index.js';
+import { useRollover } from './rollover.js';
 
-type Palette = {
-  day?: Huey;
+type Rounds<Day> = {
+  day?: Day;
+  /** Whether the latest round still shows, before the next one. */
   revealed?: boolean;
   busy?: boolean;
   failed?: boolean;
   unsent?: boolean;
 };
 
-export function usePalette(server: GameServer) {
-  const [state, setState] = useState<Palette>({});
+/** A day of rounds the server scores, as it holds what each is scored against until then. */
+export function useRounds<Day extends { day: string; number: number; rounds: unknown[] }>(
+  server: GameServer,
+) {
+  const [state, setState] = useState<Rounds<Day>>({});
   const { day } = state;
   const revision = useRef(0);
   const sending = useRef(false);
@@ -27,14 +30,14 @@ export function usePalette(server: GameServer) {
     }
     const request = ++revision.current;
     try {
-      const saved = await server.read<Huey>('today');
+      const saved = await server.read<Day>('today');
       if (request !== revision.current) return;
       setState((before) => {
         const sameDay = before.day?.day === saved.day;
         const count = before.day?.rounds.length ?? 0;
         if (sameDay && count === saved.rounds.length)
           return { ...before, day: saved, failed: false };
-        // A lost reply can still have saved the guess. Show that comparison once.
+        // A lost reply can still have saved the guess. Show that round once.
         return {
           day: saved,
           revealed: sameDay && before.unsent && saved.rounds.length === count + 1,
@@ -63,20 +66,21 @@ export function usePalette(server: GameServer) {
     if (number) server.puzzle(number);
   }, [number, server]);
 
-  async function reveal(hex: string) {
+  /** Sends the round's guess to `path`, and shows how it did. */
+  async function reveal(path: string, guess: object) {
     if (!day || sending.current) return;
     sending.current = true;
     revision.current++;
     setState({ day, busy: true });
     try {
-      const saved = await server.send<Huey>('guess', {
+      const saved = await server.send<Day>(path, {
         day: day.day,
         turn: day.rounds.length,
-        hex,
+        ...guess,
       });
       setState({ day: saved, revealed: true });
     } catch {
-      // Never silently replay a guess. Keep the picker mounted until a read proves it advanced.
+      // Never silently replay a guess. Keep it on the page until a read proves it advanced.
       setState({ day, unsent: true });
       pending.current = true;
     } finally {
