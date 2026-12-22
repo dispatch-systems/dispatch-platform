@@ -117,7 +117,7 @@
 }
 @media (max-width: 700px) {
   .slice .round {
-    --board: min(100%, 100vh - 285px, 420px);
+    --board: min(100%, max(220px, 100vh - 285px), 420px);
     grid-template: 'progress' auto 'ask' auto 'board' auto 'foot' 190px / minmax(0, 1fr);
     width: 100%;
     max-width: 420px;

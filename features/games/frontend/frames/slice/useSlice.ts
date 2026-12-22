@@ -38,11 +38,11 @@ export function useSlice(server: GameServer) {
         const count = before.day?.rounds.length ?? 0;
         if (sameDay && count === saved.rounds.length)
           return { ...before, day: saved, failed: false };
-        // A lost reply can still have saved the cut. Show the one the server kept.
-        return {
-          day: saved,
-          revealed: sameDay && before.unsent && saved.rounds.length === count + 1,
-        };
+        // A lost reply can still have saved the cut. Show the one the server kept, unless
+        // it is this one and they have already gone on from it.
+        const kept = sameDay && before.unsent && saved.rounds.length === count + 1;
+        const same = String(saved.rounds.at(-1)?.line) === String(before.made?.line);
+        return { day: saved, revealed: kept && (before.revealed || !same) };
       });
     } catch {
       if (request === revision.current) setState((before) => ({ ...before, failed: true }));
@@ -82,7 +82,7 @@ export function useSlice(server: GameServer) {
       setState(({ revealed }) => ({ day: saved, revealed }));
     } catch {
       // Keep the cut to send again, unless a read shows that the server has it.
-      setState({ day, made: round, revealed: true, unsent: true });
+      setState((before) => ({ ...before, unsent: true }));
       pending.current = true;
     } finally {
       sending.current = false;

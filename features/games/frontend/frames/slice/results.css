@@ -71,7 +71,7 @@
     gap: 18px;
   }
   .slice .results .board {
-    width: min(74%, 100vh - 465px);
+    width: min(74%, max(200px, 100vh - 465px));
     margin-block: 0 8px;
   }
 }

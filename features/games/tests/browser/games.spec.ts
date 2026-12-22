@@ -898,12 +898,17 @@ test.describe('Slice', () => {
     await expect(game.getByText('Round 1')).toBeVisible();
     await expect(next).toBeHidden();
 
-    // The first request never arrives, and the second is kept but its answer is lost.
+    // The first request never arrives. The second is kept, but its answer is lost once they
+    // have gone on to the next shape.
     let posts = 0;
+    const wentOn = Promise.withResolvers<void>();
     await page.route(
       '**/slice/cut',
       async (route) => {
-        if (++posts === 2) expect((await route.fetch()).ok()).toBe(true);
+        if (++posts === 2) {
+          expect((await route.fetch()).ok()).toBe(true);
+          await wentOn.promise;
+        }
         await route.abort();
       },
       { times: 2 },
@@ -916,6 +921,7 @@ test.describe('Slice', () => {
     await expect(next).toBeVisible();
     await expect(game.getByRole('status')).toHaveText(points!);
     await next.click();
+    wentOn.resolve();
 
     await expect(game.getByText('Round 2')).toBeVisible();
     await touch('touchStart', 0.5, 0.02);
