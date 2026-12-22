@@ -762,7 +762,8 @@ test('a game keeps its name in the middle of the page, with its buttons in a men
 }) => {
   // The game with the most beside its name.
   await openCategories(page);
-  const name = page.getByRole('heading', { name: /^Categories/, level: 1 });
+  const name = page.getByRole('heading', { name: /^Categories #\d+$/, level: 1 });
+  await expect(name).toBeVisible();
   const frame = page.locator('iframe[title="Categories"]');
   const leaderboard = page.getByRole('button', { name: 'Leaderboard' });
   const middle = async (part: Locator) => {
@@ -774,10 +775,15 @@ test('a game keeps its name in the middle of the page, with its buttons in a men
     [1280, true],
     [1024, false],
     [390, false],
+    [320, false],
   ] as const) {
     await page.setViewportSize({ width, height: 844 });
     await expect(leaderboard).toBeVisible({ visible: beside });
     expect(Math.abs((await middle(name)) - (await middle(frame)))).toBeLessThan(1);
+    if (beside) continue;
+    await page.getByLabel('More', { exact: true }).click();
+    await expect(leaderboard).toBeVisible();
+    await page.keyboard.press('Escape');
   }
 });
 

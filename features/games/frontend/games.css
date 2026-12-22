@@ -104,6 +104,15 @@
     gap: 6px;
   }
 }
+/* The arrow alone leaves the longest name room in the middle. */
+@media (width < 380px) {
+  .games-back {
+    padding-inline: 13px;
+  }
+  .games-back span {
+    display: none;
+  }
+}
 .games-frame {
   flex: 1;
   width: 100%;

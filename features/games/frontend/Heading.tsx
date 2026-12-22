@@ -57,9 +57,9 @@ export function Heading({
   useCoversBar(true);
   return (
     <div className="games-heading">
-      <button type="button" className="games-back" onClick={close}>
+      <button type="button" className="games-back" aria-label="Games" onClick={close}>
         <ArrowLeft size={16} />
-        Games
+        <span>Games</span>
       </button>
       <h1>{title}</h1>
       {narrow ? (
