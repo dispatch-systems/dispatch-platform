@@ -130,7 +130,9 @@ async fn counts(server: &Server, who: &Who) -> Value {
 /// The name on `code`'s sheet.
 async fn sheet(server: &Server, who: &Who, code: &str) -> Value {
     let path = format!("/api/dsp/driver-match/people/{code}");
-    server.expect(Call::get(&path).who(who), 200, "").await["person"]["name"].clone()
+    let answer = server.send(Call::get(&path).who(who)).await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    answer.body["person"]["name"].clone()
 }
 fn rename(read: &mut Capture, n: usize, first: Value) {
     read.summaries["transporters"][n]["firstName"] = first.clone();
