@@ -172,7 +172,6 @@
 .settings-page {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--card-column)), 1fr));
-  align-items: start;
   gap: 24px;
 }
 .settings-page > * {
@@ -180,6 +179,7 @@
 }
 .settings-page > :is(.settings-section, :has(> .settings-section:only-child)) {
   grid-column: auto;
+  align-self: start;
 }
 
 /* A section a search result opened, pointed out for a few seconds, then let go of slowly. */
