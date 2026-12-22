@@ -77,6 +77,14 @@ test('Driver Match asks who might be listed twice and makes them one person', as
   const merging = page.getByRole('dialog', { name: 'Merge with Dmitri Volkov' });
   await merging.getByLabel('Search people').fill('riley');
   await expect(merging.getByRole('radio', { name: /^Riley Quinn/ })).toBeVisible();
+  // Whoever is chosen can be merged only while they are listed.
+  const merge = merging.getByRole('button', { name: 'Merge', exact: true });
+  await expect(merge).toBeDisabled();
+  await merging.getByRole('radio', { name: /^Riley Quinn/ }).check();
+  await expect(merge).toBeEnabled();
+  await merging.getByLabel('Search people').fill('collins');
+  await expect(merging.getByRole('radio', { name: /^Riley Quinn/ })).toHaveCount(0);
+  await expect(merge).toBeDisabled();
   await merging.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Close dialog' }).click();
   await show.getByRole('button', { name: /^All/ }).click();
