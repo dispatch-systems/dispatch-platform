@@ -145,6 +145,10 @@ export default function Playing({
         }
       >
         <div className="games-actions" data-game={game.id}>
+          <button type="button" className="games-back" aria-label="Games" onClick={close}>
+            <ArrowLeft size={16} />
+            {Statistics ? <span>Games</span> : 'Games'}
+          </button>
           {(game.id === 'wordy' || game.id === 'categories') && (
             <button
               type="button"
@@ -176,10 +180,6 @@ export default function Playing({
               <span>How to play</span>
             </button>
           )}
-          <button type="button" aria-label="Games" onClick={close}>
-            <ArrowLeft size={16} />
-            {Statistics ? <span>Games</span> : 'Games'}
-          </button>
         </div>
       </Header>
       <Frame

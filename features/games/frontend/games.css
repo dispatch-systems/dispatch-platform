@@ -29,6 +29,27 @@
   align-items: center;
   gap: 8px;
 }
+/* The way back to the library ends the row where the heading is the app's bar (layout.css).
+   On a wider screen it is a link above the title, in the page's own margin, so the game keeps
+   its height. */
+.games-back {
+  order: 1;
+}
+@media (width > 980px) {
+  .page-heading:has(.games-back) {
+    position: relative;
+  }
+  .games-actions .games-back {
+    position: absolute;
+    bottom: 100%;
+    left: 0;
+    min-height: 30px;
+    padding: 4px 0;
+    border: 0;
+    background: transparent;
+    color: var(--primary);
+  }
+}
 .games-frame {
   flex: 1;
   width: 100%;
