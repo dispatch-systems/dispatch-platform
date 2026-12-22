@@ -9,13 +9,13 @@ mod audit;
 pub(crate) mod codes;
 mod contacts;
 mod decisions;
-mod details;
+pub(crate) mod details;
 mod directory;
-mod gather;
+pub(crate) mod gather;
 pub(crate) mod maintenance;
 mod matching;
 mod names;
-mod overview;
+pub(crate) mod overview;
 mod pairs;
 mod person;
 mod phones;
@@ -26,7 +26,7 @@ mod sources;
 pub(crate) use audit::name_driver_events;
 pub(crate) use directory::Directory;
 
-use crate::api::types::{DriverMatch, GivenRole, IdLink, MatchCounts, PersonDetails};
+use crate::api::types::{DriverMatch, GivenRole, IdLink, PersonDetails};
 use dispatch_core::{
     Error, Result,
     accounts::Context,
@@ -34,8 +34,9 @@ use dispatch_core::{
     manifest::people::Source,
     server::cache::DataDomain,
 };
+use gather::Known;
 use sources::Key;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
 /// Driver codes, the decisions about them and the IDs they lead to: core's own domain, as
 /// every feature showing people reads them.
@@ -96,8 +97,6 @@ pub trait DriverMatchStore {
     fn write_pass(&self, dsp: &str, collected: Collected) -> Result<usize>;
     /// The Driver Match page: the questions waiting, then every person with a code.
     fn driver_match(&self, dsp: &str) -> Result<DriverMatch>;
-    /// How many questions wait, for the sidebar's count, without the roster.
-    fn match_counts(&self, dsp: &str) -> Result<MatchCounts>;
     fn person_details(&self, dsp: &str, code: &str) -> Result<PersonDetails>;
     fn merge_people(&self, c: &Context, code: &str, into: &str) -> Result<()>;
     fn split_off(&self, c: &Context, code: &str, source: Source, id: &str) -> Result<()>;
@@ -115,13 +114,10 @@ impl DriverMatchStore for Store {
         assign::write(self, dsp, collected, false)
     }
     fn driver_match(&self, dsp: &str) -> Result<DriverMatch> {
-        overview::driver_match(self, dsp)
-    }
-    fn match_counts(&self, dsp: &str) -> Result<MatchCounts> {
-        overview::counts(self, dsp)
+        overview::driver_match(self, dsp, &Known::read(self, dsp)?)
     }
     fn person_details(&self, dsp: &str, code: &str) -> Result<PersonDetails> {
-        details::details(self, dsp, code)
+        details::details(self, dsp, code, || Known::read(self, dsp).map(Arc::new))
     }
     fn merge_people(&self, c: &Context, code: &str, into: &str) -> Result<()> {
         decisions::merge(self, c, code, into)
