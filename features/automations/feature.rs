@@ -89,6 +89,7 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         RunRecipient,
         History,
         Run,
+        RunDetails,
         SentText,
         TextOutcome
     )

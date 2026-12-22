@@ -147,6 +147,10 @@ async fn at_its_time_the_schedule_is_read_again_then_everyone_on_tomorrow_is_ask
     assert_eq!((run.status.as_str(), written.len()), (READING, 0));
     assert_eq!(reads(&dsp), std::slice::from_ref(&run.id));
     assert!(texts(&dsp).is_empty());
+    // Until then nothing is owed, so a pass leaves every page its turn.
+    let of = dsp.clone();
+    let waiting = state.read(move |db| owed(db, &of, time + MINUTE)).await;
+    assert!(waiting.unwrap().reading.is_empty());
 
     // Read since, it's sent: to those on a published shift, each once by their earliest, backups
     // left out, and those with no number kept as that.
@@ -483,7 +487,7 @@ async fn a_pinned_number_tracks_the_sms_address_across_format_changes() {
             .read(move |db| {
                 let period = Period::of(tomorrow - 1.day(), Covers::Tomorrow);
                 let audience =
-                    audience::scheduled(db, &shared, &of, period, false, &Default::default())?
+                    audience::scheduled(db, &shared, &of, period, 0, false, &Default::default())?
                         .unwrap();
                 Ok(audience.people.into_iter().next().unwrap().sms)
             })

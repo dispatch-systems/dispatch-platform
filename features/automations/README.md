@@ -49,8 +49,8 @@ stay out of this run without changing future schedules.
   and test sends. A test also needs the chosen phone's
   `may_text` permission or `communications.use` for an active Slack member.
 - `GET /api/dsp/automations` returns templates, automations, connected phones and
-  workspaces. Under it, GET `/preview` reads the schedule, GET `/{id}/runs` reads
-  history. POST to the base creates, `/{id}/save` edits, `/{id}/delete` removes and
+  workspaces. Under it, GET `/preview` reads the schedule, GET `/{id}/runs` counts
+  how each run went and `/{id}/runs/{run}` lists one's messages. POST to the base creates, `/{id}/save` edits, `/{id}/delete` removes and
   `/test` queues a single test. Setup, tests and run results are audited. Test events
   record the channel without the sender or recipient address.
 - In each DSP database, `automations` keeps the template, settings, time, message

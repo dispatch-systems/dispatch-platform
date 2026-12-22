@@ -184,6 +184,8 @@ pub trait AutomationsStore {
     fn delete_automation(&self, dsp: &str, id: &str) -> Result<()>;
     /// The automation's run of `day`, if it had one.
     fn automation_run_on(&self, dsp: &str, automation: &str, day: &str) -> Result<Option<Run>>;
+    /// The automation's run `id`: refused as `not_found` when it has none.
+    fn automation_run(&self, dsp: &str, automation: &str, id: &str) -> Result<Run>;
     /// The automation's runs, the latest first, at most `most`.
     fn automation_runs(&self, dsp: &str, automation: &str, most: usize) -> Result<Vec<Run>>;
     /// Each automation's latest run.
@@ -291,6 +293,14 @@ impl AutomationsStore for Store {
             "SELECT * FROM automations_runs WHERE automation_id=? AND day=?",
             [automation, day],
         )
+    }
+    fn automation_run(&self, dsp: &str, automation: &str, id: &str) -> Result<Run> {
+        self.dsp(dsp)?
+            .one_as(
+                "SELECT * FROM automations_runs WHERE id=? AND automation_id=?",
+                [id, automation],
+            )?
+            .ok_or_else(|| Error::new("not_found", 404))
     }
     fn automation_runs(&self, dsp: &str, automation: &str, most: usize) -> Result<Vec<Run>> {
         self.dsp(dsp)?.query_as(
