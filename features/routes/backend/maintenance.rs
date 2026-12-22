@@ -59,12 +59,13 @@ fn clean(state: Arc<State>, expire: bool) -> Upkeep {
                     failed("routes_expiry_failed", &error);
                 }
             }
-            // A day of rows is a few dozen steps; the rest waits for the next minute.
+            // A day of rows is a few dozen steps; the rest waits for the next minute. No page
+            // waits for them, as none reads what is inactive.
             let mut selected = None;
             for _ in 0..200 {
                 let id = dsp.clone();
                 match state
-                    .run_bookkeeping(move |db| {
+                    .run_unpublished(dsp.clone(), move |db| {
                         let more = sweep_routes_step(db, &id, &mut selected)?;
                         Ok((more, selected))
                     })
