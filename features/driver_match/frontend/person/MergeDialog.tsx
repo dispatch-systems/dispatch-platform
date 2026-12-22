@@ -33,7 +33,8 @@ export function MergeDialog({
   const options = everyone
     .filter((other) => other.code !== person.code && found(searchTerms(other), query))
     .slice(0, 8);
-  const other = everyone.find((p) => p.code === chosen);
+  // Only someone listed can be merged: a search that hides who was chosen leaves no one to merge.
+  const other = options.find((p) => p.code === chosen);
   return (
     <Modal title={`Merge with ${person.name}`} onClose={onClose}>
       <SearchInput
