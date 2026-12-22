@@ -474,6 +474,12 @@ test.describe('on a touch screen', () => {
     await expect(frame).toBeFocused();
     await more.tap();
     await expect(frame).not.toBeFocused();
+    // Past its last item, too, the game isn't reached.
+    const last = page.getByRole('button', { name: 'High contrast' });
+    await last.focus();
+    await page.keyboard.press('Tab');
+    await expect(last).not.toBeFocused();
+    await expect(frame).not.toBeFocused();
     await page.keyboard.press('Escape');
     await expect(leaderboard).toBeHidden();
     await expect(frame).toBeFocused();

@@ -189,6 +189,7 @@ export default function Playing({
         path={gameFrame(game.id)}
         title={game.name}
         focused={!guided && !panel && !sharing && !menu}
+        inert={menu}
         heard={heard}
       />
       {Statistics && panel === 'statistics' && (

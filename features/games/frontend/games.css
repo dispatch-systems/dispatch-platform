@@ -73,8 +73,8 @@
   .games-menu [open] summary {
     background: var(--accent);
   }
-  /* A press on the game is its frame's, never the page's, so while the menu is open its button
-     lies over the whole window, under the menu, and any press closes it. */
+  /* While the menu is open its button lies over the whole window, under the menu, so any press
+     closes it, and one on the game does nothing more. */
   .games-menu [open] summary::before {
     content: '';
     position: fixed;
