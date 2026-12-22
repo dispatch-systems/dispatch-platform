@@ -1,4 +1,4 @@
-import type { Route } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import type { AutomationsOverview } from '../../api/index.js';
 import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
 
@@ -72,9 +72,8 @@ test('an automation is made from a template, and the list shows it switched on',
   await expect(page.getByRole('switch', { checked: true })).toHaveCount(0);
 });
 
-test('a switch put on and off again before the first is saved ends where it was last put', async ({
-  page,
-}) => {
+/** Opens the list and puts its switch on and off again, the answer to the first held until `answer`. */
+async function switchTwice(page: Page) {
   await login(page);
   await openDsp(page, 'Northline Logistics');
   await page.getByRole('link', { name: 'Automations', exact: true }).click();
@@ -97,11 +96,29 @@ test('a switch put on and off again before the first is saved ends where it was 
   await expect(shift).toBeChecked();
   await shift.click();
   await expect(shift).not.toBeChecked();
+  return { shift, steps, answer };
+}
+
+test('a switch put on and off again before the first is saved ends where it was last put', async ({
+  page,
+}) => {
+  const { shift, steps, answer } = await switchTwice(page);
   answer();
   await expect.poll(() => steps).toEqual(['on', 'on saved', 'off', 'off saved']);
   await expect(shift).not.toBeChecked();
   await page.reload();
   await expect(shift).not.toBeChecked();
+});
+
+test('a switch still waiting to be saved as its DSP is left is not sent', async ({ page }) => {
+  const { shift, steps, answer } = await switchTwice(page);
+  await page.getByRole('button', { name: 'Exit view' }).click();
+  await expect(shift).toHaveCount(0);
+  answer();
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Automations', exact: true }).click();
+  await expect(shift).toBeChecked();
+  expect(steps).toEqual(['on', 'on saved']);
 });
 
 test('an editor with changes asks before it is left, by its own Back or the browser’s', async ({

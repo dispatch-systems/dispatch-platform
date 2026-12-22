@@ -87,21 +87,24 @@ export const useRun = (id: string, run: string | undefined) =>
 
 export const addAutomation = (template: string, input: AutomationInput) =>
   call<Automation>(automationsUrl, { template, ...input });
-const changing = new Map<string, Promise<unknown>>();
+const changing = new Map<string, Promise<void>>();
 /**
  * Changes it, and shows it as it was saved wherever the DSP's automations are. Its changes go one
- * after another, so the last one asked for is the last saved and shown.
+ * after another, so the last one asked for is the last saved and shown; one still waiting when
+ * its DSP or account is left isn't sent.
  */
 function change(id: string, how: 'save' | 'switch', body: object) {
-  const changed = (changing.get(id) ?? Promise.resolve()).then(() => send(id, how, body));
+  const session = dataCache.session;
+  const changed = (changing.get(id) ?? Promise.resolve()).then(async () => {
+    if (session === dataCache.session) await send(session, id, how, body);
+  });
   changing.set(
     id,
     changed.catch(() => undefined),
   );
   return changed;
 }
-async function send(id: string, how: 'save' | 'switch', body: object) {
-  const session = dataCache.session;
+async function send(session: number, id: string, how: 'save' | 'switch', body: object) {
   const saved = await call<Automation>(`${automationsUrl}/${encodeURIComponent(id)}/${how}`, body);
   const held = dataCache.peek(automationsUrl).data as AutomationsOverview | undefined;
   if (held && session === dataCache.session)
@@ -109,7 +112,6 @@ async function send(id: string, how: 'save' | 'switch', body: object) {
       ...held,
       automations: held.automations.map((each) => (each.id === saved.id ? saved : each)),
     });
-  return saved;
 }
 export const saveAutomation = (id: string, input: AutomationInput) => change(id, 'save', input);
 /** Turns it on or off alone: the rest stays as saved, which a list shown from memory may be behind. */
