@@ -1,5 +1,9 @@
-use dispatch_core::{accounts::Auth, db::s, server::operations, testing};
-use dispatch_core::{accounts::Context, db::Store};
+use dispatch_core::{
+    accounts::{Auth, Context, api::types::PublicUser},
+    db::{Store, s},
+    server::operations,
+    testing,
+};
 
 /// A preview platform's first DSP, every feature on, and its owner playing.
 pub fn ready() -> (tempfile::TempDir, Store, Context) {
@@ -26,7 +30,10 @@ pub fn ready() -> (tempfile::TempDir, Store, Context) {
         .context(&auth, s(&bootstrap["dsp"], "id"), "games.play")
         .unwrap();
     // They play as one of the DSP's people.
-    c.acting.platform_owner = false;
+    c.acting = PublicUser {
+        platform_owner: false,
+        ..auth.user
+    };
     store.set_code(&c.dsp.id, "summit").unwrap();
     c.dsp = store.find_dsp(&c.dsp.id).unwrap();
     (root, store, c)
