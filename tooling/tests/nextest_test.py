@@ -21,6 +21,12 @@ def gateway(code):
     )
 
 
+def answer(data, length=None):
+    response = io.BytesIO(data)
+    response.headers = {"Content-Length": str(len(data) if length is None else length)}
+    return response
+
+
 class NextestDownloadTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -32,7 +38,7 @@ class NextestDownloadTests(unittest.TestCase):
 
     def test_recovers_from_gateway_failures_then_reuses_verified_archive(self):
         with patch("urllib.request.urlopen",
-                   side_effect=[gateway(504), gateway(502), io.BytesIO(self.data)]) as opened:
+                   side_effect=[gateway(504), gateway(502), answer(self.data)]) as opened:
             self.assertEqual(nextest.archive(self.pin, "linux_x64", self.folder), self.data)
             self.assertEqual(nextest.archive(self.pin, "linux_x64", self.folder), self.data)
         self.assertEqual(opened.call_count, 3)
@@ -42,9 +48,15 @@ class NextestDownloadTests(unittest.TestCase):
         cut.__enter__.return_value.read.side_effect = ConnectionResetError
         cut.__exit__.return_value = False
         with patch("urllib.request.urlopen",
-                   side_effect=[ConnectionResetError(), cut, io.BytesIO(self.data)]) as opened:
+                   side_effect=[ConnectionResetError(), cut, answer(self.data)]) as opened:
             self.assertEqual(nextest.archive(self.pin, "linux_x64", self.folder), self.data)
         self.assertEqual(opened.call_count, 3)
+
+    def test_recovers_from_an_answer_cut_short(self):
+        with patch("urllib.request.urlopen",
+                   side_effect=[answer(self.data[:9], len(self.data)), answer(self.data)]) as opened:
+            self.assertEqual(nextest.archive(self.pin, "linux_x64", self.folder), self.data)
+        self.assertEqual(opened.call_count, 2)
 
     def test_stops_after_three_gateway_failures_without_caching(self):
         with patch("urllib.request.urlopen",
@@ -68,7 +80,7 @@ class NextestDownloadTests(unittest.TestCase):
 
     def test_retry_does_not_accept_a_different_archive(self):
         with patch("urllib.request.urlopen",
-                   side_effect=[gateway(504), io.BytesIO(b"different archive")]) as opened:
+                   side_effect=[gateway(504), answer(b"different archive")]) as opened:
             with self.assertRaisesRegex(SystemExit, "archive checksum mismatch"):
                 nextest.archive(self.pin, "linux_x64", self.folder)
         self.assertEqual(opened.call_count, 2)
