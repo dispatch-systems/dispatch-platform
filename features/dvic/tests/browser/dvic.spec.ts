@@ -338,8 +338,16 @@ test('its schedule is set on Collectors: saved together, switched off, stale edi
   await expect(page.getByRole('button', { name: 'Sync now', exact: true })).toBeEnabled({
     timeout: 15000,
   });
-  // Signing out asks first too.
+  // Going forward asks first too, and so does signing out.
   await page.goForward();
+  await expect(page).toHaveURL(settings);
+  await draft();
+  await page.goForward();
+  await expect(ask).toBeVisible();
+  await expect(page).toHaveURL(settings);
+  await ask.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(page).toHaveURL(/\/dvic$/);
+  await page.goBack();
   await expect(page).toHaveURL(settings);
   await draft();
   await page.locator('.account-menu summary').click();
