@@ -13,7 +13,8 @@
   display: flex;
 }
 
-/* A person: their photo, or their initials. Its owner sizes and colors it. */
+/* A person: their photo, or their initials in the tone of their name (lib/avatar.ts). Its owner
+   sizes it. */
 .person-avatar {
   display: inline-flex;
   flex-shrink: 0;
@@ -21,6 +22,20 @@
   justify-content: center;
   overflow: hidden;
   border-radius: 50%;
+  color: var(--slate);
+  background: var(--slate-surface);
+}
+.person-avatar.tone-1 {
+  color: var(--sage);
+  background: var(--sage-surface);
+}
+.person-avatar.tone-2 {
+  color: var(--violet);
+  background: var(--violet-surface);
+}
+.person-avatar.tone-3 {
+  color: var(--steel);
+  background: var(--steel-surface);
 }
 .person-avatar img {
   width: 100%;

@@ -59,31 +59,11 @@
 }
 
 .documents-initials {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
   width: 26px;
   height: 26px;
   border-radius: 50%;
   font-size: 10px;
   font-weight: 600;
-}
-.documents-tone-slate {
-  color: var(--slate);
-  background: var(--slate-surface);
-}
-.documents-tone-sage {
-  color: var(--sage);
-  background: var(--sage-surface);
-}
-.documents-tone-violet {
-  color: var(--violet);
-  background: var(--violet-surface);
-}
-.documents-tone-steel {
-  color: var(--steel);
-  background: var(--steel-surface);
 }
 
 /* A drawing of a file's first page. */

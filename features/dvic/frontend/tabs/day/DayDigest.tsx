@@ -7,8 +7,8 @@ import {
   fleetLabel,
   inspectionBand,
   inspectionClock,
+  inspectionDriver,
   inspectionDuration as duration,
-  inspectionInitials,
   inspectionShortfall,
 } from '../../dvic.js';
 import {
@@ -17,6 +17,7 @@ import {
   Loading,
   Pagination,
 } from '../../../../../core/shell/frontend/ui/index.js';
+import { PersonAvatar } from '../../../../../core/shell/frontend/runtime/PersonAvatar.js';
 import { DurationBar } from '../../InspectionDetail.js';
 
 function VehicleGroup({
@@ -60,13 +61,11 @@ function VehicleGroup({
             data-band={inspectionBand(row)}
             key={row.id}
             onClick={() => onSelect(row)}
-            aria-label={`View ${row.driverName || row.driverId}, ${inspectionClock(row.startTime)}, ${duration(row.durationSeconds)}`}
+            aria-label={`View ${inspectionDriver(row)}, ${inspectionClock(row.startTime)}, ${duration(row.durationSeconds)}`}
           >
-            <span className="dvic-avatar" aria-hidden="true">
-              {inspectionInitials(row)}
-            </span>
+            <PersonAvatar name={inspectionDriver(row)} className="dvic-avatar" />
             <span className="dvic-driver">
-              <strong>{row.driverName || row.driverId}</strong>
+              <strong>{inspectionDriver(row)}</strong>
               <small>
                 {inspectionClock(row.startTime)} · {fleetLabel(row.fleetType)}
               </small>

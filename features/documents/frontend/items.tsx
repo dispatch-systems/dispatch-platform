@@ -148,19 +148,3 @@ export function editedLabels(timeZone: string, now = new Date()) {
   return { edited, inline: (at: string) => inline(edited(at)) };
 }
 const inline = (said: string) => (/^[A-Z][a-z]{2} \d/.test(said) ? said : said.toLowerCase());
-
-const TONES = ['slate', 'sage', 'violet', 'steel'] as const;
-/** Someone's initials, in a tone of their name, as the team's avatars are drawn. */
-export function Initials({ name }: { name: string }) {
-  const words = name.split(/\s+/).filter(Boolean);
-  const initials = words
-    .slice(0, 2)
-    .map((word) => word[0]!.toUpperCase())
-    .join('');
-  const tone = TONES[[...name].reduce((sum, char) => sum + char.charCodeAt(0), 0) % TONES.length];
-  return (
-    <span className={`documents-initials documents-tone-${tone}`} aria-hidden="true">
-      {initials || '?'}
-    </span>
-  );
-}

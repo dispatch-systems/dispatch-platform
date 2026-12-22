@@ -13,7 +13,6 @@ import {
   WidgetRow,
   WidgetValue,
   WidgetZero,
-  initials,
   widgetFit,
 } from '../../../../core/shell/frontend/ui/Widget.js';
 import { useMealComparison, usePaycomSettings } from '../../api/client.js';
@@ -112,7 +111,7 @@ function Late({
     <WidgetRow
       title={name}
       detail={detail && row.paycom?.department}
-      initials={detail ? initials(name) : undefined}
+      person={detail ? name : undefined}
     >
       {!brief && inDay && (
         <>

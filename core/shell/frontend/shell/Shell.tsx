@@ -21,6 +21,7 @@ import { useFocusTrap } from '../ui/useFocusTrap.js';
 import { dspHash, platformHash } from '../runtime/navigation.js';
 import { usePreference } from '../runtime/preferences.js';
 import { useBarCovered, useFillRequested } from '../runtime/fills.js';
+import { initials, personTone } from '../lib/avatar.js';
 import { sourceLink } from '../lib/source.js';
 import {
   accountActions,
@@ -445,10 +446,7 @@ export function Shell({
             label="Account menu"
             trigger={
               <>
-                <span className="avatar">
-                  {user.firstName[0]}
-                  {user.lastName[0]}
-                </span>
+                <span className={`person-avatar avatar ${personTone(name)}`}>{initials(name)}</span>
                 <span className="account-copy">
                   <strong>{name}</strong>
                   <span>

@@ -2,6 +2,7 @@ import { useDeferredValue, useMemo } from 'react';
 import { Ellipsis, RefreshCw } from 'lucide-react';
 import type { Membership, Role } from '../../../core/accounts/api/index.js';
 import { useUpdateState } from '../../../core/shell/frontend/runtime/navigation-state.js';
+import { PersonAvatar } from '../../../core/shell/frontend/runtime/PersonAvatar.js';
 import {
   Badge,
   ConfirmDialog,
@@ -62,13 +63,7 @@ export function MembersTab({
       value: (member) => member.name,
       cell: (member) => (
         <div className="member-identity">
-          <span className="avatar">
-            {member.name
-              .split(/\s+/)
-              .slice(0, 2)
-              .map((part) => part[0])
-              .join('')}
-          </span>
+          <PersonAvatar name={member.name} className="avatar" />
           <div>
             <strong>{member.name}</strong>
             <small>{member.email}</small>

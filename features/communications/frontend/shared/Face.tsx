@@ -1,7 +1,6 @@
 import { Phone, PhoneOff, Smartphone, Zap } from 'lucide-react';
 import type { Sender } from '../../api/index.js';
 import { PersonAvatar } from '../../../../core/shell/frontend/runtime/PersonAvatar.js';
-import { tone } from './format.js';
 import './face.css';
 
 /** Where someone is shown, which says how large. */
@@ -22,14 +21,7 @@ export function Face({
   photo?: string | null;
   size: Size;
 }) {
-  return (
-    <PersonAvatar
-      name={name}
-      code={code}
-      photo={photo}
-      className={`face face-${size} tone-${tone(name)}`}
-    />
-  );
+  return <PersonAvatar name={name} code={code} photo={photo} className={`face face-${size}`} />;
 }
 
 /** What a phone in a person's place marks: a number no one is known by, the DSP's own phone, which

@@ -86,13 +86,9 @@ export const bandLabel: Record<Band, string> = {
   low: 'Under 35% of minimum',
 };
 
-const initialsOf = (row: DvicInspection) =>
-  (row.driverName || row.driverId)
-    .split(' ')
-    .slice(0, 2)
-    .map((word) => word[0])
-    .join('');
-export const inspectionInitials = initialsOf;
+/** Who an inspection is of: their name, else their ID. */
+export const inspectionDriver = (row: Pick<DvicInspection, 'driverName' | 'driverId'>) =>
+  row.driverName || row.driverId;
 
 /** A driver short on a day: their shortest inspection, and how many short ones they had. */
 export type ShortDriver = { shortest: DvicInspection; count: number };

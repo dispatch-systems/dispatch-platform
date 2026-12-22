@@ -167,8 +167,6 @@ export function day(date: string, today: string) {
   }).format(new Date(`${date}T00:00:00Z`));
 }
 
-/** The same tone for a code everywhere it appears. */
-export const toneOf = (code: string) => [...code].reduce((sum, c) => sum + c.charCodeAt(0), 0) % 4;
 /** An ID as a message names it: a login by its name, any other by its source and shortened ID. */
 export const idText = (id: PersonId) =>
   optional(id.source)

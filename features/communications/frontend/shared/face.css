@@ -24,22 +24,6 @@
 .communications .face-profile {
   --face: var(--face-profile);
 }
-.communications .tone-violet {
-  color: var(--violet);
-  background: var(--violet-surface);
-}
-.communications .tone-sage {
-  color: var(--sage);
-  background: var(--sage-surface);
-}
-.communications .tone-slate {
-  color: var(--slate);
-  background: var(--slate-surface);
-}
-.communications .tone-steel {
-  color: var(--steel);
-  background: var(--steel-surface);
-}
 /* A phone in a person's place: a number no one is known by, or the DSP's own phone. */
 .communications .face-phone {
   display: inline-flex;

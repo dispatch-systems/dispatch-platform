@@ -52,7 +52,7 @@
   --warning-surface: #fff8eb;
   --warning-border: #eed5a7;
 
-  /* Identity tones for DSP avatars (DspAvatar.tsx): ink on surface */
+  /* Identity tones for DSP and person avatars (DspAvatar.tsx, PersonAvatar.tsx): ink on surface */
   --violet: #6553aa;
   --violet-surface: #f0edf9;
   --sage: #36765e;

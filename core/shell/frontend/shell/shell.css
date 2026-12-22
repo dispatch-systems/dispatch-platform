@@ -135,17 +135,10 @@
   color: var(--muted-foreground);
 }
 .avatar {
-  background: var(--muted);
   width: 34px;
   height: 34px;
-  color: var(--foreground);
-  border-radius: 50%;
-  flex-shrink: 0;
-  justify-content: center;
-  align-items: center;
   font-size: 12px;
   font-weight: 500;
-  display: inline-flex;
 }
 /* `--bar-height`: the app's bar on a narrow screen, and a page's heading in its place. */
 .main-area {

@@ -26,8 +26,8 @@ import {
   fleetLabel,
   inspectionBand,
   inspectionClock,
+  inspectionDriver,
   inspectionDuration as duration,
-  inspectionInitials,
   inspectionShare,
   inspectionWeekday,
   isCollected,
@@ -182,12 +182,12 @@ function Driver({
 }) {
   return (
     <WidgetRow
-      title={shortest.driverName || shortest.driverId}
+      title={inspectionDriver(shortest)}
       badge={count > 1 && `×${count}`}
       detail={
         detail && `${inspectionClock(shortest.startTime)} · ${fleetLabel(shortest.fleetType)}`
       }
-      initials={detail ? inspectionInitials(shortest) : undefined}
+      person={detail ? inspectionDriver(shortest) : undefined}
       tone={tones[inspectionBand(shortest)]}
     >
       {bar && <WidgetBar share={inspectionShare(shortest)} />}
