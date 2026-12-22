@@ -30,9 +30,6 @@ impl Game {
     }
 }
 
-/// How many players a leaderboard lists, beside the member asking.
-const LISTED: i64 = 50;
-
 /// A guess to keep: the player, their day before it and after, and what the day comes to.
 pub struct Turn<'a> {
     pub dsp: &'a str,
@@ -59,6 +56,8 @@ pub struct Ranking<'a> {
     pub within: &'a HashMap<String, String>,
     /// The day before today, which a streak must reach to still run.
     pub yesterday: &'a str,
+    /// How many players to list, beside the member asking.
+    pub listed: i64,
     /// The member asking, listed wherever they stand.
     pub dsp: &'a str,
     pub user: &'a str,
@@ -101,7 +100,7 @@ FROM games_wordy_players LEFT JOIN runs ON true
 WHERE dsp_id=?1 AND user_id=?2 GROUP BY dsp_id,user_id";
 
 /// Every game since Wordy stores completion streaks, including zero-point finishes.
-const STORED_STREAK: &str = "CASE WHEN solved_on>=?3 THEN streak ELSE 0 END";
+const STORED_STREAK: &str = "CASE WHEN p.solved_on>=?3 THEN p.streak ELSE 0 END";
 
 impl Game {
     pub(crate) fn guesses(
@@ -194,7 +193,7 @@ impl Game {
             Self::Wordy => WORDY_STANDING,
             Self::Huey | Self::Vault | Self::Categories | Self::Slice | Self::PinCity => &format!(
                 "SELECT played, points, best_streak, {STORED_STREAK} AS streak \
-                 FROM {} WHERE dsp_id=?1 AND user_id=?2",
+                 FROM {} p WHERE dsp_id=?1 AND user_id=?2",
                 self.tables().1
             ),
         };
@@ -217,12 +216,11 @@ impl Game {
         };
         let scored = match ranking.days {
             None => format!(
-                "SELECT dsp_id, user_id, name, points, {streak} AS streak \
-                 FROM {players} p WHERE ranked=1 AND dsp_id IN (SELECT key FROM json_each(?4))"
+                "SELECT dsp_id, user_id, name, points FROM {players} \
+                 WHERE ranked=1 AND dsp_id IN (SELECT key FROM json_each(?4))"
             ),
             Some(_) => format!(
-                "SELECT p.dsp_id, p.user_id, p.name, sum(coalesce(d.points,0)) AS points, \
-                 {streak} AS streak \
+                "SELECT p.dsp_id, p.user_id, p.name, sum(coalesce(d.points,0)) AS points \
                  FROM {plays} d JOIN {players} p USING (dsp_id,user_id) \
                  WHERE p.ranked=1 AND p.dsp_id IN (SELECT key FROM json_each(?4)) AND d.day BETWEEN ?1 AND ?2 {over} \
                  GROUP BY p.dsp_id, p.user_id",
@@ -244,12 +242,18 @@ impl Game {
             )?;
             reconcile_removals(self, db, &candidates)?;
         }
+        // A streak only orders players level on points, and working one out reads the days it
+        // ran: points alone leave out everyone whose streak can't matter, and it is worked out once.
         let rows = db.platform.all(
             &format!(
-                "WITH scored AS ({scored}), placed AS (SELECT *, \
-                 rank() OVER (ORDER BY points DESC) AS rank, \
-                 row_number() OVER (ORDER BY points DESC, streak DESC, name, dsp_id, user_id) \
-                 AS place FROM scored) \
+                "WITH ranked AS (SELECT *, rank() OVER (ORDER BY points DESC) AS rank \
+                 FROM ({scored})), \
+                 running AS MATERIALIZED (SELECT r.*, {streak} AS streak \
+                 FROM ranked r JOIN {players} p USING (dsp_id,user_id) \
+                 WHERE r.rank<=?7 OR (dsp_id=?5 AND user_id=?6)), \
+                 placed AS (SELECT *, row_number() OVER \
+                 (ORDER BY points DESC, streak DESC, name, dsp_id, user_id) AS place \
+                 FROM running) \
                  SELECT * FROM placed WHERE place<=?7 OR (dsp_id=?5 AND user_id=?6) \
                  ORDER BY place"
             ),
@@ -260,7 +264,7 @@ impl Game {
                 within,
                 ranking.dsp,
                 ranking.user,
-                LISTED
+                ranking.listed
             ],
         )?;
         Ok(rows

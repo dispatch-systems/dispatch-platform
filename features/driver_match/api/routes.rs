@@ -1,28 +1,28 @@
 //! Driver Match's endpoints: every person the DSP's features name, and the decisions that
 //! join or part them, give them a role or take off a phone number someone added, which answer with nothing: the page reads itself
 //! again. Its one permission gates them all.
-use crate::{api::types::GivenRole, backend::DriverMatchStore};
+use crate::{
+    api::types::{GivenRole, MatchCounts},
+    backend::{DriverMatchStore, details, gather::Known, overview},
+};
 use dispatch_core::{
     Error, Result,
     db::Store,
     foundation::validate as v,
     manifest::people::{self, Source},
-    server::{
-        cache::{PEOPLE, Scope},
-        http::{
-            input::{Input, Reply},
-            route::{Dsp, Member, Route, coalesced_read, read, write},
-        },
+    server::http::{
+        input::{Input, Reply},
+        route::{Dsp, Member, Route, coalesced_read, read, write},
     },
 };
 
 const MANAGE: Dsp = Dsp("driver_match.manage");
 pub fn routes() -> Vec<Route> {
     vec![
-        read("/api/dsp/driver-match", MANAGE, overview),
+        read("/api/dsp/driver-match", MANAGE, page),
         // Every manager's sidebar asks for it on every page: they wait for one count, not one each.
         coalesced_read("/api/dsp/driver-match/counts", MANAGE, counts),
-        read("/api/dsp/driver-match/people/{code}", MANAGE, details),
+        read("/api/dsp/driver-match/people/{code}", MANAGE, person),
         write("/api/dsp/driver-match/merge", MANAGE, merge),
         write("/api/dsp/driver-match/split", MANAGE, split),
         write("/api/dsp/driver-match/apart", MANAGE, apart),
@@ -31,24 +31,18 @@ pub fn routes() -> Vec<Route> {
         write("/api/dsp/driver-match/phones/remove", MANAGE, remove_phone),
     ]
 }
-fn overview(db: &Store, c: &Member, _: &Input) -> Result<Reply> {
-    Reply::of(&db.driver_match(c.dsp_id())?)
+fn page(db: &Store, c: &Member, _: &Input) -> Result<Reply> {
+    Reply::of(&*overview::shared(db, c.state, c.dsp_id())?)
 }
-/// The same for each of the DSP's managers, so kept among the DSP's people, under its own name:
-/// a decision, or whatever a collection brings in, evicts it.
 fn counts(db: &Store, c: &Member, _: &Input) -> Result<Reply> {
-    let bytes = c.state.read_cache.json(
-        Scope::tenant(PEOPLE, c.dsp_id()),
-        "driver_match.counts".to_owned(),
-        c.state
-            .data_revision
-            .load(std::sync::atomic::Ordering::Relaxed),
-        || db.match_counts(c.dsp_id()),
-    )?;
-    Ok(Reply::encoded(bytes))
+    Reply::of(&MatchCounts {
+        questions: overview::shared(db, c.state, c.dsp_id())?.questions.len(),
+    })
 }
-fn details(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
-    Reply::of(&db.person_details(c.dsp_id(), input.param("code"))?)
+fn person(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
+    let dsp = c.dsp_id();
+    let known = || Known::shared(db, c.state, dsp);
+    Reply::of(&details::details(db, dsp, input.param("code"), known)?)
 }
 /// The source and ID a decision names, of the sources this build has.
 fn source_id(b: &serde_json::Value) -> Result<(Source, &str)> {

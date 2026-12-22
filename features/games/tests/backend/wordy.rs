@@ -409,12 +409,22 @@ fn the_leaderboard_lists_fifty_players_and_the_member_wherever_they_stand() {
         let other = player(&c, &c.dsp, "Player", &format!("{nth:02}"));
         plays(&store, &other, day, 0, true);
     }
-    plays(&store, &c, day, 5, true);
+    // Level on points with everyone else, and last by name: only a longer streak lists them.
+    let steady = player(&c, &c.dsp, "Steady", "Player");
+    plays(&store, &steady, "2030-03-09", 0, true);
+    plays(&store, &steady, day, 0, true);
+    let result = plays(&store, &c, day, 5, true).result.unwrap();
     let board = standings(SCORES, &store, &c, day, Period::Today, false).unwrap();
     assert_eq!(board.rows.len(), 51);
     assert!(board.rows[..50].iter().all(|row| row.rank == 1 && !row.you));
+    assert_eq!(
+        (board.rows[0].name.as_str(), board.rows[0].streak),
+        ("Steady P.", 2)
+    );
     let mine = &board.rows[50];
-    assert_eq!((mine.rank, mine.points, mine.you), (52, 1, true));
+    assert_eq!((mine.rank, mine.points, mine.you), (53, 1, true));
+    // The day's result places them just where the leaderboard does.
+    assert_eq!(result.rank, Some(53));
 }
 
 #[test]

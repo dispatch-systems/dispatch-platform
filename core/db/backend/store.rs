@@ -6,12 +6,19 @@ use std::path::{Path, PathBuf};
 
 /// The DSP folder an owner keeps files in that it can collect again, which backups leave out.
 pub const CACHE: &str = "cache";
+/// How many of the DSPs' databases a store keeps open once nothing leases them: every one of a
+/// DSP's, so work that reads them all, as who everyone is, opens none twice.
+const OPEN_DATABASES: usize = 12;
+/// What those may cache of their pages in all, in kibibytes, as their kinds declare: a DSP's
+/// route data with the rest of its databases, and not every DSP's at once.
+const OPEN_CACHE_KIB: i64 = 64 * 1024;
 /// A connection to one of a DSP's databases. Every lease of the same file within one store's
 /// work shares its connection, as the platform's database is shared, so work that reaches a
 /// DSP's database twice sees, and joins, the same transaction.
 pub struct DspLease<'a> {
     db: std::rc::Rc<Db>,
-    _store: std::marker::PhantomData<&'a Store>,
+    // Dropped after `db`, so what this lease let go of can be closed.
+    _trim: Trim<'a>,
 }
 impl std::ops::Deref for DspLease<'_> {
     type Target = Db;
@@ -20,9 +27,18 @@ impl std::ops::Deref for DspLease<'_> {
     }
 }
 
+/// Trims the store's open databases again as a lease ends: until then its own couldn't be closed.
+struct Trim<'a>(&'a DspCache);
+impl Drop for Trim<'_> {
+    fn drop(&mut self) {
+        self.0.trim();
+    }
+}
+
 /// One of a DSP's databases a store has open.
 struct Open {
     path: String,
+    kind: Kind,
     db: std::rc::Rc<Db>,
     /// What it was found to be since it was opened, once it has been.
     found: Option<String>,
@@ -55,6 +71,21 @@ impl DspCache {
             .find(|open| open.path == path)
         {
             open.found = Some(identity.to_owned());
+        }
+    }
+    /// Closes the least recently used until `OPEN_DATABASES` and `OPEN_CACHE_KIB` hold, but
+    /// never one still leased: work reaching it again would open a second connection, which
+    /// can't see the first's transaction and waits for it to end.
+    fn trim(&self) {
+        let mut cache = self.0.borrow_mut();
+        while cache.len() > OPEN_DATABASES
+            || cache.iter().map(|open| open.kind.cache_kib()).sum::<i64>() > OPEN_CACHE_KIB
+        {
+            let idle = |open: &Open| std::rc::Rc::strong_count(&open.db) == 1;
+            let Some(oldest) = cache.iter().position(idle) else {
+                break;
+            };
+            cache.remove(oldest);
         }
     }
 }
@@ -202,7 +233,7 @@ impl Store {
         {
             return Ok(DspLease {
                 db,
-                _store: std::marker::PhantomData,
+                _trim: Trim(&self.dsp_cache),
             });
         }
         let db = self.cached_database(&self.area(id, "data")?.join(file), kind)?;
@@ -216,22 +247,21 @@ impl Store {
         ensure(path.is_file(), "storage_file_missing", 503)?;
         let id = path.to_string_lossy();
         let mut cache = self.dsp_cache.0.borrow_mut();
-        // The most recently used stay, four at most; one still leased outlives its eviction.
         let db = match cache.iter().position(|open| open.path == id) {
             Some(index) => cache.remove(index).db,
             None => std::rc::Rc::new(Db::open(path, kind)?),
         };
-        if cache.len() >= 4 {
-            cache.remove(0);
-        }
         cache.push(Open {
             path: id.into_owned(),
+            kind,
             db: db.clone(),
             found: None,
         });
+        drop(cache);
+        self.dsp_cache.trim();
         Ok(DspLease {
             db,
-            _store: std::marker::PhantomData,
+            _trim: Trim(&self.dsp_cache),
         })
     }
     /// Closes this store's connections to the DSP's databases, as once it's deleted: one still
@@ -255,3 +285,7 @@ impl Store {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/backend/store.rs"]
+mod tests;
