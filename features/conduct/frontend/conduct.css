@@ -211,8 +211,6 @@
 .conduct-signer {
   width: 22px;
   height: 22px;
-  background: var(--primary);
-  color: var(--primary-foreground);
   font-size: 9.5px;
   font-weight: 600;
 }
