@@ -150,16 +150,15 @@ fn on(db: &Store, c: &Context, day: String) -> Result<Wordy> {
 /// Use the same standings and tie rules as Today / My DSP, after a final turn is saved.
 fn with_result(db: &Store, c: &Context, mut board: Wordy) -> Result<Wordy> {
     if board.outcome != WordyOutcome::Playing {
-        let scores =
-            super::daily::standings(SCORES, db, c, &board.day, super::daily::Period::Today, true)?;
+        let (streak, rank) = super::daily::placed(SCORES, db, c, &board.day)?;
         board.result = Some(WordyResult {
             points: if board.outcome == WordyOutcome::Solved {
                 points(board.guesses.len())
             } else {
                 0
             },
-            streak: scores.mine.streak,
-            rank: scores.rows.iter().find(|row| row.you).map(|row| row.rank),
+            streak,
+            rank,
         });
     }
     Ok(board)
