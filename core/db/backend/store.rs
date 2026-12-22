@@ -27,7 +27,7 @@ impl std::ops::Deref for DspLease<'_> {
     }
 }
 
-/// Trims the store's open databases as a lease ends.
+/// Trims the store's open databases again as a lease ends: until then its own couldn't be closed.
 struct Trim<'a>(&'a DspCache);
 impl Drop for Trim<'_> {
     fn drop(&mut self) {
@@ -257,6 +257,8 @@ impl Store {
             db: db.clone(),
             found: None,
         });
+        drop(cache);
+        self.dsp_cache.trim();
         Ok(DspLease {
             db,
             _trim: Trim(&self.dsp_cache),

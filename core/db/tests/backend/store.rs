@@ -16,4 +16,7 @@ fn databases_leased_at_once_are_closed_down_to_the_limit_as_their_leases_end() {
     assert!(db.dsp_cache.0.borrow().len() >= leases.len());
     drop(leases);
     assert_eq!(db.dsp_cache.0.borrow().len(), OPEN_DATABASES);
+    // Opening one more closes another at once, not only as its lease ends.
+    let _one = db.dsp(&dsps[0]).unwrap();
+    assert_eq!(db.dsp_cache.0.borrow().len(), OPEN_DATABASES);
 }
