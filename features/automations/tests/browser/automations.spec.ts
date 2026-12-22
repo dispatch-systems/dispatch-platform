@@ -1,4 +1,3 @@
-import { performancePolicy } from '../../../../core/shell/frontend/lib/performance-policy.js';
 import type { AutomationsOverview } from '../../api/index.js';
 import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
 
@@ -121,7 +120,6 @@ test('an editor with changes asks before it is left, by its own Back or the brow
 test('coming back to an automation edits it as it is saved now, not as the list last read it', async ({
   page,
 }) => {
-  await page.clock.install();
   await login(page);
   await openDsp(page, 'Northline Logistics');
   await page.getByRole('link', { name: 'Automations', exact: true }).click();
@@ -132,14 +130,13 @@ test('coming back to an automation edits it as it is saved now, not as the list 
   await page.getByRole('link', { name: 'Home Page', exact: true }).click();
   await expect(schedule).toHaveCount(0);
 
-  // Another manager adds the backups meanwhile, and the list kept is no longer fresh.
+  // Another manager adds the backups a moment later.
   await page.route('**/api/dsp/automations', async (route) => {
     const response = await route.fetch();
     const overview = (await response.json()) as AutomationsOverview;
     for (const automation of overview.automations) automation.backups = true;
     await route.fulfill({ json: overview });
   });
-  await page.clock.fastForward(performancePolicy.cache.freshMs);
   await page.goBack();
   await expect(schedule).toContainText('Includes backups');
 });

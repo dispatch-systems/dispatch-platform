@@ -31,10 +31,13 @@ const call = wordedApi({
 
 /**
  * The DSP's automations, and the templates one is made from. They show at once as they were
- * last read, and are `current` once read again.
+ * last read, and are `current` once the server has answered this page too.
  */
 export function useAutomations() {
-  const read = useCachedData<AutomationsOverview>(automationsUrl, 0, 'current');
+  // A key that changes has them read again, however lately they were.
+  const [key, setKey] = useState<string>();
+  useEffect(() => setKey('current'), []);
+  const read = useCachedData<AutomationsOverview>(automationsUrl, 0, key);
   return { ...read, current: read.validatedKey === 'current' };
 }
 const previewUrl = `${automationsUrl}/preview`;
