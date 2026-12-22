@@ -1,4 +1,5 @@
 import type { Categories } from '../../api/generated/Categories.js';
+import type { GameLeaderboard } from '../../api/generated/GameLeaderboard.js';
 import type { Vault } from '../../api/generated/Vault.js';
 import type { Wordy } from '../../api/generated/Wordy.js';
 import type { Page } from '@playwright/test';
@@ -6,7 +7,7 @@ import { test, expect, login, openDsp } from '../../../../core/shell/tests/suppo
 
 // The seeded DSP has every feature switched on, and its owner holds every permission.
 
-/** Holds the first request to `url` back until it is let go. */
+/** Holds the answer to the first read of `url` back until it is let go, as it was when asked. */
 function held(page: Page, url: string) {
   let release!: () => void;
   const released = new Promise<void>((resolve) => {
@@ -16,9 +17,10 @@ function held(page: Page, url: string) {
     void page.route(
       url,
       async (route) => {
+        const response = await route.fetch();
         resolve();
         await released;
-        await route.continue();
+        await route.fulfill({ response });
       },
       { times: 1 },
     );
@@ -395,6 +397,32 @@ test('a finished Wordy board reopens at Pacific midnight after the daylight savi
   await expect(page.getByRole('heading', { name: 'Wordy #129' })).toBeVisible();
   await expect(game.getByRole('button', { name: 'Enter' })).toBeEnabled();
   await expect(game.getByRole('img', { name: 'empty' })).toHaveCount(30);
+});
+
+test("Today's players read just before midnight are not shown as the next day's", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date('2030-03-11T06:59:50Z') });
+  let players = ['Yesterday P.'];
+  await page.route('**/wordy/leaderboard?*', (route) =>
+    route.fulfill({
+      json: {
+        mine: { streak: 0, bestStreak: 0, played: 0, points: 0 },
+        rows: players.map((name) => ({ you: false, rank: 1, name, dsp: '', points: 6, streak: 1 })),
+      } satisfies GameLeaderboard,
+    }),
+  );
+  await openWordy(page);
+  await page.getByRole('button', { name: 'Leaderboard' }).click();
+  const board = page.getByRole('dialog', { name: 'Leaderboard' });
+  await expect(board.getByText('Yesterday P.')).toBeVisible();
+  await board.getByRole('button', { name: 'All time' }).click();
+  await expect(board.locator('.games-players')).toHaveAttribute('aria-busy', 'false');
+  players = [];
+  await page.clock.fastForward(15_000);
+  await board.getByRole('button', { name: 'Today' }).click();
+  await expect(board.getByText('No games yet')).toBeVisible();
+  await expect(board.getByText('Yesterday P.')).toHaveCount(0);
 });
 
 test('an open leaderboard picks up a guess that was still on its way', async ({ page }) => {

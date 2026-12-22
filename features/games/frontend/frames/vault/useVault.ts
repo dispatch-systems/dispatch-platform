@@ -55,14 +55,14 @@ export function useVault(server: GameServer) {
           }
         } else next = await server.read<Vault>('today');
         if (latest !== revision.current) return;
-        // The board shows what a failed read or turn left unknown. What's wrong with the
-        // digits typed since still is.
-        setProblem((shown) => (shown?.retry ? undefined : shown));
         current.current = next;
         setBoard(next);
         if (before?.number !== next.number) server.puzzle(next.number);
         const rolled = before && before.day !== next.day;
         const newAttempt = !before || rolled || before.guesses.length !== next.guesses.length;
+        // The board shows what a failed read or turn left unknown. What's wrong with digits
+        // typed since still is, while they stay.
+        setProblem((shown) => (newAttempt || shown?.retry ? undefined : shown));
         // A hint is still the same attempt. Another tab may have saved different digits.
         if (newAttempt) {
           setCode(draft(next));

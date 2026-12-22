@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { DataState } from '../../../../core/shell/frontend/ui/index.js';
 import { useGameLeaderboard } from '../../api/client.js';
 import type { GameStanding } from '../../api/generated/GameStanding.js';
-import { useRollover } from './rollover.js';
+import { pacificDay, useRollover } from './rollover.js';
 import './leaderboard.css';
 
 const periods = [
@@ -58,7 +58,13 @@ export function DailyLeaderboard({
 }) {
   const [period, setPeriod] = useState<(typeof periods)[number][0]>('today');
   const [scope, setScope] = useState<(typeof scopes)[number][0]>('dsp');
-  const { data, stale, error, paused, refresh } = useGameLeaderboard(game, period, scope, revision);
+  const { data, stale, error, paused, refresh } = useGameLeaderboard(
+    game,
+    period,
+    scope,
+    pacificDay(),
+    revision,
+  );
   useRollover(refresh);
   // The last choice's players stay until those of a new one arrive, while they can.
   const shown = data ?? (paused ? undefined : stale);

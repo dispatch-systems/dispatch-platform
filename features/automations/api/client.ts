@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { wordedApi } from '../../../core/shell/frontend/runtime/api.js';
+import { api, wordedApi } from '../../../core/shell/frontend/runtime/api.js';
 import { dataCache } from '../../../core/shell/frontend/runtime/data-cache.js';
 import { useCachedData, useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import type {
@@ -29,8 +29,14 @@ const call = wordedApi({
   invalid_input: 'Check the message, time and delivery settings.',
 });
 
-/** The DSP's automations, and the templates one is made from. */
-export const useAutomations = () => useCachedData<AutomationsOverview>(automationsUrl);
+/**
+ * The DSP's automations, and the templates one is made from. They show at once as they were
+ * last read, and are `current` once read again.
+ */
+export function useAutomations() {
+  const read = useCachedData<AutomationsOverview>(automationsUrl, 0, 'current');
+  return { ...read, current: read.validatedKey === 'current' };
+}
 const previewUrl = `${automationsUrl}/preview`;
 /** Only show recipients and wording for the current schedule choices. */
 export const usePreview = (
@@ -83,6 +89,17 @@ export async function saveAutomation(id: string, input: AutomationInput) {
       automations: held.automations.map((each) => (each.id === saved.id ? saved : each)),
     });
   return saved;
+}
+/** Turns it on or off as it is saved now, which a list shown from memory may be behind. */
+export async function switchAutomation(automation: Automation, enabled: boolean) {
+  const { automations } = await dataCache.read(
+    automationsUrl,
+    (signal) => api<AutomationsOverview>(automationsUrl, undefined, signal),
+    true,
+  );
+  const { sendAt, backups, phone, message, options } =
+    automations.find((each) => each.id === automation.id) ?? automation;
+  await saveAutomation(automation.id, { enabled, sendAt, backups, phone, message, options });
 }
 export const deleteAutomation = (id: string) =>
   call(`${automationsUrl}/${encodeURIComponent(id)}/delete`, {});

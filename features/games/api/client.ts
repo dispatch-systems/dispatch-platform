@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { performancePolicy } from '../../../core/shell/frontend/lib/performance-policy.js';
 import { api } from '../../../core/shell/frontend/runtime/api.js';
 import { useCachedData, useData } from '../../../core/shell/frontend/runtime/data-reads.js';
@@ -27,18 +28,24 @@ export const callGame = (id: string, path: string, body?: unknown) =>
     body === undefined ? undefined : AbortSignal.timeout(performancePolicy.readTimeoutMs),
   );
 
-/** A daily game's leaderboard: the days it counts, and every DSP's players or the member's own DSP's. */
-export const useGameLeaderboard = (
+/**
+ * A daily game's leaderboard: the days it counts, and every DSP's players or the member's own
+ * DSP's. Each is kept for the `day` it was read on, as none of them outlasts it.
+ */
+export function useGameLeaderboard(
   game: 'wordy' | 'huey' | 'vault' | 'categories' | 'slice' | 'pin-city',
   period: 'today' | 'month' | 'all',
   scope: 'all' | 'dsp',
+  day: string,
   revision: number,
-) =>
-  useCachedData<GameLeaderboard>(
-    `/api/dsp/games/${game}/leaderboard?period=${period}&scope=${scope}`,
-    0,
-    String(revision),
+) {
+  const url = `/api/dsp/games/${game}/leaderboard?period=${period}&scope=${scope}`;
+  const load = useCallback(
+    (signal: AbortSignal) => api<GameLeaderboard>(url, undefined, signal),
+    [url],
   );
+  return useCachedData<GameLeaderboard>(`${url}#${day}`, 0, String(revision), load);
+}
 
 export const useVaultStats = (revision: number) =>
   useData<VaultStats>('/api/dsp/games/vault/stats', 0, String(revision));

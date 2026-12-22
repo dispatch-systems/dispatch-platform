@@ -7,7 +7,7 @@ import { useHashQuery } from '../../../core/shell/frontend/runtime/navigation.js
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
 import { DataState, Empty, Header, Tabs } from '../../../core/shell/frontend/ui/index.js';
-import { saveAutomation, useAutomations } from '../api/client.js';
+import { switchAutomation, useAutomations } from '../api/client.js';
 import type { Automation } from '../api/index.js';
 import { AutomationList } from './AutomationList.js';
 import { Editor } from './Editor.js';
@@ -40,7 +40,7 @@ function Heading({
 }
 
 export function AutomationsPage({ view }: { view: DspView }) {
-  const { data, error, refresh } = useAutomations();
+  const { data, current, error, refresh } = useAutomations();
   const [at, setAt] = useHashQuery(showing);
   // A switch shows where it was put at once, until it is saved.
   const [switched, setSwitched] = useState<Record<string, boolean>>({});
@@ -63,8 +63,7 @@ export function AutomationsPage({ view }: { view: DspView }) {
   const toggle = useAction(async (automation: Automation, enabled: boolean) => {
     setSwitched((before) => ({ ...before, [automation.id]: enabled }));
     try {
-      const { sendAt, backups, phone, message, options } = automation;
-      await saveAutomation(automation.id, { enabled, sendAt, backups, phone, message, options });
+      await switchAutomation(automation, enabled);
     } finally {
       setSwitched(({ [automation.id]: _, ...rest }) => rest);
     }
@@ -126,7 +125,9 @@ export function AutomationsPage({ view }: { view: DspView }) {
                 />
               </div>
             );
-            return at.view === 'edit' && manages ? (
+            const edits = at.view === 'edit' && manages;
+            // An editor keeps what it opens with, so it opens only on the automation as it is now.
+            return edits && current ? (
               <Editor
                 key={open.id}
                 template={from}
@@ -148,7 +149,13 @@ export function AutomationsPage({ view }: { view: DspView }) {
               <>
                 <Heading title={open.name} onBack={back} />
                 {tabs}
-                <History id={open.id} zone={zone} />
+                {edits ? (
+                  <DataState data={undefined} failed={Boolean(error)} retry={refresh}>
+                    {() => null}
+                  </DataState>
+                ) : (
+                  <History id={open.id} zone={zone} />
+                )}
               </>
             );
           }

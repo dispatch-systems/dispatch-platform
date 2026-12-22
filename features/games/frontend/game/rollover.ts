@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import { localDate } from '../../../../core/shell/frontend/lib/day.js';
 
-const pacificDay = () => localDate('America/Los_Angeles');
+/** The games' day, YYYY-MM-DD. */
+export const pacificDay = () => localDate('America/Los_Angeles');
 const hour = 3_600_000;
 
 // Pacific midnight is always on a UTC hour, including both daylight saving changes.
