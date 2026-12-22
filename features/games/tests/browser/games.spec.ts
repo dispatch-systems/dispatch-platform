@@ -462,17 +462,21 @@ test.describe('on a touch screen', () => {
     const more = page.getByLabel('More', { exact: true });
     const leaderboard = page.getByRole('button', { name: 'Leaderboard' });
     await expect(page.getByRole('button', { name: 'Open navigation' })).toHaveCount(0);
+    // The menu shows before the page hears it opened, which shuts the game off.
+    const frame = page.locator('iframe[title="Wordy"]');
+    const shut = page.locator('iframe[title="Wordy"][inert]');
     await more.tap();
     await expect(leaderboard).toBeVisible();
+    await expect(shut).toHaveCount(1);
     // The game is a page of its own, whose presses this one never hears.
     const key = (await game.getByRole('button', { name: 'q', exact: true }).boundingBox())!;
     await page.touchscreen.tap(key.x + key.width / 2, key.y + key.height / 2);
     await expect(leaderboard).toBeHidden();
     await expect(game.getByRole('img', { name: 'q', exact: true })).toHaveCount(0);
     // Open, it has the keyboard, which goes back to the game with it closed.
-    const frame = page.locator('iframe[title="Wordy"]');
     await expect(frame).toBeFocused();
     await more.tap();
+    await expect(shut).toHaveCount(1);
     await expect(frame).not.toBeFocused();
     // Past its last item, too, the game isn't reached.
     const last = page.getByRole('button', { name: 'High contrast' });
