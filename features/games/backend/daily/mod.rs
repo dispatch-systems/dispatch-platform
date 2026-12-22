@@ -141,8 +141,11 @@ pub(crate) fn placed(game: Game, db: &Store, c: &Context, day: &str) -> Result<(
             user: &c.acting.id,
         },
     )?;
+    if let Some(player) = alone.first() {
+        return Ok((player.streak, Some(player.rank)));
+    }
     let mine = game.standing(db, &c.dsp.id, &c.acting.id, &yesterday)?;
-    Ok((mine.streak, alone.first().map(|player| player.rank)))
+    Ok((mine.streak, None))
 }
 
 #[cfg(test)]
