@@ -69,12 +69,13 @@ export function across([a, b]: Line): Line {
   return [at(middle - 2150), at(middle + 2150)];
 }
 
-/** Where a piece has the most room for its label. */
+/** Where a piece has the most room for its label, which is three times as wide as it is tall. */
 export function roomiest(corners: Point[]): Point {
-  const edges = corners.map((p, i) => [p, corners[(i + 1) % corners.length]!] as const);
-  let best = corners[0]!;
+  const flat = corners.map(([x, y]): Point => [x / 3, y]);
+  const edges = flat.map((p, i) => [p, flat[(i + 1) % flat.length]!] as const);
+  let best = flat[0]!;
   let most = 0;
-  for (let x = 300; x < 3800; x += 90)
+  for (let x = 100; x < 1270; x += 30)
     for (let y = 300; y < 3800; y += 90) {
       let inside = false;
       let room = Infinity;
@@ -87,5 +88,5 @@ export function roomiest(corners: Point[]): Point {
       }
       if (inside && room > most) [best, most] = [[x, y], room];
     }
-  return best;
+  return [best[0] * 3, best[1]];
 }

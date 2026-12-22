@@ -76,7 +76,7 @@ export function SliceGame({ server }: { server: GameServer }) {
       {state.day ? (
         <Day key={state.day.day} server={server} day={state.day} state={state} />
       ) : state.failed ? (
-        <button type="button" onClick={() => void state.refresh()}>
+        <button type="button" onClick={state.refresh}>
           Retry loading
         </button>
       ) : (

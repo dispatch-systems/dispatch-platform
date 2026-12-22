@@ -879,7 +879,7 @@ test.describe('Slice', () => {
     await click(0.02, 0.5);
     await expect(start).toBeVisible();
     await mouse(0.9, 0.5);
-    await expect(line).toBeVisible();
+    await expect(line).toHaveCount(1);
     await page.keyboard.press('Escape');
     await expect(start).toBeHidden();
     await click(0.02, 0.5);
@@ -892,9 +892,9 @@ test.describe('Slice', () => {
     await touch('touchEnd');
     await touch('touchStart', 0.02, 0.5);
     await touch('touchMove', 0.9, 0.5);
-    await expect(line).toBeVisible();
+    await expect(line).toHaveCount(1);
     await touch('touchCancel');
-    await expect(line).toBeHidden();
+    await expect(line).toHaveCount(0);
     await expect(game.getByText('Round 1')).toBeVisible();
     await expect(next).toBeHidden();
 

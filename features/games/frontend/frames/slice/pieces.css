@@ -12,13 +12,21 @@
 }
 :is(.slice, .slice-guide) .piece text {
   fill: #14201f;
+  /* Its piece's color behind it, where a narrow piece leaves it no room. */
+  stroke: #ff7560;
+  stroke-width: 70px;
+  stroke-linejoin: round;
+  paint-order: stroke;
   font-size: 230px;
   font-weight: 720;
   letter-spacing: -5px;
   text-anchor: middle;
   animation: slice-show 0.45s;
 }
-:is(.slice, .slice-guide) svg line {
+:is(.slice, .slice-guide) .piece.off text {
+  stroke: #23bcb0;
+}
+:is(.slice .board, .slice-guide .illustration) line {
   stroke: var(--foreground);
   stroke-width: 35;
   stroke-linecap: round;
