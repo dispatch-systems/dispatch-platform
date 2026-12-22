@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 /// The DSP folder an owner keeps files in that it can collect again, which backups leave out.
 pub const CACHE: &str = "cache";
-/// How many of the DSPs' databases a store keeps open once nothing uses them: every one of a
+/// How many of the DSPs' databases a store keeps open once nothing leases them: every one of a
 /// DSP's, so work that reads them all, as who everyone is, opens none twice.
 const OPEN_DATABASES: usize = 12;
 /// What those may cache of their pages in all, in kibibytes, as their kinds declare: a DSP's
@@ -17,12 +17,21 @@ const OPEN_CACHE_KIB: i64 = 64 * 1024;
 /// DSP's database twice sees, and joins, the same transaction.
 pub struct DspLease<'a> {
     db: std::rc::Rc<Db>,
-    _store: std::marker::PhantomData<&'a Store>,
+    // Dropped after `db`, so what this lease let go of can be closed.
+    _trim: Trim<'a>,
 }
 impl std::ops::Deref for DspLease<'_> {
     type Target = Db;
     fn deref(&self) -> &Db {
         &self.db
+    }
+}
+
+/// Trims the store's open databases as a lease ends.
+struct Trim<'a>(&'a DspCache);
+impl Drop for Trim<'_> {
+    fn drop(&mut self) {
+        self.0.trim();
     }
 }
 
@@ -224,7 +233,7 @@ impl Store {
         {
             return Ok(DspLease {
                 db,
-                _store: std::marker::PhantomData,
+                _trim: Trim(&self.dsp_cache),
             });
         }
         let db = self.cached_database(&self.area(id, "data")?.join(file), kind)?;
@@ -248,11 +257,9 @@ impl Store {
             db: db.clone(),
             found: None,
         });
-        drop(cache);
-        self.dsp_cache.trim();
         Ok(DspLease {
             db,
-            _store: std::marker::PhantomData,
+            _trim: Trim(&self.dsp_cache),
         })
     }
     /// Closes this store's connections to the DSP's databases, as once it's deleted: one still
@@ -276,3 +283,7 @@ impl Store {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/backend/store.rs"]
+mod tests;
