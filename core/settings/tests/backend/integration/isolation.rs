@@ -448,16 +448,6 @@ async fn custom_assets_require_the_owner_session_before_head_or_etag_handling() 
     let session = server.send("GET", "/api/session", &platform, None).await;
     assert_eq!(session.body["platformFrontend"], "/assets/owner-runtime.js");
     assert_eq!(session.body["customSources"], true);
-    // At a DSP's address, which has none of the pages it is for, the owner isn't sent to it.
-    let visiting = Who {
-        cookie: platform.cookie.clone(),
-        csrf: platform.csrf.clone(),
-        view: String::new(),
-        host: owner.host.clone(),
-    };
-    let session = server.send("GET", "/api/session", &visiting, None).await;
-    assert_eq!(session.status, 200, "{}", session.body);
-    assert!(session.body.get("platformFrontend").is_none());
     // Both sessions are valid at their own host; metadata never includes the other's IDs,
     // even through a declared permission implication or parent.
     let off_view = server.open(&owner, &north).await;

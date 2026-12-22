@@ -47,7 +47,7 @@ fn site(db: &Store, _: &Anyone, input: &Input) -> Result<Reply> {
     })
 }
 
-fn session(db: &Store, user: &User, input: &Input) -> Result<Reply> {
+fn session(db: &Store, user: &User, _: &Input) -> Result<Reply> {
     let security = db.security_status(user)?;
     let verified = !security.required || security.verified;
     let dsps = if verified {
@@ -70,9 +70,7 @@ fn session(db: &Store, user: &User, input: &Input) -> Result<Reply> {
         user: user.user.clone(),
         csrf: user.csrf.clone(),
         dsps,
-        // Only the admin address has the pages it is for, and a page waits for it to load.
-        platform_frontend: (input.site == Site::Admin
-            && user.user.platform_owner
+        platform_frontend: (user.user.platform_owner
             && verified
             && crate::manifest::registry()
                 .features
