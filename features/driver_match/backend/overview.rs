@@ -1,18 +1,37 @@
 //! What the page and its count read: everyone with a code, as the sources the DSP has on
 //! describe them, and the questions waiting for a person.
-use super::gather::{Gathered, gather};
+use super::gather::{Gathered, Known};
 use super::{CHECKED, IdRow, pairs};
-use crate::api::types::{DriverMatch, IdLink, MatchCounts, Person, Question};
-use dispatch_core::{Result, db::Store, foundation::names, manifest::people::Source};
+use crate::api::types::{DriverMatch, IdLink, Person, Question};
+use dispatch_core::{
+    Result, State,
+    db::Store,
+    foundation::names,
+    manifest::people::Source,
+    server::cache::{PEOPLE, Scope},
+};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, atomic::Ordering},
+};
+
+/// The page, kept among the DSP's people as what it is made from is (`Known::shared`).
+pub(crate) fn shared(store: &Store, state: &State, dsp: &str) -> Result<Arc<DriverMatch>> {
+    state.read_cache.shared(
+        Scope::tenant(PEOPLE, dsp),
+        "driver_match.page".to_owned(),
+        state.data_revision.load(Ordering::Relaxed),
+        || driver_match(store, dsp, &*Known::shared(store, state, dsp)?),
+    )
+}
 
 /// The Driver Match page: the questions waiting, then every person with a code, by name.
-pub(super) fn driver_match(store: &Store, dsp: &str) -> Result<DriverMatch> {
-    let gathered = gather(store, dsp)?;
+pub(super) fn driver_match(store: &Store, dsp: &str, known: &Known) -> Result<DriverMatch> {
+    let gathered = &known.gathered;
     let held = gathered.held();
-    let people = people(&gathered, &held);
-    let questions = questions(store, dsp, &gathered, &held, &people)?;
+    let people = people(gathered, &held);
+    let questions = questions(store, dsp, known, &held, &people)?;
     let checked_at = store
         .dsp(dsp)?
         .setting(CHECKED, Value::Null)?
@@ -22,19 +41,9 @@ pub(super) fn driver_match(store: &Store, dsp: &str) -> Result<DriverMatch> {
     people.sort_by(|a, b| names::compare(&a.name, &b.name).then_with(|| a.code.cmp(&b.code)));
     Ok(DriverMatch {
         checked_at,
-        sources: gathered.sources,
+        sources: gathered.sources.clone(),
         questions,
         people,
-    })
-}
-
-/// How many questions wait, for the sidebar's count.
-pub(super) fn counts(store: &Store, dsp: &str) -> Result<MatchCounts> {
-    let gathered = gather(store, dsp)?;
-    let held = gathered.held();
-    let people = people(&gathered, &held);
-    Ok(MatchCounts {
-        questions: questions(store, dsp, &gathered, &held, &people)?.len(),
     })
 }
 
@@ -53,7 +62,7 @@ fn people(
 fn questions(
     store: &Store,
     dsp: &str,
-    gathered: &Gathered,
+    known: &Known,
     held: &BTreeMap<&str, Vec<(&IdRow, Source)>>,
     people: &BTreeMap<String, Person>,
 ) -> Result<Vec<Question>> {
@@ -62,8 +71,7 @@ fn questions(
         .query_as::<(String, String)>("SELECT first,second FROM people_apart", [])?
         .into_iter()
         .collect();
-    let days = gathered.days(store, dsp)?;
-    let pairs = pairs::pairs(held, people, &gathered.found, &days, &apart);
+    let pairs = pairs::pairs(held, people, &known.gathered.found, &known.days, &apart);
     let mut asked: Vec<&Person> = people.values().filter(|p| !p.role.left()).collect();
     asked.sort_by(|a, b| names::compare(&a.name, &b.name).then_with(|| a.code.cmp(&b.code)));
     let variants = asked.into_iter().flat_map(|person| {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { wordedApi } from '../../../core/shell/frontend/runtime/api.js';
 import { useCachedData, useData } from '../../../core/shell/frontend/runtime/data-reads.js';
+import { automationsUrl } from './urls.js';
 import type {
   Automation,
   AutomationInput,
@@ -29,7 +30,6 @@ const call = wordedApi({
   invalid_input: 'Check the message, time and delivery settings.',
 });
 
-export const automationsUrl = '/api/dsp/automations';
 /** The DSP's automations, and the templates one is made from. */
 export const useAutomations = () => useData<AutomationsOverview>(automationsUrl);
 const previewUrl = `${automationsUrl}/preview`;

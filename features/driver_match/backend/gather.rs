@@ -1,16 +1,51 @@
 //! What the page, a person's sheet and the count read from the DSP's data, gathered once for
-//! each answer: what every source says of each ID, which IDs count, and each person's IDs.
+//! all of them (`Known`): what every source says of each ID, which IDs count, and each person's IDs.
 use super::person::{self, Context};
 use super::sources::{self, Days, DriverDepartments, Found, Key, Seen};
 use super::{FORMER_AFTER_DAYS, IdRow, current_ids};
 use crate::api::types::{GivenRole, Person};
 use dispatch_core::{
-    Result,
+    Result, State,
     db::Store,
     manifest::people::{Kind, People, Source},
+    server::cache::{PEOPLE, Scope},
 };
 use jiff::ToSpan;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, atomic::Ordering},
+};
+
+/// What Driver Match's own answers are made from: everyone as the sources have them, and the
+/// days behind the questions and each sheet.
+pub(crate) struct Known {
+    pub(super) gathered: Gathered,
+    pub(super) days: Days,
+}
+impl Known {
+    pub(crate) fn read(store: &Store, dsp: &str) -> Result<Self> {
+        let gathered = gather(store, dsp)?;
+        let days = sources::days(&gathered.kinds, store, dsp)?;
+        Ok(Self { gathered, days })
+    }
+    /// The same for each of the DSP's managers, so kept among the DSP's people: a decision, or
+    /// whatever a collection brings in, evicts it.
+    pub(crate) fn shared(store: &Store, state: &State, dsp: &str) -> Result<Arc<Self>> {
+        state.read_cache.shared_sized(
+            Scope::tenant(PEOPLE, dsp),
+            "driver_match.known".to_owned(),
+            state.data_revision.load(Ordering::Relaxed),
+            || Self::read(store, dsp),
+            |known| Ok(known.size()),
+        )
+    }
+    /// About how many bytes it holds: each ID's own, and each day worked.
+    fn size(&self) -> usize {
+        let days: usize = self.days.worked.values().map(BTreeSet::len).sum();
+        let seen: usize = self.gathered.activity.values().map(BTreeMap::len).sum();
+        1024 * (self.gathered.found.len() + self.gathered.rows.len()) + 128 * seen + 64 * days
+    }
+}
 
 /// Everything read for one answer.
 pub(super) struct Gathered {
@@ -26,7 +61,8 @@ pub(super) struct Gathered {
     pub sources: Vec<Source>,
     /// Every ID that counts, of the DSP's systems, as they came.
     pub rows: Vec<IdRow>,
-    /// The kinds of data it read, for what only some answers read of them (`days`).
+    /// The kinds of data it read, for the days they say, each source's whole history, which the
+    /// directory never needs.
     kinds: Vec<&'static People>,
 }
 
@@ -85,11 +121,6 @@ pub(super) fn gather(store: &Store, dsp: &str) -> Result<Gathered> {
 }
 
 impl Gathered {
-    /// The days each ID worked and each source was collected for. It is every source's whole
-    /// history, so only the answers that show days read it: the directory never does.
-    pub fn days(&self, store: &Store, dsp: &str) -> Result<Days> {
-        sources::days(&self.kinds, store, dsp)
-    }
     /// Each person's IDs, by their code, in the order used for names and photos.
     pub fn held(&self) -> BTreeMap<&str, Vec<(&IdRow, Source)>> {
         let mut held: BTreeMap<&str, Vec<(&IdRow, Source)>> = BTreeMap::new();

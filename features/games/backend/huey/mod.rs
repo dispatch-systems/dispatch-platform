@@ -53,11 +53,8 @@ fn board(
         }
     }
     let result = if rounds.len() == ROUNDS {
-        let scores = daily::standings(SCORES, db, c, &day, daily::Period::Today, true)?;
-        Some(HueyResult {
-            streak: scores.mine.streak,
-            rank: scores.rows.iter().find(|row| row.you).map(|row| row.rank),
-        })
+        let (streak, rank) = daily::placed(SCORES, db, c, &day)?;
+        Some(HueyResult { streak, rank })
     } else {
         None
     };

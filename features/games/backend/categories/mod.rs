@@ -124,11 +124,11 @@ pub fn board(
         ensure(kept, "categories_moved", 409)?;
     }
     let result = if let Some(points) = play.points() {
-        let scores = daily::standings(game, db, c, &day, daily::Period::Today, true)?;
+        let (streak, rank) = daily::placed(game, db, c, &day)?;
         Some(CategoryResult {
             points,
-            streak: scores.mine.streak,
-            rank: scores.rows.iter().find(|r| r.you).map(|r| r.rank),
+            streak,
+            rank,
             history: play.guesses.iter().map(|g| g.map(|t| t / 4)).collect(),
         })
     } else {
