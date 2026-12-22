@@ -12,6 +12,7 @@ export function Frame({
   title,
   className,
   focused,
+  inert,
   heard,
 }: {
   path: string;
@@ -19,6 +20,8 @@ export function Frame({
   className?: string;
   /** Takes the keyboard once it has loaded, as a game does, and again each time this turns on. */
   focused?: boolean;
+  /** Takes neither presses nor the keyboard, as while a menu of the page's is open over it. */
+  inert?: boolean;
   heard?: (message: unknown, answer: (message: unknown) => void) => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -54,6 +57,7 @@ export function Frame({
       className={className}
       title={title}
       src={src}
+      inert={inert}
       onLoad={() => setLoaded(true)}
     />
   );

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
-import { ArrowLeft, ChartNoAxesColumn, CircleHelp, Contrast, Trophy } from 'lucide-react';
+import { ChartNoAxesColumn, CircleHelp, Contrast, Trophy } from 'lucide-react';
 import { ApiError } from '../../../core/shell/frontend/runtime/api.js';
 import { useFillsWindow } from '../../../core/shell/frontend/runtime/fills.js';
 import { Frame } from '../../../core/shell/frontend/runtime/Frame.js';
-import { Header, Modal } from '../../../core/shell/frontend/ui/index.js';
+import { Modal } from '../../../core/shell/frontend/ui/index.js';
 import { callGame, gameFrame, introduceGame } from '../api/client.js';
 import type { Game } from '../api/generated/Game.js';
+import { Heading } from './Heading.js';
 import Share from './game/Share.js';
 import { isGameCall, validateShare, type ValidatedShare } from './game/calls.js';
 
@@ -57,6 +58,7 @@ export default function Playing({
   const [revision, setRevision] = useState(0);
   const Statistics = statistics[`${folder}/Statistics.tsx`];
   const [panel, setPanel] = useState<'leaderboard' | 'statistics'>();
+  const [menu, setMenu] = useState(false);
   const [puzzle, setPuzzle] = useState<number>();
   const [sharing, setSharing] = useState<ValidatedShare>();
   const [contrast, setContrast] = useState(() => {
@@ -130,7 +132,7 @@ export default function Playing({
   );
   return (
     <>
-      <Header
+      <Heading
         title={
           puzzle ? (
             <>
@@ -143,9 +145,11 @@ export default function Playing({
             game.name
           )
         }
-      >
-        <div className="games-actions" data-game={game.id}>
-          {(game.id === 'wordy' || game.id === 'categories') && (
+        game={game.id}
+        close={close}
+        menuOpened={setMenu}
+        contrast={
+          (game.id === 'wordy' || game.id === 'categories') && (
             <button
               type="button"
               aria-label="High contrast"
@@ -156,37 +160,36 @@ export default function Playing({
               onClick={toggleContrast}
             >
               <Contrast size={17} />
+              <span>High contrast</span>
             </button>
-          )}
-          {Leaderboard && (
-            <button type="button" aria-label="Leaderboard" onClick={() => setPanel('leaderboard')}>
-              <Trophy size={16} aria-hidden="true" />
-              <span>Leaderboard</span>
-            </button>
-          )}
-          {Statistics && (
-            <button type="button" aria-label="Statistics" onClick={() => setPanel('statistics')}>
-              <ChartNoAxesColumn size={18} />
-              <span>Statistics</span>
-            </button>
-          )}
-          {HowToPlay && (
-            <button type="button" aria-label="How to play" onClick={() => setGuided(true)}>
-              <CircleHelp size={16} aria-hidden="true" />
-              <span>How to play</span>
-            </button>
-          )}
-          <button type="button" aria-label="Games" onClick={close}>
-            <ArrowLeft size={16} />
-            {Statistics ? <span>Games</span> : 'Games'}
+          )
+        }
+      >
+        {Leaderboard && (
+          <button type="button" onClick={() => setPanel('leaderboard')}>
+            <Trophy size={16} />
+            <span>Leaderboard</span>
           </button>
-        </div>
-      </Header>
+        )}
+        {Statistics && (
+          <button type="button" onClick={() => setPanel('statistics')}>
+            <ChartNoAxesColumn size={18} />
+            <span>Statistics</span>
+          </button>
+        )}
+        {HowToPlay && (
+          <button type="button" onClick={() => setGuided(true)}>
+            <CircleHelp size={16} />
+            <span>How to play</span>
+          </button>
+        )}
+      </Heading>
       <Frame
         className="games-frame"
         path={gameFrame(game.id)}
         title={game.name}
-        focused={!guided && !panel && !sharing}
+        focused={!guided && !panel && !sharing && !menu}
+        inert={menu}
         heard={heard}
       />
       {Statistics && panel === 'statistics' && (
