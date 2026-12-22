@@ -156,6 +156,23 @@ impl FromRow for Text {
     }
 }
 
+/// What tells how a text went, without what it says: the key it was asked by and on which
+/// channel, or that it wasn't.
+pub struct Ask {
+    pub key: String,
+    pub channel: String,
+    pub left_out: bool,
+}
+impl FromRow for Ask {
+    fn from_row(row: &Row<'_>) -> Result<Self> {
+        Ok(Self {
+            key: row.get("key")?,
+            channel: row.get("channel")?,
+            left_out: row.get("left_out")?,
+        })
+    }
+}
+
 /// What Automations reads and writes for one DSP.
 pub trait AutomationsStore {
     /// The DSP's automations, the earliest made first.
@@ -207,6 +224,8 @@ pub trait AutomationsStore {
     fn add_automation_text(&self, dsp: &str, text: &Text) -> Result<()>;
     /// Whom the run `run` wrote to, in the order written.
     fn automation_texts(&self, dsp: &str, run: &str) -> Result<Vec<Text>>;
+    /// The same, without whom each is to or what it says.
+    fn automation_asks(&self, dsp: &str, run: &str) -> Result<Vec<Ask>>;
 }
 impl AutomationsStore for Store {
     fn automations(&self, dsp: &str) -> Result<Vec<Automation>> {
@@ -362,6 +381,13 @@ impl AutomationsStore for Store {
     fn automation_texts(&self, dsp: &str, run: &str) -> Result<Vec<Text>> {
         self.dsp(dsp)?.query_as(
             "SELECT * FROM automations_texts WHERE run_id=? ORDER BY rowid",
+            [run],
+        )
+    }
+    fn automation_asks(&self, dsp: &str, run: &str) -> Result<Vec<Ask>> {
+        self.dsp(dsp)?.query_as(
+            "SELECT key,channel,left_out IS NOT NULL AS left_out FROM automations_texts \
+             WHERE run_id=? ORDER BY rowid",
             [run],
         )
     }

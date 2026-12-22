@@ -126,8 +126,8 @@ pub fn shown(
     let last = match last {
         None => None,
         Some(run) => {
-            let texts = db.automation_texts(dsp, &run.id)?;
-            Some(went(run, &texts, &results(db, dsp, &kept.id, &texts)?))
+            let asks = db.automation_asks(dsp, &run.id)?;
+            Some(went(run, &asks, &results(db, dsp, &kept.id, &asks)?))
         }
     };
     Ok(Automation {
@@ -262,17 +262,20 @@ fn results(
     db: &Store,
     dsp: &str,
     automation: &str,
-    kept: &[storage::Text],
+    asks: &[storage::Ask],
 ) -> Result<HashMap<String, Outcome>> {
     let Some(sender) = texts::for_dsp(db, dsp)? else {
         return Ok(HashMap::new());
     };
-    let (chat, sms): (Vec<_>, Vec<_>) = kept
+    let (chat, sms): (Vec<_>, Vec<_>) = asks
         .iter()
-        .filter(|t| t.left_out.is_none())
-        .partition(|t| t.channel == "slack");
-    let keys =
-        |rows: Vec<&storage::Text>| rows.into_iter().map(|t| t.key.clone()).collect::<Vec<_>>();
+        .filter(|ask| !ask.left_out)
+        .partition(|ask| ask.channel == "slack");
+    let keys = |rows: Vec<&storage::Ask>| {
+        rows.into_iter()
+            .map(|ask| ask.key.clone())
+            .collect::<Vec<_>>()
+    };
     let mut outcomes = HashMap::new();
     if !sms.is_empty() {
         outcomes.extend(sender.outcomes(db, dsp, automation, &keys(sms))?);
@@ -287,19 +290,15 @@ fn results(
 fn pending(outcome: &Outcome) -> bool {
     matches!(outcome, Outcome::Waiting | Outcome::Sending)
 }
-/// How `run` went, by its `texts` and the `outcomes` of those it asked for.
-fn went(
-    run: &storage::Run,
-    texts: &[storage::Text],
-    outcomes: &HashMap<String, Outcome>,
-) -> LastRun {
+/// How `run` went, by its `asks` and the `outcomes` of its texts.
+fn went(run: &storage::Run, asks: &[storage::Ask], outcomes: &HashMap<String, Outcome>) -> LastRun {
     let count = |of: fn(&Outcome) -> bool| outcomes.values().filter(|outcome| of(outcome)).count();
     LastRun {
         day: run.day.clone(),
         status: status(&run.status),
         reason: run.reason.clone(),
-        asked: texts.iter().filter(|text| text.left_out.is_none()).count(),
-        total: texts.len(),
+        asked: asks.iter().filter(|ask| !ask.left_out).count(),
+        total: asks.len(),
         delivered: count(|outcome| matches!(outcome, Outcome::Delivered)),
         sent: count(|outcome| matches!(outcome, Outcome::Sent)),
         failed: count(|outcome| matches!(outcome, Outcome::Failed(_))),
@@ -312,10 +311,10 @@ pub fn history(db: &Store, dsp: &str, automation: &str) -> Result<History> {
     db.automation(dsp, automation)?;
     let mut runs = Vec::new();
     for run in db.automation_runs(dsp, automation, MOST_RUNS)? {
-        let texts = db.automation_texts(dsp, &run.id)?;
-        let outcomes = results(db, dsp, automation, &texts)?;
+        let asks = db.automation_asks(dsp, &run.id)?;
+        let outcomes = results(db, dsp, automation, &asks)?;
         runs.push(Run {
-            went: went(&run, &texts, &outcomes),
+            went: went(&run, &asks, &outcomes),
             id: run.id,
             manual_by: run.manual_by,
         });
@@ -328,8 +327,9 @@ pub fn history(db: &Store, dsp: &str, automation: &str) -> Result<History> {
 pub fn run(db: &Store, dsp: &str, automation: &str, id: &str) -> Result<RunDetails> {
     let run = db.automation_run(dsp, automation, id)?;
     let kept = db.automation_texts(dsp, &run.id)?;
-    let mut outcomes = results(db, dsp, automation, &kept)?;
-    let went = went(&run, &kept, &outcomes);
+    let asks = db.automation_asks(dsp, &run.id)?;
+    let mut outcomes = results(db, dsp, automation, &asks)?;
+    let went = went(&run, &asks, &outcomes);
     let progress = match texts::for_dsp(db, dsp)? {
         Some(sender) if went.pending > 0 => sender.progress(db, dsp, automation)?,
         _ => HashMap::new(),

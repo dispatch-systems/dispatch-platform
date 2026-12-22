@@ -294,8 +294,8 @@ pub(crate) async fn running(state: &Arc<State>, dsp: &str, at: i64) -> Result<()
         let owed = owed(db, &of, at)?;
         if !owed.reading.is_empty() {
             // Who everyone is, kept once read here, is most of what sending reads, and a write
-            // holds up every page while it reads.
-            people::everyone(db, &shared, &of)?;
+            // holds up every page while it reads. The run that needs it says when it can't be.
+            let _ = people::everyone(db, &shared, &of);
         }
         Ok(owed)
     });

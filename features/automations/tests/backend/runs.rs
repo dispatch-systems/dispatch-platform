@@ -7,7 +7,7 @@ use super::*;
 use crate::api::types::{Covers, Options};
 use crate::backend::{
     storage::{READING, Written},
-    support::{DESK, driver, know, reads, schedule, shift, started, texts},
+    support::{DESK, driver, know, reads, schedule, shift, started, texts, unreadable},
     templates::{NEXT_WEEK, SHIFT_REMINDER, THIS_WEEK, day_name},
 };
 use dispatch_shifts_contract::Kind;
@@ -195,6 +195,8 @@ async fn a_run_whose_schedule_isnt_read_in_time_is_skipped_and_says_why() {
     schedule(&dsp, &tomorrow.to_string(), time - MINUTE, on);
     let automation = reminder(&state, &dsp, time - 60 * MINUTE).await;
     running(&state, &dsp, time).await.unwrap();
+    // It writes to nobody, so it needs nobody read.
+    unreadable(&dsp);
     running(&state, &dsp, time + READ_WAIT_MS + MINUTE)
         .await
         .unwrap();
