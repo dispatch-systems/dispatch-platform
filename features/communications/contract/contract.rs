@@ -55,12 +55,14 @@ pub struct Progress {
 
 /// Sends a DSP's automated texts and private messages, and says how each went.
 pub trait AutomatedTexts: Send + Sync {
-    /// Pending delivery estimates by request key. No recipient details cross this boundary.
+    /// Delivery estimates of the texts asked for by `keys` that are still to go, by key. No recipient
+    /// details cross this boundary.
     fn progress(
         &self,
         _db: &Store,
         _dsp: &str,
         _automation: &str,
+        _keys: &[&str],
     ) -> Result<std::collections::HashMap<String, Progress>> {
         Ok(Default::default())
     }

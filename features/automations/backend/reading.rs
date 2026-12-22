@@ -331,7 +331,14 @@ pub fn run(db: &Store, dsp: &str, automation: &str, id: &str) -> Result<RunDetai
     let mut outcomes = results(db, dsp, automation, &asks)?;
     let went = went(&run, &asks, &outcomes);
     let progress = match texts::for_dsp(db, dsp)? {
-        Some(sender) if went.pending > 0 => sender.progress(db, dsp, automation)?,
+        Some(sender) if went.pending > 0 => {
+            let going: Vec<&str> = outcomes
+                .iter()
+                .filter(|(_, outcome)| pending(outcome))
+                .map(|(key, _)| key.as_str())
+                .collect();
+            sender.progress(db, dsp, automation, &going)?
+        }
         _ => HashMap::new(),
     };
     let mut eta_seconds = None;

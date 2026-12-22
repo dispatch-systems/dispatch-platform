@@ -11,12 +11,14 @@ use dispatch_core::{
     db::{Store, now},
 };
 use dispatch_slack::kit::Bot;
+use rusqlite::params;
 use std::collections::HashMap;
 
 pub(super) fn progress(
     db: &Store,
     dsp: &str,
     automation: &str,
+    keys: &[&str],
 ) -> Result<HashMap<String, Progress>> {
     let at = now();
     let lease = db.dsp(dsp)?;
@@ -52,11 +54,12 @@ pub(super) fn progress(
             );
         }
     }
-    // Include the message already handed to a phone, even if it's the last in its run.
+    // Include the message already handed to a phone, even if it's the last in its run. Looked for
+    // among `keys` alone: an automation keeps every text it ever sent.
     for (key, device) in lease.query_as::<(String,String)>(
         "SELECT a.key,a.device FROM communications_automated_texts a JOIN phones_texts t ON t.id=a.text_id \
-         WHERE a.automation=? AND t.status='waiting'",
-        [automation],
+         WHERE a.automation=?1 AND a.key IN (SELECT value FROM json_each(?2)) AND t.status='waiting'",
+        params![automation, serde_json::to_string(keys)?],
     )? {
         result.insert(key, Progress {
             offline: automated::unready(db,dsp,&device,at)?.is_some(),
