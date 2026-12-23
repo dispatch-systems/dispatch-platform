@@ -1,7 +1,8 @@
 //! The HTTP layer. `table` lists core's endpoints, each part's next to its handlers in its
 //! `api/`, then every feature's from its manifest; `route` is how they are registered,
 //! `frame` is a feature's page shown in a frame under rules of its own, `middleware` is what
-//! every request passes through, and whatever matches no route is an asset or `unmatched`.
+//! every request passes through, `first` answers in the dashboard's page what it asks for first,
+//! and whatever matches no route is an asset or `unmatched`.
 mod assets;
 mod first;
 pub mod frame;

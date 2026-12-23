@@ -83,17 +83,13 @@ export async function login(page: Page, email = demo.email) {
   await page.goto(address);
 }
 /**
- * Has the page come without the answers it holds for someone signed in, as it does when they
- * can't be had at once, so it asks for each: for a test standing in for one.
+ * Has the page come without the answers it holds for someone signed in, so it asks for each, for a
+ * test standing in for one: fetched here, it isn't asked for by a browser showing it.
  */
 export async function askingFirst(page: Page) {
   await page.route(
     (url) => url.pathname === '/',
-    async (route) => {
-      const response = await route.fetch();
-      const held = /<script type="application\/json" id="first-answers">.*?<\/script>/;
-      await route.fulfill({ response, body: (await response.text()).replace(held, '') });
-    },
+    async (route) => route.fulfill({ response: await route.fetch() }),
   );
 }
 /** The address of the DSP whose short code is `code`, beside the admin's the page is at. */
