@@ -22,6 +22,11 @@ use dispatch_slack::kit;
 use rusqlite::params;
 use std::collections::HashMap;
 
+/// What a message still to post matches in `communications_automated_chat`: one held for its
+/// audit doesn't.
+pub(crate) const WAITING: &str =
+    "delivered_id IS NULL AND failed IS NULL AND pending_audit IS NULL";
+
 /// A random ID identifies the post in Slack metadata. The caller's key stays in the DSP.
 pub(crate) fn migrate(db: &Db) -> Result<()> {
     add_column(db, "communications_messages", "automation", "TEXT")?;
@@ -144,8 +149,10 @@ pub(crate) struct Chat {
 
 pub(crate) fn due(db: &Store, dsp: &str, team: &str, at: i64) -> Result<Option<Due>> {
     db.dsp(dsp)?.one_as(
-        "SELECT * FROM communications_automated_chat WHERE delivered_id IS NULL AND failed IS NULL \
-         AND team_id=?2 AND pending_audit IS NULL AND due_at<=?1 AND coalesce(claimed_until,0)<=?1 ORDER BY due_at,at,message_id LIMIT 1",
+        &format!(
+            "SELECT * FROM communications_automated_chat WHERE {WAITING} AND team_id=?2 \
+             AND due_at<=?1 AND coalesce(claimed_until,0)<=?1 ORDER BY due_at,at,message_id LIMIT 1"
+        ),
         params![at, team],
     )
 }
@@ -161,8 +168,10 @@ pub(crate) fn claim(
     let db = db.dsp(dsp)?;
     db.transaction(|| {
         let Some((since,)) = db.one_as::<(Option<i64>,)>(
-            "SELECT posting_since FROM communications_automated_chat WHERE message_id=?1 \
-             AND delivered_id IS NULL AND failed IS NULL AND pending_audit IS NULL AND due_at<=?2 AND coalesce(claimed_until,0)<=?2",
+            &format!(
+                "SELECT posting_since FROM communications_automated_chat WHERE message_id=?1 \
+                 AND {WAITING} AND due_at<=?2 AND coalesce(claimed_until,0)<=?2"
+            ),
             params![id, at],
         )? else { return Ok(None) };
         db.exec(

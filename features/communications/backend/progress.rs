@@ -1,7 +1,7 @@
 //! Estimate the remaining work once per History read. Include traffic ahead of this
 //! automation, with independent phones and Slack workspaces progressing in parallel.
 use super::{
-    automated,
+    automated, automated_chat,
     groups::send,
     pace::{PARTS, Pace, parts},
 };
@@ -25,10 +25,13 @@ pub(super) fn progress(
     let mut result = HashMap::new();
     let mut phones = HashMap::new();
     for (device, key, body, ours) in lease.query_as::<(String, String, String, i64)>(
-        "SELECT device,key,body,automation=?1 FROM communications_automated_texts \
-         WHERE text_id IS NULL AND failed IS NULL AND pending_audit IS NULL \
-         AND device IN (SELECT device FROM communications_automated_texts WHERE automation=?1 \
-         AND text_id IS NULL AND failed IS NULL) ORDER BY device,asked_at,key",
+        &format!(
+            "SELECT device,key,body,automation=?1 FROM communications_automated_texts \
+             WHERE {waiting} \
+             AND device IN (SELECT device FROM communications_automated_texts WHERE automation=?1 \
+             AND {waiting}) ORDER BY device,asked_at,key",
+            waiting = automated::WAITING
+        ),
         [automation],
     )? {
         let (pace, offline) = match phones.entry(device.clone()) {
@@ -71,12 +74,15 @@ pub(super) fn progress(
     let mut limits = HashMap::new();
     let mut queued = Vec::new();
     for (team, key, due, unopened) in lease.query_as::<(String,Option<String>,i64,bool)>(
-        "SELECT q.team_id,q.own,q.due_at,c.id IS NULL FROM (\
-         SELECT team_id,user_id,CASE WHEN automation=?1 THEN key END AS own,due_at FROM communications_automated_chat \
-         WHERE delivered_id IS NULL AND failed IS NULL AND pending_audit IS NULL \
-         UNION ALL SELECT team_id,user_id,NULL,due_at FROM communications_deliveries WHERE status='waiting') q \
-         LEFT JOIN communications_conversations c ON c.team_id=q.team_id AND c.user_id=q.user_id \
-         ORDER BY q.due_at",
+        &format!(
+            "SELECT q.team_id,q.own,q.due_at,c.id IS NULL FROM (\
+             SELECT team_id,user_id,CASE WHEN automation=?1 THEN key END AS own,due_at FROM communications_automated_chat \
+             WHERE {} \
+             UNION ALL SELECT team_id,user_id,NULL,due_at FROM communications_deliveries WHERE status='waiting') q \
+             LEFT JOIN communications_conversations c ON c.team_id=q.team_id AND c.user_id=q.user_id \
+             ORDER BY q.due_at",
+            automated_chat::WAITING
+        ),
         [automation],
     )? {
         let (post, open) = *limits.entry(team.clone()).or_insert_with(|| {
