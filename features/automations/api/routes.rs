@@ -1,11 +1,12 @@
 //! Automations's endpoints, each registered with its path and access. The server checks the
 //! session and the permission before a handler runs.
 use crate::backend::{
-    DOMAIN, manual, reading, runs,
+    DOMAIN,
+    delivery::To,
+    manual, reading, runs,
     storage::{Automation, AutomationsStore, Written},
     templates::{MOST_MESSAGE, minutes, template},
 };
-use dispatch_communications_contract::{self as texts, ChatAsked, Request};
 use dispatch_core::{
     Result,
     db::{Store, now},
@@ -225,8 +226,7 @@ fn test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     )?;
     let template = template(v::text(&input.body, "template", 1, 40)?)?;
     let (message, to) = (message(&input.body)?, v::text(&input.body, "to", 1, 40)?);
-    let words = reading::sample();
-    let channel = if input.body.get("team").is_some() {
+    let to = if input.body.get("team").is_some() {
         let team = v::text(&input.body, "team", 1, 64)?;
         let name = v::text(&input.body, "sender", 1, 64)?.trim();
         ensure(
@@ -234,38 +234,20 @@ fn test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
             "invalid_input",
             400,
         )?;
-        let sender = texts::for_dsp(db, c.dsp_id())?
-            .ok_or_else(|| dispatch_core::Error::new("automations_phone_off", 409))?;
-        ensure(sender.may_chat(c), "automations_test_refused", 403)?;
-        ensure(
-            sender
-                .workspaces(db, c.dsp_id())?
-                .iter()
-                .any(|w| w.id == team && w.members.iter().any(|m| m.id == to)),
-            "automations_no_workspace",
-            409,
-        )?;
-        sender.ask(
-            db,
-            c.dsp_id(),
-            Request::Slack(ChatAsked {
-                key: &dispatch_core::foundation::crypto::id("test")?,
-                automation: "test",
-                name,
-                team,
-                user: to,
-                body: &crate::backend::templates::written(&message, &words),
-                until: now() + runs::TEST_WITHIN_MS,
-            }),
-        )?;
-        "Slack"
+        To::Slack {
+            name,
+            team,
+            user: to,
+        }
     } else {
-        let from = v::text(&input.body, "phone", 1, 64)?;
-
-        runs::test(db, c, template.name, &message, &words, (from, to))?;
-        "SMS"
+        To::Sms {
+            name: template.name,
+            from: v::text(&input.body, "phone", 1, 64)?,
+            number: to,
+        }
     };
-    runs::record_test(db, c, template.name, channel)?;
+    let body = crate::backend::templates::written(&message, &reading::sample());
+    runs::test(db, c, template.name, &body, to)?;
     Ok(Reply::ok())
 }
 

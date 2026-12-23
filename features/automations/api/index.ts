@@ -21,6 +21,7 @@ export type { RunRecipient } from './generated/RunRecipient';
 export type { Run } from './generated/Run';
 export type { RunDetails } from './generated/RunDetails';
 export type { SentText } from './generated/SentText';
+export type { Channel } from './generated/Channel';
 export type { TextOutcome } from './generated/TextOutcome';
 
 /** What someone sets of an automation, as they make or change it. */

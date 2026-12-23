@@ -9,7 +9,7 @@ use super::{
     storage::Automation,
     templates::Template,
 };
-use crate::api::types::Options;
+use crate::api::types::{Channel, Options};
 use dispatch_communications_contract as messages;
 use dispatch_core::{
     Error, Result,
@@ -88,24 +88,14 @@ pub(crate) fn send(
     };
     let sender =
         messages::for_dsp(db, dsp)?.ok_or_else(|| Error::new("automations_phone_off", 409))?;
-    let delivery = Delivery {
-        db,
-        dsp,
-        sender,
-        automation: &test,
-        until: at + TEST_WITHIN_MS,
-        teams: sender.workspaces(db, dsp)?,
-    };
-    let mut channel = String::from("sms");
+    let delivery = Delivery::new(db, dsp, sender, &test, at + TEST_WITHIN_MS)?;
     let d = &test.options.delivery;
-    let target = delivery
-        .resolve(&person, &mut channel)
-        .map_err(|_| changed())?;
-    let label = match &target {
+    let (channel, target) = delivery.resolve(&person);
+    let target = target.map_err(|_| changed())?;
+    match &target {
         Target::Slack(team, _) => {
             ensure(team.name == source, CHANGED, 409)?;
             ensure(sender.may_chat(c), "automations_test_refused", 403)?;
-            "Slack"
         }
         Target::Sms(_, _) => {
             ensure(
@@ -121,21 +111,16 @@ pub(crate) fn send(
                 "automations_test_refused",
                 403,
             )?;
-            "SMS"
         }
-    };
-    ensure(
-        channel == v::choice(body, "channel", &["slack", "sms", "fallback"])?,
-        CHANGED,
-        409,
-    )?;
+    }
+    let reviewed = Channel::parse(v::text(body, "channel", 0, 200)?)
+        .ok_or_else(|| Error::new("invalid_input", 400))?;
+    ensure(channel == reviewed, CHANGED, 409)?;
     // A retry from the same dialog must not queue the message twice.
     let key = crypto::hex(&crypto::hmac(
         &db.key,
         &serde_json::to_string(&("employee-test", dsp, c.actor(), request, revision, d))?,
     ));
-    let request = delivery.request(target, d, &key, &text);
-    sender.ask_audited(db, dsp, request, &|| {
-        record_test(db, c, template.name, label)
-    })
+    let audit = || record_test(db, c, template.name, channel);
+    delivery.queue(&person, target, &key, &text, Some(&audit))
 }

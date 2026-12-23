@@ -1,5 +1,6 @@
 //! What Automations's endpoints answer with. Each type is written to TypeScript in
 //! `generated/`, which `client.ts` imports.
+use dispatch_core::text_enum;
 use serde::Serialize;
 
 /// `GET /api/dsp/automations`: the DSP's automations, and the templates one is made from.
@@ -208,6 +209,17 @@ pub struct RunDetails {
     pub texts: Vec<SentText>,
 }
 
+text_enum! {
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "ts", ts(export_to = "features/automations/api/generated/"))]
+    /// How a message goes to its person: `Fallback` is a text to someone with no Slack account.
+    pub enum Channel {
+        Sms => "sms",
+        Slack => "slack",
+        Fallback => "fallback",
+    }
+}
+
 /// Someone a run wrote to, and how their text went.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -217,7 +229,7 @@ pub struct SentText {
     pub name: String,
     pub body: String,
     pub outcome: TextOutcome,
-    pub channel: String,
+    pub channel: Channel,
     /// Why it failed, as Dispatch Phone says.
     pub reason: Option<String>,
 }
@@ -323,7 +335,7 @@ pub struct RunRecipient {
     pub code: Option<String>,
     pub name: String,
     pub body: String,
-    pub channel: String,
+    pub channel: Channel,
     pub sender: String,
     pub destination: String,
     pub offline: bool,

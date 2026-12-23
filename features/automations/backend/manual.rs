@@ -76,11 +76,12 @@ pub(crate) fn prepare(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
 }
 
 fn recipient(delivery: &Delivery, phones: &[Phone], p: &Recipient) -> RunRecipient {
+    let (channel, target) = delivery.resolve(p);
     let mut row = RunRecipient {
         code: p.code.clone(),
         name: p.name.clone(),
         body: p.body(&delivery.automation.message),
-        channel: "sms".into(),
+        channel,
         sender: String::new(),
         destination: String::new(),
         address: String::new(),
@@ -88,7 +89,7 @@ fn recipient(delivery: &Delivery, phones: &[Phone], p: &Recipient) -> RunRecipie
         skipped: None,
     };
     let d = delivery.settings(p);
-    match delivery.resolve(p, &mut row.channel) {
+    match target {
         Err(reason) => row.skipped = Some(reason.into()),
         Ok(Target::Slack(team, account)) => {
             row.sender = d.sender.trim().into();
@@ -145,14 +146,7 @@ fn plan<'a>(
     ensure(!audience.incomplete, "automations_incomplete", 409)?;
     let sender =
         messages::for_dsp(db, dsp)?.ok_or_else(|| Error::new("automations_phone_off", 409))?;
-    let delivery = Delivery {
-        db,
-        dsp,
-        sender,
-        automation: a,
-        until: at + SEND_WITHIN_MS,
-        teams: sender.workspaces(db, dsp)?,
-    };
+    let delivery = Delivery::new(db, dsp, sender, a, at + SEND_WITHIN_MS)?;
     let phones = sender.phones(db, dsp)?;
     let people: Vec<_> = audience
         .people
@@ -237,21 +231,19 @@ pub(crate) fn confirm(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
             if !included(row) && row.skipped.is_none() {
                 continue;
             }
-            let mut text = Text {
-                key: format!("{}_{index}", run.id),
+            let key = format!("{}_{index}", run.id);
+            if row.skipped.is_none() {
+                let (_, refused) = plan.delivery.ask(person, &key, &row.body);
+                ensure(refused.is_none(), "automations_queue_failed", 409)?;
+            }
+            let text = Text {
+                key,
                 run_id: run.id.clone(),
                 name: row.name.clone(),
                 body: row.body.clone(),
-                channel: row.channel.clone(),
+                channel: row.channel,
                 left_out: row.skipped.clone(),
             };
-            if text.left_out.is_none() {
-                ensure(
-                    plan.delivery.ask(person, &mut text).is_none(),
-                    "automations_queue_failed",
-                    409,
-                )?;
-            }
             db.add_automation_text(dsp, &text)?;
         }
         db.finish_automation_run(dsp, &run.id, SENT, None, at)?;

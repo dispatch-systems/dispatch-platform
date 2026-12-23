@@ -7,7 +7,7 @@ use super::{
     templates::{self, TEMPLATES, Template, Words, written},
 };
 use crate::api::types::{
-    Automation, AutomationsOverview, History, LastRun, Phone, Preview, PreviewPerson, Run,
+    Automation, AutomationsOverview, Channel, History, LastRun, Phone, Preview, PreviewPerson, Run,
     RunDetails, RunStatus, SentText, TextOutcome, Word,
 };
 use dispatch_communications_contract::{self as texts, Outcome};
@@ -356,10 +356,9 @@ pub fn run(db: &Store, dsp: &str, automation: &str, id: &str) -> Result<RunDetai
                         reason = Some("waiting_for_phone".into());
                     } else if estimate.slowed {
                         reason = Some(
-                            if text.channel == "slack" {
-                                "slack_slowed"
-                            } else {
-                                "phone_slowed"
+                            match text.channel {
+                                Channel::Slack => "slack_slowed",
+                                Channel::Sms | Channel::Fallback => "phone_slowed",
                             }
                             .into(),
                         );

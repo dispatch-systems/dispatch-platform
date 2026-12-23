@@ -192,7 +192,7 @@ test('reviewing employees and switching the test channel never submits a message
 test('a large manual roster keeps hidden selections and excludes skipped employees', async ({
   page,
 }) => {
-  const people = Array.from({ length: 80 }, (_, i) => ({
+  const people = Array.from({ length: 80 }, (_, i): RunReview['people'][number] => ({
     name: 'Driver ' + (i + 1),
     code: 'person-' + i,
     body: 'Sample for ' + (i + 1),
