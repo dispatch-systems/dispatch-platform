@@ -320,6 +320,14 @@ impl Session {
     fn hold_place(&self, place: Option<OwnedSemaphorePermit>) {
         *self.place.lock().expect("browser place") = place;
     }
+    /// Has its browser, if it runs one, at work again, a person done with it, a place free or
+    /// not.
+    fn retake_place(&self, browsers: &Manager) {
+        let mut place = self.place.lock().expect("browser place");
+        if place.is_none() && !self.browserless() {
+            *place = browsers.place().ok();
+        }
+    }
     fn leave_place(&self) {
         self.hold_place(None);
     }
@@ -448,9 +456,8 @@ impl Session {
             .await?;
         *self.last_used.lock().expect("browser idle clock") = std::time::Instant::now();
         if s(&event, "type") == "ready" {
-            // A person done with it, its browser is at work again, a place free or not.
             if self.interactive() {
-                self.hold_place(state.browsers.place().ok());
+                self.retake_place(&state.browsers);
             }
             self.status.store(1, Ordering::SeqCst);
             self.keep_session(&mut **worker, state, authority).await;
@@ -524,8 +531,11 @@ impl Session {
                     .run_bookkeeping(move |db| db.resume_job(&id, &worker))
                     .await?
                 {
+                    self.retake_place(&state.browsers);
                     return Ok(());
                 }
+                // A job collecting may need its browser's place before there is room.
+                self.leave_place();
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }

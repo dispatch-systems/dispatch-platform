@@ -201,14 +201,27 @@ async fn a_verified_job_collects_again_once_there_is_room_for_it() {
     // As many as the server collects at once started while it waited.
     let others: Vec<_> = (0..JOBS_AT_ONCE).map(|n| format!("job_{n}")).collect();
     others.iter().for_each(|id| job_run(&store, id));
+    let _busy: Vec<_> = (1..state.config.browser_capacity)
+        .map(|_| state.browsers.place().unwrap())
+        .collect();
+    session.hold_place(Some(state.browsers.place().unwrap()));
     session.status.store(1, Ordering::SeqCst);
-    let full = tokio::time::timeout(Duration::from_millis(300), verified.as_mut());
-    assert!(full.await.is_err());
-    testing::set_job_status(&store, &others[0], "succeeded").unwrap();
-    let resumed = tokio::time::timeout(Duration::from_secs(10), verified);
-    resumed.await.unwrap().unwrap();
-    let running = "SELECT count(*) FROM jobs WHERE status='running'";
-    assert_eq!(store.jobs.count(running, []).unwrap(), JOBS_AT_ONCE as i64);
+    let running = || {
+        let running = "SELECT count(*) FROM jobs WHERE status='running'";
+        store.jobs.count(running, []).unwrap()
+    };
+    let others = async {
+        // One of them needs a page: it has the browser's place the verified job can't use yet.
+        let page = state.browsers.next_place().await.unwrap();
+        assert_eq!(running(), JOBS_AT_ONCE as i64);
+        assert!(session.place.lock().unwrap().is_none());
+        drop(page);
+        testing::set_job_status(&store, &others[0], "succeeded").unwrap();
+    };
+    let (resumed, ()) = futures_util::future::join(verified, others).await;
+    resumed.unwrap();
+    assert_eq!(running(), JOBS_AT_ONCE as i64);
+    assert_eq!(state.browsers.places(), 0);
 }
 
 /// A driver reading with a saved session whose collection needs a page.
