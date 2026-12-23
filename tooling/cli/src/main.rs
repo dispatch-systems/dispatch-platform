@@ -744,6 +744,11 @@ fn run() -> Result<()> {
             if line.flag("--json") && !line.flag("--plan") {
                 return Err("--json needs --plan.".into());
             }
+            for option in ["--owner", "--only", "--file"] {
+                if line.values(option).len() > 1 {
+                    return Err(format!("{option} takes one: run each on its own.").into());
+                }
+            }
             let (only, file) = (line.option("--only"), line.option("--file"));
             let tests = match (line.flag("--all"), line.option("--owner")) {
                 (true, Some(_)) => return Err("Choose --all or --owner.".into()),
