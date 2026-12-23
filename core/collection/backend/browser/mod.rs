@@ -14,7 +14,7 @@ use crate::{
     collection::{
         api::{jobs::JobKind, types::Connection},
         metrics::SavedSession,
-        readers::aside,
+        readers::turn::admitted,
     },
     db::{self, Store, s},
     ensure,
@@ -278,15 +278,14 @@ impl Manager {
         let place = self.places.clone().acquire_owned().await;
         place.map_err(|_| Error::new("browser_unavailable", 503))
     }
-    /// A place for the browser `authority` starts: a live reader's waits for the next, other
-    /// DSPs' reading meanwhile, as those reading at once may each need one; any other is turned
-    /// away with none free.
-    async fn place_for(&self, authority: &ProviderAuthority) -> Result<OwnedSemaphorePermit> {
-        let place = self.place();
-        if place.is_err() && authority.reader().is_some() {
-            return aside(self.next_place()).await;
+    /// A place for a browser about to start: with none free, a live read waits for the next as
+    /// it did for its turn, as those reading at once may each need one, and any other start is
+    /// turned away.
+    async fn place_to_start(&self) -> Result<OwnedSemaphorePermit> {
+        match self.place() {
+            Ok(place) => Ok(place),
+            busy => admitted(self.next_place()).await.unwrap_or(busy),
         }
-        place
     }
     pub async fn revoke(&self, id: &str) {
         for provider in Provider::all() {
@@ -920,7 +919,7 @@ impl State {
         let place = if browserless {
             None
         } else {
-            Some(self.browsers.place_for(&authority).await?)
+            Some(self.browsers.place_to_start().await?)
         };
         let credential_lease = self
             .read({

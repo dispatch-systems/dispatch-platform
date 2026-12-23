@@ -14,7 +14,7 @@ mod plan;
 mod records;
 mod status;
 mod task;
-mod turn;
+pub(super) mod turn;
 
 pub use status::reading;
 pub use turn::{aside, together};
@@ -57,7 +57,7 @@ pub const READS_AT_ONCE: usize = 8;
 const LONGEST_WAIT: Duration = Duration::from_secs(5 * 60);
 /// How many of its timeouts a DSP's task may be busy without moving on, in a read, a hook or
 /// its turn to read, before it's stopped and started again. Each moves on within one timeout
-/// when it works.
+/// when it works, and a read whose browser waited for a place within two.
 const STALLED_AFTER: i64 = 3;
 /// A task's progress while it waits for a time, as its next slot, or for its turn to stop a
 /// day, which is no stall.

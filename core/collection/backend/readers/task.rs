@@ -228,7 +228,8 @@ impl Task {
     }
 
     /// One try at a read, which must start before `before`: its turn among the server's reads,
-    /// waited for for the plan's timeout at most, then the read, for that timeout at most.
+    /// waited for for the plan's timeout at most, then the read, for that timeout at most, from
+    /// when its browser has a place where it waited for one too.
     async fn attempt(
         &self,
         plan: &Plan,
@@ -260,12 +261,10 @@ impl Task {
         if plans.borrow().as_ref() != Some(plan) {
             return Attempt::Late;
         }
-        let turn = Turn::new(&self.reads, turn);
+        let turn = Turn::new(&self.reads, turn, wait, plan.timeout());
         let read = turn.run(self.reader.read(reading, held));
         let read = tokio::select! {
-            read = tokio::time::timeout(plan.timeout(), read) => {
-                read.unwrap_or_else(|_| Err(Error::new("live_read_timeout", 504)))
-            }
+            read = read => read.unwrap_or_else(|_| Err(Error::new("live_read_timeout", 504))),
             _ = plans.wait_for(Option::is_none) => return Attempt::Dropped(Some(at)),
         };
         self.busy();

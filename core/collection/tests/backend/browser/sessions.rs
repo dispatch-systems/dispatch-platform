@@ -6,7 +6,10 @@
 //! and one that lost its authority as a page was needed starts no browser. A job its owner
 //! verified collects again beside no more than the server collects at once.
 use super::*;
-use crate::{collection::jobs::JOBS_AT_ONCE, testing};
+use crate::{
+    collection::{jobs::JOBS_AT_ONCE, readers::turn::Turn},
+    testing,
+};
 use futures_util::FutureExt;
 
 const READER: &str = "probe.routes";
@@ -116,22 +119,16 @@ async fn a_live_readers_browser_waits_for_the_next_place_where_others_are_turned
     let mut busy: Vec<_> = (0..state.config.browser_capacity)
         .map(|_| state.browsers.place().unwrap())
         .collect();
-    let (reader, job) = (
-        ProviderAuthority::Reader {
-            reader: READER,
-            feature: "stand_in",
-        },
-        ProviderAuthority::Job {
-            id: "job".into(),
-            owner: "worker".into(),
-        },
-    );
-    let refused = state.browsers.place_for(&job).await.unwrap_err();
+    let refused = state.browsers.place_to_start().await.unwrap_err();
     assert_eq!(refused.code, "browser_capacity_busy");
-    let mut place = Box::pin(state.browsers.place_for(&reader));
+    let reads = Arc::new(Semaphore::new(1));
+    let turn = reads.clone().try_acquire_owned().unwrap();
+    let time = Duration::from_secs(60);
+    let turn = Turn::new(&reads, turn, tokio::time::Instant::now() + time, time);
+    let mut place = Box::pin(turn.run(state.browsers.place_to_start()));
     assert!(place.as_mut().now_or_never().is_none());
     busy.pop();
-    drop(place.await.unwrap());
+    drop(place.await.unwrap().unwrap());
 }
 
 #[tokio::test]

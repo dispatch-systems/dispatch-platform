@@ -1,9 +1,13 @@
 //! A live read's turn among the server's reads (`READS_AT_ONCE`), which it lets go of while it
 //! only waits (`aside`), so a read a provider throttled holds up no other DSP's. What it does at
-//! once (`together`) shares its turn, let go only while none of it works.
+//! once (`together`) shares its turn, let go only while none of it works. A place it needs to go
+//! on, as its browser's, it waits for as it did for its turn (`admitted`).
 use futures_util::future::{Either, select};
-use std::{future::Future, pin::pin, sync::Arc};
-use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore};
+use std::{future::Future, pin::pin, sync::Arc, time::Duration};
+use tokio::{
+    sync::{Mutex, OwnedSemaphorePermit, Semaphore, watch},
+    time::{Instant, error::Elapsed, timeout_at},
+};
 
 tokio::task_local! {
     /// The turn of the live read under way.
@@ -11,9 +15,14 @@ tokio::task_local! {
 }
 
 /// A read's turn: held while any part of the read works.
-pub(super) struct Turn {
+pub(in crate::collection) struct Turn {
     reads: Arc<Semaphore>,
     held: Mutex<Held>,
+    /// Until when it waits for what it can't read without.
+    late: Instant,
+    /// How long it reads at most, and so until when.
+    time: Duration,
+    until: watch::Sender<Instant>,
 }
 struct Held {
     /// The read's parts at work: one, but for what it does at once.
@@ -21,18 +30,38 @@ struct Held {
     turn: Option<OwnedSemaphorePermit>,
 }
 impl Turn {
-    pub(super) fn new(reads: &Arc<Semaphore>, turn: OwnedSemaphorePermit) -> Arc<Self> {
+    /// The turn of a read that waits until `late` at most, and reads for `time` at most.
+    pub(in crate::collection) fn new(
+        reads: &Arc<Semaphore>,
+        turn: OwnedSemaphorePermit,
+        late: Instant,
+        time: Duration,
+    ) -> Arc<Self> {
         Arc::new(Self {
             reads: reads.clone(),
             held: Mutex::new(Held {
                 parts: 1,
                 turn: Some(turn),
             }),
+            late,
+            time,
+            until: watch::Sender::new(Instant::now() + time),
         })
     }
-    /// Runs `read` in this turn.
-    pub(super) async fn run<T>(self: &Arc<Self>, read: impl Future<Output = T>) -> T {
-        TURN.scope(self.clone(), read).await
+    /// Runs `read` in this turn, until its time is up.
+    pub(in crate::collection) async fn run<T>(
+        self: &Arc<Self>,
+        read: impl Future<Output = T>,
+    ) -> Result<T, Elapsed> {
+        let mut read = pin!(TURN.scope(self.clone(), read));
+        loop {
+            let until = *self.until.borrow();
+            let ran = timeout_at(until, read.as_mut()).await;
+            // Its time may have begun again meanwhile.
+            if ran.is_ok() || *self.until.borrow() == until {
+                return ran;
+            }
+        }
     }
     /// One part more works, once the read holds a turn.
     async fn work(&self) {
@@ -63,6 +92,16 @@ pub async fn aside<T>(wait: impl Future<Output = T>) -> T {
     let waited = wait.await;
     turn.work().await;
     waited
+}
+
+/// `wait`, for a place the live read can't go on without, as its browser's: aside, until the
+/// read is late, and with its whole time to read once it came, as when its turn did. None when
+/// it doesn't come by then, or outside a live read.
+pub(in crate::collection) async fn admitted<T>(wait: impl Future<Output = T>) -> Option<T> {
+    let turn = TURN.try_with(Arc::clone).ok()?;
+    let place = aside(timeout_at(turn.late, wait)).await.ok()?;
+    turn.until.send_replace(Instant::now() + turn.time);
+    Some(place)
 }
 
 /// Both at once, as `futures_util::future::join`, each a part of the live read's turn, so one
