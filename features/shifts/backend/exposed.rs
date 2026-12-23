@@ -13,14 +13,16 @@ use dispatch_core::{
 use dispatch_shifts_contract::{Day, Kind, ScheduledShifts, Shift};
 use rusqlite::params;
 
-/// An assignment as the contract gives it: none for one of a kind it doesn't know.
+/// An assignment as the contract gives it: none for one of a kind or shift type it doesn't know.
 struct Listed(Option<Shift>);
 impl FromRow for Listed {
     fn from_row(row: &Row<'_>) -> Result<Self> {
-        let kind = match row.get::<String>("kind")?.as_str() {
-            "PRIMARY" => Kind::Working,
-            "BACKUP" => Kind::Backup,
-            "TIMEOFF" => Kind::Off,
+        let (shift_type, kind): (String, String) = (row.get("shift_type")?, row.get("kind")?);
+        let kind = match (shift_type.as_str(), kind.as_str()) {
+            // Amazon assigns a driver's unavailable day as PRIMARY as well as TIMEOFF.
+            ("UNAVAILABLE", _) | (_, "TIMEOFF") => Kind::Off,
+            ("REGULAR", "PRIMARY") => Kind::Working,
+            ("REGULAR", "BACKUP") => Kind::Backup,
             _ => return Ok(Self(None)),
         };
         Ok(Self(Some(Shift {
@@ -57,7 +59,7 @@ impl ScheduledShifts for Exposed {
         };
         let shifts = db
             .query_as::<Listed>(
-                "SELECT transporter_id,driver_name,kind,shift_name,start_min,state \
+                "SELECT transporter_id,driver_name,kind,shift_type,shift_name,start_min,state \
                  FROM shift_assignments WHERE listed=1 AND status='ACTIVE' \
                  AND service_area_id=? AND date=? ORDER BY start_min,driver_name,mapping_id",
                 params![service_area, day],
