@@ -10,20 +10,15 @@ const VIEWED = '/api/dsp/';
 /** How long after someone goes to the page its answers stand in for the server's. */
 const OPENING_MS = 10_000;
 
-let answers: Answers | undefined;
-let opened: { token: string; dsp: { id: string } } | undefined;
-function read(): Answers {
-  if (typeof document === 'undefined') return {};
-  const held = document.getElementById('first-answers')?.textContent;
-  const found = held ? (JSON.parse(held) as Answers) : {};
-  opened = found[VIEW] as typeof opened;
-  return found;
-}
+/** The page's scripts run once it's all read, so they're there as this loads. */
+const held =
+  typeof document === 'undefined' ? null : document.getElementById('first-answers')?.textContent;
+let answers = (held ? JSON.parse(held) : {}) as Answers;
+const opened = answers[VIEW] as { token: string; dsp: { id: string } } | undefined;
 
 /** The page's own answer to a request, posting `body` when there's one, made in `view`: none when
  * it has none, or not to that. */
 export function firstAnswer(url: string, body?: unknown, view = ''): unknown {
-  answers ??= read();
   const answer = answers[url];
   if (answer === undefined || performance.now() > OPENING_MS) return undefined;
   const asked =
