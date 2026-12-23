@@ -1,13 +1,15 @@
 # Games
 
-A library of games a DSP's members play. The Games page lists them, and opens one in a frame
-that fills the page.
+A library of games a DSP's members play. The Games page lists them, the daily ones first, each
+in a ring that fills as the member's day in it goes on, and opens one in a frame that fills the
+page.
 
 - **Switch:** `games`, off for every DSP until the platform owner switches it on.
 - **Permissions:** `games.play`. Only owners hold it until a role grants it.
 - **API:** behind `games.play`, all of it.
-  - `GET /api/dsp/games`: the games, in the library's order, and whether the member has been
-    shown how to play each.
+  - `GET /api/dsp/games`: the games, in the library's order, whether the member has been shown
+    how to play each, and how much of today's they have played, in percent: `progress`, which
+    a game that isn't daily has none of.
   - `POST /api/dsp/games/introduced`: keeps that they have been, and answers whether it is new,
     which only one asking is ever told.
   - `GET /api/dsp/games/frames/{game}`: a game's page, for the frame that shows it.
@@ -37,14 +39,17 @@ calls the game's own routes for it, `/api/dsp/games/<game>/<path>`, and nothing 
 1. **Its folder,** `frontend/frames/<name>/`, named in snake_case:
    - `frame.tsx` calls `startGame((server) => <YourGame server={server} />)` from
      `frontend/game/`. That gives it the dashboard's colors, type, controls and theme.
-   - `cover.svg` is its picture in the library, 16 by 10.
+   - `cover.svg` is its picture in the library, 16 by 10. A daily game's is shown in a circle,
+     so its background runs on 60 above and below, which makes it square.
    - `HowToPlay.tsx`, when it has one, exports `HowToPlay`: how it is played, in a few lines.
      The Games page then has a How to play button beside the game, and shows it by itself the
      first time a member ever opens the game.
    - `Leaderboard.tsx`, when it has one, exports `Leaderboard`, whose `revision` advances when the game receives a reply. It reads the game's own
      route for it. The Games page then has a Leaderboard button beside the game.
 2. **Its line** in `GAMES` (`backend/mod.rs`): a `Frame` whose `entry` is `games.<name>` and
-   whose `title` is its name in the library. Its address is its name with `-` for `_`.
+   whose `title` is its name in the library, and whether it is daily: the `daily::Game` that
+   keeps its plays, or `None`, which lists it under Games. Its address is its name with `-`
+   for `_`.
 
 That is a whole game that needs no server. The build finds the folder, and the library lists it.
 

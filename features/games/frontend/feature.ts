@@ -20,10 +20,12 @@ export const feature: FrontendFeature = {
   name: 'games',
   replies: () => import('../api/runtime.js'),
   cache: {
-    // A turn changes its own game's boards; only being shown how to play changes the library.
+    // A turn changes its own game's boards, and how far the library says its day has gone. Being
+    // shown how to play changes the library alone.
     write: (write, url) => {
       if (!write.startsWith('/api/dsp/games/')) return undefined;
-      if (path(write) === introducedUrl) return path(url) === gamesLibraryUrl;
+      if (path(url) === gamesLibraryUrl) return true;
+      if (path(write) === introducedUrl) return false;
       return url.startsWith(write.slice(0, write.lastIndexOf('/') + 1));
     },
   },

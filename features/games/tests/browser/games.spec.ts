@@ -56,8 +56,8 @@ test('a member opens a game from the library, is shown how to play it once, and 
   await login(page);
   await openDsp(page, 'Northline Logistics');
   await page.getByRole('link', { name: 'Games', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Games', level: 1 })).toBeVisible();
-  await page.getByRole('button', { name: 'Wordy' }).click();
+  await expect(page.getByRole('heading', { name: 'Daily', level: 1 })).toBeVisible();
+  await page.getByRole('button', { name: 'Wordy Play' }).click();
 
   // Their first time in a game, it says how it is played by itself.
   const guide = page.getByRole('dialog', { name: 'How to play' });
@@ -91,8 +91,10 @@ test('a member opens a game from the library, is shown how to play it once, and 
   await page.keyboard.press('Backspace');
   await expect(tiles.locator('svg')).toHaveCount(5);
 
+  // The library has the guess as they come back to it: their day is begun, and goes on.
   await page.getByRole('button', { name: 'Games' }).click();
-  await expect(page.getByRole('heading', { name: 'Games', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Daily', level: 1 })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Wordy Continue' })).toBeVisible();
 
   // Only that once: opened again, on a page loaded anew, it waits to be asked.
   await page.reload();
@@ -717,7 +719,7 @@ async function openVault(page: Page) {
   await login(page);
   await openDsp(page, 'Northline Logistics');
   await page.getByRole('link', { name: 'Games', exact: true }).click();
-  await page.getByRole('button', { name: 'Vault', exact: true }).click();
+  await page.getByRole('button', { name: 'Vault' }).click();
   const guide = page.getByRole('dialog', { name: 'How to play' });
   await expect(guide).toBeVisible();
   await page.keyboard.press('Escape');

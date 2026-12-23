@@ -1,3 +1,70 @@
+/* Today's games: each cover in a circle, and round it a ring filled as far as the member's day in
+   it has gone. */
+.games-daily {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 152px);
+  gap: 20px;
+  margin: 0 -10px;
+}
+.games-daily button {
+  --ring: var(--primary);
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 10px;
+  border: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.games-daily button[data-done='true'] {
+  --ring: var(--success);
+}
+.games-daily small {
+  color: var(--ring);
+  font-size: 13px;
+  font-weight: 550;
+}
+.games-ring {
+  position: relative;
+  display: block;
+  width: 100%;
+  max-width: 132px;
+  margin-bottom: 8px;
+  padding: 9px;
+}
+.games-ring::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(var(--ring) var(--played), var(--border) 0);
+  mask: radial-gradient(farthest-side, #0000 calc(100% - 5px), #000 calc(100% - 4.5px));
+}
+/* A cover fills the square: its picture across it, and its background above and below. */
+.games-ring img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+}
+.games-ring svg {
+  position: absolute;
+  right: 2px;
+  bottom: 4px;
+  box-sizing: content-box;
+  padding: 5px;
+  border: 3px solid var(--background);
+  border-radius: 50%;
+  background: var(--success);
+  color: var(--background);
+}
+.games-others {
+  margin-top: 48px;
+}
+.games-others h2 {
+  margin-bottom: 24px;
+}
 .games-library {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -33,11 +100,13 @@
   gap: 16px;
   margin-bottom: 20px;
 }
-.games-heading h1 {
+:is(.games-heading h1, .games-others h2) {
   font-size: var(--heading-size);
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: -1.1px;
+}
+.games-heading h1 {
   white-space: nowrap;
 }
 .games-back {
@@ -95,13 +164,36 @@
     min-height: var(--bar-height);
     margin-bottom: 8px;
   }
-  .games-heading h1 {
+  :is(.games-heading h1, .games-others h2) {
     font-size: 20px;
     letter-spacing: -0.3px;
   }
   .games-back {
     padding-inline: 10px 12px;
     gap: 6px;
+  }
+}
+@media (width <= 600px) {
+  .games-daily {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px 8px;
+    margin: 0;
+  }
+  .games-daily button {
+    padding: 6px;
+  }
+  .games-ring {
+    padding: 8px;
+  }
+  .games-others {
+    margin-top: 32px;
+  }
+  .games-others h2 {
+    margin-bottom: 14px;
+  }
+  .games-library {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
   }
 }
 /* The arrow alone leaves the longest name room in the middle. */

@@ -69,6 +69,12 @@ impl Play {
     }
 }
 
+/// How many of its guesses a day kept as `play` has used, and how many it has.
+pub(super) fn played(play: &str) -> Result<(usize, usize)> {
+    let play: Play = serde_json::from_str(play)?;
+    Ok((play.guesses.len(), LIMIT))
+}
+
 struct Puzzle {
     day: String,
     number: usize,

@@ -110,3 +110,65 @@ fn huey_forgets_players_removed_while_running_the_wordy_only_release() {
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].user, kept);
 }
+
+#[test]
+fn a_day_shows_how_far_it_has_gone_however_its_game_keeps_it() {
+    let (_root, db, c) = crate::backend::fixture::ready();
+    let day = today().unwrap();
+    let shown = |game| progress(game, &db, &c, &day).unwrap();
+    // Nothing is played by looking, and no other day counts.
+    let games = [Game::Huey, Game::Vault, Game::Categories];
+    assert_eq!(games.map(shown), [0; 3]);
+    let keep = |game: Game, day: &str, before: &[String], after: &[String], points| {
+        let turn = Turn {
+            dsp: &c.dsp.id,
+            user: &c.acting.id,
+            name: "Glenn P.",
+            ranked: true,
+            day,
+            yesterday: "",
+            before,
+            after,
+            points,
+        };
+        assert!(game.keep_turn(&db, &turn).unwrap());
+    };
+    let colors = ["123456", "654321"].map(str::to_owned);
+    keep(Game::Huey, &day_before(&day).unwrap(), &[], &colors, None);
+    assert_eq!(shown(Game::Huey), 0);
+    // Two of five rounds.
+    keep(Game::Huey, &day, &[], &colors, None);
+    assert_eq!(shown(Game::Huey), 40);
+
+    // A hint alone begins Vault's day; then one of its six guesses.
+    let hint = vault::Action::Hint;
+    let board = vault::board(&db, &c, Some((&day, 0, hint))).unwrap();
+    assert!(board.guesses.is_empty());
+    assert_eq!(shown(Game::Vault), 1);
+    let hinted = Game::Vault
+        .guesses(&db, &c.dsp.id, &c.acting.id, &day)
+        .unwrap();
+    let guessed = hinted[0].replace("\"guesses\":[]", "\"guesses\":[[1,2,3,4]]");
+    keep(Game::Vault, &day, &hinted, &[guessed], None);
+    assert_eq!(shown(Game::Vault), 16);
+
+    // Categories goes by whichever is nearer its end: groups found, or mistakes.
+    let play = |guesses: &str, solved: &str| {
+        [format!("{{\"guesses\":[{guesses}],\"solved\":[{solved}]}}")]
+    };
+    let missed = play("[0,1,2,4]", "");
+    keep(Game::Categories, &day, &[], &missed, None);
+    assert_eq!(shown(Game::Categories), 25);
+    let found = play("[0,1,2,4],[0,1,2,3],[4,5,6,7]", "0,1");
+    keep(Game::Categories, &day, &missed, &found, None);
+    assert_eq!(shown(Game::Categories), 50);
+    // Over is over, though a few of the turns there were are all it took.
+    keep(
+        Game::Categories,
+        &day,
+        &found,
+        &play("[0,1,2,3]", "0"),
+        Some(100),
+    );
+    assert_eq!(shown(Game::Categories), 100);
+}

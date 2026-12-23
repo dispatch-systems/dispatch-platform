@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200">
-  <rect width="320" height="200" fill="#111827"/>
+  <rect y="-60" width="320" height="320" fill="#111827"/>
   <g font-family="Inter, system-ui, sans-serif" font-size="26" font-weight="700" text-anchor="middle">
     <rect x="35" y="76" width="46" height="46" rx="8" fill="#6ed39a"/>
     <text x="58" y="108" fill="#111827">W</text>

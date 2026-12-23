@@ -69,6 +69,13 @@ impl Play {
     }
 }
 
+/// How near a day kept as `play` is to over, by the groups found or the mistakes made,
+/// whichever are more, of the four that end it.
+pub(super) fn played(play: &str) -> Result<(usize, usize)> {
+    let play: Play = serde_json::from_str(play)?;
+    Ok((play.solved.len().max(play.mistakes()), 4))
+}
+
 pub(super) fn demo_play(mistakes: usize) -> Result<(String, Option<i64>)> {
     let mut play = Play::default();
     for i in 0..mistakes {

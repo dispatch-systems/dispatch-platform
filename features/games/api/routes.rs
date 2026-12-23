@@ -2,8 +2,8 @@
 //! session and the permission before a handler runs.
 use super::types::{Game, GamesLibrary, Introduction};
 use crate::backend::{
-    DOMAIN, GAMES, categories, daily, huey, introduced::IntroducedStore, pin_city, slice, vault,
-    wordy,
+    DOMAIN, GAMES, PAGES, categories, daily, huey, introduced::IntroducedStore, pin_city, slice,
+    vault, wordy,
 };
 use dispatch_core::{
     Result,
@@ -22,7 +22,7 @@ pub fn routes() -> Vec<Route> {
     vec![
         read("/api/dsp/games", PLAY, library),
         write("/api/dsp/games/introduced", PLAY, introduce).changes(DOMAIN),
-        frames("/api/dsp/games/frames/{frame}", PLAY, GAMES),
+        frames("/api/dsp/games/frames/{frame}", PLAY, &PAGES),
         read("/api/dsp/games/wordy/today", PLAY, |db, c, _| {
             Reply::of(&wordy::day(db, c)?)
         }),
@@ -123,26 +123,27 @@ pub fn routes() -> Vec<Route> {
 
 fn library(db: &Store, c: &Member, _: &Input) -> Result<Reply> {
     let introduced = db.introduced(&c.dsp.id, &c.acting.id)?;
-    Reply::of(&GamesLibrary {
-        games: GAMES
-            .iter()
-            .map(|game| {
-                let id = game.address();
-                Game {
-                    introduced: introduced.contains(&id),
-                    name: game.title.to_owned(),
-                    id,
-                }
-            })
-            .collect(),
-    })
+    let today = daily::today()?;
+    let mut games = Vec::with_capacity(GAMES.len());
+    for (page, plays) in GAMES {
+        let id = page.address();
+        games.push(Game {
+            introduced: introduced.contains(&id),
+            name: page.title.to_owned(),
+            progress: plays
+                .map(|game| daily::progress(game, db, c, &today))
+                .transpose()?,
+            id,
+        });
+    }
+    Reply::of(&GamesLibrary { games })
 }
 
 fn introduce(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     v::fields(&input.body, &["game"])?;
     let game = v::text(&input.body, "game", 1, 64)?;
     ensure(
-        GAMES.iter().any(|each| each.address() == game),
+        PAGES.iter().any(|each| each.address() == game),
         "invalid_input",
         400,
     )?;
