@@ -18,7 +18,8 @@ export type Changes = {
  * An editor's unsaved changes, kept until the member saves or discards them, as the editor's own
  * controls leave it through `leave`. With none, it goes on at once; with some, `asking`, drawn
  * while it asks, has the member Save or Discard them first. Discard goes on, and so does Save
- * once `save` lets it. An editor the page asks before it moves on uses `useUnsavedEdits`.
+ * once `save` lets it. An editor the page asks before it moves on uses `useUnsavedEdits`,
+ * unless it has more to do as it is left: it then calls `useLeaveGuard` itself.
  */
 export function useSaveChanges({
   sentence,

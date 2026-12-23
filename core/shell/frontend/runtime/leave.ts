@@ -6,7 +6,8 @@ import { inTurn, type Hold } from './holds.js';
 // they were opened, whether it moves by its own controls or the address moves, as Back, the
 // browser's Back or Forward, a link followed or a hash typed move it, which it hears through
 // `holdAddress` (holds.ts). An editor asks with `useUnsavedEdits`,
-// or, closed only by its own controls, with `useSaveChanges`.
+// or, closed only by its own controls, with `useSaveChanges`. One with more to do as the page
+// leaves it asks with `useSaveChanges` too, and joins the page's guards with `useLeaveGuard`.
 
 /** Runs `then` at once, after the member chooses Save or Discard for unsaved edits, or never. */
 export type Leave = Hold;
