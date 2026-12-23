@@ -1,11 +1,12 @@
 //! What Dispatch Phone exposes, as a feature using it finds it: only while it's on for the
 //! DSP.
+use crate::backend::support;
 use dispatch_communications_contract::{Asked, ChatAsked, Outcome, Request, Unready};
 use dispatch_core::{db::now, testing};
 
 #[test]
 fn automated_texts_is_offered_only_while_communications_is_on() {
-    testing::install(&[], &[&crate::FEATURE, &dispatch_slack::FEATURE]);
+    support::install();
     let (_root, db, dsp) = testing::bootstrapped();
     let offered = dispatch_communications_contract::for_dsp(&db, &dsp)
         .unwrap()
