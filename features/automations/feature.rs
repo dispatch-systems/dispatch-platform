@@ -91,6 +91,7 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         Run,
         RunDetails,
         SentText,
+        Channel,
         TextOutcome
     )
 }

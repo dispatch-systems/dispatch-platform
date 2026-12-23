@@ -623,4 +623,17 @@ async fn slack_first_only_falls_back_for_an_unmatched_driver_and_respects_a_pinn
         got.iter().map(|t| t.2.as_str()).collect::<Vec<_>>(),
         ["T1:U1", "(206) 555-0112", "+12065550114"]
     );
+
+    // A channel only a newer version knows, found after a rollback, reads as a text.
+    let of = dsp.clone();
+    state
+        .run(move |db| {
+            db.dsp(&of)?
+                .exec("UPDATE automations_texts SET channel='pigeon'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (_, kept) = ran(&state, &dsp, &automation.id).await.unwrap();
+    assert!(kept.iter().all(|t| t.channel == Channel::Sms));
 }

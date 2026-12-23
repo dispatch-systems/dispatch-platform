@@ -6,6 +6,7 @@ import type {
   Automation,
   AutomationInput,
   AutomationsOverview,
+  Channel,
   History,
   Preview,
   Run,
@@ -148,6 +149,6 @@ export const sendEmployeeTest = (
     revision: string;
     request: string;
     source: string;
-    channel: 'sms' | 'fallback' | 'slack';
+    channel: Channel;
   },
 ) => call(`${automationsUrl}/test/employee`, test);

@@ -250,6 +250,26 @@ test('an employee test queues only the reviewed schedule and contact, without cl
     tests.map((event: { changes: { to: string }[] }) => event.changes[0]?.to).sort(),
     ['SMS', 'Slack'],
   );
+  // A sample goes to the member picked, and to no one outside the workspace.
+  const sample = {
+    template: 'weekly_schedule',
+    message: 'Sample for {first_name}',
+    team: team.id,
+    sender: ' Scheduling ',
+    to: account.id,
+  };
+  const stranger = await owner.post(route + '/test', { ...sample, to: 'U0MISSING' });
+  assert.equal(stranger.status, 409);
+  assert.match(stranger.body, /automations_no_workspace/);
+  const sampled = await owner.post(route + '/test', sample);
+  assert.equal(sampled.status, 200, sampled.body);
+  assert.deepEqual(
+    queued()[1].map((row) => ({ ...row })),
+    [
+      { team_id: team.id, user_id: account.id, body: jordan.text },
+      { team_id: team.id, user_id: account.id, body: 'Sample for Aisha' },
+    ],
+  );
   // Midnight has passed, so the next scheduled run previews a later day.
   // A test sent now must still use tomorrow's shift in the DSP's timezone.
   const reminder = automations.find((a: { template: string }) => a.template === 'shift_reminder');

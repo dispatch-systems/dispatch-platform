@@ -1,5 +1,6 @@
 //! Automations's storage, in each DSP's own database: its automations, each day's run of one,
 //! and whom a run wrote to. Only this crate writes SQL against them.
+use crate::api::types::Channel;
 use dispatch_core::{
     Error, Result,
     db::{Db, FromRow, Row, Store, migrations::add_column},
@@ -140,7 +141,7 @@ pub struct Text {
     pub run_id: String,
     pub name: String,
     pub body: String,
-    pub channel: String,
+    pub channel: Channel,
     pub left_out: Option<String>,
 }
 impl FromRow for Text {
@@ -150,7 +151,8 @@ impl FromRow for Text {
             run_id: row.get("run_id")?,
             name: row.get("name")?,
             body: row.get("body")?,
-            channel: row.get("channel")?,
+            // One this version doesn't know, as after a rollback, is shown as a text.
+            channel: Channel::parse(&row.get::<String>("channel")?).unwrap_or(Channel::Sms),
             left_out: row.get("left_out")?,
         })
     }
