@@ -22,6 +22,7 @@ import { finished, newRule, ruleText, until, when, type Draft } from './backupRu
 import { ApiError, errorLabel } from '../../../shell/frontend/runtime/api.js';
 import { useAction } from '../../../shell/frontend/runtime/useAction.js';
 import { useUnsavedEdits } from '../../../shell/frontend/runtime/useUnsavedEdits.js';
+import { messageOf } from '../../../shell/frontend/lib/errors.js';
 import { randomId } from '../../../shell/frontend/lib/random-id.js';
 import { timezoneName } from '../../../shell/frontend/lib/format.js';
 import { Empty, ErrorBox } from '../../../shell/frontend/ui/index.js';
@@ -80,6 +81,8 @@ function Backups({
   }));
   const [drafts, setDrafts] = useState(base.drafts);
   const [open, setOpen] = useState<string | null>(null);
+  // What the last save failed with, until the edits are saved, discarded or read again.
+  const [saveError, setSaveError] = useState('');
   const [stale, setStale] = useState(false);
   const dirty = !same(drafts, base.drafts);
   // The backups read afresh replace the rules unless they're being edited.
@@ -88,6 +91,7 @@ function Backups({
     const fresh = { drafts: draftsOf(backups.rules), revision: backups.revision };
     setBase(fresh);
     setDrafts(fresh.drafts);
+    setSaveError('');
     setStale(false);
   }, [backups, base.revision, dirty]);
   const rules = useMemo(() => drafts.map(finished), [drafts]);
@@ -95,6 +99,7 @@ function Backups({
 
   const saving = useAction(
     async () => {
+      setSaveError('');
       try {
         const answer = await saveBackupRules(
           dsp.id,
@@ -108,6 +113,7 @@ function Backups({
         setStale(false);
         refresh();
       } catch (cause) {
+        setSaveError(messageOf(cause));
         // Saved since by another session: read as it is now, to reload the edits from.
         if (cause instanceof ApiError && cause.code === 'backup_schedule_changed') {
           setStale(true);
@@ -165,10 +171,11 @@ function Backups({
   // A download asks the owner to confirm it's them first, as it holds the DSP's saved logins.
   const downloading = useAction((id: string) => downloadBackup(dsp.id, id), { inline: true });
   const working = saving.busy;
-  const error = saving.error || switching.error || backingUp.error || downloading.error;
+  const error = saveError || switching.error || backingUp.error || downloading.error;
   const discard = () => {
     setDrafts(base.drafts);
     setOpen(null);
+    setSaveError('');
     setStale(false);
   };
   const reload = () => {
@@ -176,6 +183,7 @@ function Backups({
     setBase(fresh);
     setDrafts(fresh.drafts);
     setOpen(null);
+    setSaveError('');
     setStale(false);
   };
   const add = () => {

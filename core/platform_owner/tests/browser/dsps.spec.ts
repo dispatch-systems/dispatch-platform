@@ -98,8 +98,9 @@ test('a backup schedule switch turns at once and leaves the tab as it was while 
   await expect(on).toBeChecked({ checked: !was });
 });
 
-test('unsaved edits of a DSP’s backup schedule are asked about, however its tab is left', async ({
+test('unsaved edits of a DSP’s backup schedule are asked about, however its tab is left, and a refused save’s error goes with them', async ({
   page,
+  dispatch,
 }) => {
   await login(page);
   const table = page.getByRole('region', { name: 'DSPs', exact: true });
@@ -157,4 +158,27 @@ test('unsaved edits of a DSP’s backup schedule are asked about, however its ta
   await expect(ask).toHaveCount(0);
   await table.getByRole('button', { name: /Northline Logistics/ }).click();
   await expect(deletes).toHaveCount(2);
+
+  // A save another session passed is refused, which keeps the page, and its error goes as the
+  // edits are discarded, or the schedule is read again.
+  const owner = await dispatch.client();
+  const dsps: { id: string; name: string }[] = await owner.read('/api/platform/dsps');
+  const { id } = dsps.find(({ name }) => name === 'Northline Logistics')!;
+  const schedule = `/api/platform/dsps/${id}/backups`;
+  const refused = northline.getByRole('alert');
+  for (const way of ['Cancel', 'Reload schedule']) {
+    await edit();
+    await northline.getByLabel('Time 1').fill('07:00');
+    const { rules, revision } = await owner.read(schedule);
+    const [, ...kept] = rules.map(({ nextRun: _, ...rule }: { nextRun: unknown }) => rule);
+    const passed = await owner.post(`${schedule}/schedule`, { rules: kept, revision });
+    expect(passed.status, passed.body).toBe(200);
+    await northline.getByRole('button', { name: 'All DSPs', exact: true }).click();
+    await ask.getByRole('button', { name: 'Save changes' }).click();
+    await expect(refused).toBeVisible();
+    await expect(ask).toHaveCount(0);
+    await northline.getByRole('button', { name: way, exact: true }).click();
+    await expect(refused).toHaveCount(0);
+    await expect(deletes).toHaveCount(kept.length);
+  }
 });
