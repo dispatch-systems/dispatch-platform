@@ -1,5 +1,5 @@
 import { monthDay } from '../../../core/shell/frontend/lib/format.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ExternalLink, FolderOpen, LoaderCircle, TriangleAlert } from 'lucide-react';
 import type { DspView } from '../../../core/accounts/api/index.js';
 import { dspHash, navigate } from '../../../core/shell/frontend/runtime/navigation.js';
@@ -22,39 +22,11 @@ import {
   type MySharing,
 } from '../api/client.js';
 import { GoogleLogo } from './GoogleLogo.js';
-import { cancelled, isLink, settle, takeGoogleReturn, type GoogleReturn } from './googleReturn.js';
+import { isLink, useGoogleReturn } from './googleReturn.js';
 import { useSignIn } from './signIn.js';
 
 // Documents's cards on Settings' Connections: the DSP's Google account, which those who manage
 // the DSP's connections connect, and each member's own Google account, which they edit in.
-
-/**
- * Finishes the sign-in Google sent the browser back from, when it's this card's kind: once,
- * as soon as the card is drawn.
- */
-function useReturn(
-  mine: (returned: GoogleReturn) => boolean,
-  finish: (state: string, code: string) => Promise<void>,
-  success: string,
-) {
-  const [returned] = useState(() => {
-    const found = takeGoogleReturn();
-    return found && mine(found) ? found : undefined;
-  });
-  const finishing = useAction(finish, { success, inline: true });
-  const started = useRef(false);
-  useEffect(() => {
-    if (!returned) return;
-    settle(returned);
-    if (!returned.code || started.current) return;
-    started.current = true;
-    void finishing.run(returned.state, returned.code);
-  }, [returned, finishing]);
-  return {
-    busy: finishing.busy,
-    notice: (returned?.error && cancelled(returned.error)) || finishing.error,
-  };
-}
 
 const gigabytes = (bytes: number) => `${(bytes / 1_000_000_000).toFixed(1)} GB`;
 /** How full the account is, with a warning once it is nearly full. */
@@ -84,7 +56,7 @@ function Storage({ storage }: { storage: DriveStorage }) {
 export function GoogleDriveCard({ view }: { view: DspView }) {
   const account = useDocumentsAccount();
   const signIn = useSignIn();
-  const returned = useReturn(
+  const returned = useGoogleReturn(
     (returned) => !isLink(returned),
     async (state, code) => {
       await finishGoogle(state, code);
@@ -301,7 +273,7 @@ function said(me: MySharing, signInEmail: string) {
 /** The member's own Google account, which they open and edit their team's Documents with. */
 export function GoogleAccountCard({ view, email }: { view: DspView; email: string }) {
   const overview = useDocumentsOverview();
-  const returned = useReturn(
+  const returned = useGoogleReturn(
     isLink,
     async (state, code) => {
       await finishLink(state, code);
