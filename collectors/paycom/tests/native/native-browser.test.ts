@@ -227,7 +227,9 @@ test(
     // Responses that validate but differ from the rendered page: the first employee
     // agrees and the random ones do not, so nothing is read from a response.
     f.state.responseDrift = true;
-    const drifted = (await run('response-drift', 'succeeded')).metrics[0].pageReads;
+    const drift = (await run('response-drift', 'succeeded')).metrics[0];
+    assert.equal(drift.fallback, 'provider_response_mismatch');
+    const drifted = drift.pageReads;
     assert.equal(drifted.direct, 0, JSON.stringify(drifted));
     assert.equal(drifted.completed, 25);
     const sunday = (code: string) =>

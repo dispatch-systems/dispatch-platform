@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { paycomFixture, credentials } from '../support/browseros-paycom-fixture.js';
-import { jobEnded } from '../../../../core/collection/tests/support/collect.js';
+import { jobEnded, jobSucceeded } from '../../../../core/collection/tests/support/collect.js';
 import { until } from '../../../../core/shell/tests/support/support.js';
 
 test(
@@ -88,6 +88,26 @@ test(
     assert.equal(failed.metrics[0].pageReads.retries, 0);
     assert.equal(failed.metrics[0].pageReads.failures[0].stage, 'navigation');
     assert.equal(publication(), previous);
+  },
+);
+
+test(
+  'a table a script brings after the page has loaded is waited for while it loads',
+  { skip: process.env.DISPATCH_TEST_NATIVE !== '1', timeout: 90000 },
+  async (t) => {
+    const f = await paycomFixture();
+    t.after(f.close);
+    f.state.lateTable = true;
+    const owner = await f.client();
+    const dsp = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
+    await owner.select(dsp.id);
+    await owner.post('/api/dsp/connections/paycom', credentials);
+    const id = (await owner.post('/api/dsp/jobs', { requestId: 'late-table' })).value.id;
+    const job = await jobSucceeded(owner, '/api/dsp/jobs', id, 60000);
+    const reads = job.metrics[0].pageReads;
+    assert.equal(reads.completed, 2);
+    assert.equal(reads.retries, 0);
+    assert(f.state.hydrated >= 2);
   },
 );
 
