@@ -131,7 +131,7 @@ async fn a_live_readers_browser_waits_for_the_next_place_where_others_are_turned
     let mut place = Box::pin(state.browsers.place_for(&reader));
     assert!(place.as_mut().now_or_never().is_none());
     busy.pop();
-    place.await.unwrap();
+    drop(place.await.unwrap());
 }
 
 #[tokio::test]
