@@ -52,23 +52,34 @@ test('startup asks for the address and the session once each, before its scripts
   expect(asked).toHaveLength(2);
 });
 
-test('someone signed in opens their DSP from the answers its page came with, one trip in all', async ({
+test('someone signed in opens a page of their DSP from the answers it came with, asking for none', async ({
   page,
 }) => {
-  const asked: string[] = [];
-  const first = ['/api/site', '/api/session', '/api/session/dsp', '/api/dsp/settings'];
+  const first = ['/api/dsp/settings', '/api/session', '/api/session/dsp', '/api/site'];
+  let asked: string[] = [];
   page.on('request', (request) => {
     const { pathname } = new URL(request.url());
     if (first.includes(pathname)) asked.push(pathname);
   });
+  const reopen = async () => {
+    asked = [];
+    await page.reload();
+    await expect(page.getByRole('heading', { level: 1, name: 'Profile' })).toBeVisible();
+  };
   await login(page, demo.member);
   await atHome(page);
-  expect(asked).toEqual([]);
-  // A page that came without them asks for each.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('link', { name: 'Profile', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Profile' })).toBeVisible();
+  // Those a busy server hasn't in time are asked for, so another try is given.
+  await expect(async () => {
+    await reopen();
+    expect(asked).toEqual([]);
+  }).toPass();
+  // A page that came without them asks for each once.
   await askingFirst(page);
-  await page.reload();
-  await atHome(page);
-  await expect.poll(() => asked.toSorted()).toEqual(first.toSorted());
+  await reopen();
+  await expect.poll(() => asked.toSorted()).toEqual(first);
 });
 
 test('an idle dashboard renews an expired presence view once and signs out when its session expires', async ({

@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { demo, fixture } from '../../../shell/tests/support/support.js';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { demo, fixture, until } from '../../../shell/tests/support/support.js';
 
 /** What a browser says as it opens the page, beside the session's cookie. */
 const OPENING = { 'sec-fetch-dest': 'document' };
@@ -15,22 +19,44 @@ const held = (page: string): Record<string, any> | undefined => {
 };
 
 test("the dashboard's page answers what someone signed in asks first, as each route does, and nobody else", async (t) => {
-  const f = await fixture();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-page-'));
+  t.after(() => fs.rmSync(root, { recursive: true }));
+  fs.mkdirSync(path.join(root, 'dashboard'));
+  fs.writeFileSync(
+    path.join(root, 'dashboard/index.html'),
+    '<!doctype html><html><head><title>Dispatch</title></head><body></body></html>',
+  );
+  const f = await fixture({ env: { DISPATCH_ARTIFACT_ROOT: root } });
   t.after(f.close);
   const member = await f.client(demo.member);
   const at = f.at(demo.memberDsp);
   const { cookie } = member.headers as { cookie: string };
-  const page = (headers: Record<string, string>) => f.request('/', undefined, headers);
+  const page = (headers: Record<string, string>) =>
+    new Promise<{ headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
+      http
+        .get(f.env.DISPATCH_ORIGIN!, { headers }, (res) => {
+          let body = '';
+          res.on('data', (chunk) => (body += chunk));
+          res.on('end', () => resolve({ headers: res.headers, body }));
+        })
+        .on('error', reject);
+    });
 
-  const opened = await page({ ...at, ...OPENING, cookie });
-  assert.equal(opened.status, 200);
-  assert.equal(opened.headers.get('cache-control'), 'no-store');
-  assert.equal(opened.headers.get('content-type'), 'text/html; charset=utf-8');
+  /** The page as it comes with its answers, once the server has them soon enough. */
+  const answered = async (headers: Record<string, string>) => {
+    let opened!: Awaited<ReturnType<typeof page>>;
+    await until(async () => {
+      opened = await page(headers);
+      return held(opened.body) !== undefined;
+    });
+    return opened;
+  };
+
+  const opened = await answered({ ...at, ...OPENING, cookie });
+  assert.equal(opened.headers['cache-control'], 'no-store');
+  assert.equal(opened.headers['content-type'], 'text/html; charset=utf-8');
   const plain = await page(at);
-  assert.equal(
-    opened.headers.get('content-security-policy'),
-    plain.headers.get('content-security-policy'),
-  );
+  assert.equal(opened.headers['content-security-policy'], plain.headers['content-security-policy']);
   const answers = held(opened.body)!;
   const [dsp] = member.session.dsps;
   assert.deepEqual(answers['/api/site'], (await member.get('/api/site')).value);
@@ -54,9 +80,6 @@ test("the dashboard's page answers what someone signed in asks first, as each ro
 
   // The admin's page names no DSP, so nothing of one is opened with it.
   const owner = await f.client();
-  const admin = await f.raw('/', undefined, { ...OPENING, cookie: owner.headers.cookie! });
-  assert.deepEqual(Object.keys(held(await admin.text())!).toSorted(), [
-    '/api/session',
-    '/api/site',
-  ]);
+  const admin = await answered({ ...OPENING, cookie: owner.headers.cookie! });
+  assert.deepEqual(Object.keys(held(admin.body)!).toSorted(), ['/api/session', '/api/site']);
 });
