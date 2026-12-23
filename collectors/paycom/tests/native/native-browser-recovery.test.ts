@@ -107,7 +107,7 @@ test(
     const reads = job.metrics[0].pageReads;
     assert.equal(reads.completed, 2);
     assert.equal(reads.retries, 0);
-    assert(reads.slowest[0].contentMs >= 5000);
+    assert(f.state.hydrated >= 2);
   },
 );
 
