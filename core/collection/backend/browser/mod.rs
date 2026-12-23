@@ -490,7 +490,7 @@ impl Session {
         }
     }
     /// Waits while its start waits on the owner's verification, as the job's progress says,
-    /// until it is ready, failing once it closes.
+    /// until it is ready and its job is one of those collecting again, failing once it closes.
     pub(crate) async fn verified(
         &self,
         state: &Arc<State>,
@@ -502,23 +502,41 @@ impl Session {
             return Ok(());
         }
         metrics.phase(crate::collection::metrics::Phase::Verification);
-        let (job, owner) = (job.to_owned(), owner.to_owned());
+        let (id, worker) = (job.to_owned(), owner.to_owned());
         state
             .run_bookkeeping(move |db| {
                 db.progress(
-                    &job,
-                    &owner,
+                    &id,
+                    &worker,
                     5,
                     "Waiting for owner verification",
                     crate::collection::api::jobs::ActiveJobStatus::WaitingVerification,
                 )
             })
             .await?;
-        while !self.ready() {
+        loop {
             ensure(!self.closed(), "verification_expired", 409)?;
+            if self.ready() {
+                // Not idle, however long the jobs collecting leave no room for its own.
+                *self.last_used.lock().expect("browser idle clock") = std::time::Instant::now();
+                let (id, worker) = (job.to_owned(), owner.to_owned());
+                if state
+                    .run_bookkeeping(move |db| db.resume_job(&id, &worker))
+                    .await?
+                {
+                    return Ok(());
+                }
+            }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        Ok(())
+    }
+    /// The next browser's place for its collection, unless the session closes first.
+    async fn next_place(&self, browsers: &Manager) -> Result<OwnedSemaphorePermit> {
+        let mut cancellation = self.cancel.subscribe();
+        tokio::select! {
+            _ = crate::cancelled(&mut cancellation) => Err(Error::new("job_cancelled", 409)),
+            place = browsers.next_place() => place,
+        }
     }
     pub async fn collect(
         self: &Arc<Self>,
@@ -1104,14 +1122,14 @@ impl State {
     /// Starts the browser of a job's `session` that read with the session a sign-in saved,
     /// once a collection needs a page, and signs it in as a job's start does. It waits for a
     /// place where it is, ahead of any browser asked for since: back in the queue, the job
-    /// would read again all it read before the page.
+    /// would only read as far as that page again.
     pub(crate) async fn browser_for(
         self: &Arc<Self>,
         session: &Arc<Session>,
         authority: &ProviderAuthority,
     ) -> Result<()> {
+        let place = session.next_place(&self.browsers).await?;
         let started = async {
-            let place = self.browsers.next_place().await?;
             self.launch(session, place, authority, false).await?;
             let (dsp, provider, check) = (session.dsp.clone(), session.provider, authority.clone());
             let credentials = self

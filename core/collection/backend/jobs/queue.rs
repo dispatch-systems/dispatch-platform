@@ -34,7 +34,7 @@ const CLAIM_PAGE_SIZE: i64 = 200;
 /// How many jobs collect at once across the server, with a browser or none: what bounds their
 /// memory and the database's work, however many DSPs collect together. The browsers among them
 /// are bounded apart (`Config::browser_capacity`), and a job waiting on its owner's
-/// verification is none of them, as it does nothing until then.
+/// verification is none of them until it collects again (`Store::resume_job`).
 pub const JOBS_AT_ONCE: usize = 12;
 /// How long a worker keeps a job it claimed without a heartbeat, in milliseconds.
 pub(super) const LEASE_MS: i64 = 120_000;
@@ -409,7 +409,7 @@ impl Store {
         eligible: impl Fn(&str, JobKind) -> bool,
     ) -> Result<Option<JobRow>> {
         self.jobs.transaction(|| {
-            if self.jobs.count(RUNNING_COUNT, [])? >= JOBS_AT_ONCE as i64 {
+            if !self.collects_another()? {
                 return Ok(None);
             }
             // A kind no registered provider runs is not a job this release can claim.
@@ -444,6 +444,21 @@ impl Store {
                 ],
             )?;
             Ok(Some(job))
+        })
+    }
+    fn collects_another(&self) -> Result<bool> {
+        Ok(self.jobs.count(RUNNING_COUNT, [])? < JOBS_AT_ONCE as i64)
+    }
+    /// Has a job that waited on its owner's verification collect again, once there is room for
+    /// one more beside those that started meanwhile: whether there was.
+    pub fn resume_job(&self, id: &str, owner: &str) -> Result<bool> {
+        self.jobs.transaction(|| {
+            if !self.collects_another()? {
+                return Ok(false);
+            }
+            let message = "Starting collection";
+            self.progress(id, owner, 5, message, ActiveJobStatus::Running)?;
+            Ok(true)
         })
     }
     pub fn progress(

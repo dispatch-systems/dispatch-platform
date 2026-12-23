@@ -103,11 +103,11 @@ At most `JOBS_AT_ONCE` jobs collect at once across the server, and `DISPATCH_BRO
 browsers are at work, counted apart: with every browser's place taken, a job that starts with
 none, from the session a sign-in saved or with its collector's own driver, still runs. A
 browser's place is free again once it closes, though its job reads on, and while it waits on a
-person, as a sign-in waiting for a code does; such a job is none of those collecting either. A
-job reading with a saved session that needs a page waits where it is for the next place, ahead
-of the jobs still queued, so nothing it read is read again. A job a person asked for runs before
-those an automation queued, then the DSP that has waited longest since its last collection, and
-a DSP has one job of each collector at a time.
+person, as a sign-in waiting for a code does; such a job is none of those collecting either, and
+once verified goes on when there is room for one more. A job reading with a saved session that
+needs a page keeps its attempt and waits where it is for the next place, ahead of the jobs still
+queued. A job a person asked for runs before those an automation queued, then the DSP that has
+waited longest since its last collection, and a DSP has one job of each collector at a time.
 
 A collector's card (`frontend/ConnectionCard.tsx`) asks for a username and a password, with what
 the collector adds, or opens the collector's own dialog (`dialog`), as one that leads a member

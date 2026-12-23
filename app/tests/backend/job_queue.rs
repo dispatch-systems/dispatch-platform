@@ -147,7 +147,17 @@ fn a_job_waiting_on_a_person_takes_none_of_the_places_jobs_collect_in() {
     store
         .progress(&waiting, "worker", 5, "Waiting", status)
         .unwrap();
-    assert!(claim().is_some());
+    let resumes = || store.resume_job(&waiting, "worker").unwrap();
+    let taking_its_place = claim().unwrap().id;
+    assert!(claim().is_none());
+    // Verified, it is one more only once another is done.
+    assert!(!resumes());
+    store.finish(&taking_its_place, "worker", None).unwrap();
+    assert!(resumes());
+    assert_eq!(
+        store.job_row(&waiting, None).unwrap().status.as_str(),
+        "running"
+    );
     assert!(claim().is_none());
 }
 
