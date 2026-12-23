@@ -5,7 +5,7 @@ use super::{
     Game,
     daily::{self, Daily, DemoDay, Finished, today},
 };
-use crate::api::types::{PinCity, PinCityResult, PinCityRound};
+use crate::api::types::{DailyResult, PinCity, PinCityRound};
 use cities::{City, Spot, miles, puzzle};
 use dispatch_core::{Result, accounts::Context, db::Store, ensure, server::http::Frame};
 use std::f64::consts::TAU;
@@ -87,7 +87,7 @@ pub(crate) fn board(
     }
     let result = if rounds.len() == ROUNDS {
         let (streak, rank) = daily::placed(&SCORES, db, c, &day)?;
-        Some(PinCityResult { streak, rank })
+        Some(DailyResult { streak, rank })
     } else {
         None
     };

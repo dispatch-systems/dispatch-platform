@@ -6,7 +6,7 @@ use super::{
     Game,
     daily::{self, Daily, DemoDay, Finished, today},
 };
-use crate::api::types::{Slice, SliceResult, SliceRound};
+use crate::api::types::{DailyResult, Slice, SliceRound};
 use cut::{Line, Point};
 use dispatch_core::{Error, Result, accounts::Context, db::Store, ensure, server::http::Frame};
 use shapes::puzzle;
@@ -71,7 +71,7 @@ pub(crate) fn board(db: &Store, c: &Context, made: Option<(&str, usize, Line)>) 
     }
     let result = if rounds.len() == ROUNDS {
         let (streak, rank) = daily::placed(&SCORES, db, c, &day)?;
-        Some(SliceResult { streak, rank })
+        Some(DailyResult { streak, rank })
     } else {
         None
     };

@@ -6,7 +6,7 @@ use super::{
     Game,
     daily::{self, Daily, DemoDay, Finished, today},
 };
-use crate::api::types::{Huey, HueyResult, HueyRound};
+use crate::api::types::{DailyResult, Huey, HueyRound};
 use dispatch_core::{
     Result,
     accounts::Context,
@@ -66,7 +66,7 @@ fn board(
     }
     let result = if rounds.len() == ROUNDS {
         let (streak, rank) = daily::placed(&SCORES, db, c, &day)?;
-        Some(HueyResult { streak, rank })
+        Some(DailyResult { streak, rank })
     } else {
         None
     };
