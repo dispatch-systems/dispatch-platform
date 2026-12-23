@@ -31,7 +31,11 @@ days: a stop waits its turn for as long as that takes. A read waits for its turn
 for its interval at most, and five minutes at most however seldom it reads (`Plan::timeout`): a
 read that can't start within that misses its slot (`live_reads_busy`), one that runs longer is
 cut off (`live_read_timeout`), and one whose turn comes no earlier than its window's close, or
-once its plan has changed, doesn't start and leaves no record. A read the browsers' memory
+once its plan has changed, doesn't start and leaves no record. A read lets its turn go while
+all it does is wait (`readers::aside`), as one its provider throttles does. One that must start
+a browser with every browser's place taken waits for the next so too, its time to run standing
+still, and fails without one, and its turn again, by when it had to start
+(`browser_capacity_busy`). A read the browsers' memory
 turned away (`browser_memory_busy`) is logged as `live.read_failed` and tried once more a minute
 on, its turn let go meanwhile, while that's within its slot, before the next and its window's
 close; the retry starts only with its turn before then. The slot keeps one record: the retry's

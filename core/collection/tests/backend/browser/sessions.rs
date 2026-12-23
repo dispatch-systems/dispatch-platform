@@ -1,11 +1,15 @@
 //! A live reader's browsers close as it stops reading, each on its own: one whose worker is
 //! busy, as while its browser still starts, is closed to its hook at once and holds up no other
-//! DSP's close. A browser's place is another's once it closes, or waits on a person. A job
+//! DSP's close. A browser's place is another's once it closes, or waits on a person. A live
+//! reader's browser waits for its place, where any other's start is turned away. A job
 //! reading with a saved session waits for the next place when it needs a page, until it closes,
 //! and one that lost its authority as a page was needed starts no browser. A job its owner
 //! verified collects again beside no more than the server collects at once.
 use super::*;
-use crate::{collection::jobs::JOBS_AT_ONCE, testing};
+use crate::{
+    collection::{jobs::JOBS_AT_ONCE, readers::turn::Turn},
+    testing,
+};
 use futures_util::FutureExt;
 
 const READER: &str = "probe.routes";
@@ -105,6 +109,26 @@ async fn a_job_needing_a_page_has_the_next_browsers_place() {
     assert_eq!(newcomer.code, "browser_capacity_busy");
     let refused = page.await.unwrap_err();
     assert_ne!(refused.code, "browser_capacity_busy");
+}
+
+#[tokio::test]
+async fn a_live_readers_browser_waits_for_the_next_place_where_others_are_turned_away() {
+    testing::install(&[], &[]);
+    let (_root, store) = testing::store();
+    let state = State::new(store.config.clone()).unwrap();
+    let mut busy: Vec<_> = (0..state.config.browser_capacity)
+        .map(|_| state.browsers.place().unwrap())
+        .collect();
+    let refused = state.browsers.place_to_start().await.unwrap_err();
+    assert_eq!(refused.code, "browser_capacity_busy");
+    let reads = Arc::new(Semaphore::new(1));
+    let turn = reads.clone().try_acquire_owned().unwrap();
+    let time = Duration::from_secs(60);
+    let turn = Turn::new(&reads, turn, tokio::time::Instant::now() + time, time);
+    let mut place = Box::pin(turn.run(state.browsers.place_to_start()));
+    assert!(place.as_mut().now_or_never().is_none());
+    busy.pop();
+    drop(place.await.unwrap().unwrap());
 }
 
 #[tokio::test]
