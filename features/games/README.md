@@ -204,8 +204,8 @@ positions stable. The contributor confirmed redistribution rights for this archi
 Under `/api/dsp/games/categories/`, `GET today` gives the player the shuffled tiles and
 any groups solved. `POST guess` accepts four distinct positions on the shown day and turn.
 Repeated guesses in any order cost nothing. A miss with three matching tiles is one away.
-The third correct group completes the fourth. Four mistakes end the game. Each mistake
-costs 25 of 100 points. Only the final reply includes the whole solution and the color
+The third correct group completes the fourth. Four mistakes end the game. A solve
+scores 100 points less 25 per mistake, and a miss 10 per group solved. Only the final reply includes the whole solution and the color
 history for sharing. Correct groups gather into their row before the title appears.
 Reduced motion skips the sequence. Categories and Huey share the PNG export controls.
 The Categories card contains the puzzle number, score, solved count, streak and guess
