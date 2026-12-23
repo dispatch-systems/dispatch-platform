@@ -1,12 +1,15 @@
 # Paycom
 
-Employees and timecards, read for one DSP through the sandboxed browser and plain HTTP. On a
-first attempt with a roster of 20 or more, a few employees are read both ways and compared: if
-they agree, the rest are read over HTTP, else the whole job goes back to the browser, its
-metrics saying why (`fallback`). A rendered page whose table a script brings after it loaded is
-waited for while anything is still loading, within the page's thirty seconds.
-`collections/timecards/extract.rs` and `scripts/timecard.js` read the same pages and change
-together; prove them against real Paycom with the `http_extraction_parity` probe.
+Employees and timecards, read for one DSP through the sandboxed browser and plain HTTP. Paycom's
+timecard page comes without its timecard and asks for it once it has loaded
+(`timecard/punch/generateTimeCard`, one answer for one employee and period, naming both), so a
+timecard is read either way: that answer asked for directly, or the page rendered and waited for
+while anything is still loading, within its thirty seconds. On a first attempt with a roster of
+20 or more, a few employees are read both ways and compared: if they agree, the rest are read
+from their answers over HTTP, else the whole job goes back to the browser, its metrics saying
+why (`fallback`). `collections/timecards/extract.rs` reads the answer and `scripts/timecard.js`
+the rendered page, by the same rules, and they change together; prove them against real Paycom
+with the `http_extraction_parity` probe.
 
 A DSP may connect through Paycom's own REST API instead (`connection/rest/`), with the SID and Token
 Paycom issues, in place of signing in: no browser runs, and nothing waits for a member's

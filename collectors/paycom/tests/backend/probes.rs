@@ -2,11 +2,7 @@
 //! against a copy of a DSP, with the `operator-probes` feature. Never run by CI or print
 //! provider records. Each installs a registry of Paycom, as the app installs its own.
 use super::*;
-use crate::{
-    collections::timecards::{extract, projection},
-    connection::SEARCH,
-};
-use dispatch_core::collection::metrics::Recorder;
+use dispatch_core::collection::{browser::http::Http, metrics::Recorder};
 
 fn concurrency_levels(value: &str) -> Result<Vec<usize>> {
     let levels: Vec<usize> = value
@@ -24,18 +20,7 @@ fn concurrency_levels(value: &str) -> Result<Vec<usize>> {
     )?;
     Ok(levels)
 }
-/// Numbers as floats, so a record from here and one through CDP compare by value.
-fn numbers(value: &Value) -> Value {
-    match value {
-        Value::Number(n) => json!(n.as_f64()),
-        Value::Array(items) => Value::Array(items.iter().map(numbers).collect()),
-        Value::Object(map) => {
-            Value::Object(map.iter().map(|(k, v)| (k.clone(), numbers(v))).collect())
-        }
-        other => other.clone(),
-    }
-}
-/// Where two records differ, as field paths without values or indexes.
+/// Where two sets of cards differ, as field paths without values or indexes.
 fn differences(a: &Value, b: &Value, path: &str, out: &mut std::collections::BTreeSet<String>) {
     match (a, b) {
         (Value::Object(x), Value::Object(y)) => {
@@ -59,90 +44,8 @@ fn differences(a: &Value, b: &Value, path: &str, out: &mut std::collections::BTr
         _ => {}
     }
 }
-/// `timecard.js` on a response the signed-in tab fetched: its record, or its error code.
-async fn read_in_tab(
-    driver: &Driver,
-    source: &str,
-    code: &str,
-    period: &Value,
-) -> Result<std::result::Result<Value, String>> {
-    let config = json!({"employeeCode":code,"period":period,"sourceUrl":source});
-    let extractor = include_str!("../../scripts/timecard.js")
-        .trim()
-        .trim_end_matches(';');
-    driver.page.evaluate(&format!(r#"(()=>{{globalThis.dispatchParity=null;(async()=>{{try{{
-        const response=await fetch({source},{{credentials:'include',redirect:'error',cache:'no-store',
-            signal:AbortSignal.timeout(30000)}});
-        if(response.status!==200)throw 'status_'+response.status;
-        const reader=response.body.getReader(),decoder=new TextDecoder('utf-8',{{fatal:true}});let text='';
-        for(;;){{const part=await reader.read();if(part.done)break;text+=decoder.decode(part.value,{{stream:true}});}}
-        text+=decoder.decode();const document=new DOMParser().parseFromString(text,'text/html'),location={{href:{source}}};
-        let record=null,error=null;
-        try{{record=({extractor})({config});}}catch(e){{error=String(e&&e.message||'error');}}
-        globalThis.dispatchParity={{ok:true,record,error}};
-      }}catch(e){{globalThis.dispatchParity={{ok:false,error:typeof e==='string'?e:'fetch'}};}}}})();return true;}})()"#,
-        source = json!(source))).await?;
-    let deadline = Instant::now() + Duration::from_secs(40);
-    let outcome = loop {
-        ensure(Instant::now() < deadline, "provider_timeout", 504)?;
-        let value = driver.page.evaluate("globalThis.dispatchParity").await?;
-        if !value.is_null() {
-            break value;
-        }
-        sleep(Duration::from_millis(100)).await;
-    };
-    driver
-        .page
-        .evaluate("delete globalThis.dispatchParity")
-        .await?;
-    Ok(if outcome["record"].is_object() {
-        Ok(outcome["record"].clone())
-    } else {
-        Err(s(&outcome, "error").to_owned())
-    })
-}
-/// The same response over HTTP, read here: its record or why not, and parse time.
-async fn read_here(
-    http: &dispatch_core::collection::browser::http::Http,
-    source: &str,
-    code: &str,
-    period: &Value,
-    referer: &str,
-) -> (std::result::Result<Value, String>, u128) {
-    let html = match http.page(source, referer).await {
-        Ok(html) => html,
-        Err(dispatch_core::collection::browser::http::Refusal::Unavailable) => {
-            return (Err("unavailable".into()), 0);
-        }
-        Err(dispatch_core::collection::browser::http::Refusal::Unreadable(label)) => {
-            return (Err(label.into()), 0);
-        }
-    };
-    let started = Instant::now();
-    let read = extract::timecard(
-        &html,
-        &extract::Source {
-            employee: code,
-            period,
-            url: source,
-        },
-    );
-    let ms = started.elapsed().as_millis();
-    (
-        read.map_err(|reason| match reason {
-            extract::Unreadable::WrongEmployee => "wrong_employee".to_owned(),
-            extract::Unreadable::Invalid(code) => code.to_owned(),
-        }),
-        ms,
-    )
-}
-
-// Every employee's response read two ways at about the same moment: `timecard.js`
-// in the signed-in tab and the reader in this process. Prints counts and differing
-// field paths only, never values.
-#[tokio::test]
-#[ignore = "requires an explicitly selected DSP and authenticated provider profile"]
-async fn http_extraction_parity() -> Result<()> {
+/// The driver, signed in as a job's is, on the copy of the DSP the operator named.
+async fn signed_in() -> Result<Driver> {
     dispatch_core::testing::install(&[&crate::COLLECTOR], &[]);
     let dsp = env_path("DISPATCH_BENCHMARK_DSP")?;
     let profile = dsp.join("state/browsers/paycom-browseros");
@@ -161,86 +64,105 @@ async fn http_extraction_parity() -> Result<()> {
         )
         .await?;
     let mut driver = Driver::new(browser, &profile, None).await?;
-    let result = async {
-        let secrets = dsp.join("secrets");
+    let secrets = dsp.join("secrets");
+    let ready = async {
         let credentials = dispatch_core::foundation::crypto::decrypt(
             &db::key_file(&secrets.join("vault.key"))?,
             &format!("{}:paycom:2", dsp.file_name().unwrap().to_str().unwrap()),
             &std::fs::read_to_string(secrets.join("paycom.enc"))?,
         )?;
         let auth = driver.authenticate(credentials, false).await?;
-        ensure(auth["type"] == "ready", "benchmark_verification_required", 409)?;
-        driver.credentials = Value::Null;
-        let timezone = std::env::var("DISPATCH_BENCHMARK_TIMEZONE")
-            .map_err(|_| Error::new("benchmark_configuration_required", 400))?;
+        ensure(
+            auth["type"] == "ready",
+            "benchmark_verification_required",
+            409,
+        )
+    }
+    .await;
+    if let Err(error) = ready {
+        driver.browser.close().await;
+        return Err(error);
+    }
+    driver.credentials = Value::Null;
+    Ok(driver)
+}
+/// One employee's timecard over HTTP, as a collection reads it: its cards, or why not.
+async fn read_here(
+    http: &Http,
+    origin: &str,
+    employee: &Value,
+    period: &Value,
+) -> std::result::Result<Vec<Value>, String> {
+    let metrics = Recorder::new(&json!({}));
+    collection::read_http(http, origin, employee, period, &metrics, None)
+        .await
+        .map_err(|error| metrics.snapshot().detail.unwrap_or(error.code))
+}
+
+// Each employee's timecard read two ways at about the same moment: over HTTP and rendered in
+// the signed-in tab, for the period holding `DISPATCH_BENCHMARK_DATE` (today's when unset) and
+// the first `DISPATCH_BENCHMARK_SAMPLES` employees (all when unset). Prints counts and
+// differing field paths only, never values.
+#[tokio::test]
+#[ignore = "requires an explicitly selected DSP and authenticated provider profile"]
+async fn http_extraction_parity() -> Result<()> {
+    let invalid = || Error::new("benchmark_configuration_required", 400);
+    let timezone = std::env::var("DISPATCH_BENCHMARK_TIMEZONE").map_err(|_| invalid())?;
+    let date = match std::env::var("DISPATCH_BENCHMARK_DATE") {
+        Ok(date) => Some(date.parse().map_err(|_| invalid())?),
+        Err(_) => None,
+    };
+    let samples = match std::env::var("DISPATCH_BENCHMARK_SAMPLES") {
+        Ok(samples) => samples.parse().map_err(|_| invalid())?,
+        Err(_) => usize::MAX,
+    };
+    let mut driver = signed_in().await?;
+    let result = async {
         let metrics = Recorder::new(&json!({}));
-        let roster = driver.roster(&timezone, None, true, &metrics).await?;
+        let roster = driver.roster(&timezone, date, true, &metrics).await?;
         let http = roster
             .http
             .ok_or_else(|| Error::new("benchmark_http_unavailable", 502))?;
-        let referer = format!("{}{SEARCH}", driver.origin);
-        let started = Instant::now();
-        let (mut equal, mut projected_equal, mut both_failed) = (0, 0, 0);
-        let mut mismatched = 0;
-        let mut parse_ms = Vec::new();
-        for (index, employee) in roster.employees.iter().enumerate() {
-            let code = s(employee, "code");
-            let source = collection::timecard_url(&driver.origin, employee, &roster.period, false);
-            let mut outcome = None;
-            // A punch can land between the two reads; read both again once.
-            for _ in 0..2 {
-                let (tab, (here, ms)) = tokio::join!(
-                    read_in_tab(&driver, &source, code, &roster.period),
-                    read_here(&http, &source, code, &roster.period, &referer)
-                );
-                parse_ms.push(ms);
-                let tab = tab?;
-                let same = match (&tab, &here) {
-                    (Ok(a), Ok(b)) => numbers(a) == numbers(b),
-                    (Err(a), Err(b)) => a == b,
-                    _ => false,
-                };
-                outcome = Some((tab, here, same));
-                if same {
-                    break;
-                }
+        let (mut equal, mut punched, mut mismatched) = (0, 0, 0);
+        for (index, employee) in roster.employees.iter().take(samples).enumerate() {
+            let mut here = read_here(&http, &driver.origin, employee, &roster.period).await;
+            let rendered = collection::read_rendered(
+                &mut driver.page,
+                &driver.origin,
+                employee,
+                &roster.period,
+                &metrics,
+                index + 1,
+                false,
+            )
+            .await?;
+            // A punch can land between the two reads.
+            if here.as_ref().ok() != Some(&rendered) {
+                here = read_here(&http, &driver.origin, employee, &roster.period).await;
             }
-            let (tab, here, same) = outcome.unwrap();
-            match (&tab, &here) {
-                (Ok(a), Ok(b)) => {
-                    let projected = projection::project(a, code).ok();
-                    let mine = projection::project(b, code).ok();
-                    if projected.is_some() && projected == mine {
-                        projected_equal += 1;
-                    }
-                    if same {
-                        equal += 1;
-                    } else {
-                        mismatched += 1;
-                        let mut paths = std::collections::BTreeSet::new();
-                        differences(&numbers(a), &numbers(b), "", &mut paths);
-                        eprintln!(
-                            "PARITY {}",
-                            json!({"ordinal":index+1,"differs":paths,"projectedEqual":projected==mine})
-                        );
-                    }
-                }
-                _ if same => both_failed += 1,
-                _ => {
-                    mismatched += 1;
-                    eprintln!(
-                        "PARITY {}",
-                        json!({"ordinal":index+1,"tab":tab.as_ref().err(),"here":here.as_ref().err()})
-                    );
-                }
+            punched += usize::from(
+                rendered
+                    .iter()
+                    .any(|card| card["punches"].as_array().is_some_and(|p| !p.is_empty())),
+            );
+            if here.as_ref().ok() == Some(&rendered) {
+                equal += 1;
+                continue;
             }
+            mismatched += 1;
+            let mut paths = std::collections::BTreeSet::new();
+            if let Ok(here) = &here {
+                differences(&json!(here), &json!(rendered), "", &mut paths);
+            }
+            eprintln!(
+                "PARITY {}",
+                json!({"ordinal":index+1,"refused":here.err(),"differs":paths})
+            );
         }
-        parse_ms.sort();
         eprintln!(
             "PARITY {}",
-            json!({"employees":roster.employees.len(),"recordsEqual":equal,"projectedEqual":projected_equal,
-                "bothRefused":both_failed,"mismatched":mismatched,"elapsedMs":started.elapsed().as_millis(),
-                "parseP50Ms":parse_ms.get(parse_ms.len()/2),"parseMaxMs":parse_ms.last()})
+            json!({"employees":roster.employees.len(),"equal":equal,"withPunches":punched,
+                "mismatched":mismatched})
         );
         ensure(mismatched == 0, "benchmark_parity_failed", 409)
     }
@@ -255,41 +177,11 @@ async fn http_extraction_parity() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires an explicitly selected DSP and authenticated provider profile"]
 async fn http_concurrency() -> Result<()> {
-    dispatch_core::testing::install(&[&crate::COLLECTOR], &[]);
     let levels = concurrency_levels(
         &std::env::var("DISPATCH_BENCHMARK_LEVELS").unwrap_or_else(|_| "2,4,6".into()),
     )?;
-    let dsp = env_path("DISPATCH_BENCHMARK_DSP")?;
-    let profile = dsp.join("state/browsers/paycom-browseros");
-    let runtime = browseros::Runtime::new(
-        std::path::Path::new("/opt/dispatch-browseros/0.50.5/browseros"),
-        std::path::Path::new("/usr/local/libexec/dispatch-dev/bwrap"),
-        &env_path("DISPATCH_BENCHMARK_WORKER")?,
-        &env_path("DISPATCH_BENCHMARK_RUNS")?,
-        1,
-    )?;
-    let browser = runtime
-        .start(
-            &profile,
-            browseros::Mode::Windowed,
-            browseros::NetworkPolicy::Hosts(&crate::BROWSER_HOSTS),
-        )
-        .await?;
-    let mut driver = Driver::new(browser, &profile, None).await?;
+    let mut driver = signed_in().await?;
     let roster = async {
-        let secrets = dsp.join("secrets");
-        let credentials = dispatch_core::foundation::crypto::decrypt(
-            &db::key_file(&secrets.join("vault.key"))?,
-            &format!("{}:paycom:2", dsp.file_name().unwrap().to_str().unwrap()),
-            &std::fs::read_to_string(secrets.join("paycom.enc"))?,
-        )?;
-        let auth = driver.authenticate(credentials, false).await?;
-        ensure(
-            auth["type"] == "ready",
-            "benchmark_verification_required",
-            409,
-        )?;
-        driver.credentials = Value::Null;
         let timezone = std::env::var("DISPATCH_BENCHMARK_TIMEZONE")
             .map_err(|_| Error::new("benchmark_configuration_required", 400))?;
         let metrics = Recorder::new(&json!({}));
@@ -333,35 +225,9 @@ async fn http_concurrency() -> Result<()> {
                     let Some(employee) = employees.get(index) else {
                         break;
                     };
-                    let source = collection::timecard_url(&origin, employee, &period, false);
                     let fetched = Instant::now();
-                    let page = http.page(&source, &format!("{origin}{SEARCH}")).await;
+                    let outcome = read_here(&http, &origin, employee, &period).await;
                     let ms = fetched.elapsed().as_millis();
-                    let outcome = match page {
-                        Err(dispatch_core::collection::browser::http::Refusal::Unavailable) => {
-                            Err("unavailable".to_owned())
-                        }
-                        Err(dispatch_core::collection::browser::http::Refusal::Unreadable(
-                            label,
-                        )) => Err(label.to_owned()),
-                        Ok(html) => {
-                            let (code, period) = (s(employee, "code").to_owned(), period.clone());
-                            tokio::task::spawn_blocking(move || {
-                                extract::timecard(
-                                    &html,
-                                    &extract::Source {
-                                        employee: &code,
-                                        period: &period,
-                                        url: &source,
-                                    },
-                                )
-                                .map(|_| ())
-                                .map_err(|reason| format!("{reason:?}"))
-                            })
-                            .await
-                            .unwrap_or_else(|_| Err("extraction_stopped".into()))
-                        }
-                    };
                     if outcome.is_err() {
                         stopped.store(true, Ordering::SeqCst);
                     }

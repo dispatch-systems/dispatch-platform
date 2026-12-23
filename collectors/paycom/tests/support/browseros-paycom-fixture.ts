@@ -90,8 +90,16 @@ const employee = (code: string) => ({
   totals: { totalHours: 16, otHours: 0 },
   approvalPercentages: { employee: 100, supervisor: 100 },
 });
-function timecard(url: URL, mismatch: boolean, dailyHours = 8, drift = false) {
-  const start = Date.parse(url.searchParams.get('perioddates')!.split('_')[0]!);
+const timecardPath = '/v4/cl/web.php/timecard/index';
+/** Where the timecard page asks for its timecard, which it comes without. */
+const answerPath = '/v4/cl/web.php/timecard/punch/generateTimeCard';
+function timecard(
+  code: string,
+  period: string,
+  { mismatch = false, dailyHours = 8, drift = false } = {},
+) {
+  const [from, to] = period.split('_') as [string, string];
+  const start = Date.parse(from);
   const rows = Array.from({ length: 14 }, (_, index) => {
     const date = new Date(start + index * 86400000),
       iso = date.toISOString().slice(0, 10);
@@ -111,7 +119,7 @@ function timecard(url: URL, mismatch: boolean, dailyHours = 8, drift = false) {
     }
     // Paycom can leave the dated row empty and put punches and totals on a
     // following pay-code row. Extraction folds those punches into the day.
-    const trailing = url.searchParams.get('firstrefno') === 'BB02' && index % 7 === 0;
+    const trailing = code === 'BB02' && index % 7 === 0;
     const render = (cells: Record<string, string>) =>
       `<tr>${headers.map((h) => `<td>${cells[h] ?? ''}</td>`).join('')}</tr>`;
     return (
@@ -123,8 +131,15 @@ function timecard(url: URL, mismatch: boolean, dailyHours = 8, drift = false) {
         : '')
     );
   }).join('');
-  return `<title>Timecard Editor</title><input type="password" hidden aria-label="Hidden account settings"><input name="firstrefno" type="hidden" value="${url.searchParams.get('firstrefno')}"><table id="tbltimesheet"><thead><tr>${headers.map((h) => `<th data-column="${h}">${h}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table><div id="periodtotals">${dailyHours * 2}</div>`;
+  const identity = {
+    eeCode: code,
+    periodStart: `${from} 00:00:00`,
+    periodEnd: `${to} 23:59:59`,
+  };
+  return `<script>window.TimecardInitialData = ${JSON.stringify(identity)};</script><table id="tbltimesheet"><thead><tr>${headers.map((h) => `<th data-column="${h}">${h}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
 }
+const timecardPage = (code: string, period: string) =>
+  `<title>Timecard Editor</title><input type="password" hidden aria-label="Hidden account settings"><input name="firstrefno" type="hidden" value="${code}"><div id="timecard"></div><div id="periodtotals"></div><script>fetch('${answerPath}?eeCode=${code}&perioddates=${period}&switchedPeriods=true').then(r=>r.json()).then(answer=>{document.querySelector('#timecard').innerHTML=answer.timeCard;});</script>`;
 export async function paycomFixture(
   extraRoute?: (req: http.IncomingMessage, res: http.ServerResponse) => boolean,
   env: Record<string, string> = {},
@@ -147,7 +162,7 @@ export async function paycomFixture(
     slowImages: false,
     hydrate: false,
     hydrated: 0,
-    // Each page loads without its table, which a script brings some seconds later.
+    // Each page's own request for its timecard takes some seconds.
     lateTable: false,
     imagesFinished: 0,
     timecardsActive: 0,
@@ -194,6 +209,18 @@ export async function paycomFixture(
       res.end();
     };
     const html = (value: string) => res.end('<!doctype html>' + value);
+    const answer = (value: Record<string, unknown>) => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(value));
+    };
+    const after = (delay: number) =>
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, delay);
+        res.once('close', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
     if (url.pathname === landing) {
       events.push('landing');
       if (logged) {
@@ -275,37 +302,45 @@ export async function paycomFixture(
       const codes = state.incomplete ? ['AA01'] : rosterCodes;
       return res.end(JSON.stringify({ eeCodes: codes, employees: codes.map(employee) }));
     }
-    if (url.pathname === '/fixture/image' || url.pathname === '/fixture/hydrate') {
-      const hydrate = url.pathname.endsWith('hydrate');
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, hydrate ? (state.lateTable ? 5000 : 3000) : 30000);
-        res.once('close', () => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
+    const period = url.searchParams.get('perioddates') ?? '';
+    if (url.pathname === '/fixture/image') {
+      await after(30000);
       if (res.destroyed) return;
-      if (hydrate) {
-        state.hydrated++;
-        return html(timecard(url, false, 9));
-      }
       state.imagesFinished++;
       res.setHeader('Content-Type', 'image/png');
       return res.end();
     }
-    if (url.pathname === '/v4/cl/web.php/timecard/index') {
-      if (!accountCodes.includes(url.searchParams.get('firstrefno') ?? '')) {
+    if (url.pathname === '/fixture/hydrate') {
+      await after(3000);
+      if (res.destroyed) return;
+      state.hydrated++;
+      return html(timecard(url.searchParams.get('firstrefno')!, period, { dailyHours: 9 }));
+    }
+    const direct = url.pathname === answerPath;
+    if (direct || url.pathname === timecardPath) {
+      const code = url.searchParams.get(direct ? 'eeCode' : 'firstrefno') ?? '';
+      if (!accountCodes.includes(code)) {
         res.writeHead(403);
         return res.end('Employee not in this account');
       }
+      // The page's own request carries no mark of the platform's, and counts as no read.
+      if (!url.searchParams.has('dispatch_timecards')) {
+        if (state.lateTable) {
+          await after(5000);
+          if (res.destroyed) return;
+          state.hydrated++;
+        }
+        return answer({
+          success: true,
+          timeCard: timecard(code, period, { mismatch: state.mismatch }),
+        });
+      }
       const verification = url.searchParams.get('dispatch_timecards') === '2';
       if (verification) state.verifications++;
-      else if (url.searchParams.get('firstrefno') === accountCodes[0])
-        state.accountStarts.push(account);
+      else if (code === accountCodes[0]) state.accountStarts.push(account);
       const active = (state.activeByAccount.get(account) ?? 0) + 1;
       state.activeByAccount.set(account, active);
       state.peakByAccount.set(account, Math.max(active, state.peakByAccount.get(account) ?? 0));
-      const code = url.searchParams.get('firstrefno')!;
       const fromPlatform = !req.headers['accept-encoding'];
       if (fromPlatform) {
         state.httpTimecards++;
@@ -331,15 +366,9 @@ export async function paycomFixture(
       );
       try {
         await state.beforeTimecard?.(account, code, fromPlatform);
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, state.timecardDelayMs);
-          res.once('close', () => {
-            clearTimeout(timer);
-            resolve();
-          });
-        });
+        await after(state.timecardDelayMs);
         if (res.destroyed) return;
-        if (state.timecardStatus !== 200 && url.searchParams.get('firstrefno') === 'BB02') {
+        if (state.timecardStatus !== 200 && code === 'BB02') {
           res.writeHead(state.timecardStatus);
           return res.end('Provider temporarily unavailable');
         }
@@ -349,24 +378,23 @@ export async function paycomFixture(
         }
         if ((state.missingContent.get(code) ?? 0) > 0) {
           state.missingContent.set(code, state.missingContent.get(code)! - 1);
+          if (direct) return answer({ success: false });
           return html('<title>Timecard loading failed</title><p>Try again</p>');
         }
-        if (state.lateTable)
-          return html(
-            `<title>Timecard Editor</title><p>Loading</p><script>fetch('/fixture/hydrate${url.search}').then(r=>r.text()).then(html=>document.body.insertAdjacentHTML('beforeend',html));</script>`,
-          );
-        if (state.wrongIdentity && url.searchParams.get('firstrefno') === 'BB02')
-          url.searchParams.set('firstrefno', 'AA01');
-        // Anything but a navigation reads the response: a tab's fetch or the platform.
-        const drift =
-          state.responseDrift &&
-          req.headers['upgrade-insecure-requests'] !== '1' &&
-          accountCodes.indexOf(code) >= 2;
+        const shown = state.wrongIdentity && code === 'BB02' ? 'AA01' : code;
+        if (direct)
+          return answer({
+            success: true,
+            timeCard: timecard(shown, period, {
+              mismatch: state.mismatch,
+              drift: state.responseDrift && accountCodes.indexOf(code) >= 2,
+            }),
+          });
         return html(
-          timecard(url, state.mismatch, 8, drift) +
+          timecardPage(shown, period) +
             (state.slowImages ? '<img src="/fixture/image">' : '') +
             (state.hydrate
-              ? `<script>fetch('/fixture/hydrate${url.search}').then(r=>r.text()).then(html=>{const doc=new DOMParser().parseFromString(html,'text/html');document.querySelector('#tbltimesheet').replaceWith(doc.querySelector('#tbltimesheet'));document.querySelector('#periodtotals').textContent=doc.querySelector('#periodtotals').textContent;});</script>`
+              ? `<script>fetch('/fixture/hydrate${url.search}').then(r=>r.text()).then(html=>{const doc=new DOMParser().parseFromString(html,'text/html');document.querySelector('#tbltimesheet').replaceWith(doc.querySelector('#tbltimesheet'));});</script>`
               : ''),
         );
       } finally {

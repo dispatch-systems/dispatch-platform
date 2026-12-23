@@ -43,6 +43,16 @@ pub(super) fn html(element: ElementRef<'_>, name: &str) -> bool {
 pub(super) fn attr<'a>(element: ElementRef<'a>, name: &str) -> Option<&'a str> {
     element.value().attr(name)
 }
+pub(super) fn has_class(element: ElementRef<'_>, name: &str) -> bool {
+    attr(element, "class").is_some_and(|v| v.split_ascii_whitespace().any(|c| c == name))
+}
+/// `closest('.readOnly-combined-cell,[hidden]')`: the element or an ancestor.
+pub(super) fn hidden(element: ElementRef<'_>) -> bool {
+    std::iter::once(*element)
+        .chain(element.ancestors())
+        .filter_map(ElementRef::wrap)
+        .any(|e| has_class(e, "readOnly-combined-cell") || attr(e, "hidden").is_some())
+}
 /// An option's `text`: whitespace stripped and collapsed, scripts left out.
 pub(super) fn option_text(option: ElementRef<'_>) -> String {
     let mut out = String::new();
@@ -126,22 +136,6 @@ pub(super) fn textarea_value(textarea: ElementRef<'_>) -> String {
         .children()
         .filter_map(|node| node.value().as_text().map(|t| t.to_string()))
         .collect()
-}
-/// `element.value`, where an element has one.
-pub(super) fn value_property(element: ElementRef<'_>) -> Read<Option<String>> {
-    if element.value().name.ns != ns!(html) {
-        return Ok(None);
-    }
-    Ok(Some(match element.value().name() {
-        "input" => input_value(element)?,
-        "textarea" => textarea_value(element),
-        "select" => select_value(element),
-        "option" => option_value(element),
-        "button" | "data" | "param" => attr(element, "value").unwrap_or("").to_owned(),
-        "output" => text(*element, true),
-        "li" | "meter" | "progress" => return invalid("timecard_control_unsupported"),
-        _ => return Ok(None),
-    }))
 }
 /// `/^Comment:\s*/i` removed.
 pub(super) fn comment(value: &str) -> &str {

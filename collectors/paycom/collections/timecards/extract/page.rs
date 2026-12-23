@@ -1,5 +1,5 @@
-//! The timecard page, read into its record: what was observed of it, and each row, punch and
-//! change as the page lays them out.
+//! The answer's HTML, read into its record: what was observed of it, and each row, punch and
+//! change as Paycom lays them out.
 use super::*;
 
 /// The direction of a pending or decided punch change, as `normalizeRequestDetail`.
@@ -108,36 +108,26 @@ impl Observed {
 
 pub(super) struct Page<'a> {
     pub(super) document: &'a Html,
-    pub(super) quirks: bool,
 }
 impl<'a> Page<'a> {
-    /// Class and id selectors ignore case only in a quirks-mode document.
-    pub(super) fn same(&self, value: &str, expected: &str) -> bool {
-        if self.quirks {
-            value.eq_ignore_ascii_case(expected)
-        } else {
-            value == expected
-        }
-    }
-    pub(super) fn has_class(&self, element: ElementRef<'_>, name: &str) -> bool {
-        attr(element, "class")
-            .is_some_and(|v| v.split_ascii_whitespace().any(|c| self.same(c, name)))
-    }
-    pub(super) fn has_id(&self, element: ElementRef<'_>, id: &str) -> bool {
-        attr(element, "id").is_some_and(|v| self.same(v, id))
-    }
     pub(super) fn all(&self) -> impl Iterator<Item = ElementRef<'a>> {
         elements(self.document.tree.root())
     }
-    pub(super) fn by_id(&self, id: &str) -> Option<ElementRef<'a>> {
-        self.all().find(|e| self.has_id(*e, id))
-    }
-    /// `closest('.readOnly-combined-cell,[hidden]')`: the element or an ancestor.
-    pub(super) fn hidden(&self, element: ElementRef<'_>) -> bool {
-        std::iter::once(*element)
-            .chain(element.ancestors())
-            .filter_map(ElementRef::wrap)
-            .any(|e| self.has_class(e, "readOnly-combined-cell") || attr(e, "hidden").is_some())
+    /// Whose timecard it is and for which period: the data its script hands the page.
+    pub(super) fn identity(&self) -> Read<Identity> {
+        self.all()
+            .filter(|e| html(*e, "script"))
+            .find_map(|script| {
+                let code = text(*script, true);
+                let data = code
+                    .trim_ascii_start()
+                    .strip_prefix("window.TimecardInitialData = ")?;
+                serde_json::Deserializer::from_str(data)
+                    .into_iter()
+                    .next()?
+                    .ok()
+            })
+            .ok_or(Unreadable::Invalid("timecard_identity_invalid"))
     }
     /// The time a punch cell shows: Paycom marks it with a class, beside a hidden copy.
     pub(super) fn punch_time(&self, element: Option<ElementRef<'_>>) -> Read<String> {
@@ -147,9 +137,7 @@ impl<'a> Page<'a> {
         let values = element
             .child_elements()
             .filter(|child| {
-                is(*child, "span")
-                    && self.has_class(*child, "current-timecard-cell")
-                    && !self.hidden(*child)
+                is(*child, "span") && has_class(*child, "current-timecard-cell") && !hidden(*child)
             })
             .filter_map(|child| shown_time(&clean(&text(*child, true))))
             .collect::<Vec<_>>();
@@ -186,9 +174,9 @@ impl<'a> Page<'a> {
         let triggers = elements(*element)
             .filter(|e| {
                 is(*e, "a")
-                    && self.has_class(*e, "popoverTrigger")
-                    && self.has_class(*e, "popoverTrigger--text")
-                    && !self.hidden(*e)
+                    && has_class(*e, "popoverTrigger")
+                    && has_class(*e, "popoverTrigger--text")
+                    && !hidden(*e)
             })
             .collect::<Vec<_>>();
         Ok(match triggers.as_slice() {
@@ -408,76 +396,10 @@ impl<'a> Page<'a> {
             .filter(|e| is(*e, "tbody"))
             .flat_map(|body| body.child_elements().filter(|e| is(*e, "tr")))
     }
-    pub(super) fn generic(&self, id: &str) -> Vec<Vec<String>> {
-        let Some(found) = self.by_id(id) else {
-            return Vec::new();
-        };
-        Self::rows(found)
-            .map(|row| {
-                row.child_elements()
-                    .map(|c| visible(Some(c)))
-                    .collect::<Vec<_>>()
-            })
-            .filter(|row| {
-                row.iter().any(|v| !v.is_empty())
-                    && !row.join(" ").eq_ignore_ascii_case("No Records Found")
-            })
-            .collect()
-    }
-    pub(super) fn employee(&self) -> Read<String> {
-        let mut values = Vec::new();
-        for element in self.all() {
-            let named = is(element, "input")
-                && (attr(element, "name") == Some("firstrefno")
-                    || self.has_id(element, "firstrefno"));
-            let first = attr(element, "data-firstrefno");
-            let code = attr(element, "data-employee-code");
-            if !(named || first.is_some() || code.is_some()) {
-                continue;
-            }
-            let value = value_property(element)?;
-            let chosen = [value.as_deref(), first, code]
-                .into_iter()
-                .flatten()
-                .find(|v| !v.is_empty())
-                .unwrap_or("");
-            let value = clean(chosen);
-            if !value.is_empty() {
-                values.push(value);
-            }
-        }
-        if values.is_empty()
-            || values
-                .iter()
-                .any(|v| v.len() != 4 || !v.bytes().all(|b| b.is_ascii_alphanumeric()))
-        {
-            return Ok(String::new());
-        }
-        let codes = values
-            .iter()
-            .map(|v| v.to_ascii_uppercase())
-            .collect::<HashSet<_>>();
-        Ok(if codes.len() == 1 {
-            codes.into_iter().next().unwrap_or_default()
-        } else {
-            String::new()
-        })
-    }
-    /// `document.title`: the first `<title>`'s own text, whitespace collapsed.
-    pub(super) fn title(&self) -> String {
-        self.all()
-            .find(|e| html(*e, "title"))
-            .map(|title| {
-                textarea_value(title)
-                    .split_ascii_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
-            .unwrap_or_default()
-    }
     pub(super) fn record(&self, source: &Source) -> Read<Record> {
         let table = self
-            .by_id("tbltimesheet")
+            .all()
+            .find(|e| attr(*e, "id") == Some("tbltimesheet"))
             .ok_or(Unreadable::Invalid("timecard_identity_invalid"))?;
         let headers = elements(*table)
             .filter(|e| {
@@ -600,24 +522,12 @@ impl<'a> Page<'a> {
             .iter()
             .try_fold(0., |sum, value| value.map(|v| sum + v))
             .map(fixed);
-        let bound = |key: &str| source.period[key].as_str().unwrap_or("").to_owned();
         Ok(Record {
-            version: 2,
-            source_format: "paycom-timecard-dom.v2",
-            employee_code: self.employee()?,
-            period_start: bound("start"),
-            period_end: bound("end"),
-            period_key: bound("key"),
-            source_url: source.url.to_owned(),
-            page_title: self.title(),
             headers,
             days,
             additional_rows: additional,
             weekly_totals,
             period_total_hours,
-            approvals: self.generic("approvals-table"),
-            attestations: self.generic("timecard-attestation-table"),
-            meal_waivers: self.generic("meal-waivers-table"),
         })
     }
 }

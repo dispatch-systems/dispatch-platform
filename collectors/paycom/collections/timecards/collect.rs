@@ -31,10 +31,10 @@ mod reading;
 use proof::{Direct, Proof};
 // A timecard's link, which a collection through the API keeps too.
 pub(crate) use reading::source_url;
-// The operator probes' tests read a timecard at the address the lanes read it at.
-#[cfg(all(test, feature = "operator-probes"))]
-pub(crate) use reading::timecard_url;
 use reading::{Queue, Reader, read_timecard};
+// The operator probes' tests read timecards as the lanes read them.
+#[cfg(all(test, feature = "operator-probes"))]
+pub(crate) use reading::{read_http, read_rendered};
 // A timecard page that is still rendering reads as one of these; wait for it to settle.
 const UNSETTLED_PAGE: &[dispatch_core::Code] = &[
     codes::TIMECARD_EXTRACTION_FAILED,
