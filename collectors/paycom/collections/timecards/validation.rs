@@ -1,6 +1,10 @@
 use dispatch_core::{Error, Result, db::s, ensure, foundation::validate as v};
 use serde_json::Value;
 use std::collections::HashSet;
+
+/// The most characters a phone number is kept with, however Paycom writes it.
+pub(super) const LONGEST_PHONE: usize = 64;
+
 pub fn validate_workforce(value: &Value) -> Result<()> {
     v::fields(
         value,
@@ -108,15 +112,17 @@ pub fn validate_workforce(value: &Value) -> Result<()> {
         }
     }
     ensure(
-        value.get("sources").is_none_or(Value::is_array),
+        ["sources", "contacts"]
+            .iter()
+            .all(|list| value.get(list).is_none_or(Value::is_array)),
         "invalid_workforce",
         400,
     )?;
     let mut reached = HashSet::new();
     for contact in contacts(value) {
         v::fields(contact, &["employeeCode", "phone", "email"])?;
-        v::text(contact, "phone", 0, 64)?;
-        v::text(contact, "email", 0, 320)?;
+        v::text(contact, "phone", 0, LONGEST_PHONE)?;
+        v::text(contact, "email", 0, 254)?;
         ensure(
             codes.contains(s(contact, "employeeCode"))
                 && reached.insert(s(contact, "employeeCode")),

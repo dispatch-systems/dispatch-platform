@@ -75,6 +75,15 @@ fn a_record_gives_a_cell_phone_and_an_email_and_nothing_else_it_holds() {
         contact("A0B1", &home),
         json!({"employeeCode":"A0B1","phone":"","email":"work@example.invalid"})
     );
+    // Nor is text no number or address can be, which would otherwise fail the collection.
+    let mut unusable = record.clone();
+    unusable["primary_phone"] = json!("5".repeat(65));
+    unusable["primary_phone_type"] = json!("2");
+    unusable["personal_email"] = json!("avery@");
+    assert_eq!(
+        contact("A0B1", &unusable),
+        json!({"employeeCode":"A0B1","phone":"555-010-0002","email":"work@example.invalid"})
+    );
 }
 
 #[test]

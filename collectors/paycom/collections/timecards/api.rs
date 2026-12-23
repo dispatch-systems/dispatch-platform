@@ -5,6 +5,7 @@
 use super::{
     EmployeeSync, EmployeeTimecardPeriod, JOB_KIND, PERIOD_DAYS, PeriodSync, collect::source_url,
     collection_date, punches, roster::with_known_employees, validate_workforce,
+    validation::LONGEST_PHONE,
 };
 use crate::{
     codes,
@@ -117,7 +118,7 @@ pub(crate) fn position(record: &Value) -> &str {
 
 /// How to reach an employee, from their record: a number Paycom says is a cell phone's, and
 /// their own email address before the one they work by. Nothing else of the record is read, and
-/// one of these Paycom doesn't have is empty.
+/// one of these Paycom doesn't have, or has only text that can't be one for, is empty.
 pub(crate) fn contact(code: &str, record: &Value) -> Value {
     /// The type of a cell phone's number, in Paycom's guide.
     const CELL: f64 = 2.;
@@ -125,11 +126,10 @@ pub(crate) fn contact(code: &str, record: &Value) -> Value {
         .into_iter()
         .filter(|phone| punches::number(&record[format!("{phone}_type")]) == Some(CELL))
         .map(|phone| written(&record[phone]))
-        .find(|number| !number.is_empty());
+        .find(|number| (1..=LONGEST_PHONE).contains(&number.chars().count()));
     let email = ["personal_email", "work_email"]
         .into_iter()
-        .map(|email| written(&record[email]))
-        .find(|email| email.contains('@'));
+        .find_map(|email| v::email(record, email).ok());
     json!({"employeeCode":code,"phone":phone.unwrap_or_default(),"email":email.unwrap_or_default()})
 }
 /// A field Paycom sends as text or as a number, as its text.

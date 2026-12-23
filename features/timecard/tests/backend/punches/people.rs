@@ -196,6 +196,11 @@ fn employees_are_matched_by_the_contacts_their_records_gave_and_keep_them_until_
             "contact_mismatch"
         );
     }
+    read["contacts"] = json!({"employeeCode":"E1","phone":"","email":""});
+    assert_eq!(
+        store.publish_timecards(&dsp, &read).unwrap_err().code,
+        "invalid_workforce"
+    );
 }
 
 #[test]
