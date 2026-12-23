@@ -371,8 +371,8 @@ impl Throttle {
 /// asks for them all: one read in six asks Cortex for every itinerary again, so a change
 /// the list did not show is in live route data within half an hour at the default pace.
 const WHOLE_EVERY: u64 = 6;
-/// What a route's entry in the list says that moves with the clock rather than with what
-/// its driver did: left out of what tells a settled route changed.
+/// What a route's entry in the list, or its itinerary, says that moves with the clock rather
+/// than with what its driver did: left out of what tells a settled route changed.
 const CLOCKED: [&str; 6] = [
     "timeRemainingSecs",
     "projectedCompletionTime",
@@ -392,17 +392,32 @@ struct Kept {
     /// Each itinerary by its id, with its route's entry in the list as it was, clock aside.
     routes: HashMap<String, (u64, Detail)>,
 }
-/// What the list says of a route, clock aside, to tell whether it changed.
-fn said(entry: &Value) -> u64 {
-    let mut entry = entry.clone();
-    if let Some(fields) = entry.as_object_mut() {
-        for field in CLOCKED {
-            fields.remove(field);
+/// `value` without what moves with the clock, wherever in it that is.
+fn unclocked(mut value: Value) -> Value {
+    fn strip(value: &mut Value) {
+        match value {
+            Value::Object(fields) => {
+                fields.retain(|name, _| !CLOCKED.contains(&name.as_str()));
+                fields.values_mut().for_each(strip);
+            }
+            Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
         }
     }
+    strip(&mut value);
+    value
+}
+/// What the list says of a route, clock aside, to tell whether it changed: the same in
+/// whatever order its fields come, as Cortex gives some in another each time.
+fn said(entry: &Value) -> u64 {
     let mut hasher = DefaultHasher::new();
-    entry.to_string().hash(&mut hasher);
+    unclocked(entry.clone()).hash(&mut hasher);
     hasher.finish()
+}
+/// What an itinerary says, clock aside, to tell whether it changed.
+fn told(detail: &Detail) -> Option<Value> {
+    let text = detail.text().ok()?;
+    serde_json::from_str(&text).ok().map(unclocked)
 }
 /// Whether the list shows a route nothing is happening on: finished, its driver's session
 /// ended, or not begun.
@@ -517,8 +532,8 @@ impl Native {
             let read = (capture.itineraries.iter())
                 .filter_map(|i| Some((i, *entries.get(i.id.as_str())?)));
             if whole {
-                // Each as text: Cortex may compress the same itinerary another way, which
-                // is no change to it.
+                // Each by what it says: Cortex may write or compress the same itinerary another
+                // way, which is no change to it.
                 let settled: Vec<(Detail, Detail)> = (read.clone())
                     .filter_map(|(i, entry)| {
                         let kept = self.kept.settled(&i.id, entry)?;
@@ -527,7 +542,7 @@ impl Native {
                     .collect();
                 self.unseen = tokio::task::spawn_blocking(move || {
                     (settled.iter())
-                        .filter(|(kept, read)| kept.text().ok() != read.text().ok())
+                        .filter(|(kept, read)| told(kept) != told(read))
                         .count() as u64
                 })
                 .await

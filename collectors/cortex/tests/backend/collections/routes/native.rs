@@ -72,7 +72,8 @@ enum Plays {
     ThrottledTwice,
     /// That itinerary asks once for a cooldown longer than a read waits, then answers.
     ThrottledLong,
-    /// The list shows the first route finished, its driver's session ended.
+    /// The list shows the first route finished, its driver's session ended, and gives the
+    /// fields of every route in another order each time.
     Settled,
     /// Each list asks once for a cooldown over half of what a read waits, then answers.
     ListsThrottled,
@@ -236,6 +237,9 @@ impl Stand {
         let body = match path.strip_prefix("/operations/execution/api/") {
             Some("summaries") if asks(&day) => match self.plays {
                 Plays::MalformedList => "[]".into(),
+                Plays::Settled if self.ask("summaries").is_multiple_of(2) => {
+                    turned(&self.day.summaries)
+                }
                 _ => self.day.summaries.to_string(),
             },
             Some("route-summaries")
@@ -313,11 +317,16 @@ impl Stand {
                         detail["itineraryDetails"]["stops"] = json!("none");
                         detail.to_string()
                     }
-                    // The finished route's itinerary comes compressed another way the second
-                    // time it is asked for, and changed from the third.
+                    // The finished route's itinerary comes written and compressed another way
+                    // the second time it is asked for, its clock moved on, and changed from the
+                    // third.
                     Plays::Settled if index == 0 && times == 2 => {
                         level = flate2::Compression::best();
-                        self.day.itineraries[0].detail.text().unwrap()
+                        let mut detail: Value =
+                            serde_json::from_str(&self.day.itineraries[0].detail.text().unwrap())
+                                .unwrap();
+                        detail["itineraryDetails"]["timeRemainingSecs"] = json!(-300);
+                        turned(&detail)
                     }
                     Plays::Settled if index == 0 && times > 2 => {
                         let mut detail: Value =
@@ -348,6 +357,22 @@ impl Stand {
     }
     fn asked(&self, id: &str) -> usize {
         self.asked.lock().unwrap().get(id).copied().unwrap_or(0)
+    }
+}
+/// `value` as text, each object's fields in the opposite order.
+fn turned(value: &Value) -> String {
+    match value {
+        Value::Object(fields) => {
+            let fields = (fields.iter().rev())
+                .map(|(name, value)| format!("{}:{}", json!(name), turned(value)))
+                .collect::<Vec<_>>();
+            format!("{{{}}}", fields.join(","))
+        }
+        Value::Array(items) => {
+            let items = items.iter().map(turned).collect::<Vec<_>>();
+            format!("[{}]", items.join(","))
+        }
+        value => value.to_string(),
     }
 }
 fn status(code: StatusCode) -> Response<Body> {
@@ -762,7 +787,7 @@ async fn a_snapshot_asks_again_only_for_routes_something_may_be_happening_on() {
         .await
         .unwrap();
     assert_eq!(asked(), (2, 7));
-    // Cortex compressed the finished route's another way that time, which is no change.
+    // Cortex wrote the finished route's another way that time, which is no change.
     assert!(reader.counts().is_empty());
     // The next such read finds it changed though the list said the same, and counts it.
     for _ in 0..5 {
