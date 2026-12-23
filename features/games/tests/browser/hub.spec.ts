@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import type { HubToday } from '../../api/generated/HubToday.js';
 import {
   test as base,
+  demo,
   expect,
   expectEverySize,
   login,
@@ -31,12 +32,11 @@ test('the Games page is the hub, which refreshing, Back and links keep where it 
   page,
   hub,
 }) => {
-  await login(page);
-  await openDsp(page, 'Northline Logistics');
+  await login(page, demo.member);
   await page.getByRole('link', { name: 'Games', exact: true }).click();
   await expect(heading(page)).toHaveText('/');
   await expect(page.getByRole('heading', { name: 'Daily' })).toHaveCount(0);
-  await expect(page).toHaveURL(/\/games$/);
+  await expect(page).toHaveURL(/\bgames$/);
 
   // It fills the page to the window's edges, beside the sidebar.
   const frame = (await page.locator('iframe[title="Games"]').boundingBox())!;
@@ -49,24 +49,24 @@ test('the Games page is the hub, which refreshing, Back and links keep where it 
   ]);
 
   // The hub is asked for a ticket's sake only when it says it needs one.
-  await expect(shown(page).locator('#who')).toHaveText('null');
+  await expect(shown(page).locator('#who')).toContainText('member');
   await expect(shown(page).locator('#tickets')).toBeEmpty();
   await press(page, 'Sign in');
-  await expect(shown(page).locator('#tickets')).toHaveText('admin;');
+  await expect(shown(page).locator('#tickets')).toHaveText('member;');
 
   await press(page, 'Leaderboards');
-  await expect(page).toHaveURL(/\/games\?at=%2Fboards$/);
+  await expect(page).toHaveURL(/\bgames\?at=%2Fboards$/);
   await press(page, 'Wordy');
-  await expect(page).toHaveURL(/\/games\?at=%2Fwordy$/);
+  await expect(page).toHaveURL(/\bgames\?at=%2Fwordy$/);
   await expect(page.locator('iframe[title="Games"]')).toBeFocused();
   await page.goBack();
   await expect(heading(page)).toHaveText('/boards');
-  await expect(page).toHaveURL(/\/games\?at=%2Fboards$/);
+  await expect(page).toHaveURL(/\bgames\?at=%2Fboards$/);
 
   // The sidebar's link goes to the hub's first page, and Back to where it was.
   await page.getByRole('link', { name: 'Games', exact: true }).click();
   await expect(heading(page)).toHaveText('/');
-  await expect(page).toHaveURL(/\/games$/);
+  await expect(page).toHaveURL(/\bgames$/);
   await page.goBack();
   await expect(heading(page)).toHaveText('/boards');
   // All of it in the one page the hub opened with.
@@ -79,7 +79,7 @@ test('the Games page is the hub, which refreshing, Back and links keep where it 
   await expect(page.locator('iframe[title="Games"]')).toHaveCount(0);
   await page.goBack();
   await expect(heading(page)).toHaveText('/boards');
-  await expect(page).toHaveURL(/\/games\?at=%2Fboards$/);
+  await expect(page).toHaveURL(/\bgames\?at=%2Fboards$/);
   await page.goBack();
   await expect(heading(page)).toHaveText('/');
   await page.goForward();
@@ -88,13 +88,12 @@ test('the Games page is the hub, which refreshing, Back and links keep where it 
 });
 
 test("the hub's own way back is the browser's, where that leads there", async ({ page }) => {
-  await login(page);
-  await openDsp(page, 'Northline Logistics');
+  await login(page, demo.member);
   await page.getByRole('link', { name: 'Games', exact: true }).click();
   await press(page, 'Wordy');
-  await expect(page).toHaveURL(/\/games\?at=%2Fwordy$/);
+  await expect(page).toHaveURL(/\bgames\?at=%2Fwordy$/);
   await press(page, 'Back');
-  await expect(page).toHaveURL(/\/games$/);
+  await expect(page).toHaveURL(/\bgames$/);
   await expect(heading(page)).toHaveText('/');
   // Gone back to, the game is ahead.
   await page.goForward();
@@ -102,7 +101,7 @@ test("the hub's own way back is the browser's, where that leads there", async ({
   await press(page, 'Leaderboards');
   await press(page, 'Back');
   // Reached from the game, the first page takes the leaderboards' place.
-  await expect(page).toHaveURL(/\/games$/);
+  await expect(page).toHaveURL(/\bgames$/);
   await page.goBack();
   await expect(heading(page)).toHaveText('/wordy');
 });
@@ -119,8 +118,7 @@ test("the hub is in the dashboard's light or dark, and changes with it", async (
 
 test("on a phone the dashboard's bar stays but while a game is open", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await login(page);
-  await openDsp(page, 'Northline Logistics');
+  await login(page, demo.member);
   await page.goto(page.url().replace(/#.*/, (hash) => `${hash.replace(/[^/]*$/, 'games')}`));
   const bar = page.locator('.topbar');
   await expect(heading(page)).toHaveText('/');
@@ -145,6 +143,10 @@ test("the platform owner's own sidebar has the hub's administration", async ({ p
   await expect(shown(page).locator('#tickets')).toHaveText('admin;');
   await press(page, 'Leaderboards');
   await expect(page).toHaveURL(/#games\?at=%2Fboards$/);
+  // Which is what Games opens on.
+  await page.getByRole('link', { name: 'Games', exact: true }).click();
+  await expect(heading(page)).toHaveText('/admin');
+  await expect(page).toHaveURL(/#games$/);
 });
 
 test("the Home widget shows the member's day and their DSP's place, and opens the Games page", async ({
@@ -161,7 +163,7 @@ test("the Home widget shows the member's day and their DSP's place, and opens th
   await expect(widget.locator('[data-done="true"]')).toHaveCount(2);
   await expect(widget.locator('footer')).toHaveText('NLL today3rd of 12');
   await widget.getByRole('link').click();
-  await expect(heading(page)).toHaveText('/');
+  await expect(heading(page)).toHaveText('/admin');
   await expectEverySize(page, dsp.id, 'games.today', (grid) =>
     expect(grid.locator('.widget:not(:has(.widget-count, .games-today-rings))')).toHaveCount(0),
   );

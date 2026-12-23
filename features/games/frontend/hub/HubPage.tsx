@@ -29,9 +29,6 @@ export const HubAdminPage = ({ origin }: { origin: string }) => (
 
 /** The dashboard's page the address names, without what the page keeps there. */
 const openPage = () => location.hash.split('?')[0];
-/** Where in the hub the address is, `?at=/wordy`: its first page without one. */
-const addressed = () => hashQuery().get('at') ?? '/';
-const address = (at: string): Record<string, string> => (at === '/' ? {} : { at });
 /** The page of the hub's that this step of the browser's history was taken from. */
 const cameFrom = () => (history.state as { from?: string } | null)?.from;
 
@@ -50,8 +47,10 @@ function Hub({
   ticket: () => Promise<HubTicket>;
 }) {
   useFillsWindow();
+  // The hub's page where the address names none, `?at=/wordy`: its administrator's is their own.
+  const home = who ? '/' : '/admin';
   const frame = useRef<HTMLIFrameElement>(null);
-  const [opened, setOpened] = useState(() => ({ at: addressed(), time: 0 }));
+  const [opened, setOpened] = useState(() => ({ at: hashQuery().get('at') ?? home, time: 0 }));
   const [shown, setShown] = useState(false);
   const [playing, setPlaying] = useState(false);
   // An open game has its own way back to where the bar is, and takes the keyboard.
@@ -68,8 +67,9 @@ function Hub({
     const page = openPage();
     const say = (to: Window, told: HubTold) =>
       to.postMessage({ dispatchGames: 1, ...told }, origin);
+    const address = (at: string): Record<string, string> => (at === home ? {} : { at });
     const follow = () => {
-      const at = addressed();
+      const at = hashQuery().get('at') ?? home;
       if (openPage() !== page || at === where.current) return;
       where.current = at;
       const hub = frame.current?.contentWindow;
@@ -115,14 +115,14 @@ function Hub({
       window.removeEventListener('message', listen);
       theme.disconnect();
     };
-  }, [origin, who, ticket]);
+  }, [origin, home, who, ticket]);
   return (
     <iframe
       key={opened.time}
       ref={frame}
       className="games-hub"
       title="Games"
-      src={origin + (hubAddress(origin, opened.at) ?? '/')}
+      src={origin + (hubAddress(origin, opened.at) ?? home)}
       allow="clipboard-write; web-share"
       // Unseen until its page is up, as an empty frame is white whatever the theme.
       data-shown={shown}
