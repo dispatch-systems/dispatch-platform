@@ -87,7 +87,8 @@ impl Tab<'_> {
         if method.navigation == Navigation::Native {
             let session = SignedIn::of(self.browser, self.origin, &cortex::HOSTS).await?;
             // A day is checked before the browser closes: one that fails is read with it.
-            match read_natively(&session, request, scope, &progress, check).await? {
+            let reader = Native::new(&session)?;
+            match read_natively(reader, request, scope, &progress, check).await? {
                 Ok((reader, capture)) => {
                     // Nothing needs the browser now: it closes before the day is kept.
                     self.browser.close().await;
@@ -256,13 +257,13 @@ impl Tab<'_> {
     }
 }
 
-/// The day `request` names, in `scope`, read natively with `session` and checked as every
-/// capture is: the day, with the reader that read it, to keep and read the next with; or why
+/// The day `request` names, in `scope`, read natively by `reader` and checked as every
+/// capture is: the day, with its reader, to keep and read the next with; or why
 /// it is not kept: what `Failure::label` calls it, or `routes_native_invalid` for a day read
 /// whole that failed the checks. A reader that failed is let go, as reading another way may
 /// change the browser's session.
 pub(super) async fn read_natively<F, Fut>(
-    session: &SignedIn,
+    mut reader: Native,
     request: &Request,
     scope: &Scope,
     progress: &F,
@@ -272,7 +273,6 @@ where
     F: Fn(i64, String) -> Fut,
     Fut: Future<Output = Result<()>>,
 {
-    let mut reader = Native::new(session)?;
     Ok(match reader.read(scope, request.mode, check).await {
         Ok(capture) => {
             progress(95, "Validating routes".into()).await?;
@@ -345,8 +345,8 @@ impl Driver {
             // The session a sign-in saved: a day it can't read is read again in the browser the
             // job then starts.
             progress(10, "Reading the route list".into()).await?;
-            let session = self.signed_in().await?;
-            return match read_natively(&session, request, &scope, &progress, check).await? {
+            let reader = self.native().await?;
+            return match read_natively(reader, request, &scope, &progress, check).await? {
                 Ok((_, capture)) => {
                     metrics.method(NATIVE);
                     Ok(capture)

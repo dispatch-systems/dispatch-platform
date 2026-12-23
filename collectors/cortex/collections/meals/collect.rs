@@ -718,7 +718,7 @@ impl Driver {
             metrics.detail(&fault.reason);
             Error::new(fault.code, 502)
         };
-        let mut native = Native::new(&self.signed_in().await?)?;
+        let mut native = self.native().await?;
         let started_at = now();
         let mut records: BTreeMap<String, (String, Itinerary)> = BTreeMap::new();
         let mut known = HashSet::new();

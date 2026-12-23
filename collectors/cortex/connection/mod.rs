@@ -3,7 +3,7 @@ pub(crate) mod companies;
 pub(crate) mod gate;
 pub mod performance;
 use self::companies::COMPANIES;
-use crate::collections::meals::collect as collection;
+use crate::collections::{meals::collect as collection, routes::Native};
 use crate::discovery::{CollectionRequest, Scope, known::KnownScopes};
 use dispatch_core::collection::browser::{
     Collected, Driver as Drives, Pending, Run,
@@ -235,11 +235,12 @@ impl Driver {
             None => self.tab()?.resolve_scope(request, metrics).await,
         }
     }
-    /// The account's session as it is now: the browser's, or the one a sign-in saved.
-    pub(crate) async fn signed_in(&self) -> Result<SignedIn> {
+    /// A reader of a day's routes with no page, on the account's session as it is now: the
+    /// browser's, or the one a sign-in saved, which keeps what the reader's replies set.
+    pub(crate) async fn native(&self) -> Result<Native> {
         match &self.saved {
-            Some(http) => http.session().ok_or_else(browser_required),
-            None => SignedIn::of(self.browser()?, &self.origin, &crate::HOSTS).await,
+            Some(http) => Native::sharing(http, &self.origin),
+            None => Native::new(&SignedIn::of(self.browser()?, &self.origin, &crate::HOSTS).await?),
         }
     }
     /// The account's session over plain HTTP: the browser's as it is now, or the one a
