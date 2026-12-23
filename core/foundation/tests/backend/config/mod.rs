@@ -87,7 +87,9 @@ fn a_host_names_the_admin_the_invite_page_or_a_dsp_by_its_short_code() {
         config.site_origin(&Site::Dsp("nstl".into())),
         "https://nstl.dispatch.example"
     );
-    assert!(config.reserved_code("admin") && config.reserved_code("Invite"));
+    for kept in ["admin", "Invite", "games"] {
+        assert!(config.reserved_code(kept), "{kept}");
+    }
     assert!(!config.reserved_code("nstl"));
     // A DSP's address can never be the admin's or the invite page's, whatever they are named.
     config.origin = "https://boss.dispatch.example".into();
