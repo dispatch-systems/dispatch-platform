@@ -523,6 +523,32 @@ fn the_first_source_and_kind_in_order_name_a_person() {
     assert_eq!(person(&after, &antonio).name, "Antonio Reyes");
 }
 
+/// Someone hired again keeps the name their current ID has, in the activity log as on the page,
+/// though their offboarded ID was linked first.
+#[test]
+fn the_activity_log_names_a_returning_driver_as_the_page_does() {
+    dispatch_backend::install();
+    let (_root, db, id, context) = ready();
+    roster(
+        &db,
+        &id,
+        &[
+            ("TPAT0", "Patricia Quinn", "OFFBOARDED", "Driver"),
+            ("TPAT", "Pat Quinn", "ACTIVE", "Driver"),
+        ],
+    );
+    pass(&db, &id).unwrap();
+    let result = db.driver_match(&id).unwrap();
+    let (former, active) = (
+        code(&result, AMAZON, "TPAT0"),
+        code(&result, AMAZON, "TPAT"),
+    );
+    db.merge_people(&context, &active, &former).unwrap();
+    let merged = db.driver_match(&id).unwrap();
+    assert_eq!(person(&merged, &former).name, "Pat Quinn");
+    assert_eq!(shown(&db, "driver_match.merged"), "Pat Quinn");
+}
+
 #[test]
 fn the_roster_says_who_drives_who_helps_and_who_has_left() {
     dispatch_backend::install();
