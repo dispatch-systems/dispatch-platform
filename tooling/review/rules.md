@@ -133,7 +133,9 @@ other and proved with `http_extraction_parity`.
   `core/shell/frontend/lib/format.ts`.
 - An editor with unsaved changes never just closes: Escape, the backdrop and the close button
   ask "Save changes?" with only Save and Discard, as `features/team/frontend/RoleSheet.tsx`
-  does. Closing or refreshing the browser tab discards silently, with no `beforeunload` prompt.
+  does. Closing or refreshing the browser tab discards silently, with no `beforeunload` prompt,
+  except for edits `useUnsavedEdits` holds, a Settings section's or a collection's schedule,
+  for which the browser asks.
 - No subtitles, taglines or descriptive text beneath page titles, section headings or card
   titles.
 - Links use `dspHash`/`platformHash` and `navigate`, never hand-written hash strings.
