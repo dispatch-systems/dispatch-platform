@@ -30,8 +30,14 @@ impl Play {
     fn mistakes(&self) -> usize {
         self.guesses.len() - self.solved.len()
     }
+    /// What the day scores once it is over. The third group completes the fourth, so a
+    /// miss has two at most and always scores less than a solve.
     fn points(&self) -> Option<usize> {
-        (self.solved.len() == 4 || self.mistakes() == 4).then(|| 100 - 25 * self.mistakes())
+        match (self.solved.len(), self.mistakes()) {
+            (4, mistakes) => Some(100 - 25 * mistakes),
+            (solved, 4) => Some(10 * solved),
+            _ => None,
+        }
     }
     fn guess(&mut self, guess: [u8; 4]) -> Result<()> {
         for (i, &tile) in guess.iter().enumerate() {
@@ -176,7 +182,7 @@ pub fn statistics(db: &Store, c: &Context) -> Result<CategoryStats> {
     let row = db
         .platform
         .one(
-            "SELECT count(*) FILTER (WHERE points>0) AS solved,
+            "SELECT count(*) FILTER (WHERE json_array_length(guesses,'$.solved')=4) AS solved,
                 count(*) FILTER (WHERE points=100) AS perfect,
                 count(*) FILTER (WHERE json_extract(guesses,'$.solved[0]')=3) AS hardest
          FROM games_categories_plays WHERE dsp_id=? AND user_id=?",

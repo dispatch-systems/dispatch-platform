@@ -85,25 +85,34 @@ fn shuffled_turns_reveal_only_solved_groups_and_score_once() {
 }
 
 #[test]
-fn fourth_mistake_completes_a_zero_point_day() {
-    let (_root, db, mut c) = ready();
-    c.acting.id =
-        dispatch_core::testing::owner_of(&db, &c.dsp.id, "categories@example.test", "Player")
-            .unwrap();
-    let day = today().unwrap();
-    let p = puzzle(&db, &day).unwrap();
-    for turn in 0..4 {
-        let tiles =
-            [0, 1, 4, 8 + turn as u8].map(|tile| p.order.iter().position(|&t| t == tile).unwrap());
-        let next = board(&db, &c, Some((&day, turn, tiles))).unwrap();
-        assert!(!next.one_away);
-        if turn < 3 {
-            assert!(next.result.is_none() && next.groups.is_empty());
-        } else {
-            let result = next.result.unwrap();
-            assert_eq!((result.points, result.streak), (0, 1));
-            assert_eq!(next.groups.len(), 4);
-            assert!(next.groups.iter().all(|g| !g.solved));
+fn a_miss_completes_the_day_and_scores_its_solved_groups() {
+    for (solved, points) in [(0, 0), (1, 10), (2, 20)] {
+        let (_root, db, mut c) = ready();
+        c.acting.id =
+            dispatch_core::testing::owner_of(&db, &c.dsp.id, "categories@example.test", "Player")
+                .unwrap();
+        let day = today().unwrap();
+        let p = puzzle(&db, &day).unwrap();
+        let send = |turn, guess: [u8; 4]| {
+            let tiles = guess.map(|tile| p.order.iter().position(|&t| t == tile).unwrap());
+            board(&db, &c, Some((&day, turn, tiles))).unwrap()
+        };
+        for level in 0..solved {
+            send(level, [0, 1, 2, 3].map(|i| level as u8 * 4 + i));
         }
+        for miss in 0..4 {
+            let next = send(solved + miss, [8, 9 + miss as u8 % 2, 12, 13 + miss as u8 / 2]);
+            assert!(!next.one_away);
+            if miss < 3 {
+                assert!(next.result.is_none() && next.groups.len() == solved);
+            } else {
+                let result = next.result.unwrap();
+                assert_eq!((result.points, result.streak), (points, 1));
+                assert_eq!(next.groups.len(), 4);
+                assert_eq!(next.groups.iter().filter(|g| g.solved).count(), solved);
+            }
+        }
+        let stats = statistics(&db, &c).unwrap();
+        assert_eq!((stats.solved, stats.mine.points), (0, points as i64));
     }
 }

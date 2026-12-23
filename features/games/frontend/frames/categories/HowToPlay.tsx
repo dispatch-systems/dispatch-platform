@@ -30,6 +30,10 @@ export function HowToPlay() {
           <dd>4</dd>
         </div>
         <div>
+          <dt>Each group if you lose</dt>
+          <dd>10 points</dd>
+        </div>
+        <div>
           <dt>Daily reset</dt>
           <dd>Midnight Pacific</dd>
         </div>
