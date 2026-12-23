@@ -19,8 +19,8 @@ write as a read, so a day's analyses, one a push, would all stay for a day. The 
 keys before they named their profile keep none: nothing looks them up any more. A key of no kind
 below is never touched.
 
-A PR's runs save caches only it reads, under its merge ref. `pr-caches.yml` deletes them when it
-closes; this deletes any its runs saved after that, once GitHub answers that it is closed.
+A PR's runs save caches only it reads, under its merge ref: they go once GitHub answers that it is
+closed.
 
 - `prune [--dry-run]`: deletes each kind's older entries on `main`, and closed PRs' caches, a line
   for each.
