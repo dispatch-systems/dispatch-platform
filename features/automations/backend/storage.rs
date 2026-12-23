@@ -156,18 +156,16 @@ impl FromRow for Text {
     }
 }
 
-/// What tells how a text went, without what it says: the key it was asked by and on which
-/// channel, or that it wasn't.
+/// What tells how a text went, without what it says: the key it was asked by, or that
+/// it wasn't.
 pub struct Ask {
     pub key: String,
-    pub channel: String,
     pub left_out: bool,
 }
 impl From<&Text> for Ask {
     fn from(text: &Text) -> Self {
         Self {
             key: text.key.clone(),
-            channel: text.channel.clone(),
             left_out: text.left_out.is_some(),
         }
     }
@@ -176,7 +174,6 @@ impl FromRow for Ask {
     fn from_row(row: &Row<'_>) -> Result<Self> {
         Ok(Self {
             key: row.get("key")?,
-            channel: row.get("channel")?,
             left_out: row.get("left_out")?,
         })
     }
@@ -395,7 +392,7 @@ impl AutomationsStore for Store {
     }
     fn automation_asks(&self, dsp: &str, run: &str) -> Result<Vec<Ask>> {
         self.dsp(dsp)?.query_as(
-            "SELECT key,channel,left_out IS NOT NULL AS left_out FROM automations_texts \
+            "SELECT key,left_out IS NOT NULL AS left_out FROM automations_texts \
              WHERE run_id=? ORDER BY rowid",
             [run],
         )

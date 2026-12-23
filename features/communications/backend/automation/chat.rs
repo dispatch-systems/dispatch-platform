@@ -1,9 +1,9 @@
 //! Private Slack messages requested by automations. Keep the request and its outcome together,
 //! separate from groups. Both use the same per-DSP sender and per-workspace pacing.
-use super::{
-    audited, conversations,
+use super::{audited, sms::checked};
+use crate::backend::{
+    conversations,
     groups::{send::Outcome as Attempt, storage::deliveries::Due},
-    phone::model::identifier,
     storage::{
         conversations::opened,
         messages::{Author, Sent, sent_out},
@@ -11,18 +11,20 @@ use super::{
     },
 };
 use crate::integrations::messages;
-use dispatch_communications_contract::{
-    ChatAsked, ChatMember, ChatWorkspace, LONGEST_WAIT_MS, MOST_BODY, MOST_NAME, Outcome,
-};
+use dispatch_communications_contract::{ChatAsked, ChatMember, ChatWorkspace, Outcome};
 use dispatch_core::{
     Result,
     db::{Db, Store, migrations::add_column, now},
-    ensure,
     foundation::crypto,
 };
 use dispatch_slack::kit;
 use rusqlite::params;
 use std::collections::HashMap;
+
+/// What a message still to post matches in `communications_automated_chat`: one held for its
+/// audit doesn't.
+pub(crate) const WAITING: &str =
+    "delivered_id IS NULL AND failed IS NULL AND pending_audit IS NULL";
 
 /// A random ID identifies the post in Slack metadata. The caller's key stays in the DSP.
 pub(crate) fn migrate(db: &Db) -> Result<()> {
@@ -86,19 +88,8 @@ pub(super) fn insert(
     at: i64,
     pending: Option<&str>,
 ) -> Result<bool> {
-    let name = text.name.trim();
-    ensure(
-        identifier(text.key)
-            && identifier(text.automation)
-            && identifier(text.team)
-            && identifier(text.user)
-            && (1..=MOST_NAME).contains(&name.chars().count())
-            && !text.body.trim().is_empty()
-            && text.body.chars().count() <= MOST_BODY
-            && (at..=at + LONGEST_WAIT_MS).contains(&text.until),
-        "invalid_input",
-        400,
-    )?;
+    let ids = [text.key, text.automation, text.team, text.user];
+    let name = checked(&ids, text.name, text.body, text.until, at)?;
     let inserted = db.dsp(dsp)?.exec(
         "INSERT INTO communications_automated_chat \
          (message_id,automation,key,name,team_id,user_id,body,at,until,due_at,pending_audit,failed) \
@@ -157,8 +148,10 @@ pub(crate) struct Chat {
 
 pub(crate) fn due(db: &Store, dsp: &str, team: &str, at: i64) -> Result<Option<Due>> {
     db.dsp(dsp)?.one_as(
-        "SELECT * FROM communications_automated_chat WHERE delivered_id IS NULL AND failed IS NULL \
-         AND team_id=?2 AND pending_audit IS NULL AND due_at<=?1 AND coalesce(claimed_until,0)<=?1 ORDER BY due_at,at,message_id LIMIT 1",
+        &format!(
+            "SELECT * FROM communications_automated_chat WHERE {WAITING} AND team_id=?2 \
+             AND due_at<=?1 AND coalesce(claimed_until,0)<=?1 ORDER BY due_at,at,message_id LIMIT 1"
+        ),
         params![at, team],
     )
 }
@@ -174,8 +167,10 @@ pub(crate) fn claim(
     let db = db.dsp(dsp)?;
     db.transaction(|| {
         let Some((since,)) = db.one_as::<(Option<i64>,)>(
-            "SELECT posting_since FROM communications_automated_chat WHERE message_id=?1 \
-             AND delivered_id IS NULL AND failed IS NULL AND pending_audit IS NULL AND due_at<=?2 AND coalesce(claimed_until,0)<=?2",
+            &format!(
+                "SELECT posting_since FROM communications_automated_chat WHERE message_id=?1 \
+                 AND {WAITING} AND due_at<=?2 AND coalesce(claimed_until,0)<=?2"
+            ),
             params![id, at],
         )? else { return Ok(None) };
         db.exec(
@@ -254,5 +249,5 @@ impl Chat {
 }
 
 #[cfg(test)]
-#[path = "../tests/backend/automated_chat.rs"]
+#[path = "../../tests/backend/automation/chat.rs"]
 mod tests;

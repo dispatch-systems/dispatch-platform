@@ -604,7 +604,7 @@ queues a text for a phone.
   written on the page: kept by the key its automation gives it (`communications_automated_texts`,
   keyed by automation and key, so no automation claims or reads another's),
   once however often it's asked for, so asking again after a restart sends no second. Every
-  minute's upkeep (`backend/automated.rs`) hands what waits to the phone each was asked from,
+  minute's upkeep (`backend/automation/sms.rs`) hands what waits to the phone each was asked from,
   one of the DSP's connected phones of any line, and never to another, the earliest asked first,
   while that phone is online and its line on. Each phone takes one at a time, at least four
   seconds apart, with at most fifteen estimated SMS parts in a rolling minute including recent
@@ -1249,22 +1249,23 @@ server, at a DSP's own address, by a phone's key, the phones' own:
   on Production; 10 GB unless it's set. The object store, and `R2_ONLY`, are core's.
 - **Exposed:** `automated_texts`, through its contract in `contract/`
   (`dispatch-communications-contract`), for any feature or agent tool, while it's on for the DSP:
-  `ask` keeps a text to send for an automation, in the caller's own write; `outcomes` says how
-  each went, by the keys they were asked with; `phones` lists the DSP's connected phones, of
+  `ask` keeps a text or a private Slack message (`Request`) to send for an automation, in the
+  caller's own write; `outcomes` says how each went, by the keys they were asked with, whichever
+  way they went; `phones` lists the DSP's connected phones, of
   every line that is on, one of which each text names; `unready` says why that phone wouldn't
   be handed one now, removed or offline; `may_text` says whether a member may write a text of
   their own from a phone, by what its line's page takes, for a caller that sends one by hand. Whom an automation texts, from which phone, when and
   what it says are its feature's; pacing and the conversation are Dispatch Phone's.
 
   The same contract offers private Slack DMs. `workspaces` gives the active members of each
-  connected workspace with Dispatch Phone enabled and its scopes approved. `ask_chat` queues
+  connected workspace with Dispatch Phone enabled and its scopes approved. `ask` queues
   personalized text for exactly one workspace and Slack user, once per automation and key.
   Migration 30 keeps those requests in `communications_automated_chat`. The group sender
   shares its pacing and retries with them, checks the account again before posting, and uses
   a random message ID in Slack metadata to find interrupted posts even after expiry. No new
   post starts after the deadline. The automation name appears on the app's post and in the
   conversation (`communications_messages.automation` identifies the sender). It answers no
-  waiting message. `chat_outcomes` reports waiting, sending, sent or failed for requested keys.
+  waiting message. `outcomes` reports each as waiting, sending, sent or failed.
 
   For an audited request, DSP migration 31 adds a nullable `pending_audit` receipt to
   each queue. Workers skip held messages. The queue commits first, while the platform

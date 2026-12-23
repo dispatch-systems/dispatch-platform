@@ -1,7 +1,7 @@
 //! A platform audit and a DSP queue live in separate SQLite files. Commit the
 //! held message first, then its audit and receipt together, then release it.
 //! A crash at either boundary leaves a decision the next writer can recover.
-use super::{automated, automated_chat};
+use super::{chat, sms};
 use dispatch_communications_contract::Request;
 use dispatch_core::{
     Result,
@@ -56,8 +56,8 @@ pub(super) fn ask(
         db.dsp(dsp)?.transaction(|| {
             let held = Some(receipt.as_str());
             let inserted = match request {
-                Request::Sms(sms) => automated::insert(db, dsp, &sms, now(), held)?,
-                Request::Slack(chat) => automated_chat::insert(db, dsp, &chat, now(), held)?,
+                Request::Sms(sms) => sms::insert(db, dsp, &sms, now(), held)?,
+                Request::Slack(chat) => chat::insert(db, dsp, &chat, now(), held)?,
             };
             if inserted {
                 audit()?;

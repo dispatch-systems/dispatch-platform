@@ -59,13 +59,11 @@ pub trait AutomatedTexts: Send + Sync {
     /// has, only the ones among `keys`. No recipient details cross this boundary.
     fn progress(
         &self,
-        _db: &Store,
-        _dsp: &str,
-        _automation: &str,
-        _keys: &[&str],
-    ) -> Result<std::collections::HashMap<String, Progress>> {
-        Ok(Default::default())
-    }
+        db: &Store,
+        dsp: &str,
+        automation: &str,
+        keys: &[&str],
+    ) -> Result<std::collections::HashMap<String, Progress>>;
 
     /// Queue once, holding delivery until the platform audit commits. Call outside a
     /// transaction. Only a new request invokes the caller's platform audit write.
@@ -81,28 +79,9 @@ pub trait AutomatedTexts: Send + Sync {
     fn sms_destination(&self, number: &str) -> Option<String>;
 
     /// Whether the member can send a test DM to a workspace member they choose.
-    fn may_chat(&self, _c: &Context) -> bool {
-        false
-    }
-    /// Usable Slack workspaces with their active members. Phone-only providers offer none.
-    fn workspaces(&self, _db: &Store, _dsp: &str) -> Result<Vec<ChatWorkspace>> {
-        Ok(Vec::new())
-    }
-    /// Queue once per automation and key in the caller's write. Only the named account may
-    /// receive it. Returns true only for a new request. A provider without chat support refuses the request.
-    fn ask_chat(&self, _db: &Store, _dsp: &str, _text: &ChatAsked<'_>) -> Result<bool> {
-        Err(dispatch_core::Error::new("communications_off", 409))
-    }
-    /// As `outcomes`, for private messages. Slack accepting the post means `Sent`.
-    fn chat_outcomes(
-        &self,
-        _db: &Store,
-        _dsp: &str,
-        _automation: &str,
-        _keys: &[String],
-    ) -> Result<Vec<(String, Outcome)>> {
-        Ok(Vec::new())
-    }
+    fn may_chat(&self, c: &Context) -> bool;
+    /// Usable Slack workspaces with their active members.
+    fn workspaces(&self, db: &Store, dsp: &str) -> Result<Vec<ChatWorkspace>>;
 
     /// The phones a text may be sent from: every one the DSP has connected, of each line that
     /// is on, the earliest paired first.
@@ -114,15 +93,17 @@ pub trait AutomatedTexts: Send + Sync {
     /// line's page: one who may not sets up what an automation sends, and sends nothing by hand.
     /// No one may from a phone that isn't connected.
     fn may_text(&self, db: &Store, c: &Context, from: &str) -> Result<bool>;
-    /// Asks for `text` to be sent: kept in the caller's write, then handed to its phone by the
-    /// minute's upkeep, the earliest asked first, and never to another. Returns true for a new request and
-    /// false if the automation already asked for this key. Refused with
-    /// `invalid_input`: a key, an automation or a phone that isn't 1 to 64 letters, digits, `_` or `-`,
-    /// a name empty or over `MOST_NAME`, a body empty or over `MOST_BODY`, a number that isn't
-    /// a phone number, or an `until` past or over `LONGEST_WAIT_MS` away.
-    fn ask(&self, db: &Store, dsp: &str, text: &Asked<'_>) -> Result<bool>;
-    /// How each of `keys` the automation `automation` asked for went, in their order: one it
-    /// never asked is left out.
+    /// Asks for `request` to be sent, kept in the caller's write. The minute's upkeep hands a
+    /// text to its phone, the earliest asked first, and never to another; a private message goes
+    /// to the account it names alone. Returns true for a new request and false if the automation
+    /// already asked for this key on that channel. Refused with `invalid_input`: a key, an
+    /// automation, a phone, a workspace or an account that isn't 1 to 64 letters, digits, `_` or
+    /// `-`, a name empty or over `MOST_NAME`, a body empty or over `MOST_BODY`, a number that
+    /// isn't a phone number, or an `until` past or over `LONGEST_WAIT_MS` away.
+    fn ask(&self, db: &Store, dsp: &str, request: Request<'_>) -> Result<bool>;
+    /// How each of `keys` the automation `automation` asked for went, on either channel, in
+    /// their order: one it never asked is left out. Slack accepting a private message means
+    /// `Sent`.
     fn outcomes(
         &self,
         db: &Store,
@@ -148,7 +129,8 @@ pub struct Phone {
 #[derive(Clone, Copy, Debug)]
 pub struct Asked<'a> {
     /// The automation's own name for this text, to ask for it once and read how it went:
-    /// another automation's same key is another text.
+    /// another automation's same key is another text. An automation uses a key on one channel
+    /// alone, since `outcomes` reads both by it.
     pub key: &'a str,
     /// The automation it's for, by the ID its feature gives it: its texts in a conversation are
     /// one sender's.

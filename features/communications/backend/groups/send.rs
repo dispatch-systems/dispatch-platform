@@ -26,7 +26,7 @@ use super::{
 use crate::{
     api::types::{Group, GroupEntry},
     backend::{
-        automated_chat,
+        automation,
         changes::ChangeStore,
         compose,
         files::{self, FileStore},
@@ -321,10 +321,13 @@ fn wake_at(state: &Arc<State>, dsp: &str, team: &str, at: i64) -> tokio::sync::o
 /// same instant used to decide there is nothing left to send now.
 fn retry_at(db: &Store, dsp: &str, team: &str, at: i64) -> Result<Option<i64>> {
     let retry = db.dsp(dsp)?.one_as::<(i64,)>(
-        "SELECT due_at FROM communications_automated_chat WHERE team_id=?1 AND due_at>?2 \
-         AND delivered_id IS NULL AND failed IS NULL AND pending_audit IS NULL AND claimed_until IS NULL \
-         UNION ALL SELECT due_at FROM communications_deliveries WHERE team_id=?1 AND due_at>?2 \
-         AND status='waiting' AND claimed_until IS NULL ORDER BY due_at LIMIT 1",
+        &format!(
+            "SELECT due_at FROM communications_automated_chat WHERE team_id=?1 AND due_at>?2 \
+             AND {} AND claimed_until IS NULL \
+             UNION ALL SELECT due_at FROM communications_deliveries WHERE team_id=?1 AND due_at>?2 \
+             AND status='waiting' AND claimed_until IS NULL ORDER BY due_at LIMIT 1",
+            automation::chat::WAITING
+        ),
         rusqlite::params![team, at],
     )?;
     Ok(retry.map(|(at,)| at))
@@ -397,7 +400,7 @@ fn next(db: &Store, dsp: &str, team: &str, at: i64) -> Result<Option<Due>> {
     let group = db
         .due_communications_deliveries(dsp, team, at, at - FRESH_MS, 1)?
         .pop();
-    let chat = automated_chat::due(db, dsp, team, at)?;
+    let chat = automation::chat::due(db, dsp, team, at)?;
     Ok(group
         .into_iter()
         .chain(chat)
@@ -445,10 +448,12 @@ impl Queue for Deliveries {
             return Ok(Vec::new());
         }
         let teams: Vec<(String,)> = db.dsp(dsp)?.query_as(
-            "SELECT team_id FROM communications_deliveries WHERE status='waiting' AND due_at<=?1 \
-             AND coalesce(claimed_until,0)<=?1 UNION SELECT team_id FROM communications_automated_chat \
-             WHERE delivered_id IS NULL AND failed IS NULL AND pending_audit IS NULL AND due_at<=?1 \
-             AND coalesce(claimed_until,0)<=?1",
+            &format!(
+                "SELECT team_id FROM communications_deliveries WHERE status='waiting' AND due_at<=?1 \
+                 AND coalesce(claimed_until,0)<=?1 UNION SELECT team_id FROM communications_automated_chat \
+                 WHERE {} AND due_at<=?1 AND coalesce(claimed_until,0)<=?1",
+                automation::chat::WAITING
+            ),
             [at],
         )?;
         let mut due = Vec::new();
@@ -470,7 +475,7 @@ impl Queue for Deliveries {
             return Ok(None);
         }
         if item.chat.is_some() {
-            return automated_chat::claim(db, dsp, &item.message, at, until);
+            return automation::chat::claim(db, dsp, &item.message, at, until);
         }
         db.claim_communications_delivery(dsp, item, at, until)
     }
