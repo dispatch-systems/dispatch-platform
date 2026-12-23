@@ -123,9 +123,10 @@ impl Gate {
             freed.await;
         }
     }
-    /// A place among the requests admitted, when one is free now and no throttle's cooldown
-    /// is under way or yet to be waited out.
+    /// A place among the requests admitted, when one is free now, none that came before waits
+    /// for it, and no throttle's cooldown is under way or yet to be waited out.
     pub(crate) fn admit_now(self: &Arc<Self>) -> Option<Admitted> {
+        let _first = self.line.try_lock().ok()?;
         let mut state = self.state();
         (state.until.is_none() && state.admitted < WIDTHS[state.narrowed]).then(|| {
             state.admitted += 1;

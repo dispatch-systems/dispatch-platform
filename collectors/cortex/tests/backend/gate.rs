@@ -23,10 +23,12 @@ async fn a_free_place_goes_to_the_request_that_came_first() {
     assert!(second.as_mut().now_or_never().is_none());
     held.pop();
     assert!(second.as_mut().now_or_never().is_none());
+    assert!(gate.admit_now().is_none());
     let _admitted = first.await;
     assert!(second.as_mut().now_or_never().is_none());
     held.pop();
     second.await;
+    assert!(gate.admit_now().is_some());
 }
 
 // A read cancelled while it waited leaves its place in line to those after it.
