@@ -104,7 +104,8 @@ pub struct RouteDay {
     pub removed: i64,
     pub breaks_secs: Option<i64>,
     pub overtime_secs: Option<i64>,
-    /// Every package to drop off that wasn't delivered, in the order they were attempted.
+    /// Every package to drop off that wasn't delivered, in the order they were attempted; none in
+    /// live route data, which counts them alone.
     pub undelivered: Vec<Undelivered>,
 }
 

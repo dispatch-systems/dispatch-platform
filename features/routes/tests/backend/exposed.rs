@@ -164,8 +164,7 @@ fn route_data_is_read_through_the_indexes_made_for_each_read() {
     );
     // Each partial index holds only the tasks it names, so a driver's read reaches no other
     // task: through the indexes on every task of the days, 60 of one driver's were about
-    // 9,000 rows. No read finds tasks by driver and day otherwise. Live route data holds one
-    // day, whose undelivered drop-offs are all its every driver's read reaches.
+    // 9,000 rows. No read finds tasks by driver and day otherwise.
     for (routes, sql, table, step) in [
         (
             &historical,
@@ -208,18 +207,6 @@ fn route_data_is_read_through_the_indexes_made_for_each_read() {
             ROUTES[1],
             "t",
             "SEARCH t USING COVERING INDEX tasks_removed ",
-        ),
-        (
-            &live,
-            UNDELIVERED[0],
-            "t",
-            "SCAN t USING INDEX tasks_undelivered",
-        ),
-        (
-            &live,
-            UNDELIVERED[1],
-            "t",
-            "SEARCH t USING INDEX tasks_undelivered ",
         ),
     ] {
         let plan = routes
@@ -281,6 +268,8 @@ async fn live_route_data_reads_today_with_its_assigned_routes_and_phones_only_wh
     .unwrap()
     .unwrap();
     let mut read = dispatch_cortex::routes::fixture(&request).unwrap();
+    let mut dispatched = read.clone();
+    dispatched.finished_at += 1;
     let first = read.summaries["itinerarySummaries"][0].clone();
     read.summaries["itinerarySummaries"] = json!([first]);
     read.itineraries.truncate(1);
@@ -374,6 +363,13 @@ async fn live_route_data_reads_today_with_its_assigned_routes_and_phones_only_wh
             shared: false,
         }])
     );
+    // Both dispatched: the package the second couldn't deliver is counted alone.
+    crate::keep_live(&state, &dsp, dispatched, revision)
+        .await
+        .unwrap();
+    let second = offered.routes(&db, &dsp, &ids(&["driver-2"])).unwrap();
+    assert_eq!(second.routes[0].not_delivered, 1);
+    assert!(second.routes[0].undelivered.is_empty());
     // Live route data is no historical route data.
     let historical = dispatch_routes_contract::for_dsp(&db, &dsp)
         .unwrap()
