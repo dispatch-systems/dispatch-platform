@@ -22,3 +22,9 @@ export type About = {
    */
   share?: (value: unknown) => Shared | undefined;
 };
+
+/** The result a game's page `sent` to share, as what the game says `about` itself makes it. */
+export function sharedBy(about: About | undefined, sent: unknown): Shared | undefined {
+  if (about?.share) return about.share(sent);
+  return typeof sent === 'string' ? { text: sent } : undefined;
+}

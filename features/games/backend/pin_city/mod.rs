@@ -22,6 +22,7 @@ pub(crate) static SCORES: Daily = Daily {
     name: "pin_city",
     played: |turns| Ok((turns.len(), ROUNDS)),
     demo,
+    legacy: None,
 };
 
 pub(crate) const ROUNDS: usize = 5;

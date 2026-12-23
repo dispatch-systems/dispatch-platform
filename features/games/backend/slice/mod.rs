@@ -24,6 +24,7 @@ pub(crate) static SCORES: Daily = Daily {
     name: "slice",
     played: |turns| Ok((turns.len(), ROUNDS)),
     demo,
+    legacy: None,
 };
 
 /// How much of its shape each round asks for, in percent.

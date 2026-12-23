@@ -29,6 +29,7 @@ pub(crate) static SCORES: Daily = Daily {
     name: "categories",
     played,
     demo,
+    legacy: None,
 };
 
 #[derive(Default, Serialize, Deserialize)]

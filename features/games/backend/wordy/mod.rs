@@ -6,7 +6,7 @@ pub(crate) mod storage;
 
 use super::{
     Game,
-    daily::{self, Daily, DemoDay, Finished, today},
+    daily::{self, Daily, DemoDay, Finished, Legacy, today},
 };
 use crate::api::types::{Wordy, WordyGuess, WordyMark, WordyOutcome, WordyResult};
 use dispatch_core::{
@@ -32,6 +32,10 @@ pub(crate) static SCORES: Daily = Daily {
     name: "wordy",
     played: |turns| Ok((turns.len(), GUESSES)),
     demo,
+    legacy: Some(Legacy {
+        streak: storage::STREAK,
+        standing: storage::STANDING,
+    }),
 };
 
 /// How many guesses a day has.

@@ -1,8 +1,5 @@
 //! Per-game scores and saved turns. Only the table names a game's own module fixes enter SQL.
-use crate::{
-    api::types::GameStanding,
-    backend::{dailies, wordy},
-};
+use crate::{api::types::GameStanding, backend::dailies};
 use dispatch_core::{
     Result,
     db::{Store, n, s},
@@ -20,6 +17,18 @@ pub(crate) struct Daily {
     pub played: fn(&[String]) -> Result<(usize, usize)>,
     /// A demo player's day. None when the game has nothing to play that day.
     pub demo: fn(&Store, &DemoDay<'_>) -> Result<Option<Finished>>,
+    /// How the first game's tables are read, which are older than every other's. None for a new
+    /// game.
+    pub legacy: Option<Legacy>,
+}
+
+/// The tables of a game whose stored streaks are of solves alone, as releases before the others
+/// keep them, and whose rows nothing drops with a deleted DSP's. Its streaks are read by these.
+pub(crate) struct Legacy {
+    /// A ranked player's streak, `p` being their row, and ?3 the day it must reach.
+    pub streak: &'static str,
+    /// The standing of the player ?2 at the DSP ?1, whose streak must reach ?3.
+    pub standing: &'static str,
 }
 
 /// A day that is over: its turns, as they are kept, and what it scores.
@@ -32,11 +41,6 @@ impl Daily {
             format!("games_{name}_plays"),
             format!("games_{name}_players"),
         )
-    }
-    /// Wordy's tables are older than every other game's: the streaks they keep are of solves
-    /// alone, and nothing drops their rows with a deleted DSP's.
-    fn is_wordy(&self) -> bool {
-        self.name == "wordy"
     }
 }
 
@@ -93,33 +97,7 @@ pub struct Ranked {
     pub streak: i64,
 }
 
-/// Older releases read and maintain Wordy's solve streaks. Count completed plays
-/// directly so losses saved on either side of a rollback count without a backfill.
-/// CROSS JOIN keeps each active day on the outside of the loop so SQLite can
-/// look up the preceding day by the complete (DSP, player, day) key.
-const WORDY_STREAK: &str = "(WITH RECURSIVE run(day) AS (
-    SELECT max(day) FROM games_wordy_plays
-    WHERE dsp_id=p.dsp_id AND user_id=p.user_id AND day>=?3 AND points IS NOT NULL
-    UNION ALL
-    SELECT d.day FROM run CROSS JOIN games_wordy_plays d
-    WHERE d.dsp_id=p.dsp_id AND d.user_id=p.user_id
-      AND d.day=date(run.day,'-1 day') AND d.points IS NOT NULL
-) SELECT count(day) FROM run)";
-
-/// Only the member's own stats need their whole history. Consecutive completed
-/// days share the same date minus their position in the sequence.
-const WORDY_STANDING: &str = "WITH completed AS (
-    SELECT day, julianday(day) - row_number() OVER (ORDER BY day) AS run
-    FROM games_wordy_plays WHERE dsp_id=?1 AND user_id=?2 AND points IS NOT NULL
-), runs AS (
-    SELECT max(day) AS last_day, count(*) AS length FROM completed GROUP BY run
-)
-SELECT played, points, coalesce(max(length),0) AS best_streak,
-       coalesce(max(length) FILTER (WHERE last_day>=?3),0) AS streak
-FROM games_wordy_players LEFT JOIN runs ON true
-WHERE dsp_id=?1 AND user_id=?2 GROUP BY dsp_id,user_id";
-
-/// Every game since Wordy stores completion streaks, including zero-point finishes.
+/// A game stores completion streaks, including zero-point finishes.
 const STORED_STREAK: &str = "CASE WHEN p.solved_on>=?3 THEN p.streak ELSE 0 END";
 
 impl Daily {
@@ -189,10 +167,10 @@ impl Daily {
                     params![turn.dsp, turn.user, turn.name, turn.ranked],
                 )?;
             }
-            // Keep writing Wordy's solve-only totals for rollback compatibility.
+            // Keep writing a legacy game's solve-only totals for rollback compatibility.
             match turn.points {
                 None => {}
-                Some(0) if self.is_wordy() => {
+                Some(0) if self.legacy.is_some() => {
                     db.exec(
                         &format!("UPDATE {players} SET streak=0 WHERE dsp_id=? AND user_id=?"),
                         [turn.dsp, turn.user],
@@ -223,14 +201,13 @@ impl Daily {
         user: &str,
         yesterday: &str,
     ) -> Result<GameStanding> {
-        let sql = if self.is_wordy() {
-            WORDY_STANDING
-        } else {
-            &format!(
+        let sql = match &self.legacy {
+            Some(legacy) => legacy.standing,
+            None => &format!(
                 "SELECT played, points, best_streak, {STORED_STREAK} AS streak \
                  FROM {} p WHERE dsp_id=?1 AND user_id=?2",
                 self.tables().1
-            )
+            ),
         };
         let row = db.platform.one(sql, params![dsp, user, yesterday])?;
         Ok(row.map_or_else(GameStanding::default, |row| GameStanding {
@@ -243,10 +220,9 @@ impl Daily {
     pub(crate) fn ranked(&self, db: &Store, ranking: &Ranking<'_>) -> Result<Vec<Ranked>> {
         // A player's points: every day's they have, or those of the days asked for.
         let (plays, players) = self.tables();
-        let streak = if self.is_wordy() {
-            WORDY_STREAK
-        } else {
-            STORED_STREAK
+        let streak = match &self.legacy {
+            Some(legacy) => legacy.streak,
+            None => STORED_STREAK,
         };
         let scored = match ranking.days {
             None => format!(
@@ -267,7 +243,7 @@ impl Daily {
         };
         let (first, last) = ranking.days.unwrap_or_default();
         let within = serde_json::to_string(ranking.within)?;
-        if !self.is_wordy() {
+        if self.legacy.is_none() {
             // Use the same period, completion and DSP filters as the board, before
             // placing players or limiting the results to the first page.
             let candidates: Vec<(String, String)> = db.platform.query_as(
@@ -350,14 +326,16 @@ fn reconcile_removals(game: &Daily, store: &Store, players: &[(String, String)])
     Ok(())
 }
 
-/// Every game since Wordy cascades from the DSP row, even on an older release. Wordy predates
-/// that constraint.
+/// A game's rows cascade from the DSP's, even on an older release. A legacy one's predate that
+/// constraint.
 pub(crate) fn forget_dsp(store: &Store, dsp: &str) -> Result<()> {
-    let (plays, players) = wordy::SCORES.tables();
-    for table in [plays, players] {
-        store
-            .platform
-            .exec(&format!("DELETE FROM {table} WHERE dsp_id=?"), [dsp])?;
+    for game in dailies().filter(|game| game.legacy.is_some()) {
+        let (plays, players) = game.tables();
+        for table in [plays, players] {
+            store
+                .platform
+                .exec(&format!("DELETE FROM {table} WHERE dsp_id=?"), [dsp])?;
+        }
     }
     Ok(())
 }

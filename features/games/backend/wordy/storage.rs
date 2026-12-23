@@ -1,10 +1,36 @@
-//! Wordy's shared answer for each day.
+//! Wordy's shared answer for each day, and how its players' streaks are read.
 use dispatch_core::{
     Result,
     db::{Store, s},
 };
 use rusqlite::params;
 use std::collections::HashSet;
+
+/// Older releases read and maintain the players' solve streaks. Count completed plays
+/// directly so losses saved on either side of a rollback count without a backfill.
+/// CROSS JOIN keeps each active day on the outside of the loop so SQLite can
+/// look up the preceding day by the complete (DSP, player, day) key.
+pub(super) const STREAK: &str = "(WITH RECURSIVE run(day) AS (
+    SELECT max(day) FROM games_wordy_plays
+    WHERE dsp_id=p.dsp_id AND user_id=p.user_id AND day>=?3 AND points IS NOT NULL
+    UNION ALL
+    SELECT d.day FROM run CROSS JOIN games_wordy_plays d
+    WHERE d.dsp_id=p.dsp_id AND d.user_id=p.user_id
+      AND d.day=date(run.day,'-1 day') AND d.points IS NOT NULL
+) SELECT count(day) FROM run)";
+
+/// Only the member's own stats need their whole history. Consecutive completed
+/// days share the same date minus their position in the sequence.
+pub(super) const STANDING: &str = "WITH completed AS (
+    SELECT day, julianday(day) - row_number() OVER (ORDER BY day) AS run
+    FROM games_wordy_plays WHERE dsp_id=?1 AND user_id=?2 AND points IS NOT NULL
+), runs AS (
+    SELECT max(day) AS last_day, count(*) AS length FROM completed GROUP BY run
+)
+SELECT played, points, coalesce(max(length),0) AS best_streak,
+       coalesce(max(length) FILTER (WHERE last_day>=?3),0) AS streak
+FROM games_wordy_players LEFT JOIN runs ON true
+WHERE dsp_id=?1 AND user_id=?2 GROUP BY dsp_id,user_id";
 
 pub trait WordyStore {
     fn wordy_number(&self, day: &str) -> Result<i64>;

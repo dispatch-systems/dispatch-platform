@@ -4,7 +4,7 @@ use crate::api::types::{GameLeaderboard, GameRank};
 use dispatch_core::{Error, Result, accounts::Context, db::Store, foundation::clock};
 use std::collections::HashMap;
 use storage::Ranking;
-pub(crate) use storage::{Daily, DemoDay, Finished, Turn, forget_dsp, forget_member};
+pub(crate) use storage::{Daily, DemoDay, Finished, Legacy, Turn, forget_dsp, forget_member};
 
 /// Where the day turns, at midnight, for every DSP wherever it is.
 pub(super) const ZONE: &str = "America/Los_Angeles";

@@ -32,6 +32,7 @@ pub(crate) static SCORES: Daily = Daily {
     name: "vault",
     played,
     demo,
+    legacy: None,
 };
 const LIMIT: usize = 6;
 const HINTS: usize = 3;

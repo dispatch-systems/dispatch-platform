@@ -7,20 +7,13 @@ import { Modal } from '../../../core/shell/frontend/ui/index.js';
 import { callGame, gameFrame, introduceGame } from '../api/client.js';
 import type { Game } from '../api/generated/Game.js';
 import { Heading } from './Heading.js';
-import type { About, Shared } from './game/about.js';
+import { sharedBy, type About, type Shared } from './game/about.js';
 import { isGameCall } from './game/calls.js';
 import { DailyLeaderboard } from './game/Leaderboard.js';
 import { pacificDay } from './game/rollover.js';
 import Share from './game/Share.js';
 
 const abouts = import.meta.glob<About>('./frames/*/about.ts', { eager: true, import: 'about' });
-
-/** What the game in `folder` makes of the result its page sent to share. */
-function sharedOf(folder: string, sent: unknown): Shared | undefined {
-  const share = abouts[`${folder}/about.ts`]?.share;
-  if (share) return share(sent);
-  return typeof sent === 'string' ? { text: sent } : undefined;
-}
 
 /** A game, open: its page in a frame that fills the window, and its calls to its own routes. */
 export default function Playing({
@@ -108,13 +101,13 @@ export default function Playing({
           return;
         }
         if ('share' in message) {
-          const result = sharedOf(folder, message.share);
+          const result = sharedBy(abouts[`${folder}/about.ts`], message.share);
           if (result) setSharing(result);
           return;
         }
       }
       if (message === 'leaderboard') {
-        setPanel('leaderboard');
+        if (daily) setPanel('leaderboard');
         return;
       }
       if (!isGameCall(message)) return;
@@ -138,7 +131,7 @@ export default function Playing({
         },
       );
     },
-    [game.id, folder, contrast, changed],
+    [daily, game.id, folder, contrast, changed],
   );
   return (
     <>

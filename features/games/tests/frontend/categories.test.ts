@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { shuffled, tileText } from '../../frontend/frames/categories/board.js';
 import { share } from '../../frontend/frames/categories/share.js';
+import { sharedBy } from '../../frontend/game/about.js';
 import { share as shareHuey } from '../../frontend/frames/huey/share.js';
 
 test('shuffling preserves every original tile identity and leaves the saved order alone', () => {
@@ -47,4 +48,8 @@ test("a game's share takes none of another's scores", () => {
   assert.match(shareHuey(score)!.text, /Huey #3 .* 400\/500/);
   assert.equal(shareHuey('answer'), undefined);
   assert.equal(share(score), undefined);
+  // One that makes no card shares its text, and nothing else.
+  assert.deepEqual(sharedBy({}, 'result'), { text: 'result' });
+  assert.equal(sharedBy({}, score), undefined);
+  assert.equal(sharedBy({ share }, 'result'), undefined);
 });

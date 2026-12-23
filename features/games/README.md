@@ -59,7 +59,7 @@ That is a whole game that needs no server. The build finds the folder, and the l
 ### A daily game
 
 Its `daily` is a `Daily` (`backend/daily/storage.rs`): its name, how much of a day is played, and
-a demo player's day. From those it has its ring, its leaderboard and its button, streaks,
+a demo player's day, with no `legacy`, which is for Wordy's older tables. From those it has its ring, its leaderboard and its button, streaks,
 standings, demo players, and the removal of a member's plays with their account. It also has:
 
 - **Its tables,** in a migration and in `feature.rs`'s `tables`: `games_<name>_plays` and
