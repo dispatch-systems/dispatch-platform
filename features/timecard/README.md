@@ -94,15 +94,20 @@ through Driver Match.
   `settings.changed`; `paycom.settings_updated`, which it logged before, keeps its wording for
   the entries history holds.
 - **People:** its employees and its meal breaks' drivers are Driver Match's `timecards` and
-  `meal_breaks` kinds of data. Paycom's directory reads compact roster and workday summaries,
+  `meal_breaks` kinds of data. An employee's phone and email, which only a collection through
+  Paycom's API brings, are kept in `paycom_contacts` as their record last gave them, and only
+  match people (`private_contacts`): every member can read the directory, so none is shown
+  them. Paycom's directory reads compact roster and workday summaries,
   refreshed with each period publication, one whose collection changed nothing but its time
   included. The publications they summarize are kept whole. A write by an older release, after
   a rollback, marks the summaries dirty, and reads use the publications until the next
   publication or the hourly upkeep rebuilds them.
 - **Storage:** in the collectors' own databases, which it migrates: Paycom's (`paycom`) and
   Cortex's (`cortex`). Its settings are core's, in the DSP's own database.
-  A Paycom collection asks it for the employee a sync reads, for everyone known, and for the
-  newest pay period collected, which one read through Paycom's API counts its periods from.
+  A Paycom collection asks it for the employee a sync reads and for everyone known. One read
+  through Paycom's API also asks for the newest pay period collected, which it counts its
+  periods from, and for the roster last collected, when that was today, whose positions it
+  doesn't read again.
   A Cortex meal collection asks it for the scope's active publication, so
   finished routes are not read again. A route whose meal punches Cortex sent in a shape the
   meal rules can't read is kept in `meal_unreadable`, and its driver reads as

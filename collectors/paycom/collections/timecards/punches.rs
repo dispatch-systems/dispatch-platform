@@ -1,9 +1,14 @@
 //! Daily cards from the punches Paycom's API lists for one employee. The API offers the
 //! punches alone, not the hours Paycom's own timecard totals, so a day's hours here are the
 //! time between each in and its out, and the hours entered without a punch.
-use super::EmployeeTimecardPeriod;
+use super::{EmployeeTimecardPeriod, roster::shown};
 use crate::codes;
-use dispatch_core::{Error, Result, db::s, ensure, foundation::clock};
+use dispatch_core::{
+    Error, Result,
+    db::s,
+    ensure,
+    foundation::{clock, observability},
+};
 use jiff::{
     Timestamp, ToSpan,
     civil::{Date, DateTime},
@@ -16,24 +21,43 @@ fn unreadable() -> Error {
     Error::new(codes::API_UNREADABLE.as_str(), 502)
 }
 
+/// What a punch does, from Paycom's type for it.
+#[derive(Clone, Copy)]
+enum Kind {
+    /// It clocks in, named as the timecard shows it.
+    In(&'static str),
+    /// It clocks out.
+    Out(&'static str),
+    /// A type not known here, which may do either.
+    Unknown,
+}
+impl Kind {
+    /// What a punch of the type `value`, Paycom's two letters or its name, does: nothing for
+    /// a transfer, which moves a running clock to another job. A break reads as a lunch, as
+    /// it does on the timecard's pages.
+    fn of(value: &str) -> Option<Self> {
+        Some(match value.to_ascii_uppercase().as_str() {
+            "ID" | "IN DAY" => Self::In("IN DAY"),
+            "OD" | "OUT DAY" => Self::Out("OUT DAY"),
+            "OL" | "OUT LUNCH" | "OB" | "OUT BREAK" => Self::Out("OUT LUNCH"),
+            "IL" | "IN LUNCH" | "IB" | "IN BREAK" => Self::In("IN LUNCH"),
+            // Its import guide's types for one; IX is what TR replaced.
+            "TR" | "IX" | "TRANSFER" | "IN TRANSFER" | "OUT TRANSFER" => return None,
+            _ => Self::Unknown,
+        })
+    }
+    fn name(self) -> Option<&'static str> {
+        match self {
+            Self::In(name) | Self::Out(name) => Some(name),
+            Self::Unknown => None,
+        }
+    }
+}
+
 /// One punch, as the timecard shows it.
 struct Stamp {
     at: Timestamp,
-    kind: &'static str,
-    /// Whether it clocks in.
-    enters: bool,
-}
-
-/// A punch's kind, from Paycom's two-letter type or its name. A break reads as a lunch, as
-/// it does on the timecard's pages.
-fn kind(value: &str) -> Result<(&'static str, bool)> {
-    Ok(match value.trim().to_ascii_uppercase().as_str() {
-        "ID" | "IN DAY" => ("IN DAY", true),
-        "OD" | "OUT DAY" => ("OUT DAY", false),
-        "OL" | "OUT LUNCH" | "OB" | "OUT BREAK" => ("OUT LUNCH", false),
-        "IL" | "IN LUNCH" | "IB" | "IN BREAK" => ("IN LUNCH", true),
-        _ => return Err(unreadable()),
-    })
+    kind: Kind,
 }
 
 /// When a punch was made: seconds since the epoch, as the API takes its dates, or a date and
@@ -64,11 +88,19 @@ fn time(value: &Value, zone: &TimeZone) -> Result<Timestamp> {
 }
 
 /// A count Paycom sends as a number or as its text.
-fn number(value: &Value) -> Option<f64> {
+pub(super) fn number(value: &Value) -> Option<f64> {
     value
         .as_f64()
         .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))
         .filter(|number: &f64| number.is_finite())
+}
+
+/// The entries of a punch history that are a punch, and those that are hours without one.
+const PUNCH: i64 = 1;
+pub(crate) const HOURS: i64 = 2;
+/// What a row of a punch history is an entry of, by Paycom's number for it.
+pub(crate) fn entry(row: &Value) -> Result<i64> {
+    Ok(number(&row["entrytype"]).ok_or_else(unreadable)? as i64)
 }
 
 fn deleted(row: &Value) -> bool {
@@ -81,13 +113,14 @@ fn pair(entered: Option<&Stamp>, left: Option<&Stamp>, zone: &TimeZone) -> Value
         "in": entered.map(shown),
         "out": left.map(shown),
         "hours": null,
-        "inKind": entered.map(|stamp| stamp.kind),
-        "outKind": left.map(|stamp| stamp.kind),
+        "inKind": entered.and_then(|stamp| stamp.kind.name()),
+        "outKind": left.and_then(|stamp| stamp.kind.name()),
     })
 }
 
 /// The fourteen cards of `period` for the employee `code`, from the rows of their punch
-/// history, read where the DSP is.
+/// history, read where the DSP is. A punch of a type not known here is kept without a kind,
+/// in or out, so its day reads as missing a punch and asks to be reviewed.
 pub(crate) fn cards(
     rows: &[Value],
     code: &str,
@@ -98,14 +131,22 @@ pub(crate) fn cards(
     let mut stamps = Vec::new();
     // Hours entered without a punch, as paid leave is, by the day they are entered on.
     let mut entered: BTreeMap<Date, f64> = BTreeMap::new();
+    let mut unknown = None;
     for row in rows.iter().filter(|row| !deleted(row)) {
         let at = time(&row["punchtime"], zone)?;
-        match number(&row["entrytype"]).ok_or_else(unreadable)? as i64 {
-            1 => {
-                let (kind, enters) = kind(s(row, "punchtype"))?;
-                stamps.push(Stamp { at, kind, enters });
+        match entry(row)? {
+            PUNCH => {
+                let punched = s(row, "punchtype").trim();
+                ensure(!punched.is_empty(), codes::API_UNREADABLE.as_str(), 502)?;
+                let Some(kind) = Kind::of(punched) else {
+                    continue;
+                };
+                if matches!(kind, Kind::Unknown) {
+                    unknown = Some(&row["punchtype"]);
+                }
+                stamps.push(Stamp { at, kind });
             }
-            2 => {
+            HOURS => {
                 *entered.entry(zone.to_datetime(at).date()).or_default() +=
                     number(&row["hours"]).ok_or_else(unreadable)?;
             }
@@ -113,6 +154,13 @@ pub(crate) fn cards(
             3 | 4 => {}
             _ => return Err(unreadable()),
         }
+    }
+    if let Some(punched) = unknown {
+        observability::event(
+            "warn",
+            "paycom.punch_type",
+            json!({"unknown":shown(punched)}),
+        );
     }
     stamps.sort_by_key(|stamp| stamp.at);
     // A punch belongs to the day its shift began: an IN DAY's own, and what follows it until
@@ -123,10 +171,18 @@ pub(crate) fn cards(
     for stamp in &stamps {
         let date = zone.to_datetime(stamp.at).date();
         let day = match shift {
-            Some(began) if stamp.kind != "IN DAY" && (date - began).get_days() <= 1 => began,
+            Some(began)
+                if stamp.kind.name() != Some("IN DAY") && (date - began).get_days() <= 1 =>
+            {
+                began
+            }
             _ => date,
         };
-        shift = (stamp.kind != "OUT DAY").then_some(day);
+        match stamp.kind {
+            Kind::Unknown => {}
+            Kind::Out("OUT DAY") => shift = None,
+            _ => shift = Some(day),
+        }
         days.entry(day).or_default().push(stamp);
     }
     (0..super::PERIOD_DAYS)
@@ -136,20 +192,31 @@ pub(crate) fn cards(
             let mut seconds = 0;
             let mut open: Option<&Stamp> = None;
             for &stamp in days.get(&date).map_or(&[][..], Vec::as_slice) {
-                if stamp.enters {
-                    if let Some(unclosed) = open.replace(stamp) {
-                        punches.push(pair(Some(unclosed), None, zone));
+                match stamp.kind {
+                    Kind::In(_) => {
+                        if let Some(unclosed) = open.replace(stamp) {
+                            punches.push((unclosed.at, pair(Some(unclosed), None, zone)));
+                        }
                     }
-                } else {
-                    if let Some(entered) = open {
-                        seconds += entered.at.duration_until(stamp.at).as_secs();
+                    Kind::Out(_) => {
+                        let entered = open.take();
+                        if let Some(entered) = entered {
+                            seconds += entered.at.duration_until(stamp.at).as_secs();
+                        }
+                        let began = entered.unwrap_or(stamp).at;
+                        punches.push((began, pair(entered, Some(stamp), zone)));
                     }
-                    punches.push(pair(open.take(), Some(stamp), zone));
+                    Kind::Unknown => punches.push((stamp.at, pair(Some(stamp), None, zone))),
                 }
             }
             if let Some(unclosed) = open {
-                punches.push(pair(Some(unclosed), None, zone));
+                punches.push((unclosed.at, pair(Some(unclosed), None, zone)));
             }
+            punches.sort_by_key(|(began, _)| *began);
+            let punches = punches
+                .into_iter()
+                .map(|(_, punch)| punch)
+                .collect::<Vec<_>>();
             let missing = punches
                 .iter()
                 .any(|punch| punch["in"].is_null() || punch["out"].is_null());

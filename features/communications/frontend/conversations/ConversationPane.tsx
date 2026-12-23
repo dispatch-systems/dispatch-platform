@@ -1,17 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import type {
-  CommunicationsWorkspace,
-  Conversation,
-  Elsewhere,
-  Message,
-  SentMessage,
-  Writing,
-} from '../../api/index.js';
+import type { Conversation, Elsewhere, Message, SentMessage, Writing } from '../../api/index.js';
 import { ErrorBox } from '../../../../core/shell/frontend/ui/index.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
 import { lastFour, numberBeside } from '../shared/format.js';
+import type { OpenPane } from '../shared/open-pane.js';
 import { PaneHead } from '../shared/PaneHead.js';
 import { ThreadPending } from '../shared/ThreadFrame.js';
+import { useDone } from '../shared/useDone.js';
 import { usePanel } from '../shared/usePanel.js';
 import { NoWorkPhone } from '../todays-routes/NoWorkPhone.js';
 import { todayOf, type TodaysRead } from '../todays-routes/todays-routes.js';
@@ -27,7 +22,6 @@ import { Thread } from './Thread.js';
 import { TypingLine } from './TypingLine.js';
 import { useReplied } from './replied.js';
 import type { ConversationReads, WriteVersion } from './reads.js';
-import type { Drafts } from './drafts.js';
 import { useConversation } from './useConversation.js';
 import { useLine } from '../line.js';
 
@@ -59,30 +53,21 @@ export function ConversationPane({
   show,
   readAfresh,
   back,
-  closed,
   openGroup,
   todays,
   open,
   next,
   gifs,
-}: {
+}: OpenPane & {
   id: string;
   /** The conversation as the list has it, which the page's own writes and each update keep. */
   listed?: Conversation;
   /** The list's conversations, kept so, which its chips follow. */
   conversations: readonly Conversation[];
-  /** The DSP's workspaces, as each update brings them. */
-  workspaces: readonly CommunicationsWorkspace[];
   /** Whether the DSP texts. */
   texting: boolean;
-  /** Whether one pane shows at a time, as on a phone. */
-  phone: boolean;
-  /** Whether the profile, open, is a column of its own beside the conversation. */
-  docked: boolean;
   /** Whether the profile is open as the conversation opens, as the member may keep it. */
   kept: boolean;
-  /** What's written in each conversation, kept by the page. */
-  drafts: Drafts;
   /** Tells the page of the conversation as read, which pins one the list doesn't hold. */
   seen: (conversation: Conversation) => void;
   /** The conversations the page has read, which it shows from as it opens. */
@@ -90,15 +75,8 @@ export function ConversationPane({
   typing: readonly Writing[];
   /** The member's own account, whose messages are no teammate's reply. */
   me: string;
-  timeZone: string;
-  now: number;
   /** Shows the conversation in the list as the page's own writes left it. */
   show: (conversation: Conversation) => void;
-  /** Has the page read the list afresh, as after a write that failed. */
-  readAfresh: () => void;
-  back: () => void;
-  /** Leaves a conversation that's no longer there. */
-  closed: () => void;
   /** Opens a group, as one a message went to. */
   openGroup: (id: string) => void;
   /** Today's Routes as the page last read it, while it shows: today's drivers, listed first to add a
@@ -106,8 +84,6 @@ export function ConversationPane({
   todays?: TodaysRead;
   /** Opens another conversation, as whom it's with's of another kind, or starts it. */
   open: (target: Target) => void;
-  /** Next waiting: opens the one waiting longest of the section shown, while another waits. */
-  next?: () => void;
   /** Whether a GIF of KLIPY's may be chosen for a message, as the DSP has GIFs. */
   gifs: boolean;
 }) {
@@ -123,8 +99,8 @@ export function ConversationPane({
     ...read
   } = useConversation(reads, id);
   useEffect(() => {
-    if (gone) closed();
-  }, [gone, closed]);
+    if (gone) back();
+  }, [gone, back]);
   useEffect(() => {
     if (opened) seen(opened.conversation);
   }, [opened, seen]);
@@ -165,20 +141,16 @@ export function ConversationPane({
   const number = (shown && party?.number(shown)) ?? '';
   // One that can't reach them now, as a driver holding no work phone, once it's read.
   const unreachable = shown && opened !== undefined && party?.reachable?.(shown) === false;
-  // Done shows it done in the list at once, and as the server had it once that's saved. One that
-  // fails has the page read the list afresh, as the server has it, in turn with every update.
-  const marking = useAction(async (seen: Message | null | undefined) => {
-    const after = await line.texting.markDone(id, seen);
-    read.show(after);
-    show(after);
+  // The thread shows it only as the server had it, once saved.
+  const markDone = useDone<Conversation>({
+    show,
+    save: async ({ last }) => {
+      const after = await line.texting.markDone(id, opened?.lastRead.at(-1) ?? last);
+      read.show(after);
+      return after;
+    },
+    readAfresh,
   });
-  const done = () => {
-    if (!conversation) return;
-    show({ ...conversation, state: 'done', waitingSince: null });
-    void marking.run(opened?.lastRead.at(-1) ?? conversation.last).then((saved) => {
-      if (!saved) readAfresh();
-    });
-  };
   const sent = ({ conversation: theirs, message }: SentMessage, observed: WriteVersion) => {
     // Filed in another conversation, as its number changed hands as it went: follow it there.
     if (theirs.id !== id) return follow(theirs);
@@ -227,7 +199,7 @@ export function ConversationPane({
         open={profileOpen}
         opens={opens}
         back={back}
-        done={done}
+        done={() => conversation && markDone(conversation)}
         next={next}
         actions={shown && party?.actions?.(shown)}
         phone={phone}

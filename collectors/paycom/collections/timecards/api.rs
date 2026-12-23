@@ -1,9 +1,11 @@
 //! A timecard collection read through Paycom's API: the roster from its employee directory,
-//! each employee's position from their record, and their cards from their punch history. It
-//! brings what a collection read from Paycom's pages brings, in the same shape.
+//! each employee's position and how to reach them from their record, and their cards from their
+//! punch history. It brings what a collection read from Paycom's pages brings, in the same
+//! shape, and the contacts beside it.
 use super::{
     EmployeeSync, EmployeeTimecardPeriod, JOB_KIND, PERIOD_DAYS, PeriodSync, collect::source_url,
     collection_date, punches, roster::with_known_employees, validate_workforce,
+    validation::LONGEST_PHONE,
 };
 use crate::{
     codes,
@@ -21,10 +23,16 @@ use jiff::ToSpan;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
-use std::future::Future;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    future::Future,
+};
 
 /// How many employees are read at once. The client paces the requests themselves.
 const LANES: usize = 4;
+/// The directory's active people, and those on leave, who are still the DSP's.
+const ACTIVE: &str = "api/v1/employeedirectory?eestatus=A";
+const ON_LEAVE: &str = "api/v1/employeedirectory?eestatus=V";
 /// The labor allocation category that holds an employee's delivery station, by its name.
 const STATION: &str = "Delivery Station Code";
 
@@ -101,12 +109,36 @@ pub(crate) fn employee(row: &Value, station: usize) -> Result<Value> {
 }
 
 /// An employee's position, from their record.
-pub(crate) fn position(rows: &[Value]) -> Result<&str> {
-    let record = rows.first().ok_or_else(unreadable)?;
-    Ok(match s(record, "position").trim() {
+pub(crate) fn position(record: &Value) -> &str {
+    match s(record, "position").trim() {
         "" => s(record, "position_title").trim(),
         position => position,
-    })
+    }
+}
+
+/// How to reach an employee, from their record: a number Paycom says is a cell phone's, and
+/// their own email address before the one they work by. Nothing else of the record is read, and
+/// one of these Paycom doesn't have, or has only text that can't be one for, is empty.
+pub(crate) fn contact(code: &str, record: &Value) -> Value {
+    /// The type of a cell phone's number, in Paycom's guide.
+    const CELL: f64 = 2.;
+    let phone = ["primary_phone", "secondary_phone"]
+        .into_iter()
+        .filter(|phone| punches::number(&record[format!("{phone}_type")]) == Some(CELL))
+        .map(|phone| written(&record[phone]))
+        .find(|number| (1..=LONGEST_PHONE).contains(&number.chars().count()));
+    let email = ["personal_email", "work_email"]
+        .into_iter()
+        .find_map(|email| v::email(record, email).ok());
+    json!({"employeeCode":code,"phone":phone.unwrap_or_default(),"email":email.unwrap_or_default()})
+}
+/// A field Paycom sends as text or as a number, as its text.
+fn written(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.trim().to_owned(),
+        Value::Number(number) => number.to_string(),
+        _ => String::new(),
+    }
 }
 
 /// The start of `date` where the DSP is, in seconds since the epoch.
@@ -153,10 +185,18 @@ async fn kept(run: &Run<'_>, question: Value) -> Result<Value> {
         .await
 }
 
+async fn kept_employees(run: &Run<'_>, question: Value) -> Result<Vec<Value>> {
+    match kept(run, question).await? {
+        Value::Array(employees) => Ok(employees),
+        _ => Err(Error::new("invalid_workforce", 502)),
+    }
+}
+
 fn workforce(
     source: &Source<'_>,
     employees: Vec<Value>,
     timecards: Vec<Value>,
+    contacts: Vec<Value>,
     period: &EmployeeTimecardPeriod,
 ) -> Result<Value> {
     let key = period.provider_period()?;
@@ -167,8 +207,11 @@ fn workforce(
                 "url":source_url(source.site, employee, &key)})
         })
         .collect::<Vec<_>>();
-    let data = json!({"employees":employees,"timecards":timecards,"sources":sources,
+    let mut data = json!({"employees":employees,"timecards":timecards,"sources":sources,
         "from":period.from,"to":period.to,"collectedAt":db::iso()});
+    if !contacts.is_empty() {
+        data["contacts"] = json!(contacts);
+    }
     validate_workforce(&data)?;
     Ok(data)
 }
@@ -186,7 +229,7 @@ pub(crate) async fn collect(source: &Source<'_>, run: &Run<'_>) -> Result<Value>
             .await?;
         let period = scope.period();
         let timecards = cards(source, &zone, &code, &period).await?;
-        return workforce(source, vec![employee], timecards, &period);
+        return workforce(source, vec![employee], timecards, Vec::new(), &period);
     }
     let scope = PeriodSync::parse(run.request)?;
     let period = match &scope {
@@ -199,22 +242,25 @@ pub(crate) async fn collect(source: &Source<'_>, run: &Run<'_>) -> Result<Value>
             collection_date(run.request, run.timezone)?.unwrap_or_else(|| clock::today(&zone)),
         ),
     };
-    let known = match &scope {
-        // Known people the active directory leaves out still get their period read.
-        Some(_) => Some(kept(run, json!({"allEmployees":true})).await?),
-        None => None,
-    };
-    let known = match &known {
-        Some(known) => Some(
-            known
-                .as_array()
-                .ok_or_else(|| Error::new("invalid_workforce", 502))?
-                .as_slice(),
-        ),
-        None => None,
+    let held = Held {
+        known: match &scope {
+            // Known people the directory leaves out still get their period read.
+            Some(_) => kept_employees(run, json!({"allEmployees":true})).await?,
+            None => Vec::new(),
+        },
+        positions: kept_employees(run, json!({"rosterOfToday":true}))
+            .await?
+            .iter()
+            .map(|employee| {
+                (
+                    s(employee, "code").to_owned(),
+                    s(employee, "position").to_owned(),
+                )
+            })
+            .collect(),
     };
     run.progress(10, "Reading employee roster".into()).await?;
-    let data = everyone(source, &zone, &period, known, |done, total| {
+    let data = everyone(source, &zone, &period, &held, |done, total| {
         run.progress(
             10 + (80 * done / total) as i64,
             format!("Reading timecards ({done} of {total})"),
@@ -227,69 +273,102 @@ pub(crate) async fn collect(source: &Source<'_>, run: &Run<'_>) -> Result<Value>
     Ok(data)
 }
 
-/// Everyone's cards for `period`: the directory's roster, with the `known` people it leaves
+/// What is already kept that a collection of everyone goes by.
+#[derive(Default)]
+pub(crate) struct Held {
+    /// People to read whether or not the directory still lists them.
+    pub known: Vec<Value>,
+    /// The positions read earlier today, by employee code: each record is read once a day.
+    pub positions: BTreeMap<String, String>,
+}
+
+/// The directory's two lists as one, everyone active before those on leave. Someone whose leave
+/// begins between the two reads is on both, and is one person. A list that repeats someone
+/// itself is refused: a row moved between its pages as they were read, and another was missed.
+pub(crate) fn directory(active: Vec<Value>, on_leave: Vec<Value>) -> Result<Vec<Value>> {
+    let codes = |rows: &[Value]| -> BTreeSet<String> {
+        rows.iter().map(|row| s(row, "eecode").to_owned()).collect()
+    };
+    let working = codes(&active);
+    let whole = working.len() == active.len() && codes(&on_leave).len() == on_leave.len();
+    let mut listed = active;
+    listed.extend(
+        on_leave
+            .into_iter()
+            .filter(|row| !working.contains(s(row, "eecode"))),
+    );
+    ensure(
+        whole && !working.is_empty() && listed.len() <= 5000,
+        "roster_not_complete",
+        409,
+    )?;
+    Ok(listed)
+}
+
+/// Everyone's cards for `period`: the directory's roster, with the known people it leaves
 /// out, read a few at a time. `progress` hears how many of them are read after each few.
 pub(crate) async fn everyone<F, Fut>(
     source: &Source<'_>,
     zone: &TimeZone,
     period: &EmployeeTimecardPeriod,
-    known: Option<&[Value]>,
+    held: &Held,
     mut progress: F,
 ) -> Result<Value>
 where
     F: FnMut(usize, usize) -> Fut,
     Fut: Future<Output = Result<()>>,
 {
-    let listed = source
-        .client
-        .all("api/v1/employeedirectory?eestatus=A")
-        .await?;
-    ensure(
-        !listed.is_empty() && listed.len() <= 5000,
-        "roster_not_complete",
-        409,
-    )?;
-    let mut employees = listed
+    let active = source.client.all(ACTIVE).await?;
+    let directory = directory(active, source.client.all(ON_LEAVE).await?)?;
+    let mut employees = directory
         .iter()
         .map(|row| employee(row, source.station))
         .collect::<Result<Vec<_>>>()?;
-    let active = employees.len();
-    if let Some(known) = known {
-        employees = with_known_employees(employees, known, &period.provider_period()?)?;
-    }
+    let listed = employees.len();
+    employees = with_known_employees(employees, &held.known, &period.provider_period()?)?;
     let mut timecards = Vec::with_capacity(employees.len() * PERIOD_DAYS as usize);
+    let mut contacts = Vec::new();
     let total = employees.len();
     for (lane, group) in employees.chunks_mut(LANES).enumerate() {
         let first = lane * LANES;
         let read = group.iter().enumerate().map(|(index, employee)| {
             let code = s(employee, "code").to_owned();
             async move {
-                // An employee the directory lists has a record; one known from before keeps
-                // the position they were last collected with.
-                let position = if first + index < active {
+                // An employee the directory lists has a record, read unless it was earlier
+                // today; one known from before keeps the position they were last collected
+                // with.
+                let (position, contact) = if let Some(position) = held.positions.get(&code) {
+                    (Some(position.clone()), None)
+                } else if first + index < listed {
                     let record = source
                         .client
                         .get(&format!("api/v1/employee/{code}"))
                         .await?
                         .rows()?;
-                    Some(position(&record)?.to_owned())
+                    let record = record.first().ok_or_else(unreadable)?;
+                    (
+                        Some(position(record).to_owned()),
+                        Some(contact(&code, record)),
+                    )
                 } else {
-                    None
+                    (None, None)
                 };
-                Ok::<_, Error>((position, cards(source, zone, &code, period).await?))
+                let cards = cards(source, zone, &code, period).await?;
+                Ok::<_, Error>((position, contact, cards))
             }
         });
         let results = futures_util::future::join_all(read).await;
         for (employee, result) in group.iter_mut().zip(results) {
-            let (position, cards) = result?;
+            let (position, contact, cards) = result?;
             if let Some(position) = position {
                 employee["position"] = json!(position);
             }
+            contacts.extend(contact);
             timecards.extend(cards);
         }
         progress((first + group.len()).min(total), total).await?;
     }
-    workforce(source, employees, timecards, period)
+    workforce(source, employees, timecards, contacts, period)
 }
 
 #[cfg(test)]

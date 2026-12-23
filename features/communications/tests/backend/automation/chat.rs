@@ -1,7 +1,7 @@
 //! Drive the public automation contract and the same Slack sender used by maintenance.
 use super::*;
 use crate::backend::{groups::send, model::ConversationState, support};
-use dispatch_communications_contract::for_dsp;
+use dispatch_communications_contract::{Request, for_dsp};
 use dispatch_slack::testing as slack;
 use serde_json::json;
 
@@ -41,18 +41,18 @@ async fn a_personalized_dm_goes_once_as_the_automation_and_leaves_the_question_w
             );
             assert!(!members.iter().any(|m| m.id == "U0FIXGONE"));
             let text = request();
-            sender.ask_chat(db, &at, &text)?;
-            sender.ask_chat(
+            sender.ask(db, &at, Request::Slack(text))?;
+            sender.ask(
                 db,
                 &at,
-                &ChatAsked {
+                Request::Slack(ChatAsked {
                     user: "U0FIXCAM",
                     body: "Asked again",
                     ..text
-                },
+                }),
             )?;
             assert_eq!(
-                sender.chat_outcomes(db, &at, text.automation, &[text.key.into()])?,
+                sender.outcomes(db, &at, text.automation, &[text.key.into()])?,
                 [(text.key.into(), Outcome::Waiting)]
             );
             Ok(())
@@ -81,9 +81,9 @@ async fn a_personalized_dm_goes_once_as_the_automation_and_leaves_the_question_w
         .read(move |db| {
             let sender = for_dsp(db, &at)?.unwrap();
             let keys = ["unknown".into(), request().key.into()];
-            assert!(sender.chat_outcomes(db, &at, "other", &keys)?.is_empty());
+            assert!(sender.outcomes(db, &at, "other", &keys)?.is_empty());
             assert_eq!(
-                sender.chat_outcomes(db, &at, request().automation, &keys)?,
+                sender.outcomes(db, &at, request().automation, &keys)?,
                 [(request().key.into(), Outcome::Sent)]
             );
             Ok(())

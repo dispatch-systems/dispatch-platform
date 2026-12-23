@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { phoneText } from '../../../core/shell/frontend/lib/format.js';
 import { PersonAvatar } from '../../../core/shell/frontend/runtime/PersonAvatar.js';
-import { Modal, SaveChangesDialog, SearchInput } from '../../../core/shell/frontend/ui/index.js';
+import { useSaveChanges } from '../../../core/shell/frontend/runtime/useSaveChanges.js';
+import { Modal, SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type {
   AutomationsOverview,
   Destination,
@@ -144,15 +145,8 @@ export function Drivers({
   weekly: boolean;
 }) {
   const [search, setSearch] = useState('');
-  const [editing, setEditing] = useState<{ code: string; draft: Destination; confirm?: boolean }>();
+  const [editing, setEditing] = useState<{ code: string; draft: Destination }>();
   const selected = rows.find((r) => editing && r.person.code === editing.code);
-  function dismiss() {
-    if (editing && JSON.stringify(editing.draft) !== JSON.stringify(selected?.d)) {
-      setEditing({ ...editing, confirm: true });
-    } else {
-      setEditing(undefined);
-    }
-  }
   const missing = options.overrides.filter((o) => !rows.some((r) => r.person.code === o.code));
   function apply(code: string, delivery?: Destination) {
     const overrides = options.overrides.filter((o) => o.code !== code);
@@ -160,6 +154,14 @@ export function Drivers({
     update({ ...options, overrides });
     setEditing(undefined);
   }
+  const { leave, asking } = useSaveChanges({
+    dirty: editing !== undefined && JSON.stringify(editing.draft) !== JSON.stringify(selected?.d),
+    saveable: true,
+    save: () => {
+      apply(editing!.code, editing!.draft);
+      return Promise.resolve(true);
+    },
+  });
   const visible = rows.filter((r) =>
     r.person.name.toLowerCase().includes(search.trim().toLowerCase()),
   );
@@ -217,7 +219,7 @@ export function Drivers({
         </div>
       ))}
       {selected && editing && (
-        <Modal title={selected.person.name} onClose={dismiss}>
+        <Modal title={selected.person.name} onClose={() => leave(() => setEditing(undefined))}>
           <Delivery
             overview={overview}
             person={selected.person}
@@ -237,17 +239,7 @@ export function Drivers({
           </div>
         </Modal>
       )}
-      {editing?.confirm && (
-        <SaveChangesDialog
-          saveable
-          discard={() => setEditing(undefined)}
-          save={() => {
-            apply(editing.code, editing.draft);
-            return Promise.resolve(true);
-          }}
-          stay={() => setEditing({ ...editing, confirm: false })}
-        />
-      )}
+      {asking}
     </>
   );
 }

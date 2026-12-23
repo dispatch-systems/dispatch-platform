@@ -129,12 +129,10 @@ impl Delivery<'_> {
             Ok(target) => target,
         };
         let request = self.request(target, self.settings(person), &text.key, &text.body);
-        match request {
-            Request::Slack(chat) => self.sender.ask_chat(self.db, self.dsp, &chat),
-            Request::Sms(sms) => self.sender.ask(self.db, self.dsp, &sms),
-        }
-        .err()
-        .map(|e| e.code.to_string())
+        self.sender
+            .ask(self.db, self.dsp, request)
+            .err()
+            .map(|e| e.code.to_string())
     }
 
     pub(super) fn request<'a>(

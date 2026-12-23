@@ -133,10 +133,13 @@ it, by the same rules. A change to one must be matched in the other and proved w
   `useFocusTrap`. Mutations use `useAction`; formatting comes from
   `core/shell/frontend/lib/format.ts`.
 - An editor with unsaved changes never just closes: Escape, the backdrop and the close button
-  ask "Save changes?" with only Save and Discard, as `features/team/frontend/RoleSheet.tsx`
-  does. Closing or refreshing the browser tab discards silently, with no `beforeunload` prompt,
-  except for edits `useUnsavedEdits` holds, a Settings section's or a collection's schedule,
-  for which the browser asks.
+  ask "Save changes?" with only Save and Discard, through core's `useSaveChanges`, or
+  `useUnsavedEdits` where the page asks its editors before it moves on. An editor with more to
+  do as the page leaves it, as quick replies drop their edits, uses `useSaveChanges` and joins
+  with `useLeaveGuard` itself. Only the Automations editor and saving a contact, whose own save
+  takes the question down, draw `SaveChangesDialog` themselves. Closing or refreshing the
+  browser tab discards silently, with no `beforeunload` prompt, except for a Settings section's
+  edits or a collection's schedule, for which `useTabAsks` has the browser ask.
 - No subtitles, taglines or descriptive text beneath page titles, section headings or card
   titles.
 - Links use `dspHash`/`platformHash` and `navigate`, never hand-written hash strings.

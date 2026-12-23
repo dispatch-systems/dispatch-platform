@@ -1,7 +1,7 @@
 //! Durable group deliveries: claims, recovery, retries and per-workspace photo uploads.
 use super::groups::GroupMessage;
 use crate::backend::{
-    automated_chat::Chat,
+    automation::chat::Chat,
     changes::changed_conversation,
     storage::{
         conversations::opened,

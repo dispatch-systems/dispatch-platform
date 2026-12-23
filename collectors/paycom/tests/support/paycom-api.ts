@@ -9,10 +9,15 @@ import type { AddressInfo } from 'node:net';
 export type ApiPunch = { at: number; type: string };
 export type ApiEmployee = {
   code: string;
+  /** On leave, which its directory lists apart from the active. */
+  onLeave?: boolean;
   name: string;
   department: string;
   station: string;
   position: string;
+  /** Their cell phone's number, and their own email address. */
+  phone?: string;
+  email?: string;
   punches: ApiPunch[];
 };
 
@@ -22,6 +27,8 @@ export interface PaycomApi {
   /** The functions the client has switched off, by the last word of their address:
    * `employeedirectory`, `employee`, `punchhistory` or `category`. */
   off: Set<string>;
+  /** How many of the next requests it refuses as too many, asking for each again at once. */
+  throttled: number;
   /** The path and query of every request it answered with rows. */
   answered: string[];
   close(): Promise<void>;
@@ -59,6 +66,7 @@ export async function paycomApi(client: {
 }): Promise<PaycomApi> {
   const off = new Set<string>();
   const answered: string[] = [];
+  const api = { off, answered, throttled: 0 };
   const signed = `Basic ${Buffer.from(`${client.sid}:${client.token}`).toString('base64')}`;
   const server = http.createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://fixture.dispatch.invalid');
@@ -68,6 +76,10 @@ export async function paycomApi(client: {
     };
     if (!url.pathname.startsWith(ROOT)) return answer(404, { result: false });
     if (request.headers.authorization !== signed) return answer(401, { result: false });
+    if (api.throttled > 0) {
+      api.throttled -= 1;
+      return answer(429, { result: false }, { 'retry-after': '0' });
+    }
     const path = url.pathname.slice(ROOT.length).replace(/\/$/, '');
     const name = path.split('/').at(-1)!;
     const fn = path.startsWith('v1/employee/') && name !== 'punchhistory' ? 'employee' : name;
@@ -85,15 +97,18 @@ export async function paycomApi(client: {
       );
     };
     if (path === 'v1/employeedirectory') {
+      const status = url.searchParams.get('eestatus');
       return list(
-        client.employees.map((employee) => ({
-          eecode: employee.code,
-          eename: employee.name,
-          eestatus: 'A',
-          deptdesc: employee.department,
-          cat1: 'DRV',
-          cat2: employee.station,
-        })),
+        client.employees
+          .map((employee) => ({
+            eecode: employee.code,
+            eename: employee.name,
+            eestatus: employee.onLeave ? 'V' : 'A',
+            deptdesc: employee.department,
+            cat1: 'DRV',
+            cat2: employee.station,
+          }))
+          .filter((row) => !status || row.eestatus === status),
       );
     }
     if (path === 'v1/cl/category') {
@@ -107,7 +122,11 @@ export async function paycomApi(client: {
     if (!employee) return answer(404, { result: false });
     if (!rest) {
       answered.push(path);
-      return answer(200, { result: true, data: { position: employee.position } });
+      const { position, phone = '', email = '' } = employee;
+      return answer(200, {
+        result: true,
+        data: { position, primary_phone: phone, primary_phone_type: '2', personal_email: email },
+      });
     }
     const from = Number(url.searchParams.get('startdate'));
     const to = Number(url.searchParams.get('enddate'));
@@ -124,10 +143,8 @@ export async function paycomApi(client: {
     );
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return {
+  return Object.assign(api, {
     url: `http://fixture.dispatch.invalid:${(server.address() as AddressInfo).port}`,
-    off,
-    answered,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
-  };
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  });
 }

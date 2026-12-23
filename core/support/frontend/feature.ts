@@ -1,5 +1,6 @@
 import { createElement, lazy } from 'react';
 import { LifeBuoy, Sparkles } from 'lucide-react';
+import { platformOwner } from '../../shell/frontend/runtime/permissions.js';
 import type { FrontendFeature } from '../../shell/frontend/runtime/slots.js';
 
 declare module '../../shell/frontend/runtime/slots.js' {
@@ -40,7 +41,7 @@ export const feature: FrontendFeature = {
       icon: LifeBuoy,
       nav: true,
       after: 'jobs',
-      permission: ({ session }) => session.user.platformOwner,
+      permission: platformOwner,
       preload: loadOwner,
       render: () => createElement(Page),
     },

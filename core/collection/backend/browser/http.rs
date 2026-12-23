@@ -831,13 +831,14 @@ impl Http {
     /// What the provider's own API answers a GET of `url` sent with `headers`, whatever its
     /// status, with its JSON text within `limit` when it sent any: a reader of an API tells
     /// its refusals apart by their status. Throttled, failing or unreachable is `Unavailable`,
-    /// and a redirect is refused as `http_redirected`.
+    /// and a redirect is refused as `http_redirected`; refused, it carries the response's
+    /// status and the delay a throttle asked for, as `wire` does.
     pub async fn answer(
         &self,
         url: &str,
         headers: &[(String, String)],
         limit: usize,
-    ) -> std::result::Result<Answer, Refusal> {
+    ) -> std::result::Result<Answer, WireError> {
         let target = self.target(url)?;
         let mut request = self
             .client
@@ -848,12 +849,13 @@ impl Http {
             request = request.header(name, value);
         }
         let response = request.send().await.map_err(|_| Refusal::Unavailable)?;
-        let status = response.status();
-        if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
-            return Err(Refusal::Unavailable);
+        if let Some(unavailable) = WireError::unavailable(&response) {
+            return Err(unavailable);
         }
+        let status = response.status();
+        let failed = |refusal| WireError::of(status, refusal);
         if status.is_redirection() {
-            return Err(Refusal::Unreadable("http_redirected"));
+            return Err(failed(Refusal::Unreadable("http_redirected")));
         }
         let headers = response.headers().clone();
         let json = headers
@@ -862,7 +864,8 @@ impl Http {
             .and_then(|v| v.split(';').next())
             .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"));
         let body = if json {
-            utf8(Self::bytes(response, "application/json", limit).await?)?
+            let bytes = Self::bytes(response, "application/json", limit).await;
+            bytes.and_then(utf8).map_err(failed)?
         } else {
             String::new()
         };

@@ -58,6 +58,8 @@ export function SaveContact({
   const changed = dirty.driver || dirty.contact;
   // What Save changes? saves: the open tab's draft, else the other's.
   const unsaved: Saving = dirty[saving] ? saving : saving === 'driver' ? 'contact' : 'driver';
+  // The form's own save may end while the question is up, so closing takes that down too, which
+  // core's `useSaveChanges` leaves to the editor going.
   const closed = () => {
     setOpen(false);
     setPicked(undefined);

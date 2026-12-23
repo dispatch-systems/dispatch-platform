@@ -109,7 +109,12 @@ async fn a_text_asked_for_is_handed_once_at_a_phones_pace_and_fails_once_none_to
     let id = dsp.clone();
     let left = state
         .read(move |db| {
-            crate::backend::progress::progress(db, &id, "shift-reminder", &["run-1-00", "run-1-01"])
+            crate::backend::automation::progress::progress(
+                db,
+                &id,
+                "shift-reminder",
+                &["run-1-00", "run-1-01"],
+            )
         })
         .await
         .unwrap();
@@ -298,7 +303,7 @@ async fn a_member_may_text_from_a_phone_only_with_what_its_lines_page_takes() {
 
 #[tokio::test]
 async fn held_messages_wait_for_their_own_receipt_without_blocking_other_texts() {
-    use crate::backend::automated_chat;
+    use crate::backend::automation::chat;
     use dispatch_communications_contract::ChatAsked;
 
     let (_root, state, dsp) = started();
@@ -316,8 +321,8 @@ async fn held_messages_wait_for_their_own_receipt_without_blocking_other_texts()
         let chat = ChatAsked {
             key: "chat", automation: "test", name: "Test", team: "T1", user: "U1", body: "Held", until: at + 60_000,
         };
-        automated_chat::insert(db, &of, &chat, at, Some("unconfirmed"))?;
-        assert!(automated_chat::due(db, &of, "T1", at)?.is_none());
+        chat::insert(db, &of, &chat, at, Some("unconfirmed"))?;
+        assert!(chat::due(db, &of, "T1", at)?.is_none());
         // A rollback worker knows only the original delivery predicates. It must
         // see the regular reminder and neither held queue, even before recovery.
         let queue = db.dsp(&of)?;
@@ -369,7 +374,7 @@ async fn held_messages_wait_for_their_own_receipt_without_blocking_other_texts()
     state
         .read(move |db| {
             assert!(!audited::pending(db, &dsp)?);
-            assert!(automated_chat::due(db, &dsp, "T1", at)?.is_none());
+            assert!(chat::due(db, &dsp, "T1", at)?.is_none());
             Ok(())
         })
         .await

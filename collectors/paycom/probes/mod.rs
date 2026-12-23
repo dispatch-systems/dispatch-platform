@@ -250,8 +250,8 @@ async fn reference_timecard(driver: &Driver, code: &str, period: &Value) -> Resu
 #[path = "../tests/backend/probes.rs"]
 mod tests;
 
-/// The fields a collection through the API reads, and those an answer is wrapped in: the
-/// only names a report prints.
+/// The fields a collection through the API reads, those a punch audit is compared by, and
+/// those an answer is wrapped in: the only names a report prints.
 const FIELDS: &[&str] = &[
     "result",
     "data",
@@ -273,6 +273,13 @@ const FIELDS: &[&str] = &[
     "isdeleted",
     "catcode",
     "catdesc",
+    "active",
+    "changed",
+    "deleted",
+    "timecardapproval",
+    "punchdate",
+    "rnd",
+    "effective",
 ];
 /// Whether a field is one a report names: one of `FIELDS`, or a labor allocation category's,
 /// `cat1` to `cat20` and each one's `desc`, written exactly so.
@@ -327,16 +334,66 @@ fn pattern(value: &Value) -> String {
         })
         .collect()
 }
+/// Every way `field` is written across `rows`.
+fn distinct(
+    rows: &[Value],
+    field: &str,
+    written: &dyn Fn(&Value) -> String,
+) -> std::collections::BTreeSet<String> {
+    rows.iter().map(|row| written(&row[field])).collect()
+}
+/// The punches a punch audit lists as they stand now, beside those changed and deleted.
+fn audited(answer: &[Value]) -> &[Value] {
+    answer
+        .first()
+        .and_then(|record| record["active"].as_array())
+        .map_or(&[], Vec::as_slice)
+}
+/// An employee's audited punches as rows of a punch history, each made when `field` says
+/// rather than when it was punched: a time alone is on its punch's day. None when the audit
+/// leaves the field empty or writes no time in it.
+fn made_at(punches: &[Value], field: &str) -> Option<Vec<Value>> {
+    punches
+        .iter()
+        .filter(|punch| !s(punch, "punchtype").is_empty())
+        .map(|punch| {
+            let written = s(punch, field).trim();
+            let time = match jiff::civil::Time::strptime("%I:%M %p", written)
+                .or_else(|_| jiff::civil::Time::strptime("%H:%M", written))
+                .or_else(|_| jiff::civil::Time::strptime("%H:%M:%S", written))
+            {
+                Ok(time) => {
+                    let day = s(punch, "punchdate").get(..10)?;
+                    json!(format!("{day} {}", time.strftime("%H:%M:%S")))
+                }
+                Err(_) if written.is_empty() => return None,
+                Err(_) => punch[field].clone(),
+            };
+            Some(json!({"entrytype":1,"punchtype":punch["punchtype"],"punchtime":time}))
+        })
+        .collect()
+}
+/// How many employees the punch audit is asked about.
+const AUDITED: usize = 40;
+
 /// What one function of Paycom's API answers, by its shape alone: its status, how its answer
-/// is wrapped, and its first record's fields. For punches, how their times are written and
-/// which kinds they come in, as the cards are made from those.
+/// is wrapped, and its first record's fields. For punches, and an audit's active ones, how
+/// their times are written and which kinds they come in, as the cards are made from those.
 async fn answer_shape(client: &rest::Client, function: &str, path: &str) -> Result<Vec<Value>> {
     let answer = client.answer(path).await?;
     let parsed: Value = serde_json::from_str(&answer.body).unwrap_or(Value::Null);
-    let rows = rest::rows(&answer.body).unwrap_or_default();
+    let mut rows = rest::rows(&answer.body).unwrap_or_default();
     let mut report = json!({"function":function,"status":answer.status,"bytes":answer.body.len(),
         "wrapper":shape(&parsed),"rows":rows.len(),"record":rows.first().map(shape)});
-    if function == "punch_history" {
+    if function == "punch_audit" {
+        rows = audited(&rows).to_vec();
+        report["punches"] = json!(rows.len());
+        report["punch"] = json!(rows.first().map(shape));
+        for field in ["punchdate", "rnd", "effective", "hours"] {
+            report[field] = json!(distinct(&rows, field, &pattern));
+        }
+    }
+    if ["punch_history", "punch_audit"].contains(&function) {
         // A value a collection knows, as it is written; any other by its kind alone.
         fn known(value: &Value, known: &[&str]) -> String {
             let written = match value {
@@ -350,28 +407,47 @@ async fn answer_shape(client: &rest::Client, function: &str, path: &str) -> Resu
                 format!("another {}", kind(value))
             }
         }
-        let distinct = |field: &str, written: &dyn Fn(&Value) -> String| {
-            rows.iter()
-                .map(|row| written(&row[field]))
-                .collect::<std::collections::BTreeSet<_>>()
-        };
-        report["punchtime"] = json!(distinct("punchtime", &pattern));
-        report["timeadded"] = json!(distinct("timeadded", &pattern));
-        report["punchtype"] = json!(distinct("punchtype", &|value| known(
+        report["punchtime"] = json!(distinct(&rows, "punchtime", &pattern));
+        report["timeadded"] = json!(distinct(&rows, "timeadded", &pattern));
+        report["punchtype"] = json!(distinct(&rows, "punchtype", &|value| known(
             value,
-            &["ID", "OD", "OL", "IL", "OB", "IB", "TR"]
+            &[
+                "ID",
+                "OD",
+                "OL",
+                "IL",
+                "OB",
+                "IB",
+                "TR",
+                "IX",
+                "In Day",
+                "Out Day",
+                "Out Lunch",
+                "In Lunch",
+                "Out Break",
+                "In Break",
+                "Transfer",
+                "In Transfer",
+                "Out Transfer"
+            ]
         )));
-        report["entrytype"] = json!(distinct("entrytype", &|value| known(
+        report["entrytype"] = json!(distinct(&rows, "entrytype", &|value| known(
             value,
             &["1", "2", "3", "4"]
         )));
-        report["isdeleted"] = json!(distinct("isdeleted", &|value| known(
+        report["isdeleted"] = json!(distinct(&rows, "isdeleted", &|value| known(
             value,
             &["0", "1", "true", "false"]
         )));
     }
     eprintln!("SHAPE {report}");
     Ok(rows)
+}
+
+/// The address of an audit of an employee's punches as they stand between two times, in
+/// seconds since the epoch.
+fn punch_audit(code: &str, from: i64, to: i64) -> String {
+    format!("api/v1/employee/{code}/punchaudit?startdate={from}&enddate={to}&audittype=active")
 }
 
 /// A collection through Paycom's API of the period the feature keeping timecards last
@@ -383,9 +459,12 @@ async fn answer_shape(client: &rest::Client, function: &str, path: &str) -> Resu
 /// it keeps nowhere. Nothing ties those to the DSP, so it reads only the people Paycom's own
 /// directory lists and sends Paycom nothing from the publication. It prints each check, each
 /// function's answer by its shape, and counts: never a name, a code, a time or an hour of
-/// anyone's, nor any field's name or value that a collection doesn't itself read.
+/// anyone's, nor any field's name or value that a collection doesn't itself read. For some of
+/// them it also asks the punch audit, and counts how many cards made from each time the audit
+/// gives a punch (`punchtime`, `rnd` and `effective`, which the guide leaves unsaid) have the
+/// hours published: what shows which of them Paycom totals by.
 pub async fn compare_api_collection() -> Result<()> {
-    use crate::timecards::{EmployeeTimecardPeriod, PERIOD_DAYS, api};
+    use crate::timecards::{EmployeeTimecardPeriod, PERIOD_DAYS, api, punches};
     use std::collections::{BTreeMap, BTreeSet};
     let dsp = env_path("DISPATCH_BENCHMARK_DSP")?;
     let variable = |name: &str| {
@@ -450,7 +529,15 @@ pub async fn compare_api_collection() -> Result<()> {
             &api::punch_history(code, start, end),
         )
         .await?;
+        answer_shape(&client, "punch_audit", &punch_audit(code, start, end)).await?;
         answer_shape(&client, "labor_allocation_categories", "api/v1/cl/category").await?;
+        // Nobody may be on leave: how an empty list answers is as much what a collection meets.
+        answer_shape(
+            &client,
+            "employee_directory_on_leave",
+            "api/v1/employeedirectory?eestatus=V&pagesize=1",
+        )
+        .await?;
         break;
     }
 
@@ -470,7 +557,8 @@ pub async fn compare_api_collection() -> Result<()> {
     // the DSP whose folder this is, so no code from its publication is ever sent to Paycom:
     // those the directory leaves out by now are counted below, not compared.
     let started = Instant::now();
-    let data = api::everyone(&source, &zone, &period, None, |done, total| async move {
+    let held = api::Held::default();
+    let data = api::everyone(&source, &zone, &period, &held, |done, total| async move {
         if done % 20 == 0 || done == total {
             eprintln!("BENCH {}", json!({"read":done,"of":total}));
         }
@@ -494,6 +582,8 @@ pub async fn compare_api_collection() -> Result<()> {
             })
             .unwrap_or_default()
     };
+    let hundredths =
+        |card: &Value| (card["hours"].as_f64().unwrap_or(f64::NAN) * 100.).round() as i64;
     let mut read = BTreeSet::new();
     for card in cards {
         let key = (
@@ -505,8 +595,6 @@ pub async fn compare_api_collection() -> Result<()> {
             continue;
         };
         read.insert(key);
-        let hundredths =
-            |card: &Value| (card["hours"].as_f64().unwrap_or(f64::NAN) * 100.).round() as i64;
         let difference = hundredths(card) - hundredths(pages);
         let same_hours = difference == 0;
         let same_status = card["status"] == pages["status"];
@@ -540,5 +628,53 @@ pub async fn compare_api_collection() -> Result<()> {
             "employeesOnlyFromApi":listed.difference(&known).count(),
             "employeesOnlyPublished":known.difference(&listed).count()})
     );
+
+    // What each time the audit gives a punch makes of the hours of a shift published whole,
+    // with the hours the history has entered without a punch, which no audit time explains.
+    let whole = |card: &Value| {
+        let key = (
+            s(card, "employeeCode").to_owned(),
+            s(card, "date").to_owned(),
+        );
+        published
+            .get(&key)
+            .filter(|pages| card["status"] == "Complete" && pages["status"] == "Complete")
+            .map(&hundredths)
+    };
+    let (start, end) = api::window(&zone, &period)?;
+    let sample: BTreeSet<&str> = cards
+        .iter()
+        .filter(|card| whole(card).is_some())
+        .map(|card| s(card, "employeeCode"))
+        .collect();
+    let mut audit: BTreeMap<&str, BTreeMap<&str, usize>> = BTreeMap::new();
+    for code in sample.into_iter().take(AUDITED) {
+        let answer = source.client.get(&punch_audit(code, start, end)).await?;
+        let answer = answer.rows()?;
+        let history = api::punch_history(code, start, end);
+        let mut entered = source.client.all(&history).await?;
+        entered.retain(|row| punches::entry(row).is_ok_and(|entry| entry == punches::HOURS));
+        for field in ["punchtime", "rnd", "effective"] {
+            let count = audit.entry(field).or_default();
+            let made = made_at(audited(&answer), field).and_then(|mut rows| {
+                rows.extend(entered.iter().cloned());
+                punches::cards(&rows, code, &period, &zone).ok()
+            });
+            let Some(made) = made else {
+                *count.entry("employeesUnreadable").or_default() += 1;
+                continue;
+            };
+            for card in &made {
+                let Some(pages) = whole(card) else {
+                    continue;
+                };
+                let same = hundredths(card) == pages;
+                *count
+                    .entry(if same { "hoursEqual" } else { "hoursDiffer" })
+                    .or_default() += 1;
+            }
+        }
+    }
+    eprintln!("BENCH {}", json!({"audited":audit}));
     Ok(())
 }

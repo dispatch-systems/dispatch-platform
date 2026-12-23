@@ -10,6 +10,7 @@
 pub(crate) mod categories;
 pub(crate) mod daily;
 pub(crate) mod demo;
+pub(crate) mod hub;
 pub(crate) mod huey;
 pub(crate) mod introduced;
 pub(crate) mod pin_city;
@@ -50,13 +51,20 @@ pub(crate) fn dailies() -> impl Iterator<Item = &'static Daily> {
 pub(crate) static PAGES: LazyLock<Vec<Frame>> =
     LazyLock::new(|| GAMES.iter().map(|game| game.page).collect());
 
-/// Remove both the DSP-local guide record and the platform-wide game history.
+/// Deletes a DSP's game history, and has the hub told that the DSP is gone.
+pub(crate) fn forget_dsp(store: &dispatch_core::db::Store, dsp: &str) -> dispatch_core::Result<()> {
+    hub::storage::forget_dsp(store, dsp)?;
+    daily::forget_dsp(store, dsp)
+}
+
+/// Remove the DSP-local guide record, the platform-wide game history and the hub's record.
 pub(crate) fn forget_member(
     store: &dispatch_core::db::Store,
     dsp: &str,
     user: &str,
 ) -> dispatch_core::Result<()> {
     introduced::forget_member(store, dsp, user)?;
+    hub::storage::forget_member(store, dsp, user)?;
     daily::forget_member(store, dsp, user)
 }
 

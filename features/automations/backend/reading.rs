@@ -267,23 +267,13 @@ fn results(
     let Some(sender) = texts::for_dsp(db, dsp)? else {
         return Ok(HashMap::new());
     };
-    let (chat, sms): (Vec<_>, Vec<_>) = asks
+    let keys: Vec<_> = asks
         .iter()
         .filter(|ask| !ask.left_out)
-        .partition(|ask| ask.channel == "slack");
-    let keys = |rows: Vec<&storage::Ask>| {
-        rows.into_iter()
-            .map(|ask| ask.key.clone())
-            .collect::<Vec<_>>()
-    };
-    let mut outcomes = HashMap::new();
-    if !sms.is_empty() {
-        outcomes.extend(sender.outcomes(db, dsp, automation, &keys(sms))?);
-    }
-    if !chat.is_empty() {
-        outcomes.extend(sender.chat_outcomes(db, dsp, automation, &keys(chat))?);
-    }
-    Ok(outcomes)
+        .map(|ask| ask.key.clone())
+        .collect();
+    let outcomes = sender.outcomes(db, dsp, automation, &keys)?;
+    Ok(outcomes.into_iter().collect())
 }
 
 /// Whether a text is still to go.

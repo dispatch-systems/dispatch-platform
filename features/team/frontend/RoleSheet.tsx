@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { type DspView, type Permission, type Role } from '../../../core/accounts/api/index.js';
-import { Modal, SaveChangesDialog } from '../../../core/shell/frontend/ui/index.js';
+import { Modal } from '../../../core/shell/frontend/ui/index.js';
 import {
   can,
   allPermissions,
@@ -11,6 +11,7 @@ import {
   visiblePermissions,
 } from '../../../core/shell/frontend/runtime/permissions.js';
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
+import { useSaveChanges } from '../../../core/shell/frontend/runtime/useSaveChanges.js';
 import { saveTeamRole } from '../api/client.js';
 
 export function RoleSheet({
@@ -29,12 +30,9 @@ export function RoleSheet({
   const shown = visiblePermissions(view, role?.permissions ?? []);
   const groups = visiblePermissionGroups(view);
   const [chosen, setChosen] = useState<Permission[]>(shown);
-  const [confirming, setConfirming] = useState(false);
   const ordered = (permissions: Permission[]) =>
     allPermissions.filter((p) => permissions.includes(p));
   const dirty = name !== (role?.name ?? '') || ordered(chosen).join() !== ordered(shown).join();
-  // Edits leave only through Save or Discard; closing the tab drops them silently.
-  const leave = () => (dirty ? setConfirming(true) : close());
   // What a chosen permission includes can't be taken away on its own.
   const includer = (permission: Permission) =>
     allPermissions.find((p) => chosen.includes(p) && implied[p]?.includes(permission));
@@ -50,6 +48,17 @@ export function RoleSheet({
     },
     { success: role ? 'Role updated' : 'Role created' },
   );
+  // Edits leave only through Save or Discard; closing the tab drops them silently.
+  const { leave, asking } = useSaveChanges({
+    sentence: 'This role has unsaved changes.',
+    dirty,
+    saveable: !save.busy && Boolean(name.trim()),
+    // Saved, it closes itself, before the team is read again, so leaving goes no further.
+    save: async () => {
+      await save.run();
+      return false;
+    },
+  });
   function toggle(permission: Permission, on: boolean) {
     setChosen((current) => {
       const next = current.filter((p) => p !== permission);
@@ -59,7 +68,11 @@ export function RoleSheet({
     });
   }
   return (
-    <Modal variant="sheet" title={role ? `Edit ${role.name}` : 'Create role'} onClose={leave}>
+    <Modal
+      variant="sheet"
+      title={role ? `Edit ${role.name}` : 'Create role'}
+      onClose={() => leave(close)}
+    >
       <form
         className="role-form"
         onSubmit={(event) => {
@@ -105,22 +118,13 @@ export function RoleSheet({
           </fieldset>
         ))}
         <div className="form-actions">
-          <button type="button" onClick={leave}>
+          <button type="button" onClick={() => leave(close)}>
             Cancel
           </button>
           <button className="primary">{role ? 'Save role' : 'Create role'}</button>
         </div>
       </form>
-      {confirming && (
-        <SaveChangesDialog
-          saveable={!save.busy && Boolean(name.trim())}
-          discard={close}
-          save={save.run}
-          stay={() => setConfirming(false)}
-        >
-          This role has unsaved changes.
-        </SaveChangesDialog>
-      )}
+      {asking}
     </Modal>
   );
 }

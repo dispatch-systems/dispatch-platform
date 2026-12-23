@@ -1,9 +1,12 @@
 //! Games's endpoints, each registered with its path and access. The server checks the
 //! session and the permission before a handler runs.
-use super::types::{Game, GamesLibrary, Introduction};
+use super::types::{Game, GamesLibrary, HubTicket, Introduction};
 use crate::backend::{
-    DOMAIN, GAMES, PAGES, categories, daily, huey, introduced::IntroducedStore, pin_city, slice,
-    vault, wordy,
+    DOMAIN, GAMES, PAGES, categories, daily,
+    hub::{self, Hub},
+    huey,
+    introduced::IntroducedStore,
+    pin_city, slice, vault, wordy,
 };
 use dispatch_core::{
     Error, Result,
@@ -12,7 +15,9 @@ use dispatch_core::{
     foundation::validate as v,
     server::http::{
         input::{Input, Reply},
-        route::{Dsp, Member, Route, frames, read, write},
+        route::{
+            Dsp, Grant, Member, PlatformOwner, Route, async_get, async_post, frames, read, write,
+        },
     },
 };
 
@@ -97,6 +102,32 @@ pub fn routes() -> Vec<Route> {
             Reply::of(&pin_city::board(db, c, None)?)
         }),
         write("/api/dsp/games/pin-city/pin", PLAY, place_pin).changes(DOMAIN),
+        async_get(
+            "/api/dsp/games/today",
+            PLAY,
+            async |state, input, access| {
+                let hub = Hub::required(&state.config)?;
+                let asking = move |db: &Store| access.authorize(db, &input);
+                Reply::of(&hub::today::member(&state, &hub, asking).await?)
+            },
+        ),
+        async_post(
+            "/api/dsp/games/ticket",
+            PLAY,
+            async |state, input, access| {
+                let hub = Hub::required(&state.config)?;
+                let asking = move |db: &Store| access.authorize(db, &input);
+                Reply::of(&HubTicket {
+                    ticket: hub::tickets::member(&state, &hub, asking).await?,
+                })
+            },
+        ),
+        read("/api/platform/games/ticket", PlatformOwner, |db, _, _| {
+            Reply::of(&HubTicket {
+                ticket: hub::tickets::admin(&Hub::required(&db.config)?)?,
+            })
+        })
+        .post(),
     ]
 }
 

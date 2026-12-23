@@ -237,6 +237,37 @@ test('with its phone and no Slack, Communications opens on Recents, where its te
   );
 });
 
+test('quick replies left unsaved ask before Settings moves on: saved, they are kept; discarded, they are gone', async ({
+  page,
+}) => {
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page
+    .getByRole('navigation', { name: 'Primary navigation' })
+    .getByRole('button', { name: 'Settings', exact: true })
+    .click();
+  const settings = page.getByRole('navigation', { name: 'Settings', exact: true });
+  const own = settings.getByRole('link', { name: 'Dispatch Phone', exact: true });
+  const other = settings.getByRole('link', { name: 'Display', exact: true });
+  const section = page.getByRole('region', { name: 'Quick replies', exact: true });
+  const added = section.getByRole('textbox').last();
+  const asking = page.getByRole('dialog', { name: 'Save changes?' });
+  await own.click();
+  await section.getByRole('button', { name: 'Add reply' }).click();
+  await added.fill('On my way');
+  await other.click();
+  await asking.getByRole('button', { name: 'Save changes' }).click();
+  await expect(section).toHaveCount(0);
+  await own.click();
+  await expect(added).toHaveValue('On my way');
+  await added.fill('Not kept');
+  await other.click();
+  await asking.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(section).toHaveCount(0);
+  await own.click();
+  await expect(added).toHaveValue('On my way');
+});
+
 test('Today’s Routes reads before it says No routes, a read that fails says so in Today’s Routes alone, and offline it waits to read', async ({
   page,
 }) => {

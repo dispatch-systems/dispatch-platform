@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { DataState, ErrorBox, Modal } from '../../../../core/shell/frontend/ui/index.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
+import { useUnsavedEdits } from '../../../../core/shell/frontend/runtime/useUnsavedEdits.js';
 import type {
   CategoryInput,
   ConductCategory,
@@ -14,7 +15,6 @@ import {
   useCategoryImpact,
 } from '../../api/client.js';
 import { stepDown, tierShort, tiers } from '../tiers.js';
-import { useSaveChanges } from '../useSaveChanges.js';
 import { StepDown, stepDownReady, usualStepDown } from './StepDown.js';
 
 const fresh = (): CategoryInput => ({
@@ -84,8 +84,9 @@ export function CategoryDialog({
     [input.name, input.statement, input.prior, input.plan].every((text) => text.trim()) &&
     stepDownReady(input.stepDown) &&
     (!policyChanged || Boolean(impact.data));
-  const { leave, asking } = useSaveChanges({
-    what: 'This category',
+  const { leave, asking } = useUnsavedEdits({
+    sentence: 'This category has unsaved changes.',
+    asksOnce: true,
     busy: save.busy || retire.busy,
     dirty: JSON.stringify(input) !== JSON.stringify(start),
     saveable: ready,

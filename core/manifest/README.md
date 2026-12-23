@@ -66,7 +66,7 @@ Every field of `Feature`, as `feature.rs` fills it.
 | `exposes`                  | `exposes`         | What it offers every other feature, each through a contract; one feature at most offers each.                                                |
 | `on`                       | `events`          | What it does when something happens for a DSP: a collection succeeding, the DSP's people changing, or another feature's event.               |
 | `deleting`                 | `deleting`        | What it lets go of outside a DSP's folder as the DSP is deleted, its connections and memory included, or as one of its people's accounts is. |
-| `page_sources`             | `page_sources`    | The outside addresses its pages show images from or call, which the dashboard's Content-Security-Policy allows beside its own.               |
+| `page_sources`             | `page_sources`    | The outside addresses its pages show images from, call or frame, which the Content-Security-Policy allows: fixed, or set in its `env`.       |
 | `preferences`              | `preferences`     | What each member arranges for themselves in a DSP, kept a revision at a time, as the order of its sidebar: each value's shape and upgrades.  |
 
 `collectors.rs` holds what a collector declares instead, `Collector`, and `agents.rs` the one

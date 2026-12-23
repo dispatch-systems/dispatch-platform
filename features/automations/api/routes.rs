@@ -5,6 +5,7 @@ use crate::backend::{
     storage::{Automation, AutomationsStore, Written},
     templates::{MOST_MESSAGE, minutes, template},
 };
+use dispatch_communications_contract::{self as texts, ChatAsked, Request};
 use dispatch_core::{
     Result,
     db::{Store, now},
@@ -233,7 +234,7 @@ fn test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
             "invalid_input",
             400,
         )?;
-        let sender = dispatch_communications_contract::for_dsp(db, c.dsp_id())?
+        let sender = texts::for_dsp(db, c.dsp_id())?
             .ok_or_else(|| dispatch_core::Error::new("automations_phone_off", 409))?;
         ensure(sender.may_chat(c), "automations_test_refused", 403)?;
         ensure(
@@ -244,10 +245,10 @@ fn test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
             "automations_no_workspace",
             409,
         )?;
-        sender.ask_chat(
+        sender.ask(
             db,
             c.dsp_id(),
-            &dispatch_communications_contract::ChatAsked {
+            Request::Slack(ChatAsked {
                 key: &dispatch_core::foundation::crypto::id("test")?,
                 automation: "test",
                 name,
@@ -255,7 +256,7 @@ fn test(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
                 user: to,
                 body: &crate::backend::templates::written(&message, &words),
                 until: now() + runs::TEST_WITHIN_MS,
-            },
+            }),
         )?;
         "Slack"
     } else {

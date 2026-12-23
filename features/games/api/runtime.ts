@@ -5,6 +5,8 @@ import type { Introduction } from './generated/Introduction.js';
 import type { Huey } from './generated/Huey.js';
 import type { Wordy } from './generated/Wordy.js';
 import type { GameLeaderboard } from './generated/GameLeaderboard.js';
+import type { HubTicket } from './generated/HubTicket.js';
+import type { HubToday } from './generated/HubToday.js';
 
 const library = z.object({
   games: z.array(
@@ -91,14 +93,32 @@ const leaderboard = z.object({
   ),
 }) satisfies z.ZodMiniType<GameLeaderboard>;
 
+const hubToday = z.object({
+  games: z.array(
+    z.object({
+      id: text,
+      name: text,
+      color: text,
+      cover: text,
+      progress: count.check(z.lte(100)),
+    }),
+  ),
+  rank: z.nullable(count),
+  of: count,
+}) satisfies z.ZodMiniType<HubToday>;
+const hubTicket = z.object({ ticket: text }) satisfies z.ZodMiniType<HubTicket>;
+
 export const replies: Replies = (route, method) => {
   if (method === 'GET') {
     if (route === '/api/dsp/games') return library;
+    if (route === '/api/dsp/games/today') return hubToday;
     if (route === '/api/dsp/games/huey/today') return huey;
     if (route === '/api/dsp/games/wordy/today') return day;
     if (/^\/api\/dsp\/games\/[^/]+\/leaderboard$/.test(route)) return leaderboard;
   } else {
     if (route === '/api/dsp/games/introduced') return introduction;
+    if (route === '/api/dsp/games/ticket' || route === '/api/platform/games/ticket')
+      return hubTicket;
     if (route === '/api/dsp/games/huey/guess') return huey;
     if (route === '/api/dsp/games/wordy/guess') return day;
   }

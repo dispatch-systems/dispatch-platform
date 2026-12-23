@@ -9,7 +9,10 @@ import { LiveReading } from '../../../core/collection/frontend/live-reading.js';
 import { ApiError } from '../../../core/shell/frontend/runtime/api.js';
 import { useFeedback } from '../../../core/shell/frontend/runtime/feedback.js';
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
-import { useUnsavedEdits } from '../../../core/shell/frontend/runtime/useUnsavedEdits.js';
+import {
+  useTabAsks,
+  useUnsavedEdits,
+} from '../../../core/shell/frontend/runtime/useUnsavedEdits.js';
 import { ConfirmDialog, ErrorBox } from '../../../core/shell/frontend/ui/index.js';
 import { useDraft } from './drafts.js';
 import { sectionElement } from './find.js';
@@ -91,12 +94,14 @@ export function Section({
     },
     { inline: true },
   );
+  const dirty = changed.length > 0;
   const unsaved = useUnsavedEdits({
-    what: section.label,
-    dirty: changed.length > 0,
+    sentence: `${section.label} has unsaved changes.`,
+    dirty,
     saveable: ready && !save.busy,
     save: async () => (await save.run(false)) && stored.current,
   });
+  useTabAsks(dirty);
   const element = sectionElement(section.id, reveal);
   const heading = `${element.id}-heading`;
   const row = (field: SettingsField) => (

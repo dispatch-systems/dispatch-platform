@@ -197,6 +197,7 @@ fn publication_is_atomic_and_keeps_the_last_successful_dataset() {
             "paycom_people_workdays",
             "paycom_people_collected_days",
             "paycom_people_state",
+            "paycom_contacts",
             "settings",
         ]
         .into_iter()
@@ -218,6 +219,7 @@ fn publication_is_atomic_and_keeps_the_last_successful_dataset() {
         .unwrap();
     let mut rejected = data.clone();
     rejected["timecards"][0]["punches"][0]["in"] = json!("07:53");
+    rejected["contacts"] = json!([{"employeeCode":"E001","phone":"555-010-0001","email":""}]);
     assert!(db.publish_timecards(id, &rejected).is_err());
     assert_eq!(snapshot(), original);
     assert_eq!(db.employee_timecard(id, "E001", None).unwrap(), before);

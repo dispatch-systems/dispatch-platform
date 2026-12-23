@@ -1,5 +1,6 @@
 use crate::text_enum;
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 text_enum! {
     #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -41,6 +42,11 @@ pub struct SiteInfo {
     pub dsp: Option<SiteDsp>,
     /// Every DSP's address, with `{code}` where its short code goes.
     pub dsp_address: String,
+    /// The outside addresses this server's settings give its pages, by the id each is declared
+    /// under (`page_sources`): left out where it has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub page_sources: Option<BTreeMap<&'static str, String>>,
 }
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

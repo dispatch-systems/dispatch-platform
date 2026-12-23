@@ -28,10 +28,10 @@ pub(crate) fn slot(
 /// away.
 #[derive(Clone, Copy)]
 pub struct Origins {
-    full: &'static str,
-    closed: &'static str,
-    poisoned: &'static str,
-    key_timeout: &'static str,
+    pub full: &'static str,
+    pub closed: &'static str,
+    pub poisoned: &'static str,
+    pub key_timeout: &'static str,
 }
 impl Origins {
     /// Identical expensive reads, each waiting for the one before to fill the cache.

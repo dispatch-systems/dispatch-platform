@@ -5,12 +5,9 @@ import { ApiError } from '../../../../core/shell/frontend/runtime/api.js';
 import { useFeedback } from '../../../../core/shell/frontend/runtime/feedback.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
 import { useLeaveGuard, type Leave } from '../../../../core/shell/frontend/runtime/leave.js';
+import { useSaveChanges } from '../../../../core/shell/frontend/runtime/useSaveChanges.js';
 import { randomId } from '../../../../core/shell/frontend/lib/random-id.js';
-import {
-  DataState,
-  ErrorBox,
-  SaveChangesDialog,
-} from '../../../../core/shell/frontend/ui/index.js';
+import { DataState, ErrorBox } from '../../../../core/shell/frontend/ui/index.js';
 import './quick-replies-settings.css';
 
 // Settings' Quick replies, on Communications' own page: the DSP's short answers, edited by anyone
@@ -57,11 +54,22 @@ export function QuickRepliesSettings() {
     },
     { inline: true },
   );
-  // Where the page was going when it asked, while it asks.
-  const [moving, setMoving] = useState<() => void>();
+  const { leave, asking } = useSaveChanges({
+    dirty,
+    saveable: !save.busy,
+    save: () => save.run(),
+    above: true,
+  });
   const guard = useRef<Leave | null>(null);
   useEffect(() => {
-    guard.current = (then) => (dirty ? setMoving(() => then) : then());
+    guard.current = (then) => {
+      if (!dirty) return then();
+      // Discarded, the edits go even where another editor then keeps the page.
+      leave(() => {
+        setEdits(undefined);
+        then();
+      });
+    };
   });
   useLeaveGuard(guard);
   return (
@@ -123,26 +131,7 @@ export function QuickRepliesSettings() {
           </form>
         )}
       </DataState>
-      {moving && (
-        <SaveChangesDialog
-          saveable={!save.busy}
-          discard={() => {
-            setMoving(undefined);
-            setEdits(undefined);
-            moving();
-          }}
-          save={async () => {
-            const saved = await save.run();
-            if (saved) {
-              setMoving(undefined);
-              moving();
-            }
-            return saved;
-          }}
-          stay={() => setMoving(undefined)}
-          above
-        />
-      )}
+      {asking}
     </section>
   );
 }

@@ -1,6 +1,6 @@
 //! What Games's endpoints answer with. Each type is written to TypeScript in
 //! `generated/`, which `client.ts` imports.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// `GET /api/dsp/games`: the games, in the library's order.
 #[derive(Clone, Debug, Serialize)]
@@ -348,4 +348,38 @@ pub struct PinCityRound {
     pub pin: [i32; 2],
     pub miles: u32,
     pub points: u8,
+}
+
+/// `POST /api/dsp/games/ticket` and `POST /api/platform/games/ticket`: what signs the member, or
+/// the platform owner, in at the games hub, once and for a minute.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct HubTicket {
+    pub ticket: String,
+}
+
+/// `GET /api/dsp/games/today`: how the member's day at the games hub goes. No games where it has
+/// none for the DSP or doesn't answer.
+#[derive(Clone, Debug, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct HubToday {
+    pub games: Vec<HubGame>,
+    /// The DSP's place among the DSPs today, none without one, and how many have one.
+    pub rank: Option<u32>,
+    pub of: u32,
+}
+
+/// One of the hub's daily games: its color, as `#rrggbb`, its cover, as a `data:` address, and
+/// how much of today's the member has played, in percent.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct HubGame {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    pub cover: String,
+    pub progress: u8,
 }

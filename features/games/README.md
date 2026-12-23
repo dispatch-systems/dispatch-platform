@@ -24,6 +24,9 @@ page.
   it. A removed member's rows go with their account, and a deleted DSP's with the DSP.
 - **Page:** Games, in a DSP's sidebar. `?game=<id>` names the game that is open.
 
+On a server with a games hub (**The hub**), the page is the hub instead, and none of the games
+here is shown.
+
 ## A game
 
 A game is a frame (`core/server/backend/http/frame.rs`): a page of its own, served at the DSP's
@@ -294,3 +297,49 @@ until midnight Pacific.
   same projection, and miles are measured across it.
 - The share card has the puzzle number, scores, streak and how many miles off each pin was. It
   never names a city.
+
+## The hub
+
+The games hub is a site of its own, `dispatch-systems/dispatch-games`, with every DSP's players
+in one place. A server is given one by its environment variables, declared in `env`, a group it
+needs whole: `DISPATCH_DEV_GAMES_HUB_ORIGIN` and `…_GAMES_HUB_SECRET` on Dev and its previews, or
+`DISPATCH_PRODUCTION_…` on Production. The origin is `https://` and a host alone, or off
+Production `http://localhost:<port>`, and the secret is the hub's own `DISPATCH_SECRET`. With only
+one of them, or an origin that isn't one, the server refuses to start. Without them there is no
+hub: its routes answer 404, nothing calls it, and the Games page is this feature's own.
+
+With one:
+
+- **The Games page** is the hub in a frame that fills it (`frontend/hub/`), at the address
+  `?at=/wordy` names, which follows the hub's own steps. `GET /api/site` gives the hub's address,
+  as each address a server's settings give a `page_sources` entry, so the frame starts at once,
+  and the Content-Security-Policy lets the dashboard frame that one address. The two talk by
+  `postMessage`, and only four messages of the hub's are taken (`frontend/hub/messages.ts`): its
+  page is up, it needs a ticket, it takes a step to another of its pages or back to one, and which
+  is up. An address must be a path of its own. The browser's history is the dashboard's alone, as
+  a frame's own steps lead nowhere once it is opened again: each step adds to it, and Back,
+  Forward and links tell the hub which page to show. On a phone, an open game takes the place of
+  the app's bar.
+- **The platform owner's sidebar** has Games too: the hub's administration, in the same frame.
+- **Tickets** (`backend/hub/tickets.rs`) sign a browser in there, once and for a minute:
+  `POST /api/dsp/games/ticket`, behind `games.play`, as the member, and as the hub's
+  administrator for a platform owner who isn't linked to a member there; and
+  `POST /api/platform/games/ticket`, the platform owner's, as its administrator.
+- **`sync`** (`backend/hub/sync.rs`) keeps the hub told how each DSP is. Each minute works out what
+  each DSP that has had Games on would say, its name, code, station, whether Games is on and the
+  members who have opened the hub and still may, and sends it where that differs from what the hub
+  last took, or was taken a day ago. So a message lost, or a hub that was down, needs nothing
+  else. While a DSP is disabled, or its Games are off, nobody may open it, and it names whoever of
+  them is still one of its people. A ticket for someone the hub hasn't been told of tells it
+  first. It is also told every DSP's short code, which nobody can claim there.
+- **The Home widget** `games.today` shows the member's day in each of the hub's daily games and
+  their DSP's place, from `GET /api/dsp/games/today`: the server asks the hub, and keeps its
+  answer, or its not answering, a minute for each member. It isn't offered without a hub.
+
+What a page waits for, the hub has two seconds to answer. A call that keeps failing is logged as
+`games_hub_failed` every ten minutes at most, with the call, the DSP's ID and the status, and
+never with what was said. In the platform's database, `games_hub_dsps` keeps what the hub last
+took of each DSP, a deleted one's until the hub is told it is gone, `games_hub_members` whoever
+opened the hub from each, and `games_hub_codes` the short codes it took.
+
+In fixture mode the hub is never called: the server answers for it, with a made-up day.
