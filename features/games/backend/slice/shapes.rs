@@ -1,7 +1,7 @@
 //! The day's five shapes, drawn at random and the same at every DSP.
-use super::{ROUNDS, cut::Point};
+use super::{ROUNDS, SCORES, cut::Point, daily};
 use dispatch_core::{
-    Error, Result,
+    Result,
     db::{Store, n, s},
     foundation::crypto,
 };
@@ -126,22 +126,12 @@ fn fitted(corners: &[[f64; 2]]) -> Vec<Point> {
 
 /// The day's shapes as they were first drawn, which every later opener gets.
 pub(super) fn puzzle(db: &Store, day: &str) -> Result<Puzzle> {
-    let read = || {
-        db.platform.one(
-            "SELECT number,shapes FROM games_slice_days WHERE day=?",
-            [day],
+    let row = daily::puzzle(&SCORES, db, day, "shapes", || {
+        db.platform.exec(
+            "INSERT INTO games_slice_days (day,shapes) VALUES (?,?) ON CONFLICT(day) DO NOTHING",
+            params![day, serde_json::to_string(&shapes(&crypto::random()?))?],
         )
-    };
-    let row = match read()? {
-        Some(row) => row,
-        None => {
-            db.platform.exec(
-                "INSERT INTO games_slice_days (day,shapes) VALUES (?,?) ON CONFLICT(day) DO NOTHING",
-                params![day, serde_json::to_string(&shapes(&crypto::random()?))?],
-            )?;
-            read()?.ok_or_else(|| Error::new("slice_missing", 500))?
-        }
-    };
+    })?;
     Ok(Puzzle {
         number: n(&row, "number"),
         shapes: serde_json::from_str(s(&row, "shapes"))?,

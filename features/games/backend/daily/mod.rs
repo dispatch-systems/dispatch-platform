@@ -1,7 +1,9 @@
 //! Shared calendar, player identity and standings for daily games.
 mod storage;
-use crate::api::types::{GameLeaderboard, GameRank};
-use dispatch_core::{Error, Result, accounts::Context, db::Store, foundation::clock};
+use crate::api::types::{DailyResult, GameLeaderboard, GameRank};
+use dispatch_core::{Error, Result, accounts::Context, db::Store, ensure, foundation::clock};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use std::collections::HashMap;
 use storage::Ranking;
 pub(crate) use storage::{Daily, DemoDay, Finished, Legacy, Turn, forget_dsp, forget_member};
@@ -54,7 +56,7 @@ fn short_name(c: &Context) -> String {
 /// Keeps the member's turn: `day` as it was `before` it and is `after`, and what the day scores
 /// once it is over. False when the day has moved on since `before`. A platform owner looking into
 /// a DSP plays unranked: their account is none of its people.
-pub(crate) fn keep(
+fn keep(
     game: &Daily,
     db: &Store,
     c: &Context,
@@ -77,6 +79,125 @@ pub(crate) fn keep(
             points,
         },
     )
+}
+
+/// One member's day at a game: read with `read`, given a turn by adding it to `turns`, and saved
+/// with `keep`.
+pub(crate) struct MemberDay<'a> {
+    game: &'static Daily,
+    db: &'a Store,
+    c: &'a Context,
+    pub day: String,
+    /// Their turns so far, as they are kept.
+    pub turns: Vec<String>,
+    /// The turns the day was read with, which a save must still find there.
+    before: Vec<String>,
+}
+
+impl<'a> MemberDay<'a> {
+    pub(crate) fn read(
+        game: &'static Daily,
+        db: &'a Store,
+        c: &'a Context,
+        day: String,
+    ) -> Result<Self> {
+        let before = game.guesses(db, &c.dsp.id, &c.acting.id, &day)?;
+        Ok(Self {
+            game,
+            db,
+            c,
+            day,
+            turns: before.clone(),
+            before,
+        })
+    }
+
+    /// Refuses a turn made on a board that is behind: one `shown` for another day, or not
+    /// `current` with the turns this one has.
+    pub(crate) fn expect(&self, shown: &str, current: bool) -> Result<()> {
+        self.unmoved(self.day == shown && current)
+    }
+
+    /// Saves the turns, and what the day scores once it is over. Refused when the day has moved
+    /// on since it was read.
+    pub(crate) fn keep(&self, points: Option<i64>) -> Result<()> {
+        let (before, after) = (&self.before, &self.turns);
+        let kept = keep(self.game, self.db, self.c, &self.day, before, after, points)?;
+        self.unmoved(kept)
+    }
+
+    fn unmoved(&self, ok: bool) -> Result<()> {
+        ensure(ok, &format!("{}_moved", self.game.name), 409)
+    }
+
+    /// The play of a game that keeps the whole of a day's as one turn.
+    pub(crate) fn play<P: Default + DeserializeOwned>(&self) -> Result<P> {
+        match self.turns.first() {
+            Some(kept) => Ok(serde_json::from_str(kept)?),
+            None => Ok(P::default()),
+        }
+    }
+
+    /// Makes `play` the day's one turn.
+    pub(crate) fn set_play(&mut self, play: &impl Serialize) -> Result<()> {
+        self.turns = vec![serde_json::to_string(play)?];
+        Ok(())
+    }
+
+    /// The member's streak, and their rank among their own DSP's players that day: none while
+    /// their day goes on, or when the leaderboard leaves them out.
+    pub(crate) fn placed(&self) -> Result<DailyResult> {
+        let Self {
+            game, db, c, day, ..
+        } = self;
+        let yesterday = day_before(day)?;
+        let alone = game.ranked(
+            db,
+            &Ranking {
+                days: Some((day, day)),
+                over: true,
+                within: &HashMap::from([(c.dsp.id.clone(), String::new())]),
+                yesterday: &yesterday,
+                listed: 0,
+                dsp: &c.dsp.id,
+                user: &c.acting.id,
+            },
+        )?;
+        if let Some(player) = alone.first() {
+            return Ok(DailyResult {
+                streak: player.streak,
+                rank: Some(player.rank),
+            });
+        }
+        let mine = game.standing(db, &c.dsp.id, &c.acting.id, &yesterday)?;
+        Ok(DailyResult {
+            streak: mine.streak,
+            rank: None,
+        })
+    }
+}
+
+/// What the game gives every DSP on `day`: its number, and the `column` of the game's own. `add`
+/// saves the day's for its first opener, changing nothing when another got there first.
+pub(crate) fn puzzle(
+    game: &Daily,
+    db: &Store,
+    day: &str,
+    column: &str,
+    add: impl FnOnce() -> Result<usize>,
+) -> Result<Value> {
+    let name = game.name;
+    let read = || {
+        db.platform.one(
+            &format!("SELECT number,{column} FROM games_{name}_days WHERE day=?"),
+            [day],
+        )
+    };
+    if let Some(row) = read()? {
+        return Ok(row);
+    }
+    add()?;
+    read()?.ok_or_else(|| Error::new(format!("{name}_missing"), 500))
 }
 
 /// How much of `day`'s game the member has played, in percent: nothing before their first turn,
@@ -166,34 +287,6 @@ pub(crate) fn standings(
         mine: game.standing(db, &c.dsp.id, &c.acting.id, &yesterday)?,
         rows,
     })
-}
-
-/// The member's streak, and their rank among their own DSP's players on `day`: none while
-/// their day goes on, or when the leaderboard leaves them out.
-pub(crate) fn placed(
-    game: &Daily,
-    db: &Store,
-    c: &Context,
-    day: &str,
-) -> Result<(i64, Option<i64>)> {
-    let yesterday = day_before(day)?;
-    let alone = game.ranked(
-        db,
-        &Ranking {
-            days: Some((day, day)),
-            over: true,
-            within: &HashMap::from([(c.dsp.id.clone(), String::new())]),
-            yesterday: &yesterday,
-            listed: 0,
-            dsp: &c.dsp.id,
-            user: &c.acting.id,
-        },
-    )?;
-    if let Some(player) = alone.first() {
-        return Ok((player.streak, Some(player.rank)));
-    }
-    let mine = game.standing(db, &c.dsp.id, &c.acting.id, &yesterday)?;
-    Ok((mine.streak, None))
 }
 
 #[cfg(test)]

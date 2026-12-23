@@ -1,7 +1,7 @@
 import { Trophy } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type { Huey } from '../../../api/generated/Huey.js';
-import type { HueyResult } from '../../../api/generated/HueyResult.js';
+import type { DailyResult } from '../../../api/generated/DailyResult.js';
 import type { GameServer } from '../../game/index.js';
 import { Summary } from '../../game/Rounds.js';
 import type { RoundScores } from '../../game/scores.js';
@@ -9,7 +9,7 @@ import './results.css';
 
 type Props = {
   day: Huey;
-  result: HueyResult;
+  result: DailyResult;
   server: GameServer;
   reportButton: (turn: number) => ReactNode;
 };

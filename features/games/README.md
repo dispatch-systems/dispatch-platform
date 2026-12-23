@@ -69,7 +69,9 @@ standings, demo players, and the removal of a member's plays with their account.
   `games_<name>_players`, with the columns `migrations/platform/0008_pin_city.sql` gives them, and
   `games_<name>_days` for what every DSP is given that day.
 - **`GET today`,** which the Games page asks for as it opens the game, before the game itself does.
-- **Its turns,** each kept with `daily::keep`, which refuses one made on a board that is behind.
+- **Its puzzle,** read with `daily::puzzle`, which saves the day's for its first opener.
+- **Its turns,** each kept through `daily::MemberDay`, which refuses one made on a board that is
+  behind.
 
 A game of five rounds of up to 100 points has more made: `useRounds`, `Rounds.tsx` and
 `scores.ts` in `frontend/game/`.

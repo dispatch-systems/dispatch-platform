@@ -4,11 +4,11 @@ mod shapes;
 
 use super::{
     Game,
-    daily::{self, Daily, DemoDay, Finished, today},
+    daily::{self, Daily, DemoDay, Finished, MemberDay, today},
 };
-use crate::api::types::{Slice, SliceResult, SliceRound};
+use crate::api::types::{Slice, SliceRound};
 use cut::{Line, Point};
-use dispatch_core::{Error, Result, accounts::Context, db::Store, ensure, server::http::Frame};
+use dispatch_core::{Error, Result, accounts::Context, db::Store, server::http::Frame};
 use shapes::puzzle;
 use std::f64::consts::TAU;
 
@@ -51,34 +51,23 @@ fn total(rounds: &[SliceRound]) -> i64 {
 pub(crate) fn board(db: &Store, c: &Context, made: Option<(&str, usize, Line)>) -> Result<Slice> {
     let day = today()?;
     let puzzle = puzzle(db, &day)?;
-    let before = SCORES.guesses(db, &c.dsp.id, &c.acting.id, &day)?;
+    let mut mine = MemberDay::read(&SCORES, db, c, day)?;
     let mut rounds = Vec::with_capacity(ROUNDS);
-    for (turn, line) in before.iter().enumerate() {
+    for (turn, line) in mine.turns.iter().enumerate() {
         rounds.push(round(&puzzle.shapes, turn, serde_json::from_str(line)?)?);
     }
     if let Some((shown, turn, line)) = made {
-        ensure(
-            day == shown && turn == before.len() && turn < ROUNDS,
-            "slice_moved",
-            409,
-        )?;
+        mine.expect(shown, turn == mine.turns.len() && turn < ROUNDS)?;
         rounds.push(round(&puzzle.shapes, turn, line)?);
-        let mut after = before.clone();
-        after.push(serde_json::to_string(&line)?);
-        let points = (rounds.len() == ROUNDS).then(|| total(&rounds));
-        let kept = daily::keep(&SCORES, db, c, &day, &before, &after, points)?;
-        ensure(kept, "slice_moved", 409)?;
+        mine.turns.push(serde_json::to_string(&line)?);
+        mine.keep((rounds.len() == ROUNDS).then(|| total(&rounds)))?;
     }
-    let result = if rounds.len() == ROUNDS {
-        let (streak, rank) = daily::placed(&SCORES, db, c, &day)?;
-        Some(SliceResult { streak, rank })
-    } else {
-        None
-    };
+    let over = rounds.len() == ROUNDS;
+    let result = over.then(|| mine.placed()).transpose()?;
     Ok(Slice {
         number: puzzle.number,
-        resets_at: daily::resets_at(&day)?,
-        day,
+        resets_at: daily::resets_at(&mine.day)?,
+        day: mine.day,
         shape: puzzle.shapes.into_iter().nth(rounds.len()),
         rounds,
         result,

@@ -5,10 +5,10 @@ mod backend;
 
 /// What its API answers with, which the app writes to TypeScript.
 pub use api::types::{
-    Categories, CategoryGroup, CategoryResult, CategoryStats, Game, GameLeaderboard, GameRank,
-    GameStanding, GamesLibrary, HubGame, HubTicket, HubToday, Huey, HueyResult, HueyRound,
-    Introduction, PinCity, PinCityResult, PinCityRound, Slice, SliceResult, SliceRound, Vault,
-    VaultGuess, VaultStats, Wordy, WordyGuess, WordyMark, WordyOutcome, WordyResult,
+    Categories, CategoryGroup, CategoryResult, CategoryStats, DailyResult, Game, GameLeaderboard,
+    GameRank, GameStanding, GamesLibrary, HubGame, HubTicket, HubToday, Huey, HueyRound,
+    Introduction, PinCity, PinCityRound, Slice, SliceRound, Vault, VaultGuess, VaultStats, Wordy,
+    WordyGuess, WordyMark, WordyOutcome, WordyResult,
 };
 pub use backend::DOMAIN;
 
@@ -154,15 +154,13 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         CategoryGroup,
         CategoryResult,
         CategoryStats,
+        DailyResult,
         Introduction,
         Huey,
-        HueyResult,
         HueyRound,
         PinCity,
-        PinCityResult,
         PinCityRound,
         Slice,
-        SliceResult,
         SliceRound,
         Vault,
         VaultGuess,

@@ -6,9 +6,9 @@ pub(crate) mod storage;
 
 use super::{
     Game,
-    daily::{self, Daily, DemoDay, Finished, Legacy, today},
+    daily::{self, Daily, DemoDay, Finished, Legacy, MemberDay, today},
 };
-use crate::api::types::{Wordy, WordyGuess, WordyMark, WordyOutcome, WordyResult};
+use crate::api::types::{DailyResult, Wordy, WordyGuess, WordyMark, WordyOutcome, WordyResult};
 use dispatch_core::{
     Code, Error, Result,
     accounts::Context,
@@ -158,14 +158,17 @@ pub(crate) fn day(db: &Store, c: &Context) -> Result<Wordy> {
 
 /// The member's `day` so far.
 fn on(db: &Store, c: &Context, day: String) -> Result<Wordy> {
-    let guessed = SCORES.guesses(db, &c.dsp.id, &c.acting.id, &day)?;
-    with_result(db, c, played(db, day, guessed)?)
+    so_far(db, &MemberDay::read(&SCORES, db, c, day)?)
+}
+
+fn so_far(db: &Store, mine: &MemberDay<'_>) -> Result<Wordy> {
+    with_result(mine, played(db, mine.day.clone(), mine.turns.clone())?)
 }
 
 /// Use the same standings and tie rules as Today / My DSP, after a final turn is saved.
-fn with_result(db: &Store, c: &Context, mut board: Wordy) -> Result<Wordy> {
+fn with_result(mine: &MemberDay<'_>, mut board: Wordy) -> Result<Wordy> {
     if board.outcome != WordyOutcome::Playing {
-        let (streak, rank) = daily::placed(&SCORES, db, c, &board.day)?;
+        let DailyResult { streak, rank } = mine.placed()?;
         board.result = Some(WordyResult {
             points: if board.outcome == WordyOutcome::Solved {
                 points(board.guesses.len())
@@ -205,27 +208,20 @@ fn play(
 ) -> Result<Wordy> {
     let word = word.to_ascii_lowercase();
     ensure(WORDS.contains(word.as_str()), "not_a_word", 422)?;
-    let so_far = on(db, c, day)?;
-    if so_far.outcome != WordyOutcome::Playing {
+    let mut mine = MemberDay::read(&SCORES, db, c, day)?;
+    if so_far(db, &mine)?.outcome != WordyOutcome::Playing {
         return Err(Error::new("wordy_over", 409));
     }
-    ensure(
-        so_far.day == shown && so_far.guesses.len() == turn,
-        "wordy_moved",
-        409,
-    )?;
-    let before: Vec<String> = so_far.guesses.into_iter().map(|guess| guess.word).collect();
-    let mut after = before.clone();
-    after.push(word);
-    let now = played(db, so_far.day, after.clone())?;
+    mine.expect(shown, turn == mine.turns.len())?;
+    mine.turns.push(word);
+    let now = played(db, mine.day.clone(), mine.turns.clone())?;
     let points = match now.outcome {
         WordyOutcome::Playing => None,
-        WordyOutcome::Solved => Some(points(after.len())),
+        WordyOutcome::Solved => Some(points(mine.turns.len())),
         WordyOutcome::Missed => Some(0),
     };
-    let kept = daily::keep(&SCORES, db, c, &now.day, &before, &after, points)?;
-    ensure(kept, "wordy_moved", 409)?;
-    with_result(db, c, now)
+    mine.keep(points)?;
+    with_result(&mine, now)
 }
 
 /// A demo player's guesses, each before the last a word that isn't the day's: which, nobody sees.

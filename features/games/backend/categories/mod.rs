@@ -4,9 +4,9 @@ mod puzzle;
 
 use super::{
     Game,
-    daily::{self, Daily, DemoDay, Finished, day_before, today},
+    daily::{self, Daily, DemoDay, Finished, MemberDay, day_before, today},
 };
-use crate::api::types::{Categories, CategoryGroup, CategoryResult, CategoryStats};
+use crate::api::types::{Categories, CategoryGroup, CategoryResult, CategoryStats, DailyResult};
 use dispatch_core::{
     Error, Result,
     accounts::Context,
@@ -117,27 +117,17 @@ pub fn board(
 ) -> Result<Categories> {
     let day = today()?;
     let puzzle = puzzle(db, &day)?;
-    let (dsp, user) = (&c.dsp.id, &c.acting.id);
-    let before = SCORES.guesses(db, dsp, user, &day)?;
-    let mut play: Play = match before.first() {
-        Some(raw) => serde_json::from_str(raw)?,
-        None => Play::default(),
-    };
+    let mut mine = MemberDay::read(&SCORES, db, c, day)?;
+    let mut play: Play = mine.play()?;
     if let Some((shown, turn, tiles)) = action {
-        ensure(
-            day == shown && turn == play.guesses.len() && play.points().is_none(),
-            "categories_moved",
-            409,
-        )?;
+        mine.expect(shown, turn == play.guesses.len() && play.points().is_none())?;
         ensure(tiles.iter().all(|&t| t < 16), "invalid_tiles", 422)?;
         play.guess(tiles.map(|i| puzzle.order[i]))?;
-        let after = [serde_json::to_string(&play)?];
-        let points = play.points().map(|p| p as i64);
-        let kept = daily::keep(&SCORES, db, c, &day, &before, &after, points)?;
-        ensure(kept, "categories_moved", 409)?;
+        mine.set_play(&play)?;
+        mine.keep(play.points().map(|p| p as i64))?;
     }
     let result = if let Some(points) = play.points() {
-        let (streak, rank) = daily::placed(&SCORES, db, c, &day)?;
+        let DailyResult { streak, rank } = mine.placed()?;
         Some(CategoryResult {
             points,
             streak,
@@ -156,8 +146,8 @@ pub fn board(
         shown.extend((0..4).filter(|l| !play.solved.contains(l)));
     }
     Ok(Categories {
-        resets_at: daily::resets_at(&day)?,
-        day,
+        resets_at: daily::resets_at(&mine.day)?,
+        day: mine.day,
         number: puzzle.number,
         tiles: puzzle
             .order

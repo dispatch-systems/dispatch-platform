@@ -1,7 +1,7 @@
 //! The cities, where each is on the map, and the day's five, the same at every DSP.
-use super::ROUNDS;
+use super::{ROUNDS, SCORES, daily};
 use dispatch_core::{
-    Error, Result,
+    Result,
     db::{Store, n, s},
 };
 use rusqlite::params;
@@ -79,29 +79,19 @@ pub(super) fn every() -> Vec<City> {
 /// The day's cities, chosen for its first opener among those asked for least, so none comes
 /// back until every other has been.
 pub(super) fn puzzle(db: &Store, day: &str) -> Result<Puzzle> {
-    let read = || {
-        db.platform.one(
-            "SELECT number, cities FROM games_pin_city_days WHERE day=?",
-            [day],
+    let row = daily::puzzle(&SCORES, db, day, "cities", || {
+        // Chosen inside the insert: first visits at once agree on one day's cities.
+        db.platform.exec(
+            "INSERT OR IGNORE INTO games_pin_city_days(day,cities)
+             SELECT ?1, json_group_array(json(city)) FROM (
+               SELECT pool.value AS city FROM json_each(?2) pool LEFT JOIN (
+                 SELECT city.value->>'name' AS name, city.value->>'state' AS state
+                 FROM games_pin_city_days, json_each(cities) city
+               ) used ON used.name=pool.value->>'name' AND used.state=pool.value->>'state'
+               GROUP BY pool.key ORDER BY count(used.name), random() LIMIT ?3)",
+            params![day, serde_json::to_string(&every())?, ROUNDS as i64],
         )
-    };
-    let row = match read()? {
-        Some(row) => row,
-        None => {
-            // Chosen inside the insert: first visits at once agree on one day's cities.
-            db.platform.exec(
-                "INSERT OR IGNORE INTO games_pin_city_days(day,cities)
-                 SELECT ?1, json_group_array(json(city)) FROM (
-                   SELECT pool.value AS city FROM json_each(?2) pool LEFT JOIN (
-                     SELECT city.value->>'name' AS name, city.value->>'state' AS state
-                     FROM games_pin_city_days, json_each(cities) city
-                   ) used ON used.name=pool.value->>'name' AND used.state=pool.value->>'state'
-                   GROUP BY pool.key ORDER BY count(used.name), random() LIMIT ?3)",
-                params![day, serde_json::to_string(&every())?, ROUNDS as i64],
-            )?;
-            read()?.ok_or_else(|| Error::new("pin_city_missing", 500))?
-        }
-    };
+    })?;
     Ok(Puzzle {
         number: n(&row, "number"),
         cities: serde_json::from_str(s(&row, "cities"))?,

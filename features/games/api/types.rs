@@ -163,16 +163,18 @@ pub struct Huey {
     pub number: i64,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub resets_at: i64,
-    pub result: Option<HueyResult>,
+    pub result: Option<DailyResult>,
     pub day: String,
     pub name: Option<String>,
     pub rounds: Vec<HueyRound>,
 }
 
+/// A member's finished day: the streak it makes, and its rank today in the player's
+/// own DSP, absent for an unranked visit.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
-pub struct HueyResult {
+pub struct DailyResult {
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub streak: i64,
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
@@ -303,7 +305,7 @@ pub struct Slice {
     /// The corners of the shape to cut next, in a square 4000 across. None once all are cut.
     pub shape: Option<Vec<[i32; 2]>>,
     pub rounds: Vec<SliceRound>,
-    pub result: Option<SliceResult>,
+    pub result: Option<DailyResult>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -314,16 +316,6 @@ pub struct SliceRound {
     /// Two places the cut runs through, and on past.
     pub line: [[i32; 2]; 2],
     pub points: u8,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
-pub struct SliceResult {
-    #[cfg_attr(feature = "ts", ts(type = "number"))]
-    pub streak: i64,
-    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
-    pub rank: Option<i64>,
 }
 
 /// The member's five pins so far, and the city to find next.
@@ -342,7 +334,7 @@ pub struct PinCity {
     /// pinned.
     pub ask: Option<String>,
     pub rounds: Vec<PinCityRound>,
-    pub result: Option<PinCityResult>,
+    pub result: Option<DailyResult>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -356,16 +348,6 @@ pub struct PinCityRound {
     pub pin: [i32; 2],
     pub miles: u32,
     pub points: u8,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
-pub struct PinCityResult {
-    #[cfg_attr(feature = "ts", ts(type = "number"))]
-    pub streak: i64,
-    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
-    pub rank: Option<i64>,
 }
 
 /// `POST /api/dsp/games/ticket` and `POST /api/platform/games/ticket`: what signs the member, or
