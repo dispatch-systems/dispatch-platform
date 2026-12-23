@@ -183,7 +183,8 @@ fn a_day_shows_how_far_it_has_gone_however_its_game_keeps_it() {
 #[test]
 fn of_two_turns_made_on_the_same_board_only_the_first_is_kept() {
     let (_root, db, c) = crate::backend::fixture::ready();
-    let read = || MemberDay::read(&huey::SCORES, &db, &c, today().unwrap()).unwrap();
+    let day = today().unwrap();
+    let read = || MemberDay::read(&huey::SCORES, &db, &c, day.clone()).unwrap();
     let (mut first, mut second) = (read(), read());
     first.turns.push("123456".to_owned());
     second.turns.push("ABCDEF".to_owned());
