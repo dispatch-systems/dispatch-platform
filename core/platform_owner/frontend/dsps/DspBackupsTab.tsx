@@ -21,6 +21,7 @@ import { BackupRuleEditor } from './BackupRuleEditor.js';
 import { finished, newRule, ruleText, until, when, type Draft } from './backupRules.js';
 import { ApiError, errorLabel } from '../../../shell/frontend/runtime/api.js';
 import { useAction } from '../../../shell/frontend/runtime/useAction.js';
+import { useUnsavedEdits } from '../../../shell/frontend/runtime/useUnsavedEdits.js';
 import { randomId } from '../../../shell/frontend/lib/random-id.js';
 import { timezoneName } from '../../../shell/frontend/lib/format.js';
 import { Empty, ErrorBox } from '../../../shell/frontend/ui/index.js';
@@ -117,6 +118,12 @@ function Backups({
     },
     { success: 'Schedule saved', inline: true },
   );
+  const { asking } = useUnsavedEdits({
+    sentence: `${dsp.name}’s schedule has unsaved changes.`,
+    dirty,
+    saveable: whole && !saving.busy && !stale,
+    save: () => saving.run(),
+  });
   // Neither changes the rules: edits carry on against the schedule they were read from. The
   // switch shows as turned at once and saves behind it, nothing else held back; turns made while
   // it saves are sent after it, the last one winning, and it shows as turned until the schedule
@@ -380,6 +387,7 @@ function Backups({
           <Empty title="No backups yet" />
         )}
       </div>
+      {asking}
     </section>
   );
 }

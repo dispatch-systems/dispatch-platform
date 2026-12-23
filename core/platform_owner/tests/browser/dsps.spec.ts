@@ -97,3 +97,64 @@ test('a backup schedule switch turns at once and leaves the tab as it was while 
   await tab.click();
   await expect(on).toBeChecked({ checked: !was });
 });
+
+test('unsaved edits of a DSP’s backup schedule are asked about, however its tab is left', async ({
+  page,
+}) => {
+  await login(page);
+  const table = page.getByRole('region', { name: 'DSPs', exact: true });
+  await table.getByRole('button', { name: /Northline Logistics/ }).click();
+  const northline = page.getByRole('region', { name: 'Northline Logistics', exact: true });
+  const summit = page.getByRole('region', { name: 'Summit Delivery', exact: true });
+  await northline.getByRole('tab', { name: 'Backups', exact: true }).click();
+  const at = page.url();
+  const ask = page.getByRole('dialog', { name: 'Save changes?' });
+  const discard = ask.getByRole('button', { name: 'Discard changes' });
+  const edit = (pane = northline) => pane.getByRole('button', { name: 'Add rule' }).click();
+  const deletes = northline.getByRole('button', { name: 'Delete rule' });
+
+  // Another tab: the edits stay while it asks, and Escape doesn't get past the question.
+  await expect(deletes).toHaveCount(1);
+  await edit();
+  await northline.getByRole('tab', { name: 'Features', exact: true }).click();
+  await expect(ask).toContainText('Northline Logistics’s schedule has unsaved changes.');
+  await page.keyboard.press('Escape');
+  await expect(ask).toBeVisible();
+  await expect(deletes).toHaveCount(2);
+  await discard.click();
+  await expect(northline.getByRole('tab', { name: 'Features', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await northline.getByRole('tab', { name: 'Backups', exact: true }).click();
+  await expect(deletes).toHaveCount(1);
+
+  // Another DSP, the address staying put meanwhile; then the browser's Back from it.
+  await edit();
+  await northline.getByRole('button', { name: 'Switch DSP', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: 'Switch DSP' })
+    .getByRole('button', { name: /Summit Delivery/ })
+    .click();
+  await expect(ask).toBeVisible();
+  await expect(page).toHaveURL(at);
+  await discard.click();
+  await expect(summit).toBeVisible();
+  await edit(summit);
+  await page.goBack();
+  await expect(ask).toBeVisible();
+  await discard.click();
+  await expect(northline).toBeVisible();
+
+  // All DSPs, once its edits are saved.
+  await edit();
+  await northline.getByLabel('Time 1').fill('06:00');
+  await northline.getByRole('button', { name: 'All DSPs', exact: true }).click();
+  await expect(ask).toBeVisible();
+  await expect(page).toHaveURL(at);
+  await ask.getByRole('button', { name: 'Save changes' }).click();
+  await expect(table).toBeVisible();
+  await expect(ask).toHaveCount(0);
+  await table.getByRole('button', { name: /Northline Logistics/ }).click();
+  await expect(deletes).toHaveCount(2);
+});
