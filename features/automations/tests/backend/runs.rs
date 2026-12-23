@@ -635,5 +635,6 @@ async fn slack_first_only_falls_back_for_an_unmatched_driver_and_respects_a_pinn
         .await
         .unwrap();
     let (_, kept) = ran(&state, &dsp, &automation.id).await.unwrap();
-    assert!(kept.iter().all(|t| t.channel == Channel::Sms));
+    let channels: Vec<_> = kept.iter().map(|t| t.channel).collect();
+    assert_eq!(channels, [Channel::Sms; 3]);
 }
