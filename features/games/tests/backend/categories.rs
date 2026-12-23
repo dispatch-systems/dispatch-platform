@@ -101,7 +101,10 @@ fn a_miss_completes_the_day_and_scores_its_solved_groups() {
             send(level, [0, 1, 2, 3].map(|i| level as u8 * 4 + i));
         }
         for miss in 0..4 {
-            let next = send(solved + miss, [8, 9 + miss as u8 % 2, 12, 13 + miss as u8 / 2]);
+            let next = send(
+                solved + miss,
+                [8, 9 + miss as u8 % 2, 12, 13 + miss as u8 / 2],
+            );
             assert!(!next.one_away);
             if miss < 3 {
                 assert!(next.result.is_none() && next.groups.len() == solved);
