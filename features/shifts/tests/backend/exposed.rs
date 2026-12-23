@@ -97,8 +97,9 @@ fn a_driver_amazon_marks_unavailable_is_off_however_it_assigns_them() {
     };
     wednesday("driver-1", "PRIMARY", "UNAVAILABLE");
     wednesday("driver-4", "TIMEOFF", "UNAVAILABLE");
-    // A type Amazon adds later isn't taken for work.
+    // A type Amazon adds later is neither work nor off.
     wednesday("driver-5", "PRIMARY", "TRAINING");
+    wednesday("driver-2", "TIMEOFF", "TRAINING");
     db.publish_shifts(&dsp, "job-1", &read).unwrap();
     let day = dispatch_shifts_contract::for_dsp(&db, &dsp)
         .unwrap()
@@ -111,10 +112,6 @@ fn a_driver_amazon_marks_unavailable_is_off_however_it_assigns_them() {
             .iter()
             .map(|shift| (shift.driver_id.as_str(), shift.kind))
             .collect::<Vec<_>>(),
-        [
-            ("driver-2", Kind::Working),
-            ("driver-1", Kind::Off),
-            ("driver-4", Kind::Off),
-        ]
+        [("driver-1", Kind::Off), ("driver-4", Kind::Off)]
     );
 }

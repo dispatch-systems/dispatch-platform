@@ -20,7 +20,7 @@ impl FromRow for Listed {
         let (shift_type, kind): (String, String) = (row.get("shift_type")?, row.get("kind")?);
         let kind = match (shift_type.as_str(), kind.as_str()) {
             // Amazon assigns a driver's unavailable day as PRIMARY as well as TIMEOFF.
-            ("UNAVAILABLE", _) | (_, "TIMEOFF") => Kind::Off,
+            ("UNAVAILABLE", _) | ("REGULAR", "TIMEOFF") => Kind::Off,
             ("REGULAR", "PRIMARY") => Kind::Working,
             ("REGULAR", "BACKUP") => Kind::Backup,
             _ => return Ok(Self(None)),
