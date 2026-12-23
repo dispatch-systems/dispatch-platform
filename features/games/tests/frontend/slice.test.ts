@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { across, cut, score, type Line, type Point } from '../../frontend/frames/slice/cut.js';
-import { validateShare } from '../../frontend/game/calls.js';
+import { share } from '../../frontend/frames/slice/share.js';
 
 type Case = { name: string; shape: string; line: Line; goal: number; points: number | null };
 const { shapes, cuts } = JSON.parse(
@@ -42,10 +42,9 @@ test('a line drawn anywhere, either way, makes the same two pieces once it runs 
 
 test("share accepts Slice's five scores with what each cut took off", () => {
   const score = { number: 3, streak: 1, scores: [100, 92, 0, 40, 60], shares: [50, 49, 1, 20, 25] };
-  const validate = (value: unknown) => validateShare('slice', value);
-  assert.deepEqual(validate(score), { game: 'slice', score });
-  assert.equal(validate({ ...score, shares: undefined }), undefined);
-  assert.equal(validate({ ...score, shares: [50, 49, 1, 20] }), undefined);
-  assert.equal(validate({ ...score, shares: [50, 49, 1, 20, 51] }), undefined);
-  assert.equal(validate({ ...score, shares: [50, 49, 1, 20, NaN] }), undefined);
+  assert.equal(share(score)?.card?.number, 3);
+  assert.equal(share({ ...score, shares: undefined }), undefined);
+  assert.equal(share({ ...score, shares: [50, 49, 1, 20] }), undefined);
+  assert.equal(share({ ...score, shares: [50, 49, 1, 20, 51] }), undefined);
+  assert.equal(share({ ...score, shares: [50, 49, 1, 20, NaN] }), undefined);
 });

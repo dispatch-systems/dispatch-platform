@@ -1,16 +1,27 @@
 //! Pin City: put a pin where each of the day's five cities is on a map of the lower 48.
 pub(crate) mod cities;
 
-use super::daily::{self, Game::PinCity as SCORES, Turn, day_before, short_name, today};
+use super::{
+    Game,
+    daily::{self, Daily, DemoDay, Finished, today},
+};
 use crate::api::types::{PinCity, PinCityResult, PinCityRound};
 use cities::{City, Spot, miles, puzzle};
 use dispatch_core::{Result, accounts::Context, db::Store, ensure, server::http::Frame};
 use std::f64::consts::TAU;
 
-pub const GAME: Frame = Frame {
-    entry: "games.pin_city",
-    title: "Pin City",
-    allows: &[],
+pub(crate) static GAME: Game = Game {
+    page: Frame {
+        entry: "games.pin_city",
+        title: "Pin City",
+        allows: &[],
+    },
+    daily: Some(&SCORES),
+};
+pub(crate) static SCORES: Daily = Daily {
+    name: "pin_city",
+    played: |turns| Ok((turns.len(), ROUNDS)),
+    demo,
 };
 
 pub(crate) const ROUNDS: usize = 5;
@@ -69,24 +80,12 @@ pub(crate) fn board(
         rounds.push(round(&puzzle.cities[turn], pin));
         let mut after = before.clone();
         after.push(serde_json::to_string(&pin)?);
-        let kept = SCORES.keep_turn(
-            db,
-            &Turn {
-                dsp: &c.dsp.id,
-                user: &c.acting.id,
-                name: &short_name(c),
-                ranked: !c.acting.platform_owner,
-                day: &day,
-                yesterday: &day_before(&day)?,
-                before: &before,
-                after: &after,
-                points: (rounds.len() == ROUNDS).then(|| total(&rounds)),
-            },
-        )?;
+        let points = (rounds.len() == ROUNDS).then(|| total(&rounds));
+        let kept = daily::keep(&SCORES, db, c, &day, &before, &after, points)?;
         ensure(kept, "pin_city_moved", 409)?;
     }
     let result = if rounds.len() == ROUNDS {
-        let (streak, rank) = daily::placed(SCORES, db, c, &day)?;
+        let (streak, rank) = daily::placed(&SCORES, db, c, &day)?;
         Some(PinCityResult { streak, rank })
     } else {
         None
@@ -101,8 +100,8 @@ pub(crate) fn board(
     })
 }
 
-/// A preview player's five pins, each up to 255 miles or so out, and what they score.
-pub(super) fn demo_play(db: &Store, day: &str, roll: usize) -> Result<(Vec<String>, i64)> {
+/// A demo player's five pins, each up to 255 miles or so out.
+fn demo(db: &Store, &DemoDay { day, roll, .. }: &DemoDay<'_>) -> Result<Option<Finished>> {
     let puzzle = puzzle(db, day)?;
     let (mut pins, mut rounds) = (Vec::with_capacity(ROUNDS), Vec::with_capacity(ROUNDS));
     for (turn, city) in puzzle.cities.iter().enumerate() {
@@ -115,7 +114,7 @@ pub(super) fn demo_play(db: &Store, day: &str, roll: usize) -> Result<(Vec<Strin
         pins.push(serde_json::to_string(&pin)?);
         rounds.push(round(city, pin));
     }
-    Ok((pins, total(&rounds)))
+    Ok(Some((pins, total(&rounds))))
 }
 
 #[cfg(test)]

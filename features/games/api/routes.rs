@@ -6,7 +6,7 @@ use crate::backend::{
     vault, wordy,
 };
 use dispatch_core::{
-    Result,
+    Error, Result,
     db::Store,
     ensure,
     foundation::validate as v,
@@ -23,13 +23,11 @@ pub fn routes() -> Vec<Route> {
         read("/api/dsp/games", PLAY, library),
         write("/api/dsp/games/introduced", PLAY, introduce).changes(DOMAIN),
         frames("/api/dsp/games/frames/{frame}", PLAY, &PAGES),
+        read("/api/dsp/games/{game}/leaderboard", PLAY, leaderboard),
         read("/api/dsp/games/wordy/today", PLAY, |db, c, _| {
             Reply::of(&wordy::day(db, c)?)
         }),
         write("/api/dsp/games/wordy/guess", PLAY, guess).changes(DOMAIN),
-        read("/api/dsp/games/wordy/leaderboard", PLAY, |db, c, input| {
-            leaderboard(db, c, input, daily::Game::Wordy)
-        }),
         read("/api/dsp/games/huey/today", PLAY, |db, c, _| {
             Reply::of(&huey::day(db, c)?)
         }),
@@ -55,9 +53,6 @@ pub fn routes() -> Vec<Route> {
             Ok(Reply::ok())
         })
         .changes(DOMAIN),
-        read("/api/dsp/games/huey/leaderboard", PLAY, |db, c, input| {
-            leaderboard(db, c, input, daily::Game::Huey)
-        }),
         read("/api/dsp/games/vault/today", PLAY, |db, c, _| {
             Reply::of(&vault::board(db, c, None)?)
         }),
@@ -79,9 +74,6 @@ pub fn routes() -> Vec<Route> {
         read("/api/dsp/games/vault/stats", PLAY, |db, c, _| {
             Reply::of(&vault::statistics(db, c)?)
         }),
-        read("/api/dsp/games/vault/leaderboard", PLAY, |db, c, input| {
-            leaderboard(db, c, input, daily::Game::Vault)
-        }),
         read("/api/dsp/games/categories/today", PLAY, |db, c, _| {
             Reply::of(&categories::board(db, c, None)?)
         }),
@@ -90,34 +82,21 @@ pub fn routes() -> Vec<Route> {
             let day = v::text(&input.body, "day", 10, 10)?;
             let turn = v::integer(&input.body, "turn", 0, 5)? as usize;
             let tiles = serde_json::from_value(input.body["tiles"].clone())
-                .map_err(|_| dispatch_core::Error::new("invalid_input", 400))?;
+                .map_err(|_| Error::new("invalid_input", 400))?;
             Reply::of(&categories::board(db, c, Some((day, turn, tiles)))?)
         })
         .changes(DOMAIN),
         read("/api/dsp/games/categories/stats", PLAY, |db, c, _| {
             Reply::of(&categories::statistics(db, c)?)
         }),
-        read(
-            "/api/dsp/games/categories/leaderboard",
-            PLAY,
-            |db, c, input| leaderboard(db, c, input, daily::Game::Categories),
-        ),
         read("/api/dsp/games/slice/today", PLAY, |db, c, _| {
             Reply::of(&slice::board(db, c, None)?)
         }),
         write("/api/dsp/games/slice/cut", PLAY, slice_cut).changes(DOMAIN),
-        read("/api/dsp/games/slice/leaderboard", PLAY, |db, c, input| {
-            leaderboard(db, c, input, daily::Game::Slice)
-        }),
         read("/api/dsp/games/pin-city/today", PLAY, |db, c, _| {
             Reply::of(&pin_city::board(db, c, None)?)
         }),
         write("/api/dsp/games/pin-city/pin", PLAY, place_pin).changes(DOMAIN),
-        read(
-            "/api/dsp/games/pin-city/leaderboard",
-            PLAY,
-            |db, c, input| leaderboard(db, c, input, daily::Game::PinCity),
-        ),
     ]
 }
 
@@ -125,13 +104,14 @@ fn library(db: &Store, c: &Member, _: &Input) -> Result<Reply> {
     let introduced = db.introduced(&c.dsp.id, &c.acting.id)?;
     let today = daily::today()?;
     let mut games = Vec::with_capacity(GAMES.len());
-    for (page, plays) in GAMES {
-        let id = page.address();
+    for game in GAMES {
+        let id = game.page.address();
         games.push(Game {
             introduced: introduced.contains(&id),
-            name: page.title.to_owned(),
-            progress: plays
-                .map(|game| daily::progress(game, db, c, &today))
+            name: game.page.title.to_owned(),
+            progress: game
+                .daily
+                .map(|daily| daily::progress(daily, db, c, &today))
                 .transpose()?,
             id,
         });
@@ -174,7 +154,7 @@ fn slice_cut(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     let day = v::text(&input.body, "day", 10, 10)?;
     let turn = v::integer(&input.body, "turn", 0, slice::ROUNDS as i64)? as usize;
     let line: slice::cut::Line = serde_json::from_value(input.body["line"].clone())
-        .map_err(|_| dispatch_core::Error::new("invalid_input", 400))?;
+        .map_err(|_| Error::new("invalid_input", 400))?;
     ensure(
         line.as_flattened()
             .iter()
@@ -189,7 +169,7 @@ fn place_pin(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     let day = v::text(&input.body, "day", 10, 10)?;
     let turn = v::integer(&input.body, "turn", 0, pin_city::ROUNDS as i64)? as usize;
     let pin: pin_city::cities::Spot = serde_json::from_value(input.body["pin"].clone())
-        .map_err(|_| dispatch_core::Error::new("invalid_input", 400))?;
+        .map_err(|_| Error::new("invalid_input", 400))?;
     ensure(
         pin.iter()
             .zip(&pin_city::cities::MAP)
@@ -199,7 +179,13 @@ fn place_pin(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     )?;
     Reply::of(&pin_city::board(db, c, Some((day, turn, pin)))?)
 }
-fn leaderboard(db: &Store, c: &Member, input: &Input, game: daily::Game) -> Result<Reply> {
+/// Any daily game's.
+fn leaderboard(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
+    let game = GAMES
+        .iter()
+        .find(|game| game.page.address() == input.param("game"))
+        .and_then(|game| game.daily)
+        .ok_or_else(|| Error::new("not_found", 404))?;
     v::fields(&input.query, &["period", "scope"])?;
     let period = match v::choice(&input.query, "period", &["today", "month", "all"])? {
         "today" => daily::Period::Today,

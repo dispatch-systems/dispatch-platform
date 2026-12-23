@@ -15,8 +15,8 @@ page.
   - `GET /api/dsp/games/frames/{game}`: a game's page, for the frame that shows it.
   - `GET /api/dsp/games/wordy/today` and `POST /api/dsp/games/wordy/guess`: Wordy's
     day.
-  - `GET /api/dsp/games/wordy/leaderboard?period=today|month|all&scope=all|dsp`: the member's
-    standing, and the players ranked.
+  - `GET /api/dsp/games/{game}/leaderboard?period=today|month|all&scope=all|dsp`: in any daily
+    game, the member's standing, and the players ranked.
 - **Data:** in each DSP's own database, `games_introduced`: the games each member has been
   shown how to play. In the platform's, as every DSP shares them, `games_wordy_days`: Wordy's
   word on each day; `games_wordy_plays`: what each player guessed each day, and what the day
@@ -36,30 +36,50 @@ calls the game's own routes for it, `/api/dsp/games/<game>/<path>`, and nothing 
 
 ## Making a game
 
+Nothing the games share names one of them: a game is its folder, its module and its line in the
+library. Every one starts with these.
+
 1. **Its folder,** `frontend/frames/<name>/`, named in snake_case:
    - `frame.tsx` calls `startGame((server) => <YourGame server={server} />)` from
      `frontend/game/`. That gives it the dashboard's colors, type, controls and theme.
    - `cover.svg` is its picture in the library, 16 by 10. A daily game's is shown in a circle,
      so its background runs on 60 above and below, which makes it square.
-   - `HowToPlay.tsx`, when it has one, exports `HowToPlay`: how it is played, in a few lines.
-     The Games page then has a How to play button beside the game, and shows it by itself the
-     first time a member ever opens the game.
-   - `Leaderboard.tsx`, when it has one, exports `Leaderboard`, whose `revision` advances when the game receives a reply. It reads the game's own
-     route for it. The Games page then has a Leaderboard button beside the game.
-2. **Its line** in `GAMES` (`backend/mod.rs`): a `Frame` whose `entry` is `games.<name>` and
-   whose `title` is its name in the library, and whether it is daily: the `daily::Game` that
-   keeps its plays, or `None`, which lists it under Games. Its address is its name with `-`
-   for `_`.
+   - `about.ts` exports `about`, what the Games page shows around it (`frontend/game/about.ts`),
+     all of it optional: `HowToPlay`, which also shows by itself the first time a member ever
+     opens the game; `Statistics`; a high contrast; and the `share` that makes a card of its
+     result.
+2. **Its module,** `backend/<name>/`, exports `GAME`: a `Frame` whose `entry` is `games.<name>`
+   and whose `title` is its name in the library, and `daily`, what it shares with the other daily
+   games, or `None` for a game played at any time, which is listed under Games. Its address is
+   its name with `-` for `_`.
+3. **Its line** in `GAMES` (`backend/mod.rs`), where the library shows it.
 
 That is a whole game that needs no server. The build finds the folder, and the library lists it.
 
-A game that keeps something, or hides something from its players, also has:
+### A daily game
 
-3. **A module** in `backend/<name>/`, and routes under `/api/dsp/games/<its address>/` in
-   `api/routes.rs`, each one part of a path below it. Its page calls them with `server.read(path)`
-   and `server.send(path, body)`; a refusal rejects with `GameRefused` and the route's code.
-4. **What it is allowed beyond the dashboard's rules,** in its `Frame`'s `allows`, as
-   `("script-src", "'wasm-unsafe-eval'")` for an engine built to WebAssembly.
+Its `daily` is a `Daily` (`backend/daily/storage.rs`): its name, how much of a day is played, and
+a demo player's day. From those it has its ring, its leaderboard and its button, streaks,
+standings, demo players, and the removal of a member's plays with their account. It also has:
+
+- **Its tables,** in a migration and in `feature.rs`'s `tables`: `games_<name>_plays` and
+  `games_<name>_players`, with the columns `migrations/platform/0008_pin_city.sql` gives them, and
+  `games_<name>_days` for what every DSP is given that day.
+- **`GET today`,** which the Games page asks for as it opens the game, before the game itself does.
+- **Its turns,** each kept with `daily::keep`, which refuses one made on a board that is behind.
+
+A game of five rounds of up to 100 points has more made: `useRounds`, `Rounds.tsx` and
+`scores.ts` in `frontend/game/`.
+
+### A game with a server
+
+A game that keeps something, or hides something from its players, has routes under
+`/api/dsp/games/<its address>/` in `api/routes.rs`, each one part of a path below it. Its page
+calls them with `server.read(path)` and `server.send(path, body)`; a refusal rejects with
+`GameRefused` and the route's code.
+
+What it is allowed beyond the dashboard's rules is in its `Frame`'s `allows`, as
+`("script-src", "'wasm-unsafe-eval'")` for an engine built to WebAssembly.
 
 Keep a game's rules apart from what draws them, as Wordy's `board.ts` is, so they are
 tested without a page.
@@ -122,8 +142,7 @@ rounds earn their sum and extend the streak. Unfinished palettes can be resumed 
 
 - `GET /api/dsp/games/huey/today` and `POST /api/dsp/games/huey/guess` return completed
   comparisons and the current prompt. A guess names its day and round to reject stale boards.
-- `GET /api/dsp/games/huey/leaderboard?period=today|month|all&scope=all|dsp` follows Wordy's
-  ranking and privacy rules. Each game keeps its own scores. The platform tables
+- Its leaderboard follows Wordy's ranking and privacy rules. Each game keeps its own scores. The platform tables
   `games_huey_days`, `games_huey_plays` and `games_huey_players` keep the day's ordered targets,
   each account's guesses and points, and its leaderboard standing.
 - The first opener sets the day's palette. The server chooses the least-used shades first,

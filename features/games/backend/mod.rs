@@ -3,9 +3,10 @@
 //!
 //! A game is a frame (`dispatch_core::server::http::Frame`): a page of its own, drawn by its
 //! folder in `frontend/frames/`, that the Games page shows. `GAMES` lists them, and the
-//! library shows them in its order, the daily ones apart. A game that needs the server has a
-//! module here and routes under `/api/dsp/games/<its address>/`, which its page reaches
-//! through the Games page.
+//! library shows them in its order, the daily ones apart. A game says all there is about it in
+//! its own module here, so nothing its games share names one of them. One that needs the server
+//! has routes under `/api/dsp/games/<its address>/`, which its page reaches through the Games
+//! page.
 pub(crate) mod categories;
 pub(crate) mod daily;
 pub(crate) mod demo;
@@ -16,26 +17,38 @@ pub(crate) mod slice;
 pub(crate) mod vault;
 pub(crate) mod wordy;
 
+use daily::Daily;
 use dispatch_core::server::{cache::DataDomain, http::Frame};
 use std::sync::LazyLock;
 
 /// What a game's write changes: its own play, which no cached read of another owner shows.
 pub const DOMAIN: DataDomain = DataDomain::new("games");
 
-/// Every game, in the library's order: its page, and the plays a daily one keeps. A game played
-/// at any time has none.
-pub(crate) const GAMES: &[(Frame, Option<daily::Game>)] = &[
-    (wordy::GAME, Some(daily::Game::Wordy)),
-    (huey::GAME, Some(daily::Game::Huey)),
-    (vault::GAME, Some(daily::Game::Vault)),
-    (categories::GAME, Some(daily::Game::Categories)),
-    (slice::GAME, Some(daily::Game::Slice)),
-    (pin_city::GAME, Some(daily::Game::PinCity)),
+/// A game in the library.
+pub(crate) struct Game {
+    pub page: Frame,
+    /// What a daily game shares with the others. None for one played at any time.
+    pub daily: Option<&'static Daily>,
+}
+
+/// Every game, in the library's order.
+pub(crate) static GAMES: &[&Game] = &[
+    &wordy::GAME,
+    &huey::GAME,
+    &vault::GAME,
+    &categories::GAME,
+    &slice::GAME,
+    &pin_city::GAME,
 ];
+
+/// What the daily games among them share.
+pub(crate) fn dailies() -> impl Iterator<Item = &'static Daily> {
+    GAMES.iter().filter_map(|game| game.daily)
+}
 
 /// Every game's page.
 pub(crate) static PAGES: LazyLock<Vec<Frame>> =
-    LazyLock::new(|| GAMES.iter().map(|(page, _)| *page).collect());
+    LazyLock::new(|| GAMES.iter().map(|game| game.page).collect());
 
 /// Remove both the DSP-local guide record and the platform-wide game history.
 pub(crate) fn forget_member(

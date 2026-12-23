@@ -2,7 +2,10 @@
 //! original board's indices, so dividing by four gives their difficulty colors.
 mod puzzle;
 
-use super::daily::{self, Game, Turn, day_before, short_name, today};
+use super::{
+    Game,
+    daily::{self, Daily, DemoDay, Finished, day_before, today},
+};
 use crate::api::types::{Categories, CategoryGroup, CategoryResult, CategoryStats};
 use dispatch_core::{
     Error, Result,
@@ -14,10 +17,18 @@ use dispatch_core::{
 use puzzle::puzzle;
 use serde::{Deserialize, Serialize};
 
-pub const GAME: Frame = Frame {
-    entry: "games.categories",
-    title: "Categories",
-    allows: &[],
+pub(crate) static GAME: Game = Game {
+    page: Frame {
+        entry: "games.categories",
+        title: "Categories",
+        allows: &[],
+    },
+    daily: Some(&SCORES),
+};
+pub(crate) static SCORES: Daily = Daily {
+    name: "categories",
+    played,
+    demo,
 };
 
 #[derive(Default, Serialize, Deserialize)]
@@ -69,14 +80,16 @@ impl Play {
     }
 }
 
-/// How near a day kept as `play` is to over, by the groups found or the mistakes made,
-/// whichever are more, of the four that end it.
-pub(super) fn played(play: &str) -> Result<(usize, usize)> {
-    let play: Play = serde_json::from_str(play)?;
+/// The groups found or the mistakes made, whichever are more, of the four that end the day. The
+/// whole play is kept as one turn.
+fn played(turns: &[String]) -> Result<(usize, usize)> {
+    let play: Play = serde_json::from_str(&turns[0])?;
     Ok((play.solved.len().max(play.mistakes()), 4))
 }
 
-pub(super) fn demo_play(mistakes: usize) -> Result<(String, Option<i64>)> {
+/// A demo player's day: a mistake for each guess past the third.
+fn demo(_: &Store, on: &DemoDay<'_>) -> Result<Option<Finished>> {
+    let mistakes = if on.solved { on.guesses - 3 } else { 4 };
     let mut play = Play::default();
     for i in 0..mistakes {
         play.guess([0, 1, 2, 4 + i as u8])?;
@@ -86,10 +99,8 @@ pub(super) fn demo_play(mistakes: usize) -> Result<(String, Option<i64>)> {
             play.guess([0, 1, 2, 3].map(|k| i * 4 + k))?;
         }
     }
-    Ok((
-        serde_json::to_string(&play)?,
-        play.points().map(|v| v as i64),
-    ))
+    let kept = serde_json::to_string(&play)?;
+    Ok(play.points().map(|points| (vec![kept], points as i64)))
 }
 
 pub fn board(
@@ -100,8 +111,7 @@ pub fn board(
     let day = today()?;
     let puzzle = puzzle(db, &day)?;
     let (dsp, user) = (&c.dsp.id, &c.acting.id);
-    let game = Game::Categories;
-    let before = game.guesses(db, dsp, user, &day)?;
+    let before = SCORES.guesses(db, dsp, user, &day)?;
     let mut play: Play = match before.first() {
         Some(raw) => serde_json::from_str(raw)?,
         None => Play::default(),
@@ -114,24 +124,13 @@ pub fn board(
         )?;
         ensure(tiles.iter().all(|&t| t < 16), "invalid_tiles", 422)?;
         play.guess(tiles.map(|i| puzzle.order[i]))?;
-        let kept = game.keep_turn(
-            db,
-            &Turn {
-                dsp,
-                user,
-                name: &short_name(c),
-                ranked: !c.acting.platform_owner,
-                day: &day,
-                yesterday: &day_before(&day)?,
-                before: &before,
-                after: &[serde_json::to_string(&play)?],
-                points: play.points().map(|p| p as i64),
-            },
-        )?;
+        let after = [serde_json::to_string(&play)?];
+        let points = play.points().map(|p| p as i64);
+        let kept = daily::keep(&SCORES, db, c, &day, &before, &after, points)?;
         ensure(kept, "categories_moved", 409)?;
     }
     let result = if let Some(points) = play.points() {
-        let (streak, rank) = daily::placed(game, db, c, &day)?;
+        let (streak, rank) = daily::placed(&SCORES, db, c, &day)?;
         Some(CategoryResult {
             points,
             streak,
@@ -191,7 +190,7 @@ pub fn statistics(db: &Store, c: &Context) -> Result<CategoryStats> {
         )?
         .ok_or_else(|| Error::new("categories_missing", 500))?;
     Ok(CategoryStats {
-        mine: Game::Categories.standing(db, dsp, user, &day_before(&today()?)?)?,
+        mine: SCORES.standing(db, dsp, user, &day_before(&today()?)?)?,
         solved: n(&row, "solved") as usize,
         perfect: n(&row, "perfect") as usize,
         hardest_first: n(&row, "hardest") as usize,

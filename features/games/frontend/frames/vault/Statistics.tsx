@@ -1,9 +1,10 @@
 import { DataState } from '../../../../../core/shell/frontend/ui/index.js';
-import { useVaultStats } from '../../../api/client.js';
+import { useGameStats } from '../../../api/client.js';
+import type { VaultStats } from '../../../api/generated/VaultStats.js';
 import { DailyStatistics } from '../../game/DailyStatistics.js';
 
 export function Statistics({ revision }: { revision: number }) {
-  const { data, error, refresh } = useVaultStats(revision);
+  const { data, error, refresh } = useGameStats<VaultStats>('vault', revision);
   return (
     <DataState data={data} error={error} retry={refresh}>
       {({ mine, opened, withoutHints, best, hints }) => (

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { validateShare } from '../../frontend/game/calls.js';
+import { share } from '../../frontend/frames/pin_city/share.js';
 
 test('every city is in a state the map draws, by the name the map lights it by', () => {
   const read = (file: string) => readFileSync('features/games/' + file, 'utf8');
@@ -19,10 +19,9 @@ test("share accepts Pin City's five scores with how far off each pin was", () =>
     scores: [100, 92, 0, 40, 60],
     miles: [0, 65, 2700, 325, 225],
   };
-  const validate = (value: unknown) => validateShare('pin-city', value);
-  assert.deepEqual(validate(score), { game: 'pin-city', score });
-  assert.equal(validate({ ...score, miles: undefined }), undefined);
-  assert.equal(validate({ ...score, miles: [0, 65, 2700, 325] }), undefined);
-  assert.equal(validate({ ...score, miles: [0, 65, 2700, 325, -1] }), undefined);
-  assert.equal(validate({ ...score, miles: [0, 65, 2700, 325, 'Tulsa'] }), undefined);
+  assert.equal(share(score)?.card?.number, 3);
+  assert.equal(share({ ...score, miles: undefined }), undefined);
+  assert.equal(share({ ...score, miles: [0, 65, 2700, 325] }), undefined);
+  assert.equal(share({ ...score, miles: [0, 65, 2700, 325, -1] }), undefined);
+  assert.equal(share({ ...score, miles: [0, 65, 2700, 325, 'Tulsa'] }), undefined);
 });

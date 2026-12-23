@@ -1,5 +1,6 @@
 import type { Categories } from '../../api/generated/Categories.js';
 import type { GameLeaderboard } from '../../api/generated/GameLeaderboard.js';
+import type { GamesLibrary } from '../../api/generated/GamesLibrary.js';
 import type { Vault } from '../../api/generated/Vault.js';
 import type { Wordy } from '../../api/generated/Wordy.js';
 import type { Locator, Page } from '@playwright/test';
@@ -114,6 +115,31 @@ test('a member opens a game from the library, is shown how to play it once, and 
   });
   await expect(page.locator('iframe[title="Huey"]')).toBeVisible();
   await expect(guide).toBeVisible();
+});
+
+test('a game that is not daily is listed apart, and opens with no leaderboard', async ({
+  page,
+}) => {
+  // There is none yet, so Huey stands in for one.
+  await page.route('**/api/dsp/games', (route) =>
+    route.fulfill({
+      json: {
+        games: [
+          { id: 'wordy', name: 'Wordy', introduced: true, progress: 0 },
+          { id: 'huey', name: 'Huey', introduced: true, progress: null },
+        ],
+      } satisfies GamesLibrary,
+    }),
+  );
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Games', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Wordy Play' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Games', level: 2 })).toBeVisible();
+  await page.getByRole('button', { name: 'Huey', exact: true }).click();
+  await expect(page.locator('iframe[title="Huey"]')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'How to play' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Leaderboard' })).toHaveCount(0);
 });
 
 test('how to play, read before the game finds the member new to it, does not open again', async ({

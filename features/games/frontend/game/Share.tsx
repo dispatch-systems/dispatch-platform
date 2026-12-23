@@ -2,11 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, Image as ImageIcon, Share2 } from 'lucide-react';
 import { toClipboard } from '../../../../core/shell/frontend/runtime/clipboard.js';
 import { Modal } from '../../../../core/shell/frontend/ui/index.js';
-import { drawCard, shareText } from '../frames/huey/share.js';
-import { drawCategories, categoryText } from '../frames/categories/share.js';
-import { drawPinCity, pinCityText } from '../frames/pin_city/share.js';
-import { drawSlice, sliceText } from '../frames/slice/share.js';
-import type { ValidatedShare } from './calls.js';
+import type { Shared } from './about.js';
 
 function CopyText({ text, label }: { text: string; label: string }) {
   const [status, setStatus] = useState(label);
@@ -30,56 +26,29 @@ function CopyText({ text, label }: { text: string; label: string }) {
   );
 }
 
-type ImageResult = Exclude<ValidatedShare, string>;
-
-/** A game's name, its result in words, and the card it draws. */
-function cardOf(result: ImageResult) {
-  switch (result.game) {
-    case 'huey':
-      return {
-        name: 'Huey',
-        text: shareText(result.score),
-        draw: (canvas: HTMLCanvasElement) => drawCard(canvas, result.score),
-      };
-    case 'slice':
-      return {
-        name: 'Slice',
-        text: sliceText(result.score),
-        draw: (canvas: HTMLCanvasElement) => drawSlice(canvas, result.score),
-      };
-    case 'pin-city':
-      return {
-        name: 'Pin City',
-        text: pinCityText(result.score),
-        draw: (canvas: HTMLCanvasElement) => drawPinCity(canvas, result.score),
-      };
-    case 'categories':
-      return {
-        name: 'Categories',
-        text: categoryText(result.score),
-        draw: (canvas: HTMLCanvasElement) => drawCategories(canvas, result.score),
-      };
-  }
-}
-
-function ImageShare({ result }: { result: ImageResult }) {
+function ImageShare({
+  game,
+  text,
+  card,
+}: {
+  game: string;
+  text: string;
+  card: NonNullable<Shared['card']>;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [file, setFile] = useState<File>();
   const [failed, setFailed] = useState(false);
   const [status, setStatus] = useState('');
-  const { text } = cardOf(result);
   useEffect(() => {
     let active = true;
-    const { name, draw: drawOn } = cardOf(result);
     const draw = async () => {
       await document.fonts.load('700 32px Inter');
       const element = canvas.current;
       if (!active || !element) return;
-      drawOn(element);
+      card.draw(element);
       element.toBlob((blob) => {
         if (!active) return;
-        if (blob)
-          setFile(new File([blob], `${name}-${result.score.number}.png`, { type: 'image/png' }));
+        if (blob) setFile(new File([blob], `${game}-${card.number}.png`, { type: 'image/png' }));
         else setFailed(true);
       });
     };
@@ -89,7 +58,7 @@ function ImageShare({ result }: { result: ImageResult }) {
     return () => {
       active = false;
     };
-  }, [result]);
+  }, [game, card]);
   function save() {
     if (!file) return;
     const link = document.createElement('a');
@@ -155,17 +124,26 @@ function ImageShare({ result }: { result: ImageResult }) {
   );
 }
 
-export default function Share({ result, close }: { result: ValidatedShare; close: () => void }) {
+export default function Share({
+  game,
+  result: { text, card },
+  close,
+}: {
+  /** The game's name, which its card is saved under. */
+  game: string;
+  result: Shared;
+  close: () => void;
+}) {
   return (
     <Modal title="Share result" onClose={close}>
       <div className="games-share">
-        {typeof result === 'string' ? (
-          <>
-            <pre>{result}</pre>
-            <CopyText text={result} label="Copy result" />
-          </>
+        {card ? (
+          <ImageShare key={card.number} game={game} text={text} card={card} />
         ) : (
-          <ImageShare key={result.game + result.score.number} result={result} />
+          <>
+            <pre>{text}</pre>
+            <CopyText text={text} label="Copy result" />
+          </>
         )}
       </div>
     </Modal>

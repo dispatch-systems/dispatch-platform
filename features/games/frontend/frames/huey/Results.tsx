@@ -4,6 +4,7 @@ import type { Huey } from '../../../api/generated/Huey.js';
 import type { HueyResult } from '../../../api/generated/HueyResult.js';
 import type { GameServer } from '../../game/index.js';
 import { Summary } from '../../game/Rounds.js';
+import type { RoundScores } from '../../game/scores.js';
 import './results.css';
 
 type Props = {
@@ -80,7 +81,7 @@ export function Results({ day, result, server, reportButton }: Props) {
         scores={scores}
         result={result}
         resetsAt={day.resetsAt}
-        share={{ number: day.number, scores, streak: result.streak }}
+        share={{ number: day.number, scores, streak: result.streak } satisfies RoundScores}
         server={server}
       />
     </div>

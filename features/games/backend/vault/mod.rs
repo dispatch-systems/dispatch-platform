@@ -2,7 +2,10 @@
 //! advance a player's turn. A retry after a lost response cannot spend either twice.
 mod hints;
 
-use super::daily::{self, Game, Turn, day_before, short_name, today};
+use super::{
+    Game,
+    daily::{self, Daily, DemoDay, Finished, day_before, today},
+};
 use crate::api::types::{Vault, VaultGuess, VaultStats};
 use dispatch_core::{
     Error, Result,
@@ -17,10 +20,18 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
-pub const GAME: Frame = Frame {
-    entry: "games.vault",
-    title: "Vault",
-    allows: &[],
+pub(crate) static GAME: Game = Game {
+    page: Frame {
+        entry: "games.vault",
+        title: "Vault",
+        allows: &[],
+    },
+    daily: Some(&SCORES),
+};
+pub(crate) static SCORES: Daily = Daily {
+    name: "vault",
+    played,
+    demo,
 };
 const LIMIT: usize = 6;
 const HINTS: usize = 3;
@@ -69,9 +80,9 @@ impl Play {
     }
 }
 
-/// How many of its guesses a day kept as `play` has used, and how many it has.
-pub(super) fn played(play: &str) -> Result<(usize, usize)> {
-    let play: Play = serde_json::from_str(play)?;
+/// The guesses used, of those there are. The whole play is kept as one turn.
+fn played(turns: &[String]) -> Result<(usize, usize)> {
+    let play: Play = serde_json::from_str(&turns[0])?;
     Ok((play.guesses.len(), LIMIT))
 }
 
@@ -111,29 +122,24 @@ pub enum Action<'a> {
     Hint,
 }
 
-/// Use the same scoring and saved format for the fixture's synthetic players.
-pub(super) fn demo_play(
-    db: &Store,
-    day: &str,
-    count: usize,
-    solved: bool,
-) -> Result<(String, Option<i64>)> {
-    let answer = puzzle(db, day.to_owned())?.answer;
+/// Use the same scoring and saved format for a demo's synthetic players.
+fn demo(db: &Store, on: &DemoDay<'_>) -> Result<Option<Finished>> {
+    let answer = puzzle(db, on.day.to_owned())?.answer;
     let mut play = Play::default();
     play.guesses.extend(
         CODES
             .iter()
             .copied()
             .filter(|code| *code != answer)
-            .take(count - usize::from(solved)),
+            .take(on.guesses - usize::from(on.solved)),
     );
-    if solved {
+    if on.solved {
         play.guesses.push(answer)
     }
-    Ok((
-        serde_json::to_string(&play)?,
-        play.points(&answer).map(|points| points as i64),
-    ))
+    let kept = serde_json::to_string(&play)?;
+    Ok(play
+        .points(&answer)
+        .map(|points| (vec![kept], points as i64)))
 }
 
 /// The revision is the total number of accepted guesses and hints on the shown board.
@@ -153,7 +159,7 @@ fn on(
         answer,
     } = puzzle(db, day)?;
     let (dsp, user) = (&c.dsp.id, &c.acting.id);
-    let before = Game::Vault.guesses(db, dsp, user, &day)?;
+    let before = SCORES.guesses(db, dsp, user, &day)?;
     let mut play: Play = match before.first() {
         Some(raw) => serde_json::from_str(raw)?,
         None => Play::default(),
@@ -179,30 +185,17 @@ fn on(
                 play.hints.push(hint);
             }
         }
-        let kept = Game::Vault.keep_turn(
-            db,
-            &Turn {
-                dsp,
-                user,
-                name: &short_name(c),
-                ranked: !c.acting.platform_owner,
-                day: &day,
-                yesterday: &day_before(&day)?,
-                before: &before,
-                after: &[serde_json::to_string(&play)?],
-                points: play.points(&answer).map(|n| n as i64),
-            },
-        )?;
+        let after = [serde_json::to_string(&play)?];
+        let points = play.points(&answer).map(|n| n as i64);
+        let kept = daily::keep(&SCORES, db, c, &day, &before, &after, points)?;
         ensure(kept, "vault_moved", 409)?;
     }
     let points = play.points(&answer);
     let (streak, rank) = if points.is_some() {
-        daily::placed(Game::Vault, db, c, &day)?
+        daily::placed(&SCORES, db, c, &day)?
     } else {
         (
-            Game::Vault
-                .standing(db, dsp, user, &day_before(&day)?)?
-                .streak,
+            SCORES.standing(db, dsp, user, &day_before(&day)?)?.streak,
             None,
         )
     };
@@ -248,7 +241,7 @@ pub fn statistics(db: &Store, c: &Context) -> Result<VaultStats> {
         .ok_or_else(|| Error::new("vault_missing", 500))?;
     let opened = n(&row, "opened") as usize;
     Ok(VaultStats {
-        mine: Game::Vault.standing(db, dsp, user, &day_before(&today()?)?)?,
+        mine: SCORES.standing(db, dsp, user, &day_before(&today()?)?)?,
         opened,
         without_hints: n(&row, "clean") as usize,
         best: (opened > 0).then(|| n(&row, "best") as usize),

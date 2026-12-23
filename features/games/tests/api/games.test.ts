@@ -107,6 +107,8 @@ test("Wordy's leaderboard shows those who may play a player's name, DSP and scor
   assert.equal((await member.get(all)).status, 403);
   assert.equal((await owner.get(`${board}?period=week&scope=all`)).status, 400);
   assert.equal((await owner.get(`${board}?period=all`)).status, 400);
+  const nothing = '/api/dsp/games/nothing/leaderboard?period=all&scope=all';
+  assert.equal((await owner.get(nothing)).status, 404);
 
   const role = await owner.post('/api/dsp/roles', { name: 'Player', permissions: ['games.play'] });
   const members = (await owner.get('/api/dsp/members')).value;

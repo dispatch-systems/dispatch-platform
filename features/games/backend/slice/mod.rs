@@ -2,17 +2,28 @@
 pub(crate) mod cut;
 mod shapes;
 
-use super::daily::{self, Game::Slice as SCORES, Turn, day_before, short_name, today};
+use super::{
+    Game,
+    daily::{self, Daily, DemoDay, Finished, today},
+};
 use crate::api::types::{Slice, SliceResult, SliceRound};
 use cut::{Line, Point};
 use dispatch_core::{Error, Result, accounts::Context, db::Store, ensure, server::http::Frame};
 use shapes::puzzle;
 use std::f64::consts::TAU;
 
-pub const GAME: Frame = Frame {
-    entry: "games.slice",
-    title: "Slice",
-    allows: &[],
+pub(crate) static GAME: Game = Game {
+    page: Frame {
+        entry: "games.slice",
+        title: "Slice",
+        allows: &[],
+    },
+    daily: Some(&SCORES),
+};
+pub(crate) static SCORES: Daily = Daily {
+    name: "slice",
+    played: |turns| Ok((turns.len(), ROUNDS)),
+    demo,
 };
 
 /// How much of its shape each round asks for, in percent.
@@ -53,24 +64,12 @@ pub(crate) fn board(db: &Store, c: &Context, made: Option<(&str, usize, Line)>) 
         rounds.push(round(&puzzle.shapes, turn, line)?);
         let mut after = before.clone();
         after.push(serde_json::to_string(&line)?);
-        let kept = SCORES.keep_turn(
-            db,
-            &Turn {
-                dsp: &c.dsp.id,
-                user: &c.acting.id,
-                name: &short_name(c),
-                ranked: !c.acting.platform_owner,
-                day: &day,
-                yesterday: &day_before(&day)?,
-                before: &before,
-                after: &after,
-                points: (rounds.len() == ROUNDS).then(|| total(&rounds)),
-            },
-        )?;
+        let points = (rounds.len() == ROUNDS).then(|| total(&rounds));
+        let kept = daily::keep(&SCORES, db, c, &day, &before, &after, points)?;
         ensure(kept, "slice_moved", 409)?;
     }
     let result = if rounds.len() == ROUNDS {
-        let (streak, rank) = daily::placed(SCORES, db, c, &day)?;
+        let (streak, rank) = daily::placed(&SCORES, db, c, &day)?;
         Some(SliceResult { streak, rank })
     } else {
         None
@@ -105,8 +104,8 @@ fn aim(shape: &[Point], angle: f64, share: f64) -> Line {
     at(low)
 }
 
-/// A preview player's five cuts, each up to 8% out, and what they score.
-pub(super) fn demo_play(db: &Store, day: &str, roll: usize) -> Result<(Vec<String>, i64)> {
+/// A demo player's five cuts, each up to 8% out.
+fn demo(db: &Store, &DemoDay { day, roll, .. }: &DemoDay<'_>) -> Result<Option<Finished>> {
     let puzzle = puzzle(db, day)?;
     let (mut lines, mut rounds) = (Vec::with_capacity(ROUNDS), Vec::with_capacity(ROUNDS));
     for (turn, shape) in puzzle.shapes.iter().enumerate() {
@@ -115,7 +114,7 @@ pub(super) fn demo_play(db: &Store, day: &str, roll: usize) -> Result<(Vec<Strin
         lines.push(serde_json::to_string(&line)?);
         rounds.push(round(&puzzle.shapes, turn, line)?);
     }
-    Ok((lines, total(&rounds)))
+    Ok(Some((lines, total(&rounds))))
 }
 
 #[cfg(test)]

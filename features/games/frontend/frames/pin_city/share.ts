@@ -1,14 +1,23 @@
 import { card } from '../../game/card.js';
-import type { PinScore } from '../../game/calls.js';
+import type { Shared } from '../../game/about.js';
+import { isRoundScores, scoresText, type RoundScores } from '../../game/scores.js';
 import states from './states.json';
 
-export function pinCityText({ number, streak, scores }: PinScore) {
-  const total = scores.reduce((sum, p) => sum + p, 0);
-  return `📍 Pin City #${number}  ·  ${total}/500\n\n${scores.join('  ·  ')}\n🏆 Best ${Math.max(...scores)}  ·  🔥 ${streak} ${streak === 1 ? 'day' : 'days'}`;
+/** The scores, and how many miles off each pin was: never which city it was for. */
+export type PinScore = RoundScores & { miles: number[] };
+
+function isPinScore(value: unknown): value is PinScore {
+  if (!isRoundScores(value)) return false;
+  const { miles } = value as PinScore;
+  return (
+    Array.isArray(miles) &&
+    miles.length === 5 &&
+    miles.every((away) => Number.isInteger(away) && away >= 0 && away < 4000)
+  );
 }
 
 /** How near each pin came, never the cities. */
-export function drawPinCity(canvas: HTMLCanvasElement, result: PinScore) {
+function draw(canvas: HTMLCanvasElement, result: PinScore) {
   const { c, box, glow, label } = card(canvas);
   const { number, streak, scores, miles } = result;
   const [white, dim] = ['#f4fff9', '#a9cdbd'];
@@ -39,3 +48,11 @@ export function drawPinCity(canvas: HTMLCanvasElement, result: PinScore) {
   label(streak + '-day streak', 36, 371, 21, white, 640, -0.65);
   label('Best pin ' + Math.max(...scores), 564, 371, 21, white, 640, -0.65, 'right');
 }
+
+export const share = (value: unknown): Shared | undefined =>
+  isPinScore(value)
+    ? {
+        text: scoresText('📍 Pin City', value),
+        card: { number: value.number, draw: (canvas) => draw(canvas, value) },
+      }
+    : undefined;

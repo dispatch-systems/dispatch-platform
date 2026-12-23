@@ -49,13 +49,7 @@ function Choice<T extends string>({
  * A daily game's leaderboard, as the Games page shows it: the member's standing, then the players. It
  * is drawn whole from the first, so nothing moves as its numbers and players arrive.
  */
-export function DailyLeaderboard({
-  game,
-  revision,
-}: {
-  game: 'wordy' | 'huey' | 'vault' | 'categories' | 'slice' | 'pin-city';
-  revision: number;
-}) {
+export function DailyLeaderboard({ game, revision }: { game: string; revision: number }) {
   const [period, setPeriod] = useState<(typeof periods)[number][0]>('today');
   const [scope, setScope] = useState<(typeof scopes)[number][0]>('dsp');
   const { data, stale, error, paused, refresh } = useGameLeaderboard(

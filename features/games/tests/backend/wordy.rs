@@ -1,6 +1,6 @@
 //! Wordy's rules, against a real store in a temporary directory.
 use super::*;
-use crate::backend::daily::{Period, standings};
+use crate::backend::daily::{Period, Turn, day_before, standings};
 use crate::backend::fixture::ready;
 use crate::backend::introduced::IntroducedStore;
 use WordyMark::{Absent, Elsewhere, Right};
@@ -48,7 +48,7 @@ fn rows(
     period: Period,
     own: bool,
 ) -> Vec<(i64, String, String, i64)> {
-    standings(SCORES, store, c, day, period, own)
+    standings(&SCORES, store, c, day, period, own)
         .unwrap()
         .rows
         .into_iter()
@@ -278,7 +278,7 @@ fn six_wrong_guesses_end_the_day_and_another_dsp_has_a_day_of_its_own() {
 fn a_day_scores_by_its_guesses_and_days_completed_in_a_row_make_a_streak() {
     let (_root, store, c) = ready();
     let standing = |day: &str| {
-        let mine = standings(SCORES, &store, &c, day, Period::AllTime, false)
+        let mine = standings(&SCORES, &store, &c, day, Period::AllTime, false)
             .unwrap()
             .mine;
         (mine.played, mine.points, mine.streak, mine.best_streak)
@@ -357,13 +357,13 @@ fn the_leaderboard_ranks_every_dsps_players_with_ties_sharing_a_rank() {
     month.push(row(4, "Lena K.", "north", 0));
     assert_eq!(rows(&store, &glenn, day, Period::Month, false), month);
 
-    let seen = standings(SCORES, &store, &devon, day, Period::Today, false).unwrap();
+    let seen = standings(&SCORES, &store, &devon, day, Period::Today, false).unwrap();
     assert_eq!(
         seen.rows.iter().map(|row| row.you).collect::<Vec<_>>(),
         [false, false, true]
     );
     // The visitor has a standing of their own, and no row.
-    let theirs = standings(SCORES, &store, &visitor, day, Period::Today, false).unwrap();
+    let theirs = standings(&SCORES, &store, &visitor, day, Period::Today, false).unwrap();
     assert_eq!((theirs.mine.points, theirs.mine.streak), (6, 1));
     assert!(theirs.rows.iter().all(|row| !row.you));
 
@@ -414,7 +414,7 @@ fn the_leaderboard_lists_fifty_players_and_the_member_wherever_they_stand() {
     plays(&store, &steady, "2030-03-09", 0, true);
     plays(&store, &steady, day, 0, true);
     let result = plays(&store, &c, day, 5, true).result.unwrap();
-    let board = standings(SCORES, &store, &c, day, Period::Today, false).unwrap();
+    let board = standings(&SCORES, &store, &c, day, Period::Today, false).unwrap();
     assert_eq!(board.rows.len(), 51);
     assert!(board.rows[..50].iter().all(|row| row.rank == 1 && !row.you));
     assert_eq!(
@@ -499,7 +499,7 @@ fn saved_losses_rebuild_the_best_run_and_the_latest_run_separately() {
         )
         .unwrap();
     assert_eq!(legacy, [(0, 1, "2030-03-02".to_owned())]);
-    let mine = standings(SCORES, &store, &c, "2030-03-06", Period::Today, true)
+    let mine = standings(&SCORES, &store, &c, "2030-03-06", Period::Today, true)
         .unwrap()
         .mine;
     assert_eq!(
@@ -509,7 +509,7 @@ fn saved_losses_rebuild_the_best_run_and_the_latest_run_separately() {
     // A game saved by the old release during rollback uses the same play format.
     plays(&store, &c, "2030-03-06", 6, false);
     for period in [Period::Today, Period::Month, Period::AllTime] {
-        let board = standings(SCORES, &store, &c, "2030-03-06", period, true).unwrap();
+        let board = standings(&SCORES, &store, &c, "2030-03-06", period, true).unwrap();
         assert_eq!((board.mine.streak, board.mine.best_streak), (2, 3));
         assert_eq!(board.rows[0].streak, 2);
     }

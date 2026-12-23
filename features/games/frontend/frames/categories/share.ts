@@ -1,8 +1,43 @@
 import { card } from '../../game/card.js';
-import type { CategoryScore } from '../../game/calls.js';
+import type { Shared } from '../../game/about.js';
 import { symbols } from './board.js';
 
-export function categoryText(result: CategoryScore) {
+/** The color trace and the totals: never the puzzle's words. */
+export type CategoryScore = {
+  number: number;
+  history: number[][];
+  solved: number;
+  streak: number;
+  points: number;
+  contrast: boolean;
+};
+
+function isCategoryScore(value: unknown): value is CategoryScore {
+  if (!value || typeof value !== 'object') return false;
+  const { number, streak, points, solved, history, contrast } = value as CategoryScore;
+  return (
+    Number.isSafeInteger(number) &&
+    number > 0 &&
+    Number.isSafeInteger(streak) &&
+    streak >= 0 &&
+    Number.isInteger(solved) &&
+    solved >= 0 &&
+    solved <= 4 &&
+    [0, 25, 50, 75, 100].includes(points) &&
+    typeof contrast === 'boolean' &&
+    Array.isArray(history) &&
+    history.length >= 4 &&
+    history.length <= 7 &&
+    history.every(
+      (row) =>
+        Array.isArray(row) &&
+        row.length === 4 &&
+        row.every((level) => Number.isInteger(level) && level >= 0 && level < 4),
+    )
+  );
+}
+
+function textOf(result: CategoryScore) {
   const { number, contrast, points, streak, solved, history } = result;
   const marks = contrast ? symbols : ['🟨', '🟩', '🟦', '🟪'];
   const trace = history.map((row) => row.map((i) => marks[i]).join('')).join('\n');
@@ -11,7 +46,7 @@ export function categoryText(result: CategoryScore) {
 
 const colors = ['#ffd467', '#82deb0', '#94c5ff', '#c9acfa'];
 
-export function drawCategories(canvas: HTMLCanvasElement, result: CategoryScore) {
+function draw(canvas: HTMLCanvasElement, result: CategoryScore) {
   const { c, box, glow, label, sparkle, white, dim } = card(canvas);
   const { number, points, history, solved, streak, contrast } = result;
   box(0, 0, 600, 400, 0, '#181d2d');
@@ -74,3 +109,11 @@ export function drawCategories(canvas: HTMLCanvasElement, result: CategoryScore)
     ),
   );
 }
+
+export const share = (value: unknown): Shared | undefined =>
+  isCategoryScore(value)
+    ? {
+        text: textOf(value),
+        card: { number: value.number, draw: (canvas) => draw(canvas, value) },
+      }
+    : undefined;

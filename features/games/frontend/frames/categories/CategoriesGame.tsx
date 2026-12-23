@@ -4,6 +4,7 @@ import type { GameServer } from '../../game/index.js';
 import { DailyResult } from '../../game/DailyResult.js';
 import { useCategories } from './useCategories.js';
 import { symbols, tileText, tileWidth } from './board.js';
+import type { CategoryScore } from './share.js';
 import './categories.css';
 
 export function CategoriesGame({ server, contrast }: { server: GameServer; contrast: boolean }) {
@@ -125,14 +126,16 @@ export function CategoriesGame({ server, contrast }: { server: GameServer; contr
             score={result}
             server={server}
             retry={failed ? refresh : undefined}
-            share={{
-              number,
-              points: result.points,
-              streak: result.streak,
-              history: result.history,
-              solved,
-              contrast,
-            }}
+            share={
+              {
+                number,
+                points: result.points,
+                streak: result.streak,
+                history: result.history,
+                solved,
+                contrast,
+              } satisfies CategoryScore
+            }
           />
         ) : (
           <>

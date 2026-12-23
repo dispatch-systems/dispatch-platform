@@ -299,3 +299,11 @@
   width: 10px;
   height: 10px;
 }
+
+/* In the Games page's heading, high contrast is an icon beside words alone. */
+.games-actions[data-game='wordy'] button:not([aria-pressed]) svg {
+  display: none;
+}
+.games-actions[data-game='wordy'] button[aria-pressed] {
+  padding-inline: 10px;
+}
