@@ -75,8 +75,9 @@ pub(crate) enum Selection<'a> {
     Period(&'a EmployeeTimecardPeriod, &'a [Value]),
 }
 
-/// Why a job reads through the browser after all. Fixed labels only.
-pub(super) fn fallback(stage: &str, code: &str) {
+/// Why a job reads through the browser after all, which its metrics keep. Fixed labels only.
+pub(super) fn fallback(metrics: &Recorder, stage: &str, code: &str) {
+    metrics.fallback(code);
     dispatch_core::foundation::observability::event(
         "warn",
         "paycom.http_fallback",
@@ -136,7 +137,7 @@ impl Driver {
             period,
             employees,
             http: reader,
-        } = self.roster(timezone, selected_date, http).await?;
+        } = self.roster(timezone, selected_date, http, metrics).await?;
         let employees = match selection {
             Selection::Date(_) => employees,
             Selection::Period(requested, known) => {
@@ -203,13 +204,14 @@ impl Driver {
                 pages.extend(first?);
                 pages.extend(others?);
                 todo.retain(|index| !sample.contains(index));
-                if proof.proven() {
-                    Some(http)
-                } else {
-                    // As when the first comparison differs: nothing from a response.
-                    fallback("comparison", "provider_response_mismatch");
-                    direct = Direct::disabled();
-                    None
+                match proof.refused() {
+                    None => Some(http),
+                    Some(why) => {
+                        // As when the first comparison differs: nothing from a response.
+                        fallback(metrics, "comparison", why);
+                        direct = Direct::disabled();
+                        None
+                    }
                 }
             }
             None => None,
