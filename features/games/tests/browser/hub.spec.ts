@@ -62,11 +62,6 @@ test('the Games page is the hub, which refreshing, Back and links keep where it 
   await page.goBack();
   await expect(heading(page)).toHaveText('/boards');
   await expect(page).toHaveURL(/\/games\?at=%2Fboards$/);
-  // All of it in the one page the hub opened with.
-  expect(hub.opened).toEqual(['/']);
-
-  await page.reload();
-  await expect(heading(page)).toHaveText('/boards');
 
   // The sidebar's link goes to the hub's first page, and Back to where it was.
   await page.getByRole('link', { name: 'Games', exact: true }).click();
@@ -74,13 +69,42 @@ test('the Games page is the hub, which refreshing, Back and links keep where it 
   await expect(page).toHaveURL(/\/games$/);
   await page.goBack();
   await expect(heading(page)).toHaveText('/boards');
+  // All of it in the one page the hub opened with.
+  expect(hub.opened).toEqual(['/']);
 
-  // Away to another page and back.
+  // Opened again where it was, by refreshing and by leaving, each step from before is still one.
+  await page.reload();
+  await expect(heading(page)).toHaveText('/boards');
   await page.getByRole('link', { name: 'Home Page', exact: true }).click();
   await expect(page.locator('iframe[title="Games"]')).toHaveCount(0);
   await page.goBack();
   await expect(heading(page)).toHaveText('/boards');
   await expect(page).toHaveURL(/\/games\?at=%2Fboards$/);
+  await page.goBack();
+  await expect(heading(page)).toHaveText('/');
+  await page.goForward();
+  await expect(heading(page)).toHaveText('/boards');
+  expect(hub.opened).toEqual(['/', '/boards', '/boards']);
+});
+
+test("the hub's own way back is the browser's, where that leads there", async ({ page }) => {
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Games', exact: true }).click();
+  await press(page, 'Wordy');
+  await expect(page).toHaveURL(/\/games\?at=%2Fwordy$/);
+  await press(page, 'Back');
+  await expect(page).toHaveURL(/\/games$/);
+  await expect(heading(page)).toHaveText('/');
+  // Gone back to, the game is ahead.
+  await page.goForward();
+  await expect(heading(page)).toHaveText('/wordy');
+  await press(page, 'Leaderboards');
+  await press(page, 'Back');
+  // Reached from the game, the first page takes the leaderboards' place.
+  await expect(page).toHaveURL(/\/games$/);
+  await page.goBack();
+  await expect(heading(page)).toHaveText('/wordy');
 });
 
 test("the hub is in the dashboard's light or dark, and changes with it", async ({ page }) => {

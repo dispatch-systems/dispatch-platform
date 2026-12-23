@@ -35,12 +35,16 @@ test('the hub is heard only from its own frame and address, and only what it may
     at: '/wordy',
     playing: true,
   });
+  const step = { dispatchGames: 1, to: '/boards' };
+  assert.deepEqual(heard(step), { kind: 'step', to: '/boards', back: false });
+  assert.deepEqual(heard({ ...step, back: true }), { kind: 'step', to: '/boards', back: true });
   assert.deepEqual(heard({ dispatchGames: 1, at: '/' }), { kind: 'at', at: '/', playing: false });
   for (const said of [
     { ready: true },
     { dispatchGames: 2, ready: true },
     { dispatchGames: 1 },
     { dispatchGames: 1, at: '//example.test' },
+    { dispatchGames: 1, to: '//example.test' },
     { dispatchGames: 1, ticket: 'mine' },
     null,
     'ready',

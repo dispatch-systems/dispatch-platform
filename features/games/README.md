@@ -312,9 +312,12 @@ With one:
   `?at=/wordy` names, which follows the hub's own steps. `GET /api/site` gives the hub's address,
   as each address a server's settings give a `page_sources` entry, so the frame starts at once,
   and the Content-Security-Policy lets the dashboard frame that one address. The two talk by
-  `postMessage`, and only three messages of the hub's are taken (`frontend/hub/messages.ts`): its
-  page is up, it needs a ticket, and where it is, which must be a path of its own. On a phone, an
-  open game takes the place of the app's bar.
+  `postMessage`, and only four messages of the hub's are taken (`frontend/hub/messages.ts`): its
+  page is up, it needs a ticket, it takes a step to another of its pages or back to one, and which
+  is up. An address must be a path of its own. The browser's history is the dashboard's alone, as
+  a frame's own steps lead nowhere once it is opened again: each step adds to it, and Back,
+  Forward and links tell the hub which page to show. On a phone, an open game takes the place of
+  the app's bar.
 - **The platform owner's sidebar** has Games too: the hub's administration, in the same frame.
 - **Tickets** (`backend/hub/tickets.rs`) sign a browser in there, once and for a minute:
   `POST /api/dsp/games/ticket`, behind `games.play`, as the member, and as the hub's

@@ -8,8 +8,8 @@ export const hubEnv = (origin: string) => ({
 
 /**
  * A page that says what the hub's does and shows what it is told: who is here, the theme, the
- * tickets given, and how often it was opened from its server. Each step of its own is the
- * browser's too, and a game is open at `/wordy`.
+ * tickets given, and how often it was opened from its server. Its steps are the dashboard's to
+ * keep, and a game is open at `/wordy`, with a way back to the first page.
  */
 const PAGE = `<!doctype html><html><head><style>
   body { margin: 0; padding: 24px; font: 600 18px system-ui; background: #fff; color: #111827; }
@@ -17,7 +17,8 @@ const PAGE = `<!doctype html><html><head><style>
   nav { display: flex; gap: 20px; margin-bottom: 24px; } button { font: inherit; }
 </style></head><body>
 <nav><button data-to="/">Home</button><button data-to="/wordy">Wordy</button>
-<button data-to="/boards">Leaderboards</button><button id="ask">Sign in</button></nav>
+<button data-to="/boards">Leaderboards</button><button id="ask">Sign in</button>
+<button data-to="/" data-back>Back</button></nav>
 <h1></h1><p id="who"></p><p id="tickets"></p>
 <script>
   const say = (message) => parent.postMessage({ dispatchGames: 1, ...message }, '*');
@@ -25,12 +26,17 @@ const PAGE = `<!doctype html><html><head><style>
     document.querySelector('h1').textContent = location.pathname;
     say({ at: location.pathname, playing: location.pathname === '/wordy' });
   };
-  for (const to of document.querySelectorAll('[data-to]'))
-    to.onclick = () => { history.pushState(null, '', to.dataset.to); show(); };
+  const turn = (to) => { history.replaceState(null, '', to); show(); };
+  for (const button of document.querySelectorAll('[data-to]'))
+    button.onclick = () => {
+      const { to, back } = button.dataset;
+      say({ to, back: back !== undefined });
+      turn(to);
+    };
   document.querySelector('#ask').onclick = () => say({ ticket: true });
-  addEventListener('popstate', show);
   addEventListener('message', ({ data, source }) => {
     if (source !== parent || data.dispatchGames !== 1) return;
+    if (data.go) turn(data.go);
     if (data.theme) document.documentElement.dataset.theme = data.theme;
     if ('who' in data) document.querySelector('#who').textContent = JSON.stringify(data.who);
     if ('ticket' in data) {

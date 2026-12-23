@@ -2,7 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DspView } from '../../../../core/accounts/api/index.js';
 import { useCoversBar, useFillsWindow } from '../../../../core/shell/frontend/runtime/fills.js';
 import { frameTheme } from '../../../../core/shell/frontend/runtime/frames.js';
-import { hashQuery, replaceHashQuery } from '../../../../core/shell/frontend/runtime/navigation.js';
+import {
+  hashQuery,
+  pushHashQuery,
+  replaceHashQuery,
+} from '../../../../core/shell/frontend/runtime/navigation.js';
 import { hubTicket, platformHubTicket } from '../../api/client.js';
 import type { HubTicket } from '../../api/generated/HubTicket.js';
 import { heardFromHub, hubAddress, type HubTold, type Who } from './messages.js';
@@ -27,6 +31,9 @@ export const HubAdminPage = ({ origin }: { origin: string }) => (
 const openPage = () => location.hash.split('?')[0];
 /** Where in the hub the address is, `?at=/wordy`: its first page without one. */
 const addressed = () => hashQuery().get('at') ?? '/';
+const address = (at: string): Record<string, string> => (at === '/' ? {} : { at });
+/** The page of the hub's that this step of the browser's history was taken from. */
+const cameFrom = () => (history.state as { from?: string } | null)?.from;
 
 /**
  * The hub, filling the page. It isn't core's `Frame`, which shows a page of the dashboard's own
@@ -52,44 +59,53 @@ function Hub({
   useEffect(() => {
     if (playing) frame.current?.focus();
   }, [playing]);
-  // Where the hub is, as it last said. Its own steps are the browser's too, so Back is its to
-  // answer; an address it hasn't said is a link's, or a step from before, and opens it anew.
+  // Which of its pages the hub shows, or was last sent to. Its steps are kept here, as the
+  // browser's own, since those of a frame lead nowhere once the frame is another.
   const where = useRef(opened.at);
+  /** The hub's window, once its page is up in it. */
+  const up = useRef<Window>(undefined);
   useEffect(() => {
     const page = openPage();
+    const say = (to: Window, told: HubTold) =>
+      to.postMessage({ dispatchGames: 1, ...told }, origin);
     const follow = () => {
       const at = addressed();
       if (openPage() !== page || at === where.current) return;
       where.current = at;
+      const hub = frame.current?.contentWindow;
+      if (hub && hub === up.current) return say(hub, { go: at });
       setPlaying(false);
       setShown(false);
       setOpened(({ time }) => ({ at, time: time + 1 }));
     };
-    let up: Window | undefined;
-    const say = (to: Window, told: HubTold) =>
-      to.postMessage({ dispatchGames: 1, ...told }, origin);
     const listen = (event: MessageEvent) => {
       const hub = frame.current?.contentWindow;
       const said = heardFromHub(event, hub, origin);
       if (!hub || !said) return;
       if (said.kind === 'ready') {
-        up = hub;
+        up.current = hub;
         setShown(true);
-        say(hub, { who, theme: frameTheme() });
-      } else if (said.kind === 'ticket') {
-        ticket().then(
+        return say(hub, { who, theme: frameTheme() });
+      }
+      if (said.kind === 'ticket')
+        return void ticket().then(
           (answer) => say(hub, answer),
           () => say(hub, { ticket: null }),
         );
-      } else if (openPage() === page) {
-        where.current = said.at;
-        replaceHashQuery(said.at === '/' ? {} : { at: said.at });
+      // Said as the dashboard went to a page of its own, the address isn't the hub's.
+      if (openPage() !== page) return;
+      const from = where.current;
+      where.current = said.kind === 'step' ? said.to : said.at;
+      if (said.kind === 'at') {
         setPlaying(said.playing);
-      }
+        if (said.at !== from) replaceHashQuery(address(said.at));
+      } else if (!said.back) pushHashQuery(address(said.to), { from });
+      else if (cameFrom() === said.to) history.back();
+      else replaceHashQuery(address(said.to));
     };
     const theme = new MutationObserver(() => {
       const hub = frame.current?.contentWindow;
-      if (hub && hub === up) say(hub, { theme: frameTheme() });
+      if (hub && hub === up.current) say(hub, { theme: frameTheme() });
     });
     window.addEventListener('hashchange', follow);
     window.addEventListener('message', listen);
