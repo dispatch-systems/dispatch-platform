@@ -35,7 +35,14 @@ fn held(db: &Store, dsp: &str) -> Vec<Vec<Value>> {
     let tables = crate::FEATURE.tables.iter();
     let (_, tables) = tables.clone().find(|(of, _)| *of == "routelive").unwrap();
     let rows = |table: &&str| {
-        let mut rows = live.all(&format!("SELECT * FROM {table}"), []).unwrap();
+        // A response's bytes read as none unless spelled out.
+        let columns = match *table {
+            "route_raw" => "*,hex(body) AS bytes",
+            _ => "*",
+        };
+        let mut rows = live
+            .all(&format!("SELECT {columns} FROM {table}"), [])
+            .unwrap();
         for row in &mut rows {
             let row = row.as_object_mut().unwrap();
             row.remove(if *table == "route_publications" {
