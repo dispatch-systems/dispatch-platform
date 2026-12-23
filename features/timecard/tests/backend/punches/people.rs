@@ -149,6 +149,56 @@ fn summaries_keep_historical_names_workdays_and_unchanged_collection_advancement
 }
 
 #[test]
+fn employees_are_matched_by_the_contacts_their_records_gave_and_keep_them_until_read_again() {
+    install();
+    let (_root, store, dsp) = testing::bootstrapped();
+    let mut read = captured();
+    read["contacts"] = json!([
+        {"employeeCode":"E1","phone":"555-010-0001","email":"first@example.invalid"},
+        {"employeeCode":"E2","phone":"","email":""}
+    ]);
+    store.publish_timecards(&dsp, &read).unwrap();
+    let reached = || {
+        let people = employees(&store, &dsp).unwrap();
+        people
+            .into_iter()
+            .map(|person| (person.phones, person.emails))
+            .collect::<Vec<_>>()
+    };
+    let first = |phone: &str| {
+        [
+            (vec![phone.to_owned()], vec!["first@example.invalid".into()]),
+            (vec![], vec![]),
+        ]
+    };
+    assert_eq!(reached(), first("555-010-0001"));
+    // Collected again the same day, no record is read, and what they said is kept.
+    let mut again = captured();
+    again["collectedAt"] = json!("2026-09-02T18:00:00Z");
+    store.publish_timecards(&dsp, &again).unwrap();
+    assert_eq!(reached(), first("555-010-0001"));
+    // A new number is taken though nothing else changed, and an older collection's isn't.
+    for (at, phone) in [
+        ("2026-09-03T12:00:00Z", "555-010-0002"),
+        ("2026-09-01T12:00:00Z", "555-010-0003"),
+    ] {
+        read["collectedAt"] = json!(at);
+        read["contacts"][0]["phone"] = json!(phone);
+        store.publish_timecards(&dsp, &read).unwrap();
+        assert_eq!(reached(), first("555-010-0002"));
+    }
+    // Someone the collection doesn't list has none, and nobody has two.
+    for code in ["E9", "E1"] {
+        let mut bad = read.clone();
+        bad["contacts"][1]["employeeCode"] = json!(code);
+        assert_eq!(
+            store.publish_timecards(&dsp, &bad).unwrap_err().code,
+            "contact_mismatch"
+        );
+    }
+}
+
+#[test]
 fn legacy_updates_and_deletions_use_history_until_summaries_are_rebuilt() {
     install();
     let (_root, store, dsp) = testing::bootstrapped();

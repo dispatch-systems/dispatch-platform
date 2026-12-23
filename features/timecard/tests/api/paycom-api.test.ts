@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
 import { fixture, until } from '../../../../core/shell/tests/support/support.js';
 import { localDate } from '../../../../core/shell/frontend/lib/day.js';
 import { clockTime, paycomApi } from '../../../../collectors/paycom/tests/support/paycom-api.js';
@@ -21,6 +22,8 @@ test("a DSP connected through Paycom's API is checked function by function, then
     employees: [
       {
         code: 'A001',
+        phone: '555-010-0001',
+        email: 'avery.morgan@example.invalid',
         name: 'Morgan, Avery',
         department: 'Delivery',
         station: 'DCK6',
@@ -156,6 +159,21 @@ test("a DSP connected through Paycom's API is checked function by function, then
     ],
   );
   assert.equal(card('A002').status, 'Missing punch');
+
+  // How to reach each is kept from their record, to match people by: no member is shown it.
+  const contacts = (db: DatabaseSync) =>
+    db.prepare('SELECT code,phone,email FROM paycom_contacts ORDER BY code').all();
+  assert.deepEqual(
+    f.collector(dsp.id, contacts).map((contact) => ({ ...contact })),
+    [
+      { code: 'A001', phone: '555-010-0001', email: 'avery.morgan@example.invalid' },
+      { code: 'A002', phone: '', email: '' },
+      { code: 'A003', phone: '', email: '' },
+    ],
+  );
+  const people = (await owner.get('/api/dsp/people')).body;
+  assert.match(people, /Avery/);
+  assert.doesNotMatch(people, /555\D{0,2}010\D{0,2}0001|avery\.morgan/);
 
   // Collected again the same day, nobody's own record is read again: their positions are kept.
   // The first went on from the connection just made; this one connects again, which asks about

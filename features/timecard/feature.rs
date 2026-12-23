@@ -98,6 +98,7 @@ pub const FEATURE: Feature = Feature {
                 "paycom_people_workdays",
                 "paycom_people_collected_days",
                 "paycom_people_state",
+                "paycom_contacts",
                 "settings",
             ],
         ),
@@ -179,6 +180,11 @@ pub const FEATURE: Feature = Feature {
                     apply: Sql(include_str!(
                         "migrations/paycom/0002_payload_compatibility.sql"
                     )),
+                },
+                Migration {
+                    id: 3,
+                    name: "contacts",
+                    apply: Sql(include_str!("migrations/paycom/0003_contacts.sql")),
                 },
             ],
         },

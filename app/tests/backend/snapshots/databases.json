@@ -174,7 +174,8 @@
     ],
     "owned": [
       ["timecard", 1, "people_summaries", "code"],
-      ["timecard", 2, "payload_compatibility", "b7192b5e0baacb55"]
+      ["timecard", 2, "payload_compatibility", "b7192b5e0baacb55"],
+      ["timecard", 3, "contacts", "6bcefc72ada02258"]
     ]
   },
   {

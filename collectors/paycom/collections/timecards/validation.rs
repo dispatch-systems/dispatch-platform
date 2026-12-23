@@ -8,6 +8,7 @@ pub fn validate_workforce(value: &Value) -> Result<()> {
             "employees",
             "timecards",
             "sources",
+            "contacts",
             "collectedAt",
             "from",
             "to",
@@ -111,6 +112,18 @@ pub fn validate_workforce(value: &Value) -> Result<()> {
         "invalid_workforce",
         400,
     )?;
+    let mut reached = HashSet::new();
+    for contact in contacts(value) {
+        v::fields(contact, &["employeeCode", "phone", "email"])?;
+        v::text(contact, "phone", 0, 64)?;
+        v::text(contact, "email", 0, 320)?;
+        ensure(
+            codes.contains(s(contact, "employeeCode"))
+                && reached.insert(s(contact, "employeeCode")),
+            "contact_mismatch",
+            400,
+        )?;
+    }
     let mut linked = HashSet::new();
     for source in sources(value) {
         v::fields(source, &["employeeCode", "periodKey", "url"])?;
@@ -127,6 +140,11 @@ pub fn validate_workforce(value: &Value) -> Result<()> {
 /// Collections from before links were retained, and fixtures, carry none.
 pub fn sources(value: &Value) -> &[Value] {
     value["sources"].as_array().map_or(&[], Vec::as_slice)
+}
+/// How to reach the employees whose own records were read: none for a collection from Paycom's
+/// pages, or for those whose records an earlier collection of the day read.
+pub fn contacts(value: &Value) -> &[Value] {
+    value["contacts"].as_array().map_or(&[], Vec::as_slice)
 }
 /// A missing date preserves scheduled/current-period collection behavior.
 pub fn collection_date(request: &Value, timezone: &str) -> Result<Option<jiff::civil::Date>> {
