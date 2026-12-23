@@ -324,8 +324,9 @@ live_readers: &[&backend::live::READER],
 - **Its reads** (`read`): one each interval, from the window's start until it closes, on each
   day it opens on; DSPs whose windows open together wait their turns to read. A read is whole,
   or an error whose code says why not; one slower than its interval, or five minutes, is cut
-  off (`live_read_timeout`), and one the browsers' memory turned away is tried once more within
-  its slot. `held` is the DSP's memory, as a provider's session and key: never
+  off (`live_read_timeout`), and one the browsers' limits turned away is tried once more within
+  its slot. A hook that only waits for a while, as on a throttled provider, waits in
+  `readers::aside`, which lets another DSP read meanwhile. `held` is the DSP's memory, as a provider's session and key: never
   written, and made anew each day and whenever its reading starts again, as after a restart, a
   switch or a stall.
 - **A whole read** goes to `kept`, which answers what it counted, under fixed names. A day's

@@ -107,6 +107,10 @@ enum Script {
     MemoryBusy,
     /// Its next read finds the browsers' memory busy; those after read.
     MemoryBusyOnce,
+    /// Its next read finds no browser may start beside those open; those after read.
+    CapacityBusyOnce,
+    /// Its next read waits a minute with its turn let go; those after read at once.
+    WaitsAside,
     /// Its next read takes two minutes; those after read at once.
     Slow,
     /// Its next read takes two minutes and finds the browsers' memory busy; those after read.
@@ -303,6 +307,14 @@ impl LiveReader for Reader {
                 Script::MemoryBusyOnce => {
                     set_script(&reading.dsp, Script::Reads);
                     return Err(Error::new("browser_memory_busy", 503));
+                }
+                Script::CapacityBusyOnce => {
+                    set_script(&reading.dsp, Script::Reads);
+                    return Err(Error::new("browser_capacity_busy", 429));
+                }
+                Script::WaitsAside => {
+                    set_script(&reading.dsp, Script::Reads);
+                    readers::aside(tokio::time::sleep(MINUTE)).await;
                 }
                 Script::Slow => {
                     set_script(&reading.dsp, Script::Reads);
@@ -808,6 +820,39 @@ async fn no_more_reads_run_at_once_than_the_server_allows() {
 
 #[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]
 #[tokio::test(start_paused = true)]
+async fn a_read_that_only_waits_lets_others_read_and_takes_a_turn_again_after() {
+    let server = Server::start().await;
+    let (opened, _) = server.at(-30);
+    let (stop, _) = server.at(60);
+    let mut aside = Vec::new();
+    for _ in 0..READS_AT_ONCE {
+        let dsp = server.dsp(Script::WaitsAside).await;
+        server.window(&dsp, &opened, &stop).await;
+        server.switch(&dsp, true).await;
+        aside.push(dsp);
+    }
+    tokio::time::sleep(SECOND).await;
+    // As many reads as the server allows are under way, each waiting aside: another reads.
+    let other = server.dsp(Script::Reads).await;
+    server.window(&other, &opened, &stop).await;
+    server.switch(&other, true).await;
+    tokio::time::sleep(SECOND).await;
+    assert_eq!(server.records(&other).await, [kept()]);
+    // Every turn held as their waits end, none goes on until one is let go.
+    server.hold_every_turn(&opened, &stop).await;
+    tokio::time::sleep(MINUTE).await;
+    for dsp in &aside {
+        assert!(server.records(dsp).await.is_empty());
+    }
+    server.probe.gate.add_permits(READS_AT_ONCE);
+    tokio::time::sleep(SECOND).await;
+    for dsp in &aside {
+        assert_eq!(server.records(dsp).await, [kept()]);
+    }
+}
+
+#[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]
+#[tokio::test(start_paused = true)]
 async fn a_days_stop_waits_its_turn_among_the_reads_and_still_happens() {
     let server = Server::start().await;
     let (opened, _) = server.at(-30);
@@ -832,16 +877,18 @@ async fn a_days_stop_waits_its_turn_among_the_reads_and_still_happens() {
 
 #[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]
 #[tokio::test(start_paused = true)]
-async fn a_read_the_browsers_memory_turns_away_is_tried_once_more_within_its_slot() {
+async fn a_read_the_browsers_limits_turn_away_is_tried_once_more_within_its_slot() {
     let server = Server::start().await;
-    let (recovers, stays_busy, every_minute) = (
+    let (recovers, finds_a_place, stays_busy, every_minute) = (
         server.dsp(Script::MemoryBusyOnce).await,
+        server.dsp(Script::CapacityBusyOnce).await,
         server.dsp(Script::MemoryBusy).await,
         server.dsp(Script::MemoryBusy).await,
     );
     let (start, open) = server.at(5);
     let (stop, _) = server.at(30);
     server.window(&recovers, &start, &stop).await;
+    server.window(&finds_a_place, &start, &stop).await;
     // Its window closes a minute after its second slot.
     let (closes, _) = server.at(11);
     server.window(&stays_busy, &start, &closes).await;
@@ -850,15 +897,17 @@ async fn a_read_the_browsers_memory_turns_away_is_tried_once_more_within_its_slo
     server
         .schedule(&every_minute, &start, &three_slots, MINUTE)
         .await;
-    for dsp in [&recovers, &stays_busy, &every_minute] {
+    for dsp in [&recovers, &finds_a_place, &stays_busy, &every_minute] {
         server.switch(dsp, true).await;
     }
     until(open + 2 * EVERY + MINUTE).await;
 
     // Tried again a minute on, it's kept, and the slot keeps that read's record alone.
     let slots = [open, open + MINUTE, open + EVERY, open + 2 * EVERY];
-    assert!(all_near(&server.probe.reads(&recovers), &slots));
-    assert_eq!(server.records(&recovers).await, [kept(), kept(), kept()]);
+    for dsp in [&recovers, &finds_a_place] {
+        assert!(all_near(&server.probe.reads(dsp), &slots));
+        assert_eq!(server.records(dsp).await, [kept(), kept(), kept()]);
+    }
     // Busy again, the slot keeps the retry's failure; it's tried once only, and not once a
     // minute on is its window's close.
     let slots = [open, open + MINUTE, open + EVERY];

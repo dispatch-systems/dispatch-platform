@@ -71,8 +71,8 @@ through core's live readers (`core/collection/backend/readers/`), never as jobs.
   emptying nothing.
 - **Throttling:** a native read refused with HTTP 429 keeps its reader and cooldown for the
   next attempt without opening a browser, including when that was its first native read.
-  Longer cooldowns return promptly instead of occupying a shared live-read turn; short retries
-  share a two-minute wait budget, and each throttled round of itineraries narrows the next (four
+  Longer cooldowns return promptly; short retries share a two-minute wait budget and let the
+  shared live-read turn go while they wait, and each throttled round of itineraries narrows the next (four
   at a time, then two, then one) for every reader of the DSP's Cortex account on the server, a
   job's among them, until three reads in a row meet no throttle and widen it a step. Cancelling
   a read during that cooldown keeps its reader too. Before native requests resume, the connection
@@ -80,7 +80,7 @@ through core's live readers (`core/collection/backend/readers/`), never as jobs.
   area and discovery identity; a change discards the reader. Reads that meet no throttle keep
   their parallelism, and the configured schedule is unchanged.
 - **Records:** each read in the jobs database's `live_reads` (core's), with counts and codes only.
-  A read the browsers' memory turned away is tried once more within its slot, which keeps the
+  A read the browsers' limits turned away is tried once more within its slot, which keeps the
   retry's record once it reads, and the first try's otherwise (core's).
   A kept read counts the itineraries listed and the rows changed (`listed`, `changed`). It also
   counts `browser` when it opened the DSP's browser, what read the day (`routes_native`,

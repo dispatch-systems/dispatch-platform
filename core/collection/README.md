@@ -27,16 +27,18 @@ interval from its window's start on each day the window opens, reads, hands a wh
 reader to keep, and stops each day it started as its window closes, though that day is no
 longer one it opens on.
 At most `READS_AT_ONCE` reads run at once across the server, and the stops that save their
-days: a stop waits its turn for as long as that takes. A read waits for its turn, and then runs,
-for its interval at most, and five minutes at most however seldom it reads (`Plan::timeout`): a
-read that can't start within that misses its slot (`live_reads_busy`), one that runs longer is
-cut off (`live_read_timeout`), and one whose turn comes no earlier than its window's close, or
-once its plan has changed, doesn't start and leaves no record. A read the browsers' memory
-turned away (`browser_memory_busy`) is logged as `live.read_failed` and tried once more a minute
-on, its turn let go meanwhile, while that's within its slot, before the next and its window's
-close; the retry starts only with its turn before then. The slot keeps one record: the retry's
-once it reads, and the first try's when it doesn't, as when its plan changes or becomes none
-meanwhile, or its turn doesn't come.
+days: a stop waits its turn for as long as that takes. A read with nothing to do for a while,
+as one its provider throttles, lets its turn go until then (`readers::aside`). A read waits for
+its turn, and then runs, for its interval at most, and five minutes at most however seldom it
+reads (`Plan::timeout`): a read that can't start within that misses its slot
+(`live_reads_busy`), one that runs longer is cut off (`live_read_timeout`), and one whose turn
+comes no earlier than its window's close, or once its plan has changed, doesn't start and
+leaves no record. A read turned away by the browsers' limits (`browser_memory_busy`,
+`browser_capacity_busy`) is logged as `live.read_failed` and tried once more a minute on, its
+turn let go meanwhile, while that's within its slot, before the next and its window's close;
+the retry starts only with its turn before then. The slot keeps one record: the retry's once it
+reads, and the first try's when it doesn't, as when its plan changes or becomes none meanwhile,
+or its turn doesn't come.
 A DSP's next slot is the first after its last read ended, as that read's record keeps it, so
 started again it goes on as it would have without the restart: at its next slot, or at once
 when that has passed, with no burst. A task busy for three

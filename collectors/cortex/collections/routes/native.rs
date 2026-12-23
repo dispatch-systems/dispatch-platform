@@ -24,9 +24,12 @@ use crate::discovery::Scope;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dispatch_core::{
     Error, Result,
-    collection::browser::{
-        Pending,
-        http::{Http, Refusal, SignedIn, Wire, WireError},
+    collection::{
+        browser::{
+            Pending,
+            http::{Http, Refusal, SignedIn, Wire, WireError},
+        },
+        readers,
     },
     db::now,
     ensure,
@@ -361,7 +364,8 @@ impl Throttle {
             budget.remaining -= delay;
             budget.waited = Some(from.max(until));
         }
-        sleep_until(until).await;
+        // A live read has nothing to do until then: another DSP's reads in its turn.
+        readers::aside(sleep_until(until)).await;
         self.gate.cooled(until);
         Ok(true)
     }
