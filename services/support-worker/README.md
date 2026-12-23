@@ -93,9 +93,9 @@ PR/head in the platform, registers correlation with the Dispatch bot, then sets 
 to squash-merge once the PR's required checks pass. A failed run of those checks and conflicts
 return to implementation and independent verification until GitHub confirms the merge; a head
 changed outside the worker has its merge taken back for the owner. A run that stopped without a
-result, as when it was cancelled, is said to need running again. The ticket then waits for a
-separately authorized production release; production source ancestry and read-only browser
-evidence determine resolution.
+result, as when it was cancelled, or failed again on a head a correction left unchanged is said
+to need running again. The ticket then waits for a separately authorized production release;
+production source ancestry and read-only browser evidence determine resolution.
 
 Focused checks:
 

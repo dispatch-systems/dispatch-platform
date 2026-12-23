@@ -250,8 +250,9 @@ pub(super) async fn run(
                     github::merge(&tree, &status, &head).await?;
                     going
                 }
-                github::Checks::Stopped => {
-                    "The PR's checks stopped without a result and need running again"
+                // A failure handled once already, by a correction that changed nothing, stands too.
+                github::Checks::Failed(_) | github::Checks::Stopped => {
+                    "The PR's checks ended without passing and need running again"
                 }
                 _ => going,
             };
