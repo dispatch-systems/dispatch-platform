@@ -510,6 +510,21 @@ impl Http {
     pub fn with_session(session: &SignedIn, hosts: &'static RequestHosts) -> Result<Self> {
         Self::carrying(session, hosts, false)
     }
+    /// A client as `with_session` makes one, of the session this one carries: a cookie a reply
+    /// to either sets, both send from then on, and `session` answers of both.
+    pub fn sharing_session(&self) -> Result<Self> {
+        let (session, jar) = self
+            .session
+            .as_ref()
+            .ok_or_else(|| Error::new("browser_unavailable", 503))?;
+        Self::sending(
+            session.clone(),
+            jar.clone(),
+            self.cookies,
+            self.hosts,
+            false,
+        )
+    }
     fn carrying(session: &SignedIn, hosts: &'static RequestHosts, decoded: bool) -> Result<Self> {
         let hosts = Hosts::of(&session.origin, hosts)?;
         let scheme = if matches!(hosts, Hosts::Fixture(_)) {
@@ -546,6 +561,17 @@ impl Http {
             jar,
             set: Mutex::default(),
         });
+        Self::sending(session.clone(), jar, carried, hosts, decoded)
+    }
+    /// A client of `session` that sends the cookies `jar` holds, `cookies` of them the
+    /// session's own.
+    fn sending(
+        session: SignedIn,
+        jar: Arc<Carried>,
+        cookies: usize,
+        hosts: Hosts,
+        decoded: bool,
+    ) -> Result<Self> {
         let mut client = verification_proxy(
             Client::builder()
                 .cookie_provider(jar.clone())
@@ -570,8 +596,8 @@ impl Http {
             client,
             hosts,
             origin: session.origin.clone(),
-            cookies: carried,
-            session: Some((session.clone(), jar)),
+            cookies,
+            session: Some((session, jar)),
         })
     }
     /// Whether the browser held any cookie of the provider's for its requests: one that

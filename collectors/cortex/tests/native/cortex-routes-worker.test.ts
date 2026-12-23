@@ -10,9 +10,10 @@ import { connectCortex } from '../support/connect.js';
 // list is read as the page's own data response; the list's application then signs every
 // itinerary and the newer routes page's list, which the driver downloads itself, and the
 // itinerary and the routes page's list whose downloads keep failing are read by moving the
-// application to them. Once the page carries a key, the day is read again with no page,
-// every read signed by the driver, and read as before when what that read fails its
-// checks. The day is published from each, and each job's metrics keep why it fell back.
+// application to them. Once the page carries a key, the day is read again with no browser,
+// every read signed by the driver, and in the job's browser as before when what that read
+// fails its checks. The day is published from each, and each job's metrics keep why it fell
+// back.
 test(
   'Cortex BrowserOS collects a day of routes signed natively, or as the application signs it, moving to what will not download',
   { skip: process.env.DISPATCH_TEST_NATIVE !== '1', timeout: 240000 },
@@ -115,8 +116,9 @@ test(
       { tracking_id: 'TBA000000000002', delivered: 1, transporter_id: 'driver-2' },
     ]);
 
-    // A day read with the page's key that fails the collection's checks is read as before:
-    // here every itinerary downloads, and only the routes page's list is read by a move.
+    // A day read with the page's key that fails the collection's checks is read as before, in a
+    // browser the job then starts: here every itinerary downloads, and only the routes page's
+    // list is read by a move.
     site.keyed = true;
     site.unreadable = true;
     site.failing = (url) => url.pathname === '/operations/execution/api/route-summaries';
@@ -124,19 +126,21 @@ test(
     const refused = await collected('refused');
     assert.equal(refused.metrics.at(-1).method, 'routes_signed_moved');
     assert.equal(refused.metrics.at(-1).fallback, 'routes_native_invalid');
+    assert.equal(refused.metrics.at(-1).savedSession, 'page_needed');
     assert.deepEqual([...new Set(requests.slice(checked).map(({ by }) => by))].sort(), [
       'driver',
       'native',
       'page',
     ]);
 
-    // Once the list page carries a key, the day is read again with no page: each list and
+    // Once the list page carries a key, the day is read again with no browser: each list and
     // itinerary asked for once, signed by the driver.
     site.unreadable = false;
     const asked = requests.length;
     const again = await collected('again');
     assert.equal(again.metrics.at(-1).method, 'routes_native');
     assert.equal(again.metrics.at(-1).fallback, undefined);
+    assert.equal(again.metrics.at(-1).savedSession, 'browserless');
     assert.deepEqual(unsigned, []);
     assert.deepEqual(
       requests

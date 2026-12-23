@@ -461,15 +461,24 @@ pub struct Native {
 impl Native {
     /// A reader carrying `session`: the cookies and user agent a browser signed in with.
     pub fn new(session: &SignedIn) -> Result<Self> {
-        Ok(Self {
-            http: Http::with_session(session, &cortex::HOSTS)?,
-            origin: session.origin.clone(),
+        let http = Http::with_session(session, &cortex::HOSTS)?;
+        Ok(Self::reading(http, &session.origin))
+    }
+    /// A reader on the session `http` carries for `origin`: a cookie Cortex renews as it reads
+    /// is `http`'s too.
+    pub(crate) fn sharing(http: &Http, origin: &str) -> Result<Self> {
+        Ok(Self::reading(http.sharing_session()?, origin))
+    }
+    fn reading(http: Http, origin: &str) -> Self {
+        Self {
+            http,
+            origin: origin.to_owned(),
             key: None,
             throttle: None,
             kept: Kept::default(),
             reused: 0,
             unseen: 0,
-        })
+        }
     }
     /// What the last read met, as its record counts it: the requests Cortex throttled
     /// (`throttled`), how many requests the account's gate admits at once since

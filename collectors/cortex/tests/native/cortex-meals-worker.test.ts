@@ -23,8 +23,8 @@ const delivered = (id: string, time: number) => ({
 });
 type Answer = (url: URL) => Promise<{ json: unknown } | { html: string } | { status: number }>;
 // A Cortex site answered by `answer`, and a DSP whose Cortex connection signs in to it.
-// Its landing page keeps a session the next job's browser starts from. A collection asks the
-// list's page for the key to read with no page before it opens one: only a `keyed` site has
+// Its landing page keeps a session the next job starts from, with no browser. A collection asks
+// the list's page for the key to read with no page before it opens one: only a `keyed` site has
 // one, so the others are read with a page, and that ask is none of `answer`'s.
 async function site(t: TestContext, answer: Answer, keyed = false) {
   const seen = { landings: 0, companies: 0 };
@@ -321,13 +321,13 @@ test(
         assert.deepEqual(unknown, [{ itinerary_id: 'itinerary-1', rule }], shape);
       });
     }
-    // A job's new browser starts from the saved session, checked once, and opens the
-    // day's page alone.
+    // The job starts from the saved session, and with no key to read the day with, its browser
+    // does too: each checks it once, and the browser opens the day's page alone.
     const before = { ...seen };
     mode = 'unavailable';
     assert.equal((await collect('2026-01-10', 'unknown')).status, 'succeeded');
     assert.ok(before.landings > 0, 'The sign-in on the page rendered the console');
-    assert.deepEqual(seen, { landings: before.landings, companies: before.companies + 1 });
+    assert.deepEqual(seen, { landings: before.landings, companies: before.companies + 2 });
     assert.equal((await publications()).value[0].verifiedGapPairs, 0);
     mode = 'inactive-near';
     assert.equal((await collect('2026-01-10', 'inactive-near')).status, 'succeeded');
