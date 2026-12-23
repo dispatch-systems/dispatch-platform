@@ -1,5 +1,6 @@
 //! Shared calendar, player identity and standings for daily games.
 mod storage;
+use super::{categories, huey, pin_city, slice, vault, wordy};
 use crate::api::types::{GameLeaderboard, GameRank};
 use dispatch_core::{Error, Result, accounts::Context, db::Store, foundation::clock};
 use std::collections::HashMap;
@@ -49,6 +50,29 @@ pub(crate) fn short_name(c: &Context) -> String {
         Some(initial) => format!("{} {initial}.", user.first_name.trim()),
         None => user.first_name.trim().to_owned(),
     }
+}
+
+/// How much of `day`'s game the member has played, in percent: nothing before their first turn,
+/// and all of it once their day is over, however few turns that took.
+pub(crate) fn progress(game: Game, db: &Store, c: &Context, day: &str) -> Result<u8> {
+    let (turns, over) = game.turns(db, &c.dsp.id, &c.acting.id, day)?;
+    if over {
+        return Ok(100);
+    }
+    let Some(play) = turns.first() else {
+        return Ok(0);
+    };
+    let (played, whole) = match game {
+        Game::Wordy => (turns.len(), wordy::GUESSES),
+        Game::Huey => (turns.len(), huey::ROUNDS),
+        Game::Slice => (turns.len(), slice::ROUNDS),
+        Game::PinCity => (turns.len(), pin_city::ROUNDS),
+        // These keep the whole play as one turn.
+        Game::Vault => vault::played(play)?,
+        Game::Categories => categories::played(play)?,
+    };
+    // A day begun shows that it is, as Vault's does with only a hint taken.
+    Ok((100 * played / whole).clamp(1, 99) as u8)
 }
 
 /// The member's standing, and the players `period` ranks: every DSP's, or their own DSP's

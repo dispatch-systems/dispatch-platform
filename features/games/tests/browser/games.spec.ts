@@ -56,8 +56,8 @@ test('a member opens a game from the library, is shown how to play it once, and 
   await login(page);
   await openDsp(page, 'Northline Logistics');
   await page.getByRole('link', { name: 'Games', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Games', level: 1 })).toBeVisible();
-  await page.getByRole('button', { name: 'Wordy' }).click();
+  await expect(page.getByRole('heading', { name: 'Daily', level: 1 })).toBeVisible();
+  await page.getByRole('button', { name: 'Wordy Play' }).click();
 
   // Their first time in a game, it says how it is played by itself.
   const guide = page.getByRole('dialog', { name: 'How to play' });
@@ -91,8 +91,10 @@ test('a member opens a game from the library, is shown how to play it once, and 
   await page.keyboard.press('Backspace');
   await expect(tiles.locator('svg')).toHaveCount(5);
 
+  // The library has the guess as they come back to it: their day is begun, and goes on.
   await page.getByRole('button', { name: 'Games' }).click();
-  await expect(page.getByRole('heading', { name: 'Games', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Daily', level: 1 })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Wordy Continue' })).toBeVisible();
 
   // Only that once: opened again, on a page loaded anew, it waits to be asked.
   await page.reload();
@@ -336,13 +338,17 @@ test('Wordy retries an unreadable board and recovers a saved guess whose reply w
     expect(response.ok()).toBe(true);
     await route.abort();
   });
-  await game.getByRole('button', { name: 'c', exact: true }).click();
+  // A guess outside the answer pool, so the day goes on.
+  await game.getByRole('button', { name: 'a', exact: true }).click();
   await page.keyboard.press('Enter');
-  await expect(game.getByRole('img', { name: 'c', exact: true })).toHaveCount(1);
-  for (const name of 'rane') await game.getByRole('button', { name, exact: true }).click();
+  await expect(game.getByRole('img', { name: 'a', exact: true })).toHaveCount(1);
+  for (const name of 'bler') await game.getByRole('button', { name, exact: true }).click();
   await game.getByRole('button', { name: 'Enter' }).click();
-  await expect(game.getByRole('img', { name: /^[crane], / })).toHaveCount(5);
+  await expect(game.getByRole('img', { name: /^[abler], / })).toHaveCount(5);
   expect(writes).toBe(1);
+  // The library has it too, though nothing told it the guess was kept.
+  await page.getByRole('button', { name: 'Games' }).click();
+  await expect(page.getByRole('button', { name: 'Wordy Continue' })).toBeVisible();
 });
 
 test('a finished Wordy board reopens at Pacific midnight after the daylight saving change', async ({
@@ -717,7 +723,7 @@ async function openVault(page: Page) {
   await login(page);
   await openDsp(page, 'Northline Logistics');
   await page.getByRole('link', { name: 'Games', exact: true }).click();
-  await page.getByRole('button', { name: 'Vault', exact: true }).click();
+  await page.getByRole('button', { name: 'Vault' }).click();
   const guide = page.getByRole('dialog', { name: 'How to play' });
   await expect(guide).toBeVisible();
   await page.keyboard.press('Escape');

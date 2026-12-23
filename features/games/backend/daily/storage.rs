@@ -110,16 +110,30 @@ impl Game {
         user: &str,
         day: &str,
     ) -> Result<Vec<String>> {
+        Ok(self.turns(db, dsp, user, day)?.0)
+    }
+    /// The player's guesses on `day`, and whether their day is over.
+    pub(crate) fn turns(
+        self,
+        db: &Store,
+        dsp: &str,
+        user: &str,
+        day: &str,
+    ) -> Result<(Vec<String>, bool)> {
         let (plays, _) = self.tables();
         let row = db.platform.one(
-            &format!("SELECT guesses FROM {plays} WHERE dsp_id=? AND user_id=? AND day=?"),
+            &format!(
+                "SELECT guesses, points IS NOT NULL AS finished FROM {plays} \
+                 WHERE dsp_id=? AND user_id=? AND day=?"
+            ),
             params![dsp, user, day],
         )?;
-        Ok(row.map_or_else(Vec::new, |row| {
-            s(&row, "guesses")
-                .split_whitespace()
-                .map(str::to_owned)
-                .collect()
+        Ok(row.map_or_else(Default::default, |row| {
+            let guesses = s(&row, "guesses").split_whitespace();
+            (
+                guesses.map(str::to_owned).collect(),
+                n(&row, "finished") == 1,
+            )
         }))
     }
     pub(crate) fn keep_turn(self, db: &Store, turn: &Turn<'_>) -> Result<bool> {

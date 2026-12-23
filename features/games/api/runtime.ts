@@ -7,7 +7,14 @@ import type { Wordy } from './generated/Wordy.js';
 import type { GameLeaderboard } from './generated/GameLeaderboard.js';
 
 const library = z.object({
-  games: z.array(z.object({ id: text, name: text, introduced: z.boolean() })),
+  games: z.array(
+    z.object({
+      id: text,
+      name: text,
+      introduced: z.boolean(),
+      progress: z.nullable(count.check(z.lte(100))),
+    }),
+  ),
 }) satisfies z.ZodMiniType<GamesLibrary>;
 const introduction = z.object({ first: z.boolean() }) satisfies z.ZodMiniType<Introduction>;
 const word = text.check(z.regex(/^[a-z]{5}$/));

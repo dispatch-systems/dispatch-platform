@@ -35,15 +35,17 @@ test('typing fills five letters and no more, and takes the last one back', () =>
   assert.equal(typing('', 'Backspace'), '');
 });
 
-test('a Wordy guess leaves the library, other games and the rest of the dashboard alone', () => {
+test('a Wordy guess changes its boards and how far the library says its day has gone, and nothing else', () => {
   installFeatures([feature]);
   const guess = '/api/dsp/games/wordy/guess';
   assert.equal(mutationAffects(guess, '/api/dsp/games/wordy/today'), true);
   assert.equal(mutationAffects(guess, '/api/dsp/games/wordy/leaderboard?period=today'), true);
   assert.equal(mutationAffects(guess, '/api/dsp/games/vault/stats'), false);
-  assert.equal(mutationAffects(guess, '/api/dsp/games'), false);
+  assert.equal(mutationAffects(guess, '/api/dsp/games'), true);
   assert.equal(mutationAffects(guess, '/api/dsp/timecards'), false);
-  assert.equal(mutationAffects('/api/dsp/games/introduced', '/api/dsp/games'), true);
+  const introduced = '/api/dsp/games/introduced';
+  assert.equal(mutationAffects(introduced, '/api/dsp/games'), true);
+  assert.equal(mutationAffects(introduced, '/api/dsp/games/wordy/today'), false);
 });
 
 test('a board must have a real date and a mark for every letter', async () => {

@@ -11,8 +11,9 @@ pub struct GamesLibrary {
     pub games: Vec<Game>,
 }
 
-/// One game: how its address and its folder name it, its name as people read it, and whether
-/// the member has been shown how to play it.
+/// One game: how its address and its folder name it, its name as people read it, whether the
+/// member has been shown how to play it, and for a daily one, how much of today's they have
+/// played.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
@@ -21,6 +22,9 @@ pub struct Game {
     pub id: String,
     pub name: String,
     pub introduced: bool,
+    /// In percent: 0 before their first turn, and 100 once their day is over. None for a game
+    /// played at any time.
+    pub progress: Option<u8>,
 }
 
 /// `POST /api/dsp/games/introduced`: whether this was the member's first time shown how to
