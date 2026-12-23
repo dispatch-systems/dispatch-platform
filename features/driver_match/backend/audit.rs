@@ -1,6 +1,7 @@
 //! The names the activity log puts to the codes Driver Match's entries keep: what a
 //! collection says about someone stays in its database, so the log reads it as it is shown.
 use super::codes::valid_code;
+use super::gather::order_ids;
 use super::person;
 use super::sources::{self, Found};
 use super::{IdRow, surviving};
@@ -27,7 +28,7 @@ fn name_now(store: &Store, dsp: &str, found: &Found, code: &str) -> Result<Optio
         .iter()
         .filter_map(|row| Some((row, row.source()?)))
         .collect();
-    ids.sort_by_key(|(row, source)| (*source, row.linked_at.clone()));
+    order_ids(&mut ids, found);
     Ok(person::shown_name(&ids, found))
 }
 /// Puts today's names to the codes Driver Match's activity entries name. A code that finds

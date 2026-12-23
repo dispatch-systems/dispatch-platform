@@ -26,17 +26,19 @@ pub fn routes() -> Vec<Route> {
             PlatformOwner,
             switch,
         ),
-        write(
+        read(
             "/api/platform/dsps/{id}/backups/preview",
             PlatformOwner,
             preview,
-        ),
+        )
+        .post(),
         async_post("/api/platform/dsps/{id}/backups/now", PlatformOwner, now),
         write(
             "/api/platform/dsps/{id}/backups/{backup}/download",
             PlatformOwner,
             ready,
-        ),
+        )
+        .bookkeeping(),
         async_get(
             "/api/platform/dsps/{id}/backups/{backup}/download",
             PlatformOwner,
@@ -162,7 +164,7 @@ async fn saved(state: Arc<State>, input: Input, access: PlatformOwner) -> Result
     {
         let (dsp, id, input, key) = (dsp.clone(), id.clone(), input.clone(), state.key.clone());
         state
-            .run(move |db| {
+            .read(move |db| {
                 let owner = access.authorize(db, &input)?;
                 ensure(
                     until > db::now()
@@ -176,7 +178,7 @@ async fn saved(state: Arc<State>, input: Input, access: PlatformOwner) -> Result
     }
     let zipped = download::download(&state, vault, &dsp, &id).await?;
     state
-        .run(move |db| {
+        .run_bookkeeping(move |db| {
             let owner = access.authorize(db, &input)?;
             db.audit(
                 Some(&owner.user.id),

@@ -242,6 +242,22 @@ async fn the_hourly_catch_up_saves_what_slack_did_not_tell_of() {
 }
 
 #[tokio::test]
+async fn a_channel_slack_refuses_to_list_leaves_the_catch_up_to_the_others() {
+    let (_root, state, dsp, owner) = importing().await;
+    // A linked channel Slack has no more, as one deleted since, listed before #photos.
+    let at = dsp.clone();
+    state
+        .run(move |db| {
+            let archived = link("C0FIXARCHIVED", "archived", &owner);
+            db.save_slack_channel_link(&at, &LINKING, &archived)
+        })
+        .await
+        .unwrap();
+    catch_up::catch_up(&state, &dsp).await.unwrap();
+    assert_eq!(support::kept(&dsp).len(), 1);
+}
+
+#[tokio::test]
 async fn the_hourly_catch_up_notices_nothing_where_it_is_switched_off() {
     let (_root, state, dsp, _) = importing().await;
     let at = dsp.clone();
