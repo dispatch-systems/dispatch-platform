@@ -10,7 +10,7 @@
 //! are rows, which what other features read of a day's drivers is made of.
 mod changes;
 
-pub(super) use changes::Changes;
+pub(super) use changes::{Changes, gone};
 
 use super::{
     rows::{StopRow, TaskRow},
@@ -38,7 +38,7 @@ pub(super) enum Writes<'a> {
 }
 impl<'a> Writes<'a> {
     /// What was found ahead of the rows it changes.
-    fn changes(self) -> Option<&'a Changes> {
+    pub(super) fn changes(self) -> Option<&'a Changes> {
         match self {
             Writes::Staged => None,
             Writes::InPlace(changes) => changes,

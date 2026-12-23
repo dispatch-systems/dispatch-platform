@@ -7,6 +7,7 @@ use super::{
     address_row, list, shared_row, stop_row, task_row, tasks, widened_seen,
 };
 use dispatch_core::{Result, db::Db};
+use rusqlite::params;
 use std::collections::{HashMap, HashSet};
 
 /// The rows of a read that aren't held as it has them: new to live route data, or changed. A key
@@ -18,11 +19,13 @@ pub(in crate::backend) struct Changes {
     /// The addresses' IDs, whichever itinerary sends them.
     pub(in crate::backend) addresses: HashSet<String>,
 }
-/// One itinerary's stops and tasks among them, by ID.
+/// One itinerary's stops and tasks among them, by ID, and whether a stop or task held of it is
+/// gone from the read.
 #[derive(Debug, Default)]
 pub(in crate::backend) struct Changed {
     pub(in crate::backend) stops: HashSet<String>,
     pub(in crate::backend) tasks: HashSet<String>,
+    pub(in crate::backend) gone: bool,
 }
 impl Changes {
     /// An itinerary's, none if it wasn't compared.
@@ -53,6 +56,10 @@ impl Changes {
                 changed.tasks.insert(task.id.clone());
             }
         }
+        for gone in gone(itinerary)? {
+            let held = format!("SELECT EXISTS(SELECT 1 {})", gone.from);
+            changed.gone |= db.count(&held, params![publication, itinerary.id, gone.kept])? > 0;
+        }
         self.itineraries.insert(itinerary.id.clone(), changed);
         let mut held = db.0.prepare_cached(&held_address())?;
         for (id, sent) in itinerary.addresses.iter().filter_map(address_row) {
@@ -64,6 +71,30 @@ impl Changes {
     }
 }
 
+/// The rows of one table held of an itinerary that its read no longer has: `from` and what
+/// follows it, asked of the publication, the itinerary and the IDs `kept`.
+pub(in crate::backend) struct Gone {
+    pub(in crate::backend) from: String,
+    pub(in crate::backend) kept: String,
+}
+/// The stops and the tasks gone from `itinerary`.
+pub(in crate::backend) fn gone(itinerary: &PreparedItinerary) -> Result<[Gone; 2]> {
+    let of = |table, id, kept: Vec<&str>| -> Result<Gone> {
+        Ok(Gone {
+            from: format!(
+                "FROM {table} WHERE publication_id=?1 AND itinerary_id=?2 \
+                 AND {id} NOT IN (SELECT value FROM json_each(?3))"
+            ),
+            kept: serde_json::to_string(&kept)?,
+        })
+    };
+    let stops = itinerary.stops.iter().map(|s| s.id.as_str());
+    let tasks = tasks(itinerary).map(|(t, _)| t.id.as_str());
+    Ok([
+        of("stops", "stop_id", stops.collect())?,
+        of("tasks", "task_id", tasks.collect())?,
+    ])
+}
 /// Whether `table` holds a row that `statement` would leave unwritten in place, asked with the
 /// values it's written with.
 fn held(table: &str, key: &[&str], columns: &[&str]) -> String {

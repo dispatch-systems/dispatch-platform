@@ -147,6 +147,7 @@ async fn a_read_compared_ahead_keeps_what_one_asked_row_by_row_does() {
             for itinerary in &shaped.itineraries {
                 let changed = changes.of(&itinerary.id).unwrap();
                 assert!(changed.stops.is_empty() && changed.tasks.is_empty());
+                assert!(!changed.gone);
             }
         }
     }

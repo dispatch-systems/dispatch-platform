@@ -9,7 +9,7 @@ use people_impact::people_impact;
 use super::{
     ADAPTER_VERSION, COLLECTION, DOMAIN, RoutesStore,
     publishing::{
-        Changes, DriverWrite, Writes, route_id, shared, shared_row, tasks, write_itinerary,
+        Changes, DriverWrite, Writes, gone, route_id, shared, shared_row, write_itinerary,
         write_raw, write_routes, write_shared,
     },
     saving,
@@ -395,7 +395,7 @@ fn keep(store: &Store, dsp: &str, read: &mut Shaped, compared: Option<&Compared>
                 itinerary.raw_bytes,
                 &itinerary.raw,
             )?;
-            read_rows += prune_itinerary(db, &publication, itinerary)?;
+            read_rows += prune_itinerary(db, writes, &publication, itinerary)?;
         }
         // An itinerary no longer listed goes with its response.
         read_rows += prune_itineraries(db, &publication, &listed)?;
@@ -510,30 +510,35 @@ fn assigned_drivers(
     drivers
 }
 /// Deletes what live route data's day holds of an itinerary that its read no longer does: stops
-/// and tasks gone from it, and breaks and unknown stops past their count. Answers the rows
-/// deleted.
-fn prune_itinerary(db: &Db, publication: &str, itinerary: &PreparedItinerary) -> Result<usize> {
-    let stops: Vec<&str> = itinerary.stops.iter().map(|s| s.id.as_str()).collect();
-    let tasks: Vec<&str> = tasks(itinerary).map(|(t, _)| t.id.as_str()).collect();
+/// and tasks gone from it, unless none was found ahead of it, and breaks and unknown stops past
+/// their count. Answers the rows deleted.
+fn prune_itinerary(
+    db: &Db,
+    writes: Writes,
+    publication: &str,
+    itinerary: &PreparedItinerary,
+) -> Result<usize> {
+    let id = &itinerary.id;
+    let mut deleted = 0;
+    let changed = writes.changes().and_then(|changes| changes.of(id));
+    if changed.is_none_or(|changed| changed.gone) {
+        for gone in gone(itinerary)? {
+            let held = params![publication, id, gone.kept];
+            deleted += db.exec(&format!("DELETE {}", gone.from), held)?;
+        }
+    }
     let planned = itinerary.breaks.iter().filter(|b| b.planned).count();
     let taken = itinerary.breaks.len() - planned;
-    let id = &itinerary.id;
-    Ok(db.exec(
-        "DELETE FROM stops WHERE publication_id=?1 AND itinerary_id=?2 \
-         AND stop_id NOT IN (SELECT value FROM json_each(?3))",
-        params![publication, id, serde_json::to_string(&stops)?],
-    )? + db.exec(
-        "DELETE FROM tasks WHERE publication_id=?1 AND itinerary_id=?2 \
-         AND task_id NOT IN (SELECT value FROM json_each(?3))",
-        params![publication, id, serde_json::to_string(&tasks)?],
-    )? + db.exec(
+    deleted += db.exec(
         "DELETE FROM breaks WHERE publication_id=?1 AND itinerary_id=?2 \
          AND ordinal>=CASE planned WHEN 1 THEN ?4 ELSE ?3 END",
         params![publication, id, taken as i64, planned as i64],
-    )? + db.exec(
+    )?;
+    deleted += db.exec(
         "DELETE FROM unknown_stops WHERE publication_id=?1 AND itinerary_id=?2 AND ordinal>=?3",
         params![publication, id, itinerary.unknown_stops.len() as i64],
-    )?)
+    )?;
+    Ok(deleted)
 }
 /// Deletes the itineraries live route data's day holds that its read no longer lists, with every
 /// row and response of theirs. Answers the rows deleted.
