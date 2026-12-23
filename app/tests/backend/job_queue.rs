@@ -152,7 +152,7 @@ fn a_job_waiting_on_a_person_takes_none_of_the_places_jobs_collect_in() {
     assert!(claim().is_none());
     // Verified, it is one more only once another is done.
     assert!(!resumes());
-    store.finish(&taking_its_place, "worker", None).unwrap();
+    dispatch_core::testing::set_job_status(&store, &taking_its_place, "succeeded").unwrap();
     assert!(resumes());
     assert_eq!(
         store.job_row(&waiting, None).unwrap().status.as_str(),

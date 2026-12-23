@@ -245,7 +245,11 @@ async fn a_verified_job_collects_again_once_there_is_room_for_it() {
         drop(page);
         testing::set_job_status(&store, &others[0], "succeeded").unwrap();
     };
-    let (resumed, ()) = futures_util::future::join(verified, others).await;
+    // Neither ends if the verified job keeps its browser's place.
+    let both = futures_util::future::join(verified, others);
+    let (resumed, ()) = tokio::time::timeout(Duration::from_secs(10), both)
+        .await
+        .unwrap();
     resumed.unwrap();
     assert_eq!(running(), JOBS_AT_ONCE as i64);
     assert_eq!(state.browsers.places(), 0);
