@@ -141,6 +141,7 @@ test(
     const other = (await owner.get('/api/dsp/employees/AA01')).value;
     const rosterRequests = f.state.requests.length;
     const otherReads = f.state.readsByCode.get('AA01');
+    const verifications = f.state.verifications;
     // A roster failure must not affect a request that only needs one timecard.
     f.state.incomplete = true;
     const queued = await owner.post('/api/dsp/employees/BB02/sync', {
@@ -153,6 +154,8 @@ test(
     assert.equal(job.metrics[0].timecards, 14);
     assert.equal(f.state.requests.length, rosterRequests);
     assert.equal(f.state.readsByCode.get('AA01'), otherReads);
+    // No later employee is read from a response, so nothing is asked to compare one.
+    assert.equal(f.state.verifications, verifications);
     assert.deepEqual((await owner.get('/api/dsp/employees?limit=all')).value, roster);
     assert.deepEqual((await owner.get('/api/dsp/employees/AA01')).value, other);
     const synced = (await owner.get(url)).value;
