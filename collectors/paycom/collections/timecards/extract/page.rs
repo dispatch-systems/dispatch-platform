@@ -134,12 +134,13 @@ impl<'a> Page<'a> {
             .next()
             .and_then(std::result::Result::ok)
             .ok_or(Unreadable::Invalid("timecard_identity_invalid"))?;
-        if self
-            .all()
-            .flat_map(named)
-            .any(|code| !code.eq_ignore_ascii_case(&identity.ee_code))
-        {
-            return invalid("timecard_identity_invalid");
+        for element in self.all() {
+            if named(element)?
+                .iter()
+                .any(|code| !code.eq_ignore_ascii_case(&identity.ee_code))
+            {
+                return invalid("timecard_identity_invalid");
+            }
         }
         Ok(identity)
     }

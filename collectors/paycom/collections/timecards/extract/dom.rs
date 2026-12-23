@@ -46,19 +46,6 @@ pub(super) fn attr<'a>(element: ElementRef<'a>, name: &str) -> Option<&'a str> {
 pub(super) fn has_class(element: ElementRef<'_>, name: &str) -> bool {
     attr(element, "class").is_some_and(|v| v.split_ascii_whitespace().any(|c| c == name))
 }
-/// The employee codes an element names, where `timecard.js` looks for them.
-pub(super) fn named(element: ElementRef<'_>) -> impl Iterator<Item = &str> {
-    let field = html(element, "input")
-        && [attr(element, "name"), attr(element, "id")].contains(&Some("firstrefno"));
-    [
-        attr(element, "value").filter(|_| field),
-        attr(element, "data-firstrefno"),
-        attr(element, "data-employee-code"),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|code| !code.trim_ascii().is_empty())
-}
 /// `closest('.readOnly-combined-cell,[hidden]')`: the element or an ancestor.
 pub(super) fn hidden(element: ElementRef<'_>) -> bool {
     std::iter::once(*element)
@@ -149,6 +136,43 @@ pub(super) fn textarea_value(textarea: ElementRef<'_>) -> String {
         .children()
         .filter_map(|node| node.value().as_text().map(|t| t.to_string()))
         .collect()
+}
+/// `element.value`, where an element has one.
+pub(super) fn value_property(element: ElementRef<'_>) -> Read<Option<String>> {
+    if element.value().name.ns != ns!(html) {
+        return Ok(None);
+    }
+    Ok(Some(match element.value().name() {
+        "input" => input_value(element)?,
+        "textarea" => textarea_value(element),
+        "select" => select_value(element),
+        "option" => option_value(element),
+        "button" | "data" | "param" => attr(element, "value").unwrap_or("").to_owned(),
+        "output" => text(*element, true),
+        "li" | "meter" | "progress" => return invalid("timecard_control_unsupported"),
+        _ => return Ok(None),
+    }))
+}
+/// Every employee code an element gives, where `timecard.js` looks for one: a control's value
+/// as well as what it is marked with.
+pub(super) fn named(element: ElementRef<'_>) -> Read<Vec<String>> {
+    let field = is(element, "input")
+        && [attr(element, "name"), attr(element, "id")].contains(&Some("firstrefno"));
+    let marks = [
+        attr(element, "data-firstrefno"),
+        attr(element, "data-employee-code"),
+    ];
+    if !field && marks == [None, None] {
+        return Ok(Vec::new());
+    }
+    Ok(marks
+        .into_iter()
+        .flatten()
+        .map(str::to_owned)
+        .chain(value_property(element)?)
+        .map(|code| clean(&code))
+        .filter(|code| !code.is_empty())
+        .collect())
 }
 /// `/^Comment:\s*/i` removed.
 pub(super) fn comment(value: &str) -> &str {
