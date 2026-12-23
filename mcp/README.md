@@ -48,7 +48,7 @@ read through that feature's contract. A tool is a type implementing
   them, so the tool takes neither itself.
 - `FEATURES`: the features, or their parts, it needs, by their switches, as
   `&["timecard", "routes"]`. It runs at a DSP only where every one is on. One it uses only where it
-  is on, it asks about with `cx.has(dsp, "dvic")`. The tool reads a feature through what it exposes,
+  is on isn't listed: that feature's contract says whether it is. The tool reads a feature through what it exposes,
   its contract crate, as `dispatch_dvic_contract::for_dsp(db, dsp)`, so it never depends on the
   feature's storage; `dispatchdev list exposes` lists them, and `dispatchdev generate` gives the MCP
   each contract its tools name. A contract's `for_dsp` answers none where its feature is off or

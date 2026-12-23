@@ -65,7 +65,11 @@ impl Tool for Survey {
     async fn call(cx: Cx, _: Nothing) -> Answer<Reply<Value>> {
         let mut routes = vec![];
         for dsp in cx.dsps() {
-            if cx.has(dsp, "routes").await? {
+            let id = dsp.id.clone();
+            let on = cx
+                .read(move |db| Ok(dispatch_routes_contract::for_dsp(db, &id)?.is_some()))
+                .await?;
+            if on {
                 routes.push(dsp.name.clone());
             }
         }

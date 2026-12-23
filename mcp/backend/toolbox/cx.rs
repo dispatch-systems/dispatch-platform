@@ -40,10 +40,6 @@ impl Cx {
     pub fn caller(&self) -> &Caller {
         &self.caller
     }
-    /// What the call does, as the tool said of its arguments.
-    pub fn effect(&self) -> Effect {
-        self.effect
-    }
     /// The DSP a call about one DSP is about: one the connection reaches, with the tool's
     /// features on.
     pub fn dsp(&self) -> &Dsp {
@@ -105,14 +101,6 @@ impl Cx {
     pub(crate) async fn everyone(&self, dsp: &Dsp) -> Answer<Arc<Everyone>> {
         let (state, dsp) = (self.state.clone(), dsp.id.clone());
         self.read(move |db| Ok(people::everyone(db, &state, &dsp)?))
-            .await
-    }
-
-    /// Whether `switch`, a feature or its part, is on at `dsp`, hidden from its members or
-    /// not: for a feature the tool uses only where it is on, beyond those it needs.
-    pub async fn has(&self, dsp: &Dsp, switch: &str) -> Answer<bool> {
-        let (dsp, switch) = (dsp.id.clone(), switch.to_owned());
-        self.read(move |db| Ok(db.features(&dsp)?.contains(&switch)))
             .await
     }
 
