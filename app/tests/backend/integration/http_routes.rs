@@ -249,7 +249,7 @@ fn only_agents_reach_the_versioned_api_and_nothing_else() {
         assert_eq!(versioned, agent, "{} {}", route.method, route.path);
         if let Agent(access) = route.access {
             let admitted = match access {
-                "read" | "operator" => !route.path.starts_with("/api/v1/support/"),
+                "read" => !route.path.starts_with("/api/v1/support/"),
                 "support worker" => {
                     route.path.starts_with("/api/v1/support/worker/")
                         && route.path != "/api/v1/support/worker/github/events"

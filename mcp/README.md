@@ -106,5 +106,7 @@ as the server does. `npm run test:mcp` runs every test of the MCP's.
 (`allowed`), and whether it may also change something with it (`changes`); and
 `agent_keys.all_tools` whether tools added later come, to read. The tables keep columns an older release reads
 and writes: what a key reads (`areas`,
-`bypass`, `locations`, `tools`, `agent_key_dsp_reads`) and whether a call bypassed a feature
-(`bypassed`). This release writes a new key's as reading nothing, and reads none of them.
+`bypass`, `locations`, `tools`, `agent_key_dsp_reads`), whether it only reads (`access`), and
+whether a call bypassed a feature (`bypassed`). This release writes a new key's as reading
+nothing, with the `access` `read`, and reads none of them: a stored `operator` gives a key
+nothing.

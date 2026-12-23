@@ -6,7 +6,7 @@ use super::{
     Caller, activity,
     api::{
         routes::{agent_api, oauth as oauth_routes},
-        types::{AgentAccess, AgentActivityKey, AgentKeyKind},
+        types::{AgentActivityKey, AgentKeyKind},
     },
     client_label, gate, keys, locked, migrations, oauth, token,
     toolbox::{self, AnyTool, Toolbox},
@@ -177,16 +177,12 @@ fn failed(event: &str, error: &dispatch_core::Error) {
 }
 
 /// An outside agent's key or a connected app's access token, never a browser session.
-/// `Agent::READ` is any; a route that acts would ask for `AgentAccess::Operator`.
 #[derive(Clone, Copy)]
-pub struct Agent(AgentAccess);
-impl Agent {
-    pub const READ: Agent = Agent(AgentAccess::Read);
-}
+pub struct Agent;
 impl Grant for Agent {
     type Who = Caller;
     fn access(self) -> dispatch_core::server::http::Access {
-        dispatch_core::server::http::Access::Agent(self.0.as_str())
+        dispatch_core::server::http::Access::Agent("read")
     }
     /// Before the database is asked for: the address is not waiting out a minute of refused
     /// credentials, and the credential is shaped like one Dispatch issued. One that isn't is
@@ -227,11 +223,6 @@ impl Grant for Agent {
                 },
             });
         }
-        ensure(
-            self.0 == AgentAccess::Read || caller.access == AgentAccess::Operator,
-            "agent_read_only",
-            403,
-        )?;
         Ok(caller)
     }
     fn admit(self, state: &State, who: &Caller) -> Result<()> {
@@ -269,13 +260,13 @@ fn credential<'a>(config: &Config, input: &'a Input) -> Result<(&'a str, bool)> 
 }
 
 fn gate_before(state: &State, input: &Input) -> Result<()> {
-    Agent::READ.gate(state, input)
+    Agent.gate(state, input)
 }
 fn authorize(db: &Store, input: &Input) -> Result<()> {
-    Agent::READ.authorize(db, input).map(|_| ())
+    Agent.authorize(db, input).map(|_| ())
 }
 fn refused(state: &State, input: &Input, error: &Error) {
-    Agent::READ.refused(state, input, error);
+    Agent.refused(state, input, error);
 }
 
 /// Where and how to sign in. An MCP client finds Dispatch's authorization server from the

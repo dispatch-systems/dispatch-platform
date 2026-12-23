@@ -80,7 +80,7 @@ pub(super) fn authenticate(db: &Store, token: &str, client: &str) -> Result<Call
         .platform
         .one(
             "SELECT t.expires_at token_expires_at,t.resource,k.id,k.name,k.user_id,k.all_dsps,\
-             k.access,k.all_tools,k.expires_at,k.revoked_at FROM oauth_tokens t \
+             k.all_tools,k.expires_at,k.revoked_at FROM oauth_tokens t \
              JOIN agent_keys k ON k.id=t.key_id WHERE t.hash=? AND t.kind='access'",
             [crypto::sha(token)],
         )?

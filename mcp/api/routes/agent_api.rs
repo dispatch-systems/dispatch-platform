@@ -35,11 +35,11 @@ pub fn routes() -> Vec<Route> {
             PlatformOwner,
             |db, _, input| Reply::of(&db.agent_activity(&activity_query(&input.query)?)?),
         ),
-        read("/api/v1/whoami", Agent::READ, |db, agent, _| {
+        read("/api/v1/whoami", Agent, |db, agent, _| {
             Reply::of(&db.agent_whoami(agent)?)
         }),
-        agent_protocol(Method::POST, "/api/v1/mcp", Agent::READ, mcp),
-        agent_protocol(Method::GET, "/api/v1/mcp", Agent::READ, mcp),
+        agent_protocol(Method::POST, "/api/v1/mcp", Agent, mcp),
+        agent_protocol(Method::GET, "/api/v1/mcp", Agent, mcp),
     ]
 }
 
