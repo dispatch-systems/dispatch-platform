@@ -1,6 +1,12 @@
-//! The job queue takes every kind a registered collector collects, and only those.
+//! The job queue takes every kind a registered collector collects, and only those, and hands
+//! them to workers in turn: one a person asked for first, then the DSP that has waited longest,
+//! as many at once as the server collects.
 use dispatch_core::{
-    collection::registry::Provider,
+    collection::{
+        api::jobs::{ActiveJobStatus, JobKind},
+        jobs::JOBS_AT_ONCE,
+        registry::Provider,
+    },
     foundation::{config::Config, crypto},
     server::startup,
 };
@@ -56,8 +62,7 @@ fn only_a_kind_a_registered_collector_collects_is_queued() {
 #[test]
 fn queued_jobs_beyond_unknown_and_ineligible_pages_remain_claimable() {
     crate::install();
-    let (_root, mut store) = dispatch_core::testing::store();
-    store.config.browser_capacity = 2;
+    let (_root, store) = dispatch_core::testing::store();
     let kind = Provider::all()
         .flat_map(Provider::job_kinds)
         .next()
@@ -96,7 +101,7 @@ fn queued_jobs_beyond_unknown_and_ineligible_pages_remain_claimable() {
             .exec("UPDATE jobs SET created_at=? WHERE id=?", [date, id])
             .unwrap();
     }
-    let eligible = |tenant: &str, _: Provider| tenant.starts_with("ready-");
+    let eligible = |tenant: &str, _: JobKind| tenant.starts_with("ready-");
     let claimed = store
         .claim_job("worker-a", eligible)
         .unwrap()
@@ -105,16 +110,11 @@ fn queued_jobs_beyond_unknown_and_ineligible_pages_remain_claimable() {
     assert!(claimed.held_by("worker-a"));
     let claimed = store.claim_job("worker-b", eligible).unwrap().unwrap();
     assert_eq!(claimed.id, second, "one worker at a time per DSP");
-    assert!(
-        store.claim_job("worker-c", eligible).unwrap().is_none(),
-        "browser capacity still applies"
-    );
+    let claimed = store.claim_job("worker-c", eligible).unwrap().unwrap();
+    assert_eq!(claimed.id, third);
+    assert!(store.claim_job("worker-d", eligible).unwrap().is_none());
     assert_eq!(
         store.job_row(&same_dsp, None).unwrap().status.as_str(),
-        "queued"
-    );
-    assert_eq!(
-        store.job_row(&third, None).unwrap().status.as_str(),
         "queued"
     );
     assert_eq!(
@@ -130,10 +130,63 @@ fn queued_jobs_beyond_unknown_and_ineligible_pages_remain_claimable() {
 }
 
 #[test]
+fn a_job_waiting_on_a_person_takes_none_of_the_places_jobs_collect_in() {
+    crate::install();
+    let (_root, store) = dispatch_core::testing::store();
+    let kind = dispatch_cortex::PROVIDER.job_kind();
+    for n in 0..JOBS_AT_ONCE + 2 {
+        store
+            .insert_job(&format!("dsp-{n}"), None, "nightly", kind, 1, &json!({}))
+            .unwrap();
+    }
+    let claim = || store.claim_job("worker", |_, _| true).unwrap();
+    let mut claimed: Vec<_> = (0..JOBS_AT_ONCE).map(|_| claim().unwrap()).collect();
+    assert!(claim().is_none());
+    let waiting = claimed.pop().unwrap().id;
+    let status = ActiveJobStatus::WaitingVerification;
+    store
+        .progress(&waiting, "worker", 5, "Waiting", status)
+        .unwrap();
+    let resumes = || store.resume_job(&waiting, "worker").unwrap();
+    let taking_its_place = claim().unwrap().id;
+    assert!(claim().is_none());
+    // Verified, it is one more only once another is done.
+    assert!(!resumes());
+    store.finish(&taking_its_place, "worker", None).unwrap();
+    assert!(resumes());
+    assert_eq!(
+        store.job_row(&waiting, None).unwrap().status.as_str(),
+        "running"
+    );
+    assert!(claim().is_none());
+}
+
+#[test]
+fn a_job_a_person_asked_for_runs_before_those_queued_for_the_night() {
+    crate::install();
+    let (_root, store) = dispatch_core::testing::store();
+    let kind = dispatch_cortex::PROVIDER.job_kind();
+    store
+        .insert_job("dsp-a", None, "nightly", kind, 1, &json!({}))
+        .unwrap();
+    let asked = store
+        .insert_job("dsp-b", Some("user".into()), "asked", kind, 1, &json!({}))
+        .unwrap();
+    store
+        .jobs
+        .exec(
+            "UPDATE jobs SET created_at='2026-01-01T00:00:00.000Z' WHERE dsp_id='dsp-a'",
+            [],
+        )
+        .unwrap();
+    let first = store.claim_job("worker", |_, _| true).unwrap().unwrap();
+    assert_eq!(first.id, asked);
+}
+
+#[test]
 fn a_dsp_runs_one_job_of_each_provider_at_a_time() {
     crate::install();
-    let (_root, mut store) = dispatch_core::testing::store();
-    store.config.browser_capacity = 3;
+    let (_root, store) = dispatch_core::testing::store();
     let jobs: Vec<String> = [
         dispatch_paycom::PROVIDER,
         dispatch_cortex::PROVIDER,

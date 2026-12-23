@@ -10,11 +10,7 @@ use crate::{
 };
 use rusqlite::params;
 use serde_json::json;
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 // Poll indexed queue/lease state without a write lock. A queued job counts only if this
 // release runs its kind, `?2` (`JobKind::known()`).
@@ -80,8 +76,9 @@ struct Scheduler {
     owner: String,
     tasks: tokio::task::JoinSet<String>,
     /// Each running task's DSP and provider, as `Provider::key` names them and the task
-    /// returns them as it ends: another job of theirs waits until then.
-    running: HashSet<String>,
+    /// returns them as it ends: another job of theirs waits until then. With each, whether its
+    /// job starts a browser, whose place is spoken for until its session holds it.
+    running: HashMap<String, bool>,
     deadlines: HashMap<String, i64>,
     refresh: Refresh,
 }
@@ -130,7 +127,9 @@ impl Scheduler {
             }
         }
     }
-    async fn claim(&self) -> Result<Option<JobRow>> {
+    /// The next job to run, and whether it starts a browser. With no place or memory for one,
+    /// only a job that starts none is next.
+    async fn claim(&self) -> Result<Option<(JobRow, bool)>> {
         let pool = self.state.clone();
         let owner = self.owner.clone();
         let running = self.running.clone();
@@ -145,17 +144,27 @@ impl Scheduler {
                 };
                 db.jobs
                     .exec(WAITING_MESSAGE, params![message, now(), JobKind::known()?])?;
-                db.claim_job(&owner, |id, provider| {
-                    !running.contains(&provider.key(id))
-                        && pool
-                            .browsers
-                            .get_for(id, provider)
-                            .map(|s| !s.busy() && !s.closed())
-                            .unwrap_or_else(|| {
-                                memory_ready
-                                    && pool.browsers.active() < pool.config.browser_capacity
-                            })
-                })
+                let starting = running
+                    .iter()
+                    .filter(|(key, browser)| **browser && !pool.browsers.holds(key))
+                    .count();
+                let browser_ready = memory_ready && pool.browsers.places() > starting;
+                // One that can't be told starts as it would, to fail as it says why.
+                let browserless =
+                    |id: &str, kind: JobKind| db.starts_browserless(id, kind).unwrap_or(true);
+                let session = |id: &str, kind: JobKind| pool.browsers.get_for(id, kind.provider());
+                let claimed = db.claim_job(&owner, |id, kind| {
+                    !running.contains_key(&kind.provider().key(id))
+                        && match session(id, kind) {
+                            Some(open) => !open.busy() && !open.closed(),
+                            None => browser_ready || browserless(id, kind),
+                        }
+                })?;
+                Ok(claimed.map(|job| {
+                    let browser = session(&job.dsp_id, job.kind).is_none()
+                        && !browserless(&job.dsp_id, job.kind);
+                    (job, browser)
+                }))
             })
             .await
     }
@@ -186,13 +195,13 @@ impl Scheduler {
         if !ready.queued && !ready.expired {
             return;
         }
-        while self.tasks.len() < self.state.config.browser_capacity {
+        loop {
             match self.claim().await {
-                Ok(Some(job)) => {
+                Ok(Some((job, browser))) => {
                     let state = self.state.clone();
                     let owner = self.owner.clone();
                     let key = job.provider().key(&job.dsp_id);
-                    self.running.insert(key.clone());
+                    self.running.insert(key.clone(), browser);
                     self.tasks.spawn(async move {
                         execute(state, job, owner).await;
                         key
@@ -212,7 +221,7 @@ pub async fn start(state: Arc<State>, mut stop: tokio::sync::watch::Receiver<boo
         state,
         owner: crypto::id("worker")?,
         tasks: tokio::task::JoinSet::new(),
-        running: HashSet::new(),
+        running: HashMap::new(),
         deadlines: HashMap::new(),
         refresh: Refresh::new(),
     };

@@ -24,7 +24,7 @@ test(
       Number.isInteger(count) && count >= 20 && count <= 500,
       'Capacity needs at least 20 employees to exercise the six-lane HTTP collector',
     );
-    const f = await paycomFixture();
+    const f = await paycomFixture(undefined, { DISPATCH_BROWSER_CAPACITY: '2' });
     t.after(f.close);
     f.state.timecardDelayMs = 350;
     const accounts = ['fixture-a', 'fixture-b', 'fixture-c'];

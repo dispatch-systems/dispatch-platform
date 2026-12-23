@@ -110,7 +110,8 @@ pub struct State {
 impl State {
     /// Reads the registry, which the app installs before it builds one.
     pub fn new(config: config::Config) -> Result<Arc<Self>> {
-        Self::initialize(config, browser::Manager::default())
+        let browsers = browser::Manager::new(config.browser_capacity);
+        Self::initialize(config, browsers)
     }
     pub(crate) fn for_collection_verification(
         config: config::Config,
@@ -118,9 +119,10 @@ impl State {
     ) -> Result<Arc<Self>> {
         let runtime = authority.runtime(
             &config.environment_root().join("browser-runs"),
-            config.browser_capacity,
+            config::MAX_BROWSERS,
         )?;
-        Self::initialize(config, browser::Manager::with_verified_runtime(runtime))
+        let browsers = browser::Manager::with_verified_runtime(runtime, config.browser_capacity);
+        Self::initialize(config, browsers)
     }
     fn initialize(config: config::Config, browsers: browser::Manager) -> Result<Arc<Self>> {
         let store = startup::prepare_server_store(&config)?;

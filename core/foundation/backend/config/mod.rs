@@ -69,10 +69,12 @@ fn browser_capacity(value: &str) -> Result<usize> {
     ensure_browser_capacity(capacity)?;
     Ok(capacity)
 }
+/// The most browsers a server may run at once, whatever its capacity.
+pub const MAX_BROWSERS: usize = 16;
 /// Refuses a number of browsers a server may not run at once (`invalid_browser_capacity`).
 pub fn ensure_browser_capacity(capacity: usize) -> Result<()> {
     ensure(
-        (1..=16).contains(&capacity),
+        (1..=MAX_BROWSERS).contains(&capacity),
         "invalid_browser_capacity",
         400,
     )
@@ -159,7 +161,7 @@ impl Config {
             fixture_url: env::var("DISPATCH_FIXTURE_PROVIDER_URL").ok(),
             unlimited_sign_in: variable("DISPATCH_FIXTURE_UNLIMITED_SIGN_IN", "0") == "1",
             movable_clock: variable("DISPATCH_FIXTURE_MOVABLE_CLOCK", "0") == "1",
-            browser_capacity: browser_capacity(&variable("DISPATCH_BROWSER_CAPACITY", "2"))?,
+            browser_capacity: browser_capacity(&variable("DISPATCH_BROWSER_CAPACITY", "4"))?,
             dashboard: bundle.join("dashboard"),
             browseros: PathBuf::from(variable(
                 "DISPATCH_BROWSEROS_EXECUTABLE",

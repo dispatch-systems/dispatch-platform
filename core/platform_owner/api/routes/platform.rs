@@ -468,7 +468,7 @@ fn health(db: &Store, owner: &User, _: &Input) -> Result<Reply> {
     Reply::of(&PlatformHealth {
         release: db.config.release.clone(),
         browsers: BrowserHealth {
-            active: state.browsers.active(),
+            active: state.browsers.running(),
             capacity: db.config.browser_capacity,
             memory: state.browsers.admission(),
         },
@@ -511,7 +511,7 @@ fn diagnostics_report(db: &Store, state: &State) -> Result<PlatformDiagnostics> 
             memory_bytes: memory.0 + memory.1,
             core_memory_bytes: memory.0,
             worker_memory_bytes: memory.1,
-            browsers: state.browsers.active(),
+            browsers: state.browsers.running(),
         },
         dsps: db.platform.query_as(TEST_DSPS, [])?,
     })

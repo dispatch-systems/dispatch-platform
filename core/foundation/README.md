@@ -15,7 +15,7 @@ type's fields the narrower types the backend really sends, and `runtime.ts` hold
 validators' primitives and how the frontend checks a reply.
 
 The operator may set `DISPATCH_BROWSER_CAPACITY` to an integer from 1 through 16. It defaults
-to 2, controlling both leased collection jobs and native browser slots. The memory admission
-check limits launches whatever the capacity. Choose a higher value only from representative
-workload measurements; setting capacity does not change saved schedules or guarantee available
-memory.
+to 4 and bounds the browsers at work at once; how many jobs collect at once is a limit of its
+own (`core/collection/README.md`). The memory admission check limits launches whatever the
+capacity. Choose a higher value only from representative workload measurements; setting capacity
+does not change saved schedules or guarantee available memory.

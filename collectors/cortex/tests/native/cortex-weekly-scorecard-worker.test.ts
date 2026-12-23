@@ -25,7 +25,9 @@ const SATURDAYS: Record<string, string> = {
 // only inside that scope; when the API moves, a job finds it again; a refused dataset
 // fails the attempt for a retry; jobs start from the session a sign-in saved with no browser,
 // start one where a page is needed, forget it with new credentials, and sign in again once it
-// ends; and nothing collected is left outside the databases.
+// ends; and nothing collected is left outside the databases. The server runs one browser: while
+// another DSP's has its place, a job that needs none goes ahead, and one that needs a page waits
+// for the place in the attempt it is on.
 test(
   'Cortex BrowserOS collects scorecard weeks at the stored API address from the saved session, finds the address again when it moves, and leaves nothing outside the databases',
   { skip: process.env.DISPATCH_TEST_NATIVE !== '1', timeout: 300000 },
@@ -284,6 +286,7 @@ test(
         DISPATCH_FIXTURE_PROVIDER_URL: `http://fixture.dispatch.invalid:${(server.address() as AddressInfo).port}`,
         DISPATCH_BWRAP_EXECUTABLE:
           process.env.DISPATCH_BWRAP_EXECUTABLE ?? '/usr/local/libexec/dispatch-dev/bwrap',
+        DISPATCH_BROWSER_CAPACITY: '1',
       },
     });
     t.after(f.close);
@@ -291,16 +294,21 @@ test(
     const dsp = await connectCortex(owner, 'America/Los_Angeles');
     const job = async (id: string) =>
       (await owner.read('/api/dsp/weekly-scorecard/jobs')).find((j: any) => j.id === id);
-    const collect = async (requestId: string, week: string) => {
+    const queue = async (requestId: string, week: string): Promise<string> => {
       const queued = await owner.post('/api/dsp/weekly-scorecard/collect', { requestId, week });
       assert.equal(queued.status, 202, queued.body);
+      return queued.value.id;
+    };
+    const collected = async (id: string) => {
       await until(async () => {
-        const current = await job(queued.value.id);
+        const current = await job(id);
         assert.notEqual(current.status, 'failed', JSON.stringify(current));
         return current.status === 'succeeded';
       }, 120000);
-      return queued.value.id;
+      return id;
     };
+    const collect = async (requestId: string, week: string) =>
+      collected(await queue(requestId, week));
     const stored = () =>
       f.database(`dsps/${dsp.id}/data/weekly_scorecard/weekly_scorecard.sqlite`, (db) => ({
         publications: db
@@ -354,6 +362,17 @@ test(
       { tracking_id: 'TBA2', impact: 0, reason: 'CUSTOMER UNAVAILABLE' },
     ]);
 
+    // Another DSP signs in, and its browser keeps the server's one place from here on.
+    const other = await f.client();
+    await other.select(other.session.dsps.find((d: any) => d.name === 'Summit Delivery').id);
+    const landed = seen.landing;
+    const signedIn = await other.post('/api/dsp/connections/cortex', {
+      username: 'fixture@example.test',
+      password: 'fixture-password',
+    });
+    assert.equal(signedIn.value.status, 'ready', signedIn.body);
+    await until(async () => seen.landing > landed);
+
     // The next jobs read at the stored address, for the station's scope discovery kept,
     // without discovery or the overview: a week not posted yet is noted, a posted one
     // published. Each job starts from the session the sign-in saved, with no browser: one
@@ -388,9 +407,15 @@ test(
 
     // Cortex moves its API: nothing answers at the stored address, the page names the
     // new one, and the week is read there: the job's browser starts for the page, in the same
-    // attempt.
+    // attempt, once the other DSP's browser closes.
     version = 'v2';
-    const moved = await collect('week-38-again', '2026-W38');
+    const moved = await queue('week-38-again', '2026-W38');
+    await until(async () => {
+      const { status, message } = await job(moved);
+      return status === 'running' && message === 'Waiting for a browser';
+    }, 30000);
+    await other.post('/api/dsp/connections/cortex/disable');
+    await collected(moved);
     assert.ok(seen.overview > overviews);
     assert.match(stored().urls.at(-1)!.url, /\/performance\/api\/v2\/getData\?/);
     assert.equal((await job(moved)).metrics.length, 1);

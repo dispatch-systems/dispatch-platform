@@ -11,7 +11,10 @@ pub use crate::collection::registry::Provider;
 use crate::{
     Error, Result, State,
     accounts::Context,
-    collection::{api::types::Connection, metrics::SavedSession},
+    collection::{
+        api::{jobs::JobKind, types::Connection},
+        metrics::SavedSession,
+    },
     db::{self, Store, s},
     ensure,
     foundation::crypto,
@@ -28,14 +31,16 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::{Mutex as AsyncMutex, watch};
+use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore, watch};
 /// The longest a collection runs: its collect, its session and its browser each end by then.
 const LONGEST_COLLECTION: Duration = Duration::from_secs(1800);
 /// How long a sign-in waits for its page to be ready or to ask for a code, in seconds.
 const SIGN_IN_SECONDS: u64 = 180;
-#[derive(Default)]
 pub struct Manager {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+    /// The places of the browsers at work at once (`Config::browser_capacity`): a session holds
+    /// one while its browser runs, but as that waits on a person.
+    places: Arc<Semaphore>,
     operations: Mutex<HashMap<String, std::sync::Weak<AsyncMutex<()>>>>,
     runtime: Mutex<Option<Arc<browseros::Runtime>>>,
     /// Live readers' browsers closing on tasks of their own (`State::close_reader_browsers`),
@@ -53,11 +58,13 @@ pub struct Session {
     profile: PathBuf,
     process_id: std::sync::atomic::AtomicU32,
     observed_pss: std::sync::atomic::AtomicU64,
+    /// Its browser's place among those at work (`Manager::places`).
+    place: Mutex<Option<OwnedSemaphorePermit>>,
     /// Its driver closed the browser before the session ended.
     browser_exited: std::sync::atomic::AtomicBool,
     status: AtomicU8, // 0 starting, 1 ready, 2 challenge, 3 closed
     worker: AsyncMutex<Option<Box<dyn Driver>>>,
-    commands: tokio::sync::Semaphore,
+    commands: Semaphore,
     cancel: watch::Sender<bool>,
     // No browser runs in fixture mode, nor for a driver that needs none, nor while it reads
     // with the session a sign-in saved: nothing to take over, no memory to admit.
@@ -134,10 +141,20 @@ impl ProviderAuthority {
     }
 }
 impl Manager {
-    pub(crate) fn with_verified_runtime(runtime: browseros::Runtime) -> Self {
+    /// A server's browsers, `capacity` of them at work at once.
+    pub(crate) fn new(capacity: usize) -> Self {
+        Self {
+            sessions: Mutex::default(),
+            places: Arc::new(Semaphore::new(capacity)),
+            operations: Mutex::default(),
+            runtime: Mutex::default(),
+            closing: Mutex::default(),
+        }
+    }
+    pub(crate) fn with_verified_runtime(runtime: browseros::Runtime, capacity: usize) -> Self {
         Self {
             runtime: Mutex::new(Some(Arc::new(runtime))),
-            ..Self::default()
+            ..Self::new(capacity)
         }
     }
     fn runtime(
@@ -156,7 +173,7 @@ impl Manager {
             &config.sandbox,
             &std::env::current_exe()?,
             &config.environment_root().join("browser-runs"),
-            config.browser_capacity,
+            crate::foundation::config::MAX_BROWSERS,
         )?);
         *current = Some(runtime.clone());
         Ok(runtime)
@@ -236,6 +253,30 @@ impl Manager {
     pub fn active(&self) -> usize {
         self.sessions.lock().map(|s| s.len()).unwrap_or(0)
     }
+    /// How many of its sessions have a browser running.
+    pub fn running(&self) -> usize {
+        let sessions = self.sessions.lock().expect("browser registry");
+        sessions.values().filter(|s| s.resident().is_some()).count()
+    }
+    /// Whether a session is open under `key`, a DSP and provider as `Provider::key` names them.
+    pub(crate) fn holds(&self, key: &str) -> bool {
+        let sessions = self.sessions.lock().expect("browser registry");
+        sessions.contains_key(key)
+    }
+    /// How many more browsers may be at work now.
+    pub(crate) fn places(&self) -> usize {
+        self.places.available_permits()
+    }
+    /// A place for one more browser, when one is free and no session waits for it.
+    fn place(&self) -> Result<OwnedSemaphorePermit> {
+        let place = self.places.clone().try_acquire_owned();
+        place.map_err(|_| Error::new("browser_capacity_busy", 429))
+    }
+    /// The next place that comes free, in the order they were asked for.
+    async fn next_place(&self) -> Result<OwnedSemaphorePermit> {
+        let place = self.places.clone().acquire_owned().await;
+        place.map_err(|_| Error::new("browser_unavailable", 503))
+    }
     pub async fn revoke(&self, id: &str) {
         for provider in Provider::all() {
             self.revoke_for(id, provider).await;
@@ -274,6 +315,13 @@ impl Session {
     /// HTTP does; it no longer needs memory held for it.
     pub fn browser_exited(&self) {
         self.browser_exited.store(true, Ordering::Release);
+        self.leave_place();
+    }
+    fn hold_place(&self, place: Option<OwnedSemaphorePermit>) {
+        *self.place.lock().expect("browser place") = place;
+    }
+    fn leave_place(&self) {
+        self.hold_place(None);
     }
     /// What its browser last used, while it has one.
     fn resident(&self) -> Option<u64> {
@@ -345,6 +393,7 @@ impl Session {
         {
             browser.close().await;
         }
+        self.leave_place();
         let _ = std::fs::remove_dir_all(&self.run);
         self.credential_lease
             .lock()
@@ -399,11 +448,17 @@ impl Session {
             .await?;
         *self.last_used.lock().expect("browser idle clock") = std::time::Instant::now();
         if s(&event, "type") == "ready" {
+            // A person done with it, its browser is at work again, a place free or not.
+            if self.interactive() {
+                self.hold_place(state.browsers.place().ok());
+            }
             self.status.store(1, Ordering::SeqCst);
             self.keep_session(&mut **worker, state, authority).await;
         }
         if s(&event, "type") == "challenge" {
             self.status.store(2, Ordering::SeqCst);
+            // Another's browser works while this one waits on a person.
+            self.leave_place();
         }
         Ok(event)
     }
@@ -435,7 +490,7 @@ impl Session {
         }
     }
     /// Waits while its start waits on the owner's verification, as the job's progress says,
-    /// until it is ready, failing once it closes.
+    /// until it is ready and its job is one of those collecting again, failing once it closes.
     pub(crate) async fn verified(
         &self,
         state: &Arc<State>,
@@ -447,23 +502,41 @@ impl Session {
             return Ok(());
         }
         metrics.phase(crate::collection::metrics::Phase::Verification);
-        let (job, owner) = (job.to_owned(), owner.to_owned());
+        let (id, worker) = (job.to_owned(), owner.to_owned());
         state
             .run_bookkeeping(move |db| {
                 db.progress(
-                    &job,
-                    &owner,
+                    &id,
+                    &worker,
                     5,
                     "Waiting for owner verification",
                     crate::collection::api::jobs::ActiveJobStatus::WaitingVerification,
                 )
             })
             .await?;
-        while !self.ready() {
+        loop {
             ensure(!self.closed(), "verification_expired", 409)?;
+            if self.ready() {
+                // Not idle, however long the jobs collecting leave no room for its own.
+                *self.last_used.lock().expect("browser idle clock") = std::time::Instant::now();
+                let (id, worker) = (job.to_owned(), owner.to_owned());
+                if state
+                    .run_bookkeeping(move |db| db.resume_job(&id, &worker))
+                    .await?
+                {
+                    return Ok(());
+                }
+            }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        Ok(())
+    }
+    /// The next browser's place for its collection, unless the session closes first.
+    async fn next_place(&self, browsers: &Manager) -> Result<OwnedSemaphorePermit> {
+        let mut cancellation = self.cancel.subscribe();
+        tokio::select! {
+            _ = crate::cancelled(&mut cancellation) => Err(Error::new("job_cancelled", 409)),
+            place = browsers.next_place() => place,
+        }
     }
     pub async fn collect(
         self: &Arc<Self>,
@@ -502,6 +575,7 @@ impl Session {
                     self.became(SavedSession::PageNeeded);
                     metrics.saved_session(SavedSession::PageNeeded);
                     metrics.phase(crate::collection::metrics::Phase::Authentication);
+                    run.progress(5, "Waiting for a browser".into()).await?;
                     state.browser_for(self, &authority).await?;
                     self.verified(state, job, owner, metrics).await?;
                     metrics.phase(crate::collection::metrics::Phase::Collection);
@@ -533,11 +607,8 @@ impl Session {
         collected
     }
 }
-/// Whether a browser may start beside those `sessions` hold: within the server's capacity,
-/// and with the memory each needs. A session with no browser counts toward neither.
-fn admit(sessions: &HashMap<String, Arc<Session>>, capacity: usize) -> Result<()> {
-    let browsers = sessions.values().filter(|s| !s.browserless()).count();
-    ensure(browsers < capacity, "browser_capacity_busy", 429)?;
+/// Whether a browser may start beside those `sessions` hold, with the memory each needs.
+fn admit(sessions: &HashMap<String, Arc<Session>>) -> Result<()> {
     let admission = admission::Admission::new(
         admission::available(),
         sessions.values().filter_map(|s| s.resident()),
@@ -614,6 +685,22 @@ impl ProviderBrowser {
 }
 
 impl Store {
+    /// Whether a job of `kind` for the DSP starts with no browser, as
+    /// `State::ensure_provider_browser` starts it: with its collector's own driver, or the
+    /// session a sign-in saved.
+    pub(crate) fn starts_browserless(&self, id: &str, kind: JobKind) -> Result<bool> {
+        if self.config.fixture && self.config.fixture_url.is_none() {
+            return Ok(true);
+        }
+        let (provider, collector) = (kind.provider(), kind.provider().collector());
+        if collector.resumes(kind.as_str())
+            && self.saved_session_path(id, provider)?.try_exists()?
+        {
+            return Ok(true);
+        }
+        let credentials = self.credentials(id, provider)?;
+        Ok(collector.direct(self, id, &credentials)?.is_some())
+    }
     /// Credential changes reset only this collector's sessions, the one a sign-in saved with
     /// them. Call after its browser worker closes; other collectors' profiles must survive
     /// unchanged.
@@ -824,10 +911,11 @@ impl State {
             profile: profile.clone(),
             process_id: std::sync::atomic::AtomicU32::new(0),
             observed_pss: std::sync::atomic::AtomicU64::new(0),
+            place: Mutex::default(),
             browser_exited: AtomicBool::new(false),
             status: AtomicU8::new(0),
             worker: AsyncMutex::new(None),
-            commands: tokio::sync::Semaphore::new(32),
+            commands: Semaphore::new(32),
             cancel,
             browserless: AtomicBool::new(direct.is_some() || fixture || saved.is_some()),
             saved: Mutex::new(saved.is_some().then_some(SavedSession::Browserless)),
@@ -849,7 +937,9 @@ impl State {
                 409,
             )?;
             if !session.browserless() {
-                admit(&sessions, self.config.browser_capacity)?;
+                let place = self.browsers.place()?;
+                admit(&sessions)?;
+                session.hold_place(Some(place));
             }
             sessions.insert(provider.key(id), session.clone());
         }
@@ -998,14 +1088,16 @@ impl State {
         })
         .await?;
         session.became(SavedSession::Refused);
-        self.launch(session, authority, retry).await
+        let place = self.browsers.place()?;
+        self.launch(session, place, authority, retry).await
     }
-    /// Starts the browser of a session that read with the session a sign-in saved until now:
-    /// admitted as any browser is, from its profile, its driver in place of the one it read
+    /// Starts the browser of a session that read with the session a sign-in saved until now,
+    /// in the `place` it was given, from its profile, its driver in place of the one it read
     /// with.
     async fn launch(
         self: &Arc<Self>,
         session: &Arc<Session>,
+        place: OwnedSemaphorePermit,
         authority: &ProviderAuthority,
         retry: bool,
     ) -> Result<()> {
@@ -1015,7 +1107,8 @@ impl State {
                 .sessions
                 .lock()
                 .map_err(|_| Error::new("browser_unavailable", 503))?;
-            admit(&sessions, self.config.browser_capacity)?;
+            admit(&sessions)?;
+            session.hold_place(Some(place));
             session.browserless.store(false, Ordering::Release);
         }
         attempt::preflight(&session.profile, session.provider.id(), retry)?;
@@ -1027,14 +1120,17 @@ impl State {
         Ok(())
     }
     /// Starts the browser of a job's `session` that read with the session a sign-in saved,
-    /// once a collection needs a page, and signs it in as a job's start does.
+    /// once a collection needs a page, and signs it in as a job's start does. It waits for a
+    /// place where it is, ahead of any browser asked for since: back in the queue, the job
+    /// would only read as far as that page again.
     pub(crate) async fn browser_for(
         self: &Arc<Self>,
         session: &Arc<Session>,
         authority: &ProviderAuthority,
     ) -> Result<()> {
+        let place = session.next_place(&self.browsers).await?;
         let started = async {
-            self.launch(session, authority, false).await?;
+            self.launch(session, place, authority, false).await?;
             let (dsp, provider, check) = (session.dsp.clone(), session.provider, authority.clone());
             let credentials = self
                 .read(move |db| {
@@ -1054,7 +1150,7 @@ impl State {
                 .await
         }
         .await;
-        // No browser could be admitted: the job goes back to wait for one, so its session
+        // Memory admits no browser: the job goes back to wait for one, so its session
         // goes too, rather than stay busy where the job's next start would find it.
         if let Err(error) = &started
             && error.is_any(crate::Code::ADMISSION_BUSY)
