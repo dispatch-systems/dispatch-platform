@@ -17,6 +17,7 @@ use serde_json::json;
 use std::{
     collections::HashMap,
     io::Write,
+    os::unix::fs::PermissionsExt,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -564,7 +565,9 @@ async fn a_day_read_natively_is_kept_once_checked_and_its_reader_reads_the_next(
 async fn a_job_with_no_browser_keeps_the_session_its_day_renewed() {
     let (_stand, session) = stand_in(Plays::RenewsTheSession).await;
     let root = tempfile::tempdir().unwrap();
-    let mut driver = Driver::resumed(&session, root.path(), Some(&session.origin)).unwrap();
+    std::fs::set_permissions(root.path(), PermissionsExt::from_mode(0o700)).unwrap();
+    let profile = root.path().join("cortex-browseros");
+    let mut driver = Driver::resumed(&session, &profile, Some(&session.origin)).unwrap();
     let metrics = Recorder::new(&json!({}));
     for _ in 0..2 {
         let day = driver
