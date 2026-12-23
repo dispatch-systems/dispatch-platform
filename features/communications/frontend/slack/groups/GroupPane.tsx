@@ -1,18 +1,13 @@
 import { useEffect } from 'react';
-import type {
-  CommunicationsWorkspace,
-  Group,
-  GroupEntry,
-  GroupPerson,
-} from '../../../api/index.js';
+import type { Group, GroupEntry, GroupPerson } from '../../../api/index.js';
 import { markGroupDone, messageGroup, slackAttachments } from '../../../api/client.js';
 import { ErrorBox } from '../../../../../core/shell/frontend/ui/index.js';
 import { peopleText } from './groups.js';
 import { Composer } from '../../conversations/Composer.js';
-import type { Drafts } from '../../conversations/drafts.js';
 import { GroupFaces } from './GroupFaces.js';
 import { GroupPeople } from './GroupPeople.js';
 import { GroupThread } from './GroupThread.js';
+import type { OpenPane } from '../../shared/open-pane.js';
 import { PaneHead } from '../../shared/PaneHead.js';
 import { ThreadPending } from '../../shared/ThreadFrame.js';
 import { useGroup } from './useGroup.js';
@@ -39,44 +34,27 @@ export function GroupPane({
   show,
   readAfresh,
   back,
-  closed,
   reply,
   open,
   next,
-}: {
+}: OpenPane & {
   id: string;
   /** The group as the list has it, which the page's own writes and each update keep. */
   listed?: Group;
-  workspaces: readonly CommunicationsWorkspace[];
-  /** Whether one pane shows at a time, as on a phone. */
-  phone: boolean;
-  /** Whether its people, open, are a column of their own beside it. */
-  docked: boolean;
-  /** What's written to each group, kept by the page. */
-  drafts: Drafts;
   /** Tells the page of the group as read, which pins one the list doesn't hold. */
   seen: (group: Group) => void;
   changed: Changed;
-  timeZone: string;
-  now: number;
   /** Shows the group in the list as the page's own writes left it. */
   show: (group: Group) => void;
-  /** Has the page read the list afresh, as after a write that failed. */
-  readAfresh: () => void;
-  back: () => void;
-  /** Leaves a group that's no longer there. */
-  closed: () => void;
   /** Opens the conversation of whoever wrote an answer. */
   reply: (entry: GroupEntry) => void;
   /** Opens one of its people's conversation. */
   open: (person: GroupPerson) => void;
-  /** Next waiting: opens the one waiting longest of the section shown, while another waits. */
-  next?: () => void;
 }) {
   const { opened, error, gone, readOlder, olderFailed, retry, ...read } = useGroup(id, changed);
   useEffect(() => {
-    if (gone) closed();
-  }, [gone, closed]);
+    if (gone) back();
+  }, [gone, back]);
   useEffect(() => {
     if (opened) seen(opened.group);
   }, [opened, seen]);
