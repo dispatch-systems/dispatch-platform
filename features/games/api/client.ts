@@ -5,7 +5,15 @@ import { useCachedData, useData } from '../../../core/shell/frontend/runtime/dat
 import type { GamesLibrary } from './generated/GamesLibrary.js';
 import type { Introduction } from './generated/Introduction.js';
 import type { GameLeaderboard } from './generated/GameLeaderboard.js';
-import { gamesLibraryUrl, introducedUrl } from './urls.js';
+import type { HubTicket } from './generated/HubTicket.js';
+import type { HubToday } from './generated/HubToday.js';
+import {
+  gamesLibraryUrl,
+  hubTicketUrl,
+  hubTodayUrl,
+  introducedUrl,
+  platformHubTicketUrl,
+} from './urls.js';
 
 // Games's endpoints, as its page calls them.
 
@@ -48,3 +56,10 @@ export function useGameLeaderboard(
 /** The member's own statistics in `game`, as its `stats` route gives them. */
 export const useGameStats = <T>(game: string, revision: number) =>
   useData<T>(`/api/dsp/games/${game}/stats`, 0, String(revision));
+
+/** What signs the member in at the games hub, once, and the platform owner as its administrator. */
+export const hubTicket = () => api<HubTicket>(hubTicketUrl, {});
+export const platformHubTicket = () => api<HubTicket>(platformHubTicketUrl, {});
+
+/** How the member's day at the games hub goes, and their DSP's. */
+export const useHubToday = () => useCachedData<HubToday>(hubTodayUrl);
