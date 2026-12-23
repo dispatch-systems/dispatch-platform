@@ -17,7 +17,7 @@ mod task;
 mod turn;
 
 pub use status::reading;
-pub use turn::aside;
+pub use turn::{aside, together};
 
 use crate::{
     Result, State,
