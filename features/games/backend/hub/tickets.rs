@@ -82,7 +82,8 @@ pub(crate) async fn member(
             db.hub_arrives(&c.dsp.id, &c.acting.id)
         })
         .await?;
-    sync::tell(state, hub, &dsp, turn, PAGE_WAITS).await?;
+    // Kept until they're read again: whoever arrives next has the hub told of the DSP anew.
+    let _turn = sync::tell(state, hub, &dsp, turn, PAGE_WAITS).await?;
     let (member, known) = state.read(move |db| Member::of(db, asks(db)?)).await?;
     if !known {
         // They left and came back meanwhile: asking again has the hub told of them again.

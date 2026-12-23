@@ -208,7 +208,9 @@ impl Setup {
     async fn tell(&self) -> Result<()> {
         let most = Duration::from_secs(2);
         let turn = turn(&self.dsp, most).await?;
-        tell(&self.state, &self.hub, &self.dsp, turn, most).await
+        tell(&self.state, &self.hub, &self.dsp, turn, most)
+            .await
+            .map(drop)
     }
     /// What `telling` comes to where `work` is done before the hub answers the first it hears.
     async fn meanwhile<T>(
@@ -502,6 +504,32 @@ async fn whoever_opens_the_hub_while_it_is_told_they_may_not_is_let_in_after() {
     assert_eq!(said[0]["members"], json!([]));
     assert_eq!(said[1]["members"], at.names());
     assert!(at.known().await);
+}
+
+#[tokio::test]
+async fn everyone_who_first_opens_the_hub_at_once_is_let_in() {
+    let at = Arc::new(setup().await);
+    let (tx, rx) = std::sync::mpsc::channel();
+    at.change(move |db, c| {
+        for each in 0..6 {
+            let email = format!("player{each}@example.test");
+            tx.send(testing::owner_of(db, &c.dsp.id, &email, "Player").unwrap())
+                .unwrap();
+        }
+    })
+    .await;
+    let mut opening = tokio::task::JoinSet::new();
+    for user in rx {
+        let (there, asking) = (at.clone(), asking(&at.dsp, &user));
+        opening.spawn(async move {
+            tickets::member(&there.state, &there.hub, asking)
+                .await
+                .is_ok()
+        });
+    }
+    assert_eq!(opening.join_all().await, [true; 6]);
+    let last = at.heard().pop().unwrap().1;
+    assert_eq!(last["members"].as_array().unwrap().len(), 6);
 }
 
 #[tokio::test]

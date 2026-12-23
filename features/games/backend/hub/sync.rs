@@ -66,7 +66,7 @@ pub(super) async fn pass(state: &Arc<State>, hub: &Hub) {
                 Err(error) if error.code == UNREACHABLE => return Err(error),
                 // One DSP's trouble isn't the others'.
                 Err(error) => failed(Some(&dsp), &error),
-                Ok(()) => {}
+                Ok(_) => {}
             }
         }
         Ok(())
@@ -131,17 +131,17 @@ async fn tell_codes(state: &Arc<State>, hub: &Hub, codes: BTreeSet<String>) -> R
 }
 
 /// Tells the hub how `dsp` is in the `turn` to, unless it has already taken that, waiting `most`
-/// for its answer.
+/// for its answer. Answers the turn: until it's dropped, the hub is told nothing else of the DSP.
 pub(super) async fn tell(
     state: &Arc<State>,
     hub: &Hub,
     dsp: &str,
     turn: KeyedTurn,
     most: Duration,
-) -> Result<()> {
+) -> Result<KeyedTurn> {
     let at = dsp.to_owned();
     if state.read(move |db| saying(db, &at)).await?.is_none() {
-        return Ok(());
+        return Ok(turn);
     }
     // Worked out again in the write that keeps it's being told, so nothing changes in between.
     let at = dsp.to_owned();
@@ -162,7 +162,7 @@ pub(super) async fn tell(
         left,
     }) = saying
     else {
-        return Ok(());
+        return Ok(turn);
     };
     let answer = hub
         .call(Call::Sync, Some(dsp), body, most)
@@ -172,13 +172,13 @@ pub(super) async fn tell(
     let at = dsp.to_owned();
     state
         .run_bookkeeping(move |db| {
-            // Kept until this is, even if whoever asked has left.
-            let _turn = turn;
             if gone {
-                db.hub_ended(&at)
+                db.hub_ended(&at)?;
             } else {
-                db.hub_took(&at, &said, &named, &left, &answered)
+                db.hub_took(&at, &said, &named, &left, &answered)?;
             }
+            // Kept until here even if whoever asked has left.
+            Ok(turn)
         })
         .await
 }
