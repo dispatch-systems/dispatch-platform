@@ -1,8 +1,10 @@
 //! The HTTP layer. `table` lists core's endpoints, each part's next to its handlers in its
 //! `api/`, then every feature's from its manifest; `route` is how they are registered,
 //! `frame` is a feature's page shown in a frame under rules of its own, `middleware` is what
-//! every request passes through, and whatever matches no route is an asset or `unmatched`.
+//! every request passes through, `first` answers in the dashboard's page what it asks for first,
+//! and whatever matches no route is an asset or `unmatched`.
 mod assets;
+mod first;
 pub mod frame;
 pub mod input;
 pub mod middleware;
@@ -127,12 +129,20 @@ async fn fallback(AxumState(state): AxumState<Arc<State>>, request: Request) -> 
     let asset = [Method::GET, Method::HEAD].contains(request.method())
         && (path == "/" || path == "/service-worker.js" || path.starts_with("/assets/"));
     if asset {
-        let audience = request
-            .extensions()
+        let (parts, _) = request.into_parts();
+        let path = parts.uri.path();
+        if path == "/"
+            && let Some(page) = state.assets.get(path).and_then(Asset::text)
+            && let Some(answered) = first::answered(&state, &parts, page).await
+        {
+            return answered;
+        }
+        let audience = parts
+            .extensions
             .get::<assets::Audience>()
             .cloned()
             .unwrap_or_default();
-        return assets::serve(&state, request.method(), path, request.headers(), &audience)
+        return assets::serve(&state, &parts.method, path, &parts.headers, &audience)
             .unwrap_or_else(middleware::failure);
     }
     unmatched::unmatched(AxumState(state), request).await

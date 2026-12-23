@@ -3,6 +3,7 @@ import { performancePolicy } from '../lib/performance-policy.js';
 import { beginBrowserWrite } from './browser-update.js';
 import { clearNavigationState } from './navigation-state.js';
 import { parseApiResponse } from './replies.js';
+import { firstAnswer, forgetFirstAnswers } from './first-answers.js';
 import { dataCache } from './data-cache.js';
 import { clearDestinations } from './navigation.js';
 import { mutationAffects } from './data-policy.js';
@@ -17,6 +18,7 @@ export function credentials(nextCsrf: string, nextView = '', dsp?: ReplyContext[
   if (csrf && csrf !== nextCsrf) {
     clearNavigationState();
     clearDestinations();
+    forgetFirstAnswers();
   }
   // A view token is signed for its DSP at its revision: another DSP or code is another view.
   if (csrf !== nextCsrf || view !== nextView) dataCache.clear();
@@ -155,9 +157,14 @@ async function request<T>(
   priority: 'auto' | 'high' | 'low',
 ): Promise<T> {
   const method = body === undefined ? 'GET' : 'POST';
-  const finish = body === undefined ? undefined : beginBrowserWrite();
+  const requestCsrf = csrf;
   const requestView = view;
   const requestContext = replyContext;
+  const first = body === undefined ? firstAnswer(url, view) : undefined;
+  if (first !== undefined) return (await parseApiResponse(url, method, first, requestContext)) as T;
+  // Opening a DSP changes nothing the page answers, which is for its own view alone.
+  if (body !== undefined && url !== '/api/session/dsp') forgetFirstAnswers();
+  const finish = body === undefined ? undefined : beginBrowserWrite();
   try {
     const response = await fetch(url, {
       method,
@@ -186,7 +193,8 @@ async function request<T>(
       message?: string;
     };
     if (!response.ok) {
-      recoverAccess(url, response.status, value.error);
+      // One session's refusal says nothing of whoever signed in since.
+      if (requestCsrf === csrf) recoverAccess(url, response.status, value.error);
       throw responseError(
         response.status,
         value.error,

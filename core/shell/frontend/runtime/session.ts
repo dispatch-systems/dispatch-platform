@@ -1,6 +1,8 @@
-import type { SessionView } from '../../../accounts/api/index.js';
+import type { DspView, SessionView } from '../../../accounts/api/index.js';
 import { ApiError } from './api.js';
 import { openDsp } from './endpoints.js';
+import { firstView } from './first-answers.js';
+import { parseApiResponse } from './replies.js';
 
 // The role a platform owner looks through survives a reload of this tab and is
 // forgotten once they leave the DSP.
@@ -25,8 +27,16 @@ export function saveRole(dspId?: string, roleId?: string) {
     /* The role still applies until the page reloads. */
   }
 }
+const roleIn = (session: SessionView, dspId: string) =>
+  session.user.platformOwner ? savedRole(dspId) : undefined;
+/** The view the page came with, to show while `openView` opens it: none through a role. */
+export async function heldView(session: SessionView, dspId: string): Promise<DspView | undefined> {
+  const held = roleIn(session, dspId) ? undefined : firstView(dspId);
+  if (held === undefined) return undefined;
+  return (await parseApiResponse('/api/session/dsp', 'POST', held)) as DspView;
+}
 export async function openView(session: SessionView, dspId: string, current = () => true) {
-  const roleId = session.user.platformOwner ? savedRole(dspId) : undefined;
+  const roleId = roleIn(session, dspId);
   if (!roleId) return openDsp(dspId);
   try {
     return await openDsp(dspId, roleId);

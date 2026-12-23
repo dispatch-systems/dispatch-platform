@@ -55,6 +55,38 @@ test("an error a proxy answers with a page of its own reads as a refused request
   });
 });
 
+test('a session refused after someone else signed in signs nobody out', async (t) => {
+  const page = new EventTarget();
+  let signedOut = 0;
+  page.addEventListener('dispatch-signed-out', () => signedOut++);
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: page });
+  t.after(() => {
+    credentials('');
+    Reflect.deleteProperty(globalThis, 'window');
+  });
+  let refuse!: () => void;
+  t.mock.method(
+    globalThis,
+    'fetch',
+    () =>
+      new Promise<Response>((resolve) => {
+        refuse = () => resolve(Response.json({ error: 'sign_in_required' }, { status: 401 }));
+      }),
+  );
+  credentials('first-csrf');
+  const late = api('/api/dsp/example');
+  credentials('');
+  credentials('second-csrf');
+  refuse();
+  await assert.rejects(late, { status: 401 });
+  assert.equal(signedOut, 0);
+
+  const own = api('/api/dsp/example');
+  refuse();
+  await assert.rejects(own, { status: 401 });
+  assert.equal(signedOut, 1);
+});
+
 test('Settings aliases normalize before raw prefetch and repeated save cache replacement', async (t) => {
   t.after(() => credentials(''));
   credentials('fixture-csrf', 'fixture-view', { id: 'fixture-dsp', customId: 'n1' });

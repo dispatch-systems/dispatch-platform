@@ -1,10 +1,14 @@
 //! What every request passes through before and after its route: the request
 //! log, the security headers, the Host and Origin checks, and the parsing of a
 //! request into an [`Input`].
-use super::input::Input;
+use super::{input::Input, route::Route};
 use crate::{
     Error, Result, State, ensure,
-    foundation::{config::Site, crypto, observability},
+    foundation::{
+        config::Site,
+        crypto,
+        observability::{self, RequestContext, RequestTrace},
+    },
     manifest::{Loads, registry},
 };
 use axum::{
@@ -15,7 +19,11 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 const BODY_LIMIT: usize = 64 * 1024;
 const BODY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -47,17 +55,97 @@ pub fn noted(mut response: Response, code: &str) -> Response {
     response
 }
 
+/// What the log says of a request so far, as it comes.
+fn begun(state: &State, request: &Request) -> Result<RequestContext> {
+    Ok(RequestContext {
+        request_id: Some(crypto::id("req")?),
+        route: Some(super::request_label(request.uri().path())),
+        // Any request carrying a genuine agent's session is marked, whichever route it reaches
+        // and whether or not that route asks who is signed in.
+        agent_session: crate::accounts::browser::agent_request(
+            request.headers(),
+            &state.key,
+            &state.config,
+        ),
+        ..RequestContext::default()
+    })
+}
+
+/// Logs a request once it's answered.
+fn log(trace: &RequestTrace, method: &Method, started: Instant, response: &Response) {
+    let status = response.status().as_u16();
+    let level = match status {
+        500.. => "error",
+        400.. => "warn",
+        _ => "info",
+    };
+    let failure = response.extensions().get::<Failure>();
+    let error = failure.map(|f| f.code.clone());
+    let admission_origin = failure.and_then(|f| f.admission_origin);
+    let context = trace.lock().unwrap_or_else(|poison| poison.into_inner());
+    let mut fields = json!({
+        "requestId":context.request_id,
+        "method":method.as_str(),
+        "route":context.route,
+        "actorId":context.actor,
+        "dspId":context.tenant,
+        "account":context.account,
+        "client":context.client,
+        "bulk":context.bulk,
+        "status":status,
+        "elapsedMs":started.elapsed().as_millis(),
+        "error":error
+    });
+    if let Some(origin) = admission_origin {
+        fields["admissionOrigin"] = json!(origin);
+    }
+    if context.agent_session {
+        fields["agentSession"] = json!(true);
+    }
+    if let Some(page) = &context.page {
+        fields["page"] = json!(page);
+    }
+    observability::event(level, "http.request", fields);
+}
+
+/// `route`'s answer to `request`, which the server asks for the page it's serving (`first`):
+/// logged as one a browser sends, naming the page's.
+pub(super) async fn within(
+    state: &Arc<State>,
+    page: &RequestTrace,
+    route: &Route,
+    mut request: Request,
+) -> Result<Response> {
+    let started = Instant::now();
+    let method = request.method().clone();
+    let mut context = begun(state, &request)?;
+    {
+        let page = page.lock().unwrap_or_else(|poison| poison.into_inner());
+        context.page = page.request_id.clone();
+        context.client = page.client.clone();
+    }
+    let trace = Arc::new(Mutex::new(context));
+    request.extensions_mut().insert(trace.clone());
+    let response = observability::REQUEST_TRACE
+        .scope(trace.clone(), route.serve(state.clone(), request))
+        .await;
+    log(&trace, &method, started, &response);
+    Ok(response)
+}
+
 pub async fn pipeline(
     AxumState(state): AxumState<Arc<State>>,
     mut request: Request,
     next: Next,
 ) -> Response {
-    let started = std::time::Instant::now();
-    let route = super::request_label(request.uri().path());
+    let started = Instant::now();
     let method = request.method().clone();
-    let trace = observability::RequestTrace::default();
-    request.extensions_mut().insert(trace.clone());
-    let client = request
+    let mut context = match begun(&state, &request) {
+        Ok(context) => context,
+        Err(error) => return error.into_response(),
+    };
+    let request_id = context.request_id.clone().unwrap_or_default();
+    context.client = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .and_then(|peer| {
@@ -73,19 +161,8 @@ pub async fn pipeline(
                 &format!("client:{}:{ip}", crate::db::now() / 86400000),
             )
         });
-    let request_id = match crypto::id("req") {
-        Ok(id) => id,
-        Err(error) => return error.into_response(),
-    };
-    {
-        let mut context = trace.lock().unwrap_or_else(|poison| poison.into_inner());
-        context.request_id = Some(request_id.clone());
-        context.route = Some(route);
-        // Any request carrying a genuine agent's session is marked, whichever route it reaches
-        // and whether or not that route asks who is signed in.
-        context.agent_session =
-            crate::accounts::browser::agent_request(request.headers(), &state.key, &state.config);
-    }
+    let trace = Arc::new(Mutex::new(context));
+    request.extensions_mut().insert(trace.clone());
     let agent = request.uri().path().starts_with("/api/v1/");
     let mut custom_audience = super::assets::Audience::default();
     let mut response = match admit(&state, &request) {
@@ -104,36 +181,7 @@ pub async fn pipeline(
     if agent {
         agent_challenge(&state, &mut response);
     }
-    let status = response.status().as_u16();
-    let level = match status {
-        500.. => "error",
-        400.. => "warn",
-        _ => "info",
-    };
-    let failure = response.extensions().get::<Failure>();
-    let error = failure.map(|f| f.code.clone());
-    let admission_origin = failure.and_then(|f| f.admission_origin);
-    let context = trace.lock().unwrap_or_else(|poison| poison.into_inner());
-    let mut fields = json!({
-        "requestId":request_id,
-        "method":method.as_str(),
-        "route":context.route.unwrap_or(route),
-        "actorId":context.actor,
-        "dspId":context.tenant,
-        "account":context.account,
-        "client":client,
-        "bulk":context.bulk,
-        "status":status,
-        "elapsedMs":started.elapsed().as_millis(),
-        "error":error
-    });
-    if let Some(origin) = admission_origin {
-        fields["admissionOrigin"] = json!(origin);
-    }
-    if context.agent_session {
-        fields["agentSession"] = json!(true);
-    }
-    observability::event(level, "http.request", fields);
+    log(&trace, &method, started, &response);
     // Nothing shows the dashboard's pages in a frame but its own, and of those only a
     // feature's frame.
     let framed = response

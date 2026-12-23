@@ -1,6 +1,7 @@
 import {
   test,
   expect,
+  askingFirst,
   atHome,
   login,
   openDsp,
@@ -98,6 +99,7 @@ test('Home never shows a widget at every size on Production, whatever its addres
     (item: { name: string }) => item.name === 'Northline Logistics',
   );
   // The session the page reads says Production, as Production's server says it.
+  await askingFirst(page);
   await page.route('**/api/session', async (route) => {
     const response = await route.fetch();
     const json = { ...(await response.json()), environment: 'production' };

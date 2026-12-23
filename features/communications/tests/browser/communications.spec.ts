@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import {
   test,
   expect,
+  askingFirst,
   login,
   openDsp,
   type Dispatch,
@@ -567,6 +568,7 @@ test('Display opens the member’s own Message display, its preview made to fit,
   await kept;
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
+  await askingFirst(page);
   await page.route('**/api/dsp/settings', async (route) => {
     await held;
     await route.continue();

@@ -25,7 +25,7 @@ import { landingPage, listed, type DspRouteId } from '../../core/shell/frontend/
 import { messageOf } from '../../core/shell/frontend/lib/errors.js';
 import { hasFeature } from '../../core/shell/frontend/runtime/features.js';
 import { leavePresence, usePresence } from '../../core/shell/frontend/runtime/presence.js';
-import { openView, saveRole } from '../../core/shell/frontend/runtime/session.js';
+import { heldView, openView, saveRole } from '../../core/shell/frontend/runtime/session.js';
 import { getSession } from '../../core/shell/frontend/runtime/endpoints.js';
 import { cancelPrefetches } from '../../core/shell/frontend/runtime/prefetch.js';
 import { verified } from '../../core/shell/frontend/runtime/access-recovery.js';
@@ -287,7 +287,28 @@ export function useAppAdmission(
     setView(undefined);
     setSwitching(true);
     try {
-      const next = await openView(session, dspId, current);
+      const held = await heldView(session, dspId);
+      if (!current()) return;
+      const opened = openView(session, dspId, current);
+      // The view the page came with shows while the server opens it, which may answer with one
+      // changed since, or refuse.
+      if (held)
+        void opened.then(
+          ({ token }) => {
+            if (current() && token !== held.token)
+              window.dispatchEvent(new Event('dispatch-view-expired'));
+          },
+          (error) => {
+            if (!current()) return;
+            admission.current++;
+            credentials(session.csrf);
+            clearCustomFeatures();
+            setView(undefined);
+            setSwitching(false);
+            fail(messageOf(error));
+          },
+        );
+      const next = held ?? (await opened);
       if (!current()) return;
       const installCustom = await prepareCustomFeatures(next, current);
       if (!current()) return;
@@ -310,7 +331,7 @@ export function useAppAdmission(
       if (pendingAdmission.current === request) pendingAdmission.current = undefined;
       if (current()) setSwitching(false);
     }
-  }, [session, dspId, showAuth, securityRequired]);
+  }, [session, dspId, showAuth, securityRequired, fail]);
   useEffect(() => {
     // Role and membership edits expire every open view of the DSP; reopening
     // picks up the member's new permissions without a manual reload.

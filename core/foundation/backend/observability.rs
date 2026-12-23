@@ -4,6 +4,10 @@ use serde_json::{Value, json};
 #[derive(Default)]
 pub struct RequestContext {
     pub request_id: Option<String>,
+    /// The request for the page this one was answered in, when no browser sent it.
+    pub page: Option<String>,
+    /// The address it came from, signed for the day.
+    pub client: Option<String>,
     pub actor: Option<String>,
     pub tenant: Option<String>,
     pub account: Option<String>,
