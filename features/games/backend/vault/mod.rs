@@ -4,9 +4,9 @@ mod hints;
 
 use super::{
     Game,
-    daily::{self, Daily, DemoDay, Finished, day_before, today},
+    daily::{self, Daily, DemoDay, Finished, MemberDay, day_before, today},
 };
-use crate::api::types::{Vault, VaultGuess, VaultStats};
+use crate::api::types::{DailyResult, Vault, VaultGuess, VaultStats};
 use dispatch_core::{
     Error, Result,
     accounts::Context,
@@ -94,23 +94,13 @@ struct Puzzle {
 }
 
 fn puzzle(db: &Store, day: String) -> Result<Puzzle> {
-    let read = || {
-        db.platform.one(
-            "SELECT number,code FROM games_vault_days WHERE day=?",
-            [&day],
+    let row = daily::puzzle(&SCORES, db, &day, "code", || {
+        let pick = u32::from_le_bytes(crypto::random()?) as usize % CODES.len();
+        db.platform.exec(
+            "INSERT INTO games_vault_days (day,code) VALUES (?,?) ON CONFLICT(day) DO NOTHING",
+            params![day, digits(&CODES[pick])],
         )
-    };
-    let row = match read()? {
-        Some(row) => row,
-        None => {
-            let pick = u32::from_le_bytes(crypto::random()?) as usize % CODES.len();
-            db.platform.exec(
-                "INSERT INTO games_vault_days (day,code) VALUES (?,?) ON CONFLICT(day) DO NOTHING",
-                params![day, digits(&CODES[pick])],
-            )?;
-            read()?.ok_or_else(|| Error::new("vault_missing", 500))?
-        }
-    };
+    })?;
     Ok(Puzzle {
         day,
         number: n(&row, "number") as usize,
@@ -160,19 +150,11 @@ fn on(
         answer,
     } = puzzle(db, day)?;
     let (dsp, user) = (&c.dsp.id, &c.acting.id);
-    let before = SCORES.guesses(db, dsp, user, &day)?;
-    let mut play: Play = match before.first() {
-        Some(raw) => serde_json::from_str(raw)?,
-        None => Play::default(),
-    };
+    let mut mine = MemberDay::read(&SCORES, db, c, day)?;
+    let mut play: Play = mine.play()?;
     if let Some((shown, turn, action)) = action {
-        ensure(
-            day == shown
-                && turn == play.guesses.len() + play.hints.len()
-                && play.points(&answer).is_none(),
-            "vault_moved",
-            409,
-        )?;
+        let made = play.guesses.len() + play.hints.len();
+        mine.expect(shown, turn == made && play.points(&answer).is_none())?;
         match action {
             Action::Guess(raw) => {
                 let guess = parse(raw).ok_or_else(|| Error::new("invalid_code", 422))?;
@@ -186,25 +168,24 @@ fn on(
                 play.hints.push(hint);
             }
         }
-        let after = [serde_json::to_string(&play)?];
-        let points = play.points(&answer).map(|n| n as i64);
-        let kept = daily::keep(&SCORES, db, c, &day, &before, &after, points)?;
-        ensure(kept, "vault_moved", 409)?;
+        mine.set_play(&play)?;
+        mine.keep(play.points(&answer).map(|n| n as i64))?;
     }
     let points = play.points(&answer);
-    let (streak, rank) = if points.is_some() {
-        daily::placed(&SCORES, db, c, &day)?
+    let DailyResult { streak, rank } = if points.is_some() {
+        mine.placed()?
     } else {
-        (
-            SCORES.standing(db, dsp, user, &day_before(&day)?)?.streak,
-            None,
-        )
+        let yesterday = day_before(&mine.day)?;
+        DailyResult {
+            streak: SCORES.standing(db, dsp, user, &yesterday)?.streak,
+            rank: None,
+        }
     };
     Ok(Vault {
         streak: streak as usize,
         rank,
-        resets_at: daily::resets_at(&day)?,
-        day,
+        resets_at: daily::resets_at(&mine.day)?,
+        day: mine.day,
         number,
         limit: LIMIT,
         hint_limit: HINTS,

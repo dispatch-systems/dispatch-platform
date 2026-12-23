@@ -181,6 +181,19 @@ fn a_day_shows_how_far_it_has_gone_however_its_game_keeps_it() {
 }
 
 #[test]
+fn of_two_turns_made_on_the_same_board_only_the_first_is_kept() {
+    let (_root, db, c) = crate::backend::fixture::ready();
+    let read = || MemberDay::read(&huey::SCORES, &db, &c, today().unwrap()).unwrap();
+    let (mut first, mut second) = (read(), read());
+    first.turns.push("123456".to_owned());
+    second.turns.push("ABCDEF".to_owned());
+    first.keep(None).unwrap();
+    let refused = second.keep(None).unwrap_err();
+    assert_eq!((refused.code.as_str(), refused.status), ("huey_moved", 409));
+    assert_eq!(read().turns, ["123456"]);
+}
+
+#[test]
 fn a_removed_member_leaves_nothing_behind_in_any_daily_game() {
     let (_root, db, c) = crate::backend::fixture::ready();
     let day = today().unwrap();
