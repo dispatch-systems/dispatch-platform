@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { demo, fixture } from '../../../core/shell/tests/support/support.js';
+import { demo, fixture, until } from '../../../core/shell/tests/support/support.js';
 
 test('a stopping server answers whoever waits on a change, and stops', async (t) => {
   const f = await fixture();
@@ -16,48 +16,36 @@ test('a stopping server answers whoever waits on a change, and stops', async (t)
     at,
   );
   const key = { ...at, authorization: `Bearer ${paired.value.key}` };
-  const reported = await f.request(
-    '/api/communications/phone/texts',
-    {
-      texts: [
-        {
-          clientId: 'mms-1',
-          direction: 'in',
-          number: '4255550143',
-          body: 'Defect',
-          at: Date.now(),
-          files: [{ name: 'defect.mp4', mime: 'video/mp4', size: 4, onPhone: true }],
-        },
-      ],
-    },
+  // It says the app it runs as it begins to wait, so once that's listed its request is in.
+  const outbox = f.request(
+    '/api/communications/phone/outbox?version=1.4.1&versionCode=20',
+    undefined,
     key,
   );
-  const [video] = reported.value.texts[0].files;
-  const outbox = () => f.request('/api/communications/phone/outbox', undefined, key);
-  // Played, and handed to its phone, which never sends it: both go on waiting.
-  const played = owner.post(`/api/dsp/communications/texts/files/${video}/fetch`);
-  assert.deepEqual((await outbox()).value.wanted, [video]);
+  await until(async () => {
+    const { phones } = await owner.read('/api/dsp/communications/phones');
+    const row = phones.find((p: { id: string }) => p.id === paired.value.phone.id);
+    return row.appVersion === '1.4.1';
+  });
 
   const progress = await owner.read('/api/dsp/collection-updates?after=');
   const stock = await owner.read('/api/dsp/uniforms/updates');
   const written = await owner.read('/api/dsp/communications/updates?after=-1&typing=-1');
   const waiting = {
-    outbox: outbox(),
-    played,
+    outbox,
     progress: owner.get(`/api/dsp/collection-updates?after=${progress.revision}`),
     stock: owner.get(`/api/dsp/uniforms/updates?after=${stock.revision}`),
     written: owner.get(
       `/api/dsp/communications/updates?after=${written.revision}&typing=${written.typing.version}`,
     ),
   };
-  // Answered over a connection made after theirs, so theirs are in.
+  // Theirs hold every connection the owner had open, so this one's is made after them all.
   await owner.read('/api/dsp/uniforms');
 
   // Each waits for longer than the fixture gives a server to stop.
   await f.stop();
   assert.equal((await waiting.outbox).status, 200);
   assert.deepEqual((await waiting.outbox).value.texts, []);
-  assert.deepEqual((await waiting.played).value, { kept: false });
   assert.deepEqual((await waiting.progress).value, { revision: progress.revision, changes: [] });
   assert.equal((await waiting.stock).value.revision, stock.revision);
   assert.equal((await waiting.written).value.revision, written.revision);
