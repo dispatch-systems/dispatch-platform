@@ -108,7 +108,7 @@ pub async fn run() -> Result<()> {
             state.run(startup::recover).await?;
             let listener =
                 tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, config.port)).await?;
-            let (stop, receiver) = tokio::sync::watch::channel(false);
+            let (stop, receiver) = (state.stopping.clone(), state.stopping.subscribe());
             let jobs = tokio::spawn(dispatch_core::supervise(
                 dispatch_core::collection::jobs::start(state.clone(), receiver.clone()),
                 stop.clone(),

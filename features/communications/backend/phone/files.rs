@@ -187,9 +187,9 @@ pub async fn fetch(
     if wanting == Wanting::Asked {
         live::queued_for(state, dsp, device.as_deref());
     }
-    let until = tokio::time::Instant::now() + Duration::from_millis(FETCH_WAIT_MS as u64);
-    while wanting == Wanting::Asked && tokio::time::Instant::now() < until {
-        let _ = tokio::time::timeout_at(until, listener.changed()).await;
+    let mut wait = state.wait(Duration::from_millis(FETCH_WAIT_MS as u64));
+    while wanting == Wanting::Asked && !wait.over() {
+        wait.on(listener.changed()).await;
         let (at, wanted, allowed) = (dsp.to_owned(), id.to_owned(), authorize.clone());
         let stored = state
             .read(move |db| {

@@ -106,7 +106,8 @@ async fn updates(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> 
     if initial.revision != after {
         return Reply::of(&initial);
     }
-    let _ = tokio::time::timeout(Duration::from_secs(20), listener.changed()).await;
+    let mut wait = state.wait(Duration::from_secs(20));
+    wait.on(listener.changed()).await;
     // No DB connection is held during the wait, and every response rechecks access.
     let result = state
         .read(move |db| {

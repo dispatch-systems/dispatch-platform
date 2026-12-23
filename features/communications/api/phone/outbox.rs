@@ -200,14 +200,14 @@ async fn waiting(state: Arc<State>, input: Input, access: Phone) -> Result<Reply
     let health = health::reported(&input)?;
     let asked = input.clone();
     let shared = state.clone();
-    let (mut caller, mut listener, first, until) = state
+    let (mut caller, mut listener, first, mut wait) = state
         .read(move |db| {
             let caller = access.authorize(db, &asked)?;
             // Subscribe under the same read, before taking a snapshot that may enter a wait.
             let listener = live::listen(&shared, &caller.dsp, &caller.device.id);
-            let until = tokio::time::Instant::now() + WAIT;
+            let wait = shared.wait(WAIT);
             let first = Snapshot::read(db, &caller)?;
-            Ok((caller, listener, first, until))
+            Ok((caller, listener, first, wait))
         })
         .await?;
     let mut first = Some(first);
@@ -248,11 +248,9 @@ async fn waiting(state: Arc<State>, input: Input, access: Phone) -> Result<Reply
     let unavailable = || Error::busy("phone_outbox_idle_unavailable");
     // Count the initial snapshot's work toward the wait. After check-in/metadata writes, the
     // wait starts where the fresh probe does.
-    let until = if first.is_some() {
-        until
-    } else {
-        tokio::time::Instant::now() + WAIT
-    };
+    if first.is_none() {
+        wait = state.wait(WAIT);
+    }
     loop {
         let Snapshot {
             texts,
@@ -298,7 +296,7 @@ async fn waiting(state: Arc<State>, input: Input, access: Phone) -> Result<Reply
                 .await?;
         }
         let ready = !texts.is_empty() || !wanted.is_empty() || saving.is_some();
-        if ready || (slot.is_some() && tokio::time::Instant::now() >= until) {
+        if ready || (slot.is_some() && wait.over()) {
             return Reply::of(&Outbox {
                 texts: texts.into_iter().map(Outgoing::of).collect(),
                 wanted,
@@ -307,12 +305,11 @@ async fn waiting(state: Arc<State>, input: Input, access: Phone) -> Result<Reply
             });
         }
         if slot.is_none() {
-            if tokio::time::Instant::now() >= until {
+            if wait.over() {
                 // Observe an already assigned grant before expiring this request. The
                 // pinned acquisition keeps its FIFO position through every probe/wake.
                 if queued.is_some()
-                    && let Ok(Ok(granted)) =
-                        tokio::time::timeout_at(until, admission.as_mut()).await
+                    && let Some(Ok(granted)) = wait.on(admission.as_mut()).await
                 {
                     slot = Some(granted);
                     drop(queued.take());
@@ -329,11 +326,10 @@ async fn waiting(state: Arc<State>, input: Input, access: Phone) -> Result<Reply
                     slot = Some(granted.map_err(|_| unavailable())?);
                     drop(queued.take());
                 }
-                _ = tokio::time::sleep_until(until) => {}
-                _ = listener.changed() => {}
+                _ = wait.on(listener.changed()) => {}
             }
         } else {
-            let _ = tokio::time::timeout_at(until, listener.changed()).await;
+            wait.on(listener.changed()).await;
         }
     }
 }

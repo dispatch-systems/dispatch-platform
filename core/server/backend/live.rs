@@ -4,8 +4,41 @@ use crate::{Result, collection::api::types::CollectionChange, server::admission}
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Mutex, Weak},
+    time::Duration,
 };
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore, watch},
+    time::Instant,
+};
+
+/// How long one request waits for something to change: until its time is up, or the server is
+/// stopping, which a waiting request would otherwise hold up for as long. Either way it answers
+/// with what there is by then. Made by `State::wait`.
+pub struct Wait {
+    until: Instant,
+    stopping: watch::Receiver<bool>,
+}
+impl Wait {
+    pub(super) fn new(most: Duration, stopping: watch::Receiver<bool>) -> Self {
+        Self {
+            until: Instant::now() + most,
+            stopping,
+        }
+    }
+    /// Whether nothing is waited for any longer.
+    pub fn over(&self) -> bool {
+        Instant::now() >= self.until || *self.stopping.borrow()
+    }
+    /// What `wake` answers, or none once the wait is over first.
+    pub async fn on<T>(&mut self, wake: impl Future<Output = T>) -> Option<T> {
+        tokio::select! {
+            biased;
+            woken = wake => Some(woken),
+            _ = tokio::time::sleep_until(self.until) => None,
+            _ = crate::cancelled(&mut self.stopping) => None,
+        }
+    }
+}
 
 struct Tenant {
     sender: watch::Sender<u64>,

@@ -74,7 +74,8 @@ async fn collection_updates(state: Arc<State>, input: Input, access: Dsp) -> Res
     let _slot = state.updates.wait_slot()?;
     let mut updates = state.updates.subscribe(&dsp);
     if state.updates.token(&updates) == after {
-        let _ = tokio::time::timeout(Duration::from_secs(20), updates.changed()).await;
+        let mut wait = state.wait(Duration::from_secs(20));
+        wait.on(updates.changed()).await;
     }
     let revision = state.updates.token(&updates);
     // Permission changes and expired sessions take effect during an open wait.

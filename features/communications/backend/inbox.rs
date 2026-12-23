@@ -154,7 +154,7 @@ pub async fn waited(
     let _slot = state.topics.wait_slot()?;
     // Subscribed before reading, so a change between the read and the wait still wakes it.
     let mut listener = live::listen(state, dsp, access.line);
-    let until = tokio::time::Instant::now() + WAIT;
+    let mut wait = state.wait(WAIT);
     loop {
         let (again, shared) = (again.clone(), state.clone());
         let (answer, next) = state
@@ -163,14 +163,15 @@ pub async fn waited(
                 updates(db, &shared, &c.dsp.id, access.line, after, &c.acting.id)
             })
             .await?;
-        let now = tokio::time::Instant::now();
-        if answer.revision != after || answer.typing.version as i64 != seen || now >= until {
+        if answer.revision != after || answer.typing.version as i64 != seen || wait.over() {
             return Ok(answer);
         }
         // Woken by a change, or by the next of those writing stopping, or at the end.
-        let stops = next.map(|at| now + Duration::from_millis((at - db::now()).max(0) as u64));
-        let wake = stops.map_or(until, |stops| stops.min(until));
-        let _ = tokio::time::timeout_at(wake, listener.changed()).await;
+        let stops = next.map_or(WAIT, |at| {
+            Duration::from_millis((at - db::now()).max(0) as u64)
+        });
+        wait.on(tokio::time::timeout(stops, listener.changed()))
+            .await;
     }
 }
 /// The DSP's Slack workspaces, as the page shows them: Dispatch Phone's own line's alone.
