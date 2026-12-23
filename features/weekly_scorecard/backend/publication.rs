@@ -2,7 +2,7 @@
 use super::{keeper, storage::WeeklyScorecardStore};
 use dispatch_core::{
     Error, Result,
-    db::{DspLease, Store, at, now, s},
+    db::{DspLease, Store, at, n, now, s},
     manifest::Keeper,
 };
 use dispatch_cortex::{
@@ -35,12 +35,7 @@ fn held(db: &DspLease<'_>, capture: &Capture) -> Result<bool> {
         Ok(StoredRead {
             collected_at: s(publication, "collected_at").to_owned(),
             rows: (rows.iter())
-                .map(|row| {
-                    (
-                        s(row, "dataset").to_owned(),
-                        row["row_count"].as_i64().unwrap_or(0),
-                    )
-                })
+                .map(|row| (s(row, "dataset").to_owned(), n(row, "row_count")))
                 .collect(),
         })
     };
