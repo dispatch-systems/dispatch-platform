@@ -10,8 +10,6 @@ import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js'
 import type { Row } from '../inbox/inbox.js';
 import { groupsSection, lists, sectionOf, type Section } from '../inbox/sections.js';
 import { started, type Target } from '../conversations/target.js';
-import type { Draft } from '../slack/groups/GroupDraft.js';
-import type { Pick } from '../slack/groups/groups.js';
 import { own, useLine } from '../line.js';
 
 // Pane selection, its browser-history step and the turn allowed to finish opening a target.
@@ -52,7 +50,6 @@ export function useOpenedPane({
   sections,
   choose,
   chooseSection,
-  showGroup,
 }: {
   phone: boolean;
   inbox: Communications | undefined;
@@ -60,7 +57,6 @@ export function useOpenedPane({
   sections: Section[];
   choose: (team?: string) => void;
   chooseSection: (section: string) => void;
-  showGroup: (group: Group) => void;
 }) {
   const line = useLine();
   const { page, texting } = line;
@@ -72,9 +68,6 @@ export function useOpenedPane({
   const reading = open || group || drafting;
   const [pinned, setPinned] = useState<Row>();
   const [composing, setComposing] = useState(false);
-  // Whom a message to a group is to, kept as another opens, and what the list's row says of it.
-  const [picks, setPicks] = useState<Pick[]>([]);
-  const [draft, setDraft] = useState<Draft>({ name: '', people: 0 });
   // How many times what's open changed, or one to start was chosen, as one started opens only if
   // nothing else did meanwhile.
   const turns = useRef(0);
@@ -201,12 +194,6 @@ export function useOpenedPane({
     chooseSection(groupsSection);
     opening({ kind: 'draft', address: {} });
   };
-  const sentGroup = (sent: Group) => {
-    setPicks([]);
-    setDraft({ name: '', people: 0 });
-    showGroup(sent);
-    openGroup(sent.id);
-  };
   return {
     pane: opened,
     open,
@@ -216,10 +203,6 @@ export function useOpenedPane({
     pinnedNow,
     composing,
     setComposing,
-    picks,
-    setPicks,
-    draft,
-    setDraft,
     listedGroup,
     current,
     select,
@@ -232,6 +215,5 @@ export function useOpenedPane({
     chooseWorkspace,
     showSection,
     startGroup,
-    sentGroup,
   };
 }

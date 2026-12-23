@@ -1,23 +1,18 @@
 import { useEffect } from 'react';
-import type {
-  CommunicationsWorkspace,
-  Group,
-  GroupEntry,
-  GroupPerson,
-} from '../../../api/index.js';
+import type { Group, GroupEntry, GroupPerson } from '../../../api/index.js';
 import { markGroupDone, messageGroup, slackAttachments } from '../../../api/client.js';
 import { ErrorBox } from '../../../../../core/shell/frontend/ui/index.js';
-import { useAction } from '../../../../../core/shell/frontend/runtime/useAction.js';
 import { peopleText } from './groups.js';
 import { Composer } from '../../conversations/Composer.js';
-import type { Drafts } from '../../conversations/drafts.js';
 import { GroupFaces } from './GroupFaces.js';
 import { GroupPeople } from './GroupPeople.js';
 import { GroupThread } from './GroupThread.js';
+import type { OpenPane } from '../../shared/open-pane.js';
 import { PaneHead } from '../../shared/PaneHead.js';
 import { ThreadPending } from '../../shared/ThreadFrame.js';
 import { useGroup } from './useGroup.js';
 import type { Changed } from '../../inbox/useInbox.js';
+import { useDone } from '../../shared/useDone.js';
 import { usePanel } from '../../shared/usePanel.js';
 
 // A group open: its people's faces, its name, how many it went to, which opens who they are, and,
@@ -39,44 +34,27 @@ export function GroupPane({
   show,
   readAfresh,
   back,
-  closed,
   reply,
   open,
   next,
-}: {
+}: OpenPane & {
   id: string;
   /** The group as the list has it, which the page's own writes and each update keep. */
   listed?: Group;
-  workspaces: readonly CommunicationsWorkspace[];
-  /** Whether one pane shows at a time, as on a phone. */
-  phone: boolean;
-  /** Whether its people, open, are a column of their own beside it. */
-  docked: boolean;
-  /** What's written to each group, kept by the page. */
-  drafts: Drafts;
   /** Tells the page of the group as read, which pins one the list doesn't hold. */
   seen: (group: Group) => void;
   changed: Changed;
-  timeZone: string;
-  now: number;
   /** Shows the group in the list as the page's own writes left it. */
   show: (group: Group) => void;
-  /** Has the page read the list afresh, as after a write that failed. */
-  readAfresh: () => void;
-  back: () => void;
-  /** Leaves a group that's no longer there. */
-  closed: () => void;
   /** Opens the conversation of whoever wrote an answer. */
   reply: (entry: GroupEntry) => void;
   /** Opens one of its people's conversation. */
   open: (person: GroupPerson) => void;
-  /** Next waiting: opens the one waiting longest of the section shown, while another waits. */
-  next?: () => void;
 }) {
   const { opened, error, gone, readOlder, olderFailed, retry, ...read } = useGroup(id, changed);
   useEffect(() => {
-    if (gone) closed();
-  }, [gone, closed]);
+    if (gone) back();
+  }, [gone, back]);
   useEffect(() => {
     if (opened) seen(opened.group);
   }, [opened, seen]);
@@ -85,20 +63,16 @@ export function GroupPane({
   const writable = workspaces.some(
     (workspace) => workspace.on && group?.teamIds.includes(workspace.teamId),
   );
-  // Done shows it done in the list at once, and as the server had it once that's saved. One that
-  // fails has the page read the list afresh, as the server has it, in turn with every update.
-  const marking = useAction(async (seen: GroupEntry | null | undefined) => {
-    const after = await markGroupDone(id, seen);
-    read.show(after);
-    show(after);
+  // The thread shows it only as the server had it, once saved.
+  const markDone = useDone<Group>({
+    show,
+    save: async ({ last }) => {
+      const after = await markGroupDone(id, opened?.entries.at(-1) ?? last);
+      read.show(after);
+      return after;
+    },
+    readAfresh,
   });
-  const done = () => {
-    if (!group) return;
-    show({ ...group, state: 'done', waitingSince: null });
-    void marking.run(opened?.entries.at(-1) ?? group.last).then((saved) => {
-      if (!saved) readAfresh();
-    });
-  };
   const people = usePanel();
   // Who they are is read again as the group is.
   const refresh = `${opened?.read ?? 0}`;
@@ -118,7 +92,7 @@ export function GroupPane({
         open={people.open}
         opens={people.opens}
         back={back}
-        done={done}
+        done={() => group && markDone(group)}
         next={next}
         phone={phone}
       />

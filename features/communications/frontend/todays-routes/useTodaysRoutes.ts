@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Communications } from '../../api/index.js';
 import { getTodaysRoutes, todaysRoutesUrl } from '../../api/client.js';
 import { useData } from '../../../../core/shell/frontend/runtime/data-reads.js';
 import type { Changed } from '../inbox/useInbox.js';
-import type { TodaysRead } from './todays-routes.js';
+import { routeGroups, routeRows, type TodaysRead } from './todays-routes.js';
 
 // Today's Routes as live route data holds it, read while it shows: at once, again every
 // `ROUTES_READ_MS` while the page is in view, as its live reads come every few minutes and say
@@ -14,8 +14,8 @@ import type { TodaysRead } from './todays-routes.js';
 /** How often Today's Routes is read again while it shows, for its drivers' progress. */
 const ROUTES_READ_MS = 60_000;
 
-/** Today's Routes while `shown`, as it last answered and when; why the latest read failed, if it
- * did; and reading it again. */
+/** Today's Routes while `shown`, as it last answered and when, and in its groups; why the latest
+ * read failed, if it did; and reading it again. */
 export function useTodaysRoutes(shown: boolean, changed: Changed, inbox?: Communications) {
   // An update changing a work conversation, or a fresh read of the list, reads it again.
   const [generation, setGeneration] = useState(0);
@@ -44,5 +44,12 @@ export function useTodaysRoutes(shown: boolean, changed: Changed, inbox?: Commun
     false,
     load,
   );
-  return { read: shown ? data : undefined, error, refresh };
+  const read = shown ? data : undefined;
+  // Grouped again only as Today's Routes or the list answers anew, not as the page draws again.
+  const routes = read?.value;
+  const groups = useMemo(
+    () => (routes && inbox ? routeGroups(routeRows(routes, inbox.conversations)) : []),
+    [routes, inbox],
+  );
+  return { read, groups, error, refresh };
 }

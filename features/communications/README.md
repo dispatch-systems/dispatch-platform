@@ -905,9 +905,10 @@ not; and with it closed, or on a phone, as a push (**Pushed**, below).
 `frontend/`, by concern, each part's styles in a stylesheet beside it; `communications.css` holds
 the page's layout and the variables its parts draw by.
 
-- `page/`: the page, New message, which section shows, what's open (in the address) and the layout; the
-  section switch and the list's frame; how each section shows (`section-views.tsx`); and its keys
-  (`useShortcuts.ts`).
+- `page/`: the page, New message, which section shows, what's open (in the address), what opens
+  first, what's read before it's opened (`useWarmFirst.ts`), the group message being written
+  (`useGroupDraft.ts`) and the layout; the section switch and the list's frame; how each section
+  shows (`section-views.tsx`); and its keys (`useShortcuts.ts`).
 - `inbox/`: the conversations and groups as they change (`inbox.ts`, `useInbox.ts`), the list of
   them and its rows, and the sections, each defined once (`sections.ts`).
 - `conversations/`: the conversation open, its thread, composer and profile; each kind of
@@ -924,7 +925,8 @@ the page's layout and the variables its parts draw by.
   and No work phone.
 - `shared/`: what any of them draws with: faces, a list's rows and headings, a contact's row, a
   message's body and runs, a thread's frame, a pane's head, the side panel, how the page words
-  things (`format.ts`), and what each key does (`shortcuts.ts`).
+  things (`format.ts`), what each key does (`shortcuts.ts`), marking Done (`useDone.ts`), and what
+  the page gives whichever pane is open (`open-pane.ts`).
 - `replies/`: the DSP's quick replies, in the composer and in Settings.
 - `alerts/` and `display/`: new messages' alerts on every page, and pushes to the browser
   (`push.ts`); and Message display.
