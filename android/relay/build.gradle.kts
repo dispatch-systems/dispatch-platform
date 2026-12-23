@@ -34,7 +34,7 @@ val signing = providers.environmentVariable("RELAY_KEYSTORE_FILE").orNull?.let {
 
 android {
     namespace = "com.dspdispatch.relay"
-    compileSdk = 37
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
 
     defaultConfig {
         applicationId = "com.dspdispatch.relay"
