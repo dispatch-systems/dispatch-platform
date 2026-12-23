@@ -229,15 +229,16 @@ impl Live {
 }
 
 /// What the drivers holding `ids`, or every driver, drove from `from` to `to` at `station` as
-/// `routes` holds it, and which of those days were collected; with the routes they're assigned
-/// to and haven't started when `assigned`.
+/// `routes` holds it, and which of those days were collected. Live, with the routes they're
+/// assigned to and haven't started, and without the packages not delivered: until the day is done
+/// those are most of its packages, which no reader of it asks for.
 fn driven(
     routes: &Db,
     station: &str,
     ids: Option<&[String]>,
     from: &str,
     to: &str,
-    assigned: bool,
+    live: bool,
 ) -> Result<Driven> {
     let by = usize::from(ids.is_some());
     let ids = ids.map(serde_json::to_string).transpose()?;
@@ -251,21 +252,19 @@ fn driven(
                 complete: row["complete"] == 1,
             })
             .collect();
-        let mut driven = Vec::new();
-        let mut found = HashMap::new();
-        for row in routes.all(ROUTES[by], params![station, from, to, ids])? {
-            found.insert(itinerary(&row), driven.len());
-            driven.push(route_day(&row));
-        }
-        for row in routes.all(UNDELIVERED[by], params![station, from, to, ids])? {
-            if let Some(&at) = found.get(&itinerary(&row)) {
-                driven[at].undelivered.push(undelivered(&row));
-            }
-        }
-        if assigned {
+        let rows = routes.all(ROUTES[by], params![station, from, to, ids])?;
+        let mut driven: Vec<RouteDay> = rows.iter().map(route_day).collect();
+        if live {
             let planned = routes.all(ASSIGNED[by], params![station, from, to, ids])?;
             driven.extend(planned.iter().map(planned_day));
             driven.sort_by(|a, b| (&a.day, &a.route_code).cmp(&(&b.day, &b.route_code)));
+        } else {
+            let found: HashMap<_, usize> = rows.iter().map(itinerary).zip(0..).collect();
+            for row in routes.all(UNDELIVERED[by], params![station, from, to, ids])? {
+                if let Some(&at) = found.get(&itinerary(&row)) {
+                    driven[at].undelivered.push(undelivered(&row));
+                }
+            }
         }
         Ok(Driven {
             days,
