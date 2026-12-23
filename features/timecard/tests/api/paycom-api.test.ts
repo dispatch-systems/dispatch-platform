@@ -139,8 +139,8 @@ test("a DSP connected through Paycom's API is checked function by function, then
   };
   // Someone on leave is still on the roster.
   const roster = [
-    ['A002', 'Delivery associate', true],
     ['A001', 'Delivery associate', true],
+    ['A002', 'Delivery associate', true],
     ['A003', 'Dispatcher', true],
   ];
   assert.deepEqual(await employees(), roster);
