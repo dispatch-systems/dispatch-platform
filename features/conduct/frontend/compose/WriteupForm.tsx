@@ -3,10 +3,10 @@ import { flushSync } from 'react-dom';
 import { ChevronLeft, Printer } from 'lucide-react';
 import { DateField, ErrorBox } from '../../../../core/shell/frontend/ui/index.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
+import { useUnsavedEdits } from '../../../../core/shell/frontend/runtime/useUnsavedEdits.js';
 import type { ConductOverview, ConductSaved, ConductWriteup } from '../../api/index.js';
 import { addWriteup, changeWriteup, useConductContext } from '../../api/client.js';
 import { NoticePaper } from '../notice/NoticePaper.js';
-import { useSaveChanges } from '../useSaveChanges.js';
 import { DriverPicker } from './DriverPicker.js';
 import { TemplateSection } from './TemplateSection.js';
 import { TierPicker } from './TierPicker.js';
@@ -143,8 +143,9 @@ export function WriteupForm({
     if (!context.data) return false;
     return save.run(andPrint);
   };
-  const { leave, asking } = useSaveChanges({
-    what: 'This writeup',
+  const { leave, asking } = useUnsavedEdits({
+    sentence: 'This writeup has unsaved changes.',
+    asksOnce: true,
     busy: save.busy,
     dirty: JSON.stringify(draft) !== JSON.stringify(start),
     saveable: !save.busy && !missing(draft) && Boolean(context.data),
