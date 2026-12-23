@@ -338,12 +338,13 @@ test('Wordy retries an unreadable board and recovers a saved guess whose reply w
     expect(response.ok()).toBe(true);
     await route.abort();
   });
-  await game.getByRole('button', { name: 'c', exact: true }).click();
+  // A guess outside the answer pool, so the day goes on.
+  await game.getByRole('button', { name: 'a', exact: true }).click();
   await page.keyboard.press('Enter');
-  await expect(game.getByRole('img', { name: 'c', exact: true })).toHaveCount(1);
-  for (const name of 'rane') await game.getByRole('button', { name, exact: true }).click();
+  await expect(game.getByRole('img', { name: 'a', exact: true })).toHaveCount(1);
+  for (const name of 'bler') await game.getByRole('button', { name, exact: true }).click();
   await game.getByRole('button', { name: 'Enter' }).click();
-  await expect(game.getByRole('img', { name: /^[crane], / })).toHaveCount(5);
+  await expect(game.getByRole('img', { name: /^[abler], / })).toHaveCount(5);
   expect(writes).toBe(1);
   // The library has it too, though nothing told it the guess was kept.
   await page.getByRole('button', { name: 'Games' }).click();
