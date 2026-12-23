@@ -26,7 +26,7 @@ use super::{
 use crate::{
     api::types::{Group, GroupEntry},
     backend::{
-        automated_chat,
+        automation,
         changes::ChangeStore,
         compose,
         files::{self, FileStore},
@@ -326,7 +326,7 @@ fn retry_at(db: &Store, dsp: &str, team: &str, at: i64) -> Result<Option<i64>> {
              AND {} AND claimed_until IS NULL \
              UNION ALL SELECT due_at FROM communications_deliveries WHERE team_id=?1 AND due_at>?2 \
              AND status='waiting' AND claimed_until IS NULL ORDER BY due_at LIMIT 1",
-            automated_chat::WAITING
+            automation::chat::WAITING
         ),
         rusqlite::params![team, at],
     )?;
@@ -400,7 +400,7 @@ fn next(db: &Store, dsp: &str, team: &str, at: i64) -> Result<Option<Due>> {
     let group = db
         .due_communications_deliveries(dsp, team, at, at - FRESH_MS, 1)?
         .pop();
-    let chat = automated_chat::due(db, dsp, team, at)?;
+    let chat = automation::chat::due(db, dsp, team, at)?;
     Ok(group
         .into_iter()
         .chain(chat)
@@ -452,7 +452,7 @@ impl Queue for Deliveries {
                 "SELECT team_id FROM communications_deliveries WHERE status='waiting' AND due_at<=?1 \
                  AND coalesce(claimed_until,0)<=?1 UNION SELECT team_id FROM communications_automated_chat \
                  WHERE {} AND due_at<=?1 AND coalesce(claimed_until,0)<=?1",
-                automated_chat::WAITING
+                automation::chat::WAITING
             ),
             [at],
         )?;
@@ -475,7 +475,7 @@ impl Queue for Deliveries {
             return Ok(None);
         }
         if item.chat.is_some() {
-            return automated_chat::claim(db, dsp, &item.message, at, until);
+            return automation::chat::claim(db, dsp, &item.message, at, until);
         }
         db.claim_communications_delivery(dsp, item, at, until)
     }

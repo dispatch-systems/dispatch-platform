@@ -604,7 +604,7 @@ queues a text for a phone.
   written on the page: kept by the key its automation gives it (`communications_automated_texts`,
   keyed by automation and key, so no automation claims or reads another's),
   once however often it's asked for, so asking again after a restart sends no second. Every
-  minute's upkeep (`backend/automated.rs`) hands what waits to the phone each was asked from,
+  minute's upkeep (`backend/automation/sms.rs`) hands what waits to the phone each was asked from,
   one of the DSP's connected phones of any line, and never to another, the earliest asked first,
   while that phone is online and its line on. Each phone takes one at a time, at least four
   seconds apart, with at most fifteen estimated SMS parts in a rolling minute including recent

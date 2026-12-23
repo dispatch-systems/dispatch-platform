@@ -4,8 +4,11 @@
 //! other (`phones_texts`), under its automation's name. One its phone hadn't taken by its `until`
 //! fails, as does one whose phone was removed; none goes from another phone.
 use super::{
-    audited, lines,
+    audited,
     pace::{GAP, PARTS, Pace, parts},
+};
+use crate::backend::{
+    lines,
     phone::{
         self,
         model::{By, Outgoing, PHONE_OFFLINE, PHONE_REMOVED, identifier},
@@ -13,6 +16,7 @@ use super::{
         outbox,
         storage::{Device, DeviceStore},
     },
+    storage::DOMAIN,
     texts::filing,
 };
 use dispatch_communications_contract::{
@@ -404,9 +408,7 @@ pub(crate) async fn handing(state: &Arc<State>, dsp: &str, at: i64) -> Result<bo
     let recovery = if held {
         let of = dsp.to_owned();
         state
-            .run_serving(dsp, super::storage::DOMAIN, move |db| {
-                audited::recover(db, &of)
-            })
+            .run_serving(dsp, DOMAIN, move |db| audited::recover(db, &of))
             .await
     } else {
         Ok(())
@@ -424,5 +426,5 @@ pub(crate) async fn handing(state: &Arc<State>, dsp: &str, at: i64) -> Result<bo
 }
 
 #[cfg(test)]
-#[path = "../tests/backend/automated.rs"]
+#[path = "../../tests/backend/automation/sms.rs"]
 mod tests;

@@ -1,10 +1,11 @@
 //! Estimate the remaining work once per History read. Include traffic ahead of this
 //! automation, with independent phones and Slack workspaces progressing in parallel.
 use super::{
-    automated, automated_chat,
-    groups::send,
+    chat,
     pace::{PARTS, Pace, parts},
+    sms,
 };
+use crate::backend::groups::send;
 use dispatch_communications_contract::Progress;
 use dispatch_core::{
     Result,
@@ -30,7 +31,7 @@ pub(super) fn progress(
              WHERE {waiting} \
              AND device IN (SELECT device FROM communications_automated_texts WHERE automation=?1 \
              AND {waiting}) ORDER BY device,asked_at,key",
-            waiting = automated::WAITING
+            waiting = sms::WAITING
         ),
         [automation],
     )? {
@@ -38,7 +39,7 @@ pub(super) fn progress(
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => entry.insert((
                 Pace::read(db, dsp, &device, at)?,
-                automated::unready(db, dsp, &device, at)?.is_some(),
+                sms::unready(db, dsp, &device, at)?.is_some(),
             )),
         };
         let needs = parts(&body);
@@ -65,7 +66,7 @@ pub(super) fn progress(
         params![automation, serde_json::to_string(keys)?],
     )? {
         result.insert(key, Progress {
-            offline: automated::unready(db,dsp,&device,at)?.is_some(),
+            offline: sms::unready(db,dsp,&device,at)?.is_some(),
             ..Progress::default()
         });
     }
@@ -81,7 +82,7 @@ pub(super) fn progress(
              UNION ALL SELECT team_id,user_id,NULL,due_at FROM communications_deliveries WHERE status='waiting') q \
              LEFT JOIN communications_conversations c ON c.team_id=q.team_id AND c.user_id=q.user_id \
              ORDER BY q.due_at",
-            automated_chat::WAITING
+            chat::WAITING
         ),
         [automation],
     )? {

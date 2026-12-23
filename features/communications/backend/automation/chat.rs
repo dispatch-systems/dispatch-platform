@@ -1,8 +1,7 @@
 //! Private Slack messages requested by automations. Keep the request and its outcome together,
 //! separate from groups. Both use the same per-DSP sender and per-workspace pacing.
-use super::{
-    audited,
-    automated::checked,
+use super::{audited, sms::checked};
+use crate::backend::{
     conversations,
     groups::{send::Outcome as Attempt, storage::deliveries::Due},
     storage::{
@@ -250,5 +249,5 @@ impl Chat {
 }
 
 #[cfg(test)]
-#[path = "../tests/backend/automated_chat.rs"]
+#[path = "../../tests/backend/automation/chat.rs"]
 mod tests;
