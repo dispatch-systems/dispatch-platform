@@ -136,12 +136,13 @@ pub async fn measure_live_collection() -> Result<()> {
         ensure(auth["type"]=="ready","benchmark_verification_required",409)?;
         driver.credentials=Value::Null;
         let timezone=std::env::var("DISPATCH_BENCHMARK_TIMEZONE").map_err(|_|Error::new("benchmark_configuration_required",400))?;
+        let http=std::env::var("DISPATCH_BENCHMARK_HTTP").is_ok_and(|v| v == "1");
         let started=Instant::now();
         let recorder=dispatch_core::collection::metrics::Recorder::new(&json!({}));
         let data=driver.collect(&timezone, collection::Selection::Date(None), &recorder, None, |progress,_| async move {
             if progress % 10 == 0 { eprintln!("BENCH {}",json!({"progress":progress})); }
             Ok(())
-        }, std::env::var("DISPATCH_BENCHMARK_HTTP").is_ok_and(|v| v == "1")).await?;
+        }, http).await?;
         let elapsed=started.elapsed().as_millis();
         let opened=started.duration_since(began).as_millis() as u64;
         eprintln!("BENCH {}",json!({"browserMsDuringCollection":alive.load(Ordering::Relaxed).saturating_sub(opened)}));
@@ -175,7 +176,9 @@ pub async fn measure_live_collection() -> Result<()> {
             "previousCardCount":expected.len(),"collectionPeakRssKiB":collection_peak[0],
             "collectionPeakPssKiB":collection_peak[1],"collectionPeakPrivateKiB":collection_peak[2],"unreadableSmaps":collection_peak[3]}));
 
-        if !differences.is_empty() {
+        // Read over HTTP, the collection closed the browser this needs: then
+        // `http_extraction_parity` confirms its reads.
+        if !http && !differences.is_empty() {
             driver.new_page().await?;
             let from=s(&data,"from"); let to=s(&data,"to");
             let day=dispatch_core::foundation::clock::date(from).map_err(|_|Error::new("invalid_period",409))?;
