@@ -1,9 +1,9 @@
 import { createElement, lazy } from 'react';
 import { Building2, FlaskConical, ScrollText, Settings, UserPlus } from 'lucide-react';
+import { platformOwner } from '../../shell/frontend/runtime/permissions.js';
 import {
   auditWording,
   loadPlatformSlots,
-  type Access,
   type FrontendFeature,
 } from '../../shell/frontend/runtime/slots.js';
 import { preloadTab } from './settings/tabs.js';
@@ -47,8 +47,6 @@ const AuditPage = lazy(() => loadAudit().then((module) => ({ default: module.Aud
 const SettingsPage = lazy(() =>
   loadSettings().then((module) => ({ default: module.SettingsPage })),
 );
-
-const platformOwner = ({ session }: Access) => session.user.platformOwner;
 
 export const feature: FrontendFeature = {
   name: 'platform_owner',

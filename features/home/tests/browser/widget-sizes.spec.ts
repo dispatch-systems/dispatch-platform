@@ -9,6 +9,16 @@ import {
   openDsp,
 } from '../../../../core/shell/tests/support/fixtures.js';
 
+// A server with a games hub, which fixture mode answers for: only one has the widget of its day.
+test.use({
+  dispatchOptions: {
+    env: {
+      DISPATCH_DEV_GAMES_HUB_ORIGIN: 'https://games.example.test',
+      DISPATCH_DEV_GAMES_HUB_SECRET: 'a-secret-of-the-hubs',
+    },
+  },
+});
+
 /** Every widget a release has shipped, as the slots rules hold them. */
 const widgets = fs
   .readFileSync(path.join(root, 'app/tests/rules/widgets.txt'), 'utf8')

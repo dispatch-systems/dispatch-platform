@@ -48,6 +48,8 @@ fn site(db: &Store, _: &Anyone, input: &Input) -> Result<Reply> {
         kind,
         dsp,
         dsp_address: db.config.dsp_origin.clone(),
+        page_sources: Some(crate::manifest::registry().page_sources_set(&db.config))
+            .filter(|set| !set.is_empty()),
     })
 }
 

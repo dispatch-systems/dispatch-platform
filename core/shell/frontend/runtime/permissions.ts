@@ -6,8 +6,11 @@ import {
   permissions as publicPermissions,
   schedulingPermissions as publicSchedulingPermissions,
 } from '../../../tenancy/api/generated/access-catalog.js';
-import type { DspView, Permission } from '../../../accounts/api/index.js';
+import type { DspView, Permission, SessionView } from '../../../accounts/api/index.js';
 import { featureCatalog, featureLabel, grants, type PageEntry } from './features.js';
+
+/** Whether the platform's own pages are the session's: a feature that has one asks this. */
+export const platformOwner = ({ session }: { session: SessionView }) => session.user.platformOwner;
 
 // A permission of a feature the DSP lacks is held by nobody, owners included.
 export const can = (view: DspView | undefined, permission: Permission) =>

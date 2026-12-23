@@ -229,17 +229,22 @@ pub async fn pipeline(
         let origins: std::collections::BTreeSet<_> = registry()
             .page_sources()
             .filter(|(feature, each)| each.loads == loads && custom_audience.sees(feature.owner))
-            .map(|(_, each)| each.origin)
+            .filter_map(|(_, each)| each.at(&state.config))
             .collect();
         origins
             .iter()
             .map(|origin| format!(" {origin}"))
             .collect::<String>()
     };
+    // Named only where a page shows one of another address: unnamed, `default-src` holds frames.
+    let frames = match outside(Loads::Frames) {
+        origins if origins.is_empty() => origins,
+        origins => format!("frame-src 'self'{origins}; "),
+    };
     let csp = format!(
         "default-src 'self'; script-src 'self'{}; style-src 'self' 'unsafe-inline'; \
          img-src 'self' data: blob:{}; media-src 'self' blob:; connect-src 'self' blob:{}{}; \
-         font-src 'self'; object-src 'none'; \
+         font-src 'self'; {frames}object-src 'none'; \
          base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
         if development { " 'unsafe-inline'" } else { "" },
         outside(Loads::Images),

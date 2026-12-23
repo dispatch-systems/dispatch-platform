@@ -34,7 +34,8 @@ const OWNER_EMAIL: &str = "SELECT MIN(u.email) FROM memberships o JOIN users u O
      WHERE o.dsp_id=? AND o.role='owner' AND u.status='active'";
 const INVITE_EMAIL: &str = "SELECT email FROM invitations WHERE dsp_id=? AND role='owner' \
      AND used_at IS NULL AND expires_at>? ORDER BY expires_at DESC LIMIT 1";
-const MEMBERS: &str = "SELECT m.id,m.user_id,m.dsp_id,u.email,u.first_name||' '||u.last_name name,\
+const MEMBERS: &str = "SELECT m.id,m.user_id,m.dsp_id,u.email,u.first_name,u.last_name,\
+    u.first_name||' '||u.last_name name,\
     COALESCE(r.name,m.role) role,r.id role_id,COALESCE(r.system,m.role='owner') owner \
     FROM memberships m JOIN users u ON u.id=m.user_id LEFT JOIN roles r ON r.id=m.role_id \
     WHERE m.dsp_id=? ORDER BY u.first_name,u.last_name";
@@ -49,6 +50,8 @@ pub struct MemberRow {
     pub user_id: String,
     pub dsp_id: String,
     pub email: String,
+    pub first_name: String,
+    pub last_name: String,
     pub name: String,
     pub role: String,
     pub role_id: Option<String>,
@@ -61,6 +64,8 @@ impl FromRow for MemberRow {
             user_id: row.get("user_id")?,
             dsp_id: row.get("dsp_id")?,
             email: row.get("email")?,
+            first_name: row.get("first_name")?,
+            last_name: row.get("last_name")?,
             name: row.get("name")?,
             role: row.get("role")?,
             role_id: row.get("role_id")?,
