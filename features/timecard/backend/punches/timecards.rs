@@ -102,16 +102,16 @@ pub(crate) fn known_paycom_employees(store: &Store, id: &str) -> Result<Vec<Valu
     }
     Ok(employees)
 }
-/// The current roster's active people, by code and position, when it was collected today where
-/// the DSP is; else nobody.
+/// The active people on the roster collected last, whichever its period, by code and position,
+/// when that was today where the DSP is; else nobody.
 pub(crate) fn roster_of_today(store: &Store, id: &str) -> Result<Vec<Value>> {
     let zone = clock::zone(&store.find_dsp(id)?.timezone)?;
     let db = store.collector(id, paycom::PROVIDER)?;
-    let current: Option<(String, String)> = db.one_as(
-        "SELECT id,collected_at FROM publications WHERE active=1",
+    let last: Option<(String, String)> = db.one_as(
+        "SELECT id,collected_at FROM publications ORDER BY collected_at DESC,rowid DESC LIMIT 1",
         [],
     )?;
-    match current {
+    match last {
         Some((publication, at))
             if millis(&at).is_some_and(|at| clock::day(&zone, at) == clock::today(&zone)) =>
         {

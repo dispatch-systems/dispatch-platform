@@ -182,13 +182,38 @@ fn pause(refused: &WireError, tries: usize) -> Result<Duration> {
     Ok(wait)
 }
 
+/// When a client's next request may start, whichever of them it is.
+struct Pace(Mutex<Instant>);
+impl Pace {
+    /// Waits for a request's turn: `SPACING` after the last one's, and past every pause, one
+    /// that began while it waited included.
+    async fn turn(&self) {
+        loop {
+            let at = {
+                let mut next = self.0.lock().await;
+                let now = Instant::now();
+                if *next <= now {
+                    *next = now + SPACING;
+                    return;
+                }
+                *next
+            };
+            sleep_until(at).await;
+        }
+    }
+    /// Holds back every request that hasn't had its turn until `at`.
+    async fn hold(&self, at: Instant) {
+        let mut next = self.0.lock().await;
+        *next = at.max(*next);
+    }
+}
+
 /// One data center, asked as one client.
 pub(crate) struct Client {
     http: Http,
     base: String,
     authorization: (String, String),
-    /// When the next request may start.
-    pace: Mutex<Instant>,
+    pace: Pace,
 }
 impl Client {
     /// The client of `origin`, one of Paycom's data centers or the local stand-in for one.
@@ -197,7 +222,7 @@ impl Client {
             http: Http::detached(origin, &HOSTS)?,
             base: format!("{}{ROOT}", origin.trim_end_matches('/')),
             authorization: Http::basic(&credentials.sid, &credentials.token),
-            pace: Mutex::new(Instant::now()),
+            pace: Pace(Mutex::new(Instant::now())),
         })
     }
     /// Paycom's answer to a GET of `path`, under the API's root, as it came: its status and
@@ -208,19 +233,14 @@ impl Client {
         let headers = std::slice::from_ref(&self.authorization);
         let mut tries = 0;
         loop {
-            {
-                let mut next = self.pace.lock().await;
-                sleep_until(*next).await;
-                *next = Instant::now() + SPACING;
-            }
+            self.pace.turn().await;
             let refused = match self.http.answer(&url, headers, LIMIT).await {
                 Ok(answer) => return Ok(answer),
                 Err(refused) => refused,
             };
             tries += 1;
-            let resume = Instant::now() + pause(&refused, tries)?;
-            let mut next = self.pace.lock().await;
-            *next = resume.max(*next);
+            let wait = pause(&refused, tries)?;
+            self.pace.hold(Instant::now() + wait).await;
         }
     }
     /// What Paycom answers a GET of `path`: its rows, or how it refused.

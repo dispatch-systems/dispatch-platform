@@ -60,6 +60,29 @@ fn a_throttled_request_waits_as_long_as_paycom_asks_and_is_given_up_when_that_is
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_pause_holds_back_the_requests_already_waiting_their_turn() {
+    let start = Instant::now();
+    let pace = Pace(Mutex::new(start));
+    pace.turn().await;
+    // Three wait for the next turns when Paycom throttles the first.
+    let waiting = async {
+        tokio::join!(pace.turn(), pace.turn(), pace.turn());
+        start.elapsed()
+    };
+    let throttled = async {
+        tokio::time::sleep(SPACING / 2).await;
+        pace.hold(start + PAUSE).await;
+    };
+    let (elapsed, ()) = tokio::join!(waiting, throttled);
+    assert!(elapsed >= PAUSE + 2 * SPACING, "{elapsed:?}");
+    let first = async {
+        pace.turn().await;
+        start.elapsed()
+    };
+    assert!(first.await >= PAUSE + 3 * SPACING);
+}
+
 #[test]
 fn api_credentials_are_an_sid_a_token_and_at_most_a_sunday_to_count_pay_periods_from() {
     let parsed =

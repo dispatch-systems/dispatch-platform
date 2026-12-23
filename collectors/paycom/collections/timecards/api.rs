@@ -21,7 +21,10 @@ use jiff::ToSpan;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, future::Future};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    future::Future,
+};
 
 /// How many employees are read at once. The client paces the requests themselves.
 const LANES: usize = 4;
@@ -269,9 +272,12 @@ where
         "roster_not_complete",
         409,
     )?;
+    // Someone whose leave begins between the two reads is on both.
+    let mut seen = BTreeSet::new();
     let mut employees = active
         .iter()
         .chain(&on_leave)
+        .filter(|row| seen.insert(s(row, "eecode")))
         .map(|row| employee(row, source.station))
         .collect::<Result<Vec<_>>>()?;
     let listed = employees.len();

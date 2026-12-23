@@ -790,41 +790,6 @@ pub async fn compare_api_collection() -> Result<()> {
             *tally.entry("cardsEqual").or_default() += 1;
         }
     }
-    // Those who punched, and whose cards were published: what each of the audit's times makes
-    // of their hours.
-    let (start, end) = api::window(&zone, &period)?;
-    let punched: BTreeSet<&str> = cards
-        .iter()
-        .filter(|card| card["punches"].as_array().is_some_and(|p| !p.is_empty()))
-        .map(|card| s(card, "employeeCode"))
-        .collect();
-    let mut audit: BTreeMap<&str, BTreeMap<&str, usize>> = BTreeMap::new();
-    for code in punched.into_iter().take(AUDITED) {
-        let path = punch_audit(code, start, end);
-        let answer = source.client.get(&path).await?.rows()?;
-        for field in ["punchtime", "rnd", "effective"] {
-            let count = audit.entry(field).or_default();
-            let made = made_at(audited(&answer), field)
-                .and_then(|rows| punches::cards(&rows, code, &period, &zone).ok());
-            let Some(made) = made else {
-                *count.entry("employeesUnreadable").or_default() += 1;
-                continue;
-            };
-            for card in made {
-                let key = (code.to_owned(), s(&card, "date").to_owned());
-                // Hours entered without a punch aren't the audit's times to explain.
-                let Some(pages) = published.get(&key).filter(|_| card["status"] == "Complete")
-                else {
-                    continue;
-                };
-                let same = hundredths(&card) == hundredths(pages);
-                *count
-                    .entry(if same { "hoursEqual" } else { "hoursDiffer" })
-                    .or_default() += 1;
-            }
-        }
-    }
-    eprintln!("BENCH {}", json!({"audited":audit}));
     let listed: BTreeSet<&str> = cards.iter().map(|card| s(card, "employeeCode")).collect();
     let known: BTreeSet<&str> = published.keys().map(|(code, _)| code.as_str()).collect();
     eprintln!(
@@ -836,5 +801,53 @@ pub async fn compare_api_collection() -> Result<()> {
             "employeesOnlyFromApi":listed.difference(&known).count(),
             "employeesOnlyPublished":known.difference(&listed).count()})
     );
+
+    // What each time the audit gives a punch makes of the hours of a shift published whole,
+    // with the hours the history has entered without a punch, which no audit time explains.
+    let whole = |card: &Value| {
+        let key = (
+            s(card, "employeeCode").to_owned(),
+            s(card, "date").to_owned(),
+        );
+        published
+            .get(&key)
+            .filter(|_| card["status"] == "Complete")
+            .map(&hundredths)
+    };
+    let (start, end) = api::window(&zone, &period)?;
+    let sample: BTreeSet<&str> = cards
+        .iter()
+        .filter(|card| whole(card).is_some())
+        .map(|card| s(card, "employeeCode"))
+        .collect();
+    let mut audit: BTreeMap<&str, BTreeMap<&str, usize>> = BTreeMap::new();
+    for code in sample.into_iter().take(AUDITED) {
+        let answer = source.client.get(&punch_audit(code, start, end)).await?;
+        let answer = answer.rows()?;
+        let history = api::punch_history(code, start, end);
+        let mut entered = source.client.all(&history).await?;
+        entered.retain(|row| ["2", "\"2\""].contains(&row["entrytype"].to_string().as_str()));
+        for field in ["punchtime", "rnd", "effective"] {
+            let count = audit.entry(field).or_default();
+            let made = made_at(audited(&answer), field).and_then(|mut rows| {
+                rows.extend(entered.iter().cloned());
+                punches::cards(&rows, code, &period, &zone).ok()
+            });
+            let Some(made) = made else {
+                *count.entry("employeesUnreadable").or_default() += 1;
+                continue;
+            };
+            for card in &made {
+                let Some(pages) = whole(card) else {
+                    continue;
+                };
+                let same = hundredths(card) == pages;
+                *count
+                    .entry(if same { "hoursEqual" } else { "hoursDiffer" })
+                    .or_default() += 1;
+            }
+        }
+    }
+    eprintln!("BENCH {}", json!({"audited":audit}));
     Ok(())
 }

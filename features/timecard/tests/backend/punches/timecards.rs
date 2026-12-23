@@ -37,7 +37,7 @@ fn employee_history_uses_the_code_index() {
 }
 
 #[test]
-fn todays_roster_is_the_current_one_only_on_the_day_it_was_collected() {
+fn todays_roster_is_the_last_collected_whichever_its_period_only_on_that_day() {
     use crate::backend::TimecardStore;
     use serde_json::json;
     crate::testing::install(
@@ -61,6 +61,9 @@ fn todays_roster_is_the_current_one_only_on_the_day_it_was_collected() {
         super::roster_of_today(&store, &dsp).unwrap(),
         [] as [serde_json::Value; 0]
     );
+    // A past period collected today, while the current one's roster is still an older day's.
+    roster["from"] = json!("2026-08-23");
+    roster["to"] = json!("2026-09-05");
     roster["collectedAt"] = json!(dispatch_core::db::iso());
     store.publish_timecards(&dsp, &roster).unwrap();
     assert_eq!(
