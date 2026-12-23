@@ -3,7 +3,7 @@ use super::{
     live::Writer,
 };
 use crate::{
-    HOSTS, codes,
+    codes,
     collections::routes::{Check, Failure, Native, page::MOVE},
     connection::{Driver, gate},
     discovery::Scope,
@@ -13,7 +13,6 @@ use dispatch_core::{
     collection::{
         browser::{
             browseros,
-            http::SignedIn,
             page::{Page, call},
         },
         metrics::Recorder,
@@ -696,7 +695,7 @@ impl Driver {
             ..route.clone()
         })
     }
-    /// The day read with no page, with the browser's session, or why it was not: what
+    /// The day read with no page, with the account's session, or why it was not: what
     /// `Failure::label` calls it. Each pass reads the day's list and the itineraries of the
     /// routes whose record is missing or out of date, a few at a time at the account's gate,
     /// and the meal rules read each response here, keeping only its meal evidence. It ends
@@ -719,8 +718,7 @@ impl Driver {
             metrics.detail(&fault.reason);
             Error::new(fault.code, 502)
         };
-        let session = SignedIn::of(self.browser()?, &self.origin, &HOSTS).await?;
-        let mut native = Native::new(&session)?;
+        let mut native = Native::new(&self.signed_in().await?)?;
         let started_at = now();
         let mut records: BTreeMap<String, (String, Itinerary)> = BTreeMap::new();
         let mut known = HashSet::new();

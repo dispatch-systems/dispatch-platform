@@ -4,11 +4,11 @@ Amazon Logistics, read for one DSP through the sandboxed browser and plain HTTP:
 routes, posted weekly scorecards, Daily Quality and Day Safety, DVIC workbooks, the roster with
 everyone Amazon offboarded, and the fleet's vans. Each sign-in, and each collection read with no
 browser, saves the account's Amazon cookies beside the profile, encrypted with the DSP's vault key
-and bound to the connection's revision. A job other than routes or meals starts from them with no
-browser, checked by asking for the console page and the account's companies over HTTP, and reads
-over HTTP with them; a collection that needs a page there, to find the station's scope or the
-performance API again, has its browser start then and runs again in it, as a job's metrics say
-(`savedSession`). Saved cookies Amazon no longer accepts are dropped, and the job's browser starts
+and bound to the connection's revision. A job starts from them with no browser, checked by asking
+for the console page and the account's companies over HTTP, and reads over HTTP with them; a
+collection that needs a page there, to find the station's scope or the performance API again, or
+for a day's routes or meals it can't read without one, has its browser start then and runs again
+in it, as a job's metrics say (`savedSession`). Saved cookies Amazon no longer accepts are dropped, and the job's browser starts
 from the session its profile kept, checked the same way, and opens no page until a collection
 needs one; a session Amazon no longer accepts, or sends to a sign-in or a verification, or none at
 all, signs in on the page as the owner's own sign-ins always do. Discovery finds the station's service area and the DSP's company there, kept beside
@@ -27,10 +27,11 @@ read so, as with no key on the list's page, names why (`fallback`) and is read w
 meals are asked of the application's own API action, as
 its pages ask, or read as moves inside an application whose action declines, each response
 withheld from the page so nothing renders. A day's routes are read first with no page, with the
-browser's session: every read signed here with the key Cortex gives the list's own page, both
+account's session: every read signed here with the key Cortex gives the list's own page, both
 lists asked at once, and downloaded gzipped four at a time, the next downloading while one is
 decoded and checked; a key Cortex refuses, or a session it keeps sending to sign in, has the
-page asked for its key once more, and the browser closes once the day is read whole.
+page asked for its key once more, and a browser the job started closes once the day is read
+whole.
 A throttled native read (HTTP 429) pauses new requests while in-flight reads drain, keeps
 successful responses for that attempt, and retries only what is missing after Retry-After
 (seconds or an HTTP date), or ten seconds without one. A supplied delay is bounded at a day.

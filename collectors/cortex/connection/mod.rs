@@ -98,7 +98,7 @@ async fn session_stands(http: &Http, origin: &str) -> Option<Value> {
 }
 /// What a driver with no browser fails where a collection needs a page: the job's browser
 /// starts then, and the collection runs again in it.
-fn browser_required() -> Error {
+pub(crate) fn browser_required() -> Error {
     Error::new(Code::BrowserRequired, 409)
 }
 /// Where the application is, and the origins its tab may open: Amazon's, or only the
@@ -224,12 +224,23 @@ impl Driver {
     pub(crate) async fn ensure_page(&mut self) -> Result<()> {
         self.tab()?.ensure_page().await
     }
+    /// The scope `request` names, or the one found for it on Cortex, which needs a page.
     pub async fn resolve_scope(
         &mut self,
         request: &CollectionRequest,
         metrics: &Recorder,
     ) -> Result<Scope> {
-        self.tab()?.resolve_scope(request, metrics).await
+        match request.named()? {
+            Some(scope) => Ok(scope),
+            None => self.tab()?.resolve_scope(request, metrics).await,
+        }
+    }
+    /// The account's session as it is now: the browser's, or the one a sign-in saved.
+    pub(crate) async fn signed_in(&self) -> Result<SignedIn> {
+        match &self.saved {
+            Some(http) => http.session().ok_or_else(browser_required),
+            None => SignedIn::of(self.browser()?, &self.origin, &crate::HOSTS).await,
+        }
     }
     /// The account's session over plain HTTP: the browser's as it is now, or the one a
     /// sign-in saved.

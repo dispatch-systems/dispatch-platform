@@ -22,7 +22,7 @@ use super::{
 };
 use crate as cortex;
 use crate::{
-    connection::{Driver, Tab},
+    connection::{Driver, Tab, browser_required},
     discovery::Scope,
 };
 use dispatch_core::{
@@ -337,9 +337,29 @@ impl Driver {
     {
         let started_at = now();
         progress(5, "Finding the station".into()).await?;
-        let mut tab = self.tab()?;
-        let scope = tab.routes_scope(request, metrics).await?;
-        let day = tab
+        request.validate()?;
+        let scope = self
+            .resolve_scope(&request.scope_request(), metrics)
+            .await?;
+        if self.browser().is_err() {
+            // The session a sign-in saved: a day it can't read is read again in the browser the
+            // job then starts.
+            progress(10, "Reading the route list".into()).await?;
+            let session = self.signed_in().await?;
+            return match read_natively(&session, request, &scope, &progress, check).await? {
+                Ok((_, capture)) => {
+                    metrics.method(NATIVE);
+                    Ok(capture)
+                }
+                Err(label) => {
+                    metrics.detail(label);
+                    metrics.fallback(label);
+                    Err(browser_required())
+                }
+            };
+        }
+        let day = self
+            .tab()?
             .read_routes(
                 request,
                 &scope,

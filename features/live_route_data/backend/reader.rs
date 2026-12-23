@@ -1,10 +1,10 @@
 //! The live reader: today's routes at a DSP's station, read on the days, inside the window and as
 //! often as its settings set, and kept as live route data.
 //!
-//! A read goes natively, with no browser, whenever the DSP's reader holds one a browser handed
-//! back; otherwise, or once that reader fails, it opens the DSP's Cortex browser, reads the day
-//! as the routes collection does, and keeps the native reader the browser hands back for the
-//! next. Cortex briefly unavailable fails a read with no browser, and only a few in a row open
+//! A read goes natively, with no browser: with the reader the last read left, or, as on a day's
+//! first, one made from the session the DSP's last sign-in saved. With neither, or once that
+//! reader fails, it opens the DSP's Cortex browser, reads the day as the routes collection does,
+//! and keeps the native reader the browser hands back for the next. Cortex briefly unavailable fails a read with no browser, and only a few in a row open
 //! one. A reader that fails on its first read after a browser handed it back leaves the next
 //! reads to the browser for a while, so a native reading that keeps failing doesn't add a
 //! failed read to every browser's. A native reader serves only the connection revision it was
@@ -51,19 +51,27 @@ pub static READER: Routes = Routes;
 /// Its id: permanent, as each read's record is kept under it.
 pub(crate) const ID: &str = "live_route_data.routes";
 
-/// What the reader keeps in memory for a DSP between its reads: the native reader the last
-/// browser handed back, and when the next read goes to the browser.
+/// What the reader keeps in memory for a DSP between its reads: the native reader that reads
+/// the day, and when the next read goes to the browser.
 #[derive(Default)]
 pub struct Held {
     native: Option<Handed>,
     ladder: Ladder,
 }
-/// A native reader a browser handed back: the scope it reads, and the revision of the DSP's
-/// Cortex connection it was taken under.
+/// A native reader a browser handed back, or made from the session a sign-in saved: the scope it
+/// reads, and the revision of the DSP's Cortex connection it was taken under.
 struct Handed {
     native: Native,
     scope: Scope,
     revision: i64,
+}
+impl Handed {
+    /// Whether it reads the scope `request` names, under the connection's `revision` now: never
+    /// once the connection is disabled.
+    fn serves(&self, request: &Request, revision: Option<i64>) -> bool {
+        revision == Some(self.revision)
+            && request.scope_request().validate_scope(&self.scope).is_ok()
+    }
 }
 
 /// When a read goes to the browser rather than natively.
@@ -128,6 +136,31 @@ pub struct Read {
 }
 
 impl Held {
+    /// Takes up the session the DSP's last sign-in saved where the reader it holds can't read
+    /// `request`, as a new day's or after a restart, so the read starts with no browser. A
+    /// request whose scope is still to be found needs one, and so do the reads left to it.
+    async fn resume(
+        &mut self,
+        reading: &Reading,
+        request: &Request,
+        revision: Option<i64>,
+    ) -> Result<()> {
+        let held = (self.native.as_ref()).is_some_and(|handed| handed.serves(request, revision));
+        if held || !self.ladder.native_first() {
+            return Ok(());
+        }
+        if let Some(scope) = request.scope_request().named()?
+            && let Some((session, revision)) = reading.saved_session(cortex::PROVIDER).await?
+        {
+            self.native = Some(Handed {
+                native: Native::new(&session)?,
+                scope,
+                revision,
+            });
+        }
+        Ok(())
+    }
+
     /// The held reader's read, or why the browser should try; a throttled read keeps the
     /// reader in place and fails without a browser, as does one cancelled while it waits.
     async fn read_native(
@@ -136,15 +169,9 @@ impl Held {
         revision: Option<i64>,
         check: &routes::Check,
     ) -> Result<std::result::Result<Read, Option<&'static str>>> {
-        // The native reader goes first while it reads the scope today's request names, under
-        // the connection's revision now: never once the connection is disabled.
         let native = self.native.as_mut().filter(|handed| {
             (self.ladder.native_first() || handed.native.has_cooldown())
-                && revision == Some(handed.revision)
-                && request
-                    .scope_request()
-                    .validate_scope(&handed.scope)
-                    .is_ok()
+                && handed.serves(request, revision)
         });
         let fallback = if let Some(handed) = native {
             let fallback = match handed.native.read(&handed.scope, request.mode, check).await {
@@ -272,6 +299,7 @@ impl LiveReader for Routes {
                 })
                 .await?;
             let check = authorize(&reading.state, &reading.dsp, &request, revision);
+            held.resume(reading, &request, revision).await?;
             let fallback = match held.read_native(&request, revision, &check).await? {
                 Ok(read) => return Ok(read),
                 Err(fallback) => fallback,

@@ -9,16 +9,16 @@ const MINUTE = 60_000;
 const EVERY = 5 * MINUTE;
 
 // Live Route Data's reader as the server runs it, with a real browser, against a staged
-// execution site. Its first read opens the DSP's browser, which reads the day natively and
-// hands back the reader that read it: the next read uses that reader, with no browser and no
-// page. Once that reader's key is refused and the page carries none, a read opens the browser
-// again, which reads with the application's signatures, the site renewing the session's cookie
-// meanwhile: the reader it hands back carries the renewed session, so the read after it reads
-// natively again, with no browser. Once the DSP's credentials are replaced, that reader goes
-// with the sign-in it came from: nothing is asked with its session again. The test moves the
-// readers' clock on to each read's slot, rather than wait for it.
+// execution site. Its first read starts from the session the DSP's sign-in saved, with no
+// browser, and the next uses the reader that read it, with no page either. Once that reader's
+// key is refused and the page carries none, a read opens the browser, which reads with the
+// application's signatures, the site renewing the session's cookie meanwhile: the reader it
+// hands back carries the renewed session, so the read after it reads natively again, with no
+// browser. Once the DSP's credentials are replaced, that reader goes with the sign-in it came
+// from, and the next read starts from the new one's session. The test moves the readers' clock on
+// to each read's slot, rather than wait for it.
 test(
-  'Live Route Data reads natively with the reader its browser hands back, and the session the browser ends with',
+  'Live Route Data reads natively from the saved session, then with the reader its browser hands back',
   { skip: process.env.DISPATCH_TEST_NATIVE !== '1', timeout: 420000 },
   async (t) => {
     const day = '2026-09-25';
@@ -91,15 +91,15 @@ test(
     };
     await moveTo(slot);
 
-    // Switched on inside its window, it reads at once: its browser reads natively.
+    // Switched on inside its window, it reads at once, from the saved session.
     const switched = await owner.post(`/api/platform/dsps/${dsp.id}/features`, {
       feature: 'live_route_data',
       enabled: true,
     });
     assert.equal(switched.status, 200, switched.body);
     await owner.select(dsp.id);
-    assert.deepEqual(await read(1), ['browser', 'routes_native']);
-    // The reader that browser handed back reads the next with its key: no browser, no page.
+    assert.deepEqual(await read(1), ['routes_native']);
+    // The reader that read it reads the next with its key: no page.
     let since = now();
     await nextSlot();
     assert.deepEqual(await read(2), ['routes_native']);
@@ -125,8 +125,8 @@ test(
       by: ['native'],
     });
 
-    // Its credentials replaced, signing in again starts another session, and the reader the
-    // browser handed back is never used again: nothing is asked with the session it carried.
+    // Its credentials replaced, signing in again starts another session, which the next read
+    // starts from: nothing is asked with the session the reader the browser handed back carried.
     const old = site.sessions.at(-1)!.cookie;
     const replaced = await owner.post('/api/dsp/connections/cortex', {
       username: 'second@example.test',
@@ -135,16 +135,10 @@ test(
     assert.equal(replaced.value.status, 'ready', replaced.body);
     const asking = site.sessions.length;
     await nextSlot();
-    await until(async () => reads().length >= 5, 2 * MINUTE);
+    assert.deepEqual(await read(5), ['routes_native']);
     assert.deepEqual(
       site.sessions.slice(asking).filter(({ cookie }) => cookie === old),
       [],
-    );
-    // The next read opens a browser of its own, or finds the member's still open from signing in.
-    const fifth = reads()[4]!;
-    assert.ok(
-      fifth.outcome === 'kept' ? fifth.counts.browser === 1 : fifth.code === 'connection_busy',
-      JSON.stringify(fifth),
     );
   },
 );
