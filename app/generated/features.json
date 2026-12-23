@@ -1712,6 +1712,7 @@
       "paycom": [
         "employee_timecard_syncs",
         "employees",
+        "paycom_contacts",
         "paycom_employee_sync_payload_refs",
         "paycom_payloads",
         "paycom_people",

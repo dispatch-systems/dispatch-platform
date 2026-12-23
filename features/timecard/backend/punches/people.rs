@@ -32,14 +32,38 @@ pub const PEOPLE: People = People::new(
     people::records(&db, sql)
 })
 .workdays(workdays)
-.driver_departments(driver_departments);
+.driver_departments(driver_departments)
+// Every member reads the directory's contacts; a payroll's are for its own office to share.
+.private_contacts();
 
 fn employees(store: &Store, dsp: &str) -> Result<Vec<Named>> {
     let paycom = store.collector(dsp, paycom::PROVIDER)?;
-    if super::people_summary::valid(&paycom)? {
-        return super::people_summary::employees(&paycom);
+    let mut employees = if super::people_summary::valid(&paycom)? {
+        super::people_summary::employees(&paycom)?
+    } else {
+        published(&paycom)?
+    };
+    let mut contacts: BTreeMap<String, (String, String)> = paycom
+        .query_as::<(String, String, String)>("SELECT code,phone,email FROM paycom_contacts", [])?
+        .into_iter()
+        .map(|(code, phone, email)| (code, (phone, email)))
+        .collect();
+    for employee in &mut employees {
+        if let Some((phone, email)) = contacts.remove(&employee.id) {
+            employee
+                .phones
+                .extend(Some(phone).filter(|p| !p.is_empty()));
+            employee
+                .emails
+                .extend(Some(email).filter(|e| !e.is_empty()));
+        }
     }
-    let mut found = roster(&paycom)?;
+    Ok(employees)
+}
+/// Everyone the publications list, read from their whole history while its summary is out of
+/// date.
+fn published(paycom: &Db) -> Result<Vec<Named>> {
+    let mut found = roster(paycom)?;
     // Days worked say when an employee was really there; the roster only that they were
     // listed. Worked days replace the roster's wherever there are any.
     for row in paycom.all(

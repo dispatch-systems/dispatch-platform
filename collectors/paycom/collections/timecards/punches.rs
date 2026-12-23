@@ -88,7 +88,7 @@ fn time(value: &Value, zone: &TimeZone) -> Result<Timestamp> {
 }
 
 /// A count Paycom sends as a number or as its text.
-fn number(value: &Value) -> Option<f64> {
+pub(super) fn number(value: &Value) -> Option<f64> {
     value
         .as_f64()
         .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))

@@ -27,13 +27,15 @@ shape: the roster from the directory, active people and those on leave, whom sig
 out; the station from the labor allocation category named Delivery Station Code; each position
 from the employee's record, read once a day, as the feature that keeps timecards answers with
 the positions of a roster collected earlier the same day; and each card from the employee's
-punch history (`punches.rs`), a shift's punches kept on the day it began. The API offers the
-punches alone, not the hours Paycom's timecard totals, so a day's hours are the time between
-each in and its out, plus hours entered without a punch. A transfer to another job clocks
-nobody out, so a card leaves it out. A punch of a type not known here is kept with no kind, and
-its day reads as missing a punch, to be reviewed; `paycom.punch_type` logs the type. An answer
-in a shape it can't place fails the read (`paycom_api_unreadable`) rather than becoming a wrong
-card.
+punch history (`punches.rs`), a shift's punches kept on the day it began. The same record gives
+what the pages don't, as `contacts`: the number Paycom says is a cell phone's, and the
+employee's own email address or, without one, their work one. Nothing else in it is read. The
+API offers the punches alone, not the hours Paycom's timecard totals, so a day's hours are the
+time between each in and its out, plus hours entered without a punch. A transfer to another job
+clocks nobody out, so a card leaves it out. A punch of a type not known here is kept with no
+kind, and its day reads as missing a punch, to be reviewed; `paycom.punch_type` logs the type.
+An answer in a shape it can't place fails the read (`paycom_api_unreadable`) rather than
+becoming a wrong card.
 
 Paycom allows each client ten calls a second and so many a day, for each function; the client
 (`rest::Client`) keeps to eight. A throttled request holds back all of them for as long as
