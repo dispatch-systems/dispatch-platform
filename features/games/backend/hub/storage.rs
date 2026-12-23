@@ -32,7 +32,7 @@ pub(super) trait HubStore {
     fn hub_dsp(&self, dsp: &str) -> Result<Option<(Taken, bool)>>;
     /// Whoever has opened the hub from `dsp`.
     fn hub_members(&self, dsp: &str) -> Result<Vec<String>>;
-    /// Has the hub told of `user`, who is opening it from `dsp`.
+    /// Has the hub told of `user`, who is opening it from `dsp`, unless it has been.
     fn hub_arrives(&self, dsp: &str, user: &str) -> Result<()>;
     /// Whether the hub is sure to know `user` there, and to have the DSP's Games as on.
     fn hub_knows(&self, dsp: &str, user: &str) -> Result<bool>;
@@ -88,6 +88,13 @@ impl HubStore for Store {
         )?;
         self.platform.exec(
             "INSERT OR IGNORE INTO games_hub_members (dsp_id,user_id) VALUES (?,?)",
+            [dsp, user],
+        )?;
+        // Said again even where nothing else changed, as for someone who left and is back.
+        self.platform.exec(
+            "UPDATE games_hub_dsps SET said=NULL WHERE dsp_id=? AND EXISTS (\
+             SELECT 1 FROM games_hub_members m \
+             WHERE m.dsp_id=games_hub_dsps.dsp_id AND m.user_id=? AND m.told=0)",
             [dsp, user],
         )?;
         Ok(())

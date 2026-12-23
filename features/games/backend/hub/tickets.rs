@@ -32,17 +32,20 @@ pub(super) struct Member {
     person: Person,
 }
 impl Member {
-    fn of(db: &Store, c: Context) -> Result<Self> {
+    /// Whoever acts in `c`, and whether the hub knows them.
+    fn of(db: &Store, c: Context) -> Result<(Self, bool)> {
+        let known = db.hub_knows(&c.dsp.id, &c.acting.id)?;
         let person = db
             .members(&c.dsp.id)?
             .into_iter()
             .find(|row| row.user_id == c.acting.id)
             .ok_or_else(|| Error::new("permission_denied", 403))?;
-        Ok(Self {
+        let member = Self {
             dsp: c.dsp.id,
             member: c.acting.id,
             person: person.into(),
-        })
+        };
+        Ok((member, known))
     }
 }
 
@@ -60,8 +63,7 @@ pub(crate) async fn member(
             if administers(&c) {
                 return Ok(None);
             }
-            let known = db.hub_knows(&c.dsp.id, &c.acting.id)?;
-            Ok(Some((Member::of(db, c)?, known)))
+            Ok(Some(Member::of(db, c)?))
         })
         .await?;
     let Some((member, known)) = found else {
@@ -81,7 +83,11 @@ pub(crate) async fn member(
         })
         .await?;
     sync::tell(state, hub, &dsp, turn, PAGE_WAITS).await?;
-    let member = state.read(move |db| Member::of(db, asks(db)?)).await?;
+    let (member, known) = state.read(move |db| Member::of(db, asks(db)?)).await?;
+    if !known {
+        // They left and came back meanwhile: asking again has the hub told of them again.
+        return Err(Error::busy("games_hub_member_missed"));
+    }
     hub.ticket(Who::Member(member))
 }
 /// A ticket for the hub's administrator.

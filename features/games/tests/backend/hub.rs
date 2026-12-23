@@ -1,7 +1,7 @@
 use super::{
     Hub,
     calls::{Call, due},
-    storage::HubStore,
+    storage::{HubStore, forget_member},
     sync::{pass, tell, turn},
     tickets, today,
 };
@@ -181,7 +181,10 @@ impl Setup {
     async fn deleted(&self) {
         let dsp = self.dsp.clone();
         self.state
-            .run(move |db| db.delete_dsp(&dsp, "Northline Logistics", &testing::platform_owner(db)))
+            .run(move |db| {
+                testing::set_dsp_status(db, &dsp, "suspended")?;
+                db.delete_dsp(&dsp, "Northline Logistics", &testing::platform_owner(db))
+            })
             .await
             .unwrap();
     }
@@ -479,8 +482,17 @@ async fn whoever_opens_the_hub_while_it_is_told_they_may_not_is_let_in_after() {
     let returns = async {
         at.lets(true).await;
         assert!(!at.known().await);
-        let there = at.clone();
-        let opening = tokio::spawn(async move { there.ticket().await });
+        let (there, asks) = (at.clone(), asking(&at.dsp, &at.member));
+        let asked = Arc::new(Notify::new());
+        let seen = asked.clone();
+        let opening = tokio::spawn(async move {
+            let asking = move |db: &Store| {
+                seen.notify_one();
+                asks(db)
+            };
+            tickets::member(&there.state, &there.hub, asking).await
+        });
+        asked.notified().await;
         tx.send(opening).unwrap();
     };
     at.meanwhile(at.tell(), returns).await.unwrap();
@@ -489,6 +501,22 @@ async fn whoever_opens_the_hub_while_it_is_told_they_may_not_is_let_in_after() {
     assert_eq!(said.len(), 2, "{said:?}");
     assert_eq!(said[0]["members"], json!([]));
     assert_eq!(said[1]["members"], at.names());
+    assert!(at.known().await);
+}
+
+#[tokio::test]
+async fn whoever_left_and_is_back_once_the_hub_answers_is_told_of_again_first() {
+    let at = setup().await;
+    let (dsp, member) = (at.dsp.clone(), at.member.clone());
+    let left = at.change(move |db, _| forget_member(db, &dsp, &member).unwrap());
+    let refused = at.meanwhile(at.ticket(), left).await;
+    assert_eq!(
+        refused.unwrap_err().admission_origin(),
+        Some("games_hub_member_missed")
+    );
+    assert_eq!(at.heard().len(), 1);
+    at.opens().await;
+    assert_eq!(at.heard()[0].1["members"], at.names());
     assert!(at.known().await);
 }
 
