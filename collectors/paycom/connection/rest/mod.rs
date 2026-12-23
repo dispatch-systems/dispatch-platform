@@ -15,7 +15,7 @@ use dispatch_core::{
     Code, Error, Result,
     collection::{
         api::types::{CheckState, ConnectionCheck},
-        browser::http::{Answer, Http, Refusal, RequestHosts},
+        browser::http::{Answer, Http, Refusal, RequestHosts, WireError},
     },
     ensure,
     foundation::validate as v,
@@ -25,7 +25,7 @@ use serde_json::Value;
 use std::time::Duration;
 use tokio::{
     sync::Mutex,
-    time::{Instant, sleep, sleep_until},
+    time::{Instant, sleep_until},
 };
 
 /// Paycom's data centers, in the order its guide lists them. A client's data is at one.
@@ -53,6 +53,13 @@ const LIMIT: usize = 4 * 1024 * 1024;
 const PAGE: usize = 500;
 /// Paycom allows ten calls a second; this keeps to eight.
 const SPACING: Duration = Duration::from_millis(125);
+/// How many times in all a request Paycom throttled is sent, and one it failed.
+const THROTTLED_TRIES: usize = 5;
+const FAILED_TRIES: usize = 2;
+/// How long to wait before sending one again when Paycom doesn't say.
+const PAUSE: Duration = Duration::from_secs(2);
+/// The longest wait Paycom may ask for: past it, what is spent is the day's calls.
+const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 
 /// What a DSP connects to the API with. `period_start` is the first day of one of its pay
 /// periods, for a DSP whose timecards were never collected, which has no period to go on from.
@@ -156,6 +163,25 @@ pub(crate) fn rows(text: &str) -> Result<Vec<Value>> {
     }
 }
 
+/// How long to wait before sending a request again that Paycom has refused `tries` times: as
+/// long as it asked for, or a little. An error when it isn't worth sending again.
+fn pause(refused: &WireError, tries: usize) -> Result<Duration> {
+    if matches!(refused.refusal, Refusal::Unreadable(_)) {
+        return Err(unreadable());
+    }
+    let most = match refused.status {
+        Some(429) => THROTTLED_TRIES,
+        _ => FAILED_TRIES,
+    };
+    let wait = refused.retry_after.unwrap_or(PAUSE);
+    ensure(
+        tries < most && wait <= LONGEST_PAUSE,
+        "provider_unavailable",
+        502,
+    )?;
+    Ok(wait)
+}
+
 /// One data center, asked as one client.
 pub(crate) struct Client {
     http: Http,
@@ -175,29 +201,26 @@ impl Client {
         })
     }
     /// Paycom's answer to a GET of `path`, under the API's root, as it came: its status and
-    /// its text. Requests keep their pace, and one Paycom throttled or failed is sent once
-    /// more.
+    /// its text. Requests keep their pace, and one Paycom throttled or failed is sent again
+    /// after a pause every request waits out.
     pub async fn answer(&self, path: &str) -> Result<Answer> {
         let url = format!("{}{path}", self.base);
         let headers = std::slice::from_ref(&self.authorization);
-        let mut again = true;
+        let mut tries = 0;
         loop {
             {
                 let mut next = self.pace.lock().await;
                 sleep_until(*next).await;
                 *next = Instant::now() + SPACING;
             }
-            match self.http.answer(&url, headers, LIMIT).await {
+            let refused = match self.http.answer(&url, headers, LIMIT).await {
                 Ok(answer) => return Ok(answer),
-                Err(Refusal::Unavailable) if again => {
-                    again = false;
-                    sleep(Duration::from_secs(2)).await;
-                }
-                Err(Refusal::Unavailable) => {
-                    return Err(Error::new("provider_unavailable", 502));
-                }
-                Err(Refusal::Unreadable(_)) => return Err(unreadable()),
-            }
+                Err(refused) => refused,
+            };
+            tries += 1;
+            let resume = Instant::now() + pause(&refused, tries)?;
+            let mut next = self.pace.lock().await;
+            *next = resume.max(*next);
         }
     }
     /// What Paycom answers a GET of `path`: its rows, or how it refused.

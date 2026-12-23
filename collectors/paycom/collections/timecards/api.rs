@@ -21,10 +21,13 @@ use jiff::ToSpan;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
-use std::future::Future;
+use std::{collections::BTreeMap, future::Future};
 
 /// How many employees are read at once. The client paces the requests themselves.
 const LANES: usize = 4;
+/// The directory's active people, and those on leave, who are still the DSP's.
+const ACTIVE: &str = "api/v1/employeedirectory?eestatus=A";
+const ON_LEAVE: &str = "api/v1/employeedirectory?eestatus=V";
 /// The labor allocation category that holds an employee's delivery station, by its name.
 const STATION: &str = "Delivery Station Code";
 
@@ -153,6 +156,13 @@ async fn kept(run: &Run<'_>, question: Value) -> Result<Value> {
         .await
 }
 
+async fn kept_employees(run: &Run<'_>, question: Value) -> Result<Vec<Value>> {
+    match kept(run, question).await? {
+        Value::Array(employees) => Ok(employees),
+        _ => Err(Error::new("invalid_workforce", 502)),
+    }
+}
+
 fn workforce(
     source: &Source<'_>,
     employees: Vec<Value>,
@@ -199,22 +209,25 @@ pub(crate) async fn collect(source: &Source<'_>, run: &Run<'_>) -> Result<Value>
             collection_date(run.request, run.timezone)?.unwrap_or_else(|| clock::today(&zone)),
         ),
     };
-    let known = match &scope {
-        // Known people the active directory leaves out still get their period read.
-        Some(_) => Some(kept(run, json!({"allEmployees":true})).await?),
-        None => None,
-    };
-    let known = match &known {
-        Some(known) => Some(
-            known
-                .as_array()
-                .ok_or_else(|| Error::new("invalid_workforce", 502))?
-                .as_slice(),
-        ),
-        None => None,
+    let held = Held {
+        known: match &scope {
+            // Known people the directory leaves out still get their period read.
+            Some(_) => kept_employees(run, json!({"allEmployees":true})).await?,
+            None => Vec::new(),
+        },
+        positions: kept_employees(run, json!({"rosterOfToday":true}))
+            .await?
+            .iter()
+            .map(|employee| {
+                (
+                    s(employee, "code").to_owned(),
+                    s(employee, "position").to_owned(),
+                )
+            })
+            .collect(),
     };
     run.progress(10, "Reading employee roster".into()).await?;
-    let data = everyone(source, &zone, &period, known, |done, total| {
+    let data = everyone(source, &zone, &period, &held, |done, total| {
         run.progress(
             10 + (80 * done / total) as i64,
             format!("Reading timecards ({done} of {total})"),
@@ -227,36 +240,42 @@ pub(crate) async fn collect(source: &Source<'_>, run: &Run<'_>) -> Result<Value>
     Ok(data)
 }
 
-/// Everyone's cards for `period`: the directory's roster, with the `known` people it leaves
+/// What is already kept that a collection of everyone goes by.
+#[derive(Default)]
+pub(crate) struct Held {
+    /// People to read whether or not the directory still lists them.
+    pub known: Vec<Value>,
+    /// The positions read earlier today, by employee code: each record is read once a day.
+    pub positions: BTreeMap<String, String>,
+}
+
+/// Everyone's cards for `period`: the directory's roster, with the known people it leaves
 /// out, read a few at a time. `progress` hears how many of them are read after each few.
 pub(crate) async fn everyone<F, Fut>(
     source: &Source<'_>,
     zone: &TimeZone,
     period: &EmployeeTimecardPeriod,
-    known: Option<&[Value]>,
+    held: &Held,
     mut progress: F,
 ) -> Result<Value>
 where
     F: FnMut(usize, usize) -> Fut,
     Fut: Future<Output = Result<()>>,
 {
-    let listed = source
-        .client
-        .all("api/v1/employeedirectory?eestatus=A")
-        .await?;
+    let active = source.client.all(ACTIVE).await?;
+    let on_leave = source.client.all(ON_LEAVE).await?;
     ensure(
-        !listed.is_empty() && listed.len() <= 5000,
+        !active.is_empty() && active.len() + on_leave.len() <= 5000,
         "roster_not_complete",
         409,
     )?;
-    let mut employees = listed
+    let mut employees = active
         .iter()
+        .chain(&on_leave)
         .map(|row| employee(row, source.station))
         .collect::<Result<Vec<_>>>()?;
-    let active = employees.len();
-    if let Some(known) = known {
-        employees = with_known_employees(employees, known, &period.provider_period()?)?;
-    }
+    let listed = employees.len();
+    employees = with_known_employees(employees, &held.known, &period.provider_period()?)?;
     let mut timecards = Vec::with_capacity(employees.len() * PERIOD_DAYS as usize);
     let total = employees.len();
     for (lane, group) in employees.chunks_mut(LANES).enumerate() {
@@ -264,9 +283,12 @@ where
         let read = group.iter().enumerate().map(|(index, employee)| {
             let code = s(employee, "code").to_owned();
             async move {
-                // An employee the directory lists has a record; one known from before keeps
-                // the position they were last collected with.
-                let position = if first + index < active {
+                // An employee the directory lists has a record, read unless it was earlier
+                // today; one known from before keeps the position they were last collected
+                // with.
+                let position = if let Some(position) = held.positions.get(&code) {
+                    Some(position.clone())
+                } else if first + index < listed {
                     let record = source
                         .client
                         .get(&format!("api/v1/employee/{code}"))

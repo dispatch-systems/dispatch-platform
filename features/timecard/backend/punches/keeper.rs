@@ -31,14 +31,18 @@ impl Keeper for Timecards {
         super::DOMAIN
     }
     /// The employee a single-employee sync reads, as the latest publication holds them;
-    /// everyone known, for a collection of them all; or the newest pay period collected, which
-    /// a collection that isn't told its period counts from.
+    /// everyone known, for a collection of them all; the roster when it was collected today,
+    /// whose positions a collection needn't read again; or the newest pay period collected,
+    /// which a collection that isn't told its period counts from.
     fn kept(&self, store: &Store, dsp: &str, question: &Value) -> Result<Value> {
         if question["latestPeriod"] == true {
             return super::timecards::latest_period(store, dsp);
         }
         if question["allEmployees"] == true {
             return Ok(json!(super::timecards::known_paycom_employees(store, dsp)?));
+        }
+        if question["rosterOfToday"] == true {
+            return Ok(json!(super::timecards::roster_of_today(store, dsp)?));
         }
         super::timecards::paycom_employee(store, dsp, s(question, "employeeCode"))
     }

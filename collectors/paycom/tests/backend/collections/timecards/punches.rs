@@ -110,10 +110,54 @@ fn punches_become_a_periods_cards_paired_on_the_day_their_shift_began() {
 }
 
 #[test]
+fn a_transfer_leaves_its_shift_whole_and_a_kind_not_known_leaves_only_its_day_to_review() {
+    let rows = [
+        // Moved to another job at noon, which clocks nobody out.
+        punch("2026-09-07", "08:00", "ID"),
+        punch("2026-09-07", "12:00", "TR"),
+        punch("2026-09-07", "12:00", "TR"),
+        punch("2026-09-07", "17:00", "OD"),
+        punch("2026-09-08", "08:00", "ID"),
+        punch("2026-09-08", "12:00", "ZZ"),
+        punch("2026-09-08", "17:00", "OD"),
+        // Past midnight, still in the evening's shift, whose end it leaves on its day.
+        punch("2026-09-09", "20:00", "ID"),
+        punch("2026-09-10", "00:30", "ZZ"),
+        punch("2026-09-10", "04:00", "OD"),
+        punch("2026-09-11", "08:00", "ID"),
+        punch("2026-09-11", "16:00", "OD"),
+    ];
+    let cards = cards(&rows, "A0B1", &period(), &chicago()).unwrap();
+    let text = |value: &str| json!(value);
+    let read = |date: &str| {
+        let card = day(&cards, date);
+        (card["hours"].clone(), card["status"].clone())
+    };
+    assert_eq!(read("2026-09-07"), (json!(9.0), text("Complete")));
+    assert_eq!(shown(day(&cards, "2026-09-07")).len(), 1);
+    assert_eq!(read("2026-09-08"), (json!(9.0), text("Missing punch")));
+    assert_eq!(
+        shown(day(&cards, "2026-09-08")),
+        [
+            (
+                text("08:00 AM"),
+                text("IN DAY"),
+                text("05:00 PM"),
+                text("OUT DAY")
+            ),
+            (text("12:00 PM"), Value::Null, Value::Null, Value::Null),
+        ]
+    );
+    assert_eq!(read("2026-09-09"), (json!(8.0), text("Missing punch")));
+    assert_eq!(read("2026-09-10"), (json!(0.0), text("No punches")));
+    assert_eq!(read("2026-09-11"), (json!(8.0), text("Complete")));
+}
+
+#[test]
 fn a_punch_it_cannot_place_fails_the_read_rather_than_becoming_a_wrong_card() {
     for row in [
-        // A kind it doesn't know, a time in milliseconds, one that is no time, and no type.
-        punch("2026-09-07", "08:00", "TR"),
+        // No kind, a time in milliseconds, one that is no time, and no type of entry.
+        punch("2026-09-07", "08:00", ""),
         json!({"entrytype":1,"punchtime":1_788_786_000_000_i64,"punchtype":"ID"}),
         json!({"entrytype":1,"punchtime":"yesterday","punchtype":"ID"}),
         json!({"punchtime":"2026-09-07 08:00:00","punchtype":"ID"}),

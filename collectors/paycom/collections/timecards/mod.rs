@@ -6,7 +6,7 @@ mod checkpoint;
 pub(crate) mod collect;
 pub(crate) mod extract;
 pub(crate) mod projection;
-mod punches;
+pub(crate) mod punches;
 mod roster;
 mod types;
 mod validation;

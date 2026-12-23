@@ -42,6 +42,7 @@ test("a DSP connected through Paycom's API is checked function by function, then
       },
       {
         code: 'A003',
+        onLeave: true,
         name: 'Reed, Morgan',
         department: 'Operations',
         station: 'DCK6',
@@ -108,19 +109,41 @@ test("a DSP connected through Paycom's API is checked function by function, then
   const vault = fs.readFileSync(path.join(f.root, 'dsps', dsp.id, 'secrets/paycom.enc'), 'utf8');
   assert(!vault.includes('synthetic-token') && !vault.includes('SID123'));
 
-  const job = await owner.post('/api/dsp/jobs', { requestId: 'api' });
-  assert.equal(job.status, 202, job.body);
-  let finished: { status: string; error?: string; metrics: { method?: string }[] };
-  await until(async () => {
-    [finished] = await owner.read('/api/dsp/jobs');
-    return ['succeeded', 'failed'].includes(finished.status);
-  });
-  assert.equal(finished!.status, 'succeeded', JSON.stringify(finished!));
-  assert.equal(finished!.metrics[0]?.method, 'api');
+  const collect = async (requestId: string) => {
+    const queued = await owner.post('/api/dsp/jobs', { requestId });
+    assert.equal(queued.status, 202, queued.body);
+    api.answered.length = 0;
+    let finished: { id: string; status: string; metrics: { method?: string }[] };
+    await until(async () => {
+      finished = (await owner.read('/api/dsp/jobs')).find(
+        (job: { id: string }) => job.id === queued.value.id,
+      );
+      return ['succeeded', 'failed'].includes(finished?.status);
+    });
+    assert.equal(finished!.status, 'succeeded', JSON.stringify(finished!));
+    assert.equal(finished!.metrics[0]?.method, 'api');
+  };
+  // Throttled a few times over, it waits as it is asked to and goes on.
+  api.throttled = 3;
+  await collect('api');
   // The roster came a page at a time, each employee's punches from their own history.
   assert(api.answered.some((request) => request.startsWith('v1/employeedirectory?eestatus=A')));
   assert(api.answered.some((request) => request.includes('page=2')));
-  assert.equal((await owner.get('/api/dsp/employees')).value.total, 3);
+  const employees = async () => {
+    const listed = (await owner.get('/api/dsp/employees')).value.employees;
+    return listed.map((row: { code: string; position: string; active: boolean }) => [
+      row.code,
+      row.position,
+      row.active,
+    ]);
+  };
+  // Someone on leave is still on the roster.
+  const roster = [
+    ['A002', 'Delivery associate', true],
+    ['A001', 'Delivery associate', true],
+    ['A003', 'Dispatcher', true],
+  ];
+  assert.deepEqual(await employees(), roster);
   const { rows } = (await owner.get(`/api/dsp/timecards?date=${today}`)).value;
   const card = (code: string) =>
     rows.find((row: { employeeCode: string }) => row.employeeCode === code);
@@ -133,4 +156,12 @@ test("a DSP connected through Paycom's API is checked function by function, then
     ],
   );
   assert.equal(card('A002').status, 'Missing punch');
+
+  // Collected again the same day, nobody's own record is read again: their positions are kept.
+  const records = () => api.answered.filter((request) => /^v1\/employee\/\w+$/.test(request));
+  assert(records().length > 0);
+  await collect('again');
+  assert(api.answered.some((request) => request.includes('/punchhistory')));
+  assert.deepEqual(records(), []);
+  assert.deepEqual(await employees(), roster);
 });
