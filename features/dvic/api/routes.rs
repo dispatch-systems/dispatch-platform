@@ -41,12 +41,9 @@ fn dashboard<T: serde::Serialize>(
         [],
     )?;
     let hidden = dispatch_core::foundation::crypto::sha(serde_json::to_vec(&hidden)?);
-    let bytes = c.state.read_cache.json(
+    let bytes = c.state.cached_json(
         dispatch_core::server::cache::Scope::tenant(crate::backend::CACHED, c.dsp_id()),
         serde_json::to_string(&(&input.path, &input.query, hidden))?,
-        c.state
-            .data_revision
-            .load(std::sync::atomic::Ordering::Relaxed),
         load,
     )?;
     Ok(Reply::encoded(bytes))

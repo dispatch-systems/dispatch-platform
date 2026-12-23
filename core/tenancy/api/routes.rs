@@ -195,7 +195,7 @@ pub(crate) fn summaries(
     db: &Store,
     user: &User,
 ) -> Result<Vec<crate::accounts::api::types::DspSummary>> {
-    user.state.read_cache.read(
+    user.state.cached_copy(
         crate::server::cache::Scope::listings(),
         format!(
             "dsps:{}:{}:{}",
@@ -203,9 +203,6 @@ pub(crate) fn summaries(
             user.user.platform_owner,
             user.scope.as_deref().unwrap_or("")
         ),
-        user.state
-            .data_revision
-            .load(std::sync::atomic::Ordering::Relaxed),
         || db.dsps(user),
     )
 }
