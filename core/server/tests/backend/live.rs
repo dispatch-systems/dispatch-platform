@@ -143,3 +143,26 @@ async fn keyed_channels_are_reclaimed_on_cancellation_forget_and_server_close() 
     drop(topics);
     assert!(south.changed().await.is_err());
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_ends_at_a_wake_its_time_or_the_server_stopping() {
+    let stopping = watch::Sender::new(false);
+    let most = Duration::from_secs(20);
+    let mut wait = Wait::new(most, stopping.subscribe());
+    assert_eq!(wait.on(async { "changed" }).await, Some("changed"));
+    assert!(!wait.over());
+    let began = Instant::now();
+    assert_eq!(wait.on(std::future::pending::<()>()).await, None);
+    assert_eq!(began.elapsed(), most);
+    assert!(wait.over());
+
+    let mut wait = Wait::new(most, stopping.subscribe());
+    let began = Instant::now();
+    let (woken, ()) = tokio::join!(wait.on(std::future::pending::<()>()), async {
+        stopping.send_replace(true);
+    });
+    assert_eq!((woken, began.elapsed()), (None, Duration::ZERO));
+    assert!(wait.over());
+    // What changed already is still told, as an outbox's place in the queue is.
+    assert_eq!(wait.on(async { "changed" }).await, Some("changed"));
+}

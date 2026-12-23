@@ -95,6 +95,8 @@ pub struct State {
     /// Every feature's own live channels.
     pub topics: live::Topics,
     pub presence: presence::Presence,
+    /// Set as the server stops, for what runs beside its requests and what they wait for.
+    pub stopping: tokio::sync::watch::Sender<bool>,
     /// What the agents' piece keeps in memory for as long as the server runs, in its own
     /// terms; none in a build without it.
     pub agents: Option<Box<dyn std::any::Any + Send + Sync>>,
@@ -160,11 +162,16 @@ impl State {
             updates: live::Updates::new()?,
             topics: live::Topics::default(),
             presence: presence::Presence::default(),
+            stopping: tokio::sync::watch::Sender::new(false),
             agents,
             objects,
             backups,
             backups_wake: tokio::sync::Notify::new(),
         }))
+    }
+    /// A request's wait for something to change, for `most` at most.
+    pub fn wait(&self, most: std::time::Duration) -> live::Wait {
+        live::Wait::new(most, self.stopping.subscribe())
     }
     #[track_caller]
     pub fn run<T: Send + 'static>(
