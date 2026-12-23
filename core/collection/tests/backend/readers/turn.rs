@@ -13,8 +13,9 @@ async fn beside(read: impl Future, for_: Duration) -> (Duration, Duration) {
     let reads = Arc::new(Semaphore::new(1));
     let turn = Turn::new(&reads, reads.clone().try_acquire_owned().unwrap());
     let began = Instant::now();
-    let read = async {
+    let read = async move {
         turn.run(read).await;
+        drop(turn);
         began.elapsed()
     };
     let other = async {
