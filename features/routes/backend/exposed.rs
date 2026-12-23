@@ -252,17 +252,14 @@ fn driven(
                 complete: row["complete"] == 1,
             })
             .collect();
-        let mut driven = Vec::new();
-        let mut found = HashMap::new();
-        for row in routes.all(ROUTES[by], params![station, from, to, ids])? {
-            found.insert(itinerary(&row), driven.len());
-            driven.push(route_day(&row));
-        }
+        let rows = routes.all(ROUTES[by], params![station, from, to, ids])?;
+        let mut driven: Vec<RouteDay> = rows.iter().map(route_day).collect();
         if live {
             let planned = routes.all(ASSIGNED[by], params![station, from, to, ids])?;
             driven.extend(planned.iter().map(planned_day));
             driven.sort_by(|a, b| (&a.day, &a.route_code).cmp(&(&b.day, &b.route_code)));
         } else {
+            let found: HashMap<_, usize> = rows.iter().map(itinerary).zip(0..).collect();
             for row in routes.all(UNDELIVERED[by], params![station, from, to, ids])? {
                 if let Some(&at) = found.get(&itinerary(&row)) {
                     driven[at].undelivered.push(undelivered(&row));
