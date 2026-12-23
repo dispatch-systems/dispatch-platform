@@ -2,8 +2,8 @@ use super::{
     Hub,
     calls::{Call, due},
     storage::HubStore,
-    sync::{pass, tell},
-    today,
+    sync::{pass, tell, turn},
+    tickets, today,
 };
 use axum::{
     Router,
@@ -12,8 +12,8 @@ use axum::{
     http::{HeaderMap, StatusCode, Uri},
 };
 use dispatch_core::{
-    State,
-    accounts::{Auth, Context},
+    Result, State,
+    accounts::{Auth, Context, api::types::PublicUser},
     db::{Store, now},
     foundation::{config::Site, crypto},
     testing,
@@ -23,6 +23,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+use tokio::sync::Notify;
 
 const SECRET: &str = "a-secret-of-the-hubs";
 
@@ -31,6 +32,8 @@ const SECRET: &str = "a-secret-of-the-hubs";
 struct Told {
     heard: Vec<(String, Value)>,
     answers: Option<(u16, Value)>,
+    /// The next call is heard, then answered once it's let.
+    held: Option<Arc<(Notify, Notify)>>,
 }
 type There = Arc<Mutex<Told>>;
 
@@ -48,15 +51,19 @@ async fn hears(
         header("x-dispatch-signature"),
         crypto::sign(SECRET.as_bytes(), &format!("sync.{at}.{body}"))
     );
-    let mut there = there.lock().unwrap();
     let call = uri.path().strip_prefix("/api/dispatch/").unwrap();
-    there
-        .heard
-        .push((call.to_owned(), serde_json::from_str(body).unwrap()));
-    let (status, answer) = there
-        .answers
-        .clone()
-        .unwrap_or((200, json!({"state": "linked"})));
+    let (answers, held) = {
+        let mut there = there.lock().unwrap();
+        there
+            .heard
+            .push((call.to_owned(), serde_json::from_str(body).unwrap()));
+        (there.answers.clone(), there.held.take())
+    };
+    if let Some(held) = held {
+        held.0.notify_one();
+        held.1.notified().await;
+    }
+    let (status, answer) = answers.unwrap_or((200, json!({"state": "linked"})));
     (StatusCode::from_u16(status).unwrap(), answer.to_string())
 }
 
@@ -110,20 +117,44 @@ async fn setup() -> Setup {
         member: member.user_id,
     }
 }
-/// The platform owner, in the DSP.
-fn owner(db: &Store, dsp: &str) -> Context {
-    let user = db.active_platform_owners().unwrap().remove(0);
-    let auth = Auth {
+fn signed_in(user: PublicUser, site: Site) -> Auth {
+    Auth {
         user,
         hash: String::new(),
         csrf: String::new(),
         raw: String::new(),
         preview: None,
-        site: Site::Admin,
+        site,
         scope: None,
-    };
+    }
+}
+/// The platform owner, in the DSP.
+fn owner(db: &Store, dsp: &str) -> Context {
+    let user = db.active_platform_owners().unwrap().remove(0);
+    let auth = signed_in(user, Site::Admin);
     db.context(&auth, dsp, dispatch_core::tenancy::roles::ACCESS)
         .unwrap()
+}
+/// The member, as a page of theirs is let in.
+fn asking(dsp: &str, member: &str) -> impl Fn(&Store) -> Result<Context> + Clone + use<> {
+    let (dsp, member) = (dsp.to_owned(), member.to_owned());
+    move |db| {
+        let members = db.members(&dsp)?;
+        let row = members.into_iter().find(|row| row.user_id == member);
+        let row = row.unwrap();
+        let user = PublicUser {
+            id: row.user_id,
+            email: row.email,
+            first_name: row.first_name,
+            last_name: row.last_name,
+            platform_owner: false,
+        };
+        db.context(
+            &signed_in(user, Site::Dsp("nll".into())),
+            &dsp,
+            "games.play",
+        )
+    }
 }
 /// Lets the role play, or no longer.
 fn allow(db: &Store, c: &Context, role: &str, may: bool) {
@@ -147,16 +178,49 @@ impl Setup {
             .await
             .unwrap();
     }
-    /// The member opens the hub, as a ticket for them does.
-    async fn opens(&self) {
-        let (dsp, member) = (self.dsp.clone(), self.member.clone());
+    async fn deleted(&self) {
+        let dsp = self.dsp.clone();
         self.state
-            .run_bookkeeping(move |db| db.hub_arrives(&dsp, &member))
+            .run(move |db| db.delete_dsp(&dsp, "Northline Logistics", &testing::platform_owner(db)))
             .await
             .unwrap();
-        tell(&self.state, &self.hub, &self.dsp, Duration::from_secs(2))
-            .await
-            .unwrap();
+    }
+    /// The member opens the hub.
+    async fn ticket(&self) -> Result<String> {
+        tickets::member(&self.state, &self.hub, asking(&self.dsp, &self.member)).await
+    }
+    async fn opens(&self) {
+        self.ticket().await.unwrap();
+    }
+    /// Lets the member play, or no longer.
+    async fn lets(&self, may: bool) {
+        let member = self.member.clone();
+        self.change(move |db, c| {
+            let members = db.members(&c.dsp.id).unwrap();
+            let row = members.into_iter().find(|row| row.user_id == member);
+            allow(db, c, &row.unwrap().role_id.unwrap(), may);
+        })
+        .await;
+    }
+    async fn tell(&self) -> Result<()> {
+        let most = Duration::from_secs(2);
+        let turn = turn(&self.dsp, most).await?;
+        tell(&self.state, &self.hub, &self.dsp, turn, most).await
+    }
+    /// What `telling` comes to where `work` is done before the hub answers the first it hears.
+    async fn meanwhile<T>(
+        &self,
+        telling: impl Future<Output = T>,
+        work: impl Future<Output = ()>,
+    ) -> T {
+        let held = Arc::new((Notify::new(), Notify::new()));
+        self.there.lock().unwrap().held = Some(held.clone());
+        let worked = async {
+            held.0.notified().await;
+            work.await;
+            held.1.notify_one();
+        };
+        tokio::join!(telling, worked).0
     }
     async fn known(&self) -> bool {
         let (dsp, member) = (self.dsp.clone(), self.member.clone());
@@ -247,27 +311,10 @@ async fn whoever_opened_the_hub_is_named_until_they_may_no_longer() {
     assert_eq!(said["members"][0]["last"], "");
 
     // Their role plays no longer, and then does again: they are let in afresh.
-    let of = |db: &Store, c: &Context, member: &str| {
-        db.members(&c.dsp.id)
-            .unwrap()
-            .into_iter()
-            .find(|row| row.user_id == member)
-            .unwrap()
-    };
-    let member = at.member.clone();
-    at.change(move |db, c| {
-        let role = of(db, c, &member).role_id.unwrap();
-        allow(db, c, &role, false);
-    })
-    .await;
+    at.lets(false).await;
     assert_eq!(at.said().await["members"], json!([]));
     assert!(!at.known().await);
-    let member = at.member.clone();
-    at.change(move |db, c| {
-        let role = of(db, c, &member).role_id.unwrap();
-        allow(db, c, &role, true);
-    })
-    .await;
+    at.lets(true).await;
     assert!(at.minute().await.is_empty());
     at.opens().await;
     assert_eq!(at.heard()[0].1["members"][0]["id"], at.member);
@@ -275,7 +322,8 @@ async fn whoever_opened_the_hub_is_named_until_they_may_no_longer() {
     // Removed from the DSP, and their account with them.
     let member = at.member.clone();
     at.change(move |db, c| {
-        let row = of(db, c, &member);
+        let members = db.members(&c.dsp.id).unwrap();
+        let row = members.iter().find(|row| row.user_id == member).unwrap();
         db.set_role(c, &row.id, None).unwrap();
     })
     .await;
@@ -334,11 +382,7 @@ async fn games_off_or_a_disabled_dsp_keeps_its_members_and_a_deleted_one_is_gone
         .await;
     assert!(at.minute().await.is_empty());
 
-    let dsp = at.dsp.clone();
-    at.state
-        .run(move |db| db.delete_dsp(&dsp, "Northline Logistics", &testing::platform_owner(db)))
-        .await
-        .unwrap();
+    at.deleted().await;
     at.answers(Some((500, json!({}))));
     let codes =
         |heard: &[(String, Value)]| heard.iter().filter(|(call, _)| call == "codes").count();
@@ -356,8 +400,7 @@ async fn what_a_hub_that_fails_missed_is_said_once_it_answers() {
     let at = setup().await;
     at.answers(Some((503, json!({"error": "down"}))));
     at.minute().await;
-    let refused = tell(&at.state, &at.hub, &at.dsp, Duration::from_secs(2)).await;
-    assert_eq!(refused.unwrap_err().code, "games_hub_refused");
+    assert_eq!(at.tell().await.unwrap_err().code, "games_hub_refused");
     at.heard();
     at.answers(None);
     assert_eq!(at.minute().await.len(), 2);
@@ -373,6 +416,93 @@ async fn what_a_hub_that_fails_missed_is_said_once_it_answers() {
         .call(Call::Sync, None, "{}".into(), Duration::from_secs(2))
         .await;
     assert_eq!(unreachable.unwrap_err().code, "games_hub_unreachable");
+}
+
+#[tokio::test]
+async fn what_the_hub_may_have_taken_without_answering_is_put_right() {
+    let at = setup().await;
+    at.minute().await;
+    at.opens().await;
+    at.heard();
+    let games = |on| {
+        move |db: &Store, c: &Context| {
+            db.set_feature(&c.dsp.id, "games", on, c.actor()).unwrap();
+        }
+    };
+    let lost = Some((504, json!({"error": "lost"})));
+
+    // Games off, and on again before a pass gets its answer.
+    at.change(games(false)).await;
+    at.answers(lost.clone());
+    assert_eq!(at.said().await["on"], false);
+    at.change(games(true)).await;
+    at.answers(None);
+    assert!(!at.known().await);
+    let said = at.said().await;
+    assert_eq!((&said["on"], &said["members"]), (&json!(true), &at.names()));
+    assert!(at.known().await);
+
+    // A short code, and then the one it was.
+    let code = |code: &'static str| {
+        move |db: &Store, c: &Context| {
+            db.set_code(&c.dsp.id, code).unwrap();
+        }
+    };
+    at.change(code("nlx")).await;
+    at.answers(lost);
+    assert_eq!(at.minute().await[0].1["codes"], json!(["NLX", "SUM"]));
+    at.change(code("nll")).await;
+    at.answers(None);
+    let heard = at.minute().await;
+    assert_eq!(heard[0].1["codes"], json!(["NLL", "SUM"]));
+    assert!(at.minute().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_dsp_deleted_while_the_hub_first_hears_of_it_is_gone_there_too() {
+    let at = setup().await;
+    at.meanwhile(at.tell(), at.deleted()).await.unwrap();
+    assert_eq!(at.heard()[0].1["dsp"]["id"], at.dsp);
+    let heard = at.minute().await;
+    assert_eq!(heard[1].1, json!({"dsp": {"id": at.dsp}, "gone": true}));
+    assert!(at.minute().await.is_empty());
+}
+
+#[tokio::test]
+async fn whoever_opens_the_hub_while_it_is_told_they_may_not_is_let_in_after() {
+    let at = Arc::new(setup().await);
+    at.minute().await;
+    at.opens().await;
+    at.heard();
+    at.lets(false).await;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let returns = async {
+        at.lets(true).await;
+        assert!(!at.known().await);
+        let there = at.clone();
+        let opening = tokio::spawn(async move { there.ticket().await });
+        tx.send(opening).unwrap();
+    };
+    at.meanwhile(at.tell(), returns).await.unwrap();
+    rx.await.unwrap().await.unwrap().unwrap();
+    let said: Vec<_> = at.heard().into_iter().map(|(_, body)| body).collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert_eq!(said[0]["members"], json!([]));
+    assert_eq!(said[1]["members"], at.names());
+    assert!(at.known().await);
+}
+
+#[tokio::test]
+async fn whoever_is_let_in_no_longer_once_the_hub_answers_gets_nothing() {
+    let at = setup().await;
+    let refused = at.meanwhile(at.ticket(), at.lets(false)).await;
+    assert_eq!(refused.unwrap_err().code, "permission_denied");
+    assert_eq!(at.heard()[0].1["members"], at.names());
+
+    at.lets(true).await;
+    let day = today::member(&at.state, &at.hub, asking(&at.dsp, &at.member));
+    let refused = at.meanwhile(day, at.lets(false)).await;
+    assert_eq!(refused.err().unwrap().code, "permission_denied");
 }
 
 #[test]
@@ -399,7 +529,7 @@ async fn a_members_day_is_asked_for_once_a_minute_and_only_what_can_be_drawn_is_
             game("progress", "#111827", cover, 101),
         ], "rank": 3, "of": 12}),
     )));
-    let of = |member: &str| today::of(&at.hub, at.dsp.clone(), member.to_owned());
+    let of = |member: &str| today::of(&at.hub, (at.dsp.clone(), member.to_owned()));
     let day = of("one").await;
     assert_eq!(day.games.len(), 1);
     assert_eq!(

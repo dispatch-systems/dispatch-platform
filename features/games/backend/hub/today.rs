@@ -1,12 +1,13 @@
 //! How a member's day at the hub goes, for their Home page: asked of the hub, and kept a minute
 //! for each member, as is its not answering, so a hub that is down is waited for once a minute.
-use super::{Hub, PAGE_WAITS, calls::Call};
+use super::{Hub, PAGE_WAITS, calls::Call, still};
 use crate::api::types::{HubGame, HubToday};
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
+use dispatch_core::{Result, State, accounts::Context, db::Store};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    sync::{LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
 };
 
@@ -18,10 +19,25 @@ fn days() -> std::sync::MutexGuard<'static, Days> {
     DAYS.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
-/// The daily games as `member` stands in them today, and how their DSP does. Nothing where the hub
-/// has no such DSP or doesn't answer.
-pub(crate) async fn of(hub: &Hub, dsp: String, member: String) -> HubToday {
-    let who = (dsp, member);
+/// The daily games as whoever `asking` lets in stands in them today, and how their DSP does.
+/// Nothing where the hub has no such DSP or doesn't answer.
+pub(crate) async fn member(
+    state: &Arc<State>,
+    hub: &Hub,
+    asking: impl Fn(&Store) -> Result<Context> + Clone + Send + 'static,
+) -> Result<HubToday> {
+    let asks = asking.clone();
+    let who = state
+        .read(move |db| {
+            let c = asks(db)?;
+            Ok((c.dsp.id, c.acting.id))
+        })
+        .await?;
+    let day = of(hub, who.clone()).await;
+    state.read(still(asking, who)).await?;
+    Ok(day)
+}
+pub(super) async fn of(hub: &Hub, who: (String, String)) -> HubToday {
     if let Some((at, day)) = days().get(&who)
         && at.elapsed() < KEPT
     {

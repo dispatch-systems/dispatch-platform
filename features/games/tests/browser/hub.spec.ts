@@ -3,13 +3,14 @@ import type { HubToday } from '../../api/generated/HubToday.js';
 import {
   test as base,
   demo,
+  type Dispatch,
   expect,
   expectEverySize,
   login,
   openDsp,
   placeWidgets,
 } from '../../../../core/shell/tests/support/fixtures.js';
-import { hubEnv, standIn } from '../support/hub.js';
+import { hubEnv, letsPlay, standIn } from '../support/hub.js';
 
 // A server with a hub, which is a small stand-in for its page that speaks the contract.
 const test = base.extend<{ hub: Awaited<ReturnType<typeof standIn>> }>({
@@ -27,12 +28,20 @@ const test = base.extend<{ hub: Awaited<ReturnType<typeof standIn>> }>({
 const shown = (page: Page) => page.frameLocator('iframe[title="Games"]');
 const heading = (page: Page) => shown(page).getByRole('heading', { level: 1 });
 const press = (page: Page, name: string) => shown(page).getByRole('button', { name }).click();
+/** Signs in as a member who may play. */
+async function asPlayer(page: Page, dispatch: Dispatch) {
+  const owner = await dispatch.client();
+  const dsp = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
+  await letsPlay(owner, dsp.id);
+  await login(page, demo.member);
+}
 
 test('the Games page is the hub, which refreshing, Back and links keep where it is', async ({
   page,
+  dispatch,
   hub,
 }) => {
-  await login(page, demo.member);
+  await asPlayer(page, dispatch);
   await page.getByRole('link', { name: 'Games', exact: true }).click();
   await expect(heading(page)).toHaveText('/');
   await expect(page.getByRole('heading', { name: 'Daily' })).toHaveCount(0);
@@ -87,8 +96,11 @@ test('the Games page is the hub, which refreshing, Back and links keep where it 
   expect(hub.opened).toEqual(['/', '/boards', '/boards']);
 });
 
-test("the hub's own way back is the browser's, where that leads there", async ({ page }) => {
-  await login(page, demo.member);
+test("the hub's own way back is the browser's, where that leads there", async ({
+  page,
+  dispatch,
+}) => {
+  await asPlayer(page, dispatch);
   await page.getByRole('link', { name: 'Games', exact: true }).click();
   await press(page, 'Wordy');
   await expect(page).toHaveURL(/\bgames\?at=%2Fwordy$/);
@@ -116,10 +128,14 @@ test("the hub is in the dashboard's light or dark, and changes with it", async (
   await expect(shown(page).locator('html')).toHaveAttribute('data-theme', 'light');
 });
 
-test("on a phone the dashboard's bar stays but while a game is open", async ({ page }) => {
+test("on a phone the dashboard's bar stays but while a game is open", async ({
+  page,
+  dispatch,
+}) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await login(page, demo.member);
-  await page.goto(page.url().replace(/#.*/, (hash) => `${hash.replace(/[^/]*$/, 'games')}`));
+  await asPlayer(page, dispatch);
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('link', { name: 'Games', exact: true }).click();
   const bar = page.locator('.topbar');
   await expect(heading(page)).toHaveText('/');
   await expect(bar).toBeVisible();

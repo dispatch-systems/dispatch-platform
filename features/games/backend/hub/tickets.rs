@@ -1,15 +1,12 @@
 //! The tickets that sign a browser in at the hub: whoever has one is who it says, once and for a
 //! minute.
-use super::{Hub, PAGE_WAITS, Person, administers, storage::HubStore, sync};
+use super::{Hub, PAGE_WAITS, Person, administers, still, storage::HubStore, sync};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use dispatch_core::{
     Error, Result, State,
-    db::now,
+    accounts::Context,
+    db::{Store, now},
     foundation::crypto,
-    server::http::{
-        input::Input,
-        route::{Dsp, Grant},
-    },
 };
 use serde::Serialize;
 use std::sync::Arc;
@@ -24,54 +21,68 @@ struct Ticket {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub(super) enum Who {
-    Member {
-        dsp: String,
-        member: String,
-        #[serde(flatten)]
-        person: Person,
-    },
+    Member(Member),
     Admin,
 }
+#[derive(Serialize)]
+pub(super) struct Member {
+    dsp: String,
+    member: String,
+    #[serde(flatten)]
+    person: Person,
+}
+impl Member {
+    fn of(db: &Store, c: Context) -> Result<Self> {
+        let person = db
+            .members(&c.dsp.id)?
+            .into_iter()
+            .find(|row| row.user_id == c.acting.id)
+            .ok_or_else(|| Error::new("permission_denied", 403))?;
+        Ok(Self {
+            dsp: c.dsp.id,
+            member: c.acting.id,
+            person: person.into(),
+        })
+    }
+}
 
-/// A ticket for whoever `input` is from, in their DSP: the hub's administrator, or the member they
-/// are there, whom the hub is told of first if it doesn't know them.
+/// A ticket for whoever `asking` lets in, in their DSP: the hub's administrator, or the member
+/// they are there, whom the hub is told of first if it doesn't know them.
 pub(crate) async fn member(
     state: &Arc<State>,
     hub: &Hub,
-    input: Input,
-    access: Dsp,
+    asking: impl Fn(&Store) -> Result<Context> + Clone + Send + 'static,
 ) -> Result<String> {
+    let asks = asking.clone();
     let found = state
         .read(move |db| {
-            let c = access.authorize(db, &input)?;
+            let c = asks(db)?;
             if administers(&c) {
                 return Ok(None);
             }
-            let (dsp, member) = (c.dsp.id, c.acting.id);
-            let person = db
-                .members(&dsp)?
-                .into_iter()
-                .find(|row| row.user_id == member)
-                .ok_or_else(|| Error::new("permission_denied", 403))?;
-            let known = db.hub_knows(&dsp, &member)?;
-            Ok(Some((dsp, member, person.into(), known)))
+            let known = db.hub_knows(&c.dsp.id, &c.acting.id)?;
+            Ok(Some((Member::of(db, c)?, known)))
         })
         .await?;
-    let Some((dsp, member, person, known)) = found else {
+    let Some((member, known)) = found else {
         return admin(hub);
     };
-    if !known {
-        let (at, user) = (dsp.clone(), member.clone());
-        state
-            .run_bookkeeping(move |db| db.hub_arrives(&at, &user))
-            .await?;
-        sync::tell(state, hub, &dsp, PAGE_WAITS).await?;
+    if known {
+        return hub.ticket(Who::Member(member));
     }
-    hub.ticket(Who::Member {
-        dsp,
-        member,
-        person,
-    })
+    let dsp = member.dsp.clone();
+    let asks = still(asking, (member.dsp, member.member));
+    let turn = sync::turn(&dsp, PAGE_WAITS).await?;
+    let arrives = asks.clone();
+    state
+        .run_bookkeeping(move |db| {
+            let c = arrives(db)?;
+            db.hub_arrives(&c.dsp.id, &c.acting.id)
+        })
+        .await?;
+    sync::tell(state, hub, &dsp, turn, PAGE_WAITS).await?;
+    let member = state.read(move |db| Member::of(db, asks(db)?)).await?;
+    hub.ticket(Who::Member(member))
 }
 /// A ticket for the hub's administrator.
 pub(crate) fn admin(hub: &Hub) -> Result<String> {

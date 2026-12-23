@@ -1,6 +1,6 @@
 //! Keeping the hub told how each DSP is. Each minute works out what it would be told of every DSP
 //! that has had Games on, and says only what differs from what it last took, or was taken a day
-//! ago: so a hub that was down, or a message lost, needs nothing else.
+//! ago: so a hub that was down, or a message or its answer lost, needs nothing else.
 use super::{
     Hub, Person,
     calls::{Call, UNREACHABLE},
@@ -12,7 +12,7 @@ use dispatch_core::{
     db::Store,
     foundation::{config::Site, crypto, observability},
     manifest::{Maintenance, Upkeep},
-    server::admission::{KeyedTurns, Origins},
+    server::admission::{KeyedTurn, KeyedTurns, Origins},
 };
 use serde::Serialize;
 use serde_json::json;
@@ -45,6 +45,12 @@ static TURNS: LazyLock<KeyedTurns> = LazyLock::new(|| {
         key_timeout: "games_hub_turns_key_timeout",
     })
 });
+/// The turn to tell the hub of `dsp`, once it has answered whatever it's being told of it.
+pub(super) async fn turn(dsp: &str, most: Duration) -> Result<KeyedTurn> {
+    tokio::time::timeout(most, TURNS.enter(dsp.to_owned()))
+        .await
+        .map_err(|_| Error::busy("games_hub_turns_timeout"))?
+}
 
 /// Tells the hub what has changed. One that doesn't answer is left until the next pass.
 pub(super) async fn pass(state: &Arc<State>, hub: &Hub) {
@@ -52,7 +58,11 @@ pub(super) async fn pass(state: &Arc<State>, hub: &Hub) {
         let (codes, dsps) = state.read(standing).await?;
         tell_codes(state, hub, codes).await?;
         for dsp in dsps {
-            match tell(state, hub, &dsp, UPKEEP_WAITS).await {
+            let told = async {
+                let turn = turn(&dsp, UPKEEP_WAITS).await?;
+                tell(state, hub, &dsp, turn, UPKEEP_WAITS).await
+            };
+            match told.await {
                 Err(error) if error.code == UNREACHABLE => return Err(error),
                 // One DSP's trouble isn't the others'.
                 Err(error) => failed(Some(&dsp), &error),
@@ -113,34 +123,47 @@ async fn tell_codes(state: &Arc<State>, hub: &Hub, codes: BTreeSet<String>) -> R
     {
         return Ok(());
     }
+    state.run_bookkeeping(|db| db.hub_telling_codes()).await?;
     hub.call(Call::Codes, None, body, UPKEEP_WAITS).await?;
     state
         .run_bookkeeping(move |db| db.hub_took_codes(&said))
         .await
 }
 
-/// Tells the hub how `dsp` is, unless it has already taken that, waiting `most` for its answer.
-pub(super) async fn tell(state: &Arc<State>, hub: &Hub, dsp: &str, most: Duration) -> Result<()> {
-    let turn = tokio::time::timeout(most, TURNS.enter(dsp.to_owned()))
-        .await
-        .map_err(|_| Error::busy("games_hub_turns_timeout"))??;
+/// Tells the hub how `dsp` is in the `turn` to, unless it has already taken that, waiting `most`
+/// for its answer.
+pub(super) async fn tell(
+    state: &Arc<State>,
+    hub: &Hub,
+    dsp: &str,
+    turn: KeyedTurn,
+    most: Duration,
+) -> Result<()> {
     let at = dsp.to_owned();
-    let Some(saying) = state.read(move |db| saying(db, &at)).await? else {
+    if state.read(move |db| saying(db, &at)).await?.is_none() {
         return Ok(());
-    };
-    let Saying {
+    }
+    // Worked out again in the write that keeps it's being told, so nothing changes in between.
+    let at = dsp.to_owned();
+    let saying = state
+        .run_bookkeeping(move |db| {
+            let saying = saying(db, &at)?;
+            if saying.is_some() {
+                db.hub_telling(&at)?;
+            }
+            Ok(saying)
+        })
+        .await?;
+    let Some(Saying {
         body,
         said,
-        first,
         gone,
         named,
         left,
-    } = saying;
-    if first {
-        // Kept before the hub has it, so it's told of a DSP deleted meanwhile too.
-        let at = dsp.to_owned();
-        state.run_bookkeeping(move |db| db.hub_begin(&at)).await?;
-    }
+    }) = saying
+    else {
+        return Ok(());
+    };
     let answer = hub
         .call(Call::Sync, Some(dsp), body, most)
         .await?
@@ -166,8 +189,7 @@ struct Saying {
     body: String,
     /// The body's hash.
     said: String,
-    /// Whether it's the first the hub hears of the DSP, or the last.
-    first: bool,
+    /// Whether the DSP is deleted, and this the last the hub hears of it.
     gone: bool,
     /// The members it names, and those who opened the hub before and no longer may.
     named: Vec<String>,
@@ -214,13 +236,12 @@ fn saying(db: &Store, dsp: &str) -> Result<Option<Saying>> {
     })
     .to_string();
     let said = crypto::sha(&body);
-    if taken.as_ref().is_some_and(|(taken, _)| taken.holds(&said)) {
+    if taken.is_some_and(|(taken, _)| taken.holds(&said)) {
         return Ok(None);
     }
     Ok(Some(Saying {
         body,
         said,
-        first: taken.is_none(),
         gone: false,
         named,
         left: left.into_iter().collect(),

@@ -1,4 +1,4 @@
-use super::{Hub, Person, Ticket, Who};
+use super::{Hub, Member, Person, Ticket, Who};
 
 fn hub() -> Hub {
     Hub {
@@ -14,7 +14,7 @@ fn a_ticket_is_signed_as_the_hub_reads_it() {
     let ticket = Ticket {
         id: "000102030405060708090a0b0c0d0e0f".into(),
         at: 1_798_000_000_000,
-        who: Who::Member {
+        who: Who::Member(Member {
             dsp: "dsp_1".into(),
             member: "user_1".into(),
             person: Person {
@@ -23,7 +23,7 @@ fn a_ticket_is_signed_as_the_hub_reads_it() {
                 owner: false,
                 email: None,
             },
-        },
+        }),
     };
     assert_eq!(
         hub().signed(&ticket).unwrap(),

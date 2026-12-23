@@ -1,10 +1,22 @@
 import http from 'node:http';
+import type { Dispatch } from '../../../../core/shell/tests/support/fixtures.js';
+import { demo } from '../../../../core/shell/tests/support/support.js';
 
 /** What gives a server under test a hub at `origin`. */
 export const hubEnv = (origin: string) => ({
   DISPATCH_DEV_GAMES_HUB_ORIGIN: origin,
   DISPATCH_DEV_GAMES_HUB_SECRET: 'a-secret-of-the-hubs',
 });
+
+/** Gives the demo member at `dsp` a role that plays, which theirs doesn't, and answers their id. */
+export async function letsPlay(owner: Awaited<ReturnType<Dispatch['client']>>, dsp: string) {
+  await owner.select(dsp);
+  const role = await owner.post('/api/dsp/roles', { name: 'Player', permissions: ['games.play'] });
+  const members = (await owner.get('/api/dsp/members')).value;
+  const row = members.find((m: { email: string }) => m.email === demo.member);
+  await owner.post(`/api/dsp/members/${row.id}`, { role: role.value.id });
+  return row.userId as string;
+}
 
 /**
  * A page that says what the hub's does and shows what it is told: who is here, the theme, the

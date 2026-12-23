@@ -107,13 +107,8 @@ pub fn routes() -> Vec<Route> {
             PLAY,
             async |state, input, access| {
                 let hub = Hub::required(&state.config)?;
-                let (dsp, member) = state
-                    .read(move |db| {
-                        let c = access.authorize(db, &input)?;
-                        Ok((c.dsp.id, c.acting.id))
-                    })
-                    .await?;
-                Reply::of(&hub::today::of(&hub, dsp, member).await)
+                let asking = move |db: &Store| access.authorize(db, &input);
+                Reply::of(&hub::today::member(&state, &hub, asking).await?)
             },
         ),
         async_post(
@@ -121,8 +116,9 @@ pub fn routes() -> Vec<Route> {
             PLAY,
             async |state, input, access| {
                 let hub = Hub::required(&state.config)?;
+                let asking = move |db: &Store| access.authorize(db, &input);
                 Reply::of(&HubTicket {
-                    ticket: hub::tickets::member(&state, &hub, input, access).await?,
+                    ticket: hub::tickets::member(&state, &hub, asking).await?,
                 })
             },
         ),

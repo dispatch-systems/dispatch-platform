@@ -5,7 +5,7 @@ import { createHmac } from 'node:crypto';
 import { demo, fixture, prepare } from '../../../../core/shell/tests/support/support.js';
 import type { HubTicket } from '../../api/generated/HubTicket.js';
 import type { HubToday } from '../../api/generated/HubToday.js';
-import { hubEnv } from '../support/hub.js';
+import { hubEnv, letsPlay } from '../support/hub.js';
 
 const HUB = 'https://games.example.test';
 const TICKET = '/api/dsp/games/ticket';
@@ -60,16 +60,13 @@ test("with one, a ticket names whoever is there: the DSP's member, or the platfo
   assert.equal((await member.post(TICKET, {})).status, 403);
   assert.equal((await member.get('/api/dsp/games/today')).status, 403);
   assert.equal((await member.post('/api/platform/games/ticket', {})).status, 403);
-  const role = await owner.post('/api/dsp/roles', { name: 'Player', permissions: ['games.play'] });
-  const members = (await owner.get('/api/dsp/members')).value;
-  const row = members.find((m: { email: string }) => m.email === demo.member);
-  await owner.post(`/api/dsp/members/${row.id}`, { role: role.value.id });
+  const player = await letsPlay(owner, north.id);
   await member.select(north.id);
   await owner.select(north.id);
   const theirs = {
     kind: 'member',
     dsp: north.id,
-    member: row.userId,
+    member: player,
     first: 'Jordan',
     last: 'E',
     owner: false,

@@ -9,7 +9,8 @@ pub(crate) mod tickets;
 pub(crate) mod today;
 
 use dispatch_core::{
-    Error, Result, accounts::Context, foundation::config::Config, tenancy::dsps::MemberRow,
+    Error, Result, accounts::Context, db::Store, ensure, foundation::config::Config,
+    tenancy::dsps::MemberRow,
 };
 use serde::Serialize;
 use std::time::Duration;
@@ -65,6 +66,22 @@ impl From<MemberRow> for Person {
     }
 }
 
+/// Who asks, as `asking` reads it again after a wait for the hub: refused once they are no longer
+/// let in, or no longer `who`, by their DSP and themselves in it.
+fn still(
+    asking: impl Fn(&Store) -> Result<Context> + Clone,
+    who: (String, String),
+) -> impl Fn(&Store) -> Result<Context> + Clone {
+    move |db| {
+        let c = asking(db)?;
+        ensure(
+            (&c.dsp.id, &c.acting.id) == (&who.0, &who.1),
+            "permission_denied",
+            403,
+        )?;
+        Ok(c)
+    }
+}
 /// Whether whoever is here is the platform owner as nobody in the DSP: the hub's administrator.
 fn administers(c: &Context) -> bool {
     c.acting.platform_owner
