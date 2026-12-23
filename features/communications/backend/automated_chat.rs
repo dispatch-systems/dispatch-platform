@@ -1,9 +1,10 @@
 //! Private Slack messages requested by automations. Keep the request and its outcome together,
 //! separate from groups. Both use the same per-DSP sender and per-workspace pacing.
 use super::{
-    audited, conversations,
+    audited,
+    automated::checked,
+    conversations,
     groups::{send::Outcome as Attempt, storage::deliveries::Due},
-    phone::model::identifier,
     storage::{
         conversations::opened,
         messages::{Author, Sent, sent_out},
@@ -11,13 +12,10 @@ use super::{
     },
 };
 use crate::integrations::messages;
-use dispatch_communications_contract::{
-    ChatAsked, ChatMember, ChatWorkspace, LONGEST_WAIT_MS, MOST_BODY, MOST_NAME, Outcome,
-};
+use dispatch_communications_contract::{ChatAsked, ChatMember, ChatWorkspace, Outcome};
 use dispatch_core::{
     Result,
     db::{Db, Store, migrations::add_column, now},
-    ensure,
     foundation::crypto,
 };
 use dispatch_slack::kit;
@@ -86,19 +84,8 @@ pub(super) fn insert(
     at: i64,
     pending: Option<&str>,
 ) -> Result<bool> {
-    let name = text.name.trim();
-    ensure(
-        identifier(text.key)
-            && identifier(text.automation)
-            && identifier(text.team)
-            && identifier(text.user)
-            && (1..=MOST_NAME).contains(&name.chars().count())
-            && !text.body.trim().is_empty()
-            && text.body.chars().count() <= MOST_BODY
-            && (at..=at + LONGEST_WAIT_MS).contains(&text.until),
-        "invalid_input",
-        400,
-    )?;
+    let ids = [text.key, text.automation, text.team, text.user];
+    let name = checked(&ids, text.name, text.body, text.until, at)?;
     let inserted = db.dsp(dsp)?.exec(
         "INSERT INTO communications_automated_chat \
          (message_id,automation,key,name,team_id,user_id,body,at,until,due_at,pending_audit,failed) \

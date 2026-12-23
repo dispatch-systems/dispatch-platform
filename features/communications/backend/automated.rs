@@ -126,6 +126,29 @@ pub(crate) fn may_text(db: &Store, c: &Context, from: &str) -> Result<bool> {
     Ok(lines::on(db, dsp, line)? && lines::permission(line).is_some_and(|held| c.can(held)))
 }
 
+/// What either queue takes: each of `ids`, its key, automation and destination, an identifier,
+/// a name and body within their limits, and an `until` within a day of `at`. Answers with the
+/// name as it's kept.
+pub(super) fn checked<'a>(
+    ids: &[&str],
+    name: &'a str,
+    body: &str,
+    until: i64,
+    at: i64,
+) -> Result<&'a str> {
+    let name = name.trim();
+    ensure(
+        ids.iter().all(|id| identifier(id))
+            && (1..=MOST_NAME).contains(&name.chars().count())
+            && !body.trim().is_empty()
+            && body.chars().count() <= MOST_BODY
+            && (at..=at + LONGEST_WAIT_MS).contains(&until),
+        "invalid_input",
+        400,
+    )?;
+    Ok(name)
+}
+
 /// Keeps `text` to be sent, asked for at `at`, unless its key was asked before.
 pub(crate) fn ask(db: &Store, dsp: &str, text: &Asked<'_>, at: i64) -> Result<bool> {
     insert(db, dsp, text, at, None)
@@ -138,18 +161,8 @@ pub(super) fn insert(
     at: i64,
     pending: Option<&str>,
 ) -> Result<bool> {
-    let name = text.name.trim();
-    ensure(
-        identifier(text.key)
-            && identifier(text.automation)
-            && identifier(text.from)
-            && (1..=MOST_NAME).contains(&name.chars().count())
-            && !text.body.trim().is_empty()
-            && text.body.chars().count() <= MOST_BODY
-            && (at..=at + LONGEST_WAIT_MS).contains(&text.until),
-        "invalid_input",
-        400,
-    )?;
+    let ids = [text.key, text.automation, text.from];
+    let name = checked(&ids, text.name, text.body, text.until, at)?;
     let number = normal(text.to).ok_or_else(|| Error::new("invalid_input", 400))?;
     let inserted = db.dsp(dsp)?.exec(
         "INSERT INTO communications_automated_texts \
