@@ -50,9 +50,9 @@ fn punch(time: &str) -> String {
         time = time
     )
 }
-/// A page shaped like Paycom's: Sundays worked 8 hours, a weekly total per week.
+/// An answer shaped like Paycom's: Sundays worked 8 hours, a weekly total per week.
 /// `sunday` replaces the first Sunday's rows.
-fn page(code: &str, doctype: &str, sunday: Option<String>) -> String {
+fn answer(code: &str, sunday: Option<String>) -> String {
     let mut rows = String::new();
     for index in 0..14 {
         let date = jiff::civil::date(2026, 9, 13) + index.days();
@@ -77,37 +77,42 @@ fn page(code: &str, doctype: &str, sunday: Option<String>) -> String {
             rows.push_str("<tr><td>Weekly Totals</td><td>8</td></tr>");
         }
     }
-    format!(
-        r#"{doctype}<html><head><title>Timecard Editor</title></head><body>
-            <input name="firstrefno" type="hidden" value="{code}">
-            <table id="tbltimesheet"><thead><tr>{}</tr></thead><tbody>{rows}</tbody></table>
-            <table id="approvals-table"><tbody><tr><td>No Records Found</td></tr></tbody></table>
-            </body></html>"#,
-        COLUMNS
-            .iter()
-            .map(|c| format!(r#"<th data-column="{c}">{c}</th>"#))
-            .collect::<String>()
-    )
+    let columns = COLUMNS
+        .iter()
+        .map(|c| format!(r#"<th data-column="{c}">{c}</th>"#))
+        .collect::<String>();
+    // The script is handed far more than whose timecard it is, and more code follows.
+    let handed = json!({"payCodes":{"eeCode":"ZZ99"},"eeCode":code,
+        "periodStart":"2026-09-13 00:00:00","periodEnd":"2026-09-26 23:59:59"});
+    json!({
+        "success": true,
+        "timeCard": format!(
+            r#"<script>
+                window.TimecardInitialData = {handed};
+                window.TimecardReady = true;
+            </script>
+            <table id="tbltimesheet"><thead><tr>{columns}</tr></thead><tbody>{rows}</tbody></table>"#
+        ),
+        "timeCardViewActions": "<input id=\"periodend\" value=\"09/26/2026\">",
+    })
+    .to_string()
 }
-fn read(html: &str) -> Read<Value> {
+fn read(answer: &str) -> Read<Value> {
     let period = period();
     timecard(
-        html,
+        answer,
         &Source {
             employee: "AA01",
             period: &period,
-            url: "https://www.paycomonline.net/timecard",
         },
     )
 }
 
 #[test]
 fn reads_the_shown_punch_times_and_reconciles_them_into_cards() {
-    let record = read(&page("AA01", "<!doctype html>", None)).unwrap();
-    assert_eq!(record["pageTitle"], "Timecard Editor");
+    let record = read(&answer("AA01", None)).unwrap();
     assert_eq!(record["weeklyTotals"], json!([8.0, 8.0]));
     assert_eq!(record["periodTotalHours"], json!(16.0));
-    assert_eq!(record["approvals"], json!([]));
     let sunday = &record["days"][0];
     assert_eq!(sunday["date"], "2026-09-13");
     assert_eq!(sunday["label"], "SUN");
@@ -134,7 +139,7 @@ fn folds_a_following_pay_code_row_into_its_day() {
             ("hours", "8"),
             ("total_hours", "8"),
         ]);
-    let record = read(&page("AA01", "<!doctype html>", Some(sunday.clone()))).unwrap();
+    let record = read(&answer("AA01", Some(sunday.clone()))).unwrap();
     let day = &record["days"][0];
     assert_eq!(day["punches"][0]["rowIndex"], 1);
     assert_eq!(day["punches"][0]["displayTime"], "08:00 AM");
@@ -173,7 +178,7 @@ fn reads_punch_history_and_change_requests_from_their_markup() {
         ("total_hours", "8"),
         ("comment", r#"<i title="Comment:  Late start"></i>"#),
     ]);
-    let record = read(&page("AA01", "<!doctype html>", Some(sunday.clone()))).unwrap();
+    let record = read(&answer("AA01", Some(sunday.clone()))).unwrap();
     let day = &record["days"][0];
     let first = &day["punches"][0];
     assert_eq!(first["kind"], "IN DAY");
@@ -204,7 +209,7 @@ fn reads_punch_history_and_change_requests_from_their_markup() {
     );
     let sunday = row(&[("date", "HEADING"), ("o1", &wrapped)]);
     assert_eq!(
-        read(&page("AA01", "<!doctype html>", Some(sunday))),
+        read(&answer("AA01", Some(sunday))),
         Err(Unreadable::Invalid("timecard_punch_invalid"))
     );
 }
@@ -226,7 +231,7 @@ fn a_pending_change_on_the_cell_itself_is_read_completely() {
         punch("08:00 AM"),
         cell = cell
     );
-    let record = read(&page("AA01", "<!doctype html>", Some(sunday.clone()))).unwrap();
+    let record = read(&answer("AA01", Some(sunday.clone()))).unwrap();
     let out = &record["days"][0]["punches"][1];
     assert_eq!(out["changeRequestStatus"], "pending");
     assert_eq!(out["changeOperation"], "edit");
@@ -238,29 +243,59 @@ fn a_pending_change_on_the_cell_itself_is_read_completely() {
     // A second marker, or a direction without every field, is not a change record.
     let doubled = sunday.replace("<i title", r#"<i class="pcrApproved" title"#);
     assert_eq!(
-        read(&page("AA01", "<!doctype html>", Some(doubled))),
+        read(&answer("AA01", Some(doubled))),
         Err(Unreadable::Invalid("timecard_pcr_marker_invalid"))
     );
     let partial = sunday.replace(r#" data-pcr-requested-time="04:30 PM""#, "");
     assert_eq!(
-        read(&page("AA01", "<!doctype html>", Some(partial))),
+        read(&answer("AA01", Some(partial))),
         Err(Unreadable::Invalid("timecard_provenance_invalid"))
     );
 }
 
 #[test]
 fn refuses_another_employee_and_anything_it_cannot_prove() {
-    assert_eq!(
-        read(&page("BB02", "<!doctype html>", None)),
-        Err(Unreadable::WrongEmployee)
-    );
-    let untitled = page("AA01", "<!doctype html>", None).replace("Timecard Editor", "Sign In");
-    assert_eq!(
-        read(&untitled),
-        Err(Unreadable::Invalid("timecard_identity_invalid"))
-    );
-    let hours = page("AA01", "<!doctype html>", None)
-        .replace("Weekly Totals</td><td>8", "Weekly Totals</td><td>9");
+    assert_eq!(read(&answer("BB02", None)), Err(Unreadable::WrongEmployee));
+    let whole = answer("AA01", None);
+    for (from, to, refused) in [
+        (
+            "2026-09-13 00:00:00",
+            "2026-08-30 00:00:00",
+            "timecard_identity_invalid",
+        ),
+        (
+            "TimecardInitialData",
+            "TimecardData",
+            "timecard_identity_invalid",
+        ),
+        (
+            r#""success":true"#,
+            r#""success":false"#,
+            "timecard_answer_refused",
+        ),
+        (r#""timeCard":"#, r#""card":"#, "timecard_answer_invalid"),
+        // It names someone else as well: on its table, in a control or to its scripts.
+        (
+            "<table id",
+            "<table data-employee-code='BB02' id",
+            "timecard_identity_invalid",
+        ),
+        (
+            "<table id",
+            "<input data-employee-code='AA01' value='BB02'><table id",
+            "timecard_identity_invalid",
+        ),
+        (
+            "<table id",
+            "<script>window.TimecardInitialData = {};</script><table id",
+            "timecard_identity_invalid",
+        ),
+    ] {
+        let changed = whole.replace(from, to);
+        assert_ne!(changed, whole);
+        assert_eq!(read(&changed), Err(Unreadable::Invalid(refused)));
+    }
+    let hours = answer("AA01", None).replace("Weekly Totals</td><td>8", "Weekly Totals</td><td>9");
     assert!(
         read(&hours).is_ok(),
         "reconciling hours is `project`'s check"
@@ -273,7 +308,7 @@ fn refuses_another_employee_and_anything_it_cannot_prove() {
         ),
     ]);
     assert_eq!(
-        read(&page("AA01", "<!doctype html>", Some(unknown))),
+        read(&answer("AA01", Some(unknown))),
         Err(Unreadable::Invalid("timecard_pcr_marker_invalid"))
     );
     let control = row(&[
@@ -281,22 +316,8 @@ fn refuses_another_employee_and_anything_it_cannot_prove() {
         ("paycode", r#"<input type="number" value="1">"#),
     ]);
     assert_eq!(
-        read(&page("AA01", "<!doctype html>", Some(control))),
+        read(&answer("AA01", Some(control))),
         Err(Unreadable::Invalid("timecard_control_unsupported"))
-    );
-}
-
-#[test]
-fn classes_and_ids_ignore_case_only_in_quirks_mode() {
-    let shouting = |doctype: &str| {
-        page("AA01", doctype, None)
-            .replace("current-timecard-cell", "Current-Timecard-Cell")
-            .replace("tbltimesheet", "TblTimesheet")
-    };
-    assert!(read(&shouting("")).is_ok());
-    assert_eq!(
-        read(&shouting("<!doctype html>")),
-        Err(Unreadable::Invalid("timecard_identity_invalid"))
     );
 }
 

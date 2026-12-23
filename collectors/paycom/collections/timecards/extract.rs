@@ -1,17 +1,15 @@
-//! A Paycom timecard response read in this process. It follows `timecard.js` on a
-//! detached document: the same fields, the same validation and no layout. Parsing
-//! matches `DOMParser` with scripting off, so no provider script runs. Anything a
-//! browser would read differently fails closed; each job still proves these records
-//! equal rendered ones before relying on them.
+//! One timecard from the answer Paycom's page asks for once it has loaded, read in this
+//! process as `timecard.js` reads the page that shows it: the same fields and the same
+//! validation, with no layout. The answer's HTML is parsed with scripting off, so no
+//! provider script runs. Anything this reader does not know fails closed; each job still
+//! proves these records equal rendered ones before relying on them.
 use ego_tree::NodeRef;
 use html5ever::{
-    ParseOpts, QualName, local_name, ns,
-    tendril::TendrilSink,
-    tree_builder::{QuirksMode, TreeBuilderOpts},
+    ParseOpts, QualName, local_name, ns, tendril::TendrilSink, tree_builder::TreeBuilderOpts,
 };
 use jiff::ToSpan;
 use scraper::{ElementRef, Html, HtmlTreeSink, Node};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -22,10 +20,10 @@ mod text;
 use dom::*;
 use page::*;
 use text::*;
-/// Why a response was not read.
+/// Why an answer was not read.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Unreadable {
-    /// The page names another employee: a rendered read would refuse it too.
+    /// It names another employee: a rendered read would refuse it too.
     WrongEmployee,
     /// One of `timecard.js`'s validation codes, or a form this reader does not know.
     Invalid(&'static str),
@@ -35,11 +33,25 @@ fn invalid<T>(code: &'static str) -> Read<T> {
     Err(Unreadable::Invalid(code))
 }
 
-/// The timecard a response should hold.
+/// The timecard an answer should hold.
 pub(crate) struct Source<'a> {
     pub employee: &'a str,
     pub period: &'a Value,
-    pub url: &'a str,
+}
+/// What Paycom answers: the timecard's HTML, beside the parts of its page that edit it.
+#[derive(Deserialize)]
+struct Answer {
+    success: bool,
+    #[serde(rename = "timeCard")]
+    timecard: String,
+}
+/// Whose timecard the HTML holds and for which period, as it tells the page's own scripts.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Identity {
+    ee_code: String,
+    period_start: String,
+    period_end: String,
 }
 
 const HEADERS: &[&str] = &[
@@ -160,26 +172,20 @@ struct AdditionalRow {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Record {
-    version: u8,
-    source_format: &'static str,
-    employee_code: String,
-    period_start: String,
-    period_end: String,
-    period_key: String,
-    source_url: String,
-    page_title: String,
     headers: Vec<String>,
     days: Vec<Day>,
     additional_rows: Vec<AdditionalRow>,
     weekly_totals: Vec<Option<f64>>,
     period_total_hours: Option<f64>,
-    approvals: Vec<Vec<String>>,
-    attestations: Vec<Vec<String>>,
-    meal_waivers: Vec<Vec<String>>,
 }
 
-/// The record `timecard.js` returns for this response, validated the same way.
-pub(crate) fn timecard(html: &str, source: &Source) -> Read<Value> {
+/// The timecard in Paycom's answer, validated as `timecard.js` validates the page's.
+pub(crate) fn timecard(answer: &str, source: &Source) -> Read<Value> {
+    let answer: Answer =
+        serde_json::from_str(answer).map_err(|_| Unreadable::Invalid("timecard_answer_invalid"))?;
+    if !answer.success {
+        return invalid("timecard_answer_refused");
+    }
     let options = ParseOpts {
         tree_builder: TreeBuilderOpts {
             scripting_enabled: false,
@@ -187,15 +193,31 @@ pub(crate) fn timecard(html: &str, source: &Source) -> Read<Value> {
         },
         ..Default::default()
     };
-    let document =
-        html5ever::parse_document(HtmlTreeSink::new(Html::new_document()), options).one(html);
+    let document = html5ever::parse_document(HtmlTreeSink::new(Html::new_document()), options)
+        .one(answer.timecard);
     let page = Page {
         document: &document,
-        quirks: document.quirks_mode == QuirksMode::Quirks,
     };
+    let dates = identify(&page.identity()?, source)?;
     let record = page.record(source)?;
-    validate(&record, source)?;
-    serde_json::to_value(record).map_err(|_| Unreadable::Invalid("timecard_identity_invalid"))
+    validate(&record, &dates)?;
+    serde_json::to_value(record).map_err(|_| Unreadable::Invalid("timecard_answer_invalid"))
+}
+/// The days of the period asked for, once the answer names that period and the employee.
+fn identify(identity: &Identity, source: &Source) -> Read<Vec<String>> {
+    if source.employee.len() != 4 || !source.employee.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return invalid("invalid_employee_code");
+    }
+    let dates = period(source.period["key"].as_str().unwrap_or(""))?;
+    if !identity.ee_code.eq_ignore_ascii_case(source.employee) {
+        return Err(Unreadable::WrongEmployee);
+    }
+    // Each is a day and a time, as `2026-09-13 00:00:00`.
+    let day = |at: &str| at.split(' ').next().unwrap_or("").to_owned();
+    if day(&identity.period_start) != dates[0] || day(&identity.period_end) != dates[13] {
+        return invalid("timecard_identity_invalid");
+    }
+    Ok(dates)
 }
 
 /// The period a key names: fourteen days from a Sunday to a Saturday.
@@ -224,12 +246,6 @@ fn number_or_null(value: Option<f64>) -> bool {
 fn comments_valid(comments: &[String]) -> bool {
     comments.len() <= 20 && comments.iter().all(|c| bounded(c, 2000))
 }
-fn generic_valid(rows: &[Vec<String>]) -> bool {
-    rows.len() <= 500
-        && rows
-            .iter()
-            .all(|row| row.len() <= 20 && row.iter().all(|cell| bounded(cell, 1000)))
-}
 /// `/^(?:[1-9]|1[0-6]):(?:i1|o1|i2|o2)$|^(?:i1|o1|i2|o2)$/`.
 fn unresolved_valid(slot: &str) -> bool {
     match slot.split_once(':') {
@@ -255,23 +271,7 @@ fn punch_valid(punch: &Punch) -> Read<()> {
     Ok(())
 }
 /// `timecard.js`'s `validateTimecardRecord`, for what construction does not guarantee.
-fn validate(record: &Record, source: &Source) -> Read<()> {
-    if source.employee.len() != 4 || !source.employee.bytes().all(|b| b.is_ascii_alphanumeric()) {
-        return invalid("invalid_employee_code");
-    }
-    let dates = period(source.period["key"].as_str().unwrap_or(""))?;
-    if !record.employee_code.is_empty() && record.employee_code != source.employee {
-        return Err(Unreadable::WrongEmployee);
-    }
-    if record.employee_code != source.employee
-        || record.period_start != dates[0]
-        || record.period_end != dates[13]
-        || record.period_key != format!("{}_{}", dates[0], dates[13])
-        || record.source_url != source.url
-        || record.page_title != "Timecard Editor"
-    {
-        return invalid("timecard_identity_invalid");
-    }
+fn validate(record: &Record, dates: &[String]) -> Read<()> {
     let without_waiver = HEADERS.iter().filter(|h| **h != "waiver");
     if !(record
         .headers
@@ -362,15 +362,6 @@ fn validate(record: &Record, source: &Source) -> Read<()> {
                 && total >= 0.
                 && (total - (0. + first + second)).abs() <= 0.011 => {}
         _ => return invalid("timecard_period_total_invalid"),
-    }
-    if !generic_valid(&record.approvals) {
-        return invalid("timecard_approval_invalid");
-    }
-    if !generic_valid(&record.attestations) {
-        return invalid("timecard_attestation_invalid");
-    }
-    if !generic_valid(&record.meal_waivers) {
-        return invalid("timecard_waiver_invalid");
     }
     Ok(())
 }

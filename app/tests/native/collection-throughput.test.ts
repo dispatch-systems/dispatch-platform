@@ -176,7 +176,7 @@ test(
       .value.id;
     const job = await jobSucceeded(owner, '/api/dsp/jobs', id, 20000);
     assert.equal(f.state.hydrated, 2);
-    // The response still holds the 8-hour table the page replaces, so the one
+    // The answer still holds the 8-hour table the page replaces, so the one
     // comparison fails and no employee is read without rendering.
     assert.equal(f.state.verifications, 1);
     assert.equal(job.metrics[0].pageReads.direct, 0);

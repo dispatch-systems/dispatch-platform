@@ -6,7 +6,6 @@ use super::{
 };
 use crate::{
     codes,
-    connection::SEARCH,
     timecards::{Checkpoint, extract, projection},
 };
 use dispatch_core::{
@@ -128,11 +127,11 @@ pub(super) enum Reader<'r> {
     Http(&'r Http),
 }
 
-/// One timecard read over HTTP and extracted here. With an `ordinal` it supplies
+/// One timecard asked for over HTTP and extracted here. With an `ordinal` it supplies
 /// published data; without one it only checks another read, at the verification
-/// address. A page naming another employee fails as a rendered read would; anything
+/// address. An answer naming another employee fails as a rendered read would; anything
 /// else unreadable sends the job to its retry, which reads through the browser.
-pub(super) async fn read_http(
+pub(crate) async fn read_http(
     http: &Http,
     origin: &str,
     employee: &Value,
@@ -140,7 +139,7 @@ pub(super) async fn read_http(
     metrics: &Recorder,
     ordinal: Option<usize>,
 ) -> Result<Vec<Value>> {
-    let source = timecard_url(origin, employee, period, ordinal.is_none());
+    let source = answer_url(origin, employee, period, ordinal.is_none());
     if let Some(ordinal) = ordinal {
         metrics.page_start(ordinal, 1);
     }
@@ -149,39 +148,27 @@ pub(super) async fn read_http(
         Error::new("provider_response_unreadable", 502)
     };
     let result = async {
-        let html = http
-            .page(&source, &format!("{origin}{SEARCH}"))
+        let answer = http
+            .json_text(
+                &source,
+                &[("X-Requested-With".into(), "XMLHttpRequest".into())],
+                &source_url(origin, employee, period),
+                ANSWER_LIMIT,
+            )
             .await
-            .map_err(|refusal| match refusal {
+            .map_err(|error| match error.refusal {
                 Refusal::Unavailable => Error::new("provider_unavailable", 502),
                 Refusal::Unreadable(label) => unreadable(label),
             })?;
         if let Some(ordinal) = ordinal {
             metrics.page_stage(ordinal, "extraction");
         }
-        let code = s(employee, "code").to_owned();
-        let period = period.clone();
-        let read = tokio::task::spawn_blocking(move || {
-            let source = extract::Source {
-                employee: &code,
-                period: &period,
-                url: &source,
-            };
-            let record = extract::timecard(&html, &source)?;
-            projection::project(&record, &code).map_err(|error| {
-                extract::Unreadable::Invalid(if error.is(codes::INVALID_TIMECARD_HOURS) {
-                    "invalid_timecard_hours"
-                } else {
-                    "provider_hours_mismatch"
-                })
+        cards(answer, employee, period)
+            .await
+            .map_err(|reason| match reason {
+                extract::Unreadable::WrongEmployee => Error::new("timecard_extraction_failed", 502),
+                extract::Unreadable::Invalid(label) => unreadable(label),
             })
-        })
-        .await
-        .map_err(|_| unreadable("extraction_stopped"))?;
-        read.map_err(|reason| match reason {
-            extract::Unreadable::WrongEmployee => Error::new("timecard_extraction_failed", 502),
-            extract::Unreadable::Invalid(label) => unreadable(label),
-        })
     }
     .await;
     if let Some(ordinal) = ordinal {
@@ -193,6 +180,32 @@ pub(super) async fn read_http(
     result
 }
 
+/// The cards in Paycom's answer for one employee, read off the threads serving requests.
+async fn cards(
+    answer: String,
+    employee: &Value,
+    period: &Value,
+) -> std::result::Result<Vec<Value>, extract::Unreadable> {
+    let code = s(employee, "code").to_owned();
+    let period = period.clone();
+    tokio::task::spawn_blocking(move || {
+        let source = extract::Source {
+            employee: &code,
+            period: &period,
+        };
+        let record = extract::timecard(&answer, &source)?;
+        projection::project(&record, &code).map_err(|error| {
+            extract::Unreadable::Invalid(if error.is(codes::INVALID_TIMECARD_HOURS) {
+                "invalid_timecard_hours"
+            } else {
+                "provider_hours_mismatch"
+            })
+        })
+    })
+    .await
+    .map_err(|_| extract::Unreadable::Invalid("extraction_stopped"))?
+}
+
 pub(super) async fn read_timecard(
     page: &mut Page,
     origin: &str,
@@ -202,8 +215,8 @@ pub(super) async fn read_timecard(
     ordinal: usize,
     direct: &Direct,
 ) -> Result<Vec<Value>> {
-    // The provider's response already holds the whole timecard, so once this job
-    // has proven that, read it without rendering. Anything a response cannot fully
+    // The answer the page asks for already holds the whole timecard, so once this job
+    // has proven that, ask for it without rendering. Anything an answer cannot fully
     // validate still falls through to a rendered read.
     if direct.enabled() {
         metrics.page_start(ordinal, 1);
@@ -243,7 +256,7 @@ pub(super) async fn read_timecard(
 
 /// A rendered read with its one local retry. A verification read re-reads an
 /// employee that already counts as completed, so only its failures are recorded.
-pub(super) async fn read_rendered(
+pub(crate) async fn read_rendered(
     page: &mut Page,
     origin: &str,
     employee: &Value,
@@ -287,8 +300,6 @@ pub(super) async fn read_rendered(
     unreachable!()
 }
 
-/// The extractor accepts two forms of a timecard address. The second marks a read
-/// that only checks another read of the same employee and publishes nothing new.
 /// The provider's own timecard page for one employee and pay period. This is the
 /// link retained with a publication; it carries identifiers only, never a session.
 pub(crate) fn source_url(origin: &str, employee: &Value, period: &Value) -> String {
@@ -299,23 +310,40 @@ pub(crate) fn source_url(origin: &str, employee: &Value, period: &Value) -> Stri
     )
 }
 
-pub(crate) fn timecard_url(
-    origin: &str,
-    employee: &Value,
-    period: &Value,
-    verification: bool,
-) -> String {
+/// An address marked as this platform's read: `2` for one that only checks another read
+/// of the same employee and publishes nothing new.
+fn marked(address: &str, verification: bool) -> String {
     format!(
-        "{}&dispatch_timecards={}",
-        source_url(origin, employee, period),
+        "{address}&dispatch_timecards={}",
         if verification { 2 } else { 1 }
     )
 }
 
-/// Fetch one timecard inside the authenticated tab and extract it from a detached
-/// document: no provider script runs and the HTML never leaves the page. `None`
-/// means "use a rendered read" (wrong origin, redirect, unexpected response, or
-/// records that fail validation); only throttling and server errors stop the job.
+/// The timecard page as a rendered read opens it.
+fn timecard_url(origin: &str, employee: &Value, period: &Value, verification: bool) -> String {
+    marked(&source_url(origin, employee, period), verification)
+}
+
+/// The timecard alone, as its page asks for it once it has loaded: the page itself comes
+/// without one.
+fn answer_url(origin: &str, employee: &Value, period: &Value, verification: bool) -> String {
+    marked(
+        &format!(
+            "{origin}/v4/cl/web.php/timecard/punch/generateTimeCard?eeCode={}&perioddates={}\
+             &switchedPeriods=true",
+            s(employee, "code"),
+            s(period, "key")
+        ),
+        verification,
+    )
+}
+/// The most an answer may hold; one is some hundred kilobytes.
+const ANSWER_LIMIT: usize = 2 * 1024 * 1024;
+
+/// Ask for one timecard inside the authenticated tab, for its answer to be extracted here:
+/// no provider script runs. `None` means "use a rendered read" (wrong origin, redirect,
+/// unexpected response, or records that fail validation); only throttling and server errors
+/// stop the job.
 pub(super) async fn read_response(
     page: &Page,
     origin: &str,
@@ -323,27 +351,22 @@ pub(super) async fn read_response(
     period: &Value,
     verification: bool,
 ) -> Result<Option<Vec<Value>>> {
-    let source = timecard_url(origin, employee, period, verification);
+    let source = answer_url(origin, employee, period, verification);
     let frame = page.frame().await?;
     if !s(&frame, "url").starts_with(&format!("{origin}/")) || !page.trusted(s(&frame, "url")) {
         return Ok(None);
     }
-    let config = json!({"employeeCode":employee["code"],"period":period,"sourceUrl":source});
-    let extractor = include_str!("../../../scripts/timecard.js")
-        .trim()
-        .trim_end_matches(';');
     let started = page
         .evaluate(&format!(
             r#"(()=>{{globalThis.dispatchTimecard=null;(async()=>{{try{{
             const response=await fetch({source},{{credentials:'include',redirect:'error',cache:'no-store',
-                signal:AbortSignal.timeout(30000)}});
+                headers:{{'X-Requested-With':'XMLHttpRequest'}},signal:AbortSignal.timeout(30000)}});
             if(response.status===429||response.status>=500)throw 'unavailable';
-            if(response.status!==200||!/^text\/html(?:;|$)/i.test(response.headers.get('content-type')||'')||!response.body)throw 'response';
-            const reader=response.body.getReader(),decoder=new TextDecoder('utf-8',{{fatal:true}});let text='',size=0;
-            for(;;){{const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>2097152){{await reader.cancel();throw 'response';}}text+=decoder.decode(part.value,{{stream:true}});}}
-            text+=decoder.decode();const document=new DOMParser().parseFromString(text,'text/html'),location={{href:{source}}};
-            globalThis.dispatchTimecard={{ok:true,record:({extractor})({config})}};
-          }}catch(error){{globalThis.dispatchTimecard={{ok:false,unavailable:error==='unavailable'}};}}}})();return true;}})()"#,
+            if(response.status!==200||!/^application\/json(?:;|$)/i.test(response.headers.get('content-type')||'')||!response.body)throw 'response';
+            const reader=response.body.getReader(),decoder=new TextDecoder('utf-8',{{fatal:true}});let answer='',size=0;
+            for(;;){{const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>{ANSWER_LIMIT}){{await reader.cancel();throw 'response';}}answer+=decoder.decode(part.value,{{stream:true}});}}
+            answer+=decoder.decode();globalThis.dispatchTimecard={{answer}};
+          }}catch(error){{globalThis.dispatchTimecard={{unavailable:error==='unavailable'}};}}}})();return true;}})()"#,
             source = json!(source)
         ))
         .await;
@@ -363,10 +386,10 @@ pub(super) async fn read_response(
     };
     let _ = page.evaluate("delete globalThis.dispatchTimecard").await;
     ensure(outcome["unavailable"] != true, "provider_unavailable", 502)?;
-    if outcome["ok"] != true {
-        return Ok(None);
+    match outcome["answer"].as_str() {
+        Some(answer) => Ok(cards(answer.to_owned(), employee, period).await.ok()),
+        None => Ok(None),
     }
-    Ok(projection::project(&outcome["record"], s(employee, "code")).ok())
 }
 
 pub(super) async fn read_once(

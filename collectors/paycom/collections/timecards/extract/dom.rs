@@ -43,6 +43,16 @@ pub(super) fn html(element: ElementRef<'_>, name: &str) -> bool {
 pub(super) fn attr<'a>(element: ElementRef<'a>, name: &str) -> Option<&'a str> {
     element.value().attr(name)
 }
+pub(super) fn has_class(element: ElementRef<'_>, name: &str) -> bool {
+    attr(element, "class").is_some_and(|v| v.split_ascii_whitespace().any(|c| c == name))
+}
+/// `closest('.readOnly-combined-cell,[hidden]')`: the element or an ancestor.
+pub(super) fn hidden(element: ElementRef<'_>) -> bool {
+    std::iter::once(*element)
+        .chain(element.ancestors())
+        .filter_map(ElementRef::wrap)
+        .any(|e| has_class(e, "readOnly-combined-cell") || attr(e, "hidden").is_some())
+}
 /// An option's `text`: whitespace stripped and collapsed, scripts left out.
 pub(super) fn option_text(option: ElementRef<'_>) -> String {
     let mut out = String::new();
@@ -142,6 +152,27 @@ pub(super) fn value_property(element: ElementRef<'_>) -> Read<Option<String>> {
         "li" | "meter" | "progress" => return invalid("timecard_control_unsupported"),
         _ => return Ok(None),
     }))
+}
+/// Every employee code an element gives, where `timecard.js` looks for one: a control's value
+/// as well as what it is marked with.
+pub(super) fn named(element: ElementRef<'_>) -> Read<Vec<String>> {
+    let field = is(element, "input")
+        && [attr(element, "name"), attr(element, "id")].contains(&Some("firstrefno"));
+    let marks = [
+        attr(element, "data-firstrefno"),
+        attr(element, "data-employee-code"),
+    ];
+    if !field && marks == [None, None] {
+        return Ok(Vec::new());
+    }
+    Ok(marks
+        .into_iter()
+        .flatten()
+        .map(str::to_owned)
+        .chain(value_property(element)?)
+        .map(|code| clean(&code))
+        .filter(|code| !code.is_empty())
+        .collect())
 }
 /// `/^Comment:\s*/i` removed.
 pub(super) fn comment(value: &str) -> &str {

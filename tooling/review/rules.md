@@ -116,8 +116,9 @@ grants do, and every call is checked again as the connection stands.
 
 ## `collectors/paycom/{collections/timecards/extract.rs,scripts/timecard.js}`
 
-`extract.rs` ports `timecard.js`'s detached reading. A change to one must be matched in the
-other and proved with `http_extraction_parity`.
+`extract.rs` reads the timecard Paycom answers its page with, and `timecard.js` the page showing
+it, by the same rules. A change to one must be matched in the other and proved with
+`http_extraction_parity`.
 
 ## `{app,core,features,collectors,mcp}/**/frontend/**`
 
