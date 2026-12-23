@@ -46,6 +46,19 @@ pub(super) fn attr<'a>(element: ElementRef<'a>, name: &str) -> Option<&'a str> {
 pub(super) fn has_class(element: ElementRef<'_>, name: &str) -> bool {
     attr(element, "class").is_some_and(|v| v.split_ascii_whitespace().any(|c| c == name))
 }
+/// The employee codes an element names, where `timecard.js` looks for them.
+pub(super) fn named(element: ElementRef<'_>) -> impl Iterator<Item = &str> {
+    let field = html(element, "input")
+        && [attr(element, "name"), attr(element, "id")].contains(&Some("firstrefno"));
+    [
+        attr(element, "value").filter(|_| field),
+        attr(element, "data-firstrefno"),
+        attr(element, "data-employee-code"),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|code| !code.trim_ascii().is_empty())
+}
 /// `closest('.readOnly-combined-cell,[hidden]')`: the element or an ancestor.
 pub(super) fn hidden(element: ElementRef<'_>) -> bool {
     std::iter::once(*element)

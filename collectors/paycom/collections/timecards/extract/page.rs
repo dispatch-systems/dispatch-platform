@@ -113,21 +113,35 @@ impl<'a> Page<'a> {
     pub(super) fn all(&self) -> impl Iterator<Item = ElementRef<'a>> {
         elements(self.document.tree.root())
     }
-    /// Whose timecard it is and for which period: the data its script hands the page.
+    /// Whose timecard it is and for which period: the data its one script hands the page.
+    /// Any element that names an employee too, as the page's own do, must name the same.
     pub(super) fn identity(&self) -> Read<Identity> {
-        self.all()
+        let mut handed = self
+            .all()
             .filter(|e| html(*e, "script"))
-            .find_map(|script| {
-                let code = text(*script, true);
-                let data = code
+            .filter_map(|script| {
+                text(*script, true)
                     .trim_ascii_start()
-                    .strip_prefix("window.TimecardInitialData = ")?;
-                serde_json::Deserializer::from_str(data)
-                    .into_iter()
-                    .next()?
-                    .ok()
-            })
-            .ok_or(Unreadable::Invalid("timecard_identity_invalid"))
+                    .strip_prefix("window.TimecardInitialData = ")
+                    .map(str::to_owned)
+            });
+        let (Some(data), None) = (handed.next(), handed.next()) else {
+            return invalid("timecard_identity_invalid");
+        };
+        // More code follows the data.
+        let identity: Identity = serde_json::Deserializer::from_str(&data)
+            .into_iter()
+            .next()
+            .and_then(std::result::Result::ok)
+            .ok_or(Unreadable::Invalid("timecard_identity_invalid"))?;
+        if self
+            .all()
+            .flat_map(named)
+            .any(|code| !code.eq_ignore_ascii_case(&identity.ee_code))
+        {
+            return invalid("timecard_identity_invalid");
+        }
+        Ok(identity)
     }
     /// The time a punch cell shows: Paycom marks it with a class, beside a hidden copy.
     pub(super) fn punch_time(&self, element: Option<ElementRef<'_>>) -> Read<String> {

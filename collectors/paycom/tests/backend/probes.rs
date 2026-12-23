@@ -113,7 +113,10 @@ async fn http_extraction_parity() -> Result<()> {
         Err(_) => None,
     };
     let samples = match std::env::var("DISPATCH_BENCHMARK_SAMPLES") {
-        Ok(samples) => samples.parse().map_err(|_| invalid())?,
+        Ok(samples) => samples
+            .parse::<std::num::NonZeroUsize>()
+            .map_err(|_| invalid())?
+            .get(),
         Err(_) => usize::MAX,
     };
     let mut driver = signed_in().await?;

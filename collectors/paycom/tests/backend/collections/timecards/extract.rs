@@ -274,6 +274,17 @@ fn refuses_another_employee_and_anything_it_cannot_prove() {
             "timecard_answer_refused",
         ),
         (r#""timeCard":"#, r#""card":"#, "timecard_answer_invalid"),
+        // It names someone else as well, on its table or to its scripts.
+        (
+            "<table id",
+            "<table data-employee-code='BB02' id",
+            "timecard_identity_invalid",
+        ),
+        (
+            "<table id",
+            "<script>window.TimecardInitialData = {};</script><table id",
+            "timecard_identity_invalid",
+        ),
     ] {
         let changed = whole.replace(from, to);
         assert_ne!(changed, whole);
