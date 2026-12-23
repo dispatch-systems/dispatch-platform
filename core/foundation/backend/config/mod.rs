@@ -388,6 +388,7 @@ const RESERVED_CODES: &[&str] = &[
     "docs",
     "email",
     "ftp",
+    "games",
     "help",
     "imap",
     "invite",
