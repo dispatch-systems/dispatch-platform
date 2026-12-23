@@ -33,6 +33,57 @@ fn an_answer_is_read_as_a_list_a_list_under_data_or_one_record_and_refused_when_
 }
 
 #[test]
+fn a_throttled_request_waits_as_long_as_paycom_asks_and_is_given_up_when_that_is_too_long() {
+    let throttled = |seconds: Option<u64>| WireError {
+        refusal: Refusal::Unavailable,
+        status: Some(429),
+        retry_after: seconds.map(Duration::from_secs),
+    };
+    let failed = || WireError {
+        status: Some(503),
+        ..throttled(None)
+    };
+    assert_eq!(
+        pause(&throttled(Some(17)), 4).unwrap(),
+        Duration::from_secs(17)
+    );
+    assert_eq!(pause(&throttled(None), 1).unwrap(), PAUSE);
+    assert_eq!(pause(&failed(), 1).unwrap(), PAUSE);
+    // Asked too often, for a wait only a spent day would need, and failing twice.
+    for (refused, tries) in [
+        (throttled(Some(1)), 5),
+        (throttled(Some(3600)), 1),
+        (failed(), 2),
+    ] {
+        let error = pause(&refused, tries).unwrap_err();
+        assert_eq!(error.code, "provider_unavailable");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pause_holds_back_the_requests_already_waiting_their_turn() {
+    let start = Instant::now();
+    let pace = Pace(Mutex::new(start));
+    pace.turn().await;
+    // Three wait for the next turns when Paycom throttles the first.
+    let waiting = async {
+        tokio::join!(pace.turn(), pace.turn(), pace.turn());
+        start.elapsed()
+    };
+    let throttled = async {
+        tokio::time::sleep(SPACING / 2).await;
+        pace.hold(start + PAUSE).await;
+    };
+    let (elapsed, ()) = tokio::join!(waiting, throttled);
+    assert!(elapsed >= PAUSE + 2 * SPACING, "{elapsed:?}");
+    let first = async {
+        pace.turn().await;
+        start.elapsed()
+    };
+    assert!(first.await >= PAUSE + 3 * SPACING);
+}
+
+#[test]
 fn api_credentials_are_an_sid_a_token_and_at_most_a_sunday_to_count_pay_periods_from() {
     let parsed =
         Credentials::parse(&json!({"sid":"abc123","token":"t0ken","periodStart":"2026-11-01"}))

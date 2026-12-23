@@ -85,7 +85,7 @@ fn differing(fields: Value) {
 }
 /// A value logged in a code's place: itself when it looks like one, otherwise only its kind
 /// and length, since it may be anything.
-fn shown(value: &Value) -> Value {
+pub(super) fn shown(value: &Value) -> Value {
     match value.as_str() {
         Some(code) if code.len() <= 16 && code.bytes().all(|b| b.is_ascii_alphanumeric()) => {
             json!(code)

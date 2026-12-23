@@ -3,9 +3,9 @@ use super::{cards, sync::synced_cards};
 use crate::api::types::{EmployeeTimecardResponse, Timecard};
 use dispatch_core::{
     Error, Result,
-    db::{Store, boolean, s},
+    db::{Store, boolean, millis, s},
     ensure,
-    foundation::{names::display, validate as v},
+    foundation::{clock, names::display, validate as v},
 };
 use dispatch_paycom::{
     self as paycom,
@@ -101,6 +101,27 @@ pub(crate) fn known_paycom_employees(store: &Store, id: &str) -> Result<Vec<Valu
         boolean(employee, &["active"]);
     }
     Ok(employees)
+}
+/// The active people on the roster collected last, whichever its period, by code and position,
+/// when that was today where the DSP is; else nobody.
+pub(crate) fn roster_of_today(store: &Store, id: &str) -> Result<Vec<Value>> {
+    let zone = clock::zone(&store.find_dsp(id)?.timezone)?;
+    let db = store.collector(id, paycom::PROVIDER)?;
+    let last: Option<(String, String)> = db.one_as(
+        "SELECT id,collected_at FROM publications ORDER BY collected_at DESC,rowid DESC LIMIT 1",
+        [],
+    )?;
+    match last {
+        Some((publication, at))
+            if millis(&at).is_some_and(|at| clock::day(&zone, at) == clock::today(&zone)) =>
+        {
+            db.all(
+                "SELECT code,position FROM employees WHERE publication_id=? AND active=1",
+                [publication],
+            )
+        }
+        _ => Ok(Vec::new()),
+    }
 }
 pub(crate) fn employee_timecard(
     store: &Store,

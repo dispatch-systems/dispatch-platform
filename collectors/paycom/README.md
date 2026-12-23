@@ -23,17 +23,31 @@ the feature that keeps timecards answers, or for a DSP never collected the Sunda
 credentials carry (`periodStart`).
 
 A collection through it (`collections/timecards/api.rs`) brings the same data in the same
-shape: the roster from the directory, the station from the labor allocation category named
-Delivery Station Code, each position from the employee's record, and each card from the
-employee's punch history (`punches.rs`), a shift's punches kept on the day it began. The API
-offers the punches alone, not the hours Paycom's timecard totals, so a day's hours are the
-time between each in and its out, plus hours entered without a punch; an answer in a shape it
-can't place fails the read (`paycom_api_unreadable`) rather than becoming a wrong card. It
-isn't offered in Production (`paycom_api_unavailable`) until those hours are proven against
+shape: the roster from the directory, active people and those on leave, whom signing in leaves
+out; the station from the labor allocation category named Delivery Station Code; each position
+from the employee's record, read once a day, as the feature that keeps timecards answers with
+the positions of a roster collected earlier the same day; and each card from the employee's
+punch history (`punches.rs`), a shift's punches kept on the day it began. The API offers the
+punches alone, not the hours Paycom's timecard totals, so a day's hours are the time between
+each in and its out, plus hours entered without a punch. A transfer to another job clocks
+nobody out, so a card leaves it out. A punch of a type not known here is kept with no kind, and
+its day reads as missing a punch, to be reviewed; `paycom.punch_type` logs the type. An answer
+in a shape it can't place fails the read (`paycom_api_unreadable`) rather than becoming a wrong
+card.
+
+Paycom allows each client ten calls a second and so many a day, for each function; the client
+(`rest::Client`) keeps to eight. A throttled request holds back all of them for as long as
+Paycom asks, up to a minute, and is given up (`provider_unavailable`) when it is asked for more
+or throttled five times over.
+
+It isn't offered in Production (`paycom_api_unavailable`) until those hours are proven against
 Paycom's own totals, and its card offers it only outside Production: the
 `compare_api_collection` probe collects the period last published through the API, with an SID
 and Token given to it, and counts how its cards differ from the publication's, printing each
-function's answer by its shape and never a record. In fixture mode the Token chooses how
+function's answer by its shape and never a record. For some of the employees it also reads the
+Punch Audit function, which a client switches on for the probe alone, and counts how many cards
+each of the times it gives a punch (`punchtime`, `rnd` and `effective`) makes with the hours
+published. In fixture mode the Token chooses how
 connecting goes (`connection/rest/fixture.rs`):
 `refused-token` is refused and `punch-history-off` finds that function off.
 

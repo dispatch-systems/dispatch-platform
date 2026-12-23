@@ -101,8 +101,10 @@ through Driver Match.
   publication or the hourly upkeep rebuilds them.
 - **Storage:** in the collectors' own databases, which it migrates: Paycom's (`paycom`) and
   Cortex's (`cortex`). Its settings are core's, in the DSP's own database.
-  A Paycom collection asks it for the employee a sync reads, for everyone known, and for the
-  newest pay period collected, which one read through Paycom's API counts its periods from.
+  A Paycom collection asks it for the employee a sync reads and for everyone known. One read
+  through Paycom's API also asks for the newest pay period collected, which it counts its
+  periods from, and for the roster last collected, when that was today, whose positions it
+  doesn't read again.
   A Cortex meal collection asks it for the scope's active publication, so
   finished routes are not read again. A route whose meal punches Cortex sent in a shape the
   meal rules can't read is kept in `meal_unreadable`, and its driver reads as
