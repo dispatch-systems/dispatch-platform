@@ -3,4 +3,5 @@
 # its place. The slots rules hold every widget to this list, custom ones too; adding a widget
 # adds its id.
 dvic.latest
+games.today
 timecard.late_das

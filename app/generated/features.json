@@ -983,7 +983,9 @@
       ],
       "integrations": [],
       "live": [],
-      "maintenance": [],
+      "maintenance": [
+        60
+      ],
       "on": [],
       "people": [],
       "routes": [
@@ -1006,10 +1008,18 @@
         "GET /api/dsp/games/slice/today",
         "POST /api/dsp/games/slice/cut",
         "GET /api/dsp/games/pin-city/today",
-        "POST /api/dsp/games/pin-city/pin"
+        "POST /api/dsp/games/pin-city/pin",
+        "GET /api/dsp/games/today",
+        "POST /api/dsp/games/ticket",
+        "POST /api/platform/games/ticket"
       ],
       "exposes": [],
-      "env": [],
+      "env": [
+        [
+          "GAMES_HUB_ORIGIN",
+          "GAMES_HUB_SECRET"
+        ]
+      ],
       "settings": []
     },
     "switch": "games",
@@ -1022,6 +1032,9 @@
         "games_categories_days",
         "games_categories_players",
         "games_categories_plays",
+        "games_hub_codes",
+        "games_hub_dsps",
+        "games_hub_members",
         "games_huey_days",
         "games_huey_players",
         "games_huey_plays",

@@ -1,0 +1,161 @@
+import type { Page } from '@playwright/test';
+import type { HubToday } from '../../api/generated/HubToday.js';
+import {
+  test as base,
+  expect,
+  expectEverySize,
+  login,
+  openDsp,
+  placeWidgets,
+} from '../../../../core/shell/tests/support/fixtures.js';
+import { hubEnv, standIn } from '../support/hub.js';
+
+// A server with a hub, which is a small stand-in for its page that speaks the contract.
+const test = base.extend<{ hub: Awaited<ReturnType<typeof standIn>> }>({
+  hub: async ({}, use) => {
+    const hub = await standIn();
+    try {
+      await use(hub);
+    } finally {
+      await hub.close();
+    }
+  },
+  dispatchOptions: async ({ hub }, use) => use({ env: hubEnv(hub.origin) }),
+});
+
+const shown = (page: Page) => page.frameLocator('iframe[title="Games"]');
+const heading = (page: Page) => shown(page).getByRole('heading', { level: 1 });
+const press = (page: Page, name: string) => shown(page).getByRole('button', { name }).click();
+
+test('the Games page is the hub, which refreshing, Back and links keep where it is', async ({
+  page,
+  hub,
+}) => {
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Games', exact: true }).click();
+  await expect(heading(page)).toHaveText('/');
+  await expect(page.getByRole('heading', { name: 'Daily' })).toHaveCount(0);
+  await expect(page).toHaveURL(/\/games$/);
+
+  // It fills the page to the window's edges, beside the sidebar.
+  const frame = (await page.locator('iframe[title="Games"]').boundingBox())!;
+  const sidebar = (await page.locator('.desktop-sidebar').boundingBox())!;
+  const window = page.viewportSize()!;
+  expect([frame.x, frame.x + frame.width, frame.y + frame.height]).toEqual([
+    sidebar.x + sidebar.width,
+    window.width,
+    window.height,
+  ]);
+
+  // The hub is asked for a ticket's sake only when it says it needs one.
+  await expect(shown(page).locator('#who')).toHaveText('null');
+  await expect(shown(page).locator('#tickets')).toBeEmpty();
+  await press(page, 'Sign in');
+  await expect(shown(page).locator('#tickets')).toHaveText('admin;');
+
+  await press(page, 'Leaderboards');
+  await expect(page).toHaveURL(/\/games\?at=%2Fboards$/);
+  await press(page, 'Wordy');
+  await expect(page).toHaveURL(/\/games\?at=%2Fwordy$/);
+  await expect(page.locator('iframe[title="Games"]')).toBeFocused();
+  await page.goBack();
+  await expect(heading(page)).toHaveText('/boards');
+  await expect(page).toHaveURL(/\/games\?at=%2Fboards$/);
+  // All of it in the one page the hub opened with.
+  expect(hub.opened).toEqual(['/']);
+
+  await page.reload();
+  await expect(heading(page)).toHaveText('/boards');
+
+  // The sidebar's link goes to the hub's first page, and Back to where it was.
+  await page.getByRole('link', { name: 'Games', exact: true }).click();
+  await expect(heading(page)).toHaveText('/');
+  await expect(page).toHaveURL(/\/games$/);
+  await page.goBack();
+  await expect(heading(page)).toHaveText('/boards');
+
+  // Away to another page and back.
+  await page.getByRole('link', { name: 'Home Page', exact: true }).click();
+  await expect(page.locator('iframe[title="Games"]')).toHaveCount(0);
+  await page.goBack();
+  await expect(heading(page)).toHaveText('/boards');
+  await expect(page).toHaveURL(/\/games\?at=%2Fboards$/);
+});
+
+test("the hub is in the dashboard's light or dark, and changes with it", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Games', exact: true }).click();
+  await expect(shown(page).locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(shown(page).locator('html')).toHaveAttribute('data-theme', 'light');
+});
+
+test("on a phone the dashboard's bar stays but while a game is open", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.goto(page.url().replace(/#.*/, (hash) => `${hash.replace(/[^/]*$/, 'games')}`));
+  const bar = page.locator('.topbar');
+  await expect(heading(page)).toHaveText('/');
+  await expect(bar).toBeVisible();
+  await press(page, 'Wordy');
+  await expect(bar).toBeHidden();
+  expect((await page.locator('iframe[title="Games"]').boundingBox())!).toEqual({
+    x: 0,
+    y: 0,
+    width: 390,
+    height: 844,
+  });
+  await press(page, 'Home');
+  await expect(bar).toBeVisible();
+});
+
+test("the platform owner's own sidebar has the hub's administration", async ({ page }) => {
+  await login(page);
+  await page.getByRole('link', { name: 'Games', exact: true }).click();
+  await expect(shown(page).locator('#who')).toHaveText('null');
+  await press(page, 'Sign in');
+  await expect(shown(page).locator('#tickets')).toHaveText('admin;');
+  await press(page, 'Leaderboards');
+  await expect(page).toHaveURL(/#games\?at=%2Fboards$/);
+});
+
+test("the Home widget shows the member's day and their DSP's place, and opens the Games page", async ({
+  page,
+  dispatch,
+}) => {
+  const owner = await dispatch.client();
+  const dsp = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
+  await placeWidgets(owner, dsp.id, [{ id: 'games.today', columns: 3, rows: 2 }]);
+  await login(page);
+  await openDsp(page, dsp.name);
+  const widget = page.getByRole('article', { name: 'Games' });
+  await expect(widget.getByRole('img')).toHaveCount(6);
+  await expect(widget.locator('[data-done="true"]')).toHaveCount(2);
+  await expect(widget.locator('footer')).toHaveText('NLL today3rd of 12');
+  await widget.getByRole('link').click();
+  await expect(heading(page)).toHaveText('/');
+  await expectEverySize(page, dsp.id, 'games.today', (grid) =>
+    expect(grid.locator('.widget:not(:has(.widget-count, .games-today-rings))')).toHaveCount(0),
+  );
+});
+
+test('a hub that answers nothing leaves the widget its header alone', async ({
+  page,
+  dispatch,
+}) => {
+  const owner = await dispatch.client();
+  const dsp = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
+  await placeWidgets(owner, dsp.id, [{ id: 'games.today', columns: 3, rows: 2 }]);
+  await page.route('**/api/dsp/games/today', (route) =>
+    route.fulfill({ json: { games: [], rank: null, of: 0 } satisfies HubToday }),
+  );
+  await login(page);
+  const answered = page.waitForResponse('**/api/dsp/games/today');
+  await openDsp(page, dsp.name);
+  await answered;
+  await expect(page.getByRole('article', { name: 'Games' })).toHaveText('Games');
+});

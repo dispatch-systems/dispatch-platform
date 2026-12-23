@@ -1,0 +1,74 @@
+/* Each game's cover in a circle, and round it a ring filled as far as the member's day in it has
+   gone: as large as they all fit in what the widget has left. */
+.games-today-rings {
+  --gap: 8px;
+  flex: 1;
+  min-height: 0;
+  container-type: size;
+  display: grid;
+  grid-template-columns: repeat(var(--across), auto);
+  gap: var(--gap);
+  place-content: center;
+}
+.games-today:not([data-columns='1']) .games-today-rings {
+  justify-content: space-between;
+}
+.games-today-ring {
+  --ring: var(--primary);
+  position: relative;
+  width: min(
+    (100cqw - (var(--across) - 1) * var(--gap)) / var(--across),
+    (100cqh - (var(--down) - 1) * var(--gap)) / var(--down),
+    132px
+  );
+  aspect-ratio: 1;
+  padding: 5px;
+  box-sizing: border-box;
+}
+.games-today-ring[data-done='true'] {
+  --ring: var(--success);
+}
+.games-today-ring::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(var(--ring) var(--played), var(--border) 0);
+  mask: radial-gradient(farthest-side, #0000 calc(100% - 3.5px), #000 calc(100% - 3px));
+}
+.games-today-ring img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+.games-today-ring svg {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  width: 34%;
+  height: 34%;
+  max-width: 26px;
+  max-height: 26px;
+  padding: 2px;
+  border-radius: 50%;
+  outline: 2px solid var(--card);
+  background: var(--success);
+  color: var(--card);
+}
+.games-today > footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12.5px;
+  color: var(--foreground);
+  white-space: nowrap;
+}
+.games-today > footer span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

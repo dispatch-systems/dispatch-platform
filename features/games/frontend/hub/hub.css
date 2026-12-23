@@ -1,0 +1,15 @@
+/* The hub's page is a site of its own, so it reaches every edge the app's bars leave. */
+.page-container:has(.games-hub) {
+  max-width: none;
+  padding: 0;
+}
+.games-hub {
+  display: block;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+}
+.games-hub[data-shown='false'] {
+  visibility: hidden;
+}
