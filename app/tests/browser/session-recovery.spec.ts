@@ -84,6 +84,30 @@ test('someone signed in opens a page of their DSP from the answers it came with,
   await expect.poll(() => asked.toSorted()).toEqual(first);
 });
 
+test('a DSP shown from its page is taken down when the server refuses to open it', async ({
+  page,
+}) => {
+  await login(page, demo.member);
+  await atHome(page);
+  let refuse = () => {};
+  await page.route('**/api/session/dsp', async (route) => {
+    await new Promise<void>((resolve) => (refuse = resolve));
+    await route.fulfill({ status: 403, json: { error: 'csrf_required' } });
+  });
+  // Its page alone can show it before the server answers.
+  await expect(async () => {
+    await page.reload();
+    await atHome(page);
+  }).toPass();
+  refuse();
+  const retry = page.getByRole('button', { name: 'Retry connection' });
+  await expect(retry).toBeVisible();
+  await expect(page.locator('html')).not.toHaveAttribute('data-app-ready');
+  await page.unroute('**/api/session/dsp');
+  await retry.click();
+  await atHome(page);
+});
+
 test('an idle dashboard renews an expired presence view once and signs out when its session expires', async ({
   page,
   dispatch,

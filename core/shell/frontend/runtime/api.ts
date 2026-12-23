@@ -156,25 +156,14 @@ async function request<T>(
   signal: AbortSignal | undefined,
   priority: 'auto' | 'high' | 'low',
 ): Promise<T> {
-  const first = firstAnswer(url, body, view);
-  if (first === undefined) {
-    if (body !== undefined) forgetFirstAnswers();
-    return send<T>(url, body, signal, priority);
-  }
-  // The page holds what opening its DSP answers, which is still opened, with nobody waiting on it.
-  if (body !== undefined) void send(url, body, signal, 'low').catch(() => undefined);
   const method = body === undefined ? 'GET' : 'POST';
-  return (await parseApiResponse(url, method, first, replyContext)) as T;
-}
-async function send<T>(
-  url: string,
-  body: unknown,
-  signal: AbortSignal | undefined,
-  priority: 'auto' | 'high' | 'low',
-): Promise<T> {
-  const method = body === undefined ? 'GET' : 'POST';
+  const requestCsrf = csrf;
   const requestView = view;
   const requestContext = replyContext;
+  const first = body === undefined ? firstAnswer(url, view) : undefined;
+  if (first !== undefined) return (await parseApiResponse(url, method, first, requestContext)) as T;
+  // Opening a DSP changes nothing the page answers, which is for its own view alone.
+  if (body !== undefined && url !== '/api/session/dsp') forgetFirstAnswers();
   const finish = body === undefined ? undefined : beginBrowserWrite();
   try {
     const response = await fetch(url, {
@@ -204,7 +193,8 @@ async function send<T>(
       message?: string;
     };
     if (!response.ok) {
-      recoverAccess(url, response.status, value.error);
+      // One session's refusal says nothing of whoever signed in since.
+      if (requestCsrf === csrf) recoverAccess(url, response.status, value.error);
       throw responseError(
         response.status,
         value.error,

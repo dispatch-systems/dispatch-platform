@@ -16,22 +16,17 @@ const element = typeof document === 'undefined' ? null : document.getElementById
 element?.remove();
 let answers = (element ? JSON.parse(element.textContent) : {}) as Answers;
 const { token, dsp } = (answers[VIEW] ?? {}) as { token?: string; dsp?: { id: string } };
-const dspId = dsp?.id;
 
-/** The page's own answer to a request, posting `body` when there's one, made in `view`: none when
- * it has none, or not to that. */
-export function firstAnswer(url: string, body?: unknown, view = ''): unknown {
+/** The page's own answer to a read made in `view`: none when it has none, or not to that. */
+export function firstAnswer(url: string, view = ''): unknown {
   if (performance.now() > OPENING_MS) forgetFirstAnswers();
+  if (url.startsWith(VIEWED) && view !== token) return undefined;
   const answer = answers[url];
-  if (answer === undefined) return undefined;
-  const asked =
-    url === VIEW
-      ? JSON.stringify(body) === JSON.stringify({ dspId })
-      : body === undefined && (!url.startsWith(VIEWED) || view === token);
-  if (!asked) return undefined;
   delete answers[url];
   return answer;
 }
+/** The view of the DSP `id` the page came with, to show while the server opens it. */
+export const firstView = (id: string) => (id === dsp?.id ? firstAnswer(VIEW) : undefined);
 /** Lets go of those left, as something they answer may change, or whoever they're for left. */
 export function forgetFirstAnswers() {
   answers = {};

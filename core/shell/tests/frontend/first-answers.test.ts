@@ -31,24 +31,18 @@ async function opened(t: test.TestContext, answers: unknown = ANSWERS) {
 
 test("each of the page's answers is given once, and only to what it answers", async (t) => {
   t.mock.method(performance, 'now', () => 500);
-  const { firstAnswer } = await opened(t);
+  const { firstAnswer, firstView } = await opened(t);
   assert.deepEqual(firstAnswer('/api/site'), ANSWERS['/api/site']);
   assert.equal(firstAnswer('/api/site'), undefined);
   // Another DSP than the one it opened, then the one it did.
-  assert.equal(firstAnswer('/api/session/dsp', { dspId: 'dsp_b' }), undefined);
-  assert.deepEqual(
-    firstAnswer('/api/session/dsp', { dspId: 'dsp_a' }),
-    ANSWERS['/api/session/dsp'],
-  );
-  // A write, another view and none, then the view they were read in.
-  assert.equal(firstAnswer('/api/dsp/settings', { settings: [] }, 'fixture-view'), undefined);
-  assert.equal(firstAnswer('/api/dsp/settings', undefined, 'other-view'), undefined);
+  assert.equal(firstView('dsp_b'), undefined);
+  assert.deepEqual(firstView('dsp_a'), ANSWERS['/api/session/dsp']);
+  assert.equal(firstView('dsp_a'), undefined);
+  // Another view and none, then the view they were read in.
+  assert.equal(firstAnswer('/api/dsp/settings', 'other-view'), undefined);
   assert.equal(firstAnswer('/api/dsp/settings'), undefined);
-  assert.deepEqual(
-    firstAnswer('/api/dsp/settings', undefined, 'fixture-view'),
-    ANSWERS['/api/dsp/settings'],
-  );
-  assert.equal(firstAnswer('/api/dsp/people', undefined, 'fixture-view'), undefined);
+  assert.deepEqual(firstAnswer('/api/dsp/settings', 'fixture-view'), ANSWERS['/api/dsp/settings']);
+  assert.equal(firstAnswer('/api/dsp/people', 'fixture-view'), undefined);
 });
 
 test("the page's answers are let go of by a write, and once it has been open a while", async (t) => {
