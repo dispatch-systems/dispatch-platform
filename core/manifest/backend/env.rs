@@ -5,7 +5,8 @@ use crate::{Result, foundation::config::Config, manifest::Registry};
 impl Registry {
     /// Refuses a server with only part of a feature's group of variables set: a setup left
     /// half done is a mistake to fix before the server starts, not one to find later. The
-    /// log names the variables missing, never a value.
+    /// log names the variables missing, never a value. Refuses one naming an address its pages
+    /// load from that isn't one too (`page_sources`).
     pub fn check_env(&self, config: &Config) -> Result<()> {
         for feature in self.features {
             for group in feature.env {
@@ -24,7 +25,7 @@ impl Registry {
                 }
             }
         }
-        Ok(())
+        self.check_page_sources(config)
     }
 }
 

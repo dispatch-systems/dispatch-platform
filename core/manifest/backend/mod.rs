@@ -41,7 +41,7 @@ pub use keeping::{
     Keeper, MAX_QUEUE_CAPACITY, MIN_QUEUE_CAPACITY, ScheduleAlias, Schedules, schedules,
 };
 pub use live_readers::{Counts, LiveReader, Reads, Schedule};
-pub use page_sources::{Loads, PageSource, page_source};
+pub use page_sources::{Loads, Origin, PageSource, page_source, page_source_set_by};
 pub use permissions::{DefaultRole, Permission, perm};
 pub use preferences::{Preference, PreferenceValue, preference};
 pub use settings::{
@@ -255,8 +255,8 @@ pub struct Feature {
     /// What it lets go of as a DSP is deleted: what the DSP connected through it, its rows
     /// outside the DSP's folder and what it holds of the DSP in memory.
     pub deleting: Deleting,
-    /// The outside addresses its pages show images from or call, which the dashboard's
-    /// Content-Security-Policy allows beside its own.
+    /// The outside addresses its pages show images from, call or show in a frame, which the
+    /// dashboard's Content-Security-Policy allows beside its own.
     pub page_sources: &'static [PageSource],
     /// What each member arranges for themselves in a DSP, kept as they left it, as what their
     /// Home page shows (`preferences::Preference`).

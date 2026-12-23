@@ -8,7 +8,7 @@ use dispatch_core::{
     db::{Db, migrations::add_column},
     ensure,
     foundation::{config::Config, crypto},
-    manifest::Loads,
+    manifest::{Loads, Origin},
 };
 use serde_json::{Value, json};
 
@@ -79,7 +79,7 @@ pub fn checked(gif: MessageGif, fixture: bool) -> Result<MessageGif> {
             .page_sources
             .iter()
             .filter(|source| source.loads == Loads::Images)
-            .any(|source| url.starts_with(&format!("{}/", source.origin)))
+            .any(|source| matches!(source.origin, Origin::Fixed(origin) if url.starts_with(&format!("{origin}/"))))
     };
     ensure(
         named(&gif.slug, 200)
