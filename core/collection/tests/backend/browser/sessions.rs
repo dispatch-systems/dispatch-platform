@@ -1,9 +1,11 @@
 //! A live reader's browsers close as it stops reading, each on its own: one whose worker is
 //! busy, as while its browser still starts, is closed to its hook at once and holds up no other
-//! DSP's close. A job reading with a saved session that finds no browser free for a page lets
-//! its session go, and one that lost its authority as a page was needed starts no browser.
+//! DSP's close. A browser's place is another's once it closes, or waits on a person. A job
+//! reading with a saved session waits for the next place when it needs a page, and one that lost
+//! its authority as a page was needed starts no browser.
 use super::*;
 use crate::testing;
+use futures_util::FutureExt;
 
 const READER: &str = "probe.routes";
 
@@ -35,10 +37,11 @@ pub(super) fn registered(
         profile: std::path::PathBuf::new(),
         process_id: std::sync::atomic::AtomicU32::new(0),
         observed_pss: std::sync::atomic::AtomicU64::new(0),
+        place: Mutex::default(),
         browser_exited: std::sync::atomic::AtomicBool::new(false),
         status: AtomicU8::new(1),
         worker: AsyncMutex::new(None),
-        commands: tokio::sync::Semaphore::new(32),
+        commands: Semaphore::new(32),
         cancel,
         browserless: AtomicBool::new(browserless),
         saved: Mutex::new(None),
@@ -79,25 +82,75 @@ async fn a_readers_browser_still_starting_holds_up_no_other_dsps_close() {
 }
 
 #[tokio::test]
-async fn a_saved_sessions_job_finding_no_browser_free_for_a_page_lets_its_session_go() {
+async fn a_job_needing_a_page_has_the_next_browsers_place() {
     testing::install(&[], &[]);
     let (_root, store) = testing::store();
     let state = State::new(store.config.clone()).unwrap();
-    // Other DSPs' jobs hold every browser the server runs.
-    for n in 0..state.config.browser_capacity {
-        registered(&state, &format!("dsp_busy_{n}"), None, false);
-    }
+    // Other DSPs' browsers hold every place the server has.
+    let mut busy: Vec<_> = (0..state.config.browser_capacity)
+        .map(|_| state.browsers.place().unwrap())
+        .collect();
     let job = registered(&state, "dsp_saved", None, true);
     job.became(SavedSession::Browserless);
     let authority = ProviderAuthority::Job {
         id: "job_saved".into(),
         owner: "worker".into(),
     };
-    let refused = state.browser_for(&job, &authority).await.unwrap_err();
-    // The job goes back to wait for a browser: its next start finds no session left busy.
-    assert!(state.browsers.get_for("dsp_saved", job.provider).is_none());
-    assert!(job.closed());
-    assert_eq!(refused.code, "browser_capacity_busy");
+    let mut page = Box::pin(state.browser_for(&job, &authority));
+    assert!(page.as_mut().now_or_never().is_none());
+    busy.pop();
+    // The place is the waiting job's, though another asks before it goes on.
+    let newcomer = state.browsers.place().unwrap_err();
+    assert_eq!(newcomer.code, "browser_capacity_busy");
+    let refused = page.await.unwrap_err();
+    assert_ne!(refused.code, "browser_capacity_busy");
+}
+
+/// A driver whose sign-in asks for a code, and is ready once it is given one.
+struct AsksForACode;
+impl Driver for AsksForACode {
+    fn request(&mut self, command: Value) -> Pending<'_, Value> {
+        let answer = if s(&command, "action") == "start" {
+            "challenge"
+        } else {
+            "ready"
+        };
+        Box::pin(async move { Ok(json!({"type": answer})) })
+    }
+    fn collect<'a>(&'a mut self, _: &'a Run<'a>) -> Pending<'a, Collected> {
+        Box::pin(async { Err(Error::new("operation_failed", 500)) })
+    }
+    fn browser(&self) -> Option<&browseros::Session> {
+        None
+    }
+}
+
+#[tokio::test]
+async fn a_browser_waiting_on_a_person_or_closed_leaves_its_place_to_another() {
+    testing::install(&[], &[]);
+    let (_root, store, dsp) = testing::bootstrapped();
+    let state = State::new(store.config.clone()).unwrap();
+    let session = registered(&state, &dsp, None, false);
+    session.hold_place(Some(state.browsers.place().unwrap()));
+    *session.worker.lock().await = Some(Box::new(AsksForACode));
+    let whole = state.config.browser_capacity;
+    assert_eq!(state.browsers.places(), whole - 1);
+    let member = ProviderAuthority::Reader {
+        reader: READER,
+        feature: "stand_in",
+    };
+    let ask = async |action: &str| {
+        let command = json!({"action": action});
+        let types = ["ready", "challenge"];
+        let asked = session.request_guarded(command, &types, 5, &state, &member);
+        asked.await.unwrap()
+    };
+    ask("start").await;
+    assert_eq!(state.browsers.places(), whole);
+    ask("verify").await;
+    assert_eq!(state.browsers.places(), whole - 1);
+    session.browser_exited();
+    assert_eq!(state.browsers.places(), whole);
 }
 
 /// A driver reading with a saved session whose collection needs a page.
