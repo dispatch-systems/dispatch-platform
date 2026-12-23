@@ -7,7 +7,7 @@ use dispatch_core::{
 };
 use dispatch_cortex::{
     discovery::Scope,
-    performance::{StoredRead, shrunk, text},
+    performance::{StoredRead, confirmed, shrunk, text},
     weekly_scorecard::{Capture, DATASETS, Dataset, Request},
 };
 use rusqlite::params;
@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 pub const ADAPTER_VERSION: i64 = 1;
 
 /// Whether `capture` is held back rather than published: it lost rows the week's active
-/// publication read, and no read held since confirms that (`shrunk`). A dispute that settles
-/// is confirmed so.
+/// publication read, and no read held since confirms that. A dispute that settles is
+/// confirmed so.
 fn held(db: &DspLease<'_>, capture: &Capture) -> Result<bool> {
     let Some(active) = db.one(
         "SELECT id,collected_at FROM weekly_scorecard_publications \
@@ -39,6 +39,12 @@ fn held(db: &DspLease<'_>, capture: &Capture) -> Result<bool> {
                 .collect(),
         })
     };
+    let captured =
+        (capture.datasets.iter()).map(|captured| (captured.id.as_str(), captured.rows.len()));
+    let shrunk = shrunk(&read(&active)?, captured);
+    if shrunk.is_empty() {
+        return Ok(false);
+    }
     let earlier = db
         .all(
             "SELECT id,collected_at FROM weekly_scorecard_publications \
@@ -53,10 +59,7 @@ fn held(db: &DspLease<'_>, capture: &Capture) -> Result<bool> {
         .iter()
         .map(read)
         .collect::<Result<Vec<_>>>()?;
-    let captured =
-        (capture.datasets.iter()).map(|captured| (captured.id.as_str(), captured.rows.len()));
-    let shrunk = shrunk(&read(&active)?, captured, &earlier, now());
-    if shrunk.is_empty() {
+    if confirmed(&shrunk, &earlier, now()) {
         return Ok(false);
     }
     dispatch_core::foundation::observability::event(

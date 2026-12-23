@@ -23,20 +23,14 @@ pub struct Shrunk<'a> {
     pub published: i64,
 }
 
-/// The datasets to hold a read for rather than publish it; none when it publishes. `captured`
-/// is each dataset's rows as just read, and `held` the reads held since `published`.
-///
-/// A dataset answers with fewer rows than were published while Cortex republishes them, so
-/// the read is held unless one held at least half an hour before `now`, or twelve hours for a
-/// dataset gone empty, saw the same counts for those datasets. A drop seen twice that far
-/// apart is what Amazon now has.
+/// The datasets that answered with fewer rows than were published, as they do while Cortex
+/// republishes them; `captured` is each dataset's rows as just read. A read with any is held
+/// rather than published, until `confirmed`.
 pub fn shrunk<'a>(
     published: &StoredRead,
     captured: impl Iterator<Item = (&'a str, usize)>,
-    held: &[StoredRead],
-    now: i64,
 ) -> Vec<Shrunk<'a>> {
-    let shrunk: Vec<Shrunk<'a>> = captured
+    captured
         .filter_map(|(dataset, rows)| {
             let (rows, published) = (rows as i64, *published.rows.get(dataset)?);
             (rows < published).then_some(Shrunk {
@@ -45,16 +39,21 @@ pub fn shrunk<'a>(
                 published,
             })
         })
-        .collect();
+        .collect()
+}
+
+/// Whether `held`, the reads held since the published one, confirm what shrank: one at least
+/// half an hour before `now`, or twelve hours for a dataset gone empty, saw the same counts
+/// for those datasets. A drop seen twice that far apart is what Amazon now has.
+pub fn confirmed(shrunk: &[Shrunk<'_>], held: &[StoredRead], now: i64) -> bool {
     let wait = if shrunk.iter().any(|dataset| dataset.rows == 0) {
         CONFIRM_EMPTY_AFTER_MS
     } else {
         CONFIRM_AFTER_MS
     };
-    let confirmed_by = at(now - wait);
-    let confirmed = held.iter().any(|read| {
-        read.collected_at <= confirmed_by
+    let by = at(now - wait);
+    held.iter().any(|read| {
+        read.collected_at <= by
             && (shrunk.iter()).all(|dataset| read.rows.get(dataset.dataset) == Some(&dataset.rows))
-    });
-    if confirmed { Vec::new() } else { shrunk }
+    })
 }

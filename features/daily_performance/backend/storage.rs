@@ -13,7 +13,7 @@ use dispatch_core::{
 use dispatch_cortex::{
     daily_performance::{Capture, Collection, DATASETS, Days, MAX_DATES, Request},
     discovery::Scope,
-    performance::{StoredRead, shrunk, text},
+    performance::{StoredRead, confirmed, shrunk, text},
 };
 use jiff::ToSpan;
 use rusqlite::params;
@@ -91,7 +91,7 @@ pub(crate) fn flag(value: &Value) -> Option<i64> {
     }
 }
 /// Whether `capture`, a finished day, is held back rather than published: it lost rows the
-/// day's active publication holds, and no read held since confirms that (`shrunk`).
+/// day's active publication holds, and no read held since confirms that.
 fn held(data: &DspLease<'_>, capture: &Capture, today: jiff::civil::Date) -> Result<bool> {
     if capture.date >= today.to_string() {
         return Ok(false);
@@ -115,6 +115,12 @@ fn held(data: &DspLease<'_>, capture: &Capture, today: jiff::civil::Date) -> Res
                 .collect(),
         })
     };
+    let captured = (DATASETS.iter().zip(&capture.datasets))
+        .map(|(dataset, captured)| (dataset.table, captured.rows.len()));
+    let shrunk = shrunk(&read(&active)?, captured);
+    if shrunk.is_empty() {
+        return Ok(false);
+    }
     let earlier = data
         .all(
             "SELECT id,collected_at FROM daily_publications WHERE station=? AND date=? AND active=0 \
@@ -124,10 +130,7 @@ fn held(data: &DspLease<'_>, capture: &Capture, today: jiff::civil::Date) -> Res
         .iter()
         .map(read)
         .collect::<Result<Vec<_>>>()?;
-    let captured = (DATASETS.iter().zip(&capture.datasets))
-        .map(|(dataset, captured)| (dataset.table, captured.rows.len()));
-    let shrunk = shrunk(&read(&active)?, captured, &earlier, now());
-    if shrunk.is_empty() {
+    if confirmed(&shrunk, &earlier, now()) {
         return Ok(false);
     }
     dispatch_core::foundation::observability::event(
