@@ -8,8 +8,12 @@
 //! names the itineraries that hold each package in `package_days`, and its reads take those
 //! tasks from the stored response (`reads::stored_tasks`). Its undelivered and removed tasks
 //! are rows, which what other features read of a day's drivers is made of.
+mod changes;
+
+pub(super) use changes::Changes;
+
 use super::{
-    rows::TaskRow,
+    rows::{StopRow, TaskRow},
     shaping::{PreparedItinerary, flag, integer, list_text, number, stamp, text},
     staging::Staged,
     work_phones::Stored,
@@ -19,17 +23,27 @@ use dispatch_core::{
     db::{Db, s},
     ensure,
 };
-use rusqlite::params;
 use rusqlite::types::Value as SqlValue;
+use rusqlite::{ToSql, params};
 use serde_json::{Value, json};
 
 /// How rows are written: added under a publication being staged; or kept in place in the one
 /// publication live route data holds, where a row new to the read is inserted, one that changed
-/// is updated, and one unchanged is left unwritten.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Writes {
+/// is updated, and one unchanged is left unwritten: each asked as it's written, but for the stops,
+/// tasks and addresses `Changes` found unchanged ahead of it.
+#[derive(Clone, Copy)]
+pub(super) enum Writes<'a> {
     Staged,
-    InPlace,
+    InPlace(Option<&'a Changes>),
+}
+impl<'a> Writes<'a> {
+    /// What was found ahead of the rows it changes.
+    fn changes(self) -> Option<&'a Changes> {
+        match self {
+            Writes::Staged => None,
+            Writes::InPlace(changes) => changes,
+        }
+    }
 }
 
 /// Makes a staged day its scope's read, in one transaction, if it was collected later than
@@ -254,7 +268,7 @@ fn list(items: impl IntoIterator<Item = String>) -> String {
 fn statement(write: Writes, insert: &str, table: &str, key: &[&str], columns: &[&str]) -> String {
     let all = columns.join(",");
     let values = vec!["?"; columns.len()].join(",");
-    if write == Writes::Staged {
+    if matches!(write, Writes::Staged) {
         return format!("{insert} INTO {table}({all}) VALUES ({values})");
     }
     let rest: Vec<&str> = columns
@@ -327,7 +341,7 @@ pub(super) fn shared_row(
         Writes::Staged => std::iter::once(publication.to_owned().into())
             .chain(sent)
             .collect(),
-        Writes::InPlace => (sent.into_iter())
+        Writes::InPlace(_) => (sent.into_iter())
             .chain([day.to_owned().into(), day.to_owned().into()])
             .collect(),
     };
@@ -450,6 +464,89 @@ pub(super) fn write_raw(
         body
     ])?)
 }
+/// A stop's row under `publication`, its values as `STOP_COLUMNS` has them, for `run`.
+fn stop_row<T>(
+    publication: &str,
+    day: &str,
+    itinerary: &PreparedItinerary,
+    stop: &StopRow,
+    run: impl FnOnce(&[&dyn ToSql]) -> T,
+) -> T {
+    run(params![
+        publication,
+        day,
+        itinerary.id,
+        stop.id,
+        stop.sequence,
+        stop.address_id,
+        stop.stop_type,
+        stop.route_code,
+        stop.planned_start_at,
+        stop.planned_end_at,
+        stop.expected_start_at,
+        stop.actual_start_at,
+        stop.flags.to_string()
+    ])
+}
+/// A task's row under `publication`, with whether it's active, its values as `TASK_COLUMNS` has
+/// them, for `run`.
+fn task_row<T>(
+    publication: &str,
+    day: &str,
+    itinerary: &PreparedItinerary,
+    (task, active): (&TaskRow, i64),
+    run: impl FnOnce(&[&dyn ToSql]) -> T,
+) -> T {
+    run(params![
+        publication,
+        day,
+        itinerary.id,
+        task.stop_id,
+        task.id,
+        itinerary.transporter_id,
+        task.tracking_id,
+        task.order_id,
+        task.task_type,
+        task.task_state,
+        task.state_context,
+        task.execution_status,
+        task.address_id,
+        task.window_start_at,
+        task.window_end_at,
+        task.executed_at,
+        task.latitude,
+        task.longitude,
+        task.box_type,
+        task.weight,
+        task.weight_unit,
+        task.length,
+        task.width,
+        task.height,
+        task.volume_unit,
+        task.time_windowed,
+        task.high_value,
+        task.customer_return,
+        task.address_type,
+        task.events.to_string(),
+        active
+    ])
+}
+/// An address's ID and what a read sends of it, as `ADDRESS_COLUMNS` has it, if it has an ID.
+fn address_row(address: &Value) -> Option<(String, Vec<SqlValue>)> {
+    let id = text(&address["addressId"])?;
+    let sent = vec![
+        id.clone().into(),
+        text(&address["address1"]).into(),
+        text(&address["address2"]).into(),
+        text(&address["address3"]).into(),
+        text(&address["city"]).into(),
+        text(&address["state"]).into(),
+        text(&address["postalCode"]).into(),
+        number(&address["geocode"]["latitude"]).into(),
+        number(&address["geocode"]["longitude"]).into(),
+    ];
+    Some((id, sent))
+}
 /// One shaped itinerary's rows under `publication`, inside the caller's transaction: what it sends
 /// of the drivers and addresses the days share is written apart (`write_shared`). Answers the rows
 /// written. Its compressed response is stored beside them by staging, and kept by a reprocess.
@@ -478,8 +575,9 @@ pub(super) fn write_itinerary(
             "INSERT OR IGNORE INTO package_days(tracking_id,publication_id,itinerary_id) \
              VALUES (?,?,?)",
         )?),
-        Writes::InPlace => None,
+        Writes::InPlace(_) => None,
     };
+    let changed = write.changes().and_then(|c| c.of(&itinerary.id));
     let mut columns = vec!["publication_id", "day", "itinerary_id"];
     columns.extend(itinerary.columns.iter().map(|(c, _)| c.as_str()));
     let mut bound: Vec<Value> = vec![json!(publication), json!(day), json!(itinerary.id)];
@@ -487,21 +585,9 @@ pub(super) fn write_itinerary(
     let mut written = prepare("INSERT", "itineraries", ITINERARY_KEY, &columns)?
         .execute(rusqlite::params_from_iter(bound.iter().map(sql_value)))?;
     for stop in &itinerary.stops {
-        written += write_stop.execute(params![
-            publication,
-            day,
-            itinerary.id,
-            stop.id,
-            stop.sequence,
-            stop.address_id,
-            stop.stop_type,
-            stop.route_code,
-            stop.planned_start_at,
-            stop.planned_end_at,
-            stop.expected_start_at,
-            stop.actual_start_at,
-            stop.flags.to_string()
-        ])?;
+        if changed.is_none_or(|changed| changed.stops.contains(&stop.id)) {
+            written += stop_row(publication, day, itinerary, stop, |r| write_stop.execute(r))?;
+        }
     }
     for (task, active) in tasks(itinerary) {
         if let Some(name_package) = &mut name_package
@@ -512,39 +598,10 @@ pub(super) fn write_itinerary(
             }
             continue;
         }
-        written += write_task.execute(params![
-            publication,
-            day,
-            itinerary.id,
-            task.stop_id,
-            task.id,
-            itinerary.transporter_id,
-            task.tracking_id,
-            task.order_id,
-            task.task_type,
-            task.task_state,
-            task.state_context,
-            task.execution_status,
-            task.address_id,
-            task.window_start_at,
-            task.window_end_at,
-            task.executed_at,
-            task.latitude,
-            task.longitude,
-            task.box_type,
-            task.weight,
-            task.weight_unit,
-            task.length,
-            task.width,
-            task.height,
-            task.volume_unit,
-            task.time_windowed,
-            task.high_value,
-            task.customer_return,
-            task.address_type,
-            task.events.to_string(),
-            active
-        ])?;
+        if changed.is_none_or(|changed| changed.tasks.contains(&task.id)) {
+            let row = (task, active);
+            written += task_row(publication, day, itinerary, row, |r| write_task.execute(r))?;
+        }
     }
     let d = &itinerary.day;
     written += write_day.execute(params![
@@ -629,27 +686,15 @@ pub(super) fn write_shared(
                  last_name,initials,work_phone,person_type,company_id) VALUES (?,?,?,?,?,?,?,?)",
             )?,
         ),
-        Writes::InPlace => (
+        Writes::InPlace(_) => (
             connection.prepare_cached(&shared("addresses", "address_id", ADDRESS_COLUMNS))?,
             connection.prepare_cached(&shared("drivers", "transporter_id", DRIVER_COLUMNS))?,
         ),
     };
-    for address in &itinerary.addresses {
-        let Some(address_id) = text(&address["addressId"]) else {
-            continue;
-        };
-        let sent = vec![
-            address_id.into(),
-            text(&address["address1"]).into(),
-            text(&address["address2"]).into(),
-            text(&address["address3"]).into(),
-            text(&address["city"]).into(),
-            text(&address["state"]).into(),
-            text(&address["postalCode"]).into(),
-            number(&address["geocode"]["latitude"]).into(),
-            number(&address["geocode"]["longitude"]).into(),
-        ];
-        written += write_address.execute(shared_row(write, publication, day, sent))?;
+    for (id, sent) in itinerary.addresses.iter().filter_map(address_row) {
+        if (write.changes()).is_none_or(|changes| changes.addresses.contains(&id)) {
+            written += write_address.execute(shared_row(write, publication, day, sent))?;
+        }
     }
     if let Some(driver) = DriverWrite::itinerary(itinerary) {
         written += write_driver.execute(shared_row(write, publication, day, driver.sent()))?;
