@@ -18,6 +18,7 @@ export function credentials(nextCsrf: string, nextView = '', dsp?: ReplyContext[
   if (csrf && csrf !== nextCsrf) {
     clearNavigationState();
     clearDestinations();
+    forgetFirstAnswers();
   }
   // A view token is signed for its DSP at its revision: another DSP or code is another view.
   if (csrf !== nextCsrf || view !== nextView) dataCache.clear();
@@ -155,12 +156,25 @@ async function request<T>(
   signal: AbortSignal | undefined,
   priority: 'auto' | 'high' | 'low',
 ): Promise<T> {
+  const first = firstAnswer(url, body, view);
+  if (first === undefined) {
+    if (body !== undefined) forgetFirstAnswers();
+    return send<T>(url, body, signal, priority);
+  }
+  // The page holds what opening its DSP answers, which is still opened, with nobody waiting on it.
+  if (body !== undefined) void send(url, body, signal, 'low').catch(() => undefined);
+  const method = body === undefined ? 'GET' : 'POST';
+  return (await parseApiResponse(url, method, first, replyContext)) as T;
+}
+async function send<T>(
+  url: string,
+  body: unknown,
+  signal: AbortSignal | undefined,
+  priority: 'auto' | 'high' | 'low',
+): Promise<T> {
   const method = body === undefined ? 'GET' : 'POST';
   const requestView = view;
   const requestContext = replyContext;
-  const first = firstAnswer(url, body, view);
-  if (first !== undefined) return (await parseApiResponse(url, method, first, requestContext)) as T;
-  if (body !== undefined) forgetFirstAnswers();
   const finish = body === undefined ? undefined : beginBrowserWrite();
   try {
     const response = await fetch(url, {

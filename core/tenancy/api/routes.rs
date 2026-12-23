@@ -1,7 +1,10 @@
 //! Who is signed in, and which DSP they are looking at.
 use crate::{
-    Result,
-    accounts::api::types::{DspView, RoleSummary, SessionResponse},
+    Error, Result,
+    accounts::{
+        Context,
+        api::types::{DspView, RoleSummary, SessionResponse},
+    },
     db::Store,
     ensure,
     foundation::{
@@ -22,6 +25,7 @@ pub fn routes() -> Vec<Route> {
     vec![
         read("/api/site", Public, site),
         read("/api/session", Session, session),
+        read("/api/session/dsp", Session, dsp_here),
         // Its one write is the visit in the log, which no cached read uses.
         write("/api/session/dsp", Session, open_dsp).bookkeeping(),
     ]
@@ -94,7 +98,19 @@ fn session(db: &Store, user: &User, _: &Input) -> Result<Reply> {
     })
 }
 
-// Answers with the signed view token every DSP route then expects as a header.
+// The view of the DSP whose address this is, for the page served there to hold
+// (`server::http::first`). Nobody has opened it yet: the dashboard says so as it does, by
+// `open_dsp`, which alone logs the visit.
+fn dsp_here(db: &Store, user: &User, input: &Input) -> Result<Reply> {
+    let here = match &input.site {
+        Site::Dsp(code) => db.dsp_at(code)?,
+        _ => None,
+    };
+    let dsp = here.ok_or_else(|| Error::new("not_found", 404))?;
+    view(db, user, db.context(user, &dsp.id, roles::ACCESS)?)
+}
+
+// Opens a DSP for whoever goes to it, noting the visit.
 fn open_dsp(db: &Store, user: &User, input: &Input) -> Result<Reply> {
     let b = &input.body;
     let mut a = (**user).clone();
@@ -123,12 +139,17 @@ fn open_dsp(db: &Store, user: &User, input: &Input) -> Result<Reply> {
     if !crate::accounts::browser::read_only(&a) {
         db.audit_visit(c.actor(), c.dsp.id.as_str(), action, previewed)?;
     }
+    view(db, user, c)
+}
+
+// Answers with the signed view token every DSP route then expects as a header.
+fn view(db: &Store, user: &User, c: Context) -> Result<Reply> {
     let summary = |role: crate::accounts::api::types::Role| RoleSummary {
         id: role.id,
         name: role.name,
         owner: role.owner,
     };
-    let roles = if platform {
+    let roles = if user.user.platform_owner {
         Some(db.roles(&c.dsp.id)?.into_iter().map(summary).collect())
     } else {
         None

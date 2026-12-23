@@ -12,7 +12,9 @@ const ANSWERS = {
 let pages = 0;
 async function opened(t: test.TestContext, answers: unknown = ANSWERS) {
   const before = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  const element = answers ? { textContent: JSON.stringify(answers) } : null;
+  let element = answers
+    ? { textContent: JSON.stringify(answers), remove: () => (element = null) }
+    : null;
   Object.defineProperty(globalThis, 'document', {
     configurable: true,
     value: { getElementById: (id: string) => (id === 'first-answers' ? element : null) },
@@ -22,7 +24,9 @@ async function opened(t: test.TestContext, answers: unknown = ANSWERS) {
     else Reflect.deleteProperty(globalThis, 'document');
   });
   const page = `../../frontend/runtime/first-answers.js?page=${++pages}`;
-  return (await import(page)) as typeof import('../../frontend/runtime/first-answers.js');
+  const read = (await import(page)) as typeof import('../../frontend/runtime/first-answers.js');
+  assert.equal(element, null, 'the page keeps nothing of whoever opened it');
+  return read;
 }
 
 test("each of the page's answers is given once, and only to what it answers", async (t) => {

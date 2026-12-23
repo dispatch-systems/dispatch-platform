@@ -52,13 +52,21 @@ test("the dashboard's page answers what someone signed in asks first, as each ro
     return opened;
   };
 
+  /** How often the member is said to have opened their DSP. */
+  const visits = () =>
+    f.database('data/platform/accounts.sqlite', (db) =>
+      db
+        .prepare("SELECT count(*) opened FROM audit WHERE dsp_id=? AND action='dsp.view_opened'")
+        .get(dsp.id),
+    );
+  const [dsp] = member.session.dsps;
+
   const opened = await answered({ ...at, ...OPENING, cookie });
   assert.equal(opened.headers['cache-control'], 'no-store');
   assert.equal(opened.headers['content-type'], 'text/html; charset=utf-8');
   const plain = await page(at);
   assert.equal(opened.headers['content-security-policy'], plain.headers['content-security-policy']);
   const answers = held(opened.body)!;
-  const [dsp] = member.session.dsps;
   assert.deepEqual(answers['/api/site'], (await member.get('/api/site')).value);
   assert.deepEqual(answers['/api/session'], (await member.get('/api/session')).value);
   assert.equal(answers['/api/session/dsp'].dsp.id, dsp.id);
@@ -67,6 +75,24 @@ test("the dashboard's page answers what someone signed in asks first, as each ro
   const settings = await f.request('/api/dsp/settings', undefined, view);
   assert.equal(settings.status, 200);
   assert.deepEqual(answers['/api/dsp/settings'], settings.value);
+  // Nobody has opened the DSP until the dashboard says so.
+  assert.deepEqual({ ...visits() }, { opened: 0 });
+  assert.equal((await member.post('/api/session/dsp', { dspId: dsp.id })).status, 200);
+  assert.deepEqual({ ...visits() }, { opened: 1 });
+
+  // The log has each as a request of the member's, naming the page's.
+  const asked = f
+    .logs()
+    .split('\n')
+    .filter((line) => line.includes('"http.request"'))
+    .map((line) => JSON.parse(line).fields)
+    .filter(({ page }) => page === opened.headers['x-request-id']);
+  assert.deepEqual(asked.map(({ route }) => route).toSorted(), Object.keys(answers).toSorted());
+  for (const { route, status, method, actorId, dspId } of asked) {
+    assert.deepEqual([method, status], ['GET', 200], route);
+    assert.equal(actorId, route === '/api/site' ? null : member.session.user.id, route);
+    assert.equal(dspId, route === '/api/dsp/settings' ? dsp.id : null, route);
+  }
 
   // Nobody signed in, a session that isn't one, what a page asks for beside itself, and a page
   // asked for ahead of someone going there.

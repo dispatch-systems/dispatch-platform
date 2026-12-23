@@ -52,7 +52,7 @@ test('startup asks for the address and the session once each, before its scripts
   expect(asked).toHaveLength(2);
 });
 
-test('someone signed in opens a page of their DSP from the answers it came with, asking for none', async ({
+test('someone signed in opens a page of their DSP from the answers it came with, saying only that they did', async ({
   page,
 }) => {
   const first = ['/api/dsp/settings', '/api/session', '/api/session/dsp', '/api/site'];
@@ -74,8 +74,10 @@ test('someone signed in opens a page of their DSP from the answers it came with,
   // Those a busy server hasn't in time are asked for, so another try is given.
   await expect(async () => {
     await reopen();
-    expect(asked).toEqual([]);
+    expect(asked).toEqual(['/api/session/dsp']);
   }).toPass();
+  // Whoever signs in next in this same page finds nothing of them in it.
+  await expect(page.locator('#first-answers')).toHaveCount(0);
   // A page that came without them asks for each once.
   await askingFirst(page);
   await reopen();
@@ -103,12 +105,12 @@ test('an idle dashboard renews an expired presence view once and signs out when 
   await login(page, demo.member);
   await atHome(page);
   await expect.poll(() => accepted).toBeGreaterThan(0);
-  const first = opened;
+  await expect.poll(() => opened).toBe(1);
   dispatch.database('data/platform/accounts.sqlite', (db) =>
     db.prepare('UPDATE dsps SET revision=revision+1 WHERE id=?').run(dsp.id),
   );
   await page.clock.runFor(35_000);
-  await expect.poll(() => opened).toBe(first + 1);
+  await expect.poll(() => opened).toBe(2);
   await expect.poll(() => accepted).toBeGreaterThan(1);
   await page.clock.runFor(35_000);
   expect(refused).toBe(1);
