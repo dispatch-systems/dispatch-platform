@@ -282,10 +282,11 @@ impl Manager {
     /// DSPs' reading meanwhile, as those reading at once may each need one; any other is turned
     /// away with none free.
     async fn place_for(&self, authority: &ProviderAuthority) -> Result<OwnedSemaphorePermit> {
-        match authority {
-            ProviderAuthority::Reader { .. } => aside(self.next_place()).await,
-            _ => self.place(),
+        let place = self.place();
+        if place.is_err() && authority.reader().is_some() {
+            return aside(self.next_place()).await;
         }
+        place
     }
     pub async fn revoke(&self, id: &str) {
         for provider in Provider::all() {
@@ -906,9 +907,10 @@ impl State {
         }
         let browserless = direct.is_some() || fixture || saved.is_some();
         // Before its sign-in is leased, which others may need while it waits.
-        let place = match browserless {
-            true => None,
-            false => Some(self.browsers.place_for(&authority).await?),
+        let place = if browserless {
+            None
+        } else {
+            Some(self.browsers.place_for(&authority).await?)
         };
         let credential_lease = self
             .read({
