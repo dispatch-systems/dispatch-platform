@@ -1,7 +1,7 @@
 //! What Daily Performance exposes to every other feature and agent tool: `daily_metrics`, its
 //! drivers' days from the active publications of the DSP's station, as its days summary reads
 //! them (`dispatch_daily_performance_contract`).
-use super::storage::{flag, text};
+use super::storage::flag;
 use crate::DailyPerformanceStore;
 use dispatch_core::{
     Result,
@@ -9,6 +9,7 @@ use dispatch_core::{
     foundation::validate,
     manifest::people::Source,
 };
+use dispatch_cortex::performance::{number, text};
 use dispatch_daily_performance_contract::{
     Behaviors, Collected, Count, DailyMetrics, Day, Days, Feedback, Quality, Returned, Returns,
     Safety, SafetyEvent,
@@ -198,16 +199,6 @@ fn add(day: &mut Day, dataset: &str, fields: &Value, impact: Option<bool>) {
             assessed: dataset == "safety_events",
         }),
     }
-}
-
-/// A number, or one written as text; anything else is none.
-fn number(fields: &Value, key: &str) -> Option<f64> {
-    match &fields[key] {
-        Value::Number(value) => value.as_f64(),
-        Value::String(value) => value.trim().parse().ok(),
-        _ => None,
-    }
-    .filter(|value: &f64| value.is_finite())
 }
 
 /// Each of `keys` that counts more than nothing.

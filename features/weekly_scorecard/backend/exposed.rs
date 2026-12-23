@@ -1,17 +1,14 @@
 //! What Weekly Scorecard exposes to every other feature and agent tool: each driver's weekly
 //! scorecards and the packages they list, from the weeks its own reads show
 //! (`dispatch_weekly_scorecard_contract`).
-use super::{
-    keeper::weekly_scorecard_timezone,
-    publication::{flag, text},
-    storage::WeeklyScorecardStore,
-};
+use super::{keeper::weekly_scorecard_timezone, publication::flag, storage::WeeklyScorecardStore};
 use dispatch_core::{
     Result,
     db::{Store, s},
     foundation::{validate, weeks::week_days},
     manifest::people::Source,
 };
+use dispatch_cortex::performance::{number, text};
 use dispatch_weekly_scorecard_contract::{
     Collected, DriverScorecards, Metric, Package, PackageKind, Scorecard,
 };
@@ -266,14 +263,6 @@ fn overlapping(ids: &[String], from: &str, to: &str) -> Result<Vec<String>> {
         sunday += 1.weeks();
     }
     Ok(weeks)
-}
-/// A number Amazon writes as a number or as text.
-fn number(row: &Value, key: &str) -> Option<f64> {
-    match row.get(key)? {
-        Value::Number(value) => value.as_f64(),
-        Value::String(value) => value.trim().parse().ok().filter(|n: &f64| n.is_finite()),
-        _ => None,
-    }
 }
 /// The day a field starts with, when it's YYYY-MM-DD.
 fn day(value: &Value) -> Option<String> {

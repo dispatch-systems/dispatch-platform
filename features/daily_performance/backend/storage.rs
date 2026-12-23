@@ -5,7 +5,7 @@ use dispatch_core::{
     Error, Result,
     accounts::Asker,
     collection::registry::AddedStorage,
-    db::{Db, DspLease, FromRow, Kind, Row, Store, at, now, s},
+    db::{Db, DspLease, FromRow, Kind, Row, Store, at, n, now, s},
     ensure,
     foundation::crypto,
     server::cache::DataDomain,
@@ -13,6 +13,7 @@ use dispatch_core::{
 use dispatch_cortex::{
     daily_performance::{Capture, Collection, DATASETS, Days, MAX_DATES, Request},
     discovery::Scope,
+    performance::{StoredRead, confirmed, shrunk, text},
 };
 use jiff::ToSpan;
 use rusqlite::params;
@@ -76,13 +77,6 @@ pub(crate) fn requested_dates(request: &Value) -> Result<Vec<String>> {
     }
     serde_json::from_value(request["dates"].clone()).map_err(|_| Error::new("invalid_input", 400))
 }
-pub(crate) fn text(row: &Value, key: &str) -> Option<String> {
-    match row.get(key)? {
-        Value::String(value) if !value.is_empty() => Some(value.chars().take(256).collect()),
-        Value::Number(value) => Some(value.to_string()),
-        _ => None,
-    }
-}
 /// A yes or no, however Amazon writes it, as 1 or 0.
 pub(crate) fn flag(value: &Value) -> Option<i64> {
     match value {
@@ -96,16 +90,8 @@ pub(crate) fn flag(value: &Value) -> Option<i64> {
         _ => None,
     }
 }
-/// How long before a held read another must confirm what it saw; a dataset gone empty, as
-/// it reads while Cortex answers nothing, waits longer.
-const CONFIRM_AFTER_MS: i64 = 30 * 60_000;
-const CONFIRM_EMPTY_AFTER_MS: i64 = 12 * 3_600_000;
-
-/// Whether `capture`, a finished day, is held back rather than published: a dataset
-/// answered with fewer rows than the day's active publication holds, which is what Cortex
-/// answers while it republishes a day, and no read held at least half an hour before, or
-/// twelve hours for a dataset gone empty, saw the same counts for those datasets. A drop
-/// seen twice that far apart is what the day now is.
+/// Whether `capture`, a finished day, is held back rather than published: it lost rows the
+/// day's active publication holds, and no read held since confirms that.
 fn held(data: &DspLease<'_>, capture: &Capture, today: jiff::civil::Date) -> Result<bool> {
     if capture.date >= today.to_string() {
         return Ok(false);
@@ -117,61 +103,40 @@ fn held(data: &DspLease<'_>, capture: &Capture, today: jiff::civil::Date) -> Res
     else {
         return Ok(false);
     };
-    let counts = |publication: &str| -> Result<std::collections::HashMap<String, i64>> {
-        Ok(data
-            .all(
-                "SELECT dataset,row_count FROM daily_datasets WHERE publication_id=?",
-                [publication],
-            )?
-            .iter()
-            .map(|row| {
-                (
-                    s(row, "dataset").to_owned(),
-                    row["row_count"].as_i64().unwrap_or(0),
-                )
-            })
-            .collect())
+    let read = |publication: &Value| -> Result<StoredRead> {
+        let rows = data.all(
+            "SELECT dataset,row_count FROM daily_datasets WHERE publication_id=?",
+            [s(publication, "id")],
+        )?;
+        Ok(StoredRead {
+            collected_at: s(publication, "collected_at").to_owned(),
+            rows: (rows.iter())
+                .map(|row| (s(row, "dataset").to_owned(), n(row, "row_count")))
+                .collect(),
+        })
     };
-    let kept = counts(s(&active, "id"))?;
-    let dropped: Vec<(&str, i64)> = DATASETS
-        .iter()
-        .zip(&capture.datasets)
-        .map(|(dataset, captured)| (dataset.table, captured.rows.len() as i64))
-        .filter(|(table, rows)| kept.get(*table).is_some_and(|kept| rows < kept))
-        .collect();
-    if dropped.is_empty() {
+    let captured = (DATASETS.iter().zip(&capture.datasets))
+        .map(|(dataset, captured)| (dataset.table, captured.rows.len()));
+    let shrunk = shrunk(&read(&active)?, captured);
+    if shrunk.is_empty() {
         return Ok(false);
     }
-    let wait = if dropped.iter().any(|(_, rows)| *rows == 0) {
-        CONFIRM_EMPTY_AFTER_MS
-    } else {
-        CONFIRM_AFTER_MS
-    };
-    let earlier = data.all(
-        "SELECT id FROM daily_publications WHERE station=? AND date=? AND active=0 \
-         AND collected_at>? AND collected_at<=?",
-        params![
-            capture.station,
-            capture.date,
-            s(&active, "collected_at"),
-            at(now() - wait)
-        ],
-    )?;
-    for held in earlier {
-        let seen = counts(s(&held, "id"))?;
-        if dropped
-            .iter()
-            .all(|(table, rows)| seen.get(*table) == Some(rows))
-        {
-            return Ok(false);
-        }
+    let earlier = data
+        .all(
+            "SELECT id,collected_at FROM daily_publications WHERE station=? AND date=? AND active=0 \
+             AND collected_at>?",
+            params![capture.station, capture.date, s(&active, "collected_at")],
+        )?
+        .iter()
+        .map(read)
+        .collect::<Result<Vec<_>>>()?;
+    if confirmed(&shrunk, &earlier, now()) {
+        return Ok(false);
     }
     dispatch_core::foundation::observability::event(
         "info",
         "daily_performance.publication_held",
-        json!({"date": capture.date, "datasets": dropped.iter().map(|(table, rows)| {
-            json!({"dataset": table, "rows": rows, "published": kept.get(*table)})
-        }).collect::<Vec<_>>()}),
+        json!({"date": capture.date, "datasets": shrunk}),
     );
     Ok(true)
 }
