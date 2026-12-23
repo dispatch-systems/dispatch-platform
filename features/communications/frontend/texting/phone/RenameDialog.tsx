@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useAction } from '../../../../../core/shell/frontend/runtime/useAction.js';
-import { Modal, SaveChangesDialog } from '../../../../../core/shell/frontend/ui/index.js';
+import { useSaveChanges } from '../../../../../core/shell/frontend/runtime/useSaveChanges.js';
+import { Modal } from '../../../../../core/shell/frontend/ui/index.js';
 import type { LinePhones } from '../../../api/client.js';
 import type { PhoneRow } from '../../../api/index.js';
 
@@ -19,8 +20,6 @@ export function RenameDialog({
   onClose: (renamed: boolean) => void;
 }) {
   const [name, setName] = useState(phone.name);
-  const [confirming, setConfirming] = useState(false);
-  const changed = name.trim() !== phone.name;
   const rename = useAction(() => phones.rename(phone.id, name.trim()), {
     success: 'Phone renamed',
   });
@@ -28,19 +27,21 @@ export function RenameDialog({
   const renamed = useRef(false);
   const save = async () => {
     const saved = await rename.run();
-    if (saved) {
-      renamed.current = true;
-      onClose(true);
-    }
+    if (saved) renamed.current = true;
     return saved;
   };
-  const close = () => (changed ? setConfirming(true) : onClose(renamed.current));
+  const { leave, asking } = useSaveChanges({
+    dirty: name.trim() !== phone.name,
+    saveable: !rename.busy && Boolean(name.trim()),
+    save,
+  });
+  const close = () => leave(() => onClose(renamed.current));
   return (
     <Modal title="Rename phone" onClose={close}>
       <form
-        onSubmit={(event) => {
+        onSubmit={async (event) => {
           event.preventDefault();
-          void save();
+          if (await save()) onClose(true);
         }}
       >
         <label className="field">
@@ -61,14 +62,7 @@ export function RenameDialog({
           </button>
         </div>
       </form>
-      {confirming && (
-        <SaveChangesDialog
-          saveable={!rename.busy && Boolean(name.trim())}
-          discard={() => onClose(renamed.current)}
-          save={save}
-          stay={() => setConfirming(false)}
-        />
-      )}
+      {asking}
     </Modal>
   );
 }

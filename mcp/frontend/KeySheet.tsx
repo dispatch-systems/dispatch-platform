@@ -7,8 +7,9 @@ import type {
   AgentKeyRequest,
   AgentTool,
 } from '../api/index.js';
-import { Badge, Modal, SaveChangesDialog } from '../../core/shell/frontend/ui/index.js';
+import { Badge, Modal } from '../../core/shell/frontend/ui/index.js';
 import { useAction } from '../../core/shell/frontend/runtime/useAction.js';
+import { useSaveChanges } from '../../core/shell/frontend/runtime/useSaveChanges.js';
 import { createAgentKey, updateAgentKey } from '../api/client.js';
 import {
   blankKey,
@@ -61,7 +62,6 @@ export function KeySheet({
   const [form, setForm] = useState<AgentKeyRequest>(start);
   const [chosen, setExpiry] = useState<ExpiryChoice | 'keep'>(existing ? 'keep' : '90');
   const [date, setDate] = useState('');
-  const [confirming, setConfirming] = useState(false);
   const [revoking, setRevoking] = useState(false);
   const set = (change: Partial<AgentKeyRequest>) =>
     setForm((current) => ({ ...current, ...change }));
@@ -84,7 +84,6 @@ export function KeySheet({
     request.name.length > 0 &&
     (request.allDsps || request.dsps.length > 0) &&
     (expiry !== 'date' || (Boolean(date) && (!changing || date <= lastChangingDay())));
-  const leave = () => (dirty ? setConfirming(true) : close());
   const save = useAction(
     async () => {
       if (existing) {
@@ -94,12 +93,22 @@ export function KeySheet({
     },
     { success: existing ? (noun === 'app' ? 'App updated' : 'Key updated') : undefined },
   );
+  const { leave, asking } = useSaveChanges({
+    sentence: existing ? `This ${noun} has unsaved changes.` : 'This key hasn’t been created yet.',
+    dirty,
+    saveable: ready && !save.busy,
+    save: () => save.run(),
+  });
   const days = (choice: ExpiryChoice) =>
     ['7', '30', '90', '365'].includes(choice) ? ` · ${day(expiryOf(choice, ''))}` : '';
 
   const app = existing?.kind === 'app' ? existing : null;
   return (
-    <Modal variant="sheet" title={existing ? existing.name : 'New key'} onClose={leave}>
+    <Modal
+      variant="sheet"
+      title={existing ? existing.name : 'New key'}
+      onClose={() => leave(close)}
+    >
       <form
         className="agents-form agents-sheet"
         onSubmit={(event) => {
@@ -197,7 +206,7 @@ export function KeySheet({
           </div>
         ) : (
           <div className="form-actions">
-            <button type="button" onClick={leave}>
+            <button type="button" onClick={() => leave(close)}>
               Cancel
             </button>
             <button className="primary" disabled={!ready || save.busy}>
@@ -206,16 +215,7 @@ export function KeySheet({
           </div>
         )}
       </form>
-      {confirming && (
-        <SaveChangesDialog
-          saveable={ready && !save.busy}
-          discard={close}
-          save={save.run}
-          stay={() => setConfirming(false)}
-        >
-          {existing ? `This ${noun} has unsaved changes.` : 'This key hasn’t been created yet.'}
-        </SaveChangesDialog>
-      )}
+      {asking}
       {revoking && existing && (
         <RevokeDialog
           agentKey={existing}

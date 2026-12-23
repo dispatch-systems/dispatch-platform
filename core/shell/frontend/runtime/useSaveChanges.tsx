@@ -1,0 +1,56 @@
+import { useState } from 'react';
+import { SaveChangesDialog } from '../ui/SaveChangesDialog.js';
+import type { Leave } from './leave.js';
+
+/** An editor's unsaved changes, as `useSaveChanges` asks about them. */
+export type Changes = {
+  /** The sentence the question shows, where it shows one: "This role has unsaved changes." */
+  sentence?: string;
+  /** Whether there are any. */
+  dirty: boolean;
+  /** Whether Save may be chosen: they may be saved as they are. */
+  saveable: boolean;
+  /** Saves them; whether leaving then goes on, as it doesn't where the save failed. */
+  save: () => Promise<boolean>;
+};
+
+/**
+ * An editor's unsaved changes, kept until the member saves or discards them, as the editor's own
+ * controls leave it through `leave`. With none, it goes on at once; with some, `asking`, drawn
+ * while it asks, has the member Save or Discard them first. Discard goes on, and so does Save
+ * once `save` lets it. An editor the page asks before it moves on uses `useUnsavedEdits`.
+ */
+export function useSaveChanges({
+  sentence,
+  dirty,
+  saveable,
+  save,
+  above,
+}: Changes & {
+  /** Shown over any other dialog or sheet open, as it is when the page itself asks. */
+  above?: boolean;
+}) {
+  // Where the editor was going when it asked, while it asks.
+  const [going, setGoing] = useState<(() => void) | null>(null);
+  const leave: Leave = (then) => (dirty ? setGoing(() => then) : then());
+  const goOn = () => {
+    setGoing(null);
+    going?.();
+  };
+  const asking = going && (
+    <SaveChangesDialog
+      saveable={saveable}
+      discard={goOn}
+      save={async () => {
+        const saved = await save();
+        if (saved) goOn();
+        return saved;
+      }}
+      stay={() => setGoing(null)}
+      above={above}
+    >
+      {sentence}
+    </SaveChangesDialog>
+  );
+  return { leave, asking };
+}

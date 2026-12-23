@@ -5,7 +5,7 @@ import { collectNow, previewRules, saveRules, switchSchedule } from '../../api/c
 import { ApiError, errorLabel } from '../../../shell/frontend/runtime/api.js';
 import { useFeedback } from '../../../shell/frontend/runtime/feedback.js';
 import type { Leave } from '../../../shell/frontend/runtime/leave.js';
-import { useUnsavedEdits } from '../../../shell/frontend/runtime/useUnsavedEdits.js';
+import { useTabAsks, useUnsavedEdits } from '../../../shell/frontend/runtime/useUnsavedEdits.js';
 import { scheduleIssue } from '../../../shell/frontend/runtime/schedule-issues.js';
 import { messageOf } from '../../../shell/frontend/lib/errors.js';
 import { randomId } from '../../../shell/frontend/lib/random-id.js';
@@ -110,11 +110,12 @@ export function CollectionSchedule({
     }
   }
   const { leave, asking } = useUnsavedEdits({
-    what: `${collection.label}’s schedule`,
+    sentence: `${collection.label}’s schedule has unsaved changes.`,
     dirty,
     saveable: whole && !busy && !stale,
     save,
   });
+  useTabAsks(dirty);
   useEffect(() => {
     leaveRef.current = leave;
   });
