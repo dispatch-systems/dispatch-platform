@@ -20,8 +20,7 @@ pub(in crate::collection) struct Turn {
     held: Mutex<Held>,
     /// Until when it waits for what it can't read without.
     late: Instant,
-    /// How long it reads at most, and so until when.
-    time: Duration,
+    /// Until when it reads at most.
     until: watch::Sender<Instant>,
 }
 struct Held {
@@ -44,7 +43,6 @@ impl Turn {
                 turn: Some(turn),
             }),
             late,
-            time,
             until: watch::Sender::new(Instant::now() + time),
         })
     }
@@ -57,7 +55,7 @@ impl Turn {
         loop {
             let until = *self.until.borrow();
             let ran = timeout_at(until, read.as_mut()).await;
-            // Its time may have begun again meanwhile.
+            // It may have waited for a place meanwhile.
             if ran.is_ok() || *self.until.borrow() == until {
                 return ran;
             }
@@ -94,14 +92,24 @@ pub async fn aside<T>(wait: impl Future<Output = T>) -> T {
     waited
 }
 
-/// `wait`, for a place the live read can't go on without, as its browser's: aside, until the
-/// read is late, and with its whole time to read once it came, as when its turn did. None when
-/// it doesn't come by then, or outside a live read.
+/// `wait`, for a place the live read can't go on without, as its browser's: aside, the time it
+/// takes no part of the read's. None when the place and the read's turn haven't both come by
+/// the time the read is late, or outside a live read.
 pub(in crate::collection) async fn admitted<T>(wait: impl Future<Output = T>) -> Option<T> {
     let turn = TURN.try_with(Arc::clone).ok()?;
-    let place = aside(timeout_at(turn.late, wait)).await.ok()?;
-    turn.until.send_replace(Instant::now() + turn.time);
-    Some(place)
+    let began = Instant::now();
+    turn.rest().await;
+    let place = timeout_at(turn.late, async {
+        let place = wait.await;
+        turn.work().await;
+        place
+    })
+    .await;
+    turn.until.send_modify(|until| *until += began.elapsed());
+    if place.is_err() {
+        turn.work().await;
+    }
+    place.ok()
 }
 
 /// Both at once, as `futures_util::future::join`, each a part of the live read's turn, so one

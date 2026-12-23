@@ -228,8 +228,8 @@ impl Task {
     }
 
     /// One try at a read, which must start before `before`: its turn among the server's reads,
-    /// waited for for the plan's timeout at most, then the read, for that timeout at most, from
-    /// when its browser has a place where it waited for one too.
+    /// waited for for the plan's timeout at most, then the read, for that timeout at most, and
+    /// what its browser waits for a place, which must come by when its turn must.
     async fn attempt(
         &self,
         plan: &Plan,
