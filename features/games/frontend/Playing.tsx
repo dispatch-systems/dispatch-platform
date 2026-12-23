@@ -40,13 +40,13 @@ const statistics = import.meta.glob<ComponentType<{ revision: number }>>(
 export default function Playing({
   folder,
   game,
-  introduced,
+  changed,
   close,
 }: {
   game: Game;
   folder: string;
-  /** Told once the member has been shown how to play, which the library then says. */
-  introduced: () => void;
+  /** Told when what the library says of the game has changed without it knowing. */
+  changed: () => void;
   close: () => void;
 }) {
   useFillsWindow();
@@ -87,12 +87,12 @@ export default function Playing({
         // Not over a game they have gone on with: they may have asked for it and read it
         // while this was on its way.
         if (first) setGuided((shown) => shown ?? true);
-        introduced();
+        changed();
       },
       // Not kept: their next visit asks again.
       () => undefined,
     );
-  }, [fresh, game.id, introduced]);
+  }, [fresh, game.id, changed]);
   // Every game reads its day first. Asked for here, that doesn't wait for the game's own page,
   // which asks for itself if this one failed or the day has turned since.
   const early = useRef<{ day: string; board: Promise<unknown> }>(undefined);
@@ -103,6 +103,8 @@ export default function Playing({
       if (early.current === asked) early.current = undefined;
     });
   }, [game.id]);
+  // Whether a write ended with no answer to say it was kept: the next read of the board shows it.
+  const unanswered = useRef(false);
   const heard = useCallback(
     (message: unknown, answer: (message: unknown) => void) => {
       if (message && typeof message === 'object') {
@@ -136,13 +138,19 @@ export default function Playing({
       (board || callGame(game.id, message.path, message.body)).then(
         (value) => {
           setRevision((before) => before + 1);
+          if (unanswered.current && message.body === undefined) {
+            unanswered.current = false;
+            changed();
+          }
           answer({ call, value });
         },
-        (error: unknown) =>
-          answer({ call, refused: error instanceof ApiError ? error.code : 'request_failed' }),
+        (error: unknown) => {
+          if (message.body !== undefined) unanswered.current = true;
+          answer({ call, refused: error instanceof ApiError ? error.code : 'request_failed' });
+        },
       );
     },
-    [game.id, contrast],
+    [game.id, contrast, changed],
   );
   return (
     <>

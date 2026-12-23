@@ -345,6 +345,9 @@ test('Wordy retries an unreadable board and recovers a saved guess whose reply w
   await game.getByRole('button', { name: 'Enter' }).click();
   await expect(game.getByRole('img', { name: /^[crane], / })).toHaveCount(5);
   expect(writes).toBe(1);
+  // The library has it too, though nothing told it the guess was kept.
+  await page.getByRole('button', { name: 'Games' }).click();
+  await expect(page.getByRole('button', { name: 'Wordy Continue' })).toBeVisible();
 });
 
 test('a finished Wordy board reopens at Pacific midnight after the daylight saving change', async ({

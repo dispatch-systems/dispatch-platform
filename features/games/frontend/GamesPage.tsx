@@ -32,7 +32,7 @@ export function GamesPage(_: { view: DspView }) {
           folder={folderOf(game)}
           key={game.id}
           game={game}
-          introduced={refresh}
+          changed={refresh}
           close={() => {
             // Back to the library the game was opened from, or to it in the game's place.
             if ((history.state as { fromLibrary?: boolean } | null)?.fromLibrary) history.back();
