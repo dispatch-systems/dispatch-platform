@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     codes,
-    collections::routes::{Check, Failure, Native, page::MOVE},
+    collections::routes::{Check, Failure, page::MOVE},
     connection::{Driver, gate},
     discovery::Scope,
 };
