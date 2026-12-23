@@ -149,6 +149,12 @@ pub struct Asset {
     mime: &'static str,
     cache: &'static str,
 }
+impl Asset {
+    /// Its text, when it's some.
+    pub(super) fn text(&self) -> Option<&str> {
+        std::str::from_utf8(&self.identity.bytes).ok()
+    }
+}
 // Artifacts are immutable for the process lifetime. Deployment restarts the core.
 // Load once so both GET and HEAD need no filesystem work on the request path.
 pub fn assets(
@@ -204,7 +210,8 @@ pub fn assets(
                 .replacen(
                     "</head>",
                     &format!(
-                        "<meta name=\"dispatch-build\" content=\"{}\"></head>",
+                        "{}<meta name=\"dispatch-build\" content=\"{}\"></head>",
+                        super::first::ASKED,
                         crypto::sha(release.as_bytes())
                     ),
                     1,

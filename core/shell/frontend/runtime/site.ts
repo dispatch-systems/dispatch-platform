@@ -1,4 +1,5 @@
 import type { SiteInfo } from '../../../tenancy/api/generated/SiteInfo';
+import { firstAnswer } from './first-answers.js';
 
 let current: SiteInfo = { kind: 'admin', dsp: null, dspAddress: '' };
 
@@ -11,6 +12,11 @@ export const dspAddress = (code: string) =>
   current.dspAddress.replace('{code}', code.toLowerCase());
 /** Reads which address this is, before anything else asks the server for anything. */
 export async function loadSite() {
+  const first = firstAnswer('/api/site') as SiteInfo | undefined;
+  if (first) {
+    current = first;
+    return;
+  }
   const response = await fetch('/api/site', { signal: AbortSignal.timeout(15000) });
   const answer = (await response.json()) as SiteInfo;
   if (!response.ok || !['admin', 'invite', 'dsp'].includes(answer.kind))

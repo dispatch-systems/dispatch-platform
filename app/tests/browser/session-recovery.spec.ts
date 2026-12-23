@@ -1,4 +1,11 @@
-import { test, expect, demo, login, atHome } from '../../../core/shell/tests/support/fixtures.js';
+import {
+  test,
+  expect,
+  demo,
+  login,
+  askingFirst,
+  atHome,
+} from '../../../core/shell/tests/support/fixtures.js';
 
 test('startup reads the session while the address is still loading', async ({ page }) => {
   let release!: () => void;
@@ -43,6 +50,25 @@ test('startup asks for the address and the session once each, before its scripts
   }
   await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
   expect(asked).toHaveLength(2);
+});
+
+test('someone signed in opens their DSP from the answers its page came with, one trip in all', async ({
+  page,
+}) => {
+  const asked: string[] = [];
+  const first = ['/api/site', '/api/session', '/api/session/dsp', '/api/dsp/settings'];
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url());
+    if (first.includes(pathname)) asked.push(pathname);
+  });
+  await login(page, demo.member);
+  await atHome(page);
+  expect(asked).toEqual([]);
+  // A page that came without them asks for each.
+  await askingFirst(page);
+  await page.reload();
+  await atHome(page);
+  await expect.poll(() => asked.toSorted()).toEqual(first.toSorted());
 });
 
 test('an idle dashboard renews an expired presence view once and signs out when its session expires', async ({

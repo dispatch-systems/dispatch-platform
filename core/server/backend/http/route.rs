@@ -721,7 +721,7 @@ impl Route {
         }
         response
     }
-    async fn answer(&self, state: Arc<State>, request: Request) -> Result<Response> {
+    pub(super) async fn answer(&self, state: Arc<State>, request: Request) -> Result<Response> {
         let request = if let Some(owner) = self.owner {
             let (mut parts, body) = request.into_parts();
             parts.extensions.insert(input::FeatureOwner(owner));

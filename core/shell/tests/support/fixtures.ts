@@ -82,6 +82,17 @@ export async function login(page: Page, email = demo.email) {
   ]);
   await page.goto(address);
 }
+/**
+ * Has the page come without the answers it holds for someone signed in, as one a browser asks for
+ * ahead of them going there does, so it asks for each: for a test standing in for one.
+ */
+export async function askingFirst(page: Page) {
+  await page.route(
+    (url) => url.pathname === '/',
+    (route) =>
+      route.continue({ headers: { ...route.request().headers(), 'sec-purpose': 'prefetch' } }),
+  );
+}
 /** The address of the DSP whose short code is `code`, beside the admin's the page is at. */
 export function dspAddress(page: Page, code: string) {
   const admin = new URL(page.url());

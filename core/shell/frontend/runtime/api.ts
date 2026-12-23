@@ -3,6 +3,7 @@ import { performancePolicy } from '../lib/performance-policy.js';
 import { beginBrowserWrite } from './browser-update.js';
 import { clearNavigationState } from './navigation-state.js';
 import { parseApiResponse } from './replies.js';
+import { firstAnswer, forgetFirstAnswers } from './first-answers.js';
 import { dataCache } from './data-cache.js';
 import { clearDestinations } from './navigation.js';
 import { mutationAffects } from './data-policy.js';
@@ -155,9 +156,12 @@ async function request<T>(
   priority: 'auto' | 'high' | 'low',
 ): Promise<T> {
   const method = body === undefined ? 'GET' : 'POST';
-  const finish = body === undefined ? undefined : beginBrowserWrite();
   const requestView = view;
   const requestContext = replyContext;
+  const first = firstAnswer(url, body, view);
+  if (first !== undefined) return (await parseApiResponse(url, method, first, requestContext)) as T;
+  if (body !== undefined) forgetFirstAnswers();
+  const finish = body === undefined ? undefined : beginBrowserWrite();
   try {
     const response = await fetch(url, {
       method,
