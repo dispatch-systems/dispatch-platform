@@ -348,13 +348,32 @@ async fn graphql(
     )?)
 }
 
-/// Where the newest run of the checks on the PR's `head` stands.
+/// Where the newest run of the checks on the PR's head stands.
+#[derive(Debug, PartialEq, Eq)]
 pub enum Checks {
     /// None yet, or one still going.
     Running,
     Passed,
-    /// Failed: the run, and the end of its failed jobs' logs.
-    Failed(u64, String),
+    /// Failed, or ran out of time: the run.
+    Failed(u64),
+    /// Ended with no result, as when it was cancelled: none comes until it's run again.
+    Stopped,
+}
+
+impl Checks {
+    /// Where `run` stands, as GitHub lists it.
+    fn of(run: Option<&Value>) -> Result<Self> {
+        let Some(run) = run.filter(|run| run["status"] == "completed") else {
+            return Ok(Self::Running);
+        };
+        Ok(match run["conclusion"].as_str() {
+            Some("success") => Self::Passed,
+            Some("failure" | "timed_out") => {
+                Self::Failed(run["databaseId"].as_u64().ok_or("Checks run id missing")?)
+            }
+            _ => Self::Stopped,
+        })
+    }
 }
 
 pub async fn checks(config: &Config, tree: &Worktree, head: &str) -> Result<Checks> {
@@ -380,36 +399,34 @@ pub async fn checks(config: &Config, tree: &Worktree, head: &str) -> Result<Chec
     )
     .await?;
     let runs: Vec<Value> = serde_json::from_str(&output)?;
-    let Some(run) = runs.first().filter(|run| run["status"] == "completed") else {
-        return Ok(Checks::Running);
-    };
-    match run["conclusion"].as_str() {
-        Some("success") => return Ok(Checks::Passed),
-        Some("failure") => {}
-        _ => return Ok(Checks::Running),
-    }
-    let id = run["databaseId"].as_u64().ok_or("Checks run id missing")?;
+    Checks::of(runs.first())
+}
+
+/// The end of the logs of the jobs that failed in `run`.
+pub async fn failed_logs(config: &Config, tree: &Worktree, run: u64) -> Result<String> {
     let logs = command(
         &tree.path,
         "gh",
         &[
             "run",
             "view",
-            &id.to_string(),
+            &run.to_string(),
             "--repo",
             &config.repository,
             "--log-failed",
         ],
     )
     .await?;
-    Ok(Checks::Failed(
-        id,
-        logs.chars()
-            .rev()
-            .take(100_000)
-            .collect::<String>()
-            .chars()
-            .rev()
-            .collect(),
-    ))
+    Ok(logs
+        .chars()
+        .rev()
+        .take(100_000)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect())
 }
+
+#[cfg(test)]
+#[path = "../tests/backend/github.rs"]
+mod tests;

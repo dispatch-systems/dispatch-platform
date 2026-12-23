@@ -229,8 +229,10 @@ pub(super) async fn run(
                     .await?;
                 continue 'correction;
             }
-            match github::checks(config, &tree, &head).await? {
-                github::Checks::Failed(run, logs) if run > checkpoint.last_handled_run() => {
+            let going = "Waiting for the PR's checks";
+            let waiting = match github::checks(config, &tree, &head).await? {
+                github::Checks::Failed(run) if run > checkpoint.last_handled_run() => {
+                    let logs = github::failed_logs(config, &tree, run).await?;
                     failure = format!("The PR's required checks failed in run {run}:\n{logs}");
                     checkpoint
                         .progress(
@@ -246,15 +248,17 @@ pub(super) async fn run(
                 github::Checks::Passed if status["mergeable"] == "MERGEABLE" => {
                     checkpoint.heartbeat(platform, job).await?;
                     github::merge(&tree, &status, &head).await?;
+                    going
                 }
-                _ => {}
-            }
+                github::Checks::Stopped => {
+                    "The PR's checks stopped without a result and need running again"
+                }
+                _ => going,
+            };
             // Remote CI does not monopolize the local supervisor. The exact verified head
             // and PR remain checkpointed while other tickets can be investigated/answered.
             tree.relieve_disk_pressure(config).await?;
-            checkpoint
-                .wait(platform, job, "Waiting for the PR's checks", 15_000)
-                .await?;
+            checkpoint.wait(platform, job, waiting, 15_000).await?;
             return Ok(());
         }
     }
