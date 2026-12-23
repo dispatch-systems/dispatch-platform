@@ -41,7 +41,10 @@ it is live route data, in a database of its own, `routelive`.
   in the transaction that keeps it (`connection_changed`, as after its credentials were replaced or
   it was disabled); then kept in place in one transaction, so a reader sees the last read or this
   one whole: a row new to it is inserted, one that changed updated, one it no longer holds deleted,
-  one unchanged left unwritten. Its responses are kept in place too, so the last whole read can be
+  one unchanged left unwritten. Its stops, tasks and addresses, nearly all of a day's rows, are
+  compared with those held ahead of that transaction, a few itineraries at a time beside every
+  reader (`publishing/changes.rs`), so it writes only those that changed; once another read was
+  kept in between, it asks each as it's written. Its responses are kept in place too, so the last whole read can be
   read again as it came. A read that isn't whole changes nothing: an itinerary its list names
   missing, a list naming none once the day has had an itinerary, which is a lost read
   (`routes_capture_invalid`, `routes_scope_mismatch`, `routes_source_too_large`); so do another day
