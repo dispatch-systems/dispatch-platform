@@ -33,6 +33,30 @@ fn a_directory_row_reads_as_the_pages_roster_does_with_its_station_from_the_name
 }
 
 #[test]
+fn someone_on_both_lists_is_one_person_and_a_list_that_repeats_someone_is_refused() {
+    let rows = |codes: &[&str]| -> Vec<Value> {
+        codes.iter().map(|code| json!({"eecode":code})).collect()
+    };
+    let read = |active: &[&str], on_leave: &[&str]| directory(rows(active), rows(on_leave));
+    assert_eq!(
+        read(&["A", "B"], &["B", "C"]).unwrap(),
+        rows(&["A", "B", "C"])
+    );
+    // Each repeat stands where someone else was missed, whether or not the other list has them.
+    for (active, on_leave) in [
+        (vec!["A", "A"], vec!["C"]),
+        (vec!["A", "B"], vec!["C", "C"]),
+        (vec!["A", "B"], vec!["A", "A"]),
+        (vec![], vec!["C"]),
+    ] {
+        assert_eq!(
+            read(&active, &on_leave).unwrap_err().code,
+            "roster_not_complete"
+        );
+    }
+}
+
+#[test]
 fn a_pay_period_is_counted_in_fortnights_from_the_anchor_before_it_and_after() {
     let anchor = jiff::civil::date(2026, 9, 6);
     for (date, from, to) in [

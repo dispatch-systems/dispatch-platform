@@ -252,6 +252,29 @@ pub(crate) struct Held {
     pub positions: BTreeMap<String, String>,
 }
 
+/// The directory's two lists as one, everyone active before those on leave. Someone whose leave
+/// begins between the two reads is on both, and is one person. A list that repeats someone
+/// itself is refused: a row moved between its pages as they were read, and another was missed.
+pub(crate) fn directory(active: Vec<Value>, on_leave: Vec<Value>) -> Result<Vec<Value>> {
+    let codes = |rows: &[Value]| -> BTreeSet<String> {
+        rows.iter().map(|row| s(row, "eecode").to_owned()).collect()
+    };
+    let working = codes(&active);
+    let whole = working.len() == active.len() && codes(&on_leave).len() == on_leave.len();
+    let mut listed = active;
+    listed.extend(
+        on_leave
+            .into_iter()
+            .filter(|row| !working.contains(s(row, "eecode"))),
+    );
+    ensure(
+        whole && !working.is_empty() && listed.len() <= 5000,
+        "roster_not_complete",
+        409,
+    )?;
+    Ok(listed)
+}
+
 /// Everyone's cards for `period`: the directory's roster, with the known people it leaves
 /// out, read a few at a time. `progress` hears how many of them are read after each few.
 pub(crate) async fn everyone<F, Fut>(
@@ -266,19 +289,9 @@ where
     Fut: Future<Output = Result<()>>,
 {
     let active = source.client.all(ACTIVE).await?;
-    let mut on_leave = source.client.all(ON_LEAVE).await?;
-    // Someone whose leave begins between the two reads is on both, and is one person. One a
-    // list itself repeats stays, and is refused as a duplicate: its pages didn't come whole.
-    let working: BTreeSet<&str> = active.iter().map(|row| s(row, "eecode")).collect();
-    on_leave.retain(|row| !working.contains(s(row, "eecode")));
-    ensure(
-        !active.is_empty() && active.len() + on_leave.len() <= 5000,
-        "roster_not_complete",
-        409,
-    )?;
-    let mut employees = active
+    let directory = directory(active, source.client.all(ON_LEAVE).await?)?;
+    let mut employees = directory
         .iter()
-        .chain(&on_leave)
         .map(|row| employee(row, source.station))
         .collect::<Result<Vec<_>>>()?;
     let listed = employees.len();
