@@ -266,18 +266,19 @@ where
     Fut: Future<Output = Result<()>>,
 {
     let active = source.client.all(ACTIVE).await?;
-    let on_leave = source.client.all(ON_LEAVE).await?;
+    let mut on_leave = source.client.all(ON_LEAVE).await?;
+    // Someone whose leave begins between the two reads is on both, and is one person. One a
+    // list itself repeats stays, and is refused as a duplicate: its pages didn't come whole.
+    let working: BTreeSet<&str> = active.iter().map(|row| s(row, "eecode")).collect();
+    on_leave.retain(|row| !working.contains(s(row, "eecode")));
     ensure(
         !active.is_empty() && active.len() + on_leave.len() <= 5000,
         "roster_not_complete",
         409,
     )?;
-    // Someone whose leave begins between the two reads is on both.
-    let mut seen = BTreeSet::new();
     let mut employees = active
         .iter()
         .chain(&on_leave)
-        .filter(|row| seen.insert(s(row, "eecode")))
         .map(|row| employee(row, source.station))
         .collect::<Result<Vec<_>>>()?;
     let listed = employees.len();

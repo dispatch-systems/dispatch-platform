@@ -95,6 +95,14 @@ fn number(value: &Value) -> Option<f64> {
         .filter(|number: &f64| number.is_finite())
 }
 
+/// The entries of a punch history that are a punch, and those that are hours without one.
+const PUNCH: i64 = 1;
+pub(crate) const HOURS: i64 = 2;
+/// What a row of a punch history is an entry of, by Paycom's number for it.
+pub(crate) fn entry(row: &Value) -> Result<i64> {
+    Ok(number(&row["entrytype"]).ok_or_else(unreadable)? as i64)
+}
+
 fn deleted(row: &Value) -> bool {
     number(&row["isdeleted"]).is_some_and(|flag| flag != 0.) || row["isdeleted"] == true
 }
@@ -126,8 +134,8 @@ pub(crate) fn cards(
     let mut unknown = None;
     for row in rows.iter().filter(|row| !deleted(row)) {
         let at = time(&row["punchtime"], zone)?;
-        match number(&row["entrytype"]).ok_or_else(unreadable)? as i64 {
-            1 => {
+        match entry(row)? {
+            PUNCH => {
                 let punched = s(row, "punchtype").trim();
                 ensure(!punched.is_empty(), codes::API_UNREADABLE.as_str(), 502)?;
                 let Some(kind) = Kind::of(punched) else {
@@ -138,7 +146,7 @@ pub(crate) fn cards(
                 }
                 stamps.push(Stamp { at, kind });
             }
-            2 => {
+            HOURS => {
                 *entered.entry(zone.to_datetime(at).date()).or_default() +=
                     number(&row["hours"]).ok_or_else(unreadable)?;
             }

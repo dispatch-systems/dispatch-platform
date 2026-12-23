@@ -158,10 +158,16 @@ test("a DSP connected through Paycom's API is checked function by function, then
   assert.equal(card('A002').status, 'Missing punch');
 
   // Collected again the same day, nobody's own record is read again: their positions are kept.
-  const records = () => api.answered.filter((request) => /^v1\/employee\/\w+$/.test(request));
-  assert(records().length > 0);
+  // Connecting still asks about the first person listed, to check the function is on.
+  const records = () =>
+    new Set(api.answered.filter((request) => /^v1\/employee\/\w+$/.test(request)));
+  assert.deepEqual([...records()].sort(), [
+    'v1/employee/A001',
+    'v1/employee/A002',
+    'v1/employee/A003',
+  ]);
   await collect('again');
   assert(api.answered.some((request) => request.includes('/punchhistory')));
-  assert.deepEqual(records(), []);
+  assert.deepEqual([...records()], ['v1/employee/A001']);
   assert.deepEqual(await employees(), roster);
 });

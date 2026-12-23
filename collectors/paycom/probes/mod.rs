@@ -811,7 +811,7 @@ pub async fn compare_api_collection() -> Result<()> {
         );
         published
             .get(&key)
-            .filter(|_| card["status"] == "Complete")
+            .filter(|pages| card["status"] == "Complete" && pages["status"] == "Complete")
             .map(&hundredths)
     };
     let (start, end) = api::window(&zone, &period)?;
@@ -826,7 +826,7 @@ pub async fn compare_api_collection() -> Result<()> {
         let answer = answer.rows()?;
         let history = api::punch_history(code, start, end);
         let mut entered = source.client.all(&history).await?;
-        entered.retain(|row| ["2", "\"2\""].contains(&row["entrytype"].to_string().as_str()));
+        entered.retain(|row| punches::entry(row).is_ok_and(|entry| entry == punches::HOURS));
         for field in ["punchtime", "rnd", "effective"] {
             let count = audit.entry(field).or_default();
             let made = made_at(audited(&answer), field).and_then(|mut rows| {
