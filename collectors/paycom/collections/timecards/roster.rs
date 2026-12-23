@@ -3,7 +3,7 @@ use super::{collect::fallback, validate_workforce};
 use crate::connection::{Driver, SEARCH};
 use dispatch_core::{
     Error, Result,
-    collection::browser::http::Http,
+    collection::{browser::http::Http, metrics::Recorder},
     db::{self, s},
     ensure,
 };
@@ -341,6 +341,7 @@ impl Driver {
         timezone: &str,
         selected_date: Option<Date>,
         http: bool,
+        metrics: &Recorder,
     ) -> Result<Roster> {
         self.new_page().await?;
         let api = if self.fixture {
@@ -408,9 +409,9 @@ impl Driver {
                         raw = Some(value);
                         reader = Some(client);
                     }
-                    Err(error) => fallback("roster", &error.code),
+                    Err(error) => fallback(metrics, "roster", &error.code),
                 },
-                Err(error) => fallback("session", &error.code),
+                Err(error) => fallback(metrics, "session", &error.code),
             }
         }
         let raw = match raw {

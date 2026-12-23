@@ -12,19 +12,28 @@ use dispatch_core::{
 use serde_json::Value;
 use std::{
     collections::HashSet,
-    sync::atomic::{AtomicBool, AtomicU8, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, AtomicU8, Ordering},
+    },
 };
 
 /// Whether this job's responses, read here, equal its rendered pages: at least one
 /// comparison covered punches and none differed.
 #[derive(Default)]
 pub(super) struct Proof {
-    pub(super) differed: AtomicBool,
+    /// How the first response that differed did.
+    pub(super) differed: OnceLock<String>,
     pub(super) punched: AtomicBool,
 }
 impl Proof {
-    pub(super) fn proven(&self) -> bool {
-        self.punched.load(Ordering::SeqCst) && !self.differed.load(Ordering::SeqCst)
+    /// Why the job may not rely on its responses: none once they are proven.
+    pub(super) fn refused(&self) -> Option<&str> {
+        match self.differed.get() {
+            Some(code) => Some(code),
+            None if self.punched.load(Ordering::SeqCst) => None,
+            None => Some("provider_response_unproven"),
+        }
     }
     /// The employees a job renders to prove its responses: the first the roster
     /// shows with hours, so the comparison covers punches, and a few at random.
@@ -95,23 +104,26 @@ pub(super) async fn prove(
     metrics: &Recorder,
     ordinal: usize,
 ) -> Result<Vec<Value>> {
-    let response = read_http(http, origin, employee, period, metrics, None).await;
+    let mut response = read_http(http, origin, employee, period, metrics, None).await;
     let rendered = read_rendered(page, origin, employee, period, metrics, ordinal, false).await?;
-    let agrees = response.is_ok_and(|records| records == rendered)
-        || read_http(http, origin, employee, period, metrics, None)
-            .await
-            .is_ok_and(|records| records == rendered);
-    if agrees {
-        metrics.spot_checked();
-        if rendered
-            .iter()
-            .any(|card| card["punches"].as_array().is_some_and(|p| !p.is_empty()))
-        {
-            proof.punched.store(true, Ordering::SeqCst);
-        }
-    } else {
-        proof.differed.store(true, Ordering::SeqCst);
+    if response.as_ref().ok() != Some(&rendered) {
+        response = read_http(http, origin, employee, period, metrics, None).await;
     }
+    let differed = match response {
+        Ok(records) if records == rendered => {
+            metrics.spot_checked();
+            if rendered
+                .iter()
+                .any(|card| card["punches"].as_array().is_some_and(|p| !p.is_empty()))
+            {
+                proof.punched.store(true, Ordering::SeqCst);
+            }
+            return Ok(rendered);
+        }
+        Ok(_) => "provider_response_mismatch".to_owned(),
+        Err(error) => error.code,
+    };
+    proof.differed.get_or_init(|| differed);
     Ok(rendered)
 }
 

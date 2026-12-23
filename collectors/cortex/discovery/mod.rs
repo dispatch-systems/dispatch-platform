@@ -30,10 +30,7 @@ impl Tab<'_> {
         metrics: &Recorder,
     ) -> Result<Scope> {
         let discovery = match request {
-            CollectionRequest::Scoped(scope) => {
-                scope.validate()?;
-                return Ok(scope.clone());
-            }
+            CollectionRequest::Scoped(scope) => return scope.validate().map(|()| scope.clone()),
             CollectionRequest::Discover(discovery) => discovery,
         };
         discovery.scope("discovery", "discovery")?;

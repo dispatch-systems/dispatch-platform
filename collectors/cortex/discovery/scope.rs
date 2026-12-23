@@ -22,6 +22,13 @@ pub enum CollectionRequest {
     Discover(Discovery),
 }
 impl CollectionRequest {
+    /// The scope it names: none for one to be discovered.
+    pub fn named(&self) -> Result<Option<Scope>> {
+        match self {
+            Self::Scoped(scope) => scope.validate().map(|()| Some(scope.clone())),
+            Self::Discover(_) => Ok(None),
+        }
+    }
     /// The scope it names, or, to be discovered, its scope at `service_area_id` for
     /// `provider`.
     pub fn scope(&self, service_area_id: &str, provider: &str) -> Result<Scope> {

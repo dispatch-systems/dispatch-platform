@@ -6,6 +6,7 @@ use crate::{
     collections::timecards::{extract, projection},
     connection::SEARCH,
 };
+use dispatch_core::collection::metrics::Recorder;
 
 fn concurrency_levels(value: &str) -> Result<Vec<usize>> {
     let levels: Vec<usize> = value
@@ -172,7 +173,8 @@ async fn http_extraction_parity() -> Result<()> {
         driver.credentials = Value::Null;
         let timezone = std::env::var("DISPATCH_BENCHMARK_TIMEZONE")
             .map_err(|_| Error::new("benchmark_configuration_required", 400))?;
-        let roster = driver.roster(&timezone, None, true).await?;
+        let metrics = Recorder::new(&json!({}));
+        let roster = driver.roster(&timezone, None, true, &metrics).await?;
         let http = roster
             .http
             .ok_or_else(|| Error::new("benchmark_http_unavailable", 502))?;
@@ -290,7 +292,8 @@ async fn http_concurrency() -> Result<()> {
         driver.credentials = Value::Null;
         let timezone = std::env::var("DISPATCH_BENCHMARK_TIMEZONE")
             .map_err(|_| Error::new("benchmark_configuration_required", 400))?;
-        driver.roster(&timezone, None, true).await
+        let metrics = Recorder::new(&json!({}));
+        driver.roster(&timezone, None, true, &metrics).await
     }
     .await;
     driver.browser.close().await;

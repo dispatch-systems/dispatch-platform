@@ -3,7 +3,8 @@
 //! roster's photos. Amazon limits each account, not each reader, so a live read and a job
 //! that start together must not each ask for a burst of their own.
 //!
-//! A gate admits a few requests at once. A request Cortex throttles (HTTP 429) starts a
+//! A gate admits a few requests at once, in the order they came, so a reader with many to ask
+//! for leaves room for one with few. A request Cortex throttles (HTTP 429) starts a
 //! cooldown for every reader of the account and narrows what is admitted next, down to one
 //! at a time; reads that then meet no throttle widen it again, a step at a time. The gates
 //! live as long as the server, one for each company at each Cortex origin.
@@ -62,6 +63,9 @@ pub(crate) struct Gate {
     /// Changed a step at a time, each whole: two readers of the account never widen it twice
     /// for one run of clean reads, nor write over each other's throttle.
     state: Mutex<State>,
+    /// The requests waiting for a place, first come, first served: the first holds it while it
+    /// waits for one to be free.
+    line: tokio::sync::Mutex<()>,
     freed: Notify,
 }
 #[derive(Default)]
@@ -100,8 +104,10 @@ impl Gate {
     pub(crate) fn narrowed(&self) -> bool {
         self.state().narrowed > 0
     }
-    /// A place among the requests admitted, once one is free at the width it has then.
+    /// A place among the requests admitted, once those that came before have theirs and one is
+    /// free at the width it has then.
     pub(crate) async fn admit(self: &Arc<Self>) -> Admitted {
+        let _first = self.line.lock().await;
         loop {
             let freed = self.freed.notified();
             tokio::pin!(freed);
@@ -117,9 +123,10 @@ impl Gate {
             freed.await;
         }
     }
-    /// A place among the requests admitted, when one is free now and no throttle's cooldown
-    /// is under way or yet to be waited out.
+    /// A place among the requests admitted, when one is free now, none that came before waits
+    /// for it, and no throttle's cooldown is under way or yet to be waited out.
     pub(crate) fn admit_now(self: &Arc<Self>) -> Option<Admitted> {
+        let _first = self.line.try_lock().ok()?;
         let mut state = self.state();
         (state.until.is_none() && state.admitted < WIDTHS[state.narrowed]).then(|| {
             state.admitted += 1;
@@ -345,3 +352,7 @@ pub(crate) fn stopped(error: &Error) -> bool {
 fn throttled() -> Error {
     Error::new(cortex::codes::CORTEX_THROTTLED.as_str(), 502)
 }
+
+#[cfg(test)]
+#[path = "../tests/backend/gate.rs"]
+mod tests;

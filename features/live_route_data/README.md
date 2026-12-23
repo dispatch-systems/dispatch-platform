@@ -32,9 +32,11 @@ through core's live readers (`core/collection/backend/readers/`), never as jobs.
   every `every` from the window's start until its stop, while Routes is on, the DSP has a station
   and its Cortex connection is enabled; at none else. Each read asks what Routes' `live_request`
   names, a snapshot of today at the DSP's station:
-  - natively, with no browser, when the reader holds one the DSP's browser handed back, and it
-    reads the scope today's request names. A read whole and checked is kept.
-  - Otherwise, or when that reader finds no key on the page, has its key refused, finds its
+  - natively, with no browser, with the native reader the last read left, while it reads the scope
+    today's request names, or else, as on a day's first read or after a restart, with one made
+    from the session the DSP's last sign-in saved (`Reading::saved_session`). A read whole and
+    checked is kept.
+  - With neither, or when that reader finds no key on the page, has its key refused, finds its
     session ended or reads a day that fails the checks, it opens the DSP's Cortex browser
     (`Reading::browser`), reads the day as the routes collection does (`routes::Browser`): natively
     first, then with the application's signatures, then by moves. It keeps the native reader that

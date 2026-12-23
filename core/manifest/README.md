@@ -344,6 +344,9 @@ live_readers: &[&backend::live::READER],
   when dropped and as the reader stops for the DSP; what the hook takes from it, as its
   cookies (`http::Http::signed_in`), stays in memory. In fixture mode no browser runs
   (`ProviderBrowser::browser` is none).
+- **A saved session** (`Reading::saved_session(provider)`): the one the DSP's last sign-in to
+  the provider saved, as a job starts from it, with the connection's revision, for a hook to
+  read with before it opens a browser.
 - **Switched off**, or its window cleared, a DSP stops reading at once: a read under way is
   dropped, while what keeps a read or a day finishes, though without the DSP's browser, which
   closes. Switched on again within the window, it goes on with its day.

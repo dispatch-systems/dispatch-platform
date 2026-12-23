@@ -147,6 +147,8 @@ export async function paycomFixture(
     slowImages: false,
     hydrate: false,
     hydrated: 0,
+    // Each page loads without its table, which a script brings some seconds later.
+    lateTable: false,
     imagesFinished: 0,
     timecardsActive: 0,
     timecardsPeak: 0,
@@ -276,7 +278,7 @@ export async function paycomFixture(
     if (url.pathname === '/fixture/image' || url.pathname === '/fixture/hydrate') {
       const hydrate = url.pathname.endsWith('hydrate');
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, hydrate ? 3000 : 30000);
+        const timer = setTimeout(resolve, hydrate ? (state.lateTable ? 5000 : 3000) : 30000);
         res.once('close', () => {
           clearTimeout(timer);
           resolve();
@@ -349,6 +351,10 @@ export async function paycomFixture(
           state.missingContent.set(code, state.missingContent.get(code)! - 1);
           return html('<title>Timecard loading failed</title><p>Try again</p>');
         }
+        if (state.lateTable)
+          return html(
+            `<title>Timecard Editor</title><p>Loading</p><script>fetch('/fixture/hydrate${url.search}').then(r=>r.text()).then(html=>document.body.insertAdjacentHTML('beforeend',html));</script>`,
+          );
         if (state.wrongIdentity && url.searchParams.get('firstrefno') === 'BB02')
           url.searchParams.set('firstrefno', 'AA01');
         // Anything but a navigation reads the response: a tab's fetch or the platform.

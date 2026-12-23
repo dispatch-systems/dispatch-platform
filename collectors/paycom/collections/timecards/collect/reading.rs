@@ -440,7 +440,10 @@ pub(super) async fn read_once(
                             Err(error) => return Err(error),
                         }
                     } else { candidate = None; }
-                    if value["complete"] == true && value["present"] != true {
+                    // A script may bring the table once the page has loaded: only a page with
+                    // nothing left to load is missing it.
+                    if value["complete"] == true && value["present"] != true
+                        && loading["pending"].as_u64().unwrap_or(0) == 0 {
                         let missing = missing_since.get_or_insert_with(Instant::now);
                         ensure(missing.elapsed() < Duration::from_secs(3), "provider_content_missing", 502)?;
                     } else { missing_since = None; }

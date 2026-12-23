@@ -1,17 +1,23 @@
 use super::*;
-use crate::collections::routes::collect::read_natively;
+use crate::collections::routes::{Method, collect::read_natively};
+use crate::connection::Driver;
 use crate::routes::{Request, fixture};
 use axum::{
     Router,
     body::Body,
     extract::{Request as Asked, State},
-    http::{Response, StatusCode, header},
+    http::{HeaderValue, Response, StatusCode, header},
 };
-use dispatch_core::collection::browser::http::{Cookie, FIXTURE};
+use dispatch_core::collection::browser::{
+    Driver as _,
+    http::{Cookie, FIXTURE},
+};
+use dispatch_core::collection::metrics::Recorder;
 use serde_json::json;
 use std::{
     collections::HashMap,
     io::Write,
+    os::unix::fs::PermissionsExt,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -72,13 +78,16 @@ enum Plays {
     ThrottledTwice,
     /// That itinerary asks once for a cooldown longer than a read waits, then answers.
     ThrottledLong,
-    /// The list shows the first route finished, its driver's session ended.
+    /// The list shows the first route finished, its driver's session ended, and gives the
+    /// fields of every route in another order each time.
     Settled,
     /// Each list asks once for a cooldown over half of what a read waits, then answers.
     ListsThrottled,
     /// The route summaries ask for a cooldown each time; the summaries, answering a moment
     /// later, while that cooldown runs, are not found.
     OneListThrottled,
+    /// The list's page hands out another session's cookie, and only it signs in from then on.
+    RenewsTheSession,
 }
 
 /// Cortex for one session: its list page hands out a key, and every read must be signed
@@ -236,6 +245,9 @@ impl Stand {
         let body = match path.strip_prefix("/operations/execution/api/") {
             Some("summaries") if asks(&day) => match self.plays {
                 Plays::MalformedList => "[]".into(),
+                Plays::Settled if self.ask("summaries").is_multiple_of(2) => {
+                    turned(&self.day.summaries)
+                }
                 _ => self.day.summaries.to_string(),
             },
             Some("route-summaries")
@@ -313,11 +325,16 @@ impl Stand {
                         detail["itineraryDetails"]["stops"] = json!("none");
                         detail.to_string()
                     }
-                    // The finished route's itinerary comes compressed another way the second
-                    // time it is asked for, and changed from the third.
+                    // The finished route's itinerary comes written and compressed another way
+                    // the second time it is asked for, its clock moved on, and changed from the
+                    // third.
                     Plays::Settled if index == 0 && times == 2 => {
                         level = flate2::Compression::best();
-                        self.day.itineraries[0].detail.text().unwrap()
+                        let mut detail: Value =
+                            serde_json::from_str(&self.day.itineraries[0].detail.text().unwrap())
+                                .unwrap();
+                        detail["itineraryDetails"]["timeRemainingSecs"] = json!(-300);
+                        turned(&detail)
                     }
                     Plays::Settled if index == 0 && times > 2 => {
                         let mut detail: Value =
@@ -350,6 +367,22 @@ impl Stand {
         self.asked.lock().unwrap().get(id).copied().unwrap_or(0)
     }
 }
+/// `value` as text, each object's fields in the opposite order.
+fn turned(value: &Value) -> String {
+    match value {
+        Value::Object(fields) => {
+            let fields = (fields.iter().rev())
+                .map(|(name, value)| format!("{}:{}", json!(name), turned(value)))
+                .collect::<Vec<_>>();
+            format!("{{{}}}", fields.join(","))
+        }
+        Value::Array(items) => {
+            let items = items.iter().map(turned).collect::<Vec<_>>();
+            format!("[{}]", items.join(","))
+        }
+        value => value.to_string(),
+    }
+}
 fn status(code: StatusCode) -> Response<Body> {
     Response::builder()
         .status(code)
@@ -364,11 +397,17 @@ fn redirect() -> Response<Body> {
         .unwrap()
 }
 async fn answer(State(stand): State<Arc<Stand>>, request: Asked) -> Response<Body> {
+    let renews = matches!(stand.plays, Plays::RenewsTheSession);
+    let session = if renews && stand.pages.load(Ordering::SeqCst) > 0 {
+        "session-token=renewed"
+    } else {
+        "session-token=fixture"
+    };
     let signed_in = request
         .headers()
         .get(header::COOKIE)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.split("; ").any(|c| c == "session-token=fixture"));
+        .is_some_and(|v| v.split("; ").any(|c| c == session));
     if !signed_in {
         return redirect();
     }
@@ -377,7 +416,12 @@ async fn answer(State(stand): State<Arc<Stand>>, request: Asked) -> Response<Bod
         request.uri().query().unwrap_or("").to_owned(),
     );
     if path == "/operations/execution/itineraries" {
-        return stand.page();
+        let mut page = stand.page();
+        if renews {
+            let renewed = HeaderValue::from_static("session-token=renewed; Path=/");
+            page.headers_mut().insert(header::SET_COOKIE, renewed);
+        }
+        return page;
     }
     // An itinerary takes a moment of the test's clock, so those asked for together overlap.
     // The summaries answer once the route summaries' cooldown has begun.
@@ -516,7 +560,8 @@ async fn a_day_read_natively_is_kept_once_checked_and_its_reader_reads_the_next(
     let read = |plays| async move {
         let (stand, session) = stand_in(plays).await;
         let scope = stand.day.scope.clone();
-        let read = read_natively(&session, &request(), &scope, &unprompted, &authorized)
+        let reader = Native::new(&session).unwrap();
+        let read = read_natively(reader, &request(), &scope, &unprompted, &authorized)
             .await
             .unwrap();
         (stand, read)
@@ -538,6 +583,33 @@ async fn a_day_read_natively_is_kept_once_checked_and_its_reader_reads_the_next(
         let (_, day) = read(plays).await;
         assert_eq!(day.err(), Some(why), "{plays:?}");
     }
+}
+
+// The next read of the job, and the job after it, sign in with the cookie Cortex set last.
+#[tokio::test]
+async fn a_job_with_no_browser_keeps_the_session_its_day_renewed() {
+    let (_stand, session) = stand_in(Plays::RenewsTheSession).await;
+    let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), PermissionsExt::from_mode(0o700)).unwrap();
+    let profile = root.path().join("cortex-browseros");
+    let mut driver = Driver::resumed(&session, &profile, Some(&session.origin)).unwrap();
+    let metrics = Recorder::new(&json!({}));
+    for _ in 0..2 {
+        let day = driver
+            .collect_routes_with(
+                &request(),
+                &Method::default(),
+                &metrics,
+                unprompted,
+                &authorized,
+            )
+            .await
+            .unwrap();
+        day.validate(&request()).unwrap();
+    }
+    let kept = driver.session().await.unwrap().unwrap();
+    let cookies: Vec<&str> = kept.cookies.iter().map(|c| c.value.as_str()).collect();
+    assert_eq!(cookies, ["renewed"]);
 }
 
 #[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]
@@ -582,7 +654,7 @@ async fn a_cooldown_both_lists_meet_at_once_is_waited_out_once() {
 async fn a_list_failing_beside_a_throttled_one_does_not_request_a_browser_fallback() {
     let (stand, session) = stand_in(Plays::OneListThrottled).await;
     let result = read_natively(
-        &session,
+        Native::new(&session).unwrap(),
         &request(),
         &stand.day.scope,
         &unprompted,
@@ -607,7 +679,7 @@ async fn a_list_failing_beside_a_throttled_one_does_not_request_a_browser_fallba
 async fn persistent_throttling_does_not_request_a_browser_fallback() {
     let (stand, session) = stand_in(Plays::Throttled).await;
     let result = read_natively(
-        &session,
+        Native::new(&session).unwrap(),
         &request(),
         &stand.day.scope,
         &unprompted,
@@ -762,7 +834,7 @@ async fn a_snapshot_asks_again_only_for_routes_something_may_be_happening_on() {
         .await
         .unwrap();
     assert_eq!(asked(), (2, 7));
-    // Cortex compressed the finished route's another way that time, which is no change.
+    // Cortex wrote the finished route's another way that time, which is no change.
     assert!(reader.counts().is_empty());
     // The next such read finds it changed though the list said the same, and counts it.
     for _ in 0..5 {

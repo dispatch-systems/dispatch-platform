@@ -313,11 +313,10 @@ impl Collector for Cortex {
             )
         })
     }
-    // Routes and meals read Cortex with a page wherever their reads without one fall back:
-    // starting the browser then would read the day again. Every other collection reads over
-    // HTTP, but where its station's scope or API must be found again.
-    fn resumes(&self, job_kind: &str) -> bool {
-        job_kind != routes::JOB_KIND && job_kind != meals::JOB_KIND
+    // Every collection reads over HTTP, but where its station's scope or API must be found
+    // again, and a day's routes or meals that can't be read with no page.
+    fn resumes(&self, _: &str) -> bool {
+        true
     }
     fn resumed<'a>(
         &self,

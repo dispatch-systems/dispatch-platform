@@ -21,7 +21,10 @@ pub use turn::{aside, together};
 
 use crate::{
     Result, State,
-    collection::{browser::ProviderBrowser, registry::Provider},
+    collection::{
+        browser::{ProviderBrowser, http::SignedIn},
+        registry::Provider,
+    },
     db,
     foundation::observability,
     manifest::{Feature, Reads, registry},
@@ -83,6 +86,22 @@ impl Reading {
     pub async fn browser(&self, provider: Provider) -> Result<ProviderBrowser> {
         let (reader, feature) = (self.reader, self.feature.switch.id);
         ProviderBrowser::open(&self.state, &self.dsp, provider, reader, feature).await
+    }
+    /// The session the DSP's last sign-in to `provider` saved, as a job starts from it with no
+    /// browser (`Collector::resumed`), and the revision of the connection it was saved under:
+    /// none when none is saved, or while the connection is disabled. It is unchecked: a hook
+    /// whose read with it is refused opens the browser.
+    pub async fn saved_session(&self, provider: Provider) -> Result<Option<(SignedIn, i64)>> {
+        let dsp = self.dsp.clone();
+        self.state
+            .read(move |db| {
+                let Some(revision) = db.connection_revision(&dsp, provider)? else {
+                    return Ok(None);
+                };
+                let session = db.saved_session(&dsp, provider, revision)?;
+                Ok(session.map(|session| (session, revision)))
+            })
+            .await
     }
 }
 
