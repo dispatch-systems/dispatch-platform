@@ -36,7 +36,8 @@ successful responses for that attempt, and retries only what is missing after Re
 (seconds or an HTTP date), or ten seconds without one. A supplied delay is bounded at a day.
 Every request waits its place at the account's gate (`connection/gate.rs`), one for each company
 at each origin, which every reader of the account on this server shares: a live read and a job
-that start together ask for four at once between them, and a throttle either meets cools both.
+that start together ask for four at once between them, each request in the order it came, and a
+throttle either meets cools both.
 The gate holds every request for the account's data on Cortex: a day's routes and meals, the
 performance datasets, DVIC's week listings and where each roster photo is served, though not
 the reports and photos S3 then serves. A performance, DVIC or photo request Cortex throttles
