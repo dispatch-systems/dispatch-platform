@@ -14,6 +14,7 @@ use crate::{
     collection::{
         api::{jobs::JobKind, types::Connection},
         metrics::SavedSession,
+        readers::aside,
     },
     db::{self, Store, s},
     ensure,
@@ -276,6 +277,15 @@ impl Manager {
     async fn next_place(&self) -> Result<OwnedSemaphorePermit> {
         let place = self.places.clone().acquire_owned().await;
         place.map_err(|_| Error::new("browser_unavailable", 503))
+    }
+    /// A place for the browser `authority` starts: a live reader's waits for the next, other
+    /// DSPs' reading meanwhile, as those reading at once may each need one; any other is turned
+    /// away with none free.
+    async fn place_for(&self, authority: &ProviderAuthority) -> Result<OwnedSemaphorePermit> {
+        match authority {
+            ProviderAuthority::Reader { .. } => aside(self.next_place()).await,
+            _ => self.place(),
+        }
     }
     pub async fn revoke(&self, id: &str) {
         for provider in Provider::all() {
@@ -894,6 +904,12 @@ impl State {
             }
             return Ok(session);
         }
+        let browserless = direct.is_some() || fixture || saved.is_some();
+        // Before its sign-in is leased, which others may need while it waits.
+        let place = match browserless {
+            true => None,
+            false => Some(self.browsers.place_for(&authority).await?),
+        };
         let credential_lease = self
             .read({
                 let dsp = id.to_owned();
@@ -911,13 +927,13 @@ impl State {
             profile: profile.clone(),
             process_id: std::sync::atomic::AtomicU32::new(0),
             observed_pss: std::sync::atomic::AtomicU64::new(0),
-            place: Mutex::default(),
+            place: Mutex::new(place),
             browser_exited: AtomicBool::new(false),
             status: AtomicU8::new(0),
             worker: AsyncMutex::new(None),
             commands: Semaphore::new(32),
             cancel,
-            browserless: AtomicBool::new(direct.is_some() || fixture || saved.is_some()),
+            browserless: AtomicBool::new(browserless),
             saved: Mutex::new(saved.is_some().then_some(SavedSession::Browserless)),
             started: std::time::Instant::now(),
             last_used: Mutex::new(std::time::Instant::now()),
@@ -936,10 +952,8 @@ impl State {
                 "connection_busy",
                 409,
             )?;
-            if !session.browserless() {
-                let place = self.browsers.place()?;
+            if !browserless {
                 admit(&sessions)?;
-                session.hold_place(Some(place));
             }
             sessions.insert(provider.key(id), session.clone());
         }

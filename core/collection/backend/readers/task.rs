@@ -1,6 +1,6 @@
 //! One DSP's reading for one reader: a light task that waits for each slot of its window,
 //! reads, hands what it read to its reader to keep, records how it went, and stops each day it
-//! started once its window ends. A read turned away by the browsers' limits is tried once more
+//! started once its window ends. A read the browsers' memory turns away is tried once more
 //! within its slot. Its next slot is the first after its last read ended, as that read's record
 //! keeps it, so started again it goes on as it would have.
 use super::{
@@ -30,8 +30,8 @@ use tokio::{
     time::Instant,
 };
 
-/// How long a read turned away by the browsers' limits waits before it's tried again.
-const BUSY_RETRY: Duration = Duration::from_secs(60);
+/// How long a read the browsers' memory turned away waits before it's tried again.
+const MEMORY_BUSY_RETRY: Duration = Duration::from_secs(60);
 
 /// What a task is handed: its reader, the DSP, the server's turns at reading, and since when
 /// it has been busy, for the watchdog.
@@ -152,7 +152,7 @@ impl Task {
     /// The read of `day`'s slot its task came to at `since`, waiting its turn among the
     /// server's reads, kept when whole, and recorded as beginning and ending no earlier than
     /// `since`: where it leaves the task. A read whose turn comes once its window has closed or
-    /// its plan has changed is left to plan again, unrecorded. One the browsers' limits turned
+    /// its plan has changed is left to plan again, unrecorded. One the browsers' memory turned
     /// away is tried once more a minute on, its turn let go meanwhile, while that's before its
     /// slot's next and its window's close: the slot keeps the record of the retry once it reads,
     /// and of the first try otherwise.
@@ -175,7 +175,7 @@ impl Task {
             first = Some((*at, *ended, error.code.clone()));
             self.waiting();
             let planned = tokio::select! {
-                _ = tokio::time::sleep(BUSY_RETRY) => true,
+                _ = tokio::time::sleep(MEMORY_BUSY_RETRY) => true,
                 _ = plans.wait_for(Option::is_none) => false,
             };
             attempt = if planned {
@@ -465,11 +465,11 @@ enum Slot {
     Ended,
 }
 
-/// Before when a read of `day` the browsers' limits turned away may be tried again, having come
+/// Before when a read of `day` the browsers' memory turned away may be tried again, having come
 /// to its slot at `since` and ended at `ended`: within that slot, before the next or its window's
 /// close when that's sooner, while a retry a minute after it ended comes before then.
 fn retry_before(plan: &Plan, day: &Day, since: i64, ended: i64, error: &Error) -> Option<i64> {
     let until = plan.slot_after(day, since).min(day.close);
-    let retry = ended + BUSY_RETRY.as_millis() as i64;
-    (error.is_any(Code::ADMISSION_BUSY) && retry < until).then_some(until)
+    let retry = ended + MEMORY_BUSY_RETRY.as_millis() as i64;
+    (error.is(Code::BrowserMemoryBusy) && retry < until).then_some(until)
 }

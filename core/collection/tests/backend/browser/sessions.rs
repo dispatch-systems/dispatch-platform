@@ -1,6 +1,7 @@
 //! A live reader's browsers close as it stops reading, each on its own: one whose worker is
 //! busy, as while its browser still starts, is closed to its hook at once and holds up no other
-//! DSP's close. A browser's place is another's once it closes, or waits on a person. A job
+//! DSP's close. A browser's place is another's once it closes, or waits on a person. A live
+//! reader's browser waits for its place, where any other's start is turned away. A job
 //! reading with a saved session waits for the next place when it needs a page, until it closes,
 //! and one that lost its authority as a page was needed starts no browser. A job its owner
 //! verified collects again beside no more than the server collects at once.
@@ -105,6 +106,32 @@ async fn a_job_needing_a_page_has_the_next_browsers_place() {
     assert_eq!(newcomer.code, "browser_capacity_busy");
     let refused = page.await.unwrap_err();
     assert_ne!(refused.code, "browser_capacity_busy");
+}
+
+#[tokio::test]
+async fn a_live_readers_browser_waits_for_the_next_place_where_others_are_turned_away() {
+    testing::install(&[], &[]);
+    let (_root, store) = testing::store();
+    let state = State::new(store.config.clone()).unwrap();
+    let mut busy: Vec<_> = (0..state.config.browser_capacity)
+        .map(|_| state.browsers.place().unwrap())
+        .collect();
+    let (reader, job) = (
+        ProviderAuthority::Reader {
+            reader: READER,
+            feature: "stand_in",
+        },
+        ProviderAuthority::Job {
+            id: "job".into(),
+            owner: "worker".into(),
+        },
+    );
+    let refused = state.browsers.place_for(&job).await.unwrap_err();
+    assert_eq!(refused.code, "browser_capacity_busy");
+    let mut place = Box::pin(state.browsers.place_for(&reader));
+    assert!(place.as_mut().now_or_never().is_none());
+    busy.pop();
+    place.await.unwrap();
 }
 
 #[tokio::test]
