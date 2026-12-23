@@ -10,7 +10,7 @@ use super::{
     storage::{Automation, AutomationsStore, Run, SENT, SKIPPED, Text},
     templates::{self, Words, minutes, written},
 };
-use dispatch_communications_contract::{self as texts, Asked, Unready};
+use dispatch_communications_contract::{self as texts, Asked, Request, Unready};
 use dispatch_core::{
     Error, Result, State,
     accounts::Context,
@@ -369,7 +369,7 @@ pub fn test(
         403,
     )?;
     let (key, at) = (crypto::id("test")?, now());
-    let ask = Asked {
+    let ask = Request::Sms(Asked {
         key: &key,
         automation: "test",
         name,
@@ -377,8 +377,8 @@ pub fn test(
         to,
         body: &written(message, words),
         until: at + TEST_WITHIN_MS,
-    };
-    sender.ask(db, dsp, &ask).map(|_| ())
+    });
+    sender.ask(db, dsp, ask).map(|_| ())
 }
 
 /// A test records its channel only. The queue owns the address and message.

@@ -1,6 +1,6 @@
 //! What Dispatch Phone exposes, as a feature using it finds it: only while it's on for the
 //! DSP.
-use dispatch_communications_contract::{Asked, Outcome, Unready};
+use dispatch_communications_contract::{Asked, ChatAsked, Outcome, Request, Unready};
 use dispatch_core::{db::now, testing};
 
 #[test]
@@ -33,12 +33,43 @@ fn automated_texts_is_offered_only_while_communications_is_on() {
         body: "You're on tomorrow at 9:40",
         until: now() + 60_000,
     };
-    offered.ask(&db, &dsp, &text).unwrap();
+    offered.ask(&db, &dsp, Request::Sms(text)).unwrap();
     assert_eq!(
         offered
             .outcomes(&db, &dsp, "shift-reminder", &["run-1".to_owned()])
             .unwrap(),
         [("run-1".to_owned(), Outcome::Waiting)]
+    );
+    // How a private message went is read with the texts, each in its key's place.
+    let chat = ChatAsked {
+        key: "run-0",
+        automation: text.automation,
+        name: text.name,
+        team: "T1",
+        user: "U1",
+        body: text.body,
+        until: text.until,
+    };
+    offered.ask(&db, &dsp, Request::Slack(chat)).unwrap();
+    db.dsp(&dsp)
+        .unwrap()
+        .exec(
+            "UPDATE communications_automated_chat SET failed='communications_off'",
+            [],
+        )
+        .unwrap();
+    let keys = ["run-0", "never", "run-1"].map(str::to_owned);
+    assert_eq!(
+        offered
+            .outcomes(&db, &dsp, "shift-reminder", &keys)
+            .unwrap(),
+        [
+            (
+                "run-0".to_owned(),
+                Outcome::Failed("communications_off".into())
+            ),
+            ("run-1".to_owned(), Outcome::Waiting)
+        ]
     );
     // One that names no number, says nothing or may wait past a day is refused.
     for refused in [
@@ -56,7 +87,7 @@ fn automated_texts_is_offered_only_while_communications_is_on() {
             ..text
         },
     ] {
-        let error = offered.ask(&db, &dsp, &refused).unwrap_err();
+        let error = offered.ask(&db, &dsp, Request::Sms(refused)).unwrap_err();
         assert_eq!(error.code.as_str(), "invalid_input");
     }
     let owner = testing::a_user(&db);

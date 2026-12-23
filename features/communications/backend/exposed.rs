@@ -2,9 +2,10 @@
 //! contract (`dispatch_communications_contract`).
 use super::{audited, automated, automated_chat};
 use dispatch_communications_contract::{
-    Asked, AutomatedTexts, ChatAsked, ChatWorkspace, Outcome, Phone, Request, Unready,
+    AutomatedTexts, ChatWorkspace, Outcome, Phone, Request, Unready,
 };
 use dispatch_core::{Result, accounts::Context, db::Store};
+use std::collections::HashMap;
 
 /// Dispatch Phone's automated texts, as its contract says.
 pub(crate) struct Exposed;
@@ -17,7 +18,7 @@ impl AutomatedTexts for Exposed {
         dsp: &str,
         automation: &str,
         keys: &[&str],
-    ) -> Result<std::collections::HashMap<String, dispatch_communications_contract::Progress>> {
+    ) -> Result<HashMap<String, dispatch_communications_contract::Progress>> {
         super::progress::progress(db, dsp, automation, keys)
     }
     fn ask_audited(
@@ -38,19 +39,6 @@ impl AutomatedTexts for Exposed {
     fn workspaces(&self, db: &Store, dsp: &str) -> Result<Vec<ChatWorkspace>> {
         automated_chat::workspaces(db, dsp)
     }
-    fn ask_chat(&self, db: &Store, dsp: &str, text: &ChatAsked<'_>) -> Result<bool> {
-        automated_chat::ask(db, dsp, text)
-    }
-    fn chat_outcomes(
-        &self,
-        db: &Store,
-        dsp: &str,
-        automation: &str,
-        keys: &[String],
-    ) -> Result<Vec<(String, Outcome)>> {
-        automated_chat::outcomes(db, dsp, automation, keys)
-    }
-
     fn phones(&self, db: &Store, dsp: &str) -> Result<Vec<Phone>> {
         automated::phones(db, dsp, dispatch_core::db::now())
     }
@@ -60,8 +48,11 @@ impl AutomatedTexts for Exposed {
     fn may_text(&self, db: &Store, c: &Context, from: &str) -> Result<bool> {
         automated::may_text(db, c, from)
     }
-    fn ask(&self, db: &Store, dsp: &str, text: &Asked<'_>) -> Result<bool> {
-        automated::ask(db, dsp, text, dispatch_core::db::now())
+    fn ask(&self, db: &Store, dsp: &str, request: Request<'_>) -> Result<bool> {
+        match request {
+            Request::Sms(text) => automated::ask(db, dsp, &text, dispatch_core::db::now()),
+            Request::Slack(chat) => automated_chat::ask(db, dsp, &chat),
+        }
     }
     fn outcomes(
         &self,
@@ -70,7 +61,14 @@ impl AutomatedTexts for Exposed {
         automation: &str,
         keys: &[String],
     ) -> Result<Vec<(String, Outcome)>> {
-        automated::outcomes(db, dsp, automation, keys)
+        let mut went: HashMap<_, _> = automated::outcomes(db, dsp, automation, keys)?
+            .into_iter()
+            .collect();
+        went.extend(automated_chat::outcomes(db, dsp, automation, keys)?);
+        Ok(keys
+            .iter()
+            .filter_map(|key| went.remove_entry(key))
+            .collect())
     }
 }
 
