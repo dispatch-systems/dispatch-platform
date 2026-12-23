@@ -406,6 +406,9 @@ export async function routesSite(day: string, timezone: string): Promise<RoutesS
       }
       return redirect('/ap/signin');
     }
+    // The companies the account sees, which tells a job its saved session still signs it in.
+    if (url.pathname === '/workforce/listCompanies')
+      return json({ records: [{ companyId: company, shortCode: 'NLL' }] });
     if (url.pathname.startsWith('/operations/execution/api/')) {
       const signedAs = String(req.headers['x-cortex-session'] ?? '');
       const stamp = String(req.headers['x-cortex-timestamp'] ?? '');
