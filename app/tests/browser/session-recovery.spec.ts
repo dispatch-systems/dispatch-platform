@@ -6,6 +6,7 @@ import {
   askingFirst,
   atHome,
 } from '../../../core/shell/tests/support/fixtures.js';
+import type { DspView } from '../../../core/accounts/api/index.js';
 
 test('startup reads the session while the address is still loading', async ({ page }) => {
   let release!: () => void;
@@ -105,6 +106,22 @@ test('a DSP shown from its page is taken down when the server refuses to open it
   await expect(page.locator('html')).not.toHaveAttribute('data-app-ready');
   await page.unroute('**/api/session/dsp');
   await retry.click();
+  await atHome(page);
+});
+
+test('a DSP changed since its page was served opens again as it is now', async ({ page }) => {
+  await login(page, demo.member);
+  await atHome(page);
+  let opened = 0;
+  await page.route('**/api/session/dsp', async (route) => {
+    const response = await route.fetch();
+    const view = (await response.json()) as DspView;
+    // Another view than the page's, once: nothing the page asks for is refused, to reopen it.
+    const token = ++opened === 1 ? `${view.token}0` : view.token;
+    await route.fulfill({ response, json: { ...view, token } satisfies DspView });
+  });
+  await page.reload();
+  await expect.poll(() => opened).toBe(2);
   await atHome(page);
 });
 

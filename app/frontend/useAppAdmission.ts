@@ -290,17 +290,24 @@ export function useAppAdmission(
       const held = await heldView(session, dspId);
       if (!current()) return;
       const opened = openView(session, dspId, current);
-      // The view the page came with shows until the server refuses to open it.
+      // The view the page came with shows while the server opens it, which may answer with one
+      // changed since, or refuse.
       if (held)
-        void opened.catch((error) => {
-          if (!current()) return;
-          admission.current++;
-          credentials(session.csrf);
-          clearCustomFeatures();
-          setView(undefined);
-          setSwitching(false);
-          fail(messageOf(error));
-        });
+        void opened.then(
+          ({ token }) => {
+            if (current() && token !== held.token)
+              window.dispatchEvent(new Event('dispatch-view-expired'));
+          },
+          (error) => {
+            if (!current()) return;
+            admission.current++;
+            credentials(session.csrf);
+            clearCustomFeatures();
+            setView(undefined);
+            setSwitching(false);
+            fail(messageOf(error));
+          },
+        );
       const next = held ?? (await opened);
       if (!current()) return;
       const installCustom = await prepareCustomFeatures(next, current);
