@@ -12,6 +12,7 @@ import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js'
 import { lastFour, numberBeside } from '../shared/format.js';
 import { PaneHead } from '../shared/PaneHead.js';
 import { ThreadPending } from '../shared/ThreadFrame.js';
+import { useDone } from '../shared/useDone.js';
 import { usePanel } from '../shared/usePanel.js';
 import { NoWorkPhone } from '../todays-routes/NoWorkPhone.js';
 import { todayOf, type TodaysRead } from '../todays-routes/todays-routes.js';
@@ -165,20 +166,16 @@ export function ConversationPane({
   const number = (shown && party?.number(shown)) ?? '';
   // One that can't reach them now, as a driver holding no work phone, once it's read.
   const unreachable = shown && opened !== undefined && party?.reachable?.(shown) === false;
-  // Done shows it done in the list at once, and as the server had it once that's saved. One that
-  // fails has the page read the list afresh, as the server has it, in turn with every update.
-  const marking = useAction(async (seen: Message | null | undefined) => {
-    const after = await line.texting.markDone(id, seen);
-    read.show(after);
-    show(after);
+  // The thread shows it only as the server had it, once saved.
+  const markDone = useDone<Conversation>({
+    show,
+    save: async ({ last }) => {
+      const after = await line.texting.markDone(id, opened?.lastRead.at(-1) ?? last);
+      read.show(after);
+      return after;
+    },
+    readAfresh,
   });
-  const done = () => {
-    if (!conversation) return;
-    show({ ...conversation, state: 'done', waitingSince: null });
-    void marking.run(opened?.lastRead.at(-1) ?? conversation.last).then((saved) => {
-      if (!saved) readAfresh();
-    });
-  };
   const sent = ({ conversation: theirs, message }: SentMessage, observed: WriteVersion) => {
     // Filed in another conversation, as its number changed hands as it went: follow it there.
     if (theirs.id !== id) return follow(theirs);
@@ -227,7 +224,7 @@ export function ConversationPane({
         open={profileOpen}
         opens={opens}
         back={back}
-        done={done}
+        done={() => conversation && markDone(conversation)}
         next={next}
         actions={shown && party?.actions?.(shown)}
         phone={phone}

@@ -924,7 +924,7 @@ the page's layout and the variables its parts draw by.
   and No work phone.
 - `shared/`: what any of them draws with: faces, a list's rows and headings, a contact's row, a
   message's body and runs, a thread's frame, a pane's head, the side panel, how the page words
-  things (`format.ts`), and what each key does (`shortcuts.ts`).
+  things (`format.ts`), what each key does (`shortcuts.ts`), and marking Done (`useDone.ts`).
 - `replies/`: the DSP's quick replies, in the composer and in Settings.
 - `alerts/` and `display/`: new messages' alerts on every page, and pushes to the browser
   (`push.ts`); and Message display.
