@@ -62,13 +62,13 @@ impl AutomatedTexts for Exposed {
         automation: &str,
         keys: &[String],
     ) -> Result<Vec<(String, Outcome)>> {
-        let mut went: HashMap<_, _> = sms::outcomes(db, dsp, automation, keys)?
+        let went: HashMap<_, _> = sms::outcomes(db, dsp, automation, keys)?
             .into_iter()
+            .chain(chat::outcomes(db, dsp, automation, keys)?)
             .collect();
-        went.extend(chat::outcomes(db, dsp, automation, keys)?);
         Ok(keys
             .iter()
-            .filter_map(|key| went.remove_entry(key))
+            .filter_map(|key| Some((key.clone(), went.get(key)?.clone())))
             .collect())
     }
 }

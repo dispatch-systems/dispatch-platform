@@ -41,7 +41,8 @@ fn automated_texts_is_offered_only_while_communications_is_on() {
             .unwrap(),
         [("run-1".to_owned(), Outcome::Waiting)]
     );
-    // How a private message went is read with the texts, each in its key's place.
+    // How a private message went is read with the texts, each in its key's place, as often as
+    // it's asked.
     let chat = ChatAsked {
         key: "run-0",
         automation: text.automation,
@@ -59,12 +60,13 @@ fn automated_texts_is_offered_only_while_communications_is_on() {
             [],
         )
         .unwrap();
-    let keys = ["run-0", "never", "run-1"].map(str::to_owned);
+    let keys = ["run-1", "run-0", "never", "run-1"].map(str::to_owned);
     assert_eq!(
         offered
             .outcomes(&db, &dsp, "shift-reminder", &keys)
             .unwrap(),
         [
+            ("run-1".to_owned(), Outcome::Waiting),
             (
                 "run-0".to_owned(),
                 Outcome::Failed("communications_off".into())
