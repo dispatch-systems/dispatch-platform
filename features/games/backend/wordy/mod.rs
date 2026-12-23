@@ -4,7 +4,10 @@
 //! ranks every DSP's players.
 pub(crate) mod storage;
 
-use super::daily::{Game::Wordy as SCORES, Turn, day_before, short_name, today};
+use super::{
+    Game,
+    daily::{self, Daily, DemoDay, Finished, Legacy, today},
+};
 use crate::api::types::{Wordy, WordyGuess, WordyMark, WordyOutcome, WordyResult};
 use dispatch_core::{
     Code, Error, Result,
@@ -17,15 +20,27 @@ use dispatch_core::{
 use std::{collections::HashSet, sync::LazyLock};
 use storage::WordyStore;
 
-pub const GAME: Frame = Frame {
-    entry: "games.wordy",
-    title: "Wordy",
-    allows: &[],
+pub(crate) static GAME: Game = Game {
+    page: Frame {
+        entry: "games.wordy",
+        title: "Wordy",
+        allows: &[],
+    },
+    daily: Some(&SCORES),
+};
+pub(crate) static SCORES: Daily = Daily {
+    name: "wordy",
+    played: |turns| Ok((turns.len(), GUESSES)),
+    demo,
+    legacy: Some(Legacy {
+        streak: storage::STREAK,
+        standing: storage::STANDING,
+    }),
 };
 
 /// How many guesses a day has.
 pub(crate) const GUESSES: usize = 6;
-pub(super) const EXHAUSTED: Code = Code::new("wordy_exhausted");
+const EXHAUSTED: Code = Code::new("wordy_exhausted");
 
 /// Only reviewed answers enter the draw. The broader guess dictionary includes retired words.
 static ANSWERS: LazyLock<Vec<&'static str>> =
@@ -35,7 +50,7 @@ static WORDS: LazyLock<HashSet<&'static str>> =
 
 /// Every DSP's word on `day`, kept once picked. Every day takes a word, opened or not: the
 /// days since the last that has one are given theirs first, in order.
-pub(super) fn answer(db: &Store, day: &str) -> Result<String> {
+fn answer(db: &Store, day: &str) -> Result<String> {
     loop {
         if let Some(word) = db.wordy_word(day)? {
             return Ok(word);
@@ -104,7 +119,7 @@ fn marks(answer: &str, guess: &str) -> Vec<WordyMark> {
 }
 
 /// What a day solved in `guesses` scores: six for the first guess, down to one for the last.
-pub(super) fn points(guesses: usize) -> i64 {
+fn points(guesses: usize) -> i64 {
     (GUESSES + 1 - guesses) as i64
 }
 
@@ -120,7 +135,7 @@ fn played(db: &Store, day: String, guessed: Vec<String>) -> Result<Wordy> {
     };
     Ok(Wordy {
         number: db.wordy_number(&day)?,
-        resets_at: super::daily::resets_at(&day)?,
+        resets_at: daily::resets_at(&day)?,
         result: None,
         day,
         limit: GUESSES,
@@ -150,7 +165,7 @@ fn on(db: &Store, c: &Context, day: String) -> Result<Wordy> {
 /// Use the same standings and tie rules as Today / My DSP, after a final turn is saved.
 fn with_result(db: &Store, c: &Context, mut board: Wordy) -> Result<Wordy> {
     if board.outcome != WordyOutcome::Playing {
-        let (streak, rank) = super::daily::placed(SCORES, db, c, &board.day)?;
+        let (streak, rank) = daily::placed(&SCORES, db, c, &board.day)?;
         board.result = Some(WordyResult {
             points: if board.outcome == WordyOutcome::Solved {
                 points(board.guesses.len())
@@ -179,8 +194,7 @@ pub(crate) fn guess(
 }
 
 /// The member's `day` with `word` guessed, as `guess` has it. The day counts as played from
-/// its first guess, and scores once it is over. A platform owner looking into a DSP plays
-/// unranked: their account is not one of its people.
+/// its first guess, and scores once it is over.
 fn play(
     db: &Store,
     c: &Context,
@@ -204,26 +218,31 @@ fn play(
     let mut after = before.clone();
     after.push(word);
     let now = played(db, so_far.day, after.clone())?;
-    let kept = SCORES.keep_turn(
-        db,
-        &Turn {
-            dsp: &c.dsp.id,
-            user: &c.acting.id,
-            name: &short_name(c),
-            ranked: !c.acting.platform_owner,
-            day: &now.day,
-            yesterday: &day_before(&now.day)?,
-            before: &before,
-            after: &after,
-            points: match now.outcome {
-                WordyOutcome::Playing => None,
-                WordyOutcome::Solved => Some(points(after.len())),
-                WordyOutcome::Missed => Some(0),
-            },
-        },
-    )?;
+    let points = match now.outcome {
+        WordyOutcome::Playing => None,
+        WordyOutcome::Solved => Some(points(after.len())),
+        WordyOutcome::Missed => Some(0),
+    };
+    let kept = daily::keep(&SCORES, db, c, &now.day, &before, &after, points)?;
     ensure(kept, "wordy_moved", 409)?;
     with_result(db, c, now)
+}
+
+/// A demo player's guesses, each before the last a word that isn't the day's: which, nobody sees.
+/// Running out of answers must not interrupt the demo.
+fn demo(db: &Store, on: &DemoDay<'_>) -> Result<Option<Finished>> {
+    let word = match answer(db, on.day) {
+        Ok(word) => word,
+        Err(error) if error.is(EXHAUSTED) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let wrong = if word == "other" { "words" } else { "other" };
+    let mut guesses = vec![wrong.to_owned(); on.guesses];
+    if !on.solved {
+        return Ok(Some((guesses, 0)));
+    }
+    guesses[on.guesses - 1] = word;
+    Ok(Some((guesses, points(on.guesses))))
 }
 
 #[cfg(test)]

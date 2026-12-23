@@ -1,12 +1,8 @@
 import { card } from '../../game/card.js';
-import type { PaletteScore } from '../../game/calls.js';
+import type { Shared } from '../../game/about.js';
+import { isRoundScores, scoresText, type RoundScores } from '../../game/scores.js';
 
-export function shareText({ number, streak, scores }: PaletteScore) {
-  const total = scores.reduce((sum, p) => sum + p, 0);
-  return `🎨 Huey #${number}  ·  ${total}/500\n\n${scores.join('  ·  ')}\n🏆 Best ${Math.max(...scores)}  ·  🔥 ${streak} ${streak === 1 ? 'day' : 'days'}`;
-}
-
-export function drawCard(canvas: HTMLCanvasElement, { number, streak, scores }: PaletteScore) {
+function draw(canvas: HTMLCanvasElement, { number, streak, scores }: RoundScores) {
   const { c, box, glow, label, sparkle, white, dim } = card(canvas);
   box(0, 0, 600, 400, 0, '#181d2d');
   glow(548, 64, 268, '#59419b4a');
@@ -61,3 +57,11 @@ export function drawCard(canvas: HTMLCanvasElement, { number, streak, scores }: 
   label(String(Math.max(...scores)), 524, 371, 22, white, 780, -0.85, 'right');
   label('/100', 526, 371, 17, dim, 580, -0.5);
 }
+
+export const share = (value: unknown): Shared | undefined =>
+  isRoundScores(value)
+    ? {
+        text: scoresText('🎨 Huey', value),
+        card: { number: value.number, draw: (canvas) => draw(canvas, value) },
+      }
+    : undefined;

@@ -1,13 +1,22 @@
 import { card } from '../../game/card.js';
-import type { CutScore } from '../../game/calls.js';
+import type { Shared } from '../../game/about.js';
+import { isRoundScores, scoresText, type RoundScores } from '../../game/scores.js';
 
-export function sliceText({ number, streak, scores }: CutScore) {
-  const total = scores.reduce((sum, p) => sum + p, 0);
-  return `✂️ Slice #${number}  ·  ${total}/500\n\n${scores.join('  ·  ')}\n🏆 Best ${Math.max(...scores)}  ·  🔥 ${streak} ${streak === 1 ? 'day' : 'days'}`;
+/** The scores, and how much each cut took off, in percent: never a shape. */
+export type CutScore = RoundScores & { shares: number[] };
+
+function isCutScore(value: unknown): value is CutScore {
+  if (!isRoundScores(value)) return false;
+  const { shares } = value as CutScore;
+  return (
+    Array.isArray(shares) &&
+    shares.length === 5 &&
+    shares.every((share) => typeof share === 'number' && share >= 0 && share <= 50)
+  );
 }
 
 /** How near each cut came, never the shapes. */
-export function drawSlice(canvas: HTMLCanvasElement, result: CutScore) {
+function draw(canvas: HTMLCanvasElement, result: CutScore) {
   const { c, box, glow, label } = card(canvas);
   const { number, streak, scores, shares } = result;
   const [white, dim, whole, off] = ['#fff8f5', '#d9b9b2', '#ff7560', '#23bcb0'];
@@ -35,3 +44,11 @@ export function drawSlice(canvas: HTMLCanvasElement, result: CutScore) {
   label(streak + '-day streak', 36, 371, 21, white, 640, -0.65);
   label('Best cut ' + Math.max(...scores), 564, 371, 21, white, 640, -0.65, 'right');
 }
+
+export const share = (value: unknown): Shared | undefined =>
+  isCutScore(value)
+    ? {
+        text: scoresText('✂️ Slice', value),
+        card: { number: value.number, draw: (canvas) => draw(canvas, value) },
+      }
+    : undefined;

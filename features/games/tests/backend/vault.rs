@@ -2,6 +2,7 @@ use super::*;
 use crate::backend::{
     daily::{Period, standings},
     fixture::ready,
+    wordy,
 };
 
 #[test]
@@ -90,14 +91,14 @@ fn one_sixth_attempt_scores_once_and_does_not_touch_wordy() {
         (1, 1, 1)
     );
     assert_eq!(
-        Game::Wordy
+        wordy::SCORES
             .standing(&db, &c.dsp.id, &c.acting.id, &day)
             .unwrap()
             .played,
         0
     );
     assert!(
-        standings(Game::Vault, &db, &c, &day, Period::Today, true)
+        standings(&SCORES, &db, &c, &day, Period::Today, true)
             .unwrap()
             .rows
             .iter()
@@ -131,7 +132,7 @@ fn one_sixth_attempt_scores_once_and_does_not_touch_wordy() {
     removed.acting.id = "removed".to_owned();
     board(&db, &removed, Some((&day, 0, Action::Guess("1234")))).unwrap();
     assert_eq!(statistics(&db, &removed).unwrap().mine.played, 1);
-    let ranks = standings(Game::Vault, &db, &c, &day, Period::AllTime, false).unwrap();
+    let ranks = standings(&SCORES, &db, &c, &day, Period::AllTime, false).unwrap();
     assert_eq!(ranks.rows.len(), 1);
     assert!(board(&db, &removed, None).unwrap().guesses.is_empty());
     assert_eq!(board(&db, &other, None).unwrap().guesses.len(), 6);
@@ -174,7 +175,7 @@ fn completed_days_extend_a_streak_and_an_unfinished_day_at_midnight_breaks_it() 
         (3, None, None)
     );
     assert_eq!(play("2030-03-13", 0, false).streak, 0);
-    let ranks = standings(Game::Vault, &db, &c, "2030-03-13", Period::AllTime, true).unwrap();
+    let ranks = standings(&SCORES, &db, &c, "2030-03-13", Period::AllTime, true).unwrap();
     assert_eq!(
         (
             ranks.mine.streak,

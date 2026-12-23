@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChartNoAxesColumn, CircleHelp, Contrast, Trophy } from 'lucide-react';
 import { ApiError } from '../../../core/shell/frontend/runtime/api.js';
 import { useFillsWindow } from '../../../core/shell/frontend/runtime/fills.js';
@@ -7,34 +7,13 @@ import { Modal } from '../../../core/shell/frontend/ui/index.js';
 import { callGame, gameFrame, introduceGame } from '../api/client.js';
 import type { Game } from '../api/generated/Game.js';
 import { Heading } from './Heading.js';
-import Share from './game/Share.js';
-import { isGameCall, validateShare, type ValidatedShare } from './game/calls.js';
+import { sharedBy, type About, type Shared } from './game/about.js';
+import { isGameCall } from './game/calls.js';
+import { DailyLeaderboard } from './game/Leaderboard.js';
 import { pacificDay } from './game/rollover.js';
+import Share from './game/Share.js';
 
-// How a game is played is the `HowToPlay` its folder exports.
-const guides = import.meta.glob<ComponentType<{ contrast: boolean; toggleContrast: () => void }>>(
-  './frames/*/HowToPlay.tsx',
-  {
-    eager: true,
-    import: 'HowToPlay',
-  },
-);
-// A game's leaderboard is the `Leaderboard` its folder exports, when it has one.
-const leaderboards = import.meta.glob<ComponentType<{ revision: number }>>(
-  './frames/*/Leaderboard.tsx',
-  {
-    eager: true,
-    import: 'Leaderboard',
-  },
-);
-
-const statistics = import.meta.glob<ComponentType<{ revision: number }>>(
-  './frames/*/Statistics.tsx',
-  {
-    eager: true,
-    import: 'Statistics',
-  },
-);
+const abouts = import.meta.glob<About>('./frames/*/about.ts', { eager: true, import: 'about' });
 
 /** A game, open: its page in a frame that fills the window, and its calls to its own routes. */
 export default function Playing({
@@ -50,18 +29,19 @@ export default function Playing({
   close: () => void;
 }) {
   useFillsWindow();
+  const about = abouts[`${folder}/about.ts`];
+  const HowToPlay = about?.HowToPlay;
+  const Statistics = about?.Statistics;
+  const daily = game.progress !== null;
   // How to play shows by itself the first time a member ever opens the game, on whichever
-  // screen asks first, and from then on only when they ask for it.
-  const HowToPlay = guides[`${folder}/HowToPlay.tsx`];
-  // Whether it is showing, none until it first has in this visit.
+  // screen asks first, and from then on only when they ask for it. None until it first has in
+  // this visit.
   const [guided, setGuided] = useState<boolean>();
-  const Leaderboard = leaderboards[`${folder}/Leaderboard.tsx`];
   const [revision, setRevision] = useState(0);
-  const Statistics = statistics[`${folder}/Statistics.tsx`];
   const [panel, setPanel] = useState<'leaderboard' | 'statistics'>();
   const [menu, setMenu] = useState(false);
   const [puzzle, setPuzzle] = useState<number>();
-  const [sharing, setSharing] = useState<ValidatedShare>();
+  const [sharing, setSharing] = useState<Shared>();
   const [contrast, setContrast] = useState(() => {
     try {
       return localStorage.getItem(`games.${game.id}.contrast`) === 'true';
@@ -93,16 +73,17 @@ export default function Playing({
       () => undefined,
     );
   }, [fresh, game.id, changed]);
-  // Every game reads its day first. Asked for here, that doesn't wait for the game's own page,
+  // A daily game reads its day first. Asked for here, that doesn't wait for the game's own page,
   // which asks for itself if this one failed or the day has turned since.
   const early = useRef<{ day: string; board: Promise<unknown> }>(undefined);
   useEffect(() => {
+    if (!daily) return;
     const asked = { day: pacificDay(), board: callGame(game.id, 'today') };
     early.current = asked;
     asked.board.catch(() => {
       if (early.current === asked) early.current = undefined;
     });
-  }, [game.id]);
+  }, [daily, game.id]);
   // Whether a write ended with no answer to say it was kept: the next read of the board shows it.
   const unanswered = useRef(false);
   const heard = useCallback(
@@ -120,13 +101,13 @@ export default function Playing({
           return;
         }
         if ('share' in message) {
-          const result = validateShare(game.id, message.share);
+          const result = sharedBy(abouts[`${folder}/about.ts`], message.share);
           if (result) setSharing(result);
           return;
         }
       }
       if (message === 'leaderboard') {
-        setPanel('leaderboard');
+        if (daily) setPanel('leaderboard');
         return;
       }
       if (!isGameCall(message)) return;
@@ -150,7 +131,7 @@ export default function Playing({
         },
       );
     },
-    [game.id, contrast, changed],
+    [daily, game.id, folder, contrast, changed],
   );
   return (
     <>
@@ -160,7 +141,7 @@ export default function Playing({
             <>
               {game.name}{' '}
               <small className="games-puzzle">
-                #{game.id === 'vault' ? String(puzzle).padStart(3, '0') : puzzle}
+                #{String(puzzle).padStart(about?.digits ?? 0, '0')}
               </small>
             </>
           ) : (
@@ -171,7 +152,7 @@ export default function Playing({
         close={close}
         menuOpened={setMenu}
         contrast={
-          (game.id === 'wordy' || game.id === 'categories') && (
+          about?.contrast && (
             <button
               type="button"
               aria-label="High contrast"
@@ -187,7 +168,7 @@ export default function Playing({
           )
         }
       >
-        {Leaderboard && (
+        {daily && (
           <button type="button" onClick={() => setPanel('leaderboard')}>
             <Trophy size={16} />
             <span>Leaderboard</span>
@@ -220,15 +201,17 @@ export default function Playing({
         </Modal>
       )}
       {/* One at a time: how to play, come by itself behind the leaderboard, waits for it. */}
-      {sharing && !panel && <Share result={sharing} close={() => setSharing(undefined)} />}
+      {sharing && !panel && (
+        <Share game={game.name} result={sharing} close={() => setSharing(undefined)} />
+      )}
       {HowToPlay && guided && !panel && !sharing && (
         <Modal title="How to play" onClose={() => setGuided(false)}>
           <HowToPlay contrast={contrast} toggleContrast={toggleContrast} />
         </Modal>
       )}
-      {Leaderboard && panel === 'leaderboard' && (
+      {daily && panel === 'leaderboard' && (
         <Modal title="Leaderboard" onClose={() => setPanel(undefined)}>
-          <Leaderboard revision={revision} />
+          <DailyLeaderboard game={game.id} revision={revision} />
         </Modal>
       )}
     </>

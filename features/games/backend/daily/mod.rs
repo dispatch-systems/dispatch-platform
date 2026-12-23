@@ -1,11 +1,10 @@
 //! Shared calendar, player identity and standings for daily games.
 mod storage;
-use super::{categories, huey, pin_city, slice, vault, wordy};
 use crate::api::types::{GameLeaderboard, GameRank};
 use dispatch_core::{Error, Result, accounts::Context, db::Store, foundation::clock};
 use std::collections::HashMap;
 use storage::Ranking;
-pub(crate) use storage::{Game, Turn, forget_dsp, forget_member};
+pub(crate) use storage::{Daily, DemoDay, Finished, Legacy, Turn, forget_dsp, forget_member};
 
 /// Where the day turns, at midnight, for every DSP wherever it is.
 pub(super) const ZONE: &str = "America/Los_Angeles";
@@ -44,7 +43,7 @@ pub(crate) fn day_before(day: &str) -> Result<String> {
 }
 
 /// The member as every DSP's players see them: their first name and last initial.
-pub(crate) fn short_name(c: &Context) -> String {
+fn short_name(c: &Context) -> String {
     let user = &c.acting;
     match user.last_name.trim().chars().next() {
         Some(initial) => format!("{} {initial}.", user.first_name.trim()),
@@ -52,25 +51,45 @@ pub(crate) fn short_name(c: &Context) -> String {
     }
 }
 
+/// Keeps the member's turn: `day` as it was `before` it and is `after`, and what the day scores
+/// once it is over. False when the day has moved on since `before`. A platform owner looking into
+/// a DSP plays unranked: their account is none of its people.
+pub(crate) fn keep(
+    game: &Daily,
+    db: &Store,
+    c: &Context,
+    day: &str,
+    before: &[String],
+    after: &[String],
+    points: Option<i64>,
+) -> Result<bool> {
+    game.keep_turn(
+        db,
+        &Turn {
+            dsp: &c.dsp.id,
+            user: &c.acting.id,
+            name: &short_name(c),
+            ranked: !c.acting.platform_owner,
+            day,
+            yesterday: &day_before(day)?,
+            before,
+            after,
+            points,
+        },
+    )
+}
+
 /// How much of `day`'s game the member has played, in percent: nothing before their first turn,
 /// and all of it once their day is over, however few turns that took.
-pub(crate) fn progress(game: Game, db: &Store, c: &Context, day: &str) -> Result<u8> {
+pub(crate) fn progress(game: &Daily, db: &Store, c: &Context, day: &str) -> Result<u8> {
     let (turns, over) = game.turns(db, &c.dsp.id, &c.acting.id, day)?;
     if over {
         return Ok(100);
     }
-    let Some(play) = turns.first() else {
+    if turns.is_empty() {
         return Ok(0);
-    };
-    let (played, whole) = match game {
-        Game::Wordy => (turns.len(), wordy::GUESSES),
-        Game::Huey => (turns.len(), huey::ROUNDS),
-        Game::Slice => (turns.len(), slice::ROUNDS),
-        Game::PinCity => (turns.len(), pin_city::ROUNDS),
-        // These keep the whole play as one turn.
-        Game::Vault => vault::played(play)?,
-        Game::Categories => categories::played(play)?,
-    };
+    }
+    let (played, whole) = (game.played)(&turns)?;
     // A day begun shows that it is, as Vault's does with only a hint taken.
     Ok((100 * played / whole).clamp(1, 99) as u8)
 }
@@ -78,7 +97,7 @@ pub(crate) fn progress(game: Game, db: &Store, c: &Context, day: &str) -> Result
 /// The member's standing, and the players `period` ranks: every DSP's, or their own DSP's
 /// alone when `own`.
 pub(crate) fn leaderboard(
-    game: Game,
+    game: &Daily,
     db: &Store,
     c: &Context,
     period: Period,
@@ -89,7 +108,7 @@ pub(crate) fn leaderboard(
 
 /// The leaderboard as it stands on `day`.
 pub(crate) fn standings(
-    game: Game,
+    game: &Daily,
     db: &Store,
     c: &Context,
     day: &str,
@@ -151,7 +170,12 @@ pub(crate) fn standings(
 
 /// The member's streak, and their rank among their own DSP's players on `day`: none while
 /// their day goes on, or when the leaderboard leaves them out.
-pub(crate) fn placed(game: Game, db: &Store, c: &Context, day: &str) -> Result<(i64, Option<i64>)> {
+pub(crate) fn placed(
+    game: &Daily,
+    db: &Store,
+    c: &Context,
+    day: &str,
+) -> Result<(i64, Option<i64>)> {
     let yesterday = day_before(day)?;
     let alone = game.ranked(
         db,

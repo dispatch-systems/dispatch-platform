@@ -2,7 +2,10 @@
 mod color;
 mod palette;
 
-use super::daily::{self, Game::Huey as SCORES, Turn, day_before, short_name, today};
+use super::{
+    Game,
+    daily::{self, Daily, DemoDay, Finished, today},
+};
 use crate::api::types::{Huey, HueyResult, HueyRound};
 use dispatch_core::{
     Result,
@@ -13,10 +16,19 @@ use dispatch_core::{
 };
 use palette::{Shade, palette};
 
-pub const GAME: Frame = Frame {
-    entry: "games.huey",
-    title: "Huey",
-    allows: &[],
+pub(crate) static GAME: Game = Game {
+    page: Frame {
+        entry: "games.huey",
+        title: "Huey",
+        allows: &[],
+    },
+    daily: Some(&SCORES),
+};
+pub(crate) static SCORES: Daily = Daily {
+    name: "huey",
+    played: |turns| Ok((turns.len(), ROUNDS)),
+    demo,
+    legacy: None,
 };
 pub(crate) const ROUNDS: usize = 5;
 
@@ -53,7 +65,7 @@ fn board(
         }
     }
     let result = if rounds.len() == ROUNDS {
-        let (streak, rank) = daily::placed(SCORES, db, c, &day)?;
+        let (streak, rank) = daily::placed(&SCORES, db, c, &day)?;
         Some(HueyResult { streak, rank })
     } else {
         None
@@ -91,20 +103,7 @@ pub(crate) fn guess(db: &Store, c: &Context, hex: &str, shown: &str, turn: usize
     let colors = palette(db, &day)?;
     let rounds = comparisons(&colors, &after)?;
     let points = (rounds.len() == ROUNDS).then(|| rounds.iter().map(|r| i64::from(r.points)).sum());
-    let kept = SCORES.keep_turn(
-        db,
-        &Turn {
-            dsp: &c.dsp.id,
-            user: &c.acting.id,
-            name: &short_name(c),
-            ranked: !c.acting.platform_owner,
-            day: &day,
-            yesterday: &day_before(&day)?,
-            before: &before,
-            after: &after,
-            points,
-        },
-    )?;
+    let kept = daily::keep(&SCORES, db, c, &day, &before, &after, points)?;
     ensure(kept, "huey_moved", 409)?;
     board(db, c, day, &colors, rounds)
 }
@@ -122,8 +121,8 @@ pub(crate) fn report(db: &Store, c: &Context, day: &str, turn: usize) -> Result<
     Ok(())
 }
 
-/// A preview player's five guesses, scored against the same palette as the visitor.
-pub(super) fn demo_palette(db: &Store, day: &str, roll: usize) -> Result<(Vec<String>, i64)> {
+/// A demo player's five guesses, scored against the same palette as the visitor.
+fn demo(db: &Store, &DemoDay { day, roll, .. }: &DemoDay<'_>) -> Result<Option<Finished>> {
     let colors = palette(db, day)?;
     let guesses: Vec<_> = colors
         .iter()
@@ -135,10 +134,8 @@ pub(super) fn demo_palette(db: &Store, day: &str, roll: usize) -> Result<(Vec<St
         })
         .collect();
     let rounds = comparisons(&colors, &guesses)?;
-    Ok((
-        guesses,
-        rounds.iter().map(|round| i64::from(round.points)).sum(),
-    ))
+    let points = rounds.iter().map(|round| i64::from(round.points)).sum();
+    Ok(Some((guesses, points)))
 }
 
 #[cfg(test)]

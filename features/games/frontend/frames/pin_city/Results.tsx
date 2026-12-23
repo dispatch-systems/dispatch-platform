@@ -5,6 +5,7 @@ import type { PinCityResult } from '../../../api/generated/PinCityResult.js';
 import type { GameServer } from '../../game/index.js';
 import { Summary } from '../../game/Rounds.js';
 import { away, Map } from './Map.js';
+import type { PinScore } from './share.js';
 import './results.css';
 
 export function Results({
@@ -55,7 +56,14 @@ export function Results({
         scores={scores}
         result={result}
         resetsAt={resetsAt}
-        share={{ number, streak: result.streak, scores, miles: rounds.map((round) => round.miles) }}
+        share={
+          {
+            number,
+            streak: result.streak,
+            scores,
+            miles: rounds.map((round) => round.miles),
+          } satisfies PinScore
+        }
         server={server}
       />
     </div>

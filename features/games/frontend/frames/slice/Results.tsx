@@ -6,6 +6,7 @@ import type { GameServer } from '../../game/index.js';
 import { Summary } from '../../game/Rounds.js';
 import { ROUNDS, shareOf } from './cut.js';
 import { percent, Pieces } from './Pieces.js';
+import type { CutScore } from './share.js';
 import './results.css';
 
 export function Results({
@@ -59,7 +60,7 @@ export function Results({
         scores={scores}
         result={result}
         resetsAt={resetsAt}
-        share={{ number, streak: result.streak, scores, shares }}
+        share={{ number, streak: result.streak, scores, shares } satisfies CutScore}
         server={server}
       />
     </div>

@@ -1,9 +1,10 @@
 import { DataState } from '../../../../../core/shell/frontend/ui/index.js';
-import { useCategoryStats } from '../../../api/client.js';
+import { useGameStats } from '../../../api/client.js';
+import type { CategoryStats } from '../../../api/generated/CategoryStats.js';
 import { DailyStatistics } from '../../game/DailyStatistics.js';
 
 export function Statistics({ revision }: { revision: number }) {
-  const { data, error, refresh } = useCategoryStats(revision);
+  const { data, error, refresh } = useGameStats<CategoryStats>('categories', revision);
   return (
     <DataState data={data} error={error} retry={refresh}>
       {({ mine, solved, perfect, hardestFirst }) => (

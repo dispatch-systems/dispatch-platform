@@ -1,5 +1,6 @@
 //! A release predating Huey can still remove a member or a DSP during rollback.
 use super::*;
+use crate::backend::{categories, dailies, huey, vault};
 use dispatch_core::testing;
 
 #[test]
@@ -21,7 +22,7 @@ fn huey_forgets_players_removed_while_running_the_wordy_only_release() {
         (&away, "demo_0"),
         (&home, owner.as_str()),
     ] {
-        Game::Huey
+        huey::SCORES
             .keep_turn(
                 &db,
                 &Turn {
@@ -70,16 +71,16 @@ fn huey_forgets_players_removed_while_running_the_wordy_only_release() {
         user: &kept,
     };
     let forgotten = |dsp| {
-        Game::Huey
+        huey::SCORES
             .guesses(&db, dsp, &removed, day)
             .unwrap()
             .is_empty()
     };
-    let remaining = Game::Huey.ranked(&db, &all).unwrap();
+    let remaining = huey::SCORES.ranked(&db, &all).unwrap();
     assert_eq!(remaining.len(), 3);
     assert!(remaining.iter().any(|row| row.user == "demo_0"));
     assert_eq!(
-        Game::Huey.guesses(&db, &home, &owner, day).unwrap(),
+        huey::SCORES.guesses(&db, &home, &owner, day).unwrap(),
         guesses
     );
     assert!(forgotten(&home));
@@ -96,17 +97,17 @@ fn huey_forgets_players_removed_while_running_the_wordy_only_release() {
         over: true,
         ..all
     };
-    let finished = Game::Huey.ranked(&db, &today).unwrap();
+    let finished = huey::SCORES.ranked(&db, &today).unwrap();
     assert_eq!(finished.len(), 1);
     assert_eq!(finished[0].user, kept);
-    assert!(Game::Huey.ranked(&db, &all).is_err());
+    assert!(huey::SCORES.ranked(&db, &all).is_err());
     assert!(!forgotten(&away));
     std::fs::rename(&offline, &folder).unwrap();
 
     testing::set_dsp_status(&db, &away, "suspended").unwrap();
     db.delete_dsp(&away, "Other DSP", &owner).unwrap();
     assert!(forgotten(&away));
-    let remaining = Game::Huey.ranked(&db, &all).unwrap();
+    let remaining = huey::SCORES.ranked(&db, &all).unwrap();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].user, kept);
 }
@@ -117,9 +118,9 @@ fn a_day_shows_how_far_it_has_gone_however_its_game_keeps_it() {
     let day = today().unwrap();
     let shown = |game| progress(game, &db, &c, &day).unwrap();
     // Nothing is played by looking, and no other day counts.
-    let games = [Game::Huey, Game::Vault, Game::Categories];
+    let games = [&huey::SCORES, &vault::SCORES, &categories::SCORES];
     assert_eq!(games.map(shown), [0; 3]);
-    let keep = |game: Game, day: &str, before: &[String], after: &[String], points| {
+    let keep = |game: &Daily, day: &str, before: &[String], after: &[String], points| {
         let turn = Turn {
             dsp: &c.dsp.id,
             user: &c.acting.id,
@@ -134,41 +135,66 @@ fn a_day_shows_how_far_it_has_gone_however_its_game_keeps_it() {
         assert!(game.keep_turn(&db, &turn).unwrap());
     };
     let colors = ["123456", "654321"].map(str::to_owned);
-    keep(Game::Huey, &day_before(&day).unwrap(), &[], &colors, None);
-    assert_eq!(shown(Game::Huey), 0);
+    keep(
+        &huey::SCORES,
+        &day_before(&day).unwrap(),
+        &[],
+        &colors,
+        None,
+    );
+    assert_eq!(shown(&huey::SCORES), 0);
     // Two of five rounds.
-    keep(Game::Huey, &day, &[], &colors, None);
-    assert_eq!(shown(Game::Huey), 40);
+    keep(&huey::SCORES, &day, &[], &colors, None);
+    assert_eq!(shown(&huey::SCORES), 40);
 
     // A hint alone begins Vault's day; then one of its six guesses.
     let hint = vault::Action::Hint;
     let board = vault::board(&db, &c, Some((&day, 0, hint))).unwrap();
     assert!(board.guesses.is_empty());
-    assert_eq!(shown(Game::Vault), 1);
-    let hinted = Game::Vault
+    assert_eq!(shown(&vault::SCORES), 1);
+    let hinted = vault::SCORES
         .guesses(&db, &c.dsp.id, &c.acting.id, &day)
         .unwrap();
     let guessed = hinted[0].replace("\"guesses\":[]", "\"guesses\":[[1,2,3,4]]");
-    keep(Game::Vault, &day, &hinted, &[guessed], None);
-    assert_eq!(shown(Game::Vault), 16);
+    keep(&vault::SCORES, &day, &hinted, &[guessed], None);
+    assert_eq!(shown(&vault::SCORES), 16);
 
     // Categories goes by whichever is nearer its end: groups found, or mistakes.
     let play = |guesses: &str, solved: &str| {
         [format!("{{\"guesses\":[{guesses}],\"solved\":[{solved}]}}")]
     };
     let missed = play("[0,1,2,4]", "");
-    keep(Game::Categories, &day, &[], &missed, None);
-    assert_eq!(shown(Game::Categories), 25);
+    keep(&categories::SCORES, &day, &[], &missed, None);
+    assert_eq!(shown(&categories::SCORES), 25);
     let found = play("[0,1,2,4],[0,1,2,3],[4,5,6,7]", "0,1");
-    keep(Game::Categories, &day, &missed, &found, None);
-    assert_eq!(shown(Game::Categories), 50);
+    keep(&categories::SCORES, &day, &missed, &found, None);
+    assert_eq!(shown(&categories::SCORES), 50);
     // Over is over, though a few of the turns there were are all it took.
     keep(
-        Game::Categories,
+        &categories::SCORES,
         &day,
         &found,
         &play("[0,1,2,3]", "0"),
         Some(100),
     );
-    assert_eq!(shown(Game::Categories), 100);
+    assert_eq!(shown(&categories::SCORES), 100);
+}
+
+#[test]
+fn a_removed_member_leaves_nothing_behind_in_any_daily_game() {
+    let (_root, db, c) = crate::backend::fixture::ready();
+    let day = today().unwrap();
+    let left = |game: &Daily| {
+        let days = game.turns(&db, &c.dsp.id, &c.acting.id, &day).unwrap().0;
+        let standing = game.standing(&db, &c.dsp.id, &c.acting.id, &day).unwrap();
+        (days.len(), standing.played)
+    };
+    for game in dailies() {
+        assert!(keep(game, &db, &c, &day, &[], &["turn".to_owned()], None).unwrap());
+        assert_eq!(left(game), (1, 1), "{}", game.name);
+    }
+    forget_member(&db, &c.dsp.id, &c.acting.id).unwrap();
+    for game in dailies() {
+        assert_eq!(left(game), (0, 0), "{}", game.name);
+    }
 }

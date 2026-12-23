@@ -4,8 +4,6 @@ import { api } from '../../../core/shell/frontend/runtime/api.js';
 import { useCachedData, useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import type { GamesLibrary } from './generated/GamesLibrary.js';
 import type { Introduction } from './generated/Introduction.js';
-import type { CategoryStats } from './generated/CategoryStats.js';
-import type { VaultStats } from './generated/VaultStats.js';
 import type { GameLeaderboard } from './generated/GameLeaderboard.js';
 import { gamesLibraryUrl, introducedUrl } from './urls.js';
 
@@ -33,7 +31,7 @@ export const callGame = (id: string, path: string, body?: unknown) =>
  * DSP's. Each is kept for the `day` it was read on, as none of them outlasts it.
  */
 export function useGameLeaderboard(
-  game: 'wordy' | 'huey' | 'vault' | 'categories' | 'slice' | 'pin-city',
+  game: string,
   period: 'today' | 'month' | 'all',
   scope: 'all' | 'dsp',
   day: string,
@@ -47,8 +45,6 @@ export function useGameLeaderboard(
   return useCachedData<GameLeaderboard>(`${url}#${day}`, 0, String(revision), load);
 }
 
-export const useVaultStats = (revision: number) =>
-  useData<VaultStats>('/api/dsp/games/vault/stats', 0, String(revision));
-
-export const useCategoryStats = (revision: number) =>
-  useData<CategoryStats>('/api/dsp/games/categories/stats', 0, String(revision));
+/** The member's own statistics in `game`, as its `stats` route gives them. */
+export const useGameStats = <T>(game: string, revision: number) =>
+  useData<T>(`/api/dsp/games/${game}/stats`, 0, String(revision));

@@ -232,13 +232,9 @@
   overflow-wrap: anywhere;
 }
 
-/* High contrast is its icon alone beside the others, and Wordy's others are words alone. */
-.games-actions button[aria-pressed] span,
-.games-actions[data-game='wordy'] button:not([aria-pressed]) svg {
+/* High contrast is its icon alone beside the others. */
+.games-actions button[aria-pressed] span {
   display: none;
-}
-.games-actions[data-game='wordy'] button[aria-pressed] {
-  padding-inline: 10px;
 }
 .games-puzzle {
   color: var(--muted-foreground);
