@@ -80,3 +80,38 @@ fn scheduled_shifts_reads_a_day_as_its_newest_read_listed_it_only_while_shifts_i
             .is_none()
     );
 }
+
+#[test]
+fn a_driver_amazon_marks_unavailable_is_off_however_it_assigns_them() {
+    testing::install(&[&dispatch_cortex::COLLECTOR], &[&crate::FEATURE]);
+    let (_root, db, dsp) = testing::bootstrapped();
+    station(&db, &dsp);
+    let mut read = week_on(&db, &dsp, "2026-11-18", 1_790_830_800_000);
+    let mut wednesday = |driver: &str, kind: &str, shift_type: &str| {
+        let assignment = read
+            .assignments
+            .iter_mut()
+            .find(|a| a.date == "2026-11-18" && a.transporter_id == driver)
+            .unwrap();
+        (assignment.kind, assignment.shift_type) = (kind.into(), shift_type.into());
+    };
+    wednesday("driver-1", "PRIMARY", "UNAVAILABLE");
+    wednesday("driver-4", "TIMEOFF", "UNAVAILABLE");
+    // A type Amazon adds later is neither work nor off.
+    wednesday("driver-5", "PRIMARY", "TRAINING");
+    wednesday("driver-2", "TIMEOFF", "TRAINING");
+    db.publish_shifts(&dsp, "job-1", &read).unwrap();
+    let day = dispatch_shifts_contract::for_dsp(&db, &dsp)
+        .unwrap()
+        .expect("Schedules is on")
+        .day(&db, &dsp, "2026-11-18")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        day.shifts
+            .iter()
+            .map(|shift| (shift.driver_id.as_str(), shift.kind))
+            .collect::<Vec<_>>(),
+        [("driver-1", Kind::Off), ("driver-4", Kind::Off)]
+    );
+}

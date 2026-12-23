@@ -14,8 +14,10 @@ mod plan;
 mod records;
 mod status;
 mod task;
+pub(super) mod turn;
 
 pub use status::reading;
+pub use turn::{aside, together};
 
 use crate::{
     Result, State,
@@ -47,14 +49,15 @@ use tokio::{
 /// How many reads run at once across the server, every reader's for every DSP, and the stops
 /// that save their days: what bounds the memory reading takes, and the provider's load,
 /// however many DSPs read or stop together. A read waits its turn for as long as its interval
-/// at most, and `LONGEST_WAIT`; a stop waits for as long as it takes.
-pub const READS_AT_ONCE: usize = 4;
+/// at most, and `LONGEST_WAIT`; a stop waits for as long as it takes. A read that only waits, as
+/// on a throttle, lets its turn go meanwhile (`aside`).
+pub const READS_AT_ONCE: usize = 8;
 /// How long a read waits for its turn at most, and then runs at most, though its interval is
 /// longer (`Plan::timeout`).
 const LONGEST_WAIT: Duration = Duration::from_secs(5 * 60);
 /// How many of its timeouts a DSP's task may be busy without moving on, in a read, a hook or
 /// its turn to read, before it's stopped and started again. Each moves on within one timeout
-/// when it works.
+/// when it works, and a read whose browser waited for a place within two.
 const STALLED_AFTER: i64 = 3;
 /// A task's progress while it waits for a time, as its next slot, or for its turn to stop a
 /// day, which is no stall.

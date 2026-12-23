@@ -107,6 +107,8 @@ enum Script {
     MemoryBusy,
     /// Its next read finds the browsers' memory busy; those after read.
     MemoryBusyOnce,
+    /// Its next read waits a minute with its turn let go; those after read at once.
+    WaitsAside,
     /// Its next read takes two minutes; those after read at once.
     Slow,
     /// Its next read takes two minutes and finds the browsers' memory busy; those after read.
@@ -303,6 +305,10 @@ impl LiveReader for Reader {
                 Script::MemoryBusyOnce => {
                     set_script(&reading.dsp, Script::Reads);
                     return Err(Error::new("browser_memory_busy", 503));
+                }
+                Script::WaitsAside => {
+                    set_script(&reading.dsp, Script::Reads);
+                    readers::aside(tokio::time::sleep(MINUTE)).await;
                 }
                 Script::Slow => {
                     set_script(&reading.dsp, Script::Reads);
@@ -804,6 +810,39 @@ async fn no_more_reads_run_at_once_than_the_server_allows() {
     let started: usize = dsps.iter().map(|dsp| server.probe.reads(dsp).len()).sum();
     assert!(started > READS_AT_ONCE);
     assert_eq!(server.probe.most.load(Ordering::SeqCst), READS_AT_ONCE);
+}
+
+#[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]
+#[tokio::test(start_paused = true)]
+async fn a_read_that_only_waits_lets_others_read_and_takes_a_turn_again_after() {
+    let server = Server::start().await;
+    let (opened, _) = server.at(-30);
+    let (stop, _) = server.at(60);
+    let mut aside = Vec::new();
+    for _ in 0..READS_AT_ONCE {
+        let dsp = server.dsp(Script::WaitsAside).await;
+        server.window(&dsp, &opened, &stop).await;
+        server.switch(&dsp, true).await;
+        aside.push(dsp);
+    }
+    tokio::time::sleep(SECOND).await;
+    // As many reads as the server allows are under way, each waiting aside: another reads.
+    let other = server.dsp(Script::Reads).await;
+    server.window(&other, &opened, &stop).await;
+    server.switch(&other, true).await;
+    tokio::time::sleep(SECOND).await;
+    assert_eq!(server.records(&other).await, [kept()]);
+    // Every turn held as their waits end, none goes on until one is let go.
+    server.hold_every_turn(&opened, &stop).await;
+    tokio::time::sleep(MINUTE).await;
+    for dsp in &aside {
+        assert!(server.records(dsp).await.is_empty());
+    }
+    server.probe.gate.add_permits(READS_AT_ONCE);
+    tokio::time::sleep(SECOND).await;
+    for dsp in &aside {
+        assert_eq!(server.records(dsp).await, [kept()]);
+    }
 }
 
 #[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]

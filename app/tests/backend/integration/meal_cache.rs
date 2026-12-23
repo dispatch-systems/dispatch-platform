@@ -39,8 +39,8 @@ async fn meal_cache_rechecks_live_visibility_after_lease_bookkeeping_and_authori
         .run_scoped(dsp.clone(), dispatch_timecard::DOMAIN, move |db| {
             let queued = db.enqueue_timecards(&tenant, None, "meal-cache-live")?;
             let job = db
-                .claim_job("meal-cache-owner", |id, provider| {
-                    id == tenant && provider == paycom::PROVIDER
+                .claim_job("meal-cache-owner", |id, kind| {
+                    id == tenant && kind.provider() == paycom::PROVIDER
                 })?
                 .unwrap();
             assert_eq!(job.id, s(&queued, "id"));

@@ -48,14 +48,14 @@ pub struct Shift {
     pub published: bool,
 }
 
-/// How a driver is scheduled. An assignment of a kind Amazon adds later is left out.
+/// How a driver is scheduled. An assignment of a kind or shift type Amazon adds later is left out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// On the shift.
     Working,
     /// A backup for it.
     Backup,
-    /// Off: time they can't work.
+    /// Off: time they can't work, however Amazon assigns it.
     Off,
 }
 

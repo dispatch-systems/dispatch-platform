@@ -7,6 +7,7 @@ use super::{
     MOVED, Reading, WAITING, now,
     plan::{Day, Plan, Step},
     records,
+    turn::Turn,
 };
 use crate::{
     Code, Error, State,
@@ -25,7 +26,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{OwnedSemaphorePermit, Semaphore, watch},
+    sync::{Semaphore, watch},
     time::Instant,
 };
 
@@ -227,7 +228,8 @@ impl Task {
     }
 
     /// One try at a read, which must start before `before`: its turn among the server's reads,
-    /// waited for for the plan's timeout at most, then the read, for that timeout at most.
+    /// waited for for the plan's timeout at most, then the read, for that timeout at most, and
+    /// what its browser waits for a place, which must come by when its turn must.
     async fn attempt(
         &self,
         plan: &Plan,
@@ -259,10 +261,10 @@ impl Task {
         if plans.borrow().as_ref() != Some(plan) {
             return Attempt::Late;
         }
+        let turn = Turn::new(&self.reads, turn, wait, plan.timeout());
+        let read = turn.run(self.reader.read(reading, held));
         let read = tokio::select! {
-            read = tokio::time::timeout(plan.timeout(), self.reader.read(reading, held)) => {
-                read.unwrap_or_else(|_| Err(Error::new("live_read_timeout", 504)))
-            }
+            read = read => read.unwrap_or_else(|_| Err(Error::new("live_read_timeout", 504))),
             _ = plans.wait_for(Option::is_none) => return Attempt::Dropped(Some(at)),
         };
         self.busy();
@@ -438,7 +440,7 @@ impl Task {
 /// What came of one try at a read.
 enum Attempt {
     /// It read whole, from the instant it holds, its turn held until what it read is kept.
-    Read(OwnedSemaphorePermit, i64, Box<dyn Any + Send + Sync>),
+    Read(Arc<Turn>, i64, Box<dyn Any + Send + Sync>),
     /// It read from the first instant it holds until the second, and failed: it holds no turn,
     /// as there's nothing to keep.
     Failed(i64, i64, Error),

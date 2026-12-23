@@ -25,19 +25,22 @@ const ACTIVE_COUNT: &str = concat!(
      AND status IN ",
     job_statuses!(active)
 );
-const LEASED_COUNT: &str = concat!(
-    "SELECT count(*) FROM jobs WHERE status IN ",
-    job_statuses!(leased)
-);
+const RUNNING_COUNT: &str = "SELECT count(*) FROM jobs WHERE status='running'";
 const INSERT: &str = "INSERT INTO jobs(id,dsp_id,environment,kind,status,available_at,created_at,\
     release,actor_id,platform_owner_id,connection_revision,idempotency_key,request) \
     VALUES (?,?,?,?,'queued',?,?,?,?,?,?,?,?)";
 // How many claimable jobs a claim reads at a time.
 const CLAIM_PAGE_SIZE: i64 = 200;
+/// How many jobs collect at once across the server, with a browser or none: what bounds their
+/// memory and the database's work, however many DSPs collect together. The browsers among them
+/// are bounded apart (`Config::browser_capacity`), and a job waiting on its owner's
+/// verification is none of them until it collects again (`Store::resume_job`).
+pub const JOBS_AT_ONCE: usize = 12;
 /// How long a worker keeps a job it claimed without a heartbeat, in milliseconds.
 pub(super) const LEASE_MS: i64 = 120_000;
-// The oldest queued job of the DSP that has waited longest since its last collection,
-// among the DSPs' providers no worker is collecting from for them. A kind's provider is the
+// A job a person asked for before one an automation queued, then the oldest queued job of the
+// DSP that has waited longest since its last collection, among the DSPs' providers no worker is
+// collecting from for them. A kind's provider is the
 // kind up to its first '.', as the index `one_active_provider` reads it.
 const CLAIMABLE: &str = concat!(
     "SELECT j.id,j.dsp_id,j.kind FROM jobs j WHERE j.status='queued' AND j.available_at<=? \
@@ -46,7 +49,7 @@ const CLAIMABLE: &str = concat!(
      AND substr(active.kind,1,instr(active.kind,'.')-1)=substr(j.kind,1,instr(j.kind,'.')-1) \
      AND active.status IN ",
     job_statuses!(leased),
-    ") ORDER BY (SELECT COALESCE(MAX(completed_at),'') FROM jobs previous \
+    ") ORDER BY j.actor_id IS NULL,(SELECT COALESCE(MAX(completed_at),'') FROM jobs previous \
      WHERE previous.dsp_id=j.dsp_id),j.created_at,j.id LIMIT ? OFFSET ?"
 );
 const CANCEL: &str = concat!(
@@ -399,14 +402,14 @@ impl Store {
             Ok(())
         })
     }
-    /// The next job a worker may run, now leased to `owner`.
+    /// The next job a worker may run, by its DSP and kind, now leased to `owner`.
     pub fn claim_job(
         &self,
         owner: &str,
-        eligible: impl Fn(&str, Provider) -> bool,
+        eligible: impl Fn(&str, JobKind) -> bool,
     ) -> Result<Option<JobRow>> {
         self.jobs.transaction(|| {
-            if self.jobs.count(LEASED_COUNT, [])? >= self.config.browser_capacity as i64 {
+            if !self.collects_another()? {
                 return Ok(None);
             }
             // A kind no registered provider runs is not a job this release can claim.
@@ -418,7 +421,7 @@ impl Store {
                     .query_as(CLAIMABLE, params![at, known, CLAIM_PAGE_SIZE, offset])?;
                 let count = queued.len() as i64;
                 if let Some(Claimable { id, .. }) = queued.into_iter().find(|job| {
-                    Provider::from_job_kind(&job.kind).is_ok_and(|(p, _)| eligible(&job.dsp_id, p))
+                    JobKind::parse(&job.kind).is_ok_and(|kind| eligible(&job.dsp_id, kind))
                 }) {
                     break id;
                 }
@@ -441,6 +444,21 @@ impl Store {
                 ],
             )?;
             Ok(Some(job))
+        })
+    }
+    fn collects_another(&self) -> Result<bool> {
+        Ok(self.jobs.count(RUNNING_COUNT, [])? < JOBS_AT_ONCE as i64)
+    }
+    /// Has a job that waited on its owner's verification collect again, once there is room for
+    /// one more beside those that started meanwhile: whether there was.
+    pub fn resume_job(&self, id: &str, owner: &str) -> Result<bool> {
+        self.jobs.transaction(|| {
+            if !self.collects_another()? {
+                return Ok(false);
+            }
+            let message = "Starting collection";
+            self.progress(id, owner, 5, message, ActiveJobStatus::Running)?;
+            Ok(true)
         })
     }
     pub fn progress(

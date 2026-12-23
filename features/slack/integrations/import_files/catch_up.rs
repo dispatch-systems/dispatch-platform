@@ -2,7 +2,11 @@
 //! files since it was linked, as Slack lists them, are noticed like those it told of. A file
 //! noticed already is noticed once still.
 use super::{ID, LINKING, queue};
-use crate::backend::{bot::Bot, channel_links::storage::LinkStore, work};
+use crate::backend::{
+    bot::Bot,
+    channel_links::storage::{Link, LinkStore},
+    work,
+};
 use dispatch_core::{
     Result, State,
     manifest::{Maintenance, Upkeep},
@@ -49,31 +53,40 @@ pub(super) async fn catch_up(state: &Arc<State>, dsp: &str) -> Result<()> {
         .await?;
     for (team, links) in workspaces {
         let bot = Bot::new(state, dsp, &team);
+        // Each channel on its own: one Slack refuses, as a channel archived or left, is logged and
+        // the rest are still noticed.
         for link in links {
-            let listed = bot
-                .call(
-                    "files.list",
-                    &json!({"channel": link.channel, "ts_from": link.linked_at / 1000,
-                        "count": PAGE}),
-                )
-                .await?;
-            for file in listed["files"].as_array().into_iter().flatten() {
-                let (Some(id), Some(created)) = (file["id"].as_str(), file["created"].as_i64())
-                else {
-                    continue;
-                };
-                let (at, team, id, channel) = (
-                    dsp.to_owned(),
-                    team.clone(),
-                    id.to_owned(),
-                    link.channel.clone(),
-                );
-                state
-                    .run(move |db| queue::notice(db, &at, &team, &id, &channel, created * 1000))
-                    .await?;
+            if let Err(error) = in_channel(state, &bot, &link).await {
+                work::failed(FAILED, Some(dsp), &error);
             }
         }
     }
     queue::save_due(state, dsp).await;
+    Ok(())
+}
+
+/// Notices the files in the channel `link` links, since it was linked.
+async fn in_channel(state: &Arc<State>, bot: &Bot, link: &Link) -> Result<()> {
+    let listed = bot
+        .call(
+            "files.list",
+            &json!({"channel": link.channel, "ts_from": link.linked_at / 1000,
+                "count": PAGE}),
+        )
+        .await?;
+    for file in listed["files"].as_array().into_iter().flatten() {
+        let (Some(id), Some(created)) = (file["id"].as_str(), file["created"].as_i64()) else {
+            continue;
+        };
+        let (at, team, id, channel) = (
+            bot.dsp.clone(),
+            bot.team.clone(),
+            id.to_owned(),
+            link.channel.clone(),
+        );
+        state
+            .run(move |db| queue::notice(db, &at, &team, &id, &channel, created * 1000))
+            .await?;
+    }
     Ok(())
 }

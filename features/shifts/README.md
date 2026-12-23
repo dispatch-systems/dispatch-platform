@@ -48,9 +48,10 @@ page.
   for any feature or agent tool, while it's on for the DSP: everyone scheduled on a day, each by
   their transporter ID and name, on a shift, a backup or off, with the shift's name, its
   earliest start and whether its schedule is published, the earliest start first, and when the
-  newest read holding that day finished. It answers from that read's service area alone, and
+  newest read holding that day finished. Amazon assigns an unavailable day as `PRIMARY` as well
+  as `TIMEOFF`; it is off whatever its kind. It answers from that read's service area alone, and
   leaves out an assignment no longer listed, one Amazon no longer calls active, and one of a
-  kind it doesn't know. A day no read holds is unknown (`None`), not empty; a day that isn't
+  kind or shift type it doesn't know. A day no read holds is unknown (`None`), not empty; a day that isn't
   YYYY-MM-DD is refused `invalid_date`. `read_again` queues a read now, as nobody's, once for the
   caller's key, for one who needs the schedule fresh before acting on it; it's refused as any
   collection is while Amazon isn't connected or the DSP's station isn't set, and the day's later

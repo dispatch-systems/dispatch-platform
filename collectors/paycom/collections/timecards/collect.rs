@@ -105,7 +105,7 @@ impl Driver {
             &period,
             run.metrics,
             0,
-            &Direct::new(&[0]),
+            &Direct::disabled(),
         )
         .await?;
         Ok(json!({"employees":[employee],"timecards":records,

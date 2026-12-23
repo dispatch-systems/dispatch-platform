@@ -24,9 +24,12 @@ use crate::discovery::Scope;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dispatch_core::{
     Error, Result,
-    collection::browser::{
-        Pending,
-        http::{Http, Refusal, SignedIn, Wire, WireError},
+    collection::{
+        browser::{
+            Pending,
+            http::{Http, Refusal, SignedIn, Wire, WireError},
+        },
+        readers,
     },
     db::now,
     ensure,
@@ -349,10 +352,10 @@ impl Throttle {
         let Some(until) = self.gate.cooldown() else {
             return Ok(false);
         };
+        let now = Instant::now();
         {
             let mut budget = budget.lock().expect("route retry budget");
             // Only what this wait adds to one under way is spent.
-            let now = Instant::now();
             let from = budget.waited.map_or(now, |waited| waited.max(now));
             let delay = until.saturating_duration_since(from);
             if delay > budget.remaining {
@@ -361,7 +364,11 @@ impl Throttle {
             budget.remaining -= delay;
             budget.waited = Some(from.max(until));
         }
-        sleep_until(until).await;
+        // A live read has nothing to do until then: another DSP's reads in its turn. One whose
+        // cooldown passed while it drained goes on in the turn it has.
+        if until > now {
+            readers::aside(sleep_until(until)).await;
+        }
         self.gate.cooled(until);
         Ok(true)
     }
@@ -723,7 +730,7 @@ impl Reading<'_> {
         // Neither list depends on the other: both are asked at once, and each is let finish,
         // so a list waiting out a cooldown ends the read throttled even when the other failed
         // another way, as the worse of their failures.
-        let (text, routes) = match futures_util::future::join(
+        let (text, routes) = match readers::together(
             self.list(SUMMARIES, &lists),
             self.list(
                 ROUTE_SUMMARIES,

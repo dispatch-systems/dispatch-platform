@@ -220,8 +220,8 @@ pub async fn run(
         .run_bookkeeping({
             let owner = owner.clone();
             move |db| {
-                db.claim_job(&owner, |dsp, candidate| {
-                    dsp == target && candidate == provider
+                db.claim_job(&owner, |dsp, kind| {
+                    dsp == target && kind.provider() == provider
                 })
             }
         })

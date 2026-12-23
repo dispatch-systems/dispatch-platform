@@ -31,7 +31,11 @@ days: a stop waits its turn for as long as that takes. A read waits for its turn
 for its interval at most, and five minutes at most however seldom it reads (`Plan::timeout`): a
 read that can't start within that misses its slot (`live_reads_busy`), one that runs longer is
 cut off (`live_read_timeout`), and one whose turn comes no earlier than its window's close, or
-once its plan has changed, doesn't start and leaves no record. A read the browsers' memory
+once its plan has changed, doesn't start and leaves no record. A read lets its turn go while
+all it does is wait (`readers::aside`), as one its provider throttles does. One that must start
+a browser with every browser's place taken waits for the next so too, its time to run standing
+still, and fails without one, and its turn again, by when it had to start
+(`browser_capacity_busy`). A read the browsers' memory
 turned away (`browser_memory_busy`) is logged as `live.read_failed` and tried once more a minute
 on, its turn let go meanwhile, while that's within its slot, before the next and its window's
 close; the retry starts only with its turn before then. The slot keeps one record: the retry's
@@ -98,6 +102,16 @@ only the addresses a client has allowed says so (`Collector::allows_by_address`)
 connection's answer then carries the address this server's requests come from
 (`sourceAddress`, `egress::source_address`): the one `DISPATCH_SOURCE_ADDRESS` names, else the
 public address its requests leave by, and with fixture providers one reserved for examples.
+
+At most `JOBS_AT_ONCE` jobs collect at once across the server, and `DISPATCH_BROWSER_CAPACITY`
+browsers are at work, counted apart: with every browser's place taken, a job that starts with
+none, from the session a sign-in saved or with its collector's own driver, still runs. A
+browser's place is free again once it closes, though its job reads on, and while it waits on a
+person, as a sign-in waiting for a code does; such a job is none of those collecting either, and
+once verified goes on when there is room for one more. A job reading with a saved session that
+needs a page keeps its attempt and waits where it is for the next place, ahead of the jobs still
+queued. A job a person asked for runs before those an automation queued, then the DSP that has
+waited longest since its last collection, and a DSP has one job of each collector at a time.
 
 A collector's card (`frontend/ConnectionCard.tsx`) asks for a username and a password, with what
 the collector adds, or opens the collector's own dialog (`dialog`), as one that leads a member

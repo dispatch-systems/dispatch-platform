@@ -127,6 +127,7 @@ function timecard(url: URL, mismatch: boolean, dailyHours = 8, drift = false) {
 }
 export async function paycomFixture(
   extraRoute?: (req: http.IncomingMessage, res: http.ServerResponse) => boolean,
+  env: Record<string, string> = {},
 ) {
   const events: string[] = [];
   const state = {
@@ -395,6 +396,7 @@ export async function paycomFixture(
         DISPATCH_FIXTURE_TODAY: today,
         DISPATCH_BWRAP_EXECUTABLE:
           process.env.DISPATCH_BWRAP_EXECUTABLE ?? '/usr/local/libexec/dispatch-dev/bwrap',
+        ...env,
       },
     });
   } catch (error) {
