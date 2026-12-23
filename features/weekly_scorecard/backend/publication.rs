@@ -7,23 +7,17 @@ use dispatch_core::{
 };
 use dispatch_cortex::{
     discovery::Scope,
+    performance::{StoredRead, shrunk, text},
     weekly_scorecard::{Capture, DATASETS, Dataset, Request},
 };
 use rusqlite::params;
 use serde_json::{Value, json};
-use std::collections::HashMap;
 
 pub const ADAPTER_VERSION: i64 = 1;
-/// How long before a held read another must confirm what it saw; a dataset gone empty, as
-/// it reads while Cortex answers nothing, waits longer.
-const CONFIRM_AFTER_MS: i64 = 30 * 60_000;
-const CONFIRM_EMPTY_AFTER_MS: i64 = 12 * 3_600_000;
 
-/// Whether `capture` is held back rather than published: a dataset answered with fewer rows
-/// than the week's active publication read, which is what Cortex answers while it republishes
-/// a week, and no read held at least half an hour before, or twelve hours for a dataset gone
-/// empty, saw the same counts for those datasets. A drop seen twice that far apart is what
-/// the week now is, as a dispute settles.
+/// Whether `capture` is held back rather than published: it lost rows the week's active
+/// publication read, and no read held since confirms that (`shrunk`). A dispute that settles
+/// is confirmed so.
 fn held(db: &DspLease<'_>, capture: &Capture) -> Result<bool> {
     let Some(active) = db.one(
         "SELECT id,collected_at FROM weekly_scorecard_publications \
@@ -33,62 +27,47 @@ fn held(db: &DspLease<'_>, capture: &Capture) -> Result<bool> {
     else {
         return Ok(false);
     };
-    let counts = |publication: &str| -> Result<HashMap<String, i64>> {
-        Ok(db
-            .all(
-                "SELECT dataset,row_count FROM weekly_scorecard_sources WHERE publication_id=?",
-                [publication],
-            )?
-            .iter()
-            .map(|row| {
-                (
-                    s(row, "dataset").to_owned(),
-                    row["row_count"].as_i64().unwrap_or(0),
-                )
-            })
-            .collect())
+    let read = |publication: &Value| -> Result<StoredRead> {
+        let rows = db.all(
+            "SELECT dataset,row_count FROM weekly_scorecard_sources WHERE publication_id=?",
+            [s(publication, "id")],
+        )?;
+        Ok(StoredRead {
+            collected_at: s(publication, "collected_at").to_owned(),
+            rows: (rows.iter())
+                .map(|row| {
+                    (
+                        s(row, "dataset").to_owned(),
+                        row["row_count"].as_i64().unwrap_or(0),
+                    )
+                })
+                .collect(),
+        })
     };
-    let kept = counts(s(&active, "id"))?;
-    let dropped: Vec<(&str, i64)> = capture
-        .datasets
+    let earlier = db
+        .all(
+            "SELECT id,collected_at FROM weekly_scorecard_publications \
+             WHERE week=? AND station=? AND company_id=? AND active=0 AND collected_at>?",
+            params![
+                capture.week,
+                capture.station,
+                capture.company_id,
+                s(&active, "collected_at")
+            ],
+        )?
         .iter()
-        .map(|captured| (captured.id.as_str(), captured.rows.len() as i64))
-        .filter(|(dataset, rows)| kept.get(*dataset).is_some_and(|kept| rows < kept))
-        .collect();
-    if dropped.is_empty() {
+        .map(read)
+        .collect::<Result<Vec<_>>>()?;
+    let captured =
+        (capture.datasets.iter()).map(|captured| (captured.id.as_str(), captured.rows.len()));
+    let shrunk = shrunk(&read(&active)?, captured, &earlier, now());
+    if shrunk.is_empty() {
         return Ok(false);
-    }
-    let wait = if dropped.iter().any(|(_, rows)| *rows == 0) {
-        CONFIRM_EMPTY_AFTER_MS
-    } else {
-        CONFIRM_AFTER_MS
-    };
-    let earlier = db.all(
-        "SELECT id FROM weekly_scorecard_publications WHERE week=? AND station=? AND company_id=? \
-         AND active=0 AND collected_at>? AND collected_at<=?",
-        params![
-            capture.week,
-            capture.station,
-            capture.company_id,
-            s(&active, "collected_at"),
-            at(now() - wait)
-        ],
-    )?;
-    for held in earlier {
-        let seen = counts(s(&held, "id"))?;
-        if dropped
-            .iter()
-            .all(|(dataset, rows)| seen.get(*dataset) == Some(rows))
-        {
-            return Ok(false);
-        }
     }
     dispatch_core::foundation::observability::event(
         "info",
         "weekly_scorecard.publication_held",
-        json!({"week": capture.week, "datasets": dropped.iter().map(|(dataset, rows)| {
-            json!({"dataset": dataset, "rows": rows, "published": kept.get(*dataset)})
-        }).collect::<Vec<_>>()}),
+        json!({"week": capture.week, "datasets": shrunk}),
     );
     Ok(true)
 }
@@ -99,13 +78,6 @@ pub(super) struct Keys {
     pub(super) tracking_id: Option<String>,
     pub(super) event_id: Option<String>,
     pub(super) impact: Option<i64>,
-}
-pub(super) fn text(row: &Value, key: &str) -> Option<String> {
-    match row.get(key)? {
-        Value::String(value) if !value.is_empty() => Some(value.chars().take(256).collect()),
-        Value::Number(value) => Some(value.to_string()),
-        _ => None,
-    }
 }
 /// Whether a flag Amazon writes is set: Y or N, true or false, 1 or 0, as text, a boolean or a
 /// number. None when it's anything else.
