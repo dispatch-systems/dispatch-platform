@@ -6,7 +6,7 @@ use super::{
     Game,
     daily::{self, Daily, DemoDay, Finished, MemberDay, day_before, today},
 };
-use crate::api::types::{DailyResult, Vault, VaultGuess, VaultStats};
+use crate::api::types::{Vault, VaultGuess, VaultStats};
 use dispatch_core::{
     Error, Result,
     accounts::Context,
@@ -172,14 +172,12 @@ fn on(
         mine.keep(play.points(&answer).map(|n| n as i64))?;
     }
     let points = play.points(&answer);
-    let DailyResult { streak, rank } = if points.is_some() {
-        mine.placed()?
+    let (streak, rank) = if points.is_some() {
+        let placed = mine.placed()?;
+        (placed.streak, placed.rank)
     } else {
         let yesterday = day_before(&mine.day)?;
-        DailyResult {
-            streak: SCORES.standing(db, dsp, user, &yesterday)?.streak,
-            rank: None,
-        }
+        (SCORES.standing(db, dsp, user, &yesterday)?.streak, None)
     };
     Ok(Vault {
         streak: streak as usize,

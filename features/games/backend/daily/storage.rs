@@ -10,7 +10,8 @@ use std::collections::{HashMap, HashSet};
 /// A daily game, as its module gives it to what they share: the library's ring, the standings
 /// and leaderboards, and a demo's players.
 pub(crate) struct Daily {
-    /// Names its tables, `games_<name>_plays` and `games_<name>_players`.
+    /// Names its tables, `games_<name>_plays`, `games_<name>_players` and `games_<name>_days`, and
+    /// its error codes, `<name>_moved` and `<name>_missing`, which pages may match on.
     pub name: &'static str,
     /// How many of a day's turns are played and how many there are, from what is kept of a day
     /// begun and not yet over.
