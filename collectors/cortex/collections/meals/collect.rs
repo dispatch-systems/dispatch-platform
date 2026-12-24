@@ -91,51 +91,29 @@ struct Punch {
     start: i64,
     end: Option<i64>,
 }
-/// How a day's meals are read. The default asks the application's API action in one
-/// tab without rendering, falling back to in-app moves. Compare the alternatives with
-/// the `measure_meal_method` operator probe.
+/// How a day's meals are read: first with no page, else in tabs that ask the application's
+/// API action for each route, or move the application to it, without rendering. Compare the
+/// alternatives with the `measure_meal_method` operator probe.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub(crate) struct MealMethod {
     /// Tabs reading routes at once.
     pub tabs: usize,
     /// Routes each tab waits for at once. Cortex's application fetches each route it is
-    /// moved to, even while an earlier one is still loading, and the hook reads every
-    /// response for its own route, so the tab waits on Cortex for all of them together.
-    /// Without the hook a tab reads one route at a time.
+    /// asked for or moved to, even while an earlier one is still loading, and the hook reads
+    /// every response for its own route, so the tab waits on Cortex for all of them together.
     pub in_flight: usize,
-    /// Extra tabs each get a window of their own rather than a background tab. Only a
-    /// rendered page needs one: Cortex doesn't render a hidden tab.
-    pub windows: bool,
-    /// Each route is read by moving the application to it, and the hook reads the
-    /// itinerary it fetches, which the page never renders. Otherwise each route's page is
-    /// loaded and `meal.js` reads it once rendered.
-    pub hook: bool,
-    /// With the hook, each route is asked of the application's own API action, as its
-    /// pages ask for what they show, rather than moved to: the request is the
-    /// application's own, and nothing renders. A tab whose application declines, having
-    /// no store or an action that doesn't wait on a request, moves to its routes as
-    /// before, and a route the browser couldn't ask is moved to.
-    #[serde(default = "asks")]
-    pub ask: bool,
     /// The day is read first with no page, with the browser's session: its list and the
     /// itineraries of the routes it needs, signed and downloaded as the routes collection's
-    /// are, and read by the meal rules here. A day that can't be read so is read as the rest
-    /// of the method says.
-    #[serde(default = "asks")]
+    /// are, and read by the meal rules here. A day that can't be read so, or every day
+    /// without this, is read in the tabs.
     pub native: bool,
-}
-fn asks() -> bool {
-    true
 }
 impl Default for MealMethod {
     fn default() -> Self {
         Self {
             tabs: 1,
             in_flight: 16,
-            windows: false,
-            hook: true,
-            ask: true,
             native: true,
         }
     }
@@ -150,9 +128,7 @@ pub(crate) struct Context<'a> {
 }
 /// What a read of the page asks `meal.js` for.
 #[derive(Clone, Copy)]
-pub(crate) enum Ask<'a> {
-    /// The list's routes, once three reads agree.
-    List,
+enum Ask<'a> {
     /// Only that the page shows the scope's station, day and provider, read once.
     Scope,
     /// A route's evidence, once three reads agree.
@@ -161,15 +137,14 @@ pub(crate) enum Ask<'a> {
 impl Ask<'_> {
     fn kind(&self) -> &'static str {
         match self {
-            Self::List => "list",
             Self::Scope => "scope",
             Self::Detail(_) => "detail",
         }
     }
     fn candidate(&self) -> Option<&Candidate> {
         match self {
+            Self::Scope => None,
             Self::Detail(candidate) => Some(candidate),
-            _ => None,
         }
     }
 }
@@ -296,9 +271,9 @@ impl Driver {
             .await?;
         evidence(result, metrics)
     }
-    /// Loads the page `ask` reads and reads it once its document is the new one: a list or
-    /// a route once three reads running agree, the scope at the first read that shows it.
-    pub(crate) async fn meal_page(
+    /// Loads the page `ask` reads and reads it once its document is the new one: a route
+    /// once three reads running agree, the scope at the first read that shows it.
+    async fn meal_page(
         &self,
         page: &Page,
         scope: &Scope,
@@ -363,22 +338,17 @@ impl Driver {
             .unwrap_or_else(|| scope.list_path());
         format!("{}{path}", self.origin)
     }
-    /// One route's evidence as `method` reads it. `moving` is whether the tab shows
-    /// Cortex's application, which can move to the route, and is kept up to date.
+    /// One route's evidence as the hook reads it, or from its rendered page when the hook
+    /// can't. `moving` is whether the tab shows Cortex's application, which can move to the
+    /// route, and is kept up to date.
     async fn read_route(
         &self,
         page: &Page,
         scope: &Scope,
         candidate: &Candidate,
-        method: &MealMethod,
         moving: &mut bool,
         metrics: &Recorder,
     ) -> Result<Value> {
-        if !method.hook {
-            return self
-                .meal_page(page, scope, Ask::Detail(candidate), metrics)
-                .await;
-        }
         let url = self.meal_url(scope, Some(candidate));
         let expect = format!(
             "!!window.__dispatchMeals && window.__dispatchMeals.expect({})",
@@ -468,8 +438,8 @@ impl Driver {
         }
         Ok(None)
     }
-    /// A route the hook could not read, read from its rendered page as `meal.js` always
-    /// has, in a window of its own without the hook: Cortex doesn't render a hidden tab.
+    /// A route the hook could not read, read from its rendered page by `meal.js`, in a
+    /// window of its own without the hook: Cortex doesn't render a hidden tab.
     async fn rendered(
         &self,
         scope: &Scope,
@@ -485,23 +455,12 @@ impl Driver {
         let _ = page.close().await;
         result
     }
-    /// The day's routes as the list shows them. With the hook they are read from the list
-    /// the application fetched, once the page shows the scope; without it, from the
-    /// page's props once three reads agree.
-    pub(crate) async fn candidates(
-        &self,
-        scope: &Scope,
-        method: &MealMethod,
-        metrics: &Recorder,
-    ) -> Result<Vec<Candidate>> {
-        let value = if method.hook {
-            self.meal_page(self.page()?, scope, Ask::Scope, metrics)
-                .await?;
-            self.hooked_list(scope, metrics).await?
-        } else {
-            self.meal_page(self.page()?, scope, Ask::List, metrics)
-                .await?
-        };
+    /// The day's routes as the list shows them, read from the list the application
+    /// fetched, once the page shows the scope.
+    async fn candidates(&self, scope: &Scope, metrics: &Recorder) -> Result<Vec<Candidate>> {
+        self.meal_page(self.page()?, scope, Ask::Scope, metrics)
+            .await?;
+        let value = self.hooked_list(scope, metrics).await?;
         let rows: Vec<Candidate> = serde_json::from_value(value["candidates"].clone())
             .map_err(|_| Error::new("cortex_content_incomplete", 502))?;
         ensure(rows.len() <= 1000, "cortex_source_too_large", 502)?;
@@ -566,31 +525,24 @@ impl Driver {
             }
         }
         self.ensure_page().await?;
-        let installed = if method.hook {
-            let added = self
-                .page()?
-                .command(
-                    "Page.addScriptToEvaluateOnNewDocument",
-                    json!({"source": *HOOK}),
-                )
-                .await?;
-            Some(added["identifier"].clone())
-        } else {
-            None
-        };
+        let installed = self
+            .page()?
+            .command(
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({"source": *HOOK}),
+            )
+            .await?;
         let result = self
             .read_day(scope, kept, metrics, live, &progress, method)
             .await;
         // The session's tab goes on to other collections, whose pages keep what they fetch.
-        if let Some(identifier) = installed {
-            let _ = self
-                .page()?
-                .command(
-                    "Page.removeScriptToEvaluateOnNewDocument",
-                    json!({"identifier": identifier}),
-                )
-                .await;
-        }
+        let _ = self
+            .page()?
+            .command(
+                "Page.removeScriptToEvaluateOnNewDocument",
+                json!({"identifier": installed["identifier"]}),
+            )
+            .await;
         result
     }
     async fn read_day<F, Fut>(
@@ -607,26 +559,20 @@ impl Driver {
         Fut: Future<Output = Result<()>>,
     {
         let started_at = now();
-        let candidates = self.candidates(scope, method, metrics).await?;
+        let candidates = self.candidates(scope, metrics).await?;
         if let Some(live) = live {
             live.start_cortex(scope, drivers(&candidates)).await?;
         }
         // Tabs beside the first, opened once and kept for every pass.
         let mut others = Vec::new();
         for _ in 1..method.tabs.min(candidates.len()) {
-            let mut page = if method.windows {
-                Page::open_window(self.browser()?.clone(), self.origin.clone()).await?
-            } else {
-                Page::open(self.browser()?.clone(), self.origin.clone()).await?
-            };
+            let mut page = Page::open(self.browser()?.clone(), self.origin.clone()).await?;
             page.allow_origins(&self.origins.iter().map(String::as_str).collect::<Vec<_>>());
-            if method.hook {
-                page.command(
-                    "Page.addScriptToEvaluateOnNewDocument",
-                    json!({"source": *HOOK}),
-                )
-                .await?;
-            }
+            page.command(
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({"source": *HOOK}),
+            )
+            .await?;
             others.push(page);
         }
         let result = self
@@ -634,7 +580,7 @@ impl Driver {
                 scope, kept, metrics, live, progress, candidates, &others, started_at, method,
             )
             .await;
-        // Close the extra windows, so they hold no memory while the capture is published.
+        // Close the extra tabs, so they hold no memory while the capture is published.
         for page in &others {
             let _ = page.close().await;
         }
@@ -942,7 +888,7 @@ impl Driver {
             if !settled {
                 progress(85, format!("Checking source changes (pass {})", pass + 1)).await?;
                 // A loaded list, not a move: Cortex's application keeps the list it has.
-                let next = self.candidates(scope, method, metrics).await?;
+                let next = self.candidates(scope, metrics).await?;
                 let ids: HashSet<_> = next.iter().map(|c| c.id.clone()).collect();
                 ensure(known.is_subset(&ids), "cortex_membership_regressed", 502)?;
                 if !current(&next) {
@@ -962,7 +908,7 @@ impl Driver {
             capture.validate(scope)?;
             // A day read whole that met no throttle counts toward widening the account's
             // gate again, as a native read of a day does.
-            if method.hook && !throttled.load(Ordering::SeqCst) {
+            if !throttled.load(Ordering::SeqCst) {
                 gate::of(&self.origin, &scope.provider).read_clean();
             }
             progress(95, "Validating meal publication".into()).await?;
