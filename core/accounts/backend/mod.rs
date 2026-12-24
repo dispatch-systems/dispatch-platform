@@ -154,9 +154,9 @@ impl Store {
             Some(dsp) => Directory::Dsp(self.dsp(dsp)?),
         })
     }
-    /// The directory that holds the account of `a`.
-    pub(crate) fn people(&self, a: &Auth) -> Result<Directory<'_>> {
-        self.directory(a.scope.as_deref())
+    /// The directory that holds `account`.
+    pub(crate) fn people(&self, account: &Account) -> Result<Directory<'_>> {
+        self.directory(account.scope.as_deref())
     }
     /// Runs `f` in a transaction of `people`, a DSP's directory, inside one of the
     /// platform's, for a change written to both, as a DSP's change and its audit event are:
@@ -187,20 +187,39 @@ impl Store {
         Ok(())
     }
 }
+impl Dsp {
+    /// The address its people come to: its own, once it has a short code, and until then the
+    /// invite page, where its first owner gives it one.
+    fn site(&self) -> Site {
+        self.code.clone().map_or(Site::Invite, Site::Dsp)
+    }
+}
+/// Someone's account: who they are, the directory that keeps it and where they sign in to it.
+#[derive(Clone)]
+pub struct Account {
+    pub user: PublicUser,
+    /// The DSP whose directory holds the account, the only DSP its session may open. None for
+    /// a platform owner, whose account is the platform's.
+    pub scope: Option<String>,
+    /// The address the account signs in at, where a session of it was made and is used.
+    pub site: Site,
+}
+/// A session, and the account it signs in.
 #[derive(Clone)]
 pub struct Auth {
-    pub user: PublicUser,
+    pub account: Account,
     pub hash: String,
     pub csrf: String,
     pub raw: String,
     // The DSP role a platform owner chose to look through instead of their
     // own owner access. Members never carry one.
     pub preview: Option<String>,
-    /// The address the session is used at, where it was made.
-    pub site: Site,
-    /// The DSP whose directory holds the account, the only DSP its session may open. None for
-    /// a platform owner, whose account is the platform's.
-    pub scope: Option<String>,
+}
+impl std::ops::Deref for Auth {
+    type Target = Account;
+    fn deref(&self) -> &Account {
+        &self.account
+    }
 }
 #[derive(Clone)]
 pub struct Context {
@@ -292,9 +311,7 @@ impl Store {
     /// `user` of the platform's directory while they are an active platform owner, as whom
     /// an outside agent acts: `None` once they are not.
     pub fn active_platform_owner(&self, user: &str) -> Result<Option<PublicUser>> {
-        Ok(UserRow::find(&self.platform, "id", user)?
-            .filter(|row| row.active() && row.user.platform_owner)
-            .map(|row| row.user))
+        Ok(sessions::standing(&self.platform, "id", user, None)?.map(|row| row.user))
     }
     /// The name of `user` of the platform's directory, whatever their standing: `None` once
     /// their account is gone.

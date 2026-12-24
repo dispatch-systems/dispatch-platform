@@ -13,7 +13,7 @@ use axum::{
 };
 use dispatch_core::{
     Changes, Result, State,
-    accounts::{Auth, Context, api::types::PublicUser},
+    accounts::{Account, Auth, Context, api::types::PublicUser},
     db::{Store, now},
     foundation::{config::Site, crypto},
     testing,
@@ -119,13 +119,15 @@ async fn setup() -> Setup {
 }
 fn signed_in(user: PublicUser, site: Site) -> Auth {
     Auth {
-        user,
+        account: Account {
+            user,
+            scope: None,
+            site,
+        },
         hash: String::new(),
         csrf: String::new(),
         raw: String::new(),
         preview: None,
-        site,
-        scope: None,
     }
 }
 /// The platform owner, in the DSP.

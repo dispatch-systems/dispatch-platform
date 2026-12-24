@@ -4,7 +4,7 @@ use crate::{
     toolbox::Failure,
 };
 use dispatch_core::{
-    accounts::Auth,
+    accounts::{Account, Auth},
     foundation::config::Site,
     support::tickets,
     testing::{bootstrapped, platform_owner},
@@ -20,13 +20,15 @@ async fn ticket_diagnostics_are_read_only_private_and_bound_to_the_servers_dsp()
         .new_dsp("Other delivery", "America/Chicago", &owner, false)
         .unwrap();
     let auth = Auth {
-        user: db.active_platform_owner(&owner).unwrap().unwrap(),
+        account: Account {
+            user: db.active_platform_owner(&owner).unwrap().unwrap(),
+            scope: Some(dsp.clone()),
+            site: Site::Admin,
+        },
         hash: String::new(),
         csrf: String::new(),
         raw: String::new(),
         preview: None,
-        site: Site::Admin,
-        scope: Some(dsp.clone()),
     };
     let report = tickets::create(
         &db,

@@ -251,12 +251,7 @@ fn revoke_others(db: &Store, user: &User, input: &Input) -> Result<Reply> {
     v::fields(&input.body, &[])?;
     db.ensure_recent(user)?;
     db.revoke_other_sessions(user)?;
-    db.audit_account(
-        &user.user,
-        user.scope.as_deref(),
-        "account.other_sessions_revoked",
-        "",
-    )?;
+    db.audit_account(user, "account.other_sessions_revoked", "")?;
     Ok(Reply::ok())
 }
 
@@ -266,12 +261,7 @@ fn revoke_all(db: &Store, user: &User, input: &Input) -> Result<Reply> {
     let people = db.people(user)?;
     people.transaction(|| {
         people.exec("DELETE FROM sessions WHERE user_id=?", [&user.user.id])?;
-        db.audit_account(
-            &user.user,
-            user.scope.as_deref(),
-            "account.all_sessions_revoked",
-            "",
-        )
+        db.audit_account(user, "account.all_sessions_revoked", "")
     })?;
     Ok(Reply::signed_out(&user.state.config))
 }

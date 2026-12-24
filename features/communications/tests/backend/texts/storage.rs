@@ -170,6 +170,7 @@ async fn texts_filed_before_migration_9_read_as_they_did_their_done_block_and_se
     let owner = support::member(&state, &dsp, "Test", "Owner", "owner@example.test")
         .await
         .auth
+        .account
         .user
         .id;
     let minute = 60_000;

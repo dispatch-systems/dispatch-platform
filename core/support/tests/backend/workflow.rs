@@ -1,6 +1,6 @@
 use super::api::types::{SupportEvidence, SupportProposal};
 use crate::{
-    accounts::Auth,
+    accounts::{Account, Auth},
     db::{Store, now},
     foundation::config::Site,
     support::*,
@@ -22,13 +22,15 @@ fn logged(db: &Store) -> Vec<String> {
 
 fn owner(db: &Store) -> Auth {
     Auth {
-        user: db.active_platform_owners().unwrap().remove(0),
+        account: Account {
+            user: db.active_platform_owners().unwrap().remove(0),
+            scope: None,
+            site: Site::Admin,
+        },
         hash: String::new(),
         csrf: String::new(),
         raw: String::new(),
         preview: None,
-        site: Site::Admin,
-        scope: None,
     }
 }
 fn reporter(db: &Store, dsp: &str, email: &str) -> Auth {
@@ -41,10 +43,14 @@ fn reporter(db: &Store, dsp: &str, email: &str) -> Auth {
             "an-example-test-password",
         )
         .unwrap();
+    let owner = owner(db);
     Auth {
-        user,
-        scope: Some(dsp.into()),
-        ..owner(db)
+        account: Account {
+            user,
+            scope: Some(dsp.into()),
+            ..owner.account
+        },
+        ..owner
     }
 }
 fn report(db: &Store, auth: &Auth) -> api::types::SupportDetail {

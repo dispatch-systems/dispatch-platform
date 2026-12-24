@@ -1,6 +1,6 @@
 //! Startup retires old names while preserving data and restrictions; current readers reject them.
 use dispatch_core::{
-    accounts::Auth,
+    accounts::{Account, Auth},
     db::{Store, s},
     server::startup,
     testing as common,
@@ -29,17 +29,19 @@ fn restart(db: Store) -> Store {
 fn owner(db: &Store, dsp: &str) -> dispatch_core::accounts::Context {
     let actor = common::platform_owner(db);
     let auth = Auth {
-        user: db
-            .platform
-            .one_as("SELECT * FROM users WHERE id=?", [&actor])
-            .unwrap()
-            .unwrap(),
+        account: Account {
+            user: db
+                .platform
+                .one_as("SELECT * FROM users WHERE id=?", [&actor])
+                .unwrap()
+                .unwrap(),
+            scope: None,
+            site: dispatch_core::foundation::config::Site::Admin,
+        },
         hash: String::new(),
         csrf: String::new(),
         raw: String::new(),
         preview: None,
-        site: dispatch_core::foundation::config::Site::Admin,
-        scope: None,
     };
     db.context(&auth, dsp, "access").unwrap()
 }

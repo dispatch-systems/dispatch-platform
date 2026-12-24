@@ -29,8 +29,8 @@ fn passkey_id(key: &Passkey) -> Result<String> {
 
 // A passkey belongs to the address it was made at: the admin's for a platform owner, a DSP's
 // own for its members.
-fn webauthn(db: &Store, a: &Auth) -> Result<Webauthn> {
-    let origin = url::Url::parse(&db.config.site_origin(&a.site))
+fn webauthn(db: &Store, account: &Account) -> Result<Webauthn> {
+    let origin = url::Url::parse(&db.config.site_origin(&account.site))
         .map_err(|_| Error::new("invalid_origin", 500))?;
     WebauthnBuilder::new(
         origin
@@ -106,16 +106,16 @@ fn matching_totp(secret: &[u8], code: &str, time: i64) -> Option<i64> {
 }
 
 impl Store {
-    pub(super) fn factor_counts(&self, a: &Auth) -> Result<(i64, bool)> {
-        let people = self.people(a)?;
+    pub(super) fn factor_counts(&self, account: &Account) -> Result<(i64, bool)> {
+        let people = self.people(account)?;
         Ok((
             people.count(
                 "SELECT count(*) FROM account_passkeys WHERE user_id=?",
-                [&a.user.id],
+                [&account.user.id],
             )?,
             people.count(
                 "SELECT count(*) FROM authenticator_apps WHERE user_id=?",
-                [&a.user.id],
+                [&account.user.id],
             )? > 0,
         ))
     }
@@ -196,21 +196,21 @@ impl Store {
         }
     }
 
-    fn passkeys(&self, a: &Auth) -> Result<Vec<Passkey>> {
-        self.people(a)?
+    fn passkeys(&self, account: &Account) -> Result<Vec<Passkey>> {
+        self.people(account)?
             .query_as::<(String,)>(
                 "SELECT credential FROM account_passkeys WHERE user_id=? ORDER BY id",
-                [&a.user.id],
+                [&account.user.id],
             )?
             .into_iter()
             .map(|(credential,)| Ok(serde_json::from_str(&credential)?))
             .collect()
     }
 
-    pub fn passkey_list(&self, a: &Auth) -> Result<Vec<PasskeySummary>> {
-        self.people(a)?.query_as(
+    pub fn passkey_list(&self, account: &Account) -> Result<Vec<PasskeySummary>> {
+        self.people(account)?.query_as(
             "SELECT id,name,created_at FROM account_passkeys WHERE user_id=? ORDER BY created_at",
-            [&a.user.id],
+            [&account.user.id],
         )
     }
 
@@ -340,12 +340,7 @@ impl Store {
             }
             ensure(matched, "passkey_failed", 403)?;
             self.verify_session(a)?;
-            self.audit_account(
-                &a.user,
-                a.scope.as_deref(),
-                "account.second_factor_verified",
-                "passkey",
-            )
+            self.audit_account(a, "account.second_factor_verified", "passkey")
         })
     }
 
@@ -410,20 +405,21 @@ impl Store {
         })
     }
 
-    /// Gives back `error`, noting in the audit log the second factor `kind` the session's account
-    /// gave refused as wrong, when `error` is that refusal (`wrong`).
-    pub fn second_factor_refused(&self, a: &Auth, kind: &str, wrong: Code, error: Error) -> Error {
+    /// Gives back `error`, noting in the audit log the second factor `kind` given for
+    /// `account` refused as wrong, when `error` is that refusal (`wrong`).
+    pub fn second_factor_refused(
+        &self,
+        account: &Account,
+        kind: &str,
+        wrong: Code,
+        error: Error,
+    ) -> Error {
         if !error.is(wrong) {
             return error;
         }
         let noted = self
-            .audit_account(
-                &a.user,
-                a.scope.as_deref(),
-                "account.second_factor_failed",
-                kind,
-            )
-            .and_then(|()| self.count_second_factor_failure(a));
+            .audit_account(account, "account.second_factor_failed", kind)
+            .and_then(|()| self.count_second_factor_failure(account));
         match noted {
             Ok(false) => error,
             Ok(true) => Error::new("sign_in_locked", 401),
@@ -431,23 +427,21 @@ impl Store {
         }
     }
 
-    /// Counts a wrong second-factor code for `a`'s account, locking it once a day's count is
+    /// Counts a wrong second-factor code for `account`, locking it once a day's count is
     /// spent: true when it did. Someone holding the password could otherwise keep guessing.
     /// Locked, its password is one nothing matches, so only a reset from an emailed link signs
     /// in again, every session and agent credential ends, and its owner is told.
-    fn count_second_factor_failure(&self, a: &Auth) -> Result<bool> {
-        let key = second_factor_failures(a);
+    fn count_second_factor_failure(&self, account: &Account) -> Result<bool> {
+        let key = second_factor_failures(account);
         match self.throttle(&key, SECOND_FACTOR_FAILURES - 1, DAY) {
             Ok(()) => Ok(false),
             Err(error) if error.is(Code::RateLimited) => {
                 self.platform
                     .exec("DELETE FROM throttle WHERE key=?", [crypto::sha(&key)])?;
                 self.replace_password(
-                    a.scope.as_deref(),
-                    &a.user,
+                    account,
                     LOCKED,
                     "account.second_factor_locked",
-                    &a.site,
                     Change::Locked,
                 )?;
                 Ok(true)
@@ -456,20 +450,20 @@ impl Store {
         }
     }
 
-    /// The counter of `code`, as the authenticator app of `a`'s account gives it now: a wrong
-    /// or expired code has none, nor one the app gave before. Five tries in five minutes are all
-    /// an account gets.
-    fn authenticator_counter(&self, a: &Auth, code: &str) -> Result<i64> {
-        self.throttle(&format!("totp:{}", a.user.id), 5, 5 * 60000)?;
-        let row: Option<(String, i64)> = self.people(a)?.one_as(
+    /// The counter of `code`, as `account`'s authenticator app gives it now: a wrong or
+    /// expired code has none, nor one the app gave before. Five tries in five minutes are all an
+    /// account gets.
+    fn authenticator_counter(&self, account: &Account, code: &str) -> Result<i64> {
+        self.throttle(&format!("totp:{}", account.user.id), 5, 5 * 60000)?;
+        let row: Option<(String, i64)> = self.people(account)?.one_as(
             "SELECT secret,last_counter FROM authenticator_apps WHERE user_id=?",
-            [&a.user.id],
+            [&account.user.id],
         )?;
         let (encrypted, last_counter) =
             row.ok_or_else(|| Error::new("authenticator_unavailable", 409))?;
         let value = crypto::decrypt(
             &self.key,
-            &format!("authenticator:{}", a.user.id),
+            &format!("authenticator:{}", account.user.id),
             &encrypted,
         )?;
         let secret = value
@@ -492,12 +486,12 @@ impl Store {
             403,
         )
     }
-    /// Takes `code` from the authenticator app of `a`'s account, once, for a proof that is not
-    /// a session's: a wrong, expired or used code is refused.
-    pub(super) fn take_authenticator_code(&self, a: &Auth, code: &str) -> Result<()> {
-        let counter = self.authenticator_counter(a, code)?;
-        let people = self.people(a)?;
-        Self::spend_authenticator_counter(&people, &a.user.id, counter)
+    /// Takes `code` from `account`'s authenticator app, once, for a proof that is not a
+    /// session's: a wrong, expired or used code is refused.
+    pub(super) fn take_authenticator_code(&self, account: &Account, code: &str) -> Result<()> {
+        let counter = self.authenticator_counter(account, code)?;
+        let people = self.people(account)?;
+        Self::spend_authenticator_counter(&people, &account.user.id, counter)
     }
 
     pub fn authenticator_verify(&self, a: &Auth, code: &str) -> Result<()> {
@@ -506,12 +500,7 @@ impl Store {
         people.transaction(|| {
             Self::spend_authenticator_counter(&people, &a.user.id, counter)?;
             self.verify_session(a)?;
-            self.audit_account(
-                &a.user,
-                a.scope.as_deref(),
-                "account.second_factor_verified",
-                "authenticator",
-            )
+            self.audit_account(a, "account.second_factor_verified", "authenticator")
         })
     }
 
@@ -524,13 +513,8 @@ impl Store {
     ) -> Result<Vec<String>> {
         self.verify_session(a)?;
         self.revoke_other_sessions(a)?;
-        self.audit_account(&a.user, a.scope.as_deref(), action, "")?;
-        self.tell(
-            &a.user,
-            a.scope.as_deref(),
-            &a.site,
-            Change::FactorAdded { factor },
-        );
+        self.audit_account(a, action, "")?;
+        self.tell(a, Change::FactorAdded { factor });
         if first {
             self.create_recovery_codes(a)
         } else {
@@ -578,14 +562,9 @@ impl Store {
             )?;
             self.revoke_other_sessions(a)?;
             self.disable_if_last_factor(a)?;
-            self.audit_account(&a.user, a.scope.as_deref(), "account.passkey_removed", "")?;
+            self.audit_account(a, "account.passkey_removed", "")?;
             let factor = "passkey";
-            self.tell(
-                &a.user,
-                a.scope.as_deref(),
-                &a.site,
-                Change::FactorRemoved { factor },
-            );
+            self.tell(a, Change::FactorRemoved { factor });
             Ok(())
         })
     }
@@ -604,19 +583,9 @@ impl Store {
             )?;
             self.revoke_other_sessions(a)?;
             self.disable_if_last_factor(a)?;
-            self.audit_account(
-                &a.user,
-                a.scope.as_deref(),
-                "account.authenticator_removed",
-                "",
-            )?;
+            self.audit_account(a, "account.authenticator_removed", "")?;
             let factor = "authenticator app";
-            self.tell(
-                &a.user,
-                a.scope.as_deref(),
-                &a.site,
-                Change::FactorRemoved { factor },
-            );
+            self.tell(a, Change::FactorRemoved { factor });
             Ok(())
         })
     }
@@ -628,24 +597,22 @@ impl Store {
             .transaction(|| self.create_recovery_codes(a))
     }
 
-    fn create_recovery_codes(&self, a: &Auth) -> Result<Vec<String>> {
-        let people = self.people(a)?;
-        people.exec("DELETE FROM recovery_codes WHERE user_id=?", [&a.user.id])?;
+    fn create_recovery_codes(&self, account: &Account) -> Result<Vec<String>> {
+        let people = self.people(account)?;
+        people.exec(
+            "DELETE FROM recovery_codes WHERE user_id=?",
+            [&account.user.id],
+        )?;
         let mut codes = Vec::new();
         for _ in 0..10 {
             let code = crypto::recovery_code()?;
             people.exec(
                 "INSERT INTO recovery_codes VALUES (?,?)",
-                params![crypto::sha(&code), a.user.id],
+                params![crypto::sha(&code), account.user.id],
             )?;
             codes.push(code);
         }
-        self.audit_account(
-            &a.user,
-            a.scope.as_deref(),
-            "account.recovery_codes_created",
-            "",
-        )?;
+        self.audit_account(account, "account.recovery_codes_created", "")?;
         Ok(codes)
     }
 
@@ -664,18 +631,8 @@ impl Store {
             )?;
             self.verify_session(a)?;
             self.revoke_other_sessions(a)?;
-            self.audit_account(
-                &a.user,
-                a.scope.as_deref(),
-                "account.recovery_code_used",
-                "",
-            )?;
-            self.tell(
-                &a.user,
-                a.scope.as_deref(),
-                &a.site,
-                Change::RecoveryCodeUsed,
-            );
+            self.audit_account(a, "account.recovery_code_used", "")?;
+            self.tell(a, Change::RecoveryCodeUsed);
             Ok(())
         })
     }
@@ -708,12 +665,7 @@ impl Store {
         {
             if crypto::equal(id, &crypto::sign(&self.key, &format!("session-id:{hash}"))) {
                 people.exec("DELETE FROM sessions WHERE hash=?", [&hash])?;
-                return self.audit_account(
-                    &a.user,
-                    a.scope.as_deref(),
-                    "account.session_revoked",
-                    "",
-                );
+                return self.audit_account(a, "account.session_revoked", "");
             }
         }
         Err(Error::new("session_not_found", 404))
@@ -731,12 +683,12 @@ impl Store {
 /// A locked account's password: no password matches it, since it is no password hash.
 const LOCKED: &str = "locked";
 
-/// Where the wrong second-factor codes of `a`'s account are counted, in its own directory.
-fn second_factor_failures(a: &Auth) -> String {
+/// Where the wrong second-factor codes of `account` are counted, in its own directory.
+fn second_factor_failures(account: &Account) -> String {
     format!(
         "second-factor:{}:{}",
-        a.scope.as_deref().unwrap_or("platform"),
-        a.user.id
+        account.scope.as_deref().unwrap_or("platform"),
+        account.user.id
     )
 }
 

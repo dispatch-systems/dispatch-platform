@@ -121,13 +121,9 @@ impl Store {
             )
         })
     }
-    /// The address an invitation to `dsp` is accepted at: the DSP's own, once it has a short
-    /// code, and until then the invite page, where its first owner gives it one.
+    /// The address an invitation to `dsp` is accepted at.
     pub fn invitation_site(&self, dsp: &str) -> Result<Site> {
-        Ok(match self.find_dsp(dsp)?.code {
-            Some(code) => Site::Dsp(code),
-            None => Site::Invite,
-        })
+        Ok(self.find_dsp(dsp)?.site())
     }
     /// The DSP whose directory keeps the invitation `hash`: its link names only its token.
     fn invitation_dsp(&self, hash: &str) -> Result<Option<String>> {

@@ -8,7 +8,7 @@ use crate::backend::{
 };
 use dispatch_core::{
     Changes, Code,
-    accounts::{Auth, api::types::PublicUser},
+    accounts::{Account, Auth, api::types::PublicUser},
     foundation::config::Site,
     server::http::route::Dsp,
     testing,
@@ -77,19 +77,21 @@ async fn join(state: &Arc<State>, dsp: &str, first: &str, email: &str) -> String
 /// How the folder is shared with the member `user`, at `email`, as Documents tells them.
 async fn mine_of(state: &Arc<State>, dsp: &str, user: &str, email: &str) -> MySharing {
     let auth = Auth {
-        user: PublicUser {
-            id: user.into(),
-            email: email.into(),
-            first_name: "Avery".into(),
-            last_name: "Owner".into(),
-            platform_owner: false,
+        account: Account {
+            user: PublicUser {
+                id: user.into(),
+                email: email.into(),
+                first_name: "Avery".into(),
+                last_name: "Owner".into(),
+                platform_owner: false,
+            },
+            scope: Some(dsp.into()),
+            site: Site::Admin,
         },
         hash: String::new(),
         csrf: String::new(),
         raw: String::new(),
         preview: None,
-        site: Site::Admin,
-        scope: Some(dsp.into()),
     };
     let at = dsp.to_owned();
     state

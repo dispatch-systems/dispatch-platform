@@ -3,7 +3,7 @@
 use super::*;
 use crate::api::types::{UniformEventKind, UniformFit, UniformVariantInput};
 use dispatch_core::{
-    accounts::Auth,
+    accounts::{Account, Auth},
     db::s,
     foundation::config::{Config, Environment},
     server::{operations, startup},
@@ -29,13 +29,15 @@ fn ready() -> (tempfile::TempDir, Store, Context) {
     )
     .unwrap();
     let auth = Auth {
-        user: serde_json::from_value(bootstrap["owner"].clone()).unwrap(),
+        account: Account {
+            user: serde_json::from_value(bootstrap["owner"].clone()).unwrap(),
+            scope: None,
+            site: dispatch_core::foundation::config::Site::Admin,
+        },
         hash: String::new(),
         csrf: String::new(),
         raw: String::new(),
         preview: None,
-        site: dispatch_core::foundation::config::Site::Admin,
-        scope: None,
     };
     let context = store
         .context(&auth, s(&bootstrap["dsp"], "id"), "uniforms.manage")

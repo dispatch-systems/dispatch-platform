@@ -4,7 +4,7 @@
 //! over HTTP, is `integration/isolation.rs`'s.
 use super::*;
 use crate::{
-    accounts::{Auth, api::types::PublicUser},
+    accounts::{Account, Auth, api::types::PublicUser},
     foundation::config::Site,
     manifest::{
         feature, mandatory, optional, perm,
@@ -82,13 +82,15 @@ fn seeded() -> Seeded {
 }
 fn auth(user: PublicUser, scope: Option<&str>, site: Site) -> Auth {
     Auth {
-        user,
+        account: Account {
+            user,
+            scope: scope.map(str::to_owned),
+            site,
+        },
         hash: String::new(),
         csrf: String::new(),
         raw: String::new(),
         preview: None,
-        site,
-        scope: scope.map(str::to_owned),
     }
 }
 impl Seeded {

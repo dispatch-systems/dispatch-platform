@@ -8,7 +8,7 @@
 use super::*;
 use crate::{
     Changes,
-    accounts::{Auth, UserRow, api::types::PublicUser},
+    accounts::{Account, Auth, UserRow, api::types::PublicUser},
     db::{now, s},
     foundation::{config::Site, crypto},
     testing,
@@ -244,25 +244,32 @@ fn a_deleted_dsps_former_members_account_events_go_and_no_one_elses() {
         (&account(&north, "usr_shared"), &north),
         (&summits, &summit),
     ] {
-        db.audit_account(person, Some(dsp), "account.signed_in", "")
-            .unwrap();
+        let account = Account {
+            user: person.clone(),
+            scope: Some(dsp.clone()),
+            site: Site::Admin,
+        };
+        db.audit_account(&account, "account.signed_in", "").unwrap();
     }
     let platform: PublicUser = serde_json::from_value(
         json!({"id":owner,"email":"","firstName":"","lastName":"","platformOwner":true}),
     )
     .unwrap();
-    db.audit_account(&platform, None, "account.signed_in", "")
+    let platform = Account {
+        user: platform,
+        scope: None,
+        site: Site::Admin,
+    };
+    db.audit_account(&platform, "account.signed_in", "")
         .unwrap();
     // Northline removes Jordan and the shared person. Before DSPs had their own directories,
     // a platform owner could be one of a DSP's members, and was removed as one.
     let auth = Auth {
-        user: platform,
+        account: platform,
         hash: String::new(),
         csrf: String::new(),
         raw: String::new(),
         preview: None,
-        site: Site::Admin,
-        scope: None,
     };
     let context = db.context(&auth, &north, "members.manage").unwrap();
     for person in [&jordan.id, "usr_shared"] {

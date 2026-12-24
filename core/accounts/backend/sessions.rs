@@ -22,19 +22,21 @@ impl Store {
         )
     }
     /// Notes in the audit log that `email`'s account in `scope`'s directory, or the platform's,
-    /// was locked out by its own limit on passwords tried, in the turn that refused it, once a
-    /// window: the first refusal of the window marks its count past the limit, which the
-    /// window's reset clears. Nothing for an address no account here has, or for a refusal by
-    /// the limit of the address the passwords came from.
-    pub(super) fn note_lockout(&self, email: &str, scope: Option<&str>) -> Result<()> {
+    /// which signs in at `site`, was locked out by its own limit on passwords tried, in the turn
+    /// that refused it, once a window: the first refusal of the window marks its count past the
+    /// limit, which the window's reset clears. Nothing for an address no account here has, or for
+    /// a refusal by the limit of the address the passwords came from.
+    pub(super) fn note_lockout(&self, email: &str, scope: Option<&str>, site: &Site) -> Result<()> {
         let directory = self.directory(scope)?;
-        let Some(row) = UserRow::find(&directory, "email", email)? else {
+        let Some(row) = standing(&directory, "email", email, scope)? else {
             return Ok(());
         };
-        if !row.active() || !admitted(&directory, &row.user, scope)? {
-            return Ok(());
-        }
         drop(directory);
+        let account = Account {
+            user: row.user,
+            scope: scope.map(str::to_owned),
+            site: site.clone(),
+        };
         // The mark and the event commit together: a note that fails leaves the next refusal
         // of the window to note it.
         self.platform.transaction(|| {
@@ -48,13 +50,13 @@ impl Store {
             if !first {
                 return Ok(());
             }
-            self.audit_account(&row.user, scope, "account.locked_out", "")
+            self.audit_account(&account, "account.locked_out", "")
         })
     }
-    /// Notes in the audit log a wrong password tried for `user`, of `dsp`'s directory or the
-    /// platform's: nothing once their DSP is gone, as one deleted while the password was checked.
-    pub(super) fn note_wrong_password(&self, user: &PublicUser, dsp: Option<&str>) -> Result<()> {
-        if let Some(dsp) = dsp
+    /// Notes in the audit log a wrong password tried for `account`: nothing once its DSP is
+    /// gone, as one deleted while the password was checked.
+    pub(super) fn note_wrong_password(&self, account: &Account) -> Result<()> {
+        if let Some(dsp) = &account.scope
             && self
                 .platform
                 .one("SELECT 1 FROM dsps WHERE id=?", [dsp])?
@@ -62,7 +64,7 @@ impl Store {
         {
             return Ok(());
         }
-        self.audit_account(user, dsp, "account.sign_in_failed", "")
+        self.audit_account(account, "account.sign_in_failed", "")
     }
     pub fn throttle(&self, key: &str, max: i64, window: i64) -> Result<()> {
         self.platform
@@ -127,13 +129,15 @@ impl Store {
     /// removed member's does.
     pub fn authenticate(&self, raw: &str, site: &Site) -> Result<Auth> {
         let auth = |user, scope| Auth {
-            user,
+            account: Account {
+                user,
+                scope,
+                site: site.clone(),
+            },
             hash: crypto::sha(raw),
             csrf: crypto::sign(&self.key, &format!("csrf:{raw}")),
             raw: raw.into(),
             preview: None,
-            site: site.clone(),
-            scope,
         };
         if raw.starts_with(super::browser::PREFIX) || raw.starts_with(super::browser::WRITE_PREFIX)
         {
@@ -142,14 +146,8 @@ impl Store {
         if raw.starts_with(crate::support::browser::PREFIX) {
             let (id, scope) = crate::support::browser::identity(self, raw, site)?;
             let directory = self.directory(scope.as_deref())?;
-            let row = UserRow::find(&directory, "id", &id)?
-                .filter(UserRow::active)
+            let row = standing(&directory, "id", &id, scope.as_deref())?
                 .ok_or_else(|| Error::new("sign_in_required", 401))?;
-            ensure(
-                admitted(&directory, &row.user, scope.as_deref())?,
-                "sign_in_required",
-                401,
-            )?;
             return Ok(auth(row.user, scope));
         }
         ensure(
@@ -311,20 +309,19 @@ impl Store {
         };
         let account = linked.as_deref().unwrap_or(user);
         let directory = self.directory(scope.as_deref())?;
-        let Some(row) = UserRow::find(&directory, "id", account)?.filter(UserRow::active) else {
+        let Some(row) = standing(&directory, "id", account, scope.as_deref())? else {
             return Ok(false);
         };
-        if !admitted(&directory, &row.user, scope.as_deref())? {
-            return Ok(false);
-        }
         let a = Auth {
-            user: row.user,
+            account: Account {
+                user: row.user,
+                scope,
+                site: site.clone(),
+            },
             hash: String::new(),
             csrf: String::new(),
             raw: String::new(),
             preview: None,
-            site: site.clone(),
-            scope,
         };
         match self.context(&a, dsp, permission) {
             Ok(c) => Ok(c.acting.id == user),
@@ -426,16 +423,12 @@ impl crate::State {
                 // its window can't end, nor be cleared, before it is.
                 if let Err(error) = db.password_attempt(scope.as_deref(), &email, &ip) {
                     if error.is(Code::RateLimited) {
-                        noted(db.note_lockout(&email, scope.as_deref()));
+                        noted(db.note_lockout(&email, scope.as_deref(), &at));
                     }
                     return Err(error);
                 }
                 let directory = db.directory(scope.as_deref())?;
-                let row = UserRow::find(&directory, "email", &email)?;
-                let row = match row {
-                    Some(row) if admitted(&directory, &row.user, scope.as_deref())? => Some(row),
-                    _ => None,
-                };
+                let row = known(&directory, "email", &email, scope.as_deref())?;
                 Ok((Some(scope), row))
             })
             .await;
@@ -459,12 +452,14 @@ impl crate::State {
         if let (Some(scope), Some(row), false) = (&scope, &row, valid)
             && row.active()
         {
-            let (user, scope) = (row.user.clone(), scope.clone());
+            let account = Account {
+                user: row.user.clone(),
+                scope: scope.clone(),
+                site: site.clone(),
+            };
             noted(
-                self.write(Changes::Nothing, move |db| {
-                    db.note_wrong_password(&user, scope.as_deref())
-                })
-                .await,
+                self.write(Changes::Nothing, move |db| db.note_wrong_password(&account))
+                    .await,
             );
         }
         let (Some(scope), Some(row)) = (scope, row.filter(|r| valid && r.active())) else {
@@ -474,12 +469,9 @@ impl crate::State {
             // The DSP may have been disabled while the password was checked, its sessions ended.
             db.ensure_site_enabled(&site)?;
             let directory = db.directory(scope.as_deref())?;
-            let current = UserRow::find(&directory, "id", &row.user.id)?
-                .ok_or_else(|| Error::new("invalid_login", 401))?;
+            let current = standing(&directory, "id", &row.user.id, scope.as_deref())?;
             ensure(
-                current.active()
-                    && current.version == row.version
-                    && admitted(&directory, &current.user, scope.as_deref())?,
+                current.is_some_and(|current| current.version == row.version),
                 "invalid_login",
                 401,
             )?;
@@ -513,10 +505,15 @@ impl crate::State {
                 params![created_at, row.user.id],
             )? == 0;
             drop(directory);
-            db.audit_account(&row.user, scope.as_deref(), "account.signed_in", "")?;
+            let account = Account {
+                user: row.user,
+                scope,
+                site,
+            };
+            db.audit_account(&account, "account.signed_in", "")?;
             if told && !browser.known {
                 let change = Change::NewBrowser { device: &device };
-                db.tell(&row.user, scope.as_deref(), &site, change);
+                db.tell(&account, change);
             }
             Ok(SignedIn {
                 session: raw,
@@ -555,9 +552,29 @@ pub(super) fn noted(note: Result<()>) {
     }
 }
 
+/// The active account whose `column`, `id` or `email`, is `value` in `directory`, that of
+/// `dsp`'s people or the platform's, while it admits them: who may be let in, or acted for.
+pub(super) fn standing(
+    directory: &Db,
+    column: &str,
+    value: &str,
+    dsp: Option<&str>,
+) -> Result<Option<UserRow>> {
+    Ok(known(directory, column, value, dsp)?.filter(UserRow::active))
+}
+
+/// The account `standing` finds, active or not: signing in checks an inactive one's own
+/// password before refusing it.
+fn known(directory: &Db, column: &str, value: &str, dsp: Option<&str>) -> Result<Option<UserRow>> {
+    Ok(match UserRow::find(directory, column, value)? {
+        Some(row) if admitted(directory, &row.user, dsp)? => Some(row),
+        _ => None,
+    })
+}
+
 /// Whether `directory` admits `user`: the platform's its owners alone, whose every DSP is
 /// theirs to open, and a DSP's own the people it still has.
-pub(super) fn admitted(directory: &Db, user: &PublicUser, dsp: Option<&str>) -> Result<bool> {
+fn admitted(directory: &Db, user: &PublicUser, dsp: Option<&str>) -> Result<bool> {
     Ok(match dsp {
         None => user.platform_owner,
         Some(dsp) => directory
