@@ -217,7 +217,7 @@ fn meal_period_counts_each_verified_gap_and_only_time_beyond_five_minutes() {
     let everyone = db
         .meal_period_gaps(
             &id,
-            "2026-09-07",
+            db.gap_period(&id, "2026-09-07").unwrap(),
             "America/Los_Angeles",
             &people::read(&db, &id).unwrap(),
         )
@@ -240,7 +240,7 @@ fn meal_period_counts_each_verified_gap_and_only_time_beyond_five_minutes() {
     assert_eq!(
         db.meal_period_gaps(
             &id,
-            "2026-09-05",
+            db.gap_period(&id, "2026-09-05").unwrap(),
             "America/Los_Angeles",
             &people::read(&db, &id).unwrap()
         )
@@ -252,7 +252,7 @@ fn meal_period_counts_each_verified_gap_and_only_time_beyond_five_minutes() {
     let unpublished = db
         .meal_period_gaps(
             &id,
-            "2026-09-20",
+            db.gap_period(&id, "2026-09-20").unwrap(),
             "America/Los_Angeles",
             &people::read(&db, &id).unwrap(),
         )

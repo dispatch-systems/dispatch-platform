@@ -23,7 +23,7 @@ pub(super) fn meal_key(db: &Store, c: &Member, input: &Input) -> Result<String> 
 pub(super) fn period_key(db: &Store, c: &Member, input: &Input) -> Result<String> {
     tab(c, MEAL_BREAKS)?;
     let date = v::text(&input.query, "date", 10, 10)?;
-    let period = crate::backend::meals::period::gap_period(db, c.dsp_id(), date)?;
+    let period = db.gap_period(c.dsp_id(), date)?;
     Ok(format!(
         "{}:{}",
         serde_json::to_string(&period)?,
@@ -156,7 +156,7 @@ pub(super) fn meal_period_gaps(db: &Store, c: &Member, input: &Input) -> Result<
     let date = v::text(&input.query, "date", 10, 10)?;
     let timezone = c.dsp.timezone.as_str();
     let live = collecting(db, c)?;
-    let period = crate::backend::meals::period::gap_period(db, c.dsp_id(), date)?;
+    let period = db.gap_period(c.dsp_id(), date)?;
     let key = format!(
         "meal-period-gaps:{}:{}",
         serde_json::to_string(&period)?,
@@ -164,7 +164,7 @@ pub(super) fn meal_period_gaps(db: &Store, c: &Member, input: &Input) -> Result<
     );
     fresh_or_kept_json(c, live, CACHED, key, || {
         let people = people::everyone(db, c.state, c.dsp_id())?;
-        crate::backend::meals::period::gaps_for(db, c.dsp_id(), period, timezone, &people)
+        db.meal_period_gaps(c.dsp_id(), period, timezone, &people)
     })
 }
 
