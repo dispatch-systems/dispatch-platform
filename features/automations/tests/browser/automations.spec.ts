@@ -197,6 +197,8 @@ test('an editor takes no edit while it saves, and left then goes on once it has 
   const enable = page.getByRole('switch', { name: 'Enable automation' });
   await enable.click({ force: true });
   await expect(enable).not.toBeChecked();
+  await page.getByRole('button', { name: 'Back to setup' }).click();
+  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toBeDisabled();
   // Its History, in place of the list a save ends on.
   const history = page.getByRole('tab', { name: 'History' });
   await history.click();

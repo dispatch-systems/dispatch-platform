@@ -193,7 +193,7 @@ export function Editor({
       </div>
       <div className="automations-footer">
         {summary && (
-          <button className="danger" onClick={() => setDeleting(true)}>
+          <button className="danger" disabled={save.busy} onClick={() => setDeleting(true)}>
             Delete
           </button>
         )}
