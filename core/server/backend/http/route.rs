@@ -260,7 +260,7 @@ pub enum Work {
     Scoped(DataDomain),
     /// Reviewed leases and checkpoints, under the exclusive lock without evicting data.
     Bookkeeping,
-    /// An async handler that makes its own `State::read` and `State::run` calls.
+    /// An async handler that makes its own `State::read` and `State::write` calls.
     Async,
     /// An async handler, as `Async`, given a file as it arrives rather than a JSON body.
     Upload,
@@ -436,7 +436,7 @@ where
 }
 /// `GET path` for work that waits outside the database. The handler receives the
 /// registered access and must call `access.authorize(db, &input)` inside its own
-/// `state.read`/`state.run` closure; leaving `access` unused fails the build's lints.
+/// `state.read`/`state.write` closure; leaving `access` unused fails the build's lints.
 pub fn async_get<A: Grant, F>(
     path: &'static str,
     access: A,

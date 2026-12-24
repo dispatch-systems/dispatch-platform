@@ -51,7 +51,7 @@ pub const LISTINGS: &str = "listings";
 pub const PEOPLE: &str = "people";
 
 /// A kind of data a reviewed write changes, named by the id its owner declares: core's
-/// here, a feature's in its manifest. Use State::run for anything not covered by one.
+/// here, a feature's in its manifest. Use `Changes::Everything` for anything not covered by one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DataDomain(&'static str);
 impl DataDomain {

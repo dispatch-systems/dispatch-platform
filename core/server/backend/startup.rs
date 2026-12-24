@@ -75,7 +75,7 @@ fn expire_verifications(store: &Store) -> Result<()> {
 
 /// Under the environment lock (or on upgrade-check's restored copy), refuses a platform
 /// with no active owner, then ends jobs and browser runs the last server left. Serve calls
-/// this through `State::run` after constructing State and before listening.
+/// this through `State::write` after constructing State and before listening.
 pub fn recover(db: &Store) -> Result<()> {
     ensure(has_active_owner(db)?, "run_bootstrap_before_starting", 503)?;
     db.recover_jobs(true)?;
