@@ -1,27 +1,18 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
-import type { DspView, SessionView, SidebarArrangement } from '../../../accounts/api/index.js';
+import type { DspView, SessionView } from '../../../accounts/api/index.js';
 import { Brand } from '../runtime/Brand.js';
 import { AppMenu, MenuButton } from '../ui/MenuButton.js';
 import { SidebarHead } from '../ui/SidebarHead.js';
 import { usePreference } from '../runtime/preferences.js';
 import { keepToEnd, useBarCovered, useFillRequested } from '../runtime/fills.js';
-import {
-  accountActions,
-  arranged,
-  keptItems,
-  moved,
-  hiding,
-  type Sidebar,
-} from '../runtime/slots.js';
+import { accountActions, arranged, keptItems, unarranged, type Sidebar } from '../runtime/slots.js';
 import { AccountMenu } from './AccountMenu.js';
 import { DrawnSidebar, NavList, type NavItem } from './NavList.js';
 import { SidebarPanels } from './SidebarPanels.js';
 import { useDrawer } from './useDrawer.js';
 import { useSidebarList } from './useSidebarList.js';
 import { Watchers } from './Watchers.js';
-/** The sidebar of a member who never arranged it: the app's own. */
-const unarranged: SidebarArrangement = { order: [], hidden: [] };
 // Loaded as the member asks to arrange the sidebar, with what dragging needs.
 const loadEdit = () => import('./SidebarEdit.js');
 const SidebarEdit = lazy(() => loadEdit().then((module) => ({ default: module.SidebarEdit })));
@@ -187,20 +178,8 @@ export function Shell({
                     arrangement={arrangement}
                     first={first}
                     last={last}
-                    move={(id, after) =>
-                      saved.change((now = unarranged) =>
-                        moved(
-                          now,
-                          arranged(navigation, keptItems(), now).movable.map((item) => item.id),
-                          id,
-                          after,
-                        ),
-                      )
-                    }
-                    hide={(id, hidden) =>
-                      saved.change((now = unarranged) => hiding(now, id, hidden))
-                    }
-                    reset={() => saved.change(() => undefined)}
+                    navigation={navigation}
+                    change={saved.change}
                     done={() => {
                       setArranging(undefined);
                       drawer.current

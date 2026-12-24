@@ -17,6 +17,8 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import { Eye, EyeOff, GripVertical, type LucideIcon } from 'lucide-react';
 import type { SidebarArrangement } from '../../../accounts/api/index.js';
+import type { Change } from '../runtime/preferences.js';
+import { arranged, hiding, keptItems, moved, unarranged } from '../runtime/slots.js';
 import './sidebar-edit.css';
 
 /** What it shows of an item of the app's sidebar. */
@@ -81,9 +83,8 @@ export function SidebarEdit({
   arrangement,
   first,
   last,
-  move: place,
-  hide,
-  reset,
+  navigation,
+  change,
   done,
 }: {
   /** Every item that moves, in the member's order, the hidden ones among them. */
@@ -93,12 +94,10 @@ export function SidebarEdit({
   /** The items kept before and after them, which neither move nor hide. */
   first?: Item;
   last?: Item;
-  /** Shows `id` moved just after `after`, or first without one, and keeps it. */
-  move: (id: string, after?: string) => void;
-  /** Shows an item hidden, or listed again, and keeps it. */
-  hide: (id: string, hidden: boolean) => void;
-  /** Shows the app's own order again, and keeps none of the member's. */
-  reset: () => void;
+  /** The items in the app's own order. */
+  navigation: readonly Item[];
+  /** Shows a change to how they arranged it, and keeps it. */
+  change: (change: Change<SidebarArrangement>) => void;
   done: () => void;
 }) {
   const sensors = useSensors(useSensor(PointerSensor));
@@ -110,8 +109,19 @@ export function SidebarEdit({
   // The listed items take their new order in the places they held, the hidden keeping theirs.
   const move = (from: number, to: number) => {
     if (to < 0 || to >= listed.length) return;
-    place(listed[from]!.id, arrayMove(listed, from, to)[to - 1]?.id);
+    const { id } = listed[from]!;
+    const after = arrayMove(listed, from, to)[to - 1]?.id;
+    change((now = unarranged) =>
+      moved(
+        now,
+        arranged(navigation, keptItems(), now).movable.map((item) => item.id),
+        id,
+        after,
+      ),
+    );
   };
+  const hide = (id: string, hidden: boolean) =>
+    change((now = unarranged) => hiding(now, id, hidden));
   const dropped = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
     const at = (id: unknown) => listed.findIndex((item) => item.id === id);
@@ -130,7 +140,7 @@ export function SidebarEdit({
   return (
     <div className="nav-list app-pages sidebar-edit" role="group" aria-label="Edit sidebar">
       <div className="sidebar-edit-bar">
-        <button type="button" onClick={reset}>
+        <button type="button" onClick={() => change(() => undefined)}>
           Reset
         </button>
         <button ref={finish} type="button" className="primary" onClick={done}>
