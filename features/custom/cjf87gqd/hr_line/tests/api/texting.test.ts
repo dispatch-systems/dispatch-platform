@@ -75,7 +75,7 @@ test("HR Line's page has HR Line's texts alone, and Dispatch Phone's page none o
     text: 'Payroll will call you',
   });
   assert.equal(answered.status, 201, answered.body);
-  const outbox = await f.request('/api/dispatch-phone/phone/outbox', undefined, hr.key);
+  const outbox = await f.request('/api/communications/phone/outbox', undefined, hr.key);
   assert.deepEqual(
     outbox.value.texts.map((each: { body: string }) => each.body),
     ['Payroll will call you'],

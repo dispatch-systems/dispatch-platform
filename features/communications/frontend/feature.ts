@@ -29,8 +29,7 @@ const QuickRepliesSettings = lazy(() =>
 const loadPhones = () => import('./texting/phone/PhonesCard.js');
 const PhonesCard = lazy(() => loadPhones().then((module) => ({ default: module.PhonesCard })));
 
-const addresses = ['/api/dsp/communications', '/api/dsp/dispatch-phone'];
-const here = (path: string) => addresses.some((base) => begins(path, base));
+const here = (path: string) => begins(path, '/api/dsp/communications');
 export const feature: FrontendFeature = {
   name: 'communications',
   routes: [

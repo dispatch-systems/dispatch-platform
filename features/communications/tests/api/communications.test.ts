@@ -7,7 +7,7 @@ import { connect, event, fromSlack } from '../../../slack/tests/support/slack.js
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
-const route = '/api/dsp/dispatch-phone';
+const route = '/api/dsp/communications';
 /** Slack's `ts` for now: seconds, a point and microseconds. */
 const now = () => (Date.now() / 1000).toFixed(6);
 /** Jordan Ellis writing to the app in Operations, as Slack tells of it. */
@@ -126,7 +126,6 @@ test('Communications answers only those whose role gives them it, and the profil
   const north = refused.session.dsps[0];
   await refused.select(north.id);
   assert.equal((await refused.get(route)).status, 403);
-  assert.equal((await refused.get('/api/dsp/communications')).status, 403);
   const replies = { replies: ['On my way'], revision: 0 };
   assert.equal((await refused.post(`${route}/quick-replies`, replies)).status, 403);
 

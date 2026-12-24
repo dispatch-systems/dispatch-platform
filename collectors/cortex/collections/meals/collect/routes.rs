@@ -45,11 +45,7 @@ where
     Fut: Future<Output = Result<()>>,
 {
     pub(super) async fn lane(&self, page: &Page, loaded: bool) -> Result<Vec<Read>> {
-        let result = if self.method.hook {
-            self.moves(page, loaded).await
-        } else {
-            self.read(page).await
-        };
+        let result = self.moves(page, loaded).await;
         if result.is_err() {
             self.stopped.store(true, Ordering::SeqCst);
         }
@@ -125,30 +121,6 @@ where
             Err(error) => Err(error),
         }
     }
-    /// Reads routes one at a time from their rendered pages.
-    pub(super) async fn read(&self, page: &Page) -> Result<Vec<Read>> {
-        let mut reads = Vec::new();
-        let mut moving = false;
-        while let Some((candidate, ordinal)) = self.begin().await? {
-            let result = self
-                .driver
-                .read_route(
-                    page,
-                    self.scope,
-                    candidate,
-                    self.method,
-                    &mut moving,
-                    self.metrics,
-                )
-                .await;
-            reads.push(self.end(candidate, ordinal, result).await?);
-            // A rendered page keeps what it showed until collected.
-            if reads.len().is_multiple_of(10) {
-                page.collect_garbage().await?;
-            }
-        }
-        Ok(reads)
-    }
     /// Asks the tab's application for `candidate`'s itinerary: of its own API action
     /// while `asking`, else by moving it to the route. An application whose action
     /// declines stops being asked; one the browser couldn't reach this once is moved for
@@ -195,7 +167,7 @@ where
         let gate = gate::of(&driver.origin, &self.scope.provider);
         let mut reads = Vec::new();
         let mut moving = loaded;
-        let mut asking = self.method.ask;
+        let mut asking = true;
         let mut waiting: Vec<Asked<'a>> = Vec::new();
         // Routes Cortex throttled, to ask again, each with its ordinal and the try it is on.
         let mut again: VecDeque<(&'a Candidate, usize, usize)> = VecDeque::new();
@@ -208,14 +180,7 @@ where
                     break;
                 };
                 let result = driver
-                    .read_route(
-                        page,
-                        self.scope,
-                        candidate,
-                        self.method,
-                        &mut moving,
-                        self.metrics,
-                    )
+                    .read_route(page, self.scope, candidate, &mut moving, self.metrics)
                     .await;
                 reads.push(self.end(candidate, ordinal, result).await?);
                 continue;
@@ -348,14 +313,7 @@ where
             self.metrics.detail("meal_move_reloaded");
             let mut reload = false;
             let result = driver
-                .read_route(
-                    page,
-                    self.scope,
-                    candidate,
-                    self.method,
-                    &mut reload,
-                    self.metrics,
-                )
+                .read_route(page, self.scope, candidate, &mut reload, self.metrics)
                 .await;
             reads.push(self.end(candidate, ordinal, result).await?);
         }

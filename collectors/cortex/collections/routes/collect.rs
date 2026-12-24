@@ -15,10 +15,8 @@ use super::{
     Day, INVALID, Method, NATIVE, Navigation,
     capture::{Capture, Collection, Detail, ItineraryCapture, Request},
     native::{Check, Failure, Native},
-    page::{MOVE_FAILED, patterns, routes_page},
-    protocol::{
-        CaptureBudget, ITINERARY, ROUTE_SUMMARIES, SUMMARIES, itineraries_listed, owned_by, parsed,
-    },
+    page::{MOVE_FAILED, patterns},
+    protocol::{CaptureBudget, ITINERARY, SUMMARIES, itineraries_listed, owned_by, parsed},
 };
 use crate as cortex;
 use crate::{
@@ -34,7 +32,6 @@ use dispatch_core::{
     db::now,
     ensure,
 };
-use serde_json::Value;
 use std::{
     future::Future,
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -82,7 +79,6 @@ impl Tab<'_> {
         // The day's, as discovery checks what it finds: one its caller kept too.
         request.scope_request().validate_scope(scope)?;
         progress(10, "Reading the route list".into()).await?;
-        let mut method = *method;
         let mut fallback = None;
         if method.navigation == Navigation::Native {
             let session = SignedIn::of(self.browser, self.origin, &cortex::HOSTS).await?;
@@ -104,11 +100,9 @@ impl Tab<'_> {
                     metrics.detail(label);
                     metrics.fallback(label);
                     fallback = Some(label);
-                    method.navigation = Navigation::Signed;
                 }
             }
         }
-        let method = &method;
         self.ensure_page().await?;
         let origin = self.origin;
         let summaries_body = self
@@ -123,52 +117,26 @@ impl Tab<'_> {
         let bytes = CaptureBudget::new(summaries_body.len())?;
         let summaries = parsed(&summaries_body)?;
         let listed = itineraries_listed(&summaries, scope)?;
-        // Loading the routes page leaves the list's application; the original reading
-        // reloads every itinerary anyway, so it reads that page first.
-        let mut route_summaries: Option<Value> = None;
-        if method.navigation == Navigation::Reload {
-            let body = self
-                .capture_page(
-                    self.page,
-                    &routes_page(origin, scope),
-                    ROUTE_SUMMARIES,
-                    false,
-                    metrics,
-                )
-                .await?;
-            bytes.add(body.len())?;
-            route_summaries = Some(parsed(&body)?);
-        }
         progress(15, format!("Reading {} itineraries", listed.len())).await?;
-        let mut itineraries: Vec<Option<ItineraryCapture>> = vec![None; listed.len()];
-        if method.navigation == Navigation::Signed {
-            let read = self
-                .read_signed(scope, &listed, method.downloads, &bytes, context, &progress)
-                .await?;
-            itineraries = read.itineraries;
-            route_summaries = read.routes;
-        }
+        let read = self
+            .read_signed(scope, &listed, method.downloads, &bytes, context, &progress)
+            .await?;
+        let mut itineraries = read.itineraries;
         let todo: Vec<usize> = (0..listed.len())
             .filter(|index| itineraries[*index].is_none())
             .collect();
-        if method.navigation == Navigation::Signed && !todo.is_empty() {
+        if !todo.is_empty() {
             metrics.detail("routes_signed_moved");
         }
         let mut others = Vec::new();
         for _ in 1..method.tabs.min(todo.len()) {
-            let mut page = if method.windows {
-                // Its own window stays visible, as a rendered page expects.
-                Page::open_window(self.browser.clone(), origin.to_owned()).await?
-            } else {
-                Page::open(self.browser.clone(), origin.to_owned()).await?
-            };
+            let mut page = Page::open(self.browser.clone(), origin.to_owned()).await?;
             page.allow_origins(&self.origins.iter().map(String::as_str).collect::<Vec<_>>());
             others.push(page);
         }
         let lanes = Lanes {
             tab: &*self,
             scope,
-            method,
             listed: &listed,
             todo: &todo,
             metrics,
@@ -209,11 +177,11 @@ impl Tab<'_> {
             return Err(error);
         }
         // Whether moves read any of the day, after the application's signatures.
-        let moved = !todo.is_empty() || route_summaries.is_none();
-        let route_summaries = match route_summaries {
+        let moved = !todo.is_empty() || read.routes.is_none();
+        let route_summaries = match read.routes {
             Some(value) => value,
             None => {
-                let body = self.route_summaries(scope, method, metrics).await?;
+                let body = self.route_summaries(scope, metrics).await?;
                 lanes.bytes.add(body.len())?;
                 parsed(&body)?
             }
@@ -228,14 +196,12 @@ impl Tab<'_> {
             .map(|c| c.ok_or_else(|| Error::new("routes_capture_invalid", 502)))
             .collect::<Result<Vec<_>>>()?;
         // The application's signatures alone read the day, or moves as well.
-        let read_by = (method.navigation == Navigation::Signed).then_some(if moved {
+        let read_by = if moved {
             "routes_signed_moved"
         } else {
             "routes_signed"
-        });
-        if let Some(label) = read_by {
-            metrics.method(label);
-        }
+        };
+        metrics.method(read_by);
         progress(95, "Validating routes".into()).await?;
         let capture = Capture {
             version: 1,
@@ -250,7 +216,7 @@ impl Tab<'_> {
         };
         Ok(Day {
             capture: capture.checked(request).await?,
-            method: read_by,
+            method: Some(read_by),
             fallback,
             native: None,
         })
@@ -377,7 +343,6 @@ impl Driver {
 struct Lanes<'a, F> {
     tab: &'a Tab<'a>,
     scope: &'a Scope,
-    method: &'a Method,
     listed: &'a [(String, String)],
     /// The places in `listed` still to read.
     todo: &'a [usize],
@@ -396,8 +361,7 @@ where
     /// Reads itineraries in one tab until none are left. `loaded` is whether the tab
     /// already shows the application it can move within.
     async fn read(&self, page: &Page, loaded: bool) -> Result<Vec<(usize, ItineraryCapture)>> {
-        let in_app = self.method.navigation != Navigation::Reload;
-        let mut ready = in_app && loaded;
+        let mut ready = loaded;
         if ready {
             page.command("Fetch.enable", patterns(&[ITINERARY], "Response"))
                 .await?;
@@ -426,7 +390,7 @@ where
             if *ready {
                 let url = format!("{}{}", tab.origin, self.scope.detail_path(id));
                 result = tab
-                    .move_to(page, &url, ITINERARY, self.method, self.metrics, |text| {
+                    .move_to(page, &url, ITINERARY, self.metrics, |text| {
                         owned_by(text, id, transporter)
                     })
                     .await;
@@ -446,15 +410,9 @@ where
                     self.metrics.page_stage(ordinal, "content");
                 }
                 result = tab
-                    .itinerary_page(
-                        page,
-                        self.scope,
-                        (id, transporter),
-                        self.method,
-                        self.metrics,
-                    )
+                    .itinerary_page(page, self.scope, (id, transporter), self.metrics)
                     .await;
-                if result.is_ok() && self.method.navigation != Navigation::Reload {
+                if result.is_ok() {
                     page.command("Fetch.enable", patterns(&[ITINERARY], "Response"))
                         .await?;
                     *ready = true;
@@ -478,11 +436,6 @@ where
                     detail: Detail::of_text(&detail)?,
                 },
             ));
-            // A reloaded page keeps what it rendered until collected; a withheld one never
-            // rendered anything.
-            if !self.method.withhold && read.len().is_multiple_of(10) {
-                page.collect_garbage().await?;
-            }
         }
         Ok(read)
     }
