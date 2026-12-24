@@ -853,7 +853,7 @@ test.describe('on a phone', () => {
     // It can take its room in steps, the next as the page moves the conversation for the last.
     const thread = casey.locator('.thread');
     await thread.evaluate((element) =>
-      document.addEventListener('scroll', () => (element.style.maxHeight = '120px'), {
+      element.addEventListener('scroll', () => (element.style.maxHeight = '120px'), {
         capture: true,
         once: true,
       }),
