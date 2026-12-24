@@ -228,7 +228,7 @@ const outcomes: Record<string, string> = {
   'collection.retrying': 'failed',
 };
 // Outcomes and joins carry facts rather than edits; their sentences spell them out.
-export const facts = new Set([
+const facts = new Set([
   'provider',
   'collection',
   'date',
@@ -316,8 +316,14 @@ const spoken = new Set([
   'support.browser_opened',
   'settings.changed',
 ]);
-export const isSpoken = (action: string) =>
+const isSpoken = (action: string) =>
   spoken.has(action) || owners.some((owner) => owner.spoken?.includes(action));
+/** What an event changed, without the facts its sentence spells out. */
+export const edits = (event: AuditEvent) =>
+  event.changes.filter((change) => !facts.has(change.field));
+/** An event's detail where neither its edits nor its sentence say it; otherwise empty. */
+export const unsaidDetail = (event: AuditEvent) =>
+  edits(event).length || isSpoken(event.action) ? '' : event.detail;
 
 const system = (event: AuditEvent) => !event.actorId && event.actorName === 'System';
 // Inside a DSP the server names every platform owner this way.
