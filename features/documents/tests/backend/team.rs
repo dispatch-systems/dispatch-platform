@@ -382,8 +382,10 @@ async fn a_member_using_the_documents_account_leaves_without_a_share_to_take_bac
     crate::backend::support::connect_as(&state, &dsp, &account).await;
     let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
     join(&state, &dsp, "Blake", "blake@example.test").await;
-    linking(&state, &dsp, &avery, &account)();
+    let folder = folder(&state, &dsp).await;
+    linking(&state, &dsp, &avery, account.trim_start_matches("fixture:"))();
     sync(&state, &dsp).await.unwrap();
+    assert_eq!(shared_with(&account, &folder), ["blake@example.test"]);
     leaves_documents(&state, &dsp, &avery).await;
     sync(&state, &dsp).await.unwrap();
     let at = dsp.clone();
