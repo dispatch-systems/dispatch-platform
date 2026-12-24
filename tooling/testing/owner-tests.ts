@@ -8,10 +8,11 @@ import { integrations } from '../scaffold/todo.js';
 // `npm run test:feature <name>`, `test:collector <site>`, `test:core <part>`,
 // `test:integration <name>`, `test:mcp` and `test:app`: one owner's tests of every kind, found by
 // the folder they sit in, and run as CI runs them. Each command is printed before it runs;
-// `--list` prints them and runs nothing, `--no-build` skips the builds. `--only` keeps one kind of
-// them, `--file` one test file. The browser tests' runtime is packaged with the debug backend, as
-// a PR's checks and `dispatchdev test --owner` package it; `--release` packages the release one,
-// as main's checks do, which only Linux builds free of local paths.
+// `--list` prints them, each after its kind of step, and runs nothing, `--no-build` skips the
+// builds. `--only` keeps one kind of them, `--file` one test file. The browser tests' runtime is
+// packaged with the debug backend, as a PR's checks and `dispatchdev test --owner` package it;
+// `--release` packages the release one, as main's checks do, which only Linux builds free of
+// local paths.
 //
 //   Rust      its crate's tests, `cargo test -p <crate>`, the app's its backend's. A core part's
 //             are the core crate's, filtered to the part, and a feature's integration's its
@@ -74,6 +75,12 @@ export type Layer = keyof typeof LAYERS;
 /** Packages the browser tests' runtime with the debug backend, as a PR's checks do. */
 const DEBUG_PACKAGE = ['run', 'build', '--', '--debug'];
 
+/**
+ * What a command does, as `dispatchdev test --owner` reads it from `--list`, to know what it waits
+ * for: `cargo test`, the debug backend's build, the runtime's packaging, or tests alone.
+ */
+type OwnerCommand = Command & { kind: 'rust' | 'build' | 'package' | 'tests' };
+
 const read = (root: string, file: string) => fs.readFileSync(path.join(root, file), 'utf8');
 const exists = (root: string, file: string) => fs.existsSync(path.join(root, file));
 function files(root: string, dir: string, pattern: RegExp) {
@@ -105,7 +112,8 @@ function testTargets(root: string, manifest: string) {
       ),
     }));
 }
-const cargo = (name: string, args: string[]): Command => ({
+const cargo = (name: string, args: string[]): OwnerCommand => ({
+  kind: 'rust',
   name,
   command: 'cargo',
   args: ['test', '--locked', ...args],
@@ -151,7 +159,7 @@ function rustFile(
   tree: string,
   file: string,
   notes: string[],
-): Command {
+): OwnerCommand {
   const name = packageOf(root, `${crate}/Cargo.toml`)!;
   const programs = testTargets(root, `${crate}/Cargo.toml`);
   const library = libraryOf(root, crate);
@@ -187,7 +195,7 @@ function rust(
   part: string,
   notes: string[],
   file?: string,
-): Command[] {
+): OwnerCommand[] {
   const home = crateOf(kind, dir);
   const own = `${home}/Cargo.toml`;
   if (file) {
@@ -332,11 +340,13 @@ export function ownerTests(
     // The API and native tests run against the debug backend; the frontend's need none.
     if (build && (api.length || unsharded.length))
       commands.push({
+        kind: 'build',
         name: 'debug build',
         command: 'tooling/cli/dispatchdev',
         args: ['build'],
       });
     commands.push({
+      kind: 'tests',
       name: 'node tests',
       command: 'node',
       args: ['node_modules/tsx/dist/cli.mjs', '--test', ...node],
@@ -347,11 +357,13 @@ export function ownerTests(
   if (browser.length) {
     if (build)
       commands.push({
+        kind: 'package',
         name: 'build',
         command: 'npm',
         args: release ? ['run', 'build'] : DEBUG_PACKAGE,
       });
     commands.push({
+      kind: 'tests',
       name: 'browser tests',
       command: 'npm',
       args: ['run', 'test:ui', '--', ...browser],
@@ -365,6 +377,7 @@ export function ownerTests(
     );
     if (others.length) notes.push(`The ${shard} shard also runs ${others.join(', ')}.`);
     commands.push({
+      kind: 'tests',
       name: `native shard ${shard}`,
       command: 'npm',
       args: ['run', 'test:browseros', '--', '--shard', shard],
@@ -425,7 +438,8 @@ function main(argv: string[]) {
   }
   for (const note of plan.notes) process.stdout.write(`# ${note}\n`);
   if (line.flags.has('--list')) {
-    for (const command of plan.commands) process.stdout.write(`$ ${shell(command)}\n`);
+    for (const command of plan.commands)
+      process.stdout.write(`@ ${command.kind}\n$ ${shell(command)}\n`);
     return 0;
   }
   for (const command of plan.commands) {

@@ -22,6 +22,7 @@ const list = (...args: string[]) => {
     status: result.status,
     stderr: result.stderr,
     commands: lines.filter((line) => line.startsWith('$ ')).map((line) => line.slice(2)),
+    kinds: lines.filter((line) => line.startsWith('@ ')).map((line) => line.slice(2)),
     notes: lines.filter((line) => line.startsWith('# ')).map((line) => line.slice(2)),
   };
 };
@@ -52,7 +53,7 @@ const shards = JSON.parse(fs.readFileSync('tooling/ci/test-plan.json', 'utf8')).
 >;
 
 test("a feature's list names its Rust, API, frontend and browser tests, each where CI runs it", () => {
-  const { status, commands } = list('feature', 'dvic');
+  const { status, commands, kinds } = list('feature', 'dvic');
   assert.equal(status, 0);
   // Its crate runs its module tests and its integration tests, dvic among them.
   assert(targets('features/dvic', 'features/dvic/Cargo.toml').includes('dvic'));
@@ -70,6 +71,8 @@ test("a feature's list names its Rust, API, frontend and browser tests, each whe
     'npm run build -- --debug',
     `npm run test:ui -- ${browser.join(' ')}`,
   ]);
+  // `dispatchdev test --owner` takes each one's slots by its kind.
+  assert.deepEqual(kinds, ['rust', 'build', 'tests', 'package', 'tests']);
 });
 
 test("a collector's list runs its sharded native suites through their shards and the rest with node", () => {

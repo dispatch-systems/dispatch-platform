@@ -21,11 +21,37 @@ pub fn blockers(branch: &str, dirty: bool) -> Vec<String> {
     }
     problems
 }
+/// One of the commands `dispatchdev check` runs side by side.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Check {
+    Rules,
+    Lint,
+    /// Clippy, with what compiles after it in its slot.
+    Clippy(String),
+    Sizes,
+}
+impl Check {
+    pub fn command(&self) -> &str {
+        match self {
+            Self::Rules => RULES,
+            Self::Lint => "npm run lint",
+            Self::Clippy(command) => command,
+            Self::Sizes => SIZES,
+        }
+    }
+    /// Whether it builds, and so waits its turn for a build slot (`crate::slot`).
+    fn builds(&self) -> bool {
+        match self {
+            Self::Clippy(_) | Self::Sizes => true,
+            Self::Rules | Self::Lint => false,
+        }
+    }
+}
 /// What a branch needs before it is pushed: the lints its diff touches, against `origin/main`.
 /// The tests run on its PR, in parallel on GitHub's runners, faster than here; `dispatchdev
 /// test` runs them here while fixing one.
 pub struct Plan {
-    pub commands: Vec<String>,
+    pub commands: Vec<Check>,
     pub base: String,
 }
 /// The branch's plan, or what stops it from being pushed.
@@ -52,22 +78,23 @@ pub fn plan(root: &Path, runner: &dyn Runner) -> Result<Plan> {
     .map(str::to_owned)
     .collect();
     let (plan, workspace) = test_selection::read(root);
-    let mut commands: Vec<String> = test_selection::affected(&changed, &plan, &workspace)
-        .into_iter()
-        .filter(|command| command.starts_with("cargo clippy"))
-        .map(|clippy| match probes(&workspace) {
-            Some(probes) => format!("{clippy} && {probes}"),
-            None => clippy,
-        })
-        .collect();
+    let mut commands = vec![];
+    if test_selection::affected(&changed, &plan, &workspace).rust {
+        commands.push(Check::Clippy(match probes(&workspace) {
+            Some(probes) => format!("{CLIPPY} && {probes}"),
+            None => CLIPPY.to_owned(),
+        }));
+    }
     if changed.iter().any(|file| dashboard(file)) {
-        commands.push(SIZES.to_owned());
+        commands.push(Check::Sizes);
     }
     Ok(Plan {
         commands,
         base: command(&["git", "rev-parse", "--short", "origin/main"])?,
     })
 }
+/// The Rust linter, over every crate and its tests.
+pub const CLIPPY: &str = "cargo clippy --locked --all-targets -- -D warnings";
 /// The operator probes compiled without running, behind their crates' `operator-probes`
 /// feature, as CI's lint job compiles them after clippy, which builds without them: after it
 /// here too, in its slot, where they would only wait on its build. None in a workspace with no
@@ -127,7 +154,7 @@ pub fn print(plan: &Plan) {
          the PR.",
         plan.commands
             .iter()
-            .map(|command| format!(" and {command}"))
+            .map(|check| format!(" and {}", check.command()))
             .collect::<String>(),
         plan.base
     );
@@ -147,17 +174,17 @@ pub fn here(root: &Path, command: &str, runner: &dyn Runner) -> Result<()> {
 /// too.
 pub const RULES: &str = "npm run check:rules";
 /// Everything `dispatchdev check` runs for `plan`.
-fn planned(plan: &Plan) -> Vec<String> {
-    [RULES.to_owned(), "npm run lint".to_owned()]
+fn planned(plan: &Plan) -> Vec<Check> {
+    [Check::Rules, Check::Lint]
         .into_iter()
         .chain(plan.commands.iter().cloned())
         .collect()
 }
 /// Whether `dispatchdev check` passed on the committed tree as it is: None where it keeps no
-/// passes, as `Pass::of` says.
+/// passes, as `Kept::check` says.
 pub fn passed(root: &Path, env: &Environment, runner: &dyn Runner) -> Result<Option<bool>> {
     let plan = plan(root, runner)?;
-    Ok(Pass::of(root, &planned(&plan), env, runner)?.map(|pass| pass.passed()))
+    Ok(Kept::check(root, &planned(&plan), env, runner)?.map(|pass| pass.passed()))
 }
 /// `dispatchdev check`: the rule checks and the lints the plan names, side by side, a line for
 /// each as it ends; clippy builds in the checkout's own `target`, where its last run left it.
@@ -165,46 +192,46 @@ pub fn passed(root: &Path, env: &Environment, runner: &dyn Runner) -> Result<Opt
 /// identical Rust inputs.
 pub fn execute(root: &Path, plan: &Plan, env: &Environment, runner: &dyn Runner) -> Result<bool> {
     let planned = planned(plan);
-    let pass = Pass::of(root, &planned, env, runner)?;
-    if pass.as_ref().is_some_and(Pass::passed) {
+    let pass = Kept::check(root, &planned, env, runner)?;
+    if pass.as_ref().is_some_and(Kept::passed) {
         println!("ok     reused  all of them (passed on this commit's tree before)");
         println!("All {} passed against {}.", planned.len(), plan.base);
         return Ok(true);
     }
-    let clippy = plan
-        .commands
-        .iter()
-        .find(|command| command.starts_with("cargo clippy"));
+    let clippy = plan.commands.iter().find_map(|check| match check {
+        Check::Clippy(command) => Some(command),
+        _ => None,
+    });
     let lints = match clippy {
-        Some(command) => Lints::of(root, command, env, runner)?,
+        Some(command) => Kept::clippy(root, command, env, runner)?,
         None => None,
     };
-    let reused = lints.as_ref().is_some_and(Lints::passed);
+    let reused = lints.as_ref().is_some_and(Kept::passed);
     if let (true, Some(command)) = (reused, clippy) {
         println!("ok     reused  {command} (passed on these Rust inputs before)");
     }
-    let commands: Vec<String> = planned
+    let checks: Vec<Check> = planned
         .iter()
-        .filter(|command| !reused || Some(*command) != clippy)
+        .filter(|check| !(reused && matches!(check, Check::Clippy(_))))
         .cloned()
         .collect();
-    let passed = side_by_side(root, &commands, env)?;
+    let passed = side_by_side(root, &checks, env)?;
     if passed {
         if let (false, Some(lints)) = (reused, &lints) {
-            lints.keep(root, env, runner)?;
+            lints.keep(&rust_inputs(root, env, runner)?)?;
         }
         if let Some(pass) = &pass {
-            pass.keep(root, runner)?;
+            pass.keep(&tree(root, runner)?)?;
         }
         println!("All {} passed against {}.", planned.len(), plan.base);
     }
     Ok(passed)
 }
 
-/// Runs `commands` in `root` side by side, each with its output in the change's scratch folder:
-/// a line for each as it ends, with the lines saying why under one that failed. A command that
+/// Runs `checks` in `root` side by side, each with its output in the change's scratch folder:
+/// a line for each as it ends, with the lines saying why under one that failed. One that
 /// builds waits for a build slot, and passes it on to what it starts. Whether all passed.
-fn side_by_side(root: &Path, commands: &[String], env: &Environment) -> Result<bool> {
+fn side_by_side(root: &Path, checks: &[Check], env: &Environment) -> Result<bool> {
     let scratch = workspace::checkout_scratch(root)?;
     // Each run's logs apart, so runs side by side never write over each other's.
     let logs = scratch.join("check").join(std::process::id().to_string());
@@ -212,14 +239,15 @@ fn side_by_side(root: &Path, commands: &[String], env: &Environment) -> Result<b
     let _signal_log = crate::signals::run_log(logs.join("1.log"));
     let said = Mutex::new(());
     let passed = std::thread::scope(|scope| {
-        let runs: Vec<_> = commands
+        let runs: Vec<_> = checks
             .iter()
             .enumerate()
-            .map(|(index, command)| {
+            .map(|(index, check)| {
+                let command = check.command();
                 let log = logs.join(format!("{}.log", index + 1));
                 let (scratch, said) = (&scratch, &said);
                 scope.spawn(move || -> Result<bool> {
-                    let slot = match command.starts_with("cargo ") || command == SIZES {
+                    let slot = match check.builds() {
                         true => Slot::take(root, command, env, &crate::Native)?,
                         false => None,
                     };
@@ -228,7 +256,7 @@ fn side_by_side(root: &Path, commands: &[String], env: &Environment) -> Result<b
                     // A failure's lines stay together under its own.
                     let _said = said.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                     crate::test::line(ok, took, command);
-                    if command == SIZES {
+                    if *check == Check::Sizes {
                         // What it measured, a line for each graph and what's thin or over.
                         for line in fs::read_to_string(&log).unwrap_or_default().lines() {
                             println!("      {line}");
@@ -259,33 +287,38 @@ fn side_by_side(root: &Path, commands: &[String], env: &Environment) -> Result<b
 /// Where the check's whole passes are kept: a file for each committed tree it passed on, named
 /// by the tree's hash, in the repository's shared Git folder beside clippy's.
 const PASSES: &str = "dispatch-checks";
-/// A whole check's pass on the committed tree as it is. A check runs only on a committed tree,
-/// and its commands judge only what the tree holds, so the same tree passes again without
-/// running. What else decides their verdict, the commands themselves and the settings clippy
-/// reads, is what the pass's file holds.
-pub struct Pass {
+/// Where clippy's passes are kept: a file for each set of Rust inputs one passed on, named by
+/// their fingerprint, in the repository's shared Git folder, so every worktree reuses them.
+const LINTS: &str = "dispatch-clippy";
+/// How many passes of clippy, and of the whole check, are kept: the most recent.
+const KEPT: usize = 20;
+/// A pass over what `key` names, kept so the same passes again without running. What else
+/// decides the verdict, the commands themselves and the settings clippy reads, is what the
+/// pass's file holds.
+struct Kept {
     file: PathBuf,
-    tree: String,
+    key: String,
     says: String,
 }
-impl Pass {
-    /// None when clippy's inputs can't be fingerprinted reliably (`Lints::of`): a target
-    /// folder of one's own or `RUSTFLAGS` judge by more than the tree.
-    pub fn of(
+impl Kept {
+    /// The whole check's, on the committed tree as it is: a check runs only on a committed tree,
+    /// and its commands judge only what the tree holds. None when clippy's inputs can't be
+    /// fingerprinted reliably: a target folder of one's own or `RUSTFLAGS` judge by more than
+    /// the tree.
+    fn check(
         root: &Path,
-        commands: &[String],
+        checks: &[Check],
         env: &Environment,
         runner: &dyn Runner,
     ) -> Result<Option<Self>> {
         if !build::eligible(root, env, false)? {
             return Ok(None);
         }
-        let tree = tree(root, runner)?;
+        let key = tree(root, runner)?;
+        let commands: Vec<&str> = checks.iter().map(Check::command).collect();
         Ok(Some(Self {
-            file: workspace::shared_git(root, runner)?
-                .join(PASSES)
-                .join(&tree),
-            tree,
+            file: workspace::shared_git(root, runner)?.join(PASSES).join(&key),
+            key,
             says: format!(
                 "{}\n{}",
                 commands.join("\n"),
@@ -293,13 +326,37 @@ impl Pass {
             ),
         }))
     }
-    /// Whether the check passed on this tree before.
-    pub fn passed(&self) -> bool {
+    /// Clippy's, on the Rust inputs as they are; a configuration at the top decides its verdict
+    /// too. None when the inputs can't be fingerprinted reliably, as for the whole check: clippy
+    /// then always runs.
+    fn clippy(
+        root: &Path,
+        command: &str,
+        env: &Environment,
+        runner: &dyn Runner,
+    ) -> Result<Option<Self>> {
+        if !build::eligible(root, env, false)? {
+            return Ok(None);
+        }
+        let key = rust_inputs(root, env, runner)?;
+        let config: String = ["clippy.toml", ".clippy.toml"]
+            .iter()
+            .filter_map(|name| fs::read_to_string(root.join(name)).ok())
+            .collect();
+        Ok(Some(Self {
+            file: workspace::shared_git(root, runner)?.join(LINTS).join(&key),
+            key,
+            says: format!("{command}\n{}\n{config}", clippy_settings(env).join("\n")),
+        }))
+    }
+    /// Whether the same passed before.
+    fn passed(&self) -> bool {
         fs::read_to_string(&self.file).is_ok_and(|text| text == self.says)
     }
-    /// Keeps the pass, unless a commit moved the tree while the check ran.
-    pub fn keep(&self, root: &Path, runner: &dyn Runner) -> Result<()> {
-        if tree(root, runner)? != self.tree {
+    /// Keeps the pass, unless what it judged changed while it ran, to the key `now`, and lets go
+    /// of the oldest.
+    fn keep(&self, now: &str) -> Result<()> {
+        if now != self.key {
             return Ok(());
         }
         workspace::write_private(&self.file, &self.says)?;
@@ -309,6 +366,11 @@ impl Pass {
 /// The hash of the tree `root`'s checkout has committed.
 fn tree(root: &Path, runner: &dyn Runner) -> Result<String> {
     workspace::text(runner, &["git", "rev-parse", "HEAD^{tree}"], Some(root))
+}
+/// The whole fingerprint of the Rust inputs as they are: test code and this tool's own source
+/// too, which the release binary's key leaves out.
+fn rust_inputs(root: &Path, env: &Environment, runner: &dyn Runner) -> Result<String> {
+    build::key(root, LINTS, env, runner)
 }
 /// The `CLIPPY` settings in `env`, which change what clippy says.
 fn clippy_settings(env: &Environment) -> Vec<String> {
@@ -331,57 +393,6 @@ fn keep_newest(file: &Path) -> Result<()> {
         let _ = fs::remove_file(old);
     }
     Ok(())
-}
-
-/// Where clippy's passes are kept: a file for each set of Rust inputs one passed on, named by
-/// their fingerprint, in the repository's shared Git folder, so every worktree reuses them.
-const LINTS: &str = "dispatch-clippy";
-/// How many passes of clippy, and of the whole check, are kept: the most recent.
-const KEPT: usize = 20;
-/// A clippy pass over the Rust inputs as they are, by their whole fingerprint: test code and
-/// this tool's own source too, which the release binary's key leaves out. What else decides
-/// clippy's verdict, its command, a configuration at the top and `CLIPPY` settings, is what
-/// the pass's file holds.
-pub struct Lints {
-    file: PathBuf,
-    key: String,
-    says: String,
-}
-impl Lints {
-    /// None when the inputs can't be fingerprinted reliably, as with a target folder of one's
-    /// own or `RUSTFLAGS`: clippy then always runs.
-    pub fn of(
-        root: &Path,
-        command: &str,
-        env: &Environment,
-        runner: &dyn Runner,
-    ) -> Result<Option<Self>> {
-        if !build::eligible(root, env, false)? {
-            return Ok(None);
-        }
-        let key = build::key(root, LINTS, env, runner)?;
-        let config: String = ["clippy.toml", ".clippy.toml"]
-            .iter()
-            .filter_map(|name| fs::read_to_string(root.join(name)).ok())
-            .collect();
-        Ok(Some(Self {
-            file: workspace::shared_git(root, runner)?.join(LINTS).join(&key),
-            key,
-            says: format!("{command}\n{}\n{config}", clippy_settings(env).join("\n")),
-        }))
-    }
-    /// Whether this clippy passed on these inputs before.
-    pub fn passed(&self) -> bool {
-        fs::read_to_string(&self.file).is_ok_and(|text| text == self.says)
-    }
-    /// Keeps the pass, unless the inputs changed while clippy ran, and lets go of the oldest.
-    pub fn keep(&self, root: &Path, env: &Environment, runner: &dyn Runner) -> Result<()> {
-        if build::key(root, LINTS, env, runner)? != self.key {
-            return Ok(());
-        }
-        workspace::write_private(&self.file, &self.says)?;
-        keep_newest(&self.file)
-    }
 }
 /// The lines of a failed command's output that say what failed: failing tests, panics,
 /// compiler errors and assertions; or else its last lines.
@@ -501,8 +512,10 @@ mod tests {
         fn root(&self) -> &Path {
             self.0.path()
         }
-        fn lints(&self, command: &str, env: &Environment) -> Lints {
-            Lints::of(self.root(), command, env, self).unwrap().unwrap()
+        fn lints(&self, command: &str, env: &Environment) -> Kept {
+            Kept::clippy(self.root(), command, env, self)
+                .unwrap()
+                .unwrap()
         }
     }
     impl Runner for Repo {
@@ -515,7 +528,6 @@ mod tests {
     }
     #[test]
     fn clippy_passes_again_only_on_the_exact_rust_inputs_and_command_it_passed_on() {
-        const CLIPPY: &str = "cargo clippy --locked --all-targets -- -D warnings";
         let repo = Repo::new();
         let env = Environment::from([(
             "CARGO_HOME".into(),
@@ -523,7 +535,9 @@ mod tests {
         )]);
         let lints = repo.lints(CLIPPY, &env);
         assert!(!lints.passed());
-        lints.keep(repo.root(), &env, &repo).unwrap();
+        lints
+            .keep(&rust_inputs(repo.root(), &env, &repo).unwrap())
+            .unwrap();
         assert!(repo.lints(CLIPPY, &env).passed());
         // Another command, or clippy settings, judge differently.
         assert!(
@@ -547,13 +561,15 @@ mod tests {
         // Inputs that change while clippy runs leave no pass behind.
         let lints = repo.lints(CLIPPY, &env);
         fs::write(repo.root().join("app/backend/main.rs"), "fn main() { () }").unwrap();
-        lints.keep(repo.root(), &env, &repo).unwrap();
+        lints
+            .keep(&rust_inputs(repo.root(), &env, &repo).unwrap())
+            .unwrap();
         assert!(!repo.lints(CLIPPY, &env).passed());
         // A target folder of one's own can't be fingerprinted: clippy always runs.
         let mut own = env.clone();
         own.insert("CARGO_TARGET_DIR".into(), "/tmp/elsewhere".into());
         assert!(
-            Lints::of(repo.root(), CLIPPY, &own, &repo)
+            Kept::clippy(repo.root(), CLIPPY, &own, &repo)
                 .unwrap()
                 .is_none()
         );
@@ -576,36 +592,34 @@ mod tests {
             "CARGO_HOME".into(),
             root.join("cargo-home").to_str().unwrap().into(),
         )]);
-        let pass = |commands: &[String], env: &Environment| {
-            Pass::of(&root, commands, env, &tree).unwrap().unwrap()
+        let pass = |checks: &[Check], env: &Environment| {
+            Kept::check(&root, checks, env, &tree).unwrap().unwrap()
         };
-        let commands = vec!["npm run check:rules".to_owned(), "npm run lint".to_owned()];
-        assert!(!pass(&commands, &env).passed());
-        pass(&commands, &env).keep(&root, &tree).unwrap();
-        assert!(pass(&commands, &env).passed());
+        let checks = vec![Check::Rules, Check::Lint];
+        assert!(!pass(&checks, &env).passed());
+        pass(&checks, &env)
+            .keep(&super::tree(&root, &tree).unwrap())
+            .unwrap();
+        assert!(pass(&checks, &env).passed());
         // Another commit's tree, other commands, or clippy settings judge again.
         *tree.1.borrow_mut() = "bbb";
-        assert!(!pass(&commands, &env).passed());
+        assert!(!pass(&checks, &env).passed());
         *tree.1.borrow_mut() = "aaa";
-        let linted = [
-            commands.clone(),
-            vec!["cargo clippy --locked --all-targets -- -D warnings".to_owned()],
-        ]
-        .concat();
+        let linted = [checks.clone(), vec![Check::Clippy(CLIPPY.to_owned())]].concat();
         assert!(!pass(&linted, &env).passed());
         let mut configured = env.clone();
         configured.insert("CLIPPY_CONF_DIR".into(), "/elsewhere".into());
-        assert!(!pass(&commands, &configured).passed());
+        assert!(!pass(&checks, &configured).passed());
         // A commit while it ran leaves no pass behind.
         let running = pass(&linted, &env);
         *tree.1.borrow_mut() = "ccc";
-        running.keep(&root, &tree).unwrap();
+        running.keep(&super::tree(&root, &tree).unwrap()).unwrap();
         *tree.1.borrow_mut() = "aaa";
         assert!(!pass(&linted, &env).passed());
         // Nor is one kept where clippy's inputs can't be fingerprinted.
         let mut own = env.clone();
         own.insert("CARGO_TARGET_DIR".into(), "/tmp/elsewhere".into());
-        assert!(Pass::of(&root, &commands, &own, &tree).unwrap().is_none());
+        assert!(Kept::check(&root, &checks, &own, &tree).unwrap().is_none());
     }
     #[test]
     fn page_sizes_are_measured_when_the_diff_reaches_what_the_dashboard_bundles() {
@@ -666,7 +680,11 @@ mod tests {
                 })
             }
         }
-        let commands = |changed| plan(root, &Branch(changed)).unwrap().commands;
+        let commands = |changed| -> Vec<String> {
+            let plan = plan(root, &Branch(changed)).unwrap();
+            let commands = plan.commands.iter().map(Check::command);
+            commands.map(str::to_owned).collect()
+        };
         assert_eq!(
             commands("core/accounts/backend/lib.rs\n"),
             [
