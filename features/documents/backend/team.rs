@@ -33,8 +33,10 @@ struct Member {
 impl Member {
     /// The address to share with them at: the Google account they linked, or else their
     /// Dispatch email.
-    fn target<'a>(&'a self, person: &'a Person) -> &'a str {
-        person.linked.as_deref().unwrap_or(&self.email)
+    fn target<'a>(&'a self, person: Option<&'a Person>) -> &'a str {
+        person
+            .and_then(|person| person.linked.as_deref())
+            .unwrap_or(&self.email)
     }
 }
 fn members(db: &Store, dsp: &str) -> Result<Vec<Member>> {
@@ -67,22 +69,22 @@ fn changed(wanted: &[Member], people: &[Person]) -> bool {
                 .iter()
                 .find(|person| person.user == member.user)
                 .is_none_or(|person| match &person.shared {
-                    Some((email, _)) => !email.eq_ignore_ascii_case(member.target(person)),
+                    Some((email, _)) => !email.eq_ignore_ascii_case(member.target(Some(person))),
                     None => moving(person),
                 })
         })
 }
-/// Whether a member beside `user` has the folder through its share `id`: two who use one Google
-/// account have one share, which goes only with the last of them.
-fn another_has(id: &str, user: &str, wanted: &[Member], people: &[Person]) -> bool {
+/// Whether a member in `wanted` uses the folder's share `id`, which is `email`'s: it's the
+/// address to share with them at, or they have the folder through it. Two who use one Google
+/// account have one share, and what one moves on from may be what another just linked.
+fn used((email, id): &(String, String), wanted: &[Member], people: &[Person]) -> bool {
     wanted.iter().any(|member| {
-        member.user != user
-            && people.iter().any(|person| {
-                person.user == member.user
-                    && person.shared.as_ref().is_some_and(|(email, share)| {
-                        share == id && email.eq_ignore_ascii_case(member.target(person))
-                    })
-            })
+        let person = people.iter().find(|person| person.user == member.user);
+        let target = member.target(person);
+        target.eq_ignore_ascii_case(email)
+            || person
+                .and_then(|person| person.shared.as_ref())
+                .is_some_and(|(at, share)| share == id && at.eq_ignore_ascii_case(target))
     })
 }
 /// Whether the member's share at an address they moved on from was taken back, and the
@@ -145,17 +147,14 @@ struct Done {
 async fn share_folder(
     drive: &access::Drive,
     wanted: &[Member],
-    mut people: Vec<Person>,
+    people: Vec<Person>,
     shares: &mut Vec<Share>,
     done: &mut Done,
 ) -> Result<Vec<String>> {
     let mut addresses = Vec::new();
     for member in wanted {
-        let before = people
-            .iter()
-            .find(|person| person.user == member.user)
-            .cloned();
-        let mut person = before.clone().unwrap_or(Person {
+        let before = people.iter().find(|person| person.user == member.user);
+        let mut person = before.cloned().unwrap_or(Person {
             user: member.user.clone(),
             linked: None,
             shared: None,
@@ -168,9 +167,7 @@ async fn share_folder(
         }
         // Someone new whose share failed isn't saved, so the minute's check still finds them
         // missing and shares with them.
-        if before.as_ref() != Some(&person) && (before.is_some() || shared.is_ok()) {
-            people.retain(|other| other.user != person.user);
-            people.push(person.clone());
+        if before != Some(&person) && (before.is_some() || shared.is_ok()) {
             done.changed.push(person);
         }
         if shared? {
@@ -181,10 +178,10 @@ async fn share_folder(
         .iter()
         .filter(|person| !wanted.iter().any(|member| member.user == person.user));
     for person in left {
-        if let Some((_, id)) = &person.shared
-            && !another_has(id, &person.user, wanted, &people)
+        if let Some(shared) = &person.shared
+            && !used(shared, wanted, &people)
         {
-            take_back(drive, id, shares).await?;
+            take_back(drive, &shared.1, shares).await?;
         }
         done.gone.push(person.clone());
     }
@@ -193,8 +190,8 @@ async fn share_folder(
 
 /// Shares the folder with `member`, one of those in `wanted`, at the account they linked, or
 /// else their Dispatch email, and notes in `person` what Google did, also when a later call
-/// fails; `people` says how it's shared with the others. Answers whether to email them how to
-/// link a Google account.
+/// fails; `people` says how it was shared with each. Answers whether to email them how to link
+/// a Google account.
 async fn share_with(
     drive: &access::Drive,
     member: &Member,
@@ -203,7 +200,7 @@ async fn share_with(
     people: &[Person],
     shares: &mut Vec<Share>,
 ) -> Result<bool> {
-    let target = member.target(person).to_owned();
+    let target = member.target(Some(person)).to_owned();
     let has = shares
         .iter()
         .find(|share| {
@@ -214,12 +211,12 @@ async fn share_with(
                     .is_some_and(|other| other.eq_ignore_ascii_case(&target))
         })
         .map(|share| share.id.clone());
-    // A share at an address they moved on from goes, unless it's another member's too.
-    if let Some((_, old)) = &person.shared
-        && has.as_ref() != Some(old)
+    // A share at an address they moved on from goes, unless another member uses it.
+    if let Some(old) = &person.shared
+        && has.as_ref() != Some(&old.1)
     {
-        if !another_has(old, &member.user, wanted, people) {
-            take_back(drive, old, shares).await?;
+        if !used(old, wanted, people) {
+            take_back(drive, &old.1, shares).await?;
         }
         person.shared = None;
     }

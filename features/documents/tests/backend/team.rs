@@ -354,6 +354,31 @@ async fn a_share_two_members_use_goes_only_with_the_last_of_them() {
     assert_eq!(shared_with(&account, &folder), ["avery.r@example.test"]);
 }
 
+// Two members who each link the account the other had keep both shares as they are: neither
+// loses the folder meanwhile, as they would if Google then refused to share it again.
+#[tokio::test]
+async fn two_members_who_swap_accounts_keep_both_shares() {
+    let (_root, state, dsp) = platform();
+    let account = own_account();
+    crate::backend::support::connect_as(&state, &dsp, &account).await;
+    let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
+    let blake = join(&state, &dsp, "Blake", "blake@example.test").await;
+    let folder = folder(&state, &dsp).await;
+    let shares = || -> Vec<String> {
+        let shares = drive::fixture::fixture(&account, |drive| Ok(drive.shares(&folder))).unwrap();
+        shares.into_iter().map(|share| share.id).collect()
+    };
+    sync(&state, &dsp).await.unwrap();
+    let before = shares();
+    assert_eq!(before.len(), 3);
+    linking(&state, &dsp, &avery, "blake@example.test")();
+    linking(&state, &dsp, &blake, "avery@example.test")();
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shares(), before);
+    let at = dsp.clone();
+    assert!(!state.read(move |db| stale(db, &at)).await.unwrap());
+}
+
 // A member who links their account while the folder is being shared at their Dispatch email
 // keeps the account they linked: the minute's check finds it, and moves the folder there.
 #[tokio::test]
