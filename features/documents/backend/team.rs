@@ -273,7 +273,21 @@ async fn share_files(
     let made = owner
         .read(state, |db, owner| db.documents_shared_files(&owner.key.dsp))
         .await?;
-    for file in &targets {
+    share_missing(state, drive, &targets, &wanted, &made).await?;
+    take_back_files(state, drive, &targets, &wanted, made).await
+}
+
+/// Shares each file in `targets` with each address in `wanted` that has it neither through a
+/// share in `made` nor from anyone else.
+async fn share_missing(
+    state: &Arc<State>,
+    drive: &access::Drive,
+    targets: &BTreeSet<String>,
+    wanted: &BTreeSet<String>,
+    made: &[SharedFile],
+) -> Result<()> {
+    let owner = &drive.owner;
+    for file in targets {
         let missing: Vec<&String> = wanted
             .iter()
             .filter(|email| {
@@ -333,6 +347,19 @@ async fn share_files(
             }
         }
     }
+    Ok(())
+}
+
+/// Takes back each share in `made` whose file is no longer in `targets`, or whose address is
+/// no longer in `wanted`.
+async fn take_back_files(
+    state: &Arc<State>,
+    drive: &access::Drive,
+    targets: &BTreeSet<String>,
+    wanted: &BTreeSet<String>,
+    made: Vec<SharedFile>,
+) -> Result<()> {
+    let owner = &drive.owner;
     for shared in made {
         if targets.contains(&shared.file) && wanted.contains(&shared.email) {
             continue;
