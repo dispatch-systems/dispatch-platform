@@ -3,9 +3,8 @@
 //! punch history. It brings what a collection read from Paycom's pages brings, in the same
 //! shape, and the contacts beside it.
 use super::{
-    EmployeeTimecardPeriod, PERIOD_DAYS, Scope, punches,
+    EmployeeTimecardPeriod, PERIOD_DAYS, Scope, period_of, punches,
     roster::with_known_employees,
-    types::period_of,
     validate_workforce,
     validation::LONGEST_PHONE,
     workforce::{kept, kept_employees, workforce},

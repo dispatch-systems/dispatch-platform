@@ -1,5 +1,5 @@
 //! Captured roster requests, complete employee validation and HTTP/browser selection.
-use super::{PERIOD_DAYS, collect::fallback, types::period_of, validate_workforce};
+use super::{PERIOD_DAYS, collect::fallback, period_of, validate_workforce};
 use crate::connection::{Driver, SEARCH};
 use dispatch_core::{
     Error, Result,
