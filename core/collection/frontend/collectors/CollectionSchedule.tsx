@@ -1,13 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ChevronDown, CircleCheck, CircleX, Globe, Plus, RefreshCw } from 'lucide-react';
-import type { ScheduledCollection, ScheduleRule, ScheduleRuleInput } from '../../api/index.js';
+import type { ScheduledCollection, ScheduleRule } from '../../api/index.js';
 import { collectNow, previewRules, saveRules, switchSchedule } from '../../api/client.js';
 import { ApiError, errorLabel } from '../../../shell/frontend/runtime/api.js';
 import { useFeedback } from '../../../shell/frontend/runtime/feedback.js';
 import type { Leave } from '../../../shell/frontend/runtime/leave.js';
-import { useTabAsks, useUnsavedEdits } from '../../../shell/frontend/runtime/useUnsavedEdits.js';
+import {
+  useScheduleEdits,
+  useSchedulePreview,
+} from '../../../shell/frontend/runtime/useScheduleEdits.js';
+import { useTabAsks } from '../../../shell/frontend/runtime/useUnsavedEdits.js';
 import { scheduleIssue } from '../../../shell/frontend/runtime/schedule-issues.js';
-import { messageOf } from '../../../shell/frontend/lib/errors.js';
 import { randomId } from '../../../shell/frontend/lib/random-id.js';
 import { timezoneName } from '../../../shell/frontend/lib/format.js';
 import { Empty, ErrorBox, Popover } from '../../../shell/frontend/ui/index.js';
@@ -22,8 +25,6 @@ import { finished, newRule, type Draft } from './rules.js';
 
 const draftsOf = (rules: ScheduleRule[]): Draft[] =>
   rules.map(({ nextRun: _next, lastError: _error, ...rule }) => ({ ...rule, key: rule.id! }));
-const sent = (drafts: Draft[]) => drafts.map(({ key: _key, ...rule }) => rule);
-const same = (a: Draft[], b: Draft[]) => JSON.stringify(sent(a)) === JSON.stringify(sent(b));
 
 export function CollectionSchedule({
   collection,
@@ -45,45 +46,17 @@ export function CollectionSchedule({
   settings?: ReactNode;
 }) {
   const { notify } = useFeedback();
-  // The rules as read, and the revision they were read at: edits are made against them.
-  const [base, setBase] = useState(() => ({
-    drafts: draftsOf(collection.rules),
-    revision: collection.revision,
-  }));
-  const [drafts, setDrafts] = useState(base.drafts);
-  const [open, setOpen] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [stale, setStale] = useState(false);
-  const dirty = !same(drafts, base.drafts);
-  // A collection read afresh replaces the rules unless they're being edited.
-  useEffect(() => {
-    if (collection.revision === base.revision || dirty) return;
-    const fresh = { drafts: draftsOf(collection.rules), revision: collection.revision };
-    setBase(fresh);
-    setDrafts(fresh.drafts);
-    setStale(false);
-    setError('');
-  }, [collection, base.revision, dirty]);
-  const rules = useMemo(() => drafts.map(finished), [drafts]);
-  const whole = rules.every(Boolean);
   // Its saves, the switch's and the rules', go one after another, each from the revision the one
   // before answered with.
   const queue = useRef(Promise.resolve());
-  const revision = useRef(base.revision);
-  revision.current = base.revision;
-
-  async function save(): Promise<boolean> {
-    if (busy || !whole) return false;
-    setBusy(true);
-    setError('');
-    try {
+  const revision = useRef(collection.revision);
+  const edits = useScheduleEdits({
+    read: collection,
+    draftsOf,
+    finished,
+    save: async (rules) => {
       const saving = queue.current.then(() =>
-        saveRules(
-          collection.collection,
-          rules.map((rule) => rule!),
-          revision.current,
-        ),
+        saveRules(collection.collection, rules, revision.current),
       );
       queue.current = saving.then(
         () => undefined,
@@ -91,70 +64,21 @@ export function CollectionSchedule({
       );
       const answer = await saving;
       revision.current = answer.revision;
-      const fresh = { drafts: draftsOf(answer.rules), revision: answer.revision };
-      setBase(fresh);
-      setDrafts(fresh.drafts);
-      setOpen(null);
       saved(answer);
-      notify('Schedule saved');
-      return true;
-    } catch (cause) {
-      setError(messageOf(cause));
-      const changed = cause instanceof ApiError && cause.code === 'schedule_changed';
-      setStale(changed);
-      // Saved since by another session: read as it is now, to reload the edits from.
-      if (changed) refresh();
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  }
-  const { leave, asking } = useUnsavedEdits({
+      return answer;
+    },
+    refusal: 'schedule_changed',
+    refresh,
     sentence: `${collection.label}’s schedule has unsaved changes.`,
-    dirty,
-    saveable: whole && !busy && !stale,
-    save,
   });
+  const { drafts, dirty, stale, saving, leave } = edits;
+  const { busy, error } = saving;
+  revision.current = edits.revision;
   useTabAsks(dirty);
   useEffect(() => {
     leaveRef.current = leave;
   });
-  const discard = () => {
-    setDrafts(base.drafts);
-    setOpen(null);
-    setError('');
-    setStale(false);
-  };
-  const reload = () => {
-    const fresh = { drafts: draftsOf(collection.rules), revision: collection.revision };
-    setBase(fresh);
-    setDrafts(fresh.drafts);
-    setOpen(null);
-    setError('');
-    setStale(false);
-  };
-
-  // The next runs of the rules as they stand, once each is whole, a moment after the last edit.
-  const [runs, setRuns] = useState<string[]>();
-  const asked = whole && rules.length ? JSON.stringify(rules) : '';
-  useEffect(() => {
-    setRuns(undefined);
-    if (!asked) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      previewRules(
-        collection.collection,
-        JSON.parse(asked) as ScheduleRuleInput[],
-        controller.signal,
-      )
-        .then((answer) => setRuns(answer.runs))
-        .catch(() => undefined);
-    }, 250);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [collection.collection, asked]);
+  const preview = useSchedulePreview(collection.collection, edits.rules, previewRules);
 
   // The switch shows as turned at once and saves behind it, nothing else held back; turns made
   // while it saves are sent after it, the last one winning, and it shows the collection's own
@@ -164,7 +88,7 @@ export function CollectionSchedule({
   const on = turned ?? collection.enabled;
   function turn(enabled: boolean) {
     setTurned(enabled);
-    setError('');
+    saving.clear();
     const under = wanted.current !== undefined;
     wanted.current = enabled;
     if (under) return;
@@ -176,11 +100,11 @@ export function CollectionSchedule({
           const answer = await switchSchedule(collection.collection, sent, revision.current);
           // The rules are as they were: edits of them carry on from the new revision.
           revision.current = answer.revision;
-          setBase((before) => ({ ...before, revision: answer.revision }));
+          edits.carryOn(answer.revision);
           saved(answer);
         }
       } catch (cause) {
-        setError(messageOf(cause));
+        saving.fail(cause);
         if (cause instanceof ApiError && cause.code === 'schedule_changed') refresh();
       } finally {
         wanted.current = undefined;
@@ -189,13 +113,13 @@ export function CollectionSchedule({
     });
   }
   async function collect(collects: ScheduledCollection['collection']) {
-    setError('');
+    saving.clear();
     try {
       await collectNow(collection.collection, collects, randomId());
       notify(`${collection.label} collection queued`);
       saved({ ...collection, running: true });
     } catch (cause) {
-      setError(messageOf(cause));
+      saving.fail(cause);
     }
   }
 
@@ -205,11 +129,6 @@ export function CollectionSchedule({
       rule.lastError ? (scheduleIssue(rule.lastError) ?? errorLabel(rule.lastError)) : undefined,
     ]),
   );
-  const add = () => {
-    const rule = newRule(collection.collection, randomId());
-    setDrafts((before) => [...before, rule]);
-    setOpen(rule.key);
-  };
   return (
     <section className="collectors-detail" aria-label={collection.label}>
       <header className="collectors-head">
@@ -264,7 +183,12 @@ export function CollectionSchedule({
               {timezoneName(timezone)}
             </span>
           </div>
-          <button type="button" className="text-button" disabled={busy} onClick={add}>
+          <button
+            type="button"
+            className="text-button"
+            disabled={busy}
+            onClick={() => edits.add(newRule(collection.collection, randomId()))}
+          >
             <Plus size={15} />
             Add rule
           </button>
@@ -275,15 +199,13 @@ export function CollectionSchedule({
               key={rule.key}
               rule={rule}
               place={place}
-              open={open === rule.key}
+              open={edits.open === rule.key}
               choice={collection.choice}
               issue={collection.enabled ? issues.get(rule.id) : undefined}
               disabled={busy}
-              change={(next) =>
-                setDrafts((before) => before.map((each) => (each.key === rule.key ? next : each)))
-              }
-              toggle={() => setOpen(open === rule.key ? null : rule.key)}
-              remove={() => setDrafts((before) => before.filter((each) => each.key !== rule.key))}
+              change={edits.change}
+              toggle={() => edits.toggle(rule.key)}
+              remove={() => edits.remove(rule.key)}
             />
           ))
         ) : (
@@ -292,9 +214,9 @@ export function CollectionSchedule({
       </div>
       {drafts.length > 0 && (
         <WeekPreview
-          rules={rules}
+          rules={edits.rules}
           timezone={timezone}
-          runs={runs}
+          runs={preview?.runs}
           off={collection.rules.length > 0 && !on}
         />
       )}
@@ -304,22 +226,22 @@ export function CollectionSchedule({
           {stale && (
             <button
               type="button"
-              disabled={busy || collection.revision === base.revision}
-              onClick={reload}
+              disabled={busy || collection.revision === edits.revision}
+              onClick={edits.discard}
             >
               Reload schedule
             </button>
           )}
           {dirty && (
             <>
-              <button type="button" disabled={busy} onClick={discard}>
+              <button type="button" disabled={busy} onClick={edits.discard}>
                 Cancel
               </button>
               <button
                 type="button"
                 className="primary"
-                disabled={busy || !whole || stale}
-                onClick={() => void save()}
+                disabled={busy || !edits.whole || stale}
+                onClick={() => void saving.run()}
               >
                 {busy ? 'Saving…' : 'Save'}
               </button>
@@ -328,7 +250,7 @@ export function CollectionSchedule({
         </footer>
       )}
       {settings && <div className="collectors-settings">{settings}</div>}
-      {asking}
+      {edits.asking}
     </section>
   );
 }

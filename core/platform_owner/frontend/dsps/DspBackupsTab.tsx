@@ -1,13 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CircleCheck, CircleX, Download, Globe, LoaderCircle, Plus } from 'lucide-react';
 import type { DspSummary } from '../../../accounts/api/index.js';
-import type {
-  Backup,
-  BackupDay,
-  BackupRule,
-  BackupRuleInput,
-  DspBackups,
-} from '../../../backups/api/index.js';
+import type { Backup, BackupRule, DspBackups } from '../../../backups/api/index.js';
 import {
   backUpNow,
   downloadBackup,
@@ -19,9 +13,12 @@ import {
 import { BackupCalendar } from './BackupCalendar.js';
 import { BackupRuleEditor } from './BackupRuleEditor.js';
 import { finished, newRule, ruleText, until, when, type Draft } from './backupRules.js';
-import { ApiError, errorLabel } from '../../../shell/frontend/runtime/api.js';
+import { errorLabel } from '../../../shell/frontend/runtime/api.js';
 import { useAction } from '../../../shell/frontend/runtime/useAction.js';
-import { useUnsavedEdits } from '../../../shell/frontend/runtime/useUnsavedEdits.js';
+import {
+  useScheduleEdits,
+  useSchedulePreview,
+} from '../../../shell/frontend/runtime/useScheduleEdits.js';
 import { randomId } from '../../../shell/frontend/lib/random-id.js';
 import { timezoneName } from '../../../shell/frontend/lib/format.js';
 import { Empty, ErrorBox } from '../../../shell/frontend/ui/index.js';
@@ -34,8 +31,6 @@ import './backups.css';
 
 const draftsOf = (rules: BackupRule[]): Draft[] =>
   rules.map(({ nextRun: _next, ...rule }) => ({ ...rule, key: rule.id ?? randomId() }));
-const sent = (drafts: Draft[]) => drafts.map(({ key: _key, ...rule }) => rule);
-const same = (a: Draft[], b: Draft[]) => JSON.stringify(sent(a)) === JSON.stringify(sent(b));
 const taking = (backup: Backup) => backup.status === 'queued' || backup.status === 'running';
 
 /** "61 MB", "940 KB". */
@@ -58,85 +53,49 @@ export function DspBackupsTab({ dsp }: { dsp: DspSummary }) {
   // takes shows without a reload.
   useEffect(() => setPoll(busy ? 3000 : 60_000), [busy]);
   if (!data) return <ErrorBox message={error} />;
-  return <Backups key={dsp.id} dsp={dsp} backups={data} refresh={refresh} error={error} />;
+  return <Backups key={dsp.id} dsp={dsp} read={data} refresh={refresh} error={error} />;
 }
 
 function Backups({
   dsp,
-  backups,
+  read,
   refresh,
   error: readError,
 }: {
   dsp: DspSummary;
-  backups: DspBackups;
+  read: DspBackups;
   refresh: () => void;
   error: string;
 }) {
+  // What the last save answered, shown while what was read is from before it: each save counts
+  // the revision up.
+  const [saved, setSaved] = useState<DspBackups>();
+  const backups = saved && saved.revision > read.revision ? saved : read;
   const zone = backups.timezone;
-  // The rules as read, and the revision they were read at: edits are made against them.
-  const [base, setBase] = useState(() => ({
-    drafts: draftsOf(backups.rules),
-    revision: backups.revision,
-  }));
-  const [drafts, setDrafts] = useState(base.drafts);
-  const [open, setOpen] = useState<string | null>(null);
-  const [stale, setStale] = useState(false);
-  const dirty = !same(drafts, base.drafts);
-  const rules = useMemo(() => drafts.map(finished), [drafts]);
-  const whole = rules.every(Boolean);
-
-  const saving = useAction(
-    async () => {
-      try {
-        const answer = await saveBackupRules(
-          dsp.id,
-          rules.map((rule) => rule!),
-          base.revision,
-        );
-        const fresh = { drafts: draftsOf(answer.rules), revision: answer.revision };
-        setBase(fresh);
-        setDrafts(fresh.drafts);
-        setOpen(null);
-        setStale(false);
-        refresh();
-      } catch (cause) {
-        // Saved since by another session: read as it is now, to reload the edits from.
-        if (cause instanceof ApiError && cause.code === 'backup_schedule_changed') {
-          setStale(true);
-          refresh();
-        }
-        throw cause;
-      }
+  const edits = useScheduleEdits({
+    read: backups,
+    draftsOf,
+    finished,
+    save: async (rules, revision) => {
+      const answer = await saveBackupRules(dsp.id, rules, revision);
+      setSaved(answer);
+      refresh();
+      return answer;
     },
-    { success: 'Schedule saved', inline: true },
-  );
-  // A failed save's error goes with the edits it was for.
-  const { clear } = saving;
-  // The backups read afresh replace the rules unless they're being edited.
-  useEffect(() => {
-    if (backups.revision === base.revision || dirty) return;
-    const fresh = { drafts: draftsOf(backups.rules), revision: backups.revision };
-    setBase(fresh);
-    setDrafts(fresh.drafts);
-    clear();
-    setStale(false);
-  }, [backups, base.revision, dirty, clear]);
-  const { asking } = useUnsavedEdits({
+    refusal: 'backup_schedule_changed',
+    refresh,
     sentence: `${dsp.name}’s schedule has unsaved changes.`,
-    busy: saving.busy,
-    dirty,
-    saveable: whole && !stale,
-    save: () => saving.run(),
   });
+  const { drafts, dirty, stale, saving } = edits;
   // Neither changes the rules: edits carry on against the schedule they were read from. The
   // switch shows as turned at once and saves behind it, nothing else held back; turns made while
   // it saves are sent after it, the last one winning, and it shows as turned until the schedule
   // is read again once they are done.
   const [turned, setTurned] = useState<{ on: boolean; read?: DspBackups }>();
   const wanted = useRef<boolean>(undefined);
-  const current = useRef(backups);
-  current.current = backups;
-  const on = turned && (!turned.read || turned.read === backups) ? turned.on : backups.enabled;
+  const current = useRef(read);
+  current.current = read;
+  const on = turned && (!turned.read || turned.read === read) ? turned.on : backups.enabled;
   function turn(enabled: boolean) {
     setTurned({ on: enabled });
     const under = wanted.current !== undefined;
@@ -170,45 +129,7 @@ function Backups({
   const downloading = useAction((id: string) => downloadBackup(dsp.id, id), { inline: true });
   const working = saving.busy;
   const error = saving.error || switching.error || backingUp.error || downloading.error;
-  const discard = () => {
-    setDrafts(base.drafts);
-    setOpen(null);
-    clear();
-    setStale(false);
-  };
-  const reload = () => {
-    const fresh = { drafts: draftsOf(backups.rules), revision: backups.revision };
-    setBase(fresh);
-    setDrafts(fresh.drafts);
-    setOpen(null);
-    clear();
-    setStale(false);
-  };
-  const add = () => {
-    const rule = newRule(randomId());
-    setDrafts((before) => [...before, rule]);
-    setOpen(rule.key);
-  };
-  const change = (rule: Draft) => (next: Draft) =>
-    setDrafts((before) => before.map((each) => (each.key === rule.key ? next : each)));
-
-  // The next runs of the rules as they stand, once each is whole, a moment after the last edit.
-  const [previewed, setPreviewed] = useState<{ upcoming: string[]; calendar: BackupDay[] }>();
-  const asked = dirty && whole && rules.length ? JSON.stringify(rules) : '';
-  useEffect(() => {
-    setPreviewed(undefined);
-    if (!asked) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      previewBackups(dsp.id, JSON.parse(asked) as BackupRuleInput[], controller.signal)
-        .then((answer) => setPreviewed(answer))
-        .catch(() => undefined);
-    }, 250);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [dsp.id, asked]);
+  const previewed = useSchedulePreview(dsp.id, dirty ? edits.rules : [], previewBackups);
   const runs = dirty ? previewed : backups;
 
   const last = backups.backups.find((backup) => !taking(backup));
@@ -284,7 +205,12 @@ function Backups({
               {timezoneName(zone)}
             </span>
           </div>
-          <button type="button" className="text-button" disabled={working} onClick={add}>
+          <button
+            type="button"
+            className="text-button"
+            disabled={working}
+            onClick={() => edits.add(newRule(randomId()))}
+          >
             <Plus size={15} />
             Add rule
           </button>
@@ -295,12 +221,12 @@ function Backups({
               key={rule.key}
               rule={rule}
               place={place}
-              open={open === rule.key}
+              open={edits.open === rule.key}
               items={backups.items}
               disabled={working}
-              change={change(rule)}
-              toggle={() => setOpen(open === rule.key ? null : rule.key)}
-              remove={() => setDrafts((before) => before.filter((each) => each.key !== rule.key))}
+              change={edits.change}
+              toggle={() => edits.toggle(rule.key)}
+              remove={() => edits.remove(rule.key)}
             />
           ))
         ) : (
@@ -314,19 +240,19 @@ function Backups({
         <footer className="backups-actions">
           <ErrorBox message={error || readError} />
           {stale && (
-            <button type="button" disabled={working} onClick={reload}>
+            <button type="button" disabled={working} onClick={edits.discard}>
               Reload schedule
             </button>
           )}
           {dirty && (
             <>
-              <button type="button" disabled={working} onClick={discard}>
+              <button type="button" disabled={working} onClick={edits.discard}>
                 Cancel
               </button>
               <button
                 type="button"
                 className="primary"
-                disabled={working || !whole || stale}
+                disabled={working || !edits.whole || stale}
                 onClick={() => void saving.run()}
               >
                 {working ? 'Saving…' : 'Save'}
@@ -393,7 +319,7 @@ function Backups({
           <Empty title="No backups yet" />
         )}
       </div>
-      {asking}
+      {edits.asking}
     </section>
   );
 }

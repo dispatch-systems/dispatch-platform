@@ -33,5 +33,12 @@ export function useAction<A extends unknown[]>(
       setBusy(false);
     }
   }
-  return { run, busy, error, clear: () => setError('') };
+  return {
+    run,
+    busy,
+    error,
+    clear: () => setError(''),
+    /** Shows in its place why something beside it failed. */
+    fail: (cause: unknown) => setError(messageOf(cause)),
+  };
 }
