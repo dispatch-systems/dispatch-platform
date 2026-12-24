@@ -4,7 +4,7 @@
 //! gone; a change Slack tells of waits for the changes to stop; and one gone from Slack is left.
 use super::super::{
     ID, check,
-    storage::{Canvas, Outcome, Status},
+    storage::{Canvas, Outcome, Status, Synced},
 };
 use super::*;
 use crate::backend::{
@@ -269,12 +269,12 @@ async fn a_change_slack_tells_of_waits_for_the_changes_to_stop_and_one_mid_sync_
             // Synced at 1,000, from its edit at 500.
             db.note_slack_canvas(&at, TEAM, "F0FIXTEST", PHOTOS, "Test", 500, 1_000, 1_000)?;
             db.claim_slack_canvas(&at, TEAM, "F0FIXTEST", 1_000, 9_000)?;
-            let synced = Outcome::Synced {
+            let synced = Outcome::Done(Synced {
                 doc: "doc-9".into(),
                 link: "https://example.test/doc-9".into(),
                 title: "Test".into(),
                 edit: 500,
-            };
+            });
             db.finish_slack_canvas(&at, TEAM, "F0FIXTEST", &synced, 1_100)?;
             // Changes heard from 2,000 move it on, each two minutes after the last...
             assert!(db.heard_slack_canvas(
@@ -316,12 +316,12 @@ async fn a_change_slack_tells_of_waits_for_the_changes_to_stop_and_one_mid_sync_
         .run(move |db| {
             db.claim_slack_canvas(&at, TEAM, "F0FIXTEST", 700_000, 800_000)?;
             db.heard_slack_canvas(&at, TEAM, "F0FIXTEST", 750_000, 750_000 + QUIET_MS, 600_000)?;
-            let synced = Outcome::Synced {
+            let synced = Outcome::Done(Synced {
                 doc: "doc-9".into(),
                 link: "https://example.test/doc-9".into(),
                 title: "Test".into(),
                 edit: 700_000,
-            };
+            });
             db.finish_slack_canvas(&at, TEAM, "F0FIXTEST", &synced, 760_000)
         })
         .await

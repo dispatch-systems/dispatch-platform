@@ -11,6 +11,7 @@ pub(crate) mod fixture;
 pub(crate) mod home;
 pub(crate) mod inbound;
 pub(crate) mod integrations;
+pub(crate) mod keeping;
 pub(crate) mod kit;
 pub(crate) mod link;
 pub(crate) mod logo;
