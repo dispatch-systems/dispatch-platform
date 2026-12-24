@@ -305,12 +305,7 @@ impl Turn {
             let admitted = tokio::select! {
                 biased;
                 _ = self.halted() => return Err(Error::new(STOPPED, 409)),
-                admitted = async {
-                    let admitted = self.admitted().await?;
-                    // A request that waited may no longer be the reader's to send.
-                    (self.authority)().await?;
-                    Ok::<_, Error>(admitted)
-                } => admitted?,
+                admitted = self.admitted() => admitted?,
             };
             ensure(!*self.stopped.borrow(), STOPPED, 409)?;
             let answer = send().await;
@@ -336,15 +331,17 @@ impl Turn {
             self.gate.read_clean();
         }
     }
-    /// A place among the account's requests, once no cooldown is under way: one waited out
-    /// has the gate admit fewer at once.
+    /// A place among the account's requests, once no cooldown is under way and the reader may
+    /// still ask: a cooldown waited out has the gate admit fewer at once.
     async fn admitted(&self) -> Result<Admitted> {
         loop {
             if self.budget.wait(&self.gate).await? {
                 self.gate.narrow();
             }
             let admitted = self.gate.admit().await;
-            // A throttle met while it waited for its place is waited out first.
+            // A request that waited may no longer be the reader's to send.
+            (self.authority)().await?;
+            // A throttle met while it waited, for its place or that answer, is waited out first.
             if self.gate.cooldown().is_none() {
                 return Ok(admitted);
             }
