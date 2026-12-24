@@ -227,3 +227,32 @@ test('unsaved edits of a DSP’s backup schedule are asked about, however its ta
     await expect(deletes).toHaveCount(kept.length);
   }
 });
+
+test('a DSP’s backup schedule stays as it was saved until it is read again', async ({ page }) => {
+  await login(page);
+  await page
+    .getByRole('region', { name: 'DSPs', exact: true })
+    .getByRole('button', { name: /Summit Delivery/ })
+    .click();
+  const summit = page.getByRole('region', { name: 'Summit Delivery', exact: true });
+  await summit.getByRole('tab', { name: 'Backups', exact: true }).click();
+  await summit.getByRole('button', { name: 'Add rule' }).click();
+  await summit.getByLabel('Time 1').fill('04:20');
+  const read = '**/api/platform/dsps/*/backups';
+  let land = () => {};
+  const landing = new Promise<void>((resolve) => (land = resolve));
+  await page.route(read, async (route) => {
+    await landing;
+    await route.continue();
+  });
+  const reading = page.waitForRequest(read);
+  await summit.getByRole('button', { name: 'Save', exact: true }).click();
+  await reading;
+  await expect(summit.getByRole('button', { name: 'Saving…' })).toHaveCount(0);
+  await expect(summit.getByText('Every day at 4:20 AM')).toBeVisible();
+  const landed = page.waitForResponse(read);
+  land();
+  await landed;
+  await page.unroute(read);
+  await expect(summit.getByText('Every day at 4:20 AM')).toBeVisible();
+});
