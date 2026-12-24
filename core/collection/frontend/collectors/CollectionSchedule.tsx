@@ -23,6 +23,9 @@ import { finished, newRule, type Draft } from './rules.js';
 // and Collect now, and its rules, edited together and saved or discarded together, as they'd
 // run this week and next; then the settings that go with it, each section saved on its own.
 
+/** What a change of a collection answered: all of it, or only what the change set. */
+export type Answer = Pick<ScheduledCollection, 'collection'> & Partial<ScheduledCollection>;
+
 const draftsOf = (rules: ScheduleRule[]): Draft[] =>
   rules.map(({ nextRun: _next, lastError: _error, ...rule }) => ({ ...rule, key: rule.id! }));
 
@@ -38,8 +41,8 @@ export function CollectionSchedule({
   timezone: string;
   /** Where the page asks before it shows another collection. */
   leaveRef: RefObject<Leave | null>;
-  /** Shows the collection as the server answered a change of it. */
-  saved: (collection: ScheduledCollection) => void;
+  /** Shows what a change of the collection answered, the rest of it as it's shown now. */
+  saved: (answer: Answer) => void;
   /** Reads the collections again. */
   refresh: () => void;
   /** The settings that go with it, as Settings draws them. */
@@ -117,7 +120,7 @@ export function CollectionSchedule({
     try {
       await collectNow(collection.collection, collects, randomId());
       notify(`${collection.label} collection queued`);
-      saved({ ...collection, running: true });
+      saved({ collection: collection.collection, running: true });
     } catch (cause) {
       saving.fail(cause);
     }

@@ -8,7 +8,7 @@ import { DataState } from '../../../shell/frontend/ui/index.js';
 import { useCollectionUpdates } from '../live-collection.js';
 import { CollectedFields } from './CollectedFields.js';
 import { CollectionIcon } from './CollectionIcon.js';
-import { CollectionSchedule } from './CollectionSchedule.js';
+import { CollectionSchedule, type Answer } from './CollectionSchedule.js';
 import { runShort } from './WeekPreview.js';
 import { ruleText } from './rules.js';
 import './collectors.css';
@@ -45,9 +45,7 @@ export function CollectorsTab({
   const [watching, setWatching] = useState(false);
   const collectors = useCollectors(view.dsp.id, watching ? POLL_MS : 0);
   // What a change answered, shown until the collections are read again.
-  const [answers, setAnswers] = useState<Partial<Record<ScheduleCollection, ScheduledCollection>>>(
-    {},
-  );
+  const [answers, setAnswers] = useState<Partial<Record<ScheduleCollection, Answer>>>({});
   const data = collectors.data;
   useEffect(() => setAnswers({}), [data]);
   const running = Boolean(data?.collections.some((each) => each.running));
@@ -73,7 +71,10 @@ export function CollectorsTab({
       retry={collectors.refresh}
     >
       {(data) => {
-        const collections = data.collections.map((each) => answers[each.collection] ?? each);
+        const collections = data.collections.map((each) => ({
+          ...each,
+          ...answers[each.collection],
+        }));
         const current = collections.find((each) => each.collection === chosen) ?? collections[0];
         if (!current) return null;
         const groups = [...new Set(collections.map((each) => each.collectorLabel))];
@@ -134,7 +135,10 @@ export function CollectorsTab({
                 timezone={data.timezone}
                 leaveRef={leaveRef}
                 saved={(answer) => {
-                  setAnswers((before) => ({ ...before, [answer.collection]: answer }));
+                  setAnswers((before) => ({
+                    ...before,
+                    [answer.collection]: { ...before[answer.collection], ...answer },
+                  }));
                   collectors.refresh();
                 }}
                 refresh={collectors.refresh}

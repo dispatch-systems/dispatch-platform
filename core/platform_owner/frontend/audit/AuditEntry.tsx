@@ -169,21 +169,19 @@ function EntryDetail({
           {event.action} · #{event.id}
         </code>
       </Row>
-      {!run && (event.target || event.ref) && (
+      {!run && event.target && event.ref?.kind !== 'job' && (
         <div className="audit-links">
-          {event.target && event.ref?.kind !== 'job' && (
-            <button
-              className="text-button"
-              onClick={() =>
-                onInvolving({
-                  key: event.ref ? `${event.ref.kind}:${event.ref.id}` : '',
-                  name: event.target!,
-                })
-              }
-            >
-              All activity involving {event.target}
-            </button>
-          )}
+          <button
+            className="text-button"
+            onClick={() =>
+              onInvolving({
+                key: event.ref ? `${event.ref.kind}:${event.ref.id}` : '',
+                name: event.target!,
+              })
+            }
+          >
+            All activity involving {event.target}
+          </button>
         </div>
       )}
     </dl>

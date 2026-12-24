@@ -1,3 +1,4 @@
+import { addDays } from '../../../shell/frontend/lib/calendar.js';
 import { dateFormatter } from '../../../shell/frontend/lib/date-format.js';
 import { localDate } from '../../../shell/frontend/lib/day.js';
 
@@ -18,13 +19,14 @@ export const exactTime = (at: string, timeZone: string) =>
 /** The day an event is listed under. */
 export function dayLabel(at: string, timeZone: string) {
   const key = localDate(timeZone, new Date(at));
-  if (key === localDate(timeZone)) return 'Today';
-  if (key === localDate(timeZone, new Date(Date.now() - 86_400_000))) return 'Yesterday';
+  const today = localDate(timeZone);
+  if (key === today) return 'Today';
+  if (key === addDays(today, -1)) return 'Yesterday';
   return dateFormatter('en-US', {
     weekday: 'long',
     month: 'short',
     day: 'numeric',
-    ...(key.slice(0, 4) === localDate(timeZone).slice(0, 4) ? {} : { year: 'numeric' }),
+    ...(key.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }),
     timeZone,
   }).format(new Date(at));
 }
