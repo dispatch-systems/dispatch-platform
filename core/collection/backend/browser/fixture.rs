@@ -2,10 +2,9 @@
 //! outcome, and each collector supplies the data a collection returns.
 use super::{
     Provider, browseros,
-    driver::{Collected, Driver as Drives, Pending, Run},
+    driver::{Collected, Command, Driver as Drives, Event, Pending, Run},
 };
 use crate::{Error, db::s, ensure};
-use serde_json::{Value, json};
 use std::time::Duration;
 
 pub struct Driver {
@@ -21,11 +20,11 @@ impl Driver {
     }
 }
 impl Drives for Driver {
-    fn request(&mut self, command: Value) -> Pending<'_, Value> {
+    fn request(&mut self, command: Command) -> Pending<'_, Event> {
         Box::pin(async move {
-            match s(&command, "action") {
-                "start" | "check" => {
-                    let password = s(&command["credentials"], "password");
+            match command {
+                Command::Start { credentials, .. } | Command::Check { credentials } => {
+                    let password = s(&credentials, "password");
                     // Gives authorization-race tests a provider wait they can revoke
                     // deterministically without contacting an outside service.
                     if password == "slow-valid-password" {
@@ -34,18 +33,18 @@ impl Drives for Driver {
                     ensure(password != "invalid-password", "invalid_credentials", 409)?;
                     self.challenge = password == "require-verification";
                 }
-                "verify" => {
+                Command::Verify { code } => {
                     ensure(self.challenge, "verification_not_requested", 409)?;
-                    ensure(
-                        s(&command, "code") == "123456",
-                        "invalid_verification_code",
-                        409,
-                    )?;
+                    ensure(code == "123456", "invalid_verification_code", 409)?;
                     self.challenge = false;
                 }
                 _ => return Err(Error::new("verification_expired", 409)),
             }
-            Ok(json!({"type":if self.challenge{"challenge"}else{"ready"}}))
+            Ok(if self.challenge {
+                Event::Challenge
+            } else {
+                Event::Ready
+            })
         })
     }
     fn collect<'a>(&'a mut self, run: &'a Run<'a>) -> Pending<'a, Collected> {

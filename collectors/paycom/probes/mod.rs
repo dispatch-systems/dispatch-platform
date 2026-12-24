@@ -9,7 +9,7 @@ use crate::{
 };
 use dispatch_core::{
     Error, Result,
-    collection::browser::{browseros, page::call},
+    collection::browser::{Event, browseros, page::call},
     db::{self, s},
     ensure,
 };
@@ -134,7 +134,7 @@ pub async fn measure_live_collection() -> Result<()> {
         let credentials = dispatch_core::foundation::crypto::decrypt(&db::key_file(&secrets.join("vault.key"))?,
             &format!("{}:paycom:2",dsp.file_name().unwrap().to_str().unwrap()), &std::fs::read_to_string(secrets.join("paycom.enc"))?)?;
         let auth=driver.authenticate(credentials,false).await?;
-        ensure(auth["type"]=="ready","benchmark_verification_required",409)?;
+        ensure(auth==Event::Ready,"benchmark_verification_required",409)?;
         driver.credentials=Value::Null;
         let timezone=std::env::var("DISPATCH_BENCHMARK_TIMEZONE").map_err(|_|Error::new("benchmark_configuration_required",400))?;
         let http=std::env::var("DISPATCH_BENCHMARK_HTTP").is_ok_and(|v| v == "1");

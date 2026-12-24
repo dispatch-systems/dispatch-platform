@@ -19,7 +19,7 @@ use crate::{
     ensure,
 };
 pub(crate) use authority::ProviderAuthority;
-pub use driver::{Collected, Driver, Pending, Run};
+pub use driver::{Collected, Command, Driver, Event, Pending, Run};
 pub use session::Session;
 use std::{
     collections::HashMap,

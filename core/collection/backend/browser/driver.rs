@@ -48,10 +48,70 @@ pub struct Collected {
     pub scope: Option<Value>,
 }
 
+/// One connection command, as a session's start or a member verifying it asks.
+pub enum Command {
+    /// Signs in as the session starts.
+    Start {
+        credentials: Value,
+        /// An owner asked for the sign-in, rather than a job or a reader.
+        owner_retry: bool,
+    },
+    /// Checks for the owner that an open session is still signed in.
+    Check {
+        credentials: Value,
+    },
+    /// Enters the code the provider sent.
+    Verify {
+        code: String,
+    },
+    /// Goes on from what a member did on the page themselves.
+    CompleteAssistance,
+    Screenshot,
+    /// Passes a member's click or key on to the page.
+    Assist {
+        input: Value,
+    },
+}
+impl Command {
+    /// Which events answer it.
+    pub(super) fn answered_by(&self) -> fn(&Event) -> bool {
+        match self {
+            Self::Screenshot => |event| matches!(event, Event::Screenshot { .. }),
+            Self::Assist { .. } => |event| matches!(event, Event::Assisted),
+            Self::Start { .. }
+            | Self::Check { .. }
+            | Self::Verify { .. }
+            | Self::CompleteAssistance => |event| matches!(event, Event::Ready | Event::Challenge),
+        }
+    }
+}
+
+/// What a driver answers a command with.
+#[derive(PartialEq)]
+pub enum Event {
+    /// Signed in.
+    Ready,
+    /// The provider asks for what only a person can give.
+    Challenge,
+    Screenshot {
+        image: Value,
+    },
+    Assisted,
+}
+impl Event {
+    /// Its name in diagnostics.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::Challenge => "challenge",
+            Self::Screenshot { .. } => "screenshot",
+            Self::Assisted => "assisted",
+        }
+    }
+}
+
 pub trait Driver: Send {
-    /// One connection command: `start`, `check`, `verify`, `complete_assistance`,
-    /// `screenshot` or `assist`. Answers an event whose `type` names the outcome.
-    fn request(&mut self, command: Value) -> Pending<'_, Value>;
+    fn request(&mut self, command: Command) -> Pending<'_, Event>;
     fn collect<'a>(&'a mut self, run: &'a Run<'a>) -> Pending<'a, Collected>;
     /// The browser to close with the session. A driver without one has nothing to close.
     fn browser(&self) -> Option<&browseros::Session>;

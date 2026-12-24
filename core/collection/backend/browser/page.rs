@@ -1,5 +1,5 @@
 //! Per-tab state. Tabs share a bounded BrowserOS session, not execution contexts.
-use super::browseros;
+use super::{Event, browseros};
 use crate::{Error, Result, db::s, ensure};
 use serde_json::{Value, json};
 /// A provider page script applied to its input, as one expression to evaluate.
@@ -270,7 +270,7 @@ impl Page {
         Ok(s(&current, "loaderId").to_owned())
     }
     /// What a member assisting a verification sees.
-    pub async fn screenshot(&self) -> Result<Value> {
+    pub async fn screenshot(&self) -> Result<Event> {
         ensure(
             self.trusted(s(&self.frame().await?, "url")),
             "verification_expired",
@@ -279,10 +279,12 @@ impl Page {
         let value = self
             .command("Page.captureScreenshot", json!({"format":"png"}))
             .await?;
-        Ok(json!({"type":"screenshot","image":value["data"]}))
+        Ok(Event::Screenshot {
+            image: value["data"].clone(),
+        })
     }
-    pub async fn assisted(&self, input: &Value) -> Result<Value> {
-        self.assist(input).await.map(|_| json!({"type":"assisted"}))
+    pub async fn assisted(&self, input: &Value) -> Result<Event> {
+        self.assist(input).await.map(|_| Event::Assisted)
     }
     pub async fn assist(&self, input: &Value) -> Result<()> {
         ensure(

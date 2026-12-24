@@ -10,7 +10,7 @@ use crate::timecards::{
 };
 use dispatch_core::collection::browser::browseros;
 use dispatch_core::collection::browser::{
-    Collected, Driver as Drives, Pending, Run, attempt,
+    Collected, Command, Driver as Drives, Event, Pending, Run, attempt,
     page::{Page, call},
 };
 use dispatch_core::{
@@ -167,7 +167,7 @@ impl Driver {
             Some(Sha256::digest(serde_json::to_vec(&values)?).to_vec())
         })
     }
-    async fn challenge(&mut self, observation: &Value) -> Result<Value> {
+    async fn challenge(&mut self, observation: &Value) -> Result<Event> {
         let snapshot = &observation["snapshot"];
         let fingerprint = self.pin_fingerprint().await?;
         self.assistance = Some(Assistance {
@@ -183,20 +183,20 @@ impl Driver {
             fingerprint,
         });
         self.attempts.failed("manual_verification_required")?;
-        Ok(json!({"type":"challenge"}))
+        Ok(Event::Challenge)
     }
-    fn ready(&mut self) -> Result<Value> {
+    fn ready(&mut self) -> Result<Event> {
         self.attempts.succeeded()?;
         self.credentials = Value::Null;
         self.assistance = None;
-        Ok(json!({"type":"ready"}))
+        Ok(Event::Ready)
     }
     async fn advance(
         &mut self,
         mut current: Value,
         allow_submit: bool,
         application: bool,
-    ) -> Result<Value> {
+    ) -> Result<Event> {
         let mut primary = false;
         let mut pins = false;
         let mut confirmed = false;
@@ -298,7 +298,7 @@ impl Driver {
         }
         self.challenge(&current).await
     }
-    pub(crate) async fn authenticate(&mut self, credentials: Value, retry: bool) -> Result<Value> {
+    pub(crate) async fn authenticate(&mut self, credentials: Value, retry: bool) -> Result<Event> {
         let observe_only = self.attempts.check(retry)?;
         self.credentials = if observe_only {
             Value::Null
@@ -313,12 +313,12 @@ impl Driver {
         let current = self.observe("observation", "", 20).await?;
         self.advance(current, !observe_only, false).await
     }
-    async fn complete(&mut self) -> Result<Value> {
+    async fn complete(&mut self) -> Result<Event> {
         let current = self.observe("observation", "", 1).await?;
         if current["snapshot"]["captchaPresent"] == true
             || current["snapshot"]["otpPresent"] == true
         {
-            return Ok(json!({"type":"challenge"}));
+            return Ok(Event::Challenge);
         }
         if ["authenticated", "timecard_application"].contains(&s(&current, "state")) {
             return self.ready();
@@ -348,30 +348,30 @@ impl Driver {
             // Keep the original document/value proof. A changed document or PIN
             // must not become eligible for replay on a second Submit click.
             self.assistance = Some(assistance);
-            return Ok(json!({"type":"challenge"}));
+            return Ok(Event::Challenge);
         }
         self.advance(current, false, false).await
     }
-    pub async fn request(&mut self, command: Value) -> Result<Value> {
-        let result=async { match s(&command,"action") {
-            "start" | "check" => self.authenticate(command["credentials"].clone(),s(&command,
-                "action")=="check" || command["ownerRetry"]==true).await,
-            "complete_assistance" => self.complete().await,
-            "screenshot" => self.page.screenshot().await,
-            "assist" => self.page.assisted(&command["input"]).await,
-            "verify" => {
+    pub async fn request(&mut self, command: Command) -> Result<Event> {
+        let result=async { match command {
+            Command::Start { credentials, owner_retry } =>
+                self.authenticate(credentials, owner_retry).await,
+            Command::Check { credentials } => self.authenticate(credentials, true).await,
+            Command::CompleteAssistance => self.complete().await,
+            Command::Screenshot => self.page.screenshot().await,
+            Command::Assist { input } => self.page.assisted(&input).await,
+            Command::Verify { code } => {
                 let focused=self.page.evaluate("(()=>{const \
                     fields=[...document.querySelectorAll('input[autocomplete=\"one-time-code\"],\
                 input[name=code],input[name=otp],input[name=verificationCode],input[name=verification_code]')\
                 ].filter(e=>!e.disabled&&e.offsetParent!==null);if(fields.length!==1)return false;\
                 fields[0].focus();return true})()").await?;
                 ensure(focused==true,"invalid_verification_code",409)?;
-                self.page.command("Input.insertText",json!({"text":command["code"]})).await?;
+                self.page.command("Input.insertText",json!({"text":code})).await?;
                 self.page.assist(&json!({"kind":"key","key":"Enter"})).await?;
                 sleep(Duration::from_millis(350)).await;
                 self.complete().await
             },
-            _ => Err(Error::new("verification_expired",409)),
         } }.await;
         if let Err(error) = &result {
             self.attempts.failed(&error.code)?;
@@ -380,7 +380,7 @@ impl Driver {
         // No DOM text, URLs, PINs, headers or provider errors enter diagnostics.
         let code = result
             .as_ref()
-            .map(|value| s(value, "type"))
+            .map(Event::name)
             .unwrap_or_else(|e| e.code.as_str());
         db::write_private(
             &self.diagnostics,
@@ -404,7 +404,7 @@ impl Driver {
     }
 }
 impl Drives for Driver {
-    fn request(&mut self, command: Value) -> Pending<'_, Value> {
+    fn request(&mut self, command: Command) -> Pending<'_, Event> {
         Box::pin(Driver::request(self, command))
     }
     fn collect<'a>(&'a mut self, run: &'a Run<'a>) -> Pending<'a, Collected> {

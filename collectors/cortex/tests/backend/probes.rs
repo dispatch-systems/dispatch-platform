@@ -3,7 +3,7 @@
 //! provider records. Each installs a registry of Cortex, as the app installs its own.
 use super::*;
 use crate::collections::meals::collect as collection;
-use dispatch_core::collection::browser::page::call;
+use dispatch_core::collection::browser::{Command, Event, page::call};
 use jiff::ToSpan;
 use tokio::time::sleep;
 
@@ -184,10 +184,10 @@ async fn probe_scorecard_api() -> Result<()> {
             &std::fs::read_to_string(secrets.join("cortex.enc"))?,
         )?;
         let signed = driver
-            .request(json!({"action":"start","credentials":credentials}))
+            .request(Command::Start { credentials, owner_retry: false })
             .await;
         ensure(
-            signed.is_ok_and(|v| v["type"] == "ready"),
+            signed.is_ok_and(|v| v == Event::Ready),
             "benchmark_verification_required",
             409,
         )?;
@@ -690,14 +690,14 @@ async fn probe_routes_api() -> Result<()> {
             &std::fs::read_to_string(secrets.join("cortex.enc"))?,
         )?;
         let signed = driver
-            .request(json!({"action":"start","credentials":credentials}))
+            .request(Command::Start { credentials, owner_retry: false })
             .await;
         eprintln!(
             "ROUTES {}",
-            json!({"signIn":signed.as_ref().map(|v|s(v,"type").to_owned()).unwrap_or_else(|e|e.code.clone())})
+            json!({"signIn":signed.as_ref().map(|v|v.name().to_owned()).unwrap_or_else(|e|e.code.clone())})
         );
         ensure(
-            signed.is_ok_and(|v| v["type"] == "ready"),
+            signed.is_ok_and(|v| v == Event::Ready),
             "benchmark_verification_required",
             409,
         )?;
@@ -897,10 +897,10 @@ async fn measure_meal_method() -> Result<()> {
             &std::fs::read_to_string(secrets.join("cortex.enc"))?,
         )?;
         let signed = driver
-            .request(json!({"action":"start","credentials":credentials}))
+            .request(Command::Start { credentials, owner_retry: false })
             .await;
         ensure(
-            signed.is_ok_and(|v| v["type"] == "ready"),
+            signed.is_ok_and(|v| v == Event::Ready),
             "benchmark_verification_required",
             409,
         )?;
@@ -1211,14 +1211,14 @@ async fn probe_scheduling_page() -> Result<()> {
             &std::fs::read_to_string(secrets.join("cortex.enc"))?,
         )?;
         let signed = driver
-            .request(json!({"action":"start","credentials":credentials}))
+            .request(Command::Start { credentials, owner_retry: false })
             .await;
         eprintln!(
             "SCHEDULING {}",
-            json!({"signIn":signed.as_ref().map(|v|s(v,"type").to_owned()).unwrap_or_else(|e|e.code.clone())})
+            json!({"signIn":signed.as_ref().map(|v|v.name().to_owned()).unwrap_or_else(|e|e.code.clone())})
         );
         ensure(
-            signed.is_ok_and(|v| v["type"] == "ready"),
+            signed.is_ok_and(|v| v == Event::Ready),
             "benchmark_verification_required",
             409,
         )?;
