@@ -103,6 +103,7 @@ test('production rejects conflicting modes and unsafe defaults before opening st
     0,
     'Production must default to production behavior without NODE_ENV',
   );
+  const standIn = 'http://fixture.dispatch.invalid:4100';
   for (const overrides of [
     { NODE_ENV: 'development' },
     { NODE_ENV: 'test' },
@@ -112,6 +113,7 @@ test('production rejects conflicting modes and unsafe defaults before opening st
     { DISPATCH_FIXTURE_TODAY: '2026-10-14' },
     { DISPATCH_FIXTURE_MOVABLE_CLOCK: '1' },
     { DISPATCH_FIXTURE_UNLIMITED_SIGN_IN: '1' },
+    { DISPATCH_FIXTURE_PROVIDER_URL: standIn },
     { DISPATCH_PRODUCTION_MAIL_MODE: 'capture' },
     { DISPATCH_ORIGIN: 'http://admin.dispatch.example' },
     { DISPATCH_STATE_ROOT: undefined },
@@ -141,8 +143,24 @@ test('production rejects conflicting modes and unsafe defaults before opening st
     { DISPATCH_FIXTURE_TODAY: '2026-10-14' },
     { DISPATCH_FIXTURE_MOVABLE_CLOCK: '1' },
     { DISPATCH_FIXTURE_UNLIMITED_SIGN_IN: '1' },
+    { DISPATCH_FIXTURE_PROVIDER_URL: standIn },
   ])
     assert.match(status({ ...real, ...fixtureOnly }).stderr, /fixture_forbidden/);
+  // A fixture's collectors read only the stand-in site, at its root.
+  const standInAt = (url: string) => status({ ...f.env, DISPATCH_FIXTURE_PROVIDER_URL: url });
+  assert.equal(standInAt(standIn).status, 0, standInAt(standIn).stderr);
+  for (const url of [
+    '',
+    'https://fixture.dispatch.invalid:4100',
+    'http://provider.example:4100',
+    'http://fixture.dispatch.invalid',
+    'http://user@fixture.dispatch.invalid:4100',
+    'http://:password@fixture.dispatch.invalid:4100',
+    'http://fixture.dispatch.invalid:4100/path',
+    'http://fixture.dispatch.invalid:4100?query',
+    'http://fixture.dispatch.invalid:4100#fragment',
+  ])
+    assert.match(standInAt(url).stderr, /fixture_forbidden/, url);
   // Outside development, a host that names no provider mode reads its real providers: it
   // starts as one that names them does, where fixtures would be refused.
   const unnamed = { ...production, DISPATCH_PROVIDER_MODE: undefined };

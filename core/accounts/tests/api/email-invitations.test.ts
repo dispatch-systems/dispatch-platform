@@ -89,23 +89,71 @@ test('Cloudflare outbox sends HTML, retries failure and clears encrypted mail af
   assert(failure.lastSuccessAt);
 });
 
-test('unsafe mail configuration is rejected without disclosing it', async (t) => {
+test('incomplete or unsafe mail configuration is rejected without disclosing it', async (t) => {
   const f = await prepare(false);
   t.after(f.cleanup);
-  const privateValue = 'smtp://private-password@relay.example';
-  const result = spawnSync(f.binary, ['status'], {
-    env: {
-      ...f.env,
-      DISPATCH_DEV_MAIL_MODE: 'smtp',
-      DISPATCH_DEV_SMTP_URL: privateValue,
-      DISPATCH_DEV_MAIL_FROM: 'sender@example.test',
-    },
-    encoding: 'utf8',
-  });
-  const output = `${result.stdout}${result.stderr}`;
-  assert.notEqual(result.status, 0);
-  assert(output.includes('mail_configuration_required'));
-  assert(!output.includes(privateValue));
+  const status = (env: NodeJS.ProcessEnv) =>
+    spawnSync(f.binary, ['status'], { env: { ...f.env, ...env }, encoding: 'utf8' });
+  const accepted = (env: NodeJS.ProcessEnv) => {
+    const result = status(env);
+    assert.equal(result.status, 0, result.stderr);
+  };
+  const refused = (env: NodeJS.ProcessEnv, code: string) => {
+    const result = status(env);
+    const output = `${result.stdout}${result.stderr}`;
+    assert.notEqual(result.status, 0, JSON.stringify(env));
+    assert(output.includes(code), `${JSON.stringify(env)}: ${output}`);
+    assert(!output.includes('private-'), output);
+  };
+  const deployed = {
+    NODE_ENV: 'production',
+    DISPATCH_PROVIDER_MODE: 'native',
+    DISPATCH_ORIGIN: 'https://admin.dispatch.example',
+    DISPATCH_INVITE_ORIGIN: 'https://invite.dispatch.example',
+    DISPATCH_DSP_ORIGIN: 'https://{code}.dispatch.example',
+  };
+
+  refused({ DISPATCH_DEV_MAIL_MODE: 'typo' }, 'invalid_mail_mode');
+  refused({ ...deployed, DISPATCH_DEV_MAIL_MODE: 'capture' }, 'mail_capture_requires_development');
+  // A blank mode is unset: a deployed server, which may not capture mail, starts with it off.
+  accepted({ ...deployed, DISPATCH_DEV_MAIL_MODE: ' ' });
+
+  const worker = {
+    DISPATCH_DEV_MAIL_MODE: 'cloudflare',
+    DISPATCH_DEV_MAIL_WORKER_URL: 'https://mail.example/send',
+    DISPATCH_DEV_MAIL_WORKER_TOKEN: 'private-'.padEnd(32, 'x'),
+  };
+  const local = { ...worker, DISPATCH_DEV_MAIL_WORKER_URL: 'http://127.0.0.1:8787/send' };
+  accepted({ ...deployed, ...worker });
+  accepted(local);
+  refused({ ...deployed, ...local }, 'mail_configuration_required');
+  for (const change of [
+    { DISPATCH_DEV_MAIL_WORKER_URL: undefined },
+    { DISPATCH_DEV_MAIL_WORKER_URL: 'private-address' },
+    { DISPATCH_DEV_MAIL_WORKER_URL: 'http://mail.example/send' },
+    { DISPATCH_DEV_MAIL_WORKER_URL: 'https://private-user@mail.example/send' },
+    { DISPATCH_DEV_MAIL_WORKER_URL: 'https://:private-password@mail.example/send' },
+    { DISPATCH_DEV_MAIL_WORKER_URL: 'https://mail.example/send?key=private-key' },
+    { DISPATCH_DEV_MAIL_WORKER_URL: 'https://mail.example/send#private-key' },
+    { DISPATCH_DEV_MAIL_WORKER_TOKEN: undefined },
+    { DISPATCH_DEV_MAIL_WORKER_TOKEN: 'private-'.padEnd(31, 'x') },
+  ])
+    refused({ ...worker, ...change }, 'mail_configuration_required');
+
+  const smtp = {
+    DISPATCH_DEV_MAIL_MODE: 'smtp',
+    DISPATCH_DEV_SMTP_URL: 'smtps://sender:private-password@relay.example',
+    DISPATCH_DEV_MAIL_FROM: 'sender@example.test',
+  };
+  accepted({ ...deployed, ...smtp });
+  for (const change of [
+    { DISPATCH_DEV_SMTP_URL: undefined },
+    { DISPATCH_DEV_SMTP_URL: 'private-address' },
+    { DISPATCH_DEV_SMTP_URL: 'smtp://private-password@relay.example' },
+    { DISPATCH_DEV_MAIL_FROM: undefined },
+    { DISPATCH_DEV_MAIL_FROM: ' ' },
+  ])
+    refused({ ...smtp, ...change }, 'mail_configuration_required');
 });
 
 test('Cloudflare Worker requires the private secret and matching environment before sending', async () => {
