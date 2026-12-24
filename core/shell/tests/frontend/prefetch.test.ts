@@ -1,10 +1,11 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { warm } from '../../frontend/runtime/route-prefetch.js';
 import { cancelPrefetches } from '../../frontend/runtime/prefetch.js';
 import { cacheLimits, dataCache } from '../../frontend/runtime/data-cache.js';
 
-test('route warmups use custom readers in the existing immediate and queued paths', async (t) => {
+/** What the queue needs of a browser: its page shown and online, and a clock for `t` to move. */
+function browser(t: TestContext) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const previous = new Map<string, PropertyDescriptor | undefined>(
     ['document', 'navigator', 'location'].map((key) => [
@@ -25,6 +26,10 @@ test('route warmups use custom readers in the existing immediate and queued path
       else Reflect.deleteProperty(globalThis, key);
     }
   });
+}
+
+test('route warmups use custom readers in the existing immediate and queued paths', async (t) => {
+  browser(t);
   t.mock.method(globalThis, 'fetch', async () =>
     assert.fail('custom warmup used the plain URL reader'),
   );
@@ -53,4 +58,23 @@ test('route warmups use custom readers in the existing immediate and queued path
     assert.deepEqual(calls, [immediate ? 'high' : 'low']);
     assert.equal(dataCache.peek(key).data, value);
   }
+});
+
+test('a queued warmup outlasts another read being refreshed, but not the session it was queued in', async (t) => {
+  browser(t);
+  const asked: string[] = [];
+  const queue = (url: string) =>
+    warm([{ url, read: async () => asked.push(url) }], `route:${url}`, false);
+  dataCache.clear();
+  queue('/api/dsp/example');
+  dataCache.invalidate((key) => key === '/api/dsp/settings');
+  t.mock.timers.tick(cacheLimits.preloadDelayMs);
+  await dataCache.read('/api/dsp/example', async () => assert.fail('the warmup was dropped'));
+  assert.deepEqual(asked, ['/api/dsp/example']);
+
+  queue('/api/dsp/another');
+  dataCache.clear();
+  t.mock.timers.tick(cacheLimits.preloadDelayMs);
+  await Promise.resolve();
+  assert.deepEqual(asked, ['/api/dsp/example']);
 });

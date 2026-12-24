@@ -5,7 +5,8 @@ export type { PrefetchRead, PrefetchReader } from './prefetch-types.js';
 
 // Selected records load immediately; this small queue only warms likely next selections.
 type Warmup = {
-  generation: number;
+  /** The cache's session it was asked for in: in any other, it's never read. */
+  session: number;
   owners: Set<string>;
   priority: boolean;
   read?: PrefetchReader;
@@ -21,7 +22,7 @@ function drain() {
     const [url, warmup] =
       [...queue].find(([, item]) => item.priority) ?? queue.entries().next().value!;
     queue.delete(url);
-    if (warmup.generation !== dataCache.generation) continue;
+    if (warmup.session !== dataCache.session) continue;
     running++;
     void dataCache
       .read(url, (signal) =>
@@ -64,7 +65,7 @@ export function prefetchData(
     const read = typeof request === 'string' ? undefined : request.read;
     if (!url) continue;
     const current = queue.get(url);
-    if (current?.generation === dataCache.generation) {
+    if (current?.session === dataCache.session) {
       current.owners.add(owner);
       current.read = read ?? current.read;
       current.priority ||= Boolean(options.priority);
@@ -76,7 +77,7 @@ export function prefetchData(
         queue.delete(discarded);
       }
       queue.set(url, {
-        generation: dataCache.generation,
+        session: dataCache.session,
         owners: new Set([owner]),
         priority: Boolean(options.priority),
         read,
