@@ -5,8 +5,11 @@ use super::{
 };
 use crate::{
     codes,
-    collections::routes::{Check, Failure, page::MOVE},
-    connection::{Driver, gate},
+    collections::routes::{Failure, page::MOVE},
+    connection::{
+        Driver,
+        gate::{self, Authority},
+    },
     discovery::Scope,
 };
 use dispatch_core::{
@@ -125,7 +128,7 @@ impl Default for MealMethod {
 pub(crate) struct Context<'a> {
     pub metrics: &'a Recorder,
     pub live: Option<&'a Writer>,
-    pub check: &'a Check,
+    pub check: &'a Authority,
 }
 /// What a read of the page asks `meal.js` for.
 #[derive(Clone, Copy)]
@@ -675,7 +678,7 @@ impl Driver {
         metrics: &Recorder,
         live: Option<&Writer>,
         progress: &F,
-        check: &Check,
+        check: &Authority,
     ) -> Result<std::result::Result<Value, &'static str>>
     where
         F: Fn(i64, String) -> Fut,

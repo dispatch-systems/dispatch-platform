@@ -11,7 +11,10 @@
 use crate as cortex;
 use dispatch_core::{
     Error, Result,
-    collection::browser::{Pending, Run, http::WireError},
+    collection::{
+        browser::{Pending, Run, http::WireError},
+        readers,
+    },
     ensure,
     foundation::observability,
 };
@@ -38,8 +41,8 @@ pub(crate) const PAUSE: Duration = Duration::from_secs(10);
 const CLEAN_READS: usize = 3;
 /// Times a turn's request is asked for at most, so one Cortex throttles with no delay ends.
 const ROUNDS: usize = 12;
-/// What a turn spends waiting on throttling at most, as a day's routes do: a longer
-/// cooldown fails promptly and stays with the gate for a later attempt.
+/// What a read spends waiting on throttling at most, well inside the shortest interval between
+/// live reads: a longer cooldown fails promptly and stays with the gate for a later attempt.
 const BUDGET: Duration = Duration::from_secs(120);
 /// A throttle's delay, bounded before it is added to an instant.
 const MAX_COOLDOWN: Duration = Duration::from_secs(24 * 60 * 60);
@@ -143,9 +146,9 @@ impl Gate {
         }
     }
     /// Cortex throttled a request: no reader of the account asks again before `retry` has
-    /// passed, nor before a longer cooldown already under way.
+    /// passed, `MAX_COOLDOWN` at most, nor before a longer cooldown already under way.
     pub(crate) fn throttled(&self, retry: Duration) {
-        let until = Instant::now() + retry;
+        let until = Instant::now() + retry.min(MAX_COOLDOWN);
         let mut state = self.state();
         state.narrows = true;
         state.clean = 0;
@@ -185,17 +188,58 @@ impl Gate {
     }
 }
 
-/// One read's requests at the account's gate, each asked on its own rather than in rounds,
-/// as the performance datasets, DVIC's weeks and the roster's photos are. A request waits out
-/// a cooldown under way, then its place; one Cortex throttles is asked again once the
-/// account has cooled, fewer at once, while the read's budget for waiting and `ROUNDS` last.
-/// A healthy read has no timer or added wait.
-/// Whether what a turn reads for may still ask Cortex, asked just before each request is
-/// sent, once it waited its place, as each of a day's route reads is.
-pub(crate) type Authority = Box<dyn Fn() -> Pending<'static, ()> + Send + Sync>;
+/// What a read may still spend waiting on throttling, and until when it waits already:
+/// requests that wait out one cooldown together, as both of a day's lists may, spend it once.
+pub(crate) struct Budget(Mutex<Waits>);
+struct Waits {
+    remaining: Duration,
+    until: Option<Instant>,
+}
+impl Budget {
+    /// All a read may wait: `BUDGET`.
+    pub(crate) fn whole() -> Self {
+        Self(Mutex::new(Waits {
+            remaining: BUDGET,
+            until: None,
+        }))
+    }
+    /// Waits out a cooldown at `gate`, under way or passed unobserved, as one may while the
+    /// requests in flight drained: whether there was one. A healthy read has no timer or added
+    /// wait. One past what is left fails the read (`cortex_throttled`) and stays with the gate.
+    /// Whether the read may still ask, and when it asks for fewer at once, is its caller's.
+    pub(crate) async fn wait(&self, gate: &Gate) -> Result<bool> {
+        let Some(until) = gate.cooldown() else {
+            return Ok(false);
+        };
+        let now = Instant::now();
+        {
+            let mut waits = self.0.lock().expect("cortex budget");
+            // Only what this wait adds to one under way is spent.
+            let from = waits.until.map_or(now, |waited| waited.max(now));
+            let delay = until.saturating_duration_since(from);
+            if delay > waits.remaining {
+                return Err(throttled());
+            }
+            waits.remaining -= delay;
+            waits.until = Some(from.max(until));
+        }
+        // A live read has nothing to do until then: another DSP's reads in its turn. One whose
+        // cooldown passed while it drained goes on in the turn it has.
+        if until > now {
+            readers::aside(sleep_until(until)).await;
+        }
+        gate.cooled(until);
+        Ok(true)
+    }
+}
+
+/// Whether what a read is for may still ask Cortex with its session, asked again after a wait
+/// and just before each request is sent, once it waited its place. It owns what it asks with,
+/// so no check borrows a stale database snapshot.
+pub type Authority = dyn Fn() -> Pending<'static, ()> + Send + Sync;
 /// The authority of the job `run` is an attempt of: still this worker's, not cancelled, and
 /// its DSP, feature, member and connection all as they were.
-pub(crate) fn job(run: &Run<'_>) -> Authority {
+pub(crate) fn job(run: &Run<'_>) -> Box<Authority> {
     let (state, job, owner) = (run.state.clone(), run.job.to_owned(), run.owner.to_owned());
     Box::new(move || {
         let (state, job, owner) = (state.clone(), job.clone(), owner.clone());
@@ -206,10 +250,15 @@ pub(crate) fn job(run: &Run<'_>) -> Authority {
         })
     })
 }
+/// One read's requests at the account's gate, each asked on its own rather than in rounds,
+/// as the performance datasets, DVIC's weeks and the roster's photos are. A request waits out
+/// a cooldown under way, then its place; one Cortex throttles is asked again once the
+/// account has cooled, fewer at once, while the read's budget for waiting and `ROUNDS` last.
+/// A healthy read has no timer or added wait.
 pub(crate) struct Turn {
     gate: Arc<Gate>,
-    authority: Authority,
-    waited: Mutex<Waited>,
+    authority: Box<Authority>,
+    budget: Budget,
     /// Whether it asked anything, and whether Cortex throttled any of it.
     asked: AtomicBool,
     throttled: AtomicBool,
@@ -217,26 +266,17 @@ pub(crate) struct Turn {
     /// sent.
     stopped: watch::Sender<bool>,
 }
-/// What a turn has waited on throttling: the cooldowns its requests waited out together
-/// are spent once.
-struct Waited {
-    budget: Duration,
-    until: Option<Instant>,
-}
 impl Turn {
     /// A read at the gate of `provider`, a company on Cortex, at `origin`, for as long as
     /// `authority` allows. One that follows a throttle admits fewer at once, as a round of a
     /// day's routes would.
-    pub(crate) fn of(origin: &str, provider: &str, authority: Authority) -> Self {
+    pub(crate) fn of(origin: &str, provider: &str, authority: Box<Authority>) -> Self {
         let gate = of(origin, provider);
         gate.narrow();
         Self {
             gate,
             authority,
-            waited: Mutex::new(Waited {
-                budget: BUDGET,
-                until: None,
-            }),
+            budget: Budget::whole(),
             asked: AtomicBool::new(false),
             throttled: AtomicBool::new(false),
             stopped: watch::Sender::new(false),
@@ -296,10 +336,13 @@ impl Turn {
             self.gate.read_clean();
         }
     }
-    /// A place among the account's requests, once no cooldown is under way.
+    /// A place among the account's requests, once no cooldown is under way: one waited out
+    /// has the gate admit fewer at once.
     async fn admitted(&self) -> Result<Admitted> {
         loop {
-            self.cooled().await?;
+            if self.budget.wait(&self.gate).await? {
+                self.gate.narrow();
+            }
             let admitted = self.gate.admit().await;
             // A throttle met while it waited for its place is waited out first.
             if self.gate.cooldown().is_none() {
@@ -307,33 +350,9 @@ impl Turn {
             }
         }
     }
-    /// A cooldown under way, or passed unobserved, waited out within the turn's budget; the
-    /// gate then admits fewer at once.
-    async fn cooled(&self) -> Result<()> {
-        let Some(until) = self.gate.cooldown() else {
-            return Ok(());
-        };
-        {
-            let mut waited = self.waited.lock().expect("cortex turn");
-            let from = waited
-                .until
-                .map_or(Instant::now(), |w| w.max(Instant::now()));
-            let delay = until.saturating_duration_since(from);
-            if delay > waited.budget {
-                return Err(throttled());
-            }
-            waited.budget -= delay;
-            waited.until = Some(waited.until.map_or(until, |w| w.max(until)));
-        }
-        sleep_until(until).await;
-        self.gate.cooled(until);
-        self.gate.narrow();
-        Ok(())
-    }
     fn throttled(&self, endpoint: &'static str, error: &WireError) {
         self.throttled.store(true, Ordering::Relaxed);
-        self.gate
-            .throttled(error.retry_after.unwrap_or(PAUSE).min(MAX_COOLDOWN));
+        self.gate.throttled(error.retry_after.unwrap_or(PAUSE));
         observability::event(
             "warn",
             "cortex.read_throttled",
@@ -349,7 +368,8 @@ const STOPPED: &str = "cortex_read_stopped";
 pub(crate) fn stopped(error: &Error) -> bool {
     error.code == STOPPED
 }
-fn throttled() -> Error {
+/// What a throttle that outlasts a read fails it with.
+pub(crate) fn throttled() -> Error {
     Error::new(cortex::codes::CORTEX_THROTTLED.as_str(), 502)
 }
 

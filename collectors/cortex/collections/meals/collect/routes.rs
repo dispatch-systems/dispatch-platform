@@ -1,9 +1,8 @@
 //! One pass over the routes whose record is missing or out of date, shared by the tabs: each
 //! route read in a lane, its record kept, and the live view told as it goes.
 use super::*;
-use crate::connection::gate;
+use crate::connection::gate::{self, Budget};
 use std::collections::VecDeque;
-use tokio::time::sleep_until;
 
 /// One pass over the routes whose record is missing or out of date, shared by the tabs.
 pub(super) struct Routes<'a, F> {
@@ -25,9 +24,6 @@ pub(super) struct Routes<'a, F> {
     pub(super) progress: &'a F,
     pub(super) method: &'a MealMethod,
 }
-/// How long a pass waits on Cortex's throttling at most, as a native read does: a longer
-/// cooldown ends the collection, whose next attempt finds the account's gate as it left it.
-const THROTTLE_BUDGET: Duration = Duration::from_secs(120);
 /// A route asked of the application and not yet answered: the try it is on, since when, and
 /// its place at the account's gate, given up as it is answered or given up on.
 struct Asked<'a> {
@@ -158,7 +154,8 @@ where
     /// the application moved to it, without waiting for the one before, and what the hook has
     /// read is taken every 50 ms. A route Cortex throttled is asked again the same way once
     /// the account has cooled, fewer at once, never from a loaded page, which would ask Cortex
-    /// for more; a pass waits on throttling for `THROTTLE_BUDGET` at most. A route the
+    /// for more; a pass waits on throttling as long as a native read may (`Budget`), and a longer
+    /// cooldown ends the collection, whose next attempt finds the gate as it left it. A route the
     /// application didn't answer otherwise, or not within 20 s, is read afterwards from its
     /// own loaded page. `loaded` is whether the tab shows the application already; one that
     /// doesn't loads its first route's page.
@@ -172,7 +169,7 @@ where
         // Routes Cortex throttled, to ask again, each with its ordinal and the try it is on.
         let mut again: VecDeque<(&'a Candidate, usize, usize)> = VecDeque::new();
         let mut unanswered: Vec<(&'a Candidate, usize)> = Vec::new();
-        let mut budget = THROTTLE_BUDGET;
+        let budget = Budget::whole();
         let mut drained = false;
         loop {
             if !moving {
@@ -187,14 +184,7 @@ where
             }
             // A throttle cools the account for every reader of it: once what was asked
             // has drained, nothing is asked before it has passed, and then fewer at once.
-            if waiting.is_empty()
-                && let Some(until) = gate.cooldown()
-            {
-                let delay = until.saturating_duration_since(Instant::now());
-                ensure(delay <= budget, codes::CORTEX_THROTTLED.as_str(), 502)?;
-                budget -= delay;
-                sleep_until(until).await;
-                gate.cooled(until);
+            if waiting.is_empty() && budget.wait(&gate).await? {
                 gate.narrow();
             }
             while gate.cooldown().is_none()

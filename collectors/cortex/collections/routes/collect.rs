@@ -12,9 +12,9 @@
 //! A job reads a day in its driver's tab; a feature reading outside a job, in the browser it
 //! opened (`Browser`), the same way.
 use super::{
-    Day, INVALID, Method, NATIVE, Navigation,
+    Authority, Day, INVALID, Method, NATIVE, Navigation,
     capture::{Capture, Collection, Detail, ItineraryCapture, Request},
-    native::{Check, Failure, Native},
+    native::{Failure, Native},
     page::{MOVE_FAILED, patterns},
     protocol::{CaptureBudget, ITINERARY, SUMMARIES, itineraries_listed, owned_by, parsed},
 };
@@ -40,7 +40,7 @@ use std::{
 /// A read's diagnostics and the caller's authority to resume provider requests.
 pub(super) struct ReadContext<'a> {
     pub metrics: &'a Recorder,
-    pub check: &'a Check,
+    pub check: &'a Authority,
 }
 
 impl Tab<'_> {
@@ -233,7 +233,7 @@ pub(super) async fn read_natively<F, Fut>(
     request: &Request,
     scope: &Scope,
     progress: &F,
-    check: &Check,
+    check: &Authority,
 ) -> Result<std::result::Result<(Native, Capture), &'static str>>
 where
     F: Fn(i64, String) -> Fut,
@@ -295,7 +295,7 @@ impl Driver {
         method: &Method,
         metrics: &Recorder,
         progress: F,
-        check: &Check,
+        check: &Authority,
     ) -> Result<Capture>
     where
         F: Fn(i64, String) -> Fut,

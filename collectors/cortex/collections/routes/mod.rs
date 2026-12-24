@@ -7,12 +7,13 @@ pub(crate) mod page;
 pub(crate) mod protocol;
 mod signed;
 
+pub use crate::connection::gate::Authority;
 pub use browser::Browser;
 pub use capture::{
     Capture, Collection, Detail, ItineraryCapture, JOB_KIND, MAX_BODY, MAX_CAPTURE_BYTES,
     MAX_ITINERARIES, Mode, Request, add_capture_bytes, fixture, listed, token,
 };
-pub use native::{Check, Failure, Native, Wanted};
+pub use native::{Failure, Native, Wanted};
 use serde::{Deserialize, Serialize};
 
 /// How a day's itineraries are read.

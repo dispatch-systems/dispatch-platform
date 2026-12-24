@@ -167,7 +167,7 @@ impl Held {
         &mut self,
         request: &Request,
         revision: Option<i64>,
-        check: &routes::Check,
+        check: &routes::Authority,
     ) -> Result<std::result::Result<Read, Option<&'static str>>> {
         let native = self.native.as_mut().filter(|handed| {
             (self.ladder.native_first() || handed.native.has_cooldown())
@@ -233,7 +233,7 @@ impl Held {
         scope: Scope,
         revision: i64,
         request: &Request,
-        check: &routes::Check,
+        check: &routes::Authority,
     ) -> Result<std::result::Result<Read, &'static str>> {
         self.native = Some(Handed {
             native,
@@ -400,7 +400,7 @@ async fn browse(
     revision: i64,
     held: &mut Held,
     fallback: Option<&'static str>,
-    check: &routes::Check,
+    check: &routes::Authority,
 ) -> Result<Read> {
     let open = reading.browser(cortex::PROVIDER).await?;
     let read = async {

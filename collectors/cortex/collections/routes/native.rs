@@ -19,16 +19,13 @@ use super::protocol::{
     owned_by, parsed,
 };
 use crate as cortex;
-use crate::connection::gate::{self, Gate};
+use crate::connection::gate::{self, Authority, Budget, Gate};
 use crate::discovery::Scope;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dispatch_core::{
     Error, Result,
     collection::{
-        browser::{
-            Pending,
-            http::{Http, Refusal, SignedIn, Wire, WireError},
-        },
+        browser::http::{Http, Refusal, SignedIn, Wire, WireError},
         readers,
     },
     db::now,
@@ -44,12 +41,11 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     pin::Pin,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
 };
-use tokio::time::{Instant, sleep_until};
 
 /// Rounds of itineraries a read asks for at most, so one Cortex throttles with no delay ends.
 const ROUNDS: usize = 12;
@@ -57,12 +53,6 @@ const ROUNDS: usize = 12;
 const LIST_ATTEMPTS: u32 = 3;
 /// How long Cortex is left before a read is asked for again, times the attempts so far.
 const RETRY_PAUSE: Duration = Duration::from_secs(2);
-/// Bound a provider's retry delay before adding it to a monotonic instant.
-const MAX_COOLDOWN: Duration = Duration::from_secs(24 * 60 * 60);
-/// A read spends at most this much of its turn waiting on throttling, well inside the
-/// shortest interval between live reads. Longer cooldowns fail promptly and stay with the
-/// reader for a later scheduled attempt.
-const RETRY_BUDGET: Duration = Duration::from_secs(120);
 /// As much as the list's page may be. It was 727 KB.
 const PAGE_LIMIT: usize = 8 * 1024 * 1024;
 /// As long as the key or the session it names may be.
@@ -75,10 +65,6 @@ const USER_REF: &str = "cortex-webapp-user";
 pub type Wanted<'a> = dyn Fn(&Value) -> Result<Vec<(String, String)>> + Send + Sync + 'a;
 /// What a read asks of Cortex with one key.
 type Asked<'r, T> = Pin<Box<dyn Future<Output = std::result::Result<T, Failure>> + Send + 'r>>;
-
-/// The caller's current authority to read with this session. Owned context lets each
-/// check run after a cooldown without borrowing a stale database snapshot.
-pub type Check = dyn Fn() -> Pending<'static, ()> + Send + Sync;
 
 /// Why a day was not read with no browser.
 #[derive(Debug)]
@@ -260,26 +246,11 @@ fn passing(failure: &Failure) -> bool {
     }
 }
 
-/// What a read may still spend waiting on throttling, and until when it waits already:
-/// requests that wait out one cooldown together, as both lists may, spend it once.
-pub(super) struct RetryBudget {
-    remaining: Duration,
-    waited: Option<Instant>,
-}
-impl RetryBudget {
-    /// All a read may wait: `RETRY_BUDGET`.
-    pub(super) fn whole() -> Mutex<Self> {
-        Mutex::new(Self {
-            remaining: RETRY_BUDGET,
-            waited: None,
-        })
-    }
-}
-
 /// What a read meets of the account's throttling: its gate, which every reader of the account
-/// shares, and the requests Cortex throttled during this read.
+/// shares, what the read may still wait on it, and the requests Cortex throttled during it.
 pub(super) struct Throttle {
     pub(super) gate: Arc<Gate>,
+    budget: Budget,
     /// Requests Cortex throttled during the read under way.
     refused: AtomicU64,
 }
@@ -288,11 +259,12 @@ impl Throttle {
     pub(super) fn of(origin: &str, provider: &str) -> Self {
         Self {
             gate: gate::of(origin, provider),
+            budget: Budget::whole(),
             refused: AtomicU64::new(0),
         }
     }
     fn failure(&self) -> Failure {
-        Failure::Throttled(Error::new(cortex::codes::CORTEX_THROTTLED.as_str(), 502))
+        Failure::Throttled(gate::throttled())
     }
     pub(super) fn refused(&self, endpoint: &'static str, error: WireError) -> Failure {
         observability::event(
@@ -306,14 +278,14 @@ impl Throttle {
         }
         self.refused.fetch_add(1, Ordering::Relaxed);
         self.gate
-            .throttled(error.retry_after.unwrap_or(gate::PAUSE).min(MAX_COOLDOWN));
+            .throttled(error.retry_after.unwrap_or(gate::PAUSE));
         self.failure()
     }
     /// A request's place among the account's, which a throttle met while it waited for one
     /// ends. Each asks `check` again as it is admitted, just before it is sent: its authority
     /// to read with this session may have gone while it waited, or while the request before
     /// it was answered.
-    async fn admitted(&self, check: &Check) -> std::result::Result<gate::Admitted, Failure> {
+    async fn admitted(&self, check: &Authority) -> std::result::Result<gate::Admitted, Failure> {
         if self.gate.cooling() {
             return Err(self.failure());
         }
@@ -329,7 +301,7 @@ impl Throttle {
     /// throttled.
     pub(super) async fn admitted_now(
         &self,
-        check: &Check,
+        check: &Authority,
     ) -> std::result::Result<Option<gate::Admitted>, Failure> {
         if self.gate.cooldown().is_some() {
             return Err(self.failure());
@@ -343,34 +315,12 @@ impl Throttle {
         }
         Ok(Some(admitted))
     }
-    /// Whether a throttle was observed, including one whose delay passed while in-flight
-    /// requests drained. A healthy read has no timer or added wait.
-    pub(super) async fn wait(
-        &self,
-        budget: &Mutex<RetryBudget>,
-    ) -> std::result::Result<bool, Failure> {
-        let Some(until) = self.gate.cooldown() else {
-            return Ok(false);
-        };
-        let now = Instant::now();
-        {
-            let mut budget = budget.lock().expect("route retry budget");
-            // Only what this wait adds to one under way is spent.
-            let from = budget.waited.map_or(now, |waited| waited.max(now));
-            let delay = until.saturating_duration_since(from);
-            if delay > budget.remaining {
-                return Err(self.failure());
-            }
-            budget.remaining -= delay;
-            budget.waited = Some(from.max(until));
-        }
-        // A live read has nothing to do until then: another DSP's reads in its turn. One whose
-        // cooldown passed while it drained goes on in the turn it has.
-        if until > now {
-            readers::aside(sleep_until(until)).await;
-        }
-        self.gate.cooled(until);
-        Ok(true)
+    /// Waits out a cooldown at the gate within the read's budget: whether there was one.
+    pub(super) async fn wait(&self) -> std::result::Result<bool, Failure> {
+        self.budget
+            .wait(&self.gate)
+            .await
+            .map_err(Failure::Throttled)
     }
 }
 
@@ -530,7 +480,7 @@ impl Native {
         &mut self,
         scope: &Scope,
         mode: Mode,
-        check: &Check,
+        check: &Authority,
     ) -> std::result::Result<Capture, Failure> {
         if mode != Mode::Snapshot || self.kept.scope.as_ref() != Some(scope) {
             self.kept = Kept::default();
@@ -584,7 +534,7 @@ impl Native {
     pub async fn read_some(
         &mut self,
         scope: &Scope,
-        check: &Check,
+        check: &Authority,
         wanted: &Wanted<'_>,
     ) -> std::result::Result<Vec<ItineraryCapture>, Failure> {
         self.keyed(scope, check, false, Some(wanted), |reading| {
@@ -599,15 +549,14 @@ impl Native {
     async fn keyed<T>(
         &mut self,
         scope: &Scope,
-        check: &Check,
+        check: &Authority,
         reuse: bool,
         wanted: Option<&Wanted<'_>>,
         ask: impl for<'r> Fn(&'r Reading<'r>) -> Asked<'r, T>,
     ) -> std::result::Result<T, Failure> {
         self.throttle = Some(Throttle::of(&self.origin, &scope.provider));
         let throttle = self.throttle.as_ref().expect("the read's throttle");
-        let retry_budget = RetryBudget::whole();
-        throttle.wait(&retry_budget).await?;
+        throttle.wait().await?;
         check().await.map_err(Failure::Stopped)?;
         let mut asked_again = false;
         loop {
@@ -623,7 +572,6 @@ impl Native {
                 referer: format!("{}{}", self.origin, scope.list_path()),
                 historical: historical(scope),
                 throttle,
-                retry_budget: &retry_budget,
                 check,
                 kept: reuse.then_some(&self.kept),
                 wanted,
@@ -650,7 +598,7 @@ impl Native {
         &self,
         scope: &Scope,
         throttle: &Throttle,
-        check: &Check,
+        check: &Authority,
     ) -> std::result::Result<Key, Failure> {
         let url = format!("{}{}", self.origin, scope.list_path());
         let referer = format!("{}/", self.origin);
@@ -697,8 +645,7 @@ struct Reading<'a> {
     referer: String,
     historical: &'static str,
     throttle: &'a Throttle,
-    retry_budget: &'a Mutex<RetryBudget>,
-    check: &'a Check,
+    check: &'a Authority,
     /// What the reader kept of the day, when this read may reuse settled routes' itineraries.
     kept: Option<&'a Kept>,
     /// The itineraries a read of some of the day's wants.
@@ -810,7 +757,7 @@ impl Reading<'_> {
             match self.get(endpoint, params, MAX_BODY).await {
                 Ok(wire) => return decoded(wire, MAX_BODY, |_| Ok(())).await,
                 Err(failure) if passing(&failure) && attempt < LIST_ATTEMPTS => {
-                    if !self.throttle.wait(self.retry_budget).await? {
+                    if !self.throttle.wait().await? {
                         tokio::time::sleep(RETRY_PAUSE * attempt).await;
                     }
                     (self.check)().await.map_err(Failure::Stopped)?;
@@ -871,7 +818,7 @@ impl Reading<'_> {
                 break;
             }
             if round > 0 {
-                if !self.throttle.wait(self.retry_budget).await? {
+                if !self.throttle.wait().await? {
                     if asked_again {
                         break;
                     }

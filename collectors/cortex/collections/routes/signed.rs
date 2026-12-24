@@ -10,12 +10,15 @@
 //! and downloaded once more; whatever is still unread is left to the application's moves.
 use super::capture::{Detail, ItineraryCapture, MAX_BODY};
 use super::collect::ReadContext;
-use super::native::{Check, Failure, RetryBudget, Throttle};
+use super::native::{Failure, Throttle};
 use super::page::patterns;
 use super::protocol::{CaptureBudget, ITINERARY, ROUTE_SUMMARIES, itinerary_path, owned_by};
 use crate as cortex;
 use crate::{
-    connection::{Tab, gate::Admitted},
+    connection::{
+        Tab,
+        gate::{Admitted, Authority},
+    },
     discovery::Scope,
 };
 use dispatch_core::{
@@ -33,7 +36,7 @@ use serde_json::{Map, Value, json};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     future::Future,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 use tokio::{task::JoinSet, time::Instant};
@@ -282,15 +285,10 @@ where
 /// authority gone while it waited, ends the read as it ends a native one. An attempt that
 /// follows one Cortex was `unavailable` to starts no sooner than a pause from now: a cooldown
 /// that long is the whole wait, and one that begins during the pause is waited out as well.
-async fn cooled(
-    throttle: &Throttle,
-    budget: &Mutex<RetryBudget>,
-    check: &Check,
-    unavailable: bool,
-) -> Result<()> {
+async fn cooled(throttle: &Throttle, check: &Authority, unavailable: bool) -> Result<()> {
     let paused = Instant::now() + RETRY_PAUSE;
     loop {
-        while throttle.wait(budget).await.map_err(ended)? {}
+        while throttle.wait().await.map_err(ended)? {}
         if !unavailable || Instant::now() >= paused {
             break;
         }
@@ -318,7 +316,7 @@ struct Signing<'a, 'b, F> {
     /// The account's gate as this read meets it, and the read's authority, asked again as
     /// each download is admitted.
     throttle: &'a Arc<Throttle>,
-    check: &'a Check,
+    check: &'a Authority,
     attempt: usize,
     /// Whether Cortex was unavailable or the account cooling: the next attempt waits first.
     throttled: bool,
@@ -407,7 +405,6 @@ impl Tab<'_> {
         let referer: Arc<str> = format!("{}{}", self.origin, scope.list_path()).into();
         let (metrics, check) = (context.metrics, context.check);
         let throttle = Arc::new(Throttle::of(self.origin, &scope.provider));
-        let budget = RetryBudget::whole();
         let mut throttled = false;
         for attempt in 1..=ATTEMPTS {
             let pending: Vec<Read> = day
@@ -423,7 +420,7 @@ impl Tab<'_> {
             if attempt > 1 {
                 metrics.detail("routes_signed_retried");
             }
-            cooled(&throttle, &budget, check, throttled).await?;
+            cooled(&throttle, check, throttled).await?;
             let mut signing = Signing {
                 day: &day,
                 read: &mut read,
