@@ -29,6 +29,16 @@ use std::{
 };
 use tokio::time::{Instant, sleep};
 
+/// One employee's timecard for one pay period, as a job reads it.
+pub(crate) struct Card<'a> {
+    pub(crate) origin: &'a str,
+    pub(crate) employee: &'a Value,
+    pub(crate) period: &'a Value,
+    /// Its place in the roster from 1, which its page's metrics go by; 0 when read alone.
+    pub(crate) ordinal: usize,
+    pub(crate) metrics: &'a Recorder,
+}
+
 pub(super) struct Queue<'a, F> {
     pub(super) employees: &'a [Value],
     pub(super) todo: Vec<usize>,
@@ -47,6 +57,20 @@ where
     F: FnMut(i64, String) -> Fut,
     Fut: Future<Output = Result<()>>,
 {
+    /// A lane in each open tab. Both finish even when one fails.
+    pub(super) async fn tabs(
+        &self,
+        first: Reader<'_>,
+        second: Option<Reader<'_>>,
+    ) -> Vec<Result<BTreeMap<String, Vec<Value>>>> {
+        let (first, second) = tokio::join!(self.lane(first), async {
+            match second {
+                Some(reader) => self.lane(reader).await,
+                None => Ok(BTreeMap::new()),
+            }
+        });
+        vec![first, second]
+    }
     pub(super) async fn lane(&self, reader: Reader<'_>) -> Result<BTreeMap<String, Vec<Value>>> {
         let result = self.read_queue(reader).await;
         if result.is_err() {
@@ -64,36 +88,17 @@ where
                 break;
             };
             let employee = &self.employees[index];
-            let (origin, period, metrics) = (self.origin, self.period, self.metrics);
+            let card = Card {
+                origin: self.origin,
+                employee,
+                period: self.period,
+                ordinal: index + 1,
+                metrics: self.metrics,
+            };
             let records = match &mut reader {
-                Reader::Tab(page) => {
-                    read_timecard(
-                        page,
-                        origin,
-                        employee,
-                        period,
-                        metrics,
-                        index + 1,
-                        &self.direct,
-                    )
-                    .await?
-                }
-                Reader::Proving(page, http, proof) => {
-                    prove(
-                        page,
-                        http,
-                        proof,
-                        origin,
-                        employee,
-                        period,
-                        metrics,
-                        index + 1,
-                    )
-                    .await?
-                }
-                Reader::Http(http) => {
-                    read_http(http, origin, employee, period, metrics, Some(index + 1)).await?
-                }
+                Reader::Tab(page) => read_timecard(page, &card, &self.direct).await?,
+                Reader::Proving(page, http, proof) => prove(page, http, proof, &card).await?,
+                Reader::Http(http) => read_http(http, &card, false).await?,
             };
             if let Some(checkpoint) = self.checkpoint {
                 checkpoint
@@ -127,21 +132,18 @@ pub(super) enum Reader<'r> {
     Http(&'r Http),
 }
 
-/// One timecard asked for over HTTP and extracted here. With an `ordinal` it supplies
-/// published data; without one it only checks another read, at the verification
-/// address. An answer naming another employee fails as a rendered read would; anything
-/// else unreadable sends the job to its retry, which reads through the browser.
+/// One timecard asked for over HTTP and extracted here. It supplies published data; a
+/// verification only checks another read, at the verification address. An answer naming
+/// another employee fails as a rendered read would; anything else unreadable sends the job
+/// to its retry, which reads through the browser.
 pub(crate) async fn read_http(
     http: &Http,
-    origin: &str,
-    employee: &Value,
-    period: &Value,
-    metrics: &Recorder,
-    ordinal: Option<usize>,
+    card: &Card<'_>,
+    verification: bool,
 ) -> Result<Vec<Value>> {
-    let source = answer_url(origin, employee, period, ordinal.is_none());
-    if let Some(ordinal) = ordinal {
-        metrics.page_start(ordinal, 1);
+    let metrics = card.metrics;
+    if !verification {
+        metrics.page_start(card.ordinal, 1);
     }
     let unreadable = |label: &str| {
         metrics.detail(label);
@@ -150,9 +152,9 @@ pub(crate) async fn read_http(
     let result = async {
         let answer = http
             .json_text(
-                &source,
+                &answer_url(card, verification),
                 &[("X-Requested-With".into(), "XMLHttpRequest".into())],
-                &source_url(origin, employee, period),
+                &source_url(card.origin, card.employee, card.period),
                 ANSWER_LIMIT,
             )
             .await
@@ -160,19 +162,17 @@ pub(crate) async fn read_http(
                 Refusal::Unavailable => Error::new("provider_unavailable", 502),
                 Refusal::Unreadable(label) => unreadable(label),
             })?;
-        if let Some(ordinal) = ordinal {
-            metrics.page_stage(ordinal, "extraction");
+        if !verification {
+            metrics.page_stage(card.ordinal, "extraction");
         }
-        cards(answer, employee, period)
-            .await
-            .map_err(|reason| match reason {
-                extract::Unreadable::WrongEmployee => Error::new("timecard_extraction_failed", 502),
-                extract::Unreadable::Invalid(label) => unreadable(label),
-            })
+        records(answer, card).await.map_err(|reason| match reason {
+            extract::Unreadable::WrongEmployee => Error::new("timecard_extraction_failed", 502),
+            extract::Unreadable::Invalid(label) => unreadable(label),
+        })
     }
     .await;
-    if let Some(ordinal) = ordinal {
-        metrics.page_finish(ordinal, result.as_ref().err().map(|e| e.code.as_str()));
+    if !verification {
+        metrics.page_finish(card.ordinal, result.as_ref().err().map(|e| e.code.as_str()));
         if result.is_ok() {
             metrics.direct();
         }
@@ -180,14 +180,13 @@ pub(crate) async fn read_http(
     result
 }
 
-/// The cards in Paycom's answer for one employee, read off the threads serving requests.
-async fn cards(
+/// The records in Paycom's answer for one card, read off the threads serving requests.
+async fn records(
     answer: String,
-    employee: &Value,
-    period: &Value,
+    card: &Card<'_>,
 ) -> std::result::Result<Vec<Value>, extract::Unreadable> {
-    let code = s(employee, "code").to_owned();
-    let period = period.clone();
+    let code = s(card.employee, "code").to_owned();
+    let period = card.period.clone();
     tokio::task::spawn_blocking(move || {
         let source = extract::Source {
             employee: &code,
@@ -208,19 +207,16 @@ async fn cards(
 
 pub(super) async fn read_timecard(
     page: &mut Page,
-    origin: &str,
-    employee: &Value,
-    period: &Value,
-    metrics: &Recorder,
-    ordinal: usize,
+    card: &Card<'_>,
     direct: &Direct,
 ) -> Result<Vec<Value>> {
+    let (ordinal, metrics) = (card.ordinal, card.metrics);
     // The answer the page asks for already holds the whole timecard, so once this job
     // has proven that, ask for it without rendering. Anything an answer cannot fully
     // validate still falls through to a rendered read.
     if direct.enabled() {
         metrics.page_start(ordinal, 1);
-        match read_response(page, origin, employee, period, false).await {
+        match read_response(page, card, false).await {
             Ok(Some(records)) => {
                 metrics.page_stage(ordinal, "extraction");
                 metrics.direct();
@@ -228,12 +224,11 @@ pub(super) async fn read_timecard(
                 if !direct.sample.contains(&ordinal) {
                     return Ok(records);
                 }
-                let rendered =
-                    read_rendered(page, origin, employee, period, metrics, ordinal, true).await?;
+                let rendered = read_rendered(page, card, true).await?;
                 // A punch can land between the two reads; only a response that
                 // still disagrees with the rendered page is a provider mismatch.
                 let agrees = rendered == records
-                    || read_response(page, origin, employee, period, true)
+                    || read_response(page, card, true)
                         .await?
                         .is_some_and(|again| again == rendered);
                 ensure(agrees, "provider_response_mismatch", 502)?;
@@ -247,10 +242,8 @@ pub(super) async fn read_timecard(
             }
         }
     }
-    let records = read_rendered(page, origin, employee, period, metrics, ordinal, false).await?;
-    direct
-        .verify(page, origin, employee, period, &records)
-        .await?;
+    let records = read_rendered(page, card, false).await?;
+    direct.verify(page, card, &records).await?;
     Ok(records)
 }
 
@@ -258,25 +251,13 @@ pub(super) async fn read_timecard(
 /// employee that already counts as completed, so only its failures are recorded.
 pub(crate) async fn read_rendered(
     page: &mut Page,
-    origin: &str,
-    employee: &Value,
-    period: &Value,
-    metrics: &Recorder,
-    ordinal: usize,
+    card: &Card<'_>,
     verification: bool,
 ) -> Result<Vec<Value>> {
+    let (ordinal, metrics) = (card.ordinal, card.metrics);
     for attempt in 1..=2 {
         metrics.page_start(ordinal, attempt);
-        let result = read_once(
-            page,
-            origin,
-            employee,
-            period,
-            metrics,
-            ordinal,
-            verification,
-        )
-        .await;
+        let result = read_once(page, card, verification).await;
         if verification && result.is_ok() {
             metrics.page_cancel(ordinal);
         } else {
@@ -320,19 +301,23 @@ fn marked(address: &str, verification: bool) -> String {
 }
 
 /// The timecard page as a rendered read opens it.
-fn timecard_url(origin: &str, employee: &Value, period: &Value, verification: bool) -> String {
-    marked(&source_url(origin, employee, period), verification)
+fn timecard_url(card: &Card<'_>, verification: bool) -> String {
+    marked(
+        &source_url(card.origin, card.employee, card.period),
+        verification,
+    )
 }
 
 /// The timecard alone, as its page asks for it once it has loaded: the page itself comes
 /// without one.
-fn answer_url(origin: &str, employee: &Value, period: &Value, verification: bool) -> String {
+fn answer_url(card: &Card<'_>, verification: bool) -> String {
     marked(
         &format!(
-            "{origin}/v4/cl/web.php/timecard/punch/generateTimeCard?eeCode={}&perioddates={}\
+            "{}/v4/cl/web.php/timecard/punch/generateTimeCard?eeCode={}&perioddates={}\
              &switchedPeriods=true",
-            s(employee, "code"),
-            s(period, "key")
+            card.origin,
+            s(card.employee, "code"),
+            s(card.period, "key")
         ),
         verification,
     )
@@ -346,14 +331,14 @@ const ANSWER_LIMIT: usize = 2 * 1024 * 1024;
 /// stop the job.
 pub(super) async fn read_response(
     page: &Page,
-    origin: &str,
-    employee: &Value,
-    period: &Value,
+    card: &Card<'_>,
     verification: bool,
 ) -> Result<Option<Vec<Value>>> {
-    let source = answer_url(origin, employee, period, verification);
+    let source = answer_url(card, verification);
     let frame = page.frame().await?;
-    if !s(&frame, "url").starts_with(&format!("{origin}/")) || !page.trusted(s(&frame, "url")) {
+    if !s(&frame, "url").starts_with(&format!("{}/", card.origin))
+        || !page.trusted(s(&frame, "url"))
+    {
         return Ok(None);
     }
     let started = page
@@ -387,27 +372,55 @@ pub(super) async fn read_response(
     let _ = page.evaluate("delete globalThis.dispatchTimecard").await;
     ensure(outcome["unavailable"] != true, "provider_unavailable", 502)?;
     match outcome["answer"].as_str() {
-        Some(answer) => Ok(cards(answer.to_owned(), employee, period).await.ok()),
+        Some(answer) => Ok(records(answer.to_owned(), card).await.ok()),
         None => Ok(None),
+    }
+}
+
+/// What a page has shown across polls while it settles.
+#[derive(Default)]
+pub(super) struct Settling {
+    /// The valid records it last read as, and since when.
+    candidate: Option<(Vec<Value>, Instant)>,
+    /// Since when it has had nothing left to load and no table.
+    missing_since: Option<Instant>,
+}
+impl Settling {
+    /// `records`, once the page has read as them for long enough to trust.
+    pub(super) fn stable(&mut self, records: Vec<Value>) -> Option<Vec<Value>> {
+        match &self.candidate {
+            Some((previous, since)) if *previous == records => {
+                (since.elapsed() >= Duration::from_millis(750)).then_some(records)
+            }
+            _ => {
+                self.candidate = Some((records, Instant::now()));
+                None
+            }
+        }
+    }
+    /// The page has no table and nothing left to load: a failure once that has lasted.
+    pub(super) fn missing(&mut self) -> Result<()> {
+        let since = self.missing_since.get_or_insert_with(Instant::now);
+        ensure(
+            since.elapsed() < Duration::from_secs(3),
+            "provider_content_missing",
+            502,
+        )
     }
 }
 
 pub(super) async fn read_once(
     page: &Page,
-    origin: &str,
-    employee: &Value,
-    period: &Value,
-    metrics: &Recorder,
-    ordinal: usize,
+    card: &Card<'_>,
     verification: bool,
 ) -> Result<Vec<Value>> {
-    let source = timecard_url(origin, employee, period, verification);
+    let (ordinal, metrics) = (card.ordinal, card.metrics);
+    let source = timecard_url(card, verification);
     page.monitor_loading().await?;
     let previous_loader = page.start_navigation(&source).await?;
     let started = Instant::now();
     let mut content_started = None;
-    let mut missing_since = None;
-    let mut candidate: Option<(Vec<Value>, Instant)> = None;
+    let mut settling = Settling::default();
     loop {
         page_deadline(started, content_started, Instant::now())?;
         let frame = page.navigation(&previous_loader).await?;
@@ -446,30 +459,25 @@ pub(super) async fn read_once(
                     if value["parsed"] == true && value["present"] == true && quiet {
                         // Validate the actual data, then require it to remain stable
                         // across polls. Images/fonts do not hold up a valid timecard.
-                        match super::extract(page, employee, period, &source).await {
+                        match super::extract(page, card, &source).await {
                             Ok(records) => {
-                                if let Some((previous, since)) = &candidate
-                                    && *previous == records && since.elapsed() >= Duration::from_millis(750) {
+                                if let Some(records) = settling.stable(records) {
                                     metrics.page_stage(ordinal, "extraction");
                                     if value["complete"] != true { metrics.early_ready(); }
                                     return Ok(records);
                                 }
-                                if candidate.as_ref().is_none_or(|(previous,_)| *previous != records) {
-                                    candidate = Some((records, Instant::now()));
-                                }
                             }
                             Err(error) if value["complete"] == true => return Err(error),
-                            Err(error) if error.is_any(UNSETTLED_PAGE) => {candidate=None;}
+                            Err(error) if error.is_any(UNSETTLED_PAGE) => {settling.candidate = None;}
                             Err(error) => return Err(error),
                         }
-                    } else { candidate = None; }
+                    } else { settling.candidate = None; }
                     // A script may bring the table once the page has loaded: only a page with
                     // nothing left to load is missing it.
                     if value["complete"] == true && value["present"] != true
                         && loading["pending"].as_u64().unwrap_or(0) == 0 {
-                        let missing = missing_since.get_or_insert_with(Instant::now);
-                        ensure(missing.elapsed() < Duration::from_secs(3), "provider_content_missing", 502)?;
-                    } else { missing_since = None; }
+                        settling.missing()?;
+                    } else { settling.missing_since = None; }
                 }
                 Err(error) if error.is(dispatch_core::Code::BrowserNavigationPending) => (),
                 Err(error) => return Err(error),
@@ -478,5 +486,5 @@ pub(super) async fn read_once(
         sleep(Duration::from_millis(200)).await;
     }
     metrics.page_stage(ordinal, "extraction");
-    super::extract(page, employee, period, &source).await
+    super::extract(page, card, &source).await
 }

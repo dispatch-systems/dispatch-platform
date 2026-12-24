@@ -93,7 +93,14 @@ async fn read_here(
     period: &Value,
 ) -> std::result::Result<Vec<Value>, String> {
     let metrics = Recorder::new(&json!({}));
-    collection::read_http(http, origin, employee, period, &metrics, None)
+    let card = collection::Card {
+        origin,
+        employee,
+        period,
+        ordinal: 0,
+        metrics: &metrics,
+    };
+    collection::read_http(http, &card, true)
         .await
         .map_err(|error| metrics.snapshot().detail.unwrap_or(error.code))
 }
@@ -130,11 +137,13 @@ async fn http_extraction_parity() -> Result<()> {
             let mut here = read_here(&http, &driver.origin, employee, &roster.period).await;
             let rendered = collection::read_rendered(
                 &mut driver.page,
-                &driver.origin,
-                employee,
-                &roster.period,
-                &metrics,
-                index + 1,
+                &collection::Card {
+                    origin: &driver.origin,
+                    employee,
+                    period: &roster.period,
+                    ordinal: index + 1,
+                    metrics: &metrics,
+                },
                 false,
             )
             .await?;
