@@ -9,7 +9,7 @@ use super::{Dataset, DatasetCapture, MAX_ROWS, Read};
 use crate as cortex;
 use crate::{
     connection::{
-        Driver,
+        self, Driver,
         gate::{self, Turn},
     },
     discovery::{CollectionRequest, Scope, known},
@@ -26,7 +26,6 @@ use dispatch_core::{
     db::{now, s},
     ensure,
     foundation::validate::token,
-    manifest::registry,
 };
 use serde_json::{Value, json};
 use std::{
@@ -343,17 +342,7 @@ impl Driver {
         expected_dsp: &str,
         run: &Run<'_>,
     ) -> Result<Option<Api>> {
-        let (job, at) = (run.job.to_owned(), scope.station.clone());
-        let saved = run
-            .state
-            .read(move |db| {
-                let dsp = db.job_row(&job, None)?.dsp_id;
-                let question = json!({"station":at});
-                registry()
-                    .keeper(db.job_row(&job, None)?.kind.as_str())
-                    .kept(db, &dsp, &question)
-            })
-            .await?;
+        let saved = connection::kept(run, json!({"station": scope.station})).await?;
         let saved: Option<(String, String)> = serde_json::from_value(saved)?;
         Ok(saved.and_then(|(url, company_id)| {
             let (base, dsp, named) = data_request(&url, &self.origin).ok()?;

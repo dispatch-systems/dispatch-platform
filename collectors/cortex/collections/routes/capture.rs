@@ -70,12 +70,13 @@ impl Request {
         value.get("collection") == Some(&json!("routes"))
     }
     pub fn parse(value: &Value) -> Result<Option<Self>> {
-        if !Self::is(value) {
-            return Ok(None);
-        }
+        Self::is(value).then(|| Self::read(value)).transpose()
+    }
+    /// The routes request `value` is.
+    pub(crate) fn read(value: &Value) -> Result<Self> {
         let request: Self = dispatch_core::foundation::wire::request(value)?;
         request.validate()?;
-        Ok(Some(request))
+        Ok(request)
     }
     pub fn validate(&self) -> Result<()> {
         self.discovery().scope("discovery", "discovery")?;

@@ -31,13 +31,11 @@ impl Request {
     pub fn is(value: &Value) -> bool {
         value["collection"] == "daily_performance"
     }
-    pub fn parse(value: &Value) -> Result<Option<Self>> {
-        if !Self::is(value) {
-            return Ok(None);
-        }
+    /// The daily performance request `value` is.
+    pub(crate) fn read(value: &Value) -> Result<Self> {
         let request: Self = dispatch_core::foundation::wire::request(value)?;
         request.validate()?;
-        Ok(Some(request))
+        Ok(request)
     }
     /// The newest day the collection reads, which discovery resolves the station on.
     fn last(&self) -> &str {

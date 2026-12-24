@@ -38,13 +38,11 @@ impl Request {
             Some("associates")
         )
     }
-    pub fn parse(value: &Value) -> Result<Option<Self>> {
-        if !Self::is(value) {
-            return Ok(None);
-        }
+    /// The associates request `value` is.
+    pub(crate) fn read(value: &Value) -> Result<Self> {
         let request: Self = dispatch_core::foundation::wire::request(value)?;
         request.validate()?;
-        Ok(Some(request))
+        Ok(request)
     }
     pub fn validate(&self) -> Result<()> {
         ensure(token(&self.dsp_abbreviation, 32), "invalid_input", 400)

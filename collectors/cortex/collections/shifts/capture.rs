@@ -46,13 +46,11 @@ impl Request {
             Some("shifts")
         )
     }
-    pub fn parse(value: &Value) -> Result<Option<Self>> {
-        if !Self::is(value) {
-            return Ok(None);
-        }
+    /// The shifts request `value` is.
+    pub(crate) fn read(value: &Value) -> Result<Self> {
         let request: Self = dispatch_core::foundation::wire::request(value)?;
         request.validate()?;
-        Ok(Some(request))
+        Ok(request)
     }
     /// What discovery resolves the station's service area from.
     pub fn scope_request(&self) -> CollectionRequest {
