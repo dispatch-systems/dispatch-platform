@@ -93,6 +93,12 @@ pub async fn link(
         409,
     )?;
     let seen = joined(&Bot::new(state, &dsp, team), channel).await?;
+    // Checked before a folder is made, so a link refused leaves none behind, and again as the
+    // link is saved.
+    let (asked, at, of_channel) = (c.clone(), team.to_owned(), seen.id.clone());
+    state
+        .read(move |db| linkable(db, of, &asked, access, &at, &of_channel).map(drop))
+        .await?;
     let folder = folder_for(state, files, c, folder, &seen.name).await?;
     let link = Link {
         team: team.to_owned(),
@@ -107,13 +113,27 @@ pub async fn link(
     let asked = c.clone();
     state
         .run(move |db| {
-            let c = access.revalidate(db, &asked)?;
-            let linked = db.slack_channel_link(&c.dsp.id, of, &link.team, &link.channel)?;
-            ensure(linked.is_none(), "slack_channel_linked", 409)?;
+            let c = linkable(db, of, &asked, access, &link.team, &link.channel)?;
             db.save_slack_channel_link(&c.dsp.id, of, &link)?;
             record(db, &c, of.linked, &link)
         })
         .await
+}
+
+/// The member `asked`, checked again, while they may still link the channel `channel` and it
+/// isn't linked.
+fn linkable(
+    db: &Store,
+    of: &'static Linking,
+    asked: &Context,
+    access: Dsp,
+    team: &str,
+    channel: &str,
+) -> Result<Context> {
+    let c = access.revalidate(db, asked)?;
+    let linked = db.slack_channel_link(&c.dsp.id, of, team, channel)?;
+    ensure(linked.is_none(), "slack_channel_linked", 409)?;
+    Ok(c)
 }
 
 /// Chooses the linked channel `channel` the folder `folder`, from now on.

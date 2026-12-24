@@ -130,6 +130,8 @@ pub fn heard(dsp: &str) -> Vec<(String, String)> {
 pub type KeptFile = (String, String, String, usize, Author);
 /// Where the stand-in keeps files, in every test.
 static KEPT: Mutex<Vec<KeptFile>> = Mutex::new(Vec::new());
+/// The folders the stand-in made, in every test: each one's DSP and name.
+static MADE: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 /// The DSPs whose files the stand-in can't keep for now.
 static UNREADY: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// The DSPs the stand-in disables once it keeps a file of theirs.
@@ -199,10 +201,12 @@ impl Files for Keeping {
     fn create_folder<'a>(
         &'a self,
         _: &'a Arc<State>,
-        _: &'a str,
+        dsp: &'a str,
         folder: NewFolder<'a>,
     ) -> Answer<'a, Folder> {
         Box::pin(async move {
+            let made = (dsp.to_owned(), folder.name.to_owned());
+            MADE.lock().unwrap().push(made);
             Ok(Folder {
                 id: format!("folder-{}", folder.name),
                 name: folder.name.to_owned(),
@@ -347,6 +351,15 @@ pub fn kept(dsp: &str) -> Vec<KeptFile> {
         .cloned()
         .collect()
 }
+/// The names of the folders the stand-in made for the DSP `dsp`.
+pub fn made(dsp: &str) -> Vec<String> {
+    MADE.lock()
+        .unwrap()
+        .iter()
+        .filter(|(at, _)| at == dsp)
+        .map(|(_, name)| name.clone())
+        .collect()
+}
 /// Has the stand-in disable the DSP once it keeps the next file of theirs, as the platform
 /// owner disabling it while its files are saved.
 pub fn disable_on_save(dsp: &str) {
@@ -373,6 +386,7 @@ pub fn seeded() -> (impl Drop, Store) {
     install();
     let turn = SEEDED.lock().unwrap_or_else(PoisonError::into_inner);
     KEPT.lock().unwrap().clear();
+    MADE.lock().unwrap().clear();
     PAGES.lock().unwrap().clear();
     UNREADY.lock().unwrap().clear();
     DISABLING.lock().unwrap().clear();

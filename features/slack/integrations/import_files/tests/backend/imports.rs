@@ -1,11 +1,16 @@
 //! Import Files, against fixture mode's Slack and a stand-in for where the DSP keeps its files: a
 //! file shared in a linked channel, since it was linked, is saved once, to its folder, as the
 //! member who posted it; one elsewhere, from before, too large or not hosted by Slack isn't;
-//! what can't be saved yet waits, as do those of a DSP disabled meanwhile; and the hourly
-//! catch-up finds what Slack didn't tell of.
+//! what can't be saved yet waits, as do those of a DSP disabled meanwhile; the hourly catch-up
+//! finds what Slack didn't tell of; and a link refused makes no folder.
+use crate::api::routes::SETTINGS;
 use crate::backend::{
     app,
-    channel_links::storage::{Link, LinkStore},
+    channel_links::{
+        self,
+        storage::{Link, LinkStore},
+    },
+    fixture,
     slack::Tokens,
     storage::{
         integrations::IntegrationStore,
@@ -18,7 +23,14 @@ use crate::integrations::import_files::{
     ID, LINKING, catch_up,
     storage::{ImportStore, Status},
 };
-use dispatch_core::{State, db::now, manifest::integrations::Heard, testing};
+use dispatch_core::{
+    Code, State,
+    accounts::{SessionLifetime, SignIn},
+    db::{Store, now},
+    foundation::config::Site,
+    manifest::integrations::Heard,
+    testing,
+};
 use dispatch_documents_contract::Author;
 use serde_json::json;
 use std::sync::Arc;
@@ -26,6 +38,8 @@ use std::sync::Arc;
 const TEAM: &str = "T0FIXTURE1";
 const PHOTOS: &str = "C0FIXPHOTOS";
 const DISPATCH: &str = "C0FIXDISPATCH";
+/// The channel Dispatch is in from the start.
+const GENERAL: &str = "C0FIXGENERAL";
 
 /// The development seed's Northline Logistics, its workspace `TEAM` connected with Import Files
 /// on, `#photos` linked to the folder `photos`, and the workspace's member who posts the van's
@@ -291,4 +305,56 @@ async fn a_removed_workspace_takes_its_linked_channels_and_files_with_it() {
         .await
         .unwrap();
     assert!(links.is_empty());
+}
+
+// Someone who may no longer manage Slack once it answers about the channel is refused before a
+// folder is made for it, so none is left behind.
+#[tokio::test]
+async fn a_member_who_loses_slack_settings_while_slack_answers_makes_no_folder() {
+    let (_root, state, dsp, _) = importing().await;
+    let tokens = Tokens {
+        access: format!("fixture-access:{TEAM}:demoted-while-linking"),
+        refresh: None,
+        expires_at: Some(now() + 3_600_000),
+    };
+    let (at, kept_tokens) = (dsp.clone(), tokens.clone());
+    state
+        .run(move |db| {
+            testing::owner_of(db, &at, "casey@example.test", "Casey")?;
+            testing::owner_of(db, &at, "robin@example.test", "Robin")?;
+            db.save_slack_tokens(&at, TEAM, &kept_tokens)
+        })
+        .await
+        .unwrap();
+    let site = Site::Dsp("nll".into());
+    let sign_in = SignIn {
+        email: "robin@example.test".into(),
+        password: "test-password-long".into(),
+        ..Default::default()
+    };
+    let signed = state
+        .login(sign_in, SessionLifetime::Standard, site.clone())
+        .await
+        .unwrap();
+    let at = dsp.clone();
+    let robin = state
+        .read(move |db| db.context(&db.authenticate(&signed.session, &site)?, &at, SETTINGS.0))
+        .await
+        .unwrap();
+    // Robin takes Jordan's role, which holds no permission, before Slack answers.
+    let (config, key, asked) = (state.config.clone(), state.key.clone(), robin.clone());
+    fixture::on_call(&tokens.access, move || {
+        let db = Store::open(config, key).unwrap();
+        let members = db.members(&asked.dsp.id).unwrap();
+        let of = |email: &str| members.iter().find(|m| m.email == email).unwrap();
+        let role = of("member@dispatch.test").role_id.as_deref();
+        db.set_role(&asked, &of("robin@example.test").id, role)
+            .unwrap();
+    });
+
+    let refused = channel_links::link(&state, &LINKING, &robin, SETTINGS, TEAM, GENERAL, None)
+        .await
+        .unwrap_err();
+    assert!(refused.is(Code::PermissionDenied));
+    assert_eq!(support::made(&dsp), Vec::<String>::new());
 }
