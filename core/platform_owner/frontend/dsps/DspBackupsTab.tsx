@@ -53,29 +53,32 @@ export function DspBackupsTab({ dsp }: { dsp: DspSummary }) {
   // takes shows without a reload.
   useEffect(() => setPoll(busy ? 3000 : 60_000), [busy]);
   if (!data) return <ErrorBox message={error} />;
-  return <Backups key={dsp.id} dsp={dsp} backups={data} refresh={refresh} error={error} />;
+  return <Backups key={dsp.id} dsp={dsp} read={data} refresh={refresh} error={error} />;
 }
 
 function Backups({
   dsp,
-  backups,
+  read,
   refresh,
   error: readError,
 }: {
   dsp: DspSummary;
-  backups: DspBackups;
+  read: DspBackups;
   refresh: () => void;
   error: string;
 }) {
+  // What a save answered, shown until the backups are read again.
+  const [saved, setSaved] = useState<DspBackups>();
+  useEffect(() => setSaved(undefined), [read]);
+  const backups = saved ?? read;
   const zone = backups.timezone;
   const edits = useScheduleEdits({
     read: backups,
-    // It counts up with each save.
-    newer: (read, held) => read > held,
     draftsOf,
     finished,
     save: async (rules, revision) => {
       const answer = await saveBackupRules(dsp.id, rules, revision);
+      setSaved(answer);
       refresh();
       return answer;
     },
@@ -90,9 +93,9 @@ function Backups({
   // is read again once they are done.
   const [turned, setTurned] = useState<{ on: boolean; read?: DspBackups }>();
   const wanted = useRef<boolean>(undefined);
-  const current = useRef(backups);
-  current.current = backups;
-  const on = turned && (!turned.read || turned.read === backups) ? turned.on : backups.enabled;
+  const current = useRef(read);
+  current.current = read;
+  const on = turned && (!turned.read || turned.read === read) ? turned.on : backups.enabled;
   function turn(enabled: boolean) {
     setTurned({ on: enabled });
     const under = wanted.current !== undefined;

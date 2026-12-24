@@ -250,6 +250,7 @@ test('a DSP’s backup schedule stays as it was saved until it is read again', a
   await reading;
   await expect(summit.getByRole('button', { name: 'Saving…' })).toHaveCount(0);
   await expect(summit.getByText('Every day at 4:20 AM')).toBeVisible();
+  await expect(summit.locator('.backups-runs').getByText('Tomorrow, 4:20 AM')).toBeVisible();
   const landed = page.waitForResponse(read);
   land();
   await landed;

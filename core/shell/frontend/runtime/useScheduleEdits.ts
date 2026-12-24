@@ -17,7 +17,6 @@ const same = (a: { key: string }[], b: { key: string }[]) => {
 /** The edits of the schedule `read`, and asking about them before its page moves on. */
 export function useScheduleEdits<Kept, Rule, Draft extends { key: string }, Revision>({
   read,
-  newer,
   draftsOf,
   finished,
   save,
@@ -25,15 +24,16 @@ export function useScheduleEdits<Kept, Rule, Draft extends { key: string }, Revi
   refresh,
   sentence,
 }: {
-  /** The schedule as last read. */
+  /** The schedule as last read, or as a change since then answered it. */
   read: Schedule<Kept, Revision>;
-  /** Whether what is read is newer than what the edits are made against, by their revisions. */
-  newer: (read: Revision, held: Revision) => boolean;
   /** The rules as they're edited, each by a key that lasts. */
   draftsOf: (rules: Kept[]) => Draft[];
   /** A rule as it's saved, if it's whole. */
   finished: (draft: Draft) => Rule | undefined;
-  /** Saves the rules against `revision`, answering the schedule as it is then. */
+  /**
+   * Saves the rules against `revision`, answering the schedule as it is then, which the page
+   * shows as `read` until it reads it again.
+   */
   save: (rules: Rule[], revision: Revision) => Promise<Schedule<Kept, Revision>>;
   /** The code of a save refused as another session changed the schedule first. */
   refusal: string;
@@ -82,9 +82,9 @@ export function useScheduleEdits<Kept, Rule, Draft extends { key: string }, Revi
     },
     { success: 'Schedule saved', inline: true },
   );
-  // A newer read replaces the rules unless they're being edited, an older one never.
+  // A schedule read afresh replaces the rules unless they're being edited.
   useEffect(() => {
-    if (dirty || !newer(read.revision, held.revision)) return;
+    if (dirty || read.revision === held.revision) return;
     hold(read);
     saving.clear();
   });

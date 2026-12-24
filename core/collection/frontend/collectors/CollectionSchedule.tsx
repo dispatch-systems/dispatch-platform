@@ -52,9 +52,6 @@ export function CollectionSchedule({
   const revision = useRef(collection.revision);
   const edits = useScheduleEdits({
     read: collection,
-    // It says only which schedule it is, not which is newer: a save drops any read still on its
-    // way, and its answer stands in for the one before.
-    newer: (read, held) => read !== held,
     draftsOf,
     finished,
     save: async (rules) => {
