@@ -53,6 +53,7 @@ const labels: Record<string, string> = {
   sign_in_locked: 'Too many wrong codes. Reset your password to sign in again.',
   browser_update_required: 'Dispatch was updated. Refresh the page and try again.',
   schedule_changed: 'This schedule changed in another session. Reload it before saving.',
+  backup_schedule_changed: 'This schedule changed in another session. Reload it before saving.',
   settings_changed_reload_before_saving:
     'These settings changed in another session and have been reloaded. Make your change again.',
   schedule_not_found: 'This schedule has no rules. Refresh and try again.',

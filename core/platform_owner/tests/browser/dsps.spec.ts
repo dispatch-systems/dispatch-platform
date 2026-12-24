@@ -200,7 +200,9 @@ test('unsaved edits of a DSP’s backup schedule are asked about, however its ta
     expect(passed.status, passed.body).toBe(200);
     await northline.getByRole('button', { name: 'All DSPs', exact: true }).click();
     await ask.getByRole('button', { name: 'Save changes' }).click();
-    await expect(refused).toBeVisible();
+    await expect(refused).toHaveText(
+      'This schedule changed in another session. Reload it before saving.',
+    );
     await expect(ask).toHaveCount(0);
     await northline.getByRole('button', { name: way, exact: true }).click();
     await expect(refused).toHaveCount(0);
