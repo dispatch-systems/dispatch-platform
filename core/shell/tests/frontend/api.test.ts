@@ -98,55 +98,45 @@ test("a request waiting on the person to confirm it's them goes again only in it
   const page = pageWindow(t);
   let prompts = 0;
   let sent = 0;
-  let refuse!: () => void;
-  t.mock.method(globalThis, 'fetch', () =>
-    sent++
-      ? Promise.resolve(Response.json({ ok: true }))
-      : new Promise<Response>((resolve) => {
-          refuse = () =>
-            resolve(Response.json({ error: 'reauthentication_required' }, { status: 403 }));
-        }),
-  );
-  const ask = () => {
+  let refused: () => void;
+  let prompted: () => void;
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (sent++) return Response.json({ ok: true });
+    refused();
+    return Response.json({ error: 'reauthentication_required' }, { status: 403 });
+  });
+  // Someone confirms it's them once the prompt is up.
+  page.addEventListener('dispatch-reauthenticate', () => {
+    prompts++;
+    setImmediate(() => {
+      prompted();
+      verified(true);
+    });
+  });
+  /** How a refused request ends when `credentials` become these before its refusal, or its prompt's answer. */
+  const ends = async (when: 'refused' | 'prompted', csrf: string, view: string) => {
     prompts = sent = 0;
+    const move = () => credentials(csrf, view);
+    [refused, prompted] = when === 'refused' ? [move, () => {}] : [() => {}, move];
     credentials('first-csrf', 'north.signed');
-    return api('/api/dsp/example', {});
+    const answer = await api('/api/dsp/example', {}).catch((error: ApiError) => error.code);
+    return { answer, prompts, sent };
   };
-  const prompted = () =>
-    new Promise<void>((resolve) =>
-      page.addEventListener('dispatch-reauthenticate', () => resolve(), { once: true }),
-    );
-  page.addEventListener('dispatch-reauthenticate', () => prompts++);
-
-  // Its DSP opened again meanwhile, as when a role changes, is the same DSP.
-  const confirmed = ask();
-  let prompt = prompted();
-  refuse();
-  await prompt;
-  credentials('first-csrf', 'north.signed-again');
-  verified(true);
-  assert.deepEqual(await confirmed, { ok: true });
-  assert.equal(sent, 2);
-
+  // Its DSP opened again, as for a changed role, is the same DSP.
+  for (const when of ['refused', 'prompted'] as const)
+    assert.deepEqual(await ends(when, 'first-csrf', 'north.signed-again'), {
+      answer: { ok: true },
+      prompts: 1,
+      sent: 2,
+    });
   for (const [csrf, view] of [
     ['first-csrf', 'south.signed'],
     ['second-csrf', 'north.signed'],
   ] as const) {
-    const left = ask();
-    prompt = prompted();
-    refuse();
-    await prompt;
-    credentials(csrf, view);
-    verified(true);
-    await assert.rejects(left, { code: 'reauthentication_required' });
-    assert.equal(sent, 1);
-
-    // Refused only once they had left, it asks whoever is there now for nothing.
-    const late = ask();
-    credentials(csrf, view);
-    refuse();
-    await assert.rejects(late, { code: 'reauthentication_required' });
-    assert.deepEqual({ prompts, sent }, { prompts: 0, sent: 1 });
+    const dropped = { answer: 'reauthentication_required', sent: 1 };
+    assert.deepEqual(await ends('prompted', csrf, view), { ...dropped, prompts: 1 });
+    // Whoever is there by then is asked for nothing.
+    assert.deepEqual(await ends('refused', csrf, view), { ...dropped, prompts: 0 });
   }
 });
 
