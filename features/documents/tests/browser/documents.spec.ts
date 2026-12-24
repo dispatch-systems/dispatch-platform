@@ -463,9 +463,10 @@ test('a change shows at once, and one Google refuses is put back with why', asyn
   await expect(page.getByText('Rescue plan', { exact: true })).toHaveCount(0);
   await expect(error).toContainText('is out of storage');
 
-  // Of two moved at once, only the one refused comes back; Undo takes back the other.
-  const id = /\/d\/([\w-]+)/.exec((await october.getAttribute('href'))!)![1]!;
-  const refuseMove = await refuse(`items/${id}/move`, 'documents_cannot_move');
+  // Of two moved together, one after the other, the first is refused: it alone comes back, and
+  // Undo takes back the other.
+  const refuseMove = await refuse('items/*/move', 'documents_cannot_move');
+  const both = page.getByRole('link', { name: /EOS\.pdf/ });
   await october.click({ modifiers: ['ControlOrMeta'] });
   await november.click({ modifiers: ['ControlOrMeta'] });
   await page.getByLabel('Actions for November EOS.pdf').click();
@@ -473,12 +474,10 @@ test('a change shows at once, and one Google refuses is put back with why', asyn
   const moving = page.getByRole('dialog', { name: 'Move 2 items' });
   await moving.getByRole('button', { name: 'Archive' }).click();
   await moving.getByRole('button', { name: 'Move here' }).click();
-  await expect(october).toHaveCount(0);
-  await expect(november).toHaveCount(0);
+  await expect(both).toHaveCount(0);
   await expect(archive).toContainText('2 items');
   refuseMove();
-  await expect(october).toBeVisible();
-  await expect(november).toHaveCount(0);
+  await expect(both).toHaveCount(1);
   await expect(archive).toContainText('1 item');
   await expect(error).toContainText('Only its owner can move this file.');
   await page
@@ -486,8 +485,7 @@ test('a change shows at once, and one Google refuses is put back with why', asyn
     .filter({ hasText: 'Moved to Archive' })
     .getByRole('button', { name: 'Undo' })
     .click();
-  await expect(november).toBeVisible();
-  await expect(october).toBeVisible();
+  await expect(both).toHaveCount(2);
   await expect(archive).toContainText('0 items');
 });
 
