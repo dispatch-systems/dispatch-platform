@@ -38,8 +38,9 @@ name. Don't report:
 - Preserve required copyright attribution and narrowly reviewed legacy compatibility
   identifiers. Do not broadly allowlist scanner findings or approve changed binary assets
   without reviewing their contents.
-- Never generate review approvals merely to silence findings; local identity hashes and review
-  manifests stay private.
+- Local exports also need an export audit: inspect screenshots and archive members, run OCR,
+  and bind asset approval to exact content hashes. Never generate review approvals merely to
+  silence findings; local identity hashes and review manifests stay private.
 
 ## `**/migrations/**`
 
