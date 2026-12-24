@@ -370,7 +370,7 @@ async fn answer_shape(client: &rest::Client, function: &str, path: &str) -> Resu
     let mut report = json!({"function":function,"status":answer.status,"bytes":answer.body.len(),
         "wrapper":shape(&parsed),"rows":rows.len(),"record":rows.first().map(shape)});
     if function == "punch_audit" {
-        rows = punches::audited(&rows).to_vec();
+        rows = punches::audited(&rows).unwrap_or_default().to_vec();
         report["punches"] = json!(rows.len());
         report["punch"] = json!(rows.first().map(shape));
         for field in ["punchdate", "rnd", "effective", "hours"] {
@@ -643,10 +643,13 @@ pub async fn compare_api_collection() -> Result<()> {
         entered.retain(|row| punches::entry(row).is_ok_and(|entry| entry == punches::HOURS));
         for field in ["punchtime", "effective"] {
             let count = audit.entry(field).or_default();
-            let made = made_at(punches::audited(&answer), field).and_then(|mut rows| {
-                rows.extend(entered.iter().cloned());
-                punches::cards(&rows, code, &period, &zone).ok()
-            });
+            let listed = punches::audited(&answer).ok();
+            let made = listed
+                .and_then(|listed| made_at(listed, field))
+                .and_then(|mut rows| {
+                    rows.extend(entered.iter().cloned());
+                    punches::cards(&rows, code, &period, &zone).ok()
+                });
             let Some(made) = made else {
                 *count.entry("employeesUnreadable").or_default() += 1;
                 continue;

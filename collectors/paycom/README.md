@@ -44,11 +44,11 @@ one error `No Content Found`; any other answer in a shape a collection can't pla
 read (`paycom_api_unreadable`) rather than becoming a wrong card.
 
 A client may have Paycom round punches, and its timecard then totals the rounded times, which the
-punch history doesn't give. The Punch Audit function gives both, `punchtime` as the punch was made
-and `effective` as it's totalled, so each collection asks it about twenty of those who punched and
-is refused (`paycom_punches_rounded`) when the two differ for more than one punch in ten: such a
-DSP signs in instead. No client that rounds has been tried, so its hours aren't worked out from
-`effective`; prove those with the probe first.
+punch history doesn't give. The Punch Audit function gives both, `punchtime` as the punch was
+made and `effective` as it's totalled, so each collection asks it about twenty of those who
+punched and is refused (`paycom_punches_rounded`) when the two differ for more than one punch in
+ten, and for more than one in all: such a DSP signs in instead. No client that rounds has been
+tried, so its hours aren't worked out from `effective`; prove those with the probe first.
 
 Paycom allows each client ten calls a second and so many a day, for each function; the client
 (`rest::Client`) keeps to eight. A throttled request holds back all of them for as long as

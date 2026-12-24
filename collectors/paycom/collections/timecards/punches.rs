@@ -101,26 +101,35 @@ fn deleted(row: &Value) -> bool {
 }
 
 /// The punches a punch audit lists as they stand now, beside those changed and deleted.
-pub(crate) fn audited(answer: &[Value]) -> &[Value] {
-    answer
-        .first()
-        .and_then(|record| record["active"].as_array())
-        .map_or(&[], Vec::as_slice)
+pub(crate) fn audited(answer: &[Value]) -> Result<&[Value]> {
+    match answer.first() {
+        None => Ok(&[]),
+        Some(record) => record["active"]
+            .as_array()
+            .map(Vec::as_slice)
+            .ok_or_else(unreadable),
+    }
 }
 
 /// Whether Paycom rounds the audited `punches`: it totals more than one in ten by another time
-/// (`effective`) than the one it was made at. Fewer are not a rule for all of them. Hours
-/// entered without a punch have no time there.
-pub(super) fn rounded<'a>(punches: impl Iterator<Item = &'a Value>) -> bool {
-    let (mut made, mut moved) = (0, 0);
-    for punch in punches {
-        let (at, counted) = (s(punch, "punchtime"), s(punch, "effective"));
-        if !at.is_empty() && !counted.is_empty() {
-            made += 1;
-            moved += usize::from(at != counted);
-        }
-    }
-    moved * 10 > made
+/// (`effective`) than the one it was made at, and more than one in all, which are no stray's.
+/// Unreadable when none was made at a time, or as many don't say what they're totalled by.
+/// Hours entered without a punch have no time there.
+pub(super) fn rounded(punches: &[&Value]) -> Result<bool> {
+    let made = punches
+        .iter()
+        .map(|punch| (s(punch, "punchtime"), s(punch, "effective")))
+        .filter(|(at, _)| !at.is_empty())
+        .collect::<Vec<_>>();
+    let many = |some: usize| some * 10 > made.len();
+    let unsaid = made.iter().filter(|(_, counted)| counted.is_empty());
+    let read = (punches.is_empty() || !made.is_empty()) && !many(unsaid.count());
+    ensure(read, codes::API_UNREADABLE.as_str(), 502)?;
+    let moved = made
+        .iter()
+        .filter(|(at, counted)| !counted.is_empty() && at != counted)
+        .count();
+    Ok(moved > 1 && many(moved))
 }
 
 fn pair(entered: Option<&Stamp>, left: Option<&Stamp>, zone: &TimeZone) -> Value {

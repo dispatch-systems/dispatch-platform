@@ -16,32 +16,33 @@ test("a DSP connected through Paycom's API is checked function by function, then
   const zone = 'America/Denver';
   const today = localDate(zone);
   const at = (clock: string) => `${today}T${clock}`;
+  const avery = {
+    code: 'A001',
+    phone: '555-010-0001',
+    email: 'avery.morgan@example.invalid',
+    name: 'Morgan, Avery',
+    department: 'Delivery',
+    station: 'DCK6',
+    position: 'Delivery associate',
+    punches: [
+      { at: at('08:00'), type: 'ID' },
+      { at: at('12:00'), type: 'OL' },
+      { at: at('12:30'), type: 'IL' },
+      { at: at('17:00'), type: 'OD' },
+    ],
+  };
   const api = await paycomApi({
     sid: 'SID123',
     token: 'synthetic-token',
     employees: [
-      {
-        code: 'A001',
-        phone: '555-010-0001',
-        email: 'avery.morgan@example.invalid',
-        name: 'Morgan, Avery',
-        department: 'Delivery',
-        station: 'DCK6',
-        position: 'Delivery associate',
-        punches: [
-          { at: at('08:00'), type: 'ID' },
-          { at: at('12:00'), type: 'OL' },
-          { at: at('12:30'), type: 'IL' },
-          { at: at('17:00'), type: 'OD' },
-        ],
-      },
+      avery,
       {
         code: 'A002',
         name: 'Ellis, Jordan',
         department: 'Delivery',
         station: 'DCK6',
         position: 'Delivery associate',
-        punches: [{ at: at('09:00'), type: 'ID' }],
+        punches: [{ at: at('09:10'), type: 'ID' }],
       },
       {
         code: 'A003',
@@ -198,7 +199,8 @@ test("a DSP connected through Paycom's API is checked function by function, then
   assert.deepEqual(await employees(), roster);
 
   // Once Paycom rounds the client's punches, its hours aren't those the punches make: nothing
-  // is published from them, and the hours already there stay.
+  // is published from them, a shift now an hour longer included, and the hours there stay.
+  avery.punches.at(-1)!.at = at('18:00');
   api.rounds = true;
   const rounded = await run('rounded');
   assert.deepEqual([rounded.status, rounded.error], ['failed', 'paycom_punches_rounded']);

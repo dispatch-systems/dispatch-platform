@@ -215,8 +215,12 @@ async fn unrounded(
             audits.push(audit?);
         }
     }
+    let mut listed = Vec::new();
+    for audit in &audits {
+        listed.extend(punches::audited(audit)?);
+    }
     ensure(
-        !punches::rounded(audits.iter().flat_map(|audit| punches::audited(audit))),
+        !punches::rounded(&listed)?,
         codes::PUNCHES_ROUNDED.as_str(),
         409,
     )
