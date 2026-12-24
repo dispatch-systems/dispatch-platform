@@ -29,8 +29,10 @@ left the platform's rows where they were. The platform's directory admits its ow
 
 A restore takes a backup from v0.0.29 or later, whose DSPs hold their own people, and refuses an
 older one as `backup_older_than_v0_0_29` before it writes anything
-(`core/server/backend/operations/backup.rs`). To open an older one, restore it with a release up
-to v0.0.73, start that release on it, which moves the people, and back it up again.
+(`core/server/backend/operations/backup.rs`). To open any backup from before v0.0.36, restore it
+with v0.0.38, start that release on it and back it up again. That start moves the people, and
+v0.0.38 is the last release to also carry over the preferences kept before Settings and import
+Weekly Scorecard's retired database (#995): a later one skips both and says nothing.
 
 So nothing reads these rows to sign anyone in or to restore, and they wait for a deletion of
 their own:
