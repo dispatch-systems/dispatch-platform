@@ -849,12 +849,29 @@ test.describe('on a phone', () => {
             requestAnimationFrame(() => requestAnimationFrame(() => done()));
           }),
       );
-    await page.setViewportSize({ width: 390, height: 420 });
+    await drawn();
+    // It can take its room in steps, the next as the page moves the conversation for the last.
+    const thread = casey.locator('.thread');
+    await thread.evaluate((element) =>
+      document.addEventListener('scroll', () => (element.style.maxHeight = '120px'), {
+        capture: true,
+        once: true,
+      }),
+    );
+    await page.setViewportSize({ width: 390, height: 520 });
+    await expect(thread).toHaveCSS('max-height', '120px');
     await expect(newest).toBeInViewport();
 
+    await thread.evaluate((element) => (element.style.maxHeight = ''));
     await page.setViewportSize({ width: 390, height: 844 });
-    await older.evaluate((element) => element.scrollIntoView());
     await drawn();
+    await older.evaluate(
+      (element) =>
+        new Promise((resolve) => {
+          element.closest('.thread')!.addEventListener('scroll', resolve, { once: true });
+          element.scrollIntoView();
+        }),
+    );
     await page.setViewportSize({ width: 390, height: 420 });
     await drawn();
     await expect(older).toBeInViewport({ ratio: 0.9 });

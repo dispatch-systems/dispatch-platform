@@ -124,6 +124,13 @@ export function ThreadFrame({
         element.scrollHeight - element.scrollTop - element.clientHeight < LATEST_PX,
     };
   }, [parts]);
+  // Resized since its place was noted, as by a phone's keyboard, the conversation isn't where the
+  // member had it until the observer below puts it back, later in the same frame.
+  const resized = useCallback(() => {
+    const element = scroller.current;
+    const was = before.current;
+    return element?.clientWidth !== was.width || element.clientHeight !== was.room;
+  }, []);
   const edges = useCallback(() => {
     const element = scroller.current;
     const current = state.current;
@@ -147,17 +154,13 @@ export function ThreadFrame({
     if (scheduled.current !== undefined) cancelAnimationFrame(scheduled.current);
     scheduled.current = requestAnimationFrame(() => {
       scheduled.current = undefined;
-      const element = scroller.current;
-      const was = before.current;
-      // Resized since, as by a phone's keyboard, the conversation isn't where the member had it until
-      // the observer below puts it back, later in this frame.
-      if (element?.clientWidth === was.width && element.clientHeight === was.room) capture();
+      if (!resized()) capture();
       if (!blocked()) {
         state.current.resume?.();
         edges();
       }
     });
-  }, [capture, blocked, edges]);
+  }, [resized, capture, blocked, edges]);
   const active = useCallback(
     (on: boolean) => {
       activity.current += on ? 1 : -1;
@@ -288,7 +291,7 @@ export function ThreadFrame({
       // Explicit latest must not override a subsequent user navigation.
       explicitLatest.current = false;
     }
-    capture();
+    if (delta || !resized()) capture();
     if (delta) {
       edges();
       wake();
