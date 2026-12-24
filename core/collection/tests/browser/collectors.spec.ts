@@ -14,9 +14,8 @@ test('a Collect now answered after its schedule was saved leaves the schedule as
     .getByRole('navigation', { name: 'Settings', exact: true })
     .getByRole('link', { name: 'Collectors', exact: true })
     .click();
-  const listed = page
-    .getByRole('navigation', { name: 'Collections', exact: true })
-    .getByRole('button', { name: /^Vans/ });
+  const collections = page.getByRole('navigation', { name: 'Collections', exact: true });
+  const listed = collections.getByRole('button', { name: /^Vans/ });
   await listed.click();
   const vans = page.getByRole('region', { name: 'Vans', exact: true });
   let answer = () => {};
@@ -26,6 +25,9 @@ test('a Collect now answered after its schedule was saved leaves the schedule as
     await route.fulfill({ json: [] satisfies Job[] });
   });
   await vans.getByRole('button', { name: 'Collect now', exact: true }).click();
+  // Another collection opened and left again meanwhile, too.
+  await collections.getByRole('button', { name: /^Timecards/ }).click();
+  await listed.click();
   await vans.getByRole('button', { name: 'Add rule' }).click();
   await vans.getByLabel('Time 1').fill('16:00');
   const reread = page.waitForResponse((response) => response.url().endsWith('/api/dsp/collectors'));
