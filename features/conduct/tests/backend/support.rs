@@ -4,7 +4,7 @@
 //! what's saved or taken back. And how a test starts: a platform with one DSP and its owner writing up.
 use crate::FEATURE;
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     accounts::{Auth, Context, api::types::PublicUser},
     db::{Store, s},
     manifest::{Feature, exposes::Shown, feature, optional},
@@ -350,7 +350,9 @@ impl Files for Keeping {
             };
             if let Some(then) = then {
                 let at = dsp.to_owned();
-                state.run(move |db| then(db, &at)).await?;
+                state
+                    .write(Changes::Everything, move |db| then(db, &at))
+                    .await?;
             }
             Ok(Saved {
                 link: format!("https://example.test/{id}"),

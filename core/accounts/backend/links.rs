@@ -3,7 +3,7 @@
 //! with the access a platform owner has. Every other DSP knows them as before.
 use super::sessions::{admitted, noted};
 use super::*;
-use crate::accounts::api::types::AccountLink;
+use crate::{Changes, accounts::api::types::AccountLink};
 
 /// What links a platform owner to an account at a DSP: where it is, and the proof it is theirs.
 pub struct LinkProof {
@@ -211,7 +211,7 @@ impl crate::State {
         } = proof;
         let (a, at) = (auth.clone(), dsp.clone());
         let row = self
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 db.authenticate(&a.raw, &a.site)?;
                 ensure(!db.linked(&a.user.id)?, "account_already_linked", 409)?;
                 // The DSP as the platform owner opens it: one of this environment, active.
@@ -241,14 +241,16 @@ impl crate::State {
         if !valid {
             let (user, at) = (row.user.clone(), dsp.clone());
             noted(
-                self.run(move |db| db.note_wrong_password(&user, Some(&at)))
-                    .await,
+                self.write(Changes::Everything, move |db| {
+                    db.note_wrong_password(&user, Some(&at))
+                })
+                .await,
             );
             return Err(Error::new("invalid_login", 403));
         }
         // While the password was checked the session may have ended or its verification aged,
         // and the DSP been disabled.
-        self.run(move |db| {
+        self.write(Changes::Everything, move |db| {
             let auth = db.authenticate(&auth.raw, &auth.site)?;
             db.ensure_recent(&auth)?;
             db.context(&auth, &dsp, crate::tenancy::roles::ACCESS)?;

@@ -5,7 +5,7 @@ use super::{
     storage::{Connection, DocumentsStore},
 };
 use dispatch_core::{
-    State,
+    Changes, State,
     db::{Store, iso},
     testing,
 };
@@ -49,7 +49,7 @@ pub async fn connect_as(state: &Arc<State>, dsp: &str, account: &str) {
     };
     let (at, refresh) = (dsp.to_owned(), granted.refresh);
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.save_documents_connection(&at, &connection, &refresh)
                 .map(drop)
         })
@@ -67,7 +67,9 @@ pub fn disabling(state: &Arc<State>, dsp: &str) -> impl FnOnce() + Send + 'stati
 pub async fn enable(state: &Arc<State>, dsp: &str) {
     let at = dsp.to_owned();
     state
-        .run(move |db| testing::set_dsp_status(db, &at, "active"))
+        .write(Changes::Everything, move |db| {
+            testing::set_dsp_status(db, &at, "active")
+        })
         .await
         .unwrap();
 }

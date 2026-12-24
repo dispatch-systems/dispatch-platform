@@ -10,6 +10,7 @@ use crate::backend::{
     support::{DESK, driver, know, reads, schedule, shift, started, texts, unreadable},
     templates::{NEXT_WEEK, SHIFT_REMINDER, THIS_WEEK, day_name},
 };
+use dispatch_core::Changes;
 use dispatch_shifts_contract::Kind;
 
 const MINUTE: i64 = 60 * 1000;
@@ -43,7 +44,9 @@ async fn reminder_from(state: &Arc<State>, dsp: &str, phone: &str, since: i64) -
     };
     let dsp = dsp.to_owned();
     state
-        .run(move |db| db.add_automation(&dsp, SHIFT_REMINDER.id, &written, "owner", since))
+        .write(Changes::Everything, move |db| {
+            db.add_automation(&dsp, SHIFT_REMINDER.id, &written, "owner", since)
+        })
         .await
         .unwrap()
 }
@@ -233,7 +236,9 @@ async fn a_run_switched_off_while_the_schedule_is_read_is_skipped_and_writes_to_
         message: automation.message.clone(),
     };
     state
-        .run(move |db| db.change_automation(&of, &id, &off, time + MINUTE))
+        .write(Changes::Everything, move |db| {
+            db.change_automation(&of, &id, &off, time + MINUTE)
+        })
         .await
         .unwrap();
     schedule(&dsp, &tomorrow.to_string(), time + MINUTE, on);
@@ -307,7 +312,9 @@ async fn weekly_waits_for_seven_fresh_days_and_sends_one_personal_schedule() {
     };
     let of = dsp.clone();
     let automation = state
-        .run(move |db| db.add_automation(&of, NEXT_WEEK.id, &written, "owner", time - MINUTE))
+        .write(Changes::Everything, move |db| {
+            db.add_automation(&of, NEXT_WEEK.id, &written, "owner", time - MINUTE)
+        })
         .await
         .unwrap();
     running(&state, &dsp, time).await.unwrap();
@@ -363,7 +370,7 @@ async fn this_week(state: &Arc<State>, dsp: &str, day: Date) -> i64 {
     };
     let dsp = dsp.to_owned();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let time = sends_at(&zone(db, &dsp)?, day, "07:00")?;
             db.add_automation(&dsp, THIS_WEEK.id, &written, "owner", time - MINUTE)?;
             Ok(time)
@@ -420,7 +427,7 @@ async fn one_saved_as_weekly_schedule_takes_its_templates_new_name() {
         message: NEXT_WEEK.message.into(),
     };
     let names = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let weekly = db.add_automation(&dsp, NEXT_WEEK.id, &written, "owner", 0)?;
             let other = db.add_automation(&dsp, SHIFT_REMINDER.id, &written, "owner", 0)?;
             crate::backend::storage::rename_weekly(&*db.dsp(&dsp)?)?;
@@ -452,7 +459,7 @@ async fn one_of_a_template_this_version_doesnt_know_never_runs() {
     };
     let of = dsp.clone();
     let made = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.add_automation(
                 &of,
                 "from_a_newer_version",
@@ -606,7 +613,9 @@ async fn slack_first_only_falls_back_for_an_unmatched_driver_and_respects_a_pinn
     };
     let of = dsp.clone();
     let automation = state
-        .run(move |db| db.add_automation(&of, SHIFT_REMINDER.id, &written, "owner", time - MINUTE))
+        .write(Changes::Everything, move |db| {
+            db.add_automation(&of, SHIFT_REMINDER.id, &written, "owner", time - MINUTE)
+        })
         .await
         .unwrap();
     running(&state, &dsp, time).await.unwrap();
@@ -627,7 +636,7 @@ async fn slack_first_only_falls_back_for_an_unmatched_driver_and_respects_a_pinn
     // A channel only a newer version knows, found after a rollback, reads as a text.
     let of = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.dsp(&of)?
                 .exec("UPDATE automations_texts SET channel='pigeon'", [])?;
             Ok(())

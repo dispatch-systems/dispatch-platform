@@ -16,7 +16,7 @@ use crate::backend::{
     work::{self, Queue},
 };
 use dispatch_core::{
-    Result, State,
+    Changes, Result, State,
     db::{Store, now},
     manifest::{Maintenance, Upkeep, integrations::Heard},
     server::cache::DataDomain,
@@ -56,7 +56,7 @@ async fn told(state: &Arc<State>, heard: &Heard) -> Result<()> {
         "file_change" => {
             let at = now();
             state
-                .run(move |db| {
+                .write(Changes::Everything, move |db| {
                     db.heard_slack_canvas(&dsp, &team, &file, at, at + QUIET_MS, LONGEST_MS)
                 })
                 .await?;
@@ -81,7 +81,9 @@ async fn told(state: &Arc<State>, heard: &Heard) -> Result<()> {
             };
             let at = dsp.clone();
             state
-                .run(move |db| check::note(db, &at, &team, &channel, &listed))
+                .write(Changes::Everything, move |db| {
+                    check::note(db, &at, &team, &channel, &listed)
+                })
                 .await?;
             sync_due(state, &dsp).await;
         }

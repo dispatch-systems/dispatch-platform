@@ -3,7 +3,7 @@
 //! A program of its own, as its registry holds a stand-in feature that declares sections,
 //! and a program holds one registry.
 use dispatch_core::{
-    State,
+    Changes, State,
     db::{self, Store, s},
     foundation::{
         config::{Config, Environment},
@@ -124,7 +124,7 @@ fn raw_callback(
             .await
             .unwrap();
         match state
-            .run(move |_| {
+            .write(Changes::Everything, move |_| {
                 Ok(dispatch_core::server::http::input::Reply::json(json!({
                     "body": String::from_utf8(body.to_vec()).unwrap(),
                     "contentType": signature.to_str().unwrap(),
@@ -163,7 +163,7 @@ fn custom_event(
 ) -> dispatch_core::manifest::Upkeep {
     Box::pin(async move {
         state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 db.dsp(&dsp)?.exec("INSERT INTO n1_probe VALUES (1)", [])?;
                 Ok(())
             })
@@ -309,7 +309,7 @@ impl Server {
         let token = raw.clone();
         let code = self
             .state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 let find = "SELECT id,version FROM users WHERE email=?";
                 let mut found = db
                     .platform
@@ -437,7 +437,7 @@ async fn custom_assets_require_the_owner_session_before_head_or_etag_handling() 
     let own = north.clone();
     server
         .state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let actor = testing::platform_owner(db);
             db.set_feature(&own, "n1_probe", true, &actor)?;
             Ok(())
@@ -579,7 +579,7 @@ async fn custom_assets_require_the_owner_session_before_head_or_etag_handling() 
     // on /api/session, which itself remains readable to complete verification.
     server
         .state
-        .run(|db| {
+        .write(Changes::Everything, |db| {
             let actor = testing::platform_owner(db);
             db.directory(None)?.exec(
                 "INSERT INTO authenticator_apps(user_id,secret,created_at) VALUES (?,'sealed',1)",
@@ -622,7 +622,7 @@ async fn custom_assets_require_the_owner_session_before_head_or_etag_handling() 
     );
     server
         .state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.directory(None)?.exec(
                 "INSERT INTO session_security(session_hash,verified_at) VALUES (?,?)",
                 rusqlite::params![hash, db::now()],
@@ -646,7 +646,9 @@ async fn custom_assets_require_the_owner_session_before_head_or_etag_handling() 
     );
     server
         .state
-        .run(move |db| testing::set_dsp_status(db, &north, "suspended"))
+        .write(Changes::Everything, move |db| {
+            testing::set_dsp_status(db, &north, "suspended")
+        })
         .await
         .unwrap();
     assert_eq!(
@@ -788,7 +790,7 @@ async fn custom_storage_switches_events_and_routes_belong_only_to_the_owner_code
     let north = server.dsp("nll").await;
     let summit = server.dsp("sum").await;
     let (own, other) = (north.clone(), summit.clone());
-    server.state.run(move |db| {
+    server.state.write(Changes::Everything, move |db| {
         let actor = testing::platform_owner(db);
         // Assigning the code after provisioning applies the custom migration immediately.
         assert!(db.dsp(&own)?.has_table("n1_probe")?);
@@ -896,7 +898,7 @@ async fn scheduled_custom_upkeep_receives_only_its_owner_even_with_foreign_switc
     let north = server.dsp("nll").await;
     let summit = server.dsp("sum").await;
     let own = north.clone();
-    server.state.run(move |db| {
+    server.state.write(Changes::Everything, move |db| {
         let actor = testing::platform_owner(db);
         // The owner sorts last: receiving its callback means this declaration already
         // passed every non-owner, including one with an imported enabled switch row.
@@ -1050,7 +1052,9 @@ async fn custom_callbacks_have_only_a_live_owning_dsp_entrypoint() {
     let own = north.clone();
     server
         .state
-        .run(move |db| testing::set_dsp_status(db, &own, "suspended"))
+        .write(Changes::Everything, move |db| {
+            testing::set_dsp_status(db, &own, "suspended")
+        })
         .await
         .unwrap();
     for (method, path) in [
@@ -1069,7 +1073,7 @@ async fn custom_callbacks_have_only_a_live_owning_dsp_entrypoint() {
     }
     server
         .state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let actor = testing::platform_owner(db);
             let name = db.find_dsp(&north)?.name;
             db.delete_dsp(&north, &name, &actor)
@@ -1116,7 +1120,9 @@ async fn a_custom_public_callback_checks_the_owner_again_after_its_body_arrives(
         assert_eq!(&ready, b"HTTP/1.1 100 Continue\r\n\r\n");
         server
             .state
-            .run(move |db| testing::set_dsp_status(db, &north, "suspended"))
+            .write(Changes::Everything, move |db| {
+                testing::set_dsp_status(db, &north, "suspended")
+            })
             .await
             .unwrap();
         connection.write_all(b"{}").await.unwrap();

@@ -12,7 +12,7 @@ use crate::backend::{
     support::{connect, platform},
 };
 use dispatch_core::{
-    Code,
+    Changes, Code,
     db::{Store, now},
     manifest::people::Named,
     testing,
@@ -76,7 +76,9 @@ async fn members_are_read_once_the_admin_lets_the_bot_and_never_bots() {
     // none of them.
     let of = dsp.clone();
     state
-        .run(move |db| db.remove_slack_workspace(&of, DRIVERS))
+        .write(Changes::Everything, move |db| {
+            db.remove_slack_workspace(&of, DRIVERS)
+        })
         .await
         .unwrap();
     assert!(kept(&state, &dsp).await.is_empty());
@@ -85,7 +87,9 @@ async fn members_are_read_once_the_admin_lets_the_bot_and_never_bots() {
         members.into_iter().map(|(_, m)| m).collect::<Vec<_>>(),
     );
     state
-        .run(move |db| db.keep_slack_members(&of, DRIVERS, &read))
+        .write(Changes::Everything, move |db| {
+            db.keep_slack_members(&of, DRIVERS, &read)
+        })
         .await
         .unwrap();
     assert!(kept(&state, &dsp).await.is_empty());
@@ -102,7 +106,9 @@ async fn members_slack_lists_as_the_dsp_is_disabled_are_not_kept() {
     };
     let (at, kept_tokens) = (dsp.clone(), tokens.clone());
     state
-        .run(move |db| db.save_slack_tokens(&at, DRIVERS, &kept_tokens))
+        .write(Changes::Everything, move |db| {
+            db.save_slack_tokens(&at, DRIVERS, &kept_tokens)
+        })
         .await
         .unwrap();
     let (config, key, at) = (state.config.clone(), state.key.clone(), dsp.clone());
@@ -121,7 +127,7 @@ async fn new_members_say_the_dsps_people_changed_to_each_feature_on_there() {
         let (state, dsp) = (state.clone(), dsp.clone());
         async move {
             state
-                .run(move |db| {
+                .write(Changes::Everything, move |db| {
                     let owner = testing::a_user(db);
                     db.set_feature(&dsp, "listening", on, &owner).map(drop)
                 })
@@ -188,7 +194,9 @@ async fn driver_match_reads_each_member_with_their_accounts_in_other_workspaces(
     // A workspace whose access broke lists nobody until it's reconnected.
     let of = dsp.clone();
     state
-        .run(move |db| db.break_slack_workspace(&of, OPERATIONS))
+        .write(Changes::Everything, move |db| {
+            db.break_slack_workspace(&of, OPERATIONS)
+        })
         .await
         .unwrap();
     let named = people(&state, &dsp).await;
@@ -231,7 +239,7 @@ async fn the_picture_a_member_set_is_their_photo_and_slacks_own_is_none() {
     read(&operations).await.unwrap();
     let of = dsp.clone();
     let left = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.remove_slack_workspace(&of, OPERATIONS)?;
             db.slack_member_picture_sources(&of, OPERATIONS)
         })

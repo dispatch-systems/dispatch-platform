@@ -2,6 +2,7 @@
 //! the upload's start asked for, or with only its kind, id, name and type when it asked for
 //! none, whatever the request carrying the bytes asks; and how a page goes up to be a Doc.
 use super::{Item, page, sized, upload_start};
+use dispatch_core::Changes;
 use serde_json::json;
 
 /// Google's answer at the end of an upload started with `start`: the file it made, with the
@@ -148,7 +149,7 @@ async fn a_picture_waiting_for_a_permit_cannot_use_a_replaced_or_removed_connect
         );
         let (at, connection) = (dsp.clone(), owner.connection.clone());
         state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 if reconnect {
                     let refresh = db.documents_refresh_token(&at)?.unwrap();
                     db.save_documents_connection(&at, &connection, &refresh)?;
@@ -229,7 +230,9 @@ async fn fixture_upload_rechecks_after_consuming_the_waited_body_before_mutating
     });
     waiting.await.unwrap();
     state
-        .run(move |db| db.remove_documents_connection(&dsp))
+        .write(Changes::Everything, move |db| {
+            db.remove_documents_connection(&dsp)
+        })
         .await
         .unwrap();
     release.send(()).unwrap();

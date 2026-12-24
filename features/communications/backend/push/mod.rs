@@ -28,7 +28,7 @@ pub(crate) mod webpush;
 use super::{changes::ChangeStore, display::DISPLAY, inbox, lines, live};
 use crate::api::{display::MessageDisplay, types::WaitingMessage};
 use dispatch_core::{
-    Result, State,
+    Changes, Result, State,
     db::Store,
     foundation::{config::Site, observability},
     manifest::{Maintenance, Section, Upkeep},
@@ -243,7 +243,9 @@ async fn tell(
     if !untold.is_empty() {
         let at = dsp.to_owned();
         state
-            .run_bookkeeping(move |db| db.drop_communications_pushes(&at, pushed.line, &untold))
+            .write(Changes::Nothing, move |db| {
+                db.drop_communications_pushes(&at, pushed.line, &untold)
+            })
             .await?;
     }
     // Where each push opens: the DSP's page at the address its browser was subscribed at.

@@ -4,7 +4,7 @@ use super::{
     mirror::{self, Mirror},
     storage::{Connection, DocumentsStore},
 };
-use dispatch_core::{Error, Result, State, db::Store, ensure};
+use dispatch_core::{Changes, Error, Result, State, db::Store, ensure};
 use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone)]
@@ -114,7 +114,7 @@ impl Grant {
     ) -> Result<T> {
         let owner = self.clone();
         state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 ensure(
                     db.config.environment_root() == owner.key.namespace
                         && db.documents_connection(&owner.key.dsp)?.as_ref()
@@ -155,7 +155,7 @@ impl Grant {
     ) -> Result<T> {
         let owner = self.clone();
         state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 owner.check(db)?;
                 f(db, &owner)
             })
@@ -170,7 +170,7 @@ impl Grant {
     ) -> Result<T> {
         let owner = self.clone();
         state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 let member = owner
                     .check(db)?
                     .ok_or_else(|| Error::new("permission_denied", 403))?;

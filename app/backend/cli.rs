@@ -1,5 +1,5 @@
 use dispatch_core::{
-    Error, Result, ensure,
+    Changes, Error, Result, ensure,
     foundation::config::Config,
     manifest::registry,
     server::{
@@ -100,7 +100,7 @@ pub async fn run() -> Result<()> {
                 503,
             )?;
             let state = dispatch_core::State::new(config.clone())?;
-            state.run(startup::recover).await?;
+            state.write(Changes::Everything, startup::recover).await?;
             let listener =
                 tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, config.port)).await?;
             let (stop, receiver) = (state.stopping.clone(), state.stopping.subscribe());

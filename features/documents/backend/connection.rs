@@ -15,7 +15,7 @@ use crate::api::types::{
     DriveStorage, GoogleConnected, GoogleSignIn,
 };
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     accounts::Context,
     db::{Store, iso},
     ensure,
@@ -156,7 +156,9 @@ pub async fn finish(
     ensure(!team::is_link(&sign_in), "documents_connect_expired", 409)?;
     let (dsp, actor) = (c.dsp.id.clone(), c.actor().to_owned());
     let verifier = state
-        .run(move |db| db.finish_documents_sign_in(&dsp, &actor, &sign_in))
+        .write(Changes::Everything, move |db| {
+            db.finish_documents_sign_in(&dsp, &actor, &sign_in)
+        })
         .await?;
     let google = Google::of(&state.config)?;
     let granting = GRANTS.lock().await;
@@ -211,7 +213,7 @@ pub async fn finish(
     let refresh = granted.refresh;
     let shared = c.dsp.id.clone();
     let owner = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let c = access.revalidate(db, &c)?;
             ensure(
                 db.documents_connection(&c.dsp.id)? == existing,
@@ -259,7 +261,7 @@ pub async fn disconnect(state: &Arc<State>, c: Context, access: Dsp) -> Result<D
         google.revoke(&token).await;
     }
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let c = access.revalidate(db, &c)?;
             ensure(
                 db.documents_connection(&c.dsp.id)? == found,

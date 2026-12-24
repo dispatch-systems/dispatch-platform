@@ -4,7 +4,7 @@
 //! backup holds; and one that fails runs again within the hour, letting go of what it sent.
 use super::*;
 use crate::{
-    State,
+    Changes, State,
     db::now,
     foundation::config::BackupStore,
     testing::{self, dsp_named, objects::Fake},
@@ -52,7 +52,7 @@ impl Backups {
         &self,
         work: impl FnOnce(&crate::db::Store) -> crate::Result<T> + Send + 'static,
     ) -> T {
-        self.state.run_bookkeeping(work).await.unwrap()
+        self.state.write(Changes::Nothing, work).await.unwrap()
     }
     /// A backup taken by hand: its row.
     async fn taken(&self) -> Value {

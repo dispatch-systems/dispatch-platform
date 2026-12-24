@@ -5,7 +5,7 @@
 use super::types::{CategoryInput, ConductSaved, WriteupInput};
 use crate::backend::{DOMAIN, backups, categories, copies, history, overview, writeups};
 use dispatch_core::{
-    Result, State,
+    Changes, Result, State,
     db::Store,
     foundation::validate as v,
     server::http::{
@@ -200,7 +200,7 @@ async fn writeup_delete(state: Arc<State>, input: Input, access: Dsp) -> Result<
     }
     let ran = state.clone();
     state
-        .run_scoped(c.dsp.id.clone(), DOMAIN, move |db| {
+        .write(Changes::Domain(c.dsp.id.clone(), DOMAIN), move |db| {
             // Checked again: the member may have lost access while the copy went.
             let c = access.authorize(db, &input)?;
             writeups::delete(db, &c, input.param("id"), revision)?;
@@ -226,7 +226,7 @@ async fn copy_keep(state: Arc<State>, input: Input, access: Dsp, upload: Upload)
     }
     let ran = state.clone();
     state
-        .run_scoped(dsp, DOMAIN, move |db| {
+        .write(Changes::Domain(dsp, DOMAIN), move |db| {
             // Checked again: the member may have lost access while the photo came in.
             let c = access.authorize(db, &input)?;
             let id = input.param("id");

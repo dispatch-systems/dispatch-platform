@@ -5,6 +5,7 @@
 #![cfg_attr(not(feature = "default"), allow(dead_code, unused_imports))]
 use crate::support::{Call, SCRIPT, Server, Who};
 use dispatch_core::{
+    Changes,
     db::{self, s},
     foundation::crypto,
     manifest::people,
@@ -90,7 +91,7 @@ async fn revoked_connection_manager_cannot_persist_a_pending_provider_result() {
     let setup_dsp = dsp.clone();
     server
         .state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.dsp(&setup_dsp)?.exec(
                 "UPDATE roles SET permissions='[\"connections.manage\"]' WHERE id=(SELECT \
                  m.role_id FROM memberships m JOIN users u ON u.id=m.user_id WHERE \
@@ -144,7 +145,7 @@ async fn revoked_connection_manager_cannot_persist_a_pending_provider_result() {
         }
         assert!(pending, "provider request never reached its pending state");
         revoke_state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 db.dsp(&revoke_dsp)?.exec(
                     "UPDATE roles SET permissions='[]' WHERE id=(SELECT m.role_id FROM \
                      memberships m JOIN users u ON u.id=m.user_id WHERE \
@@ -207,7 +208,7 @@ async fn a_live_reader_never_takes_over_a_browser_a_member_opened() {
         let setup_dsp = dsp.clone();
         server
             .state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 testing::set_dsp(db, &setup_dsp, "Northline Logistics", &zone)?;
                 db.set_profile(
                     &setup_dsp,
@@ -692,7 +693,7 @@ async fn a_write_on_a_dsps_route_evicts_only_that_dsps_cached_reads() {
         let (first, second) = (north.clone(), summit.clone());
         server
             .state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 db.publish_timecards(&second, &paycom::fixtures::fixture("America/Denver")?)?;
                 crate::pass(db, &first)?;
                 crate::pass(db, &second)?;
@@ -925,7 +926,7 @@ async fn open_update_waits_reauthorize_after_the_session_expires() {
         let hash = crypto::sha(who.cookie.strip_prefix("dispatch_session=").unwrap());
         server
             .state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 db.platform
                     .exec("UPDATE sessions SET expires_at=0 WHERE hash=?", [hash])?;
                 Ok(())
@@ -1038,7 +1039,7 @@ async fn remembered_sessions_have_a_fixed_fourteen_day_deadline() {
         );
         server
             .state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 db.platform.exec(
                     "UPDATE sessions SET expires_at=? WHERE hash=?",
                     rusqlite::params![db::now(), hash],

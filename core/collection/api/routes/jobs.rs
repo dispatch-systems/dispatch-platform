@@ -1,7 +1,7 @@
 //! Collection jobs: the platform's list of every DSP's, and the routes a feature lists and
 //! cancels the jobs of the collections it keeps with.
 use crate::{
-    Result, State,
+    Changes, Result, State,
     db::Store,
     foundation::validate as v,
     server::http::{
@@ -50,7 +50,7 @@ async fn cancel(
 ) -> Result<Reply> {
     let job = input.param("id").to_owned();
     let (context, result, active_revision, required) = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let c = access.authorize(db, &input)?;
             v::fields(&input.body, &[])?;
             let row = db.job_row(&job, Some(&c.dsp.id))?;
@@ -88,7 +88,7 @@ async fn cancel(
             .await;
     }
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let context = access.revalidate(db, &context)?;
             crate::ensure(context.allows(&required), "permission_denied", 403)
         })

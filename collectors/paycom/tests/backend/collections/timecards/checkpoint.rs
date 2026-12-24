@@ -2,6 +2,7 @@ use super::*;
 use crate as paycom;
 use crate::testing;
 use dispatch_core::{
+    Changes,
     foundation::config::{Config, Environment},
     server::operations,
 };
@@ -85,7 +86,7 @@ async fn resume_is_bound_to_job_roster_period_revision_and_fixed_expiry() -> Res
     let tenant = dsp.clone();
     let id = job.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let storage = db.collector(&tenant, paycom::PROVIDER)?;
             storage.exec(
                 "UPDATE collection_checkpoints SET created_at=? WHERE job_id=?",
@@ -103,7 +104,7 @@ async fn resume_is_bound_to_job_roster_period_revision_and_fixed_expiry() -> Res
     let tenant = dsp.clone();
     let id = job.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             testing::set_connection_revision(db, &tenant, paycom::PROVIDER, 2)?;
             testing::set_job_connection_revision(db, &id, 2)?;
             Ok(())
@@ -118,7 +119,7 @@ async fn resume_is_bound_to_job_roster_period_revision_and_fixed_expiry() -> Res
     let tenant = dsp.clone();
     let id = job.clone();
     let other = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.finish(&id, "owner", Some("provider_unavailable"))?;
             let other =
                 db.enqueue_for(&tenant, None, "separate-job", paycom::PROVIDER, &json!({}))?;
@@ -136,7 +137,7 @@ async fn resume_is_bound_to_job_roster_period_revision_and_fixed_expiry() -> Res
     );
     let tenant = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.finish(&other, "new-owner", None)?;
             assert_eq!(
                 db.collector(&tenant, paycom::PROVIDER)?
@@ -151,7 +152,7 @@ async fn resume_is_bound_to_job_roster_period_revision_and_fixed_expiry() -> Res
     let tenant = dsp.clone();
     let id = job.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.cancel(&id, &tenant)?;
             Ok(())
         })
@@ -163,7 +164,7 @@ async fn resume_is_bound_to_job_roster_period_revision_and_fixed_expiry() -> Res
             .is_err()
     );
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             assert!(
                 db.collector(&dsp, paycom::PROVIDER)?
                     .all("SELECT * FROM collection_checkpoint_pages", [])?
@@ -186,7 +187,7 @@ async fn checkpoint_started() -> Result<(tempfile::TempDir, Arc<State>, String, 
     config.environment = Environment::Preview;
     let state = State::new(config)?;
     let (dsp, job) = state
-        .run(|db| {
+        .write(Changes::Everything, |db| {
             let bootstrap = operations::bootstrap(
                 db,
                 "checkpoint@example.test",

@@ -1,6 +1,9 @@
 use common::bootstrapped;
-use dispatch_core::db::{Store, s};
 use dispatch_core::testing as common;
+use dispatch_core::{
+    Changes,
+    db::{Store, s},
+};
 use dispatch_paycom::{self as paycom, fixtures};
 use dispatch_timecard::TimecardStore;
 use serde_json::{Value, json};
@@ -689,7 +692,9 @@ async fn cancelled_live_staging_evicts_a_read_started_during_its_commit()
     let scope = Scope::tenant(read, dsp.clone());
     let at = dsp.clone();
     state
-        .run_bookkeeping(move |db| db.dsp(&at)?.set("live-staging-probe", &json!(0)))
+        .write(Changes::Nothing, move |db| {
+            db.dsp(&at)?.set("live-staging-probe", &json!(0))
+        })
         .await?;
     let (began, writing) = tokio::sync::oneshot::channel();
     let (commit, wait_commit) = mpsc::channel();

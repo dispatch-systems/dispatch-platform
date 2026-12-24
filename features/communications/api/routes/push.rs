@@ -16,7 +16,7 @@ use crate::{
     },
 };
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     db::Store,
     ensure,
     foundation::{config::Site, validate as v},
@@ -97,7 +97,7 @@ pub async fn subscribe_of(
     };
     let dsp = c.dsp.id.clone();
     state
-        .run_scoped(&dsp, DOMAIN, move |db| {
+        .write(Changes::Domain(dsp.clone(), DOMAIN), move |db| {
             let c = access.revalidate(db, &c)?;
             db.keep_communications_push(&c.dsp.id, pushed.line, &subscription)
         })

@@ -19,7 +19,7 @@ use crate::backend::{
 };
 use crate::{ConversationState, FileStatus, Message, TextStatus};
 use dispatch_core::{
-    State,
+    Changes, State,
     db::{Db, Store, now},
     testing,
 };
@@ -123,7 +123,7 @@ async fn a_done_from_before_migration_6_still_covers_its_texts_once_theyre_filed
     // upgrade does.
     let (at_dsp, done_at, done_zone) = (dsp.clone(), at(&zone, day, 7, 0), zone.clone());
     let texts = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             before_filing(db, &at_dsp);
             let conversation = number(db, &at_dsp, "+12065550101");
             let database = db.dsp(&at_dsp)?;
@@ -176,7 +176,7 @@ async fn texts_filed_before_migration_9_read_as_they_did_their_done_block_and_se
     // As the build before migration 9 left it, each text filed in the copy:
     let at_dsp = dsp.clone();
     let (asked, answer, done, spam) = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             before_filing(db, &at_dsp);
             // a question from Lakeside, and the owner's answer, still waiting for the phone,
             // under the name they had then;
@@ -290,7 +290,9 @@ async fn texts_filed_before_migration_9_read_as_they_did_their_done_block_and_se
     // sent while it was.
     let (shared, at_dsp, unblocked) = (state.clone(), dsp.clone(), spam.clone());
     state
-        .run(move |db| contacts::block(db, &shared, &at_dsp, None, &unblocked, "me", false))
+        .write(Changes::Everything, move |db| {
+            contacts::block(db, &shared, &at_dsp, None, &unblocked, "me", false)
+        })
         .await
         .unwrap();
     let (shared, at_dsp) = (state.clone(), dsp.clone());
@@ -313,7 +315,7 @@ async fn texts_the_copy_never_read_before_migration_9_are_filed_by_the_next_upke
     let minute = 60_000;
     let at_dsp = dsp.clone();
     let (pictured, picture, failed, failing_in, unread) = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             before_filing(db, &at_dsp);
             let phone = db.phones_devices(&at_dsp, None)?.remove(0).id;
             let owner = testing::a_user(db);

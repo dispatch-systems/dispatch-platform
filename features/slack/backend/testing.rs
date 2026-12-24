@@ -10,7 +10,7 @@ use super::{
         workspaces::{Workspace, WorkspaceStore},
     },
 };
-use dispatch_core::{State, db::now};
+use dispatch_core::{Changes, State, db::now};
 use std::sync::Arc;
 
 /// Connects the DSP's workspace `team`, its admin having let the bot do what `scopes` say.
@@ -33,7 +33,9 @@ pub async fn connect(state: &Arc<State>, dsp: &str, team: &str, scopes: &[&str])
     };
     let of = dsp.to_owned();
     state
-        .run(move |db| db.save_slack_workspace(&of, &workspace, &tokens))
+        .write(Changes::Everything, move |db| {
+            db.save_slack_workspace(&of, &workspace, &tokens)
+        })
         .await
         .unwrap();
     Bot::new(state, dsp, team)
@@ -44,7 +46,9 @@ pub async fn connect(state: &Arc<State>, dsp: &str, team: &str, scopes: &[&str])
 pub async fn disconnect(state: &Arc<State>, dsp: &str, team: &str) {
     let (dsp, team) = (dsp.to_owned(), team.to_owned());
     state
-        .run(move |db| connection::removed(db, &dsp, &team))
+        .write(Changes::Everything, move |db| {
+            connection::removed(db, &dsp, &team)
+        })
         .await
         .unwrap();
 }
@@ -59,7 +63,7 @@ pub async fn switch(
 ) {
     let (dsp, team) = (dsp.to_owned(), team.to_owned());
     state
-        .run(move |db| match on {
+        .write(Changes::Everything, move |db| match on {
             true => db.turn_on_slack_integration(&dsp, &team, integration, "user_test"),
             false => db.turn_off_slack_integration(&dsp, &team, integration, "user_test"),
         })

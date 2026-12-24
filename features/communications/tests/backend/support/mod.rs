@@ -38,7 +38,7 @@ use crate::backend::{
 };
 use crate::integrations::messages::incoming;
 use dispatch_core::{
-    State,
+    Changes, State,
     accounts::{Context, SessionLifetime, api::types::PublicUser},
     db::{
         self, Kind, Store,
@@ -154,7 +154,7 @@ pub fn at(zone: &TimeZone, day: Date, hour: i8, minute: i8) -> i64 {
 pub async fn moved(state: &Arc<State>, dsp: &str, zone: &TimeZone) {
     let (dsp, zone) = (dsp.to_owned(), zone.clone());
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let name = db.find_dsp(&dsp)?.name;
             db.keep_dsp_profile(
                 &dsp,
@@ -446,7 +446,7 @@ pub fn saved(day: impl ToString, of: &[(&str, &str)]) -> (String, DayPhones) {
 pub async fn switch(state: &Arc<State>, dsp: &str, feature: &'static str, on: bool) {
     let dsp = dsp.to_owned();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let owner = testing::a_user(db);
             db.set_feature(&dsp, feature, on, &owner).map(drop)
         })

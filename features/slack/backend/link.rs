@@ -16,7 +16,7 @@ use super::{
 };
 use crate::api::types::{SlackAccount, SlackNewLink};
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     accounts::Context,
     db::{Store, identifier},
     ensure,
@@ -108,7 +108,9 @@ pub async fn finish(state: &Arc<State>, sign_in: String, code: String) -> Result
     };
     let at = dsp.clone();
     let Install { starter, label, .. } = state
-        .run(move |db| db.finish_slack_install(&at, &sign_in))
+        .write(Changes::Everything, move |db| {
+            db.finish_slack_install(&at, &sign_in)
+        })
         .await?;
     let Starter::Link(hash) = starter else {
         return Err(Error::new("slack_connect_expired", 409));
@@ -120,7 +122,7 @@ pub async fn finish(state: &Arc<State>, sign_in: String, code: String) -> Result
     let made = (installed.team.clone(), installed.tokens.access.clone());
     let at = dsp.clone();
     let kept = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             // The link may have been cancelled, or used, while Slack asked.
             let works =
                 db.working_slack_link(&dsp, &hash)?.is_some() && connection::open(db, &dsp)?;

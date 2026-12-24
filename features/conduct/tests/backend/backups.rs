@@ -8,7 +8,7 @@ use crate::{
         writeups::{self, Subject},
     },
 };
-use dispatch_core::{accounts::Context, settings as kept_settings, testing};
+use dispatch_core::{Changes, accounts::Context, settings as kept_settings, testing};
 use dispatch_documents_contract::Author;
 
 const TODAY: &str = "2026-11-08";
@@ -31,7 +31,7 @@ async fn written(
 ) -> (String, i64) {
     let c = c.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let subject = Subject {
                 code: "P-0001".into(),
                 name: "Jordan Gray".into(),
@@ -80,7 +80,9 @@ async fn deleted(state: &Arc<State>, c: &Context, id: &str, revision: i64) -> Re
     }
     let (by, of) = (c.clone(), id.to_owned());
     state
-        .run(move |db| writeups::delete(db, &by, &of, revision))
+        .write(Changes::Everything, move |db| {
+            writeups::delete(db, &by, &of, revision)
+        })
         .await
 }
 /// Keeps `photo` in place of the signed writeup `id`'s, as read at `revision`, as the member
@@ -88,7 +90,9 @@ async fn deleted(state: &Arc<State>, c: &Context, id: &str, revision: i64) -> Re
 async fn replaced(state: &Arc<State>, c: &Context, id: &str, revision: i64, photo: &[u8]) -> i64 {
     let (by, of, photo) = (c.clone(), id.to_owned(), photo.to_vec());
     state
-        .run(move |db| copies::keep(db, &by, &of, revision, &photo, None))
+        .write(Changes::Everything, move |db| {
+            copies::keep(db, &by, &of, revision, &photo, None)
+        })
         .await
         .unwrap();
     revision + 1
@@ -104,7 +108,7 @@ fn sizes(dsp: &str) -> Vec<(String, usize)> {
 async fn choose(state: &Arc<State>, c: &Context) {
     let c = c.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let on = json!({"signed_copies": true});
             kept_settings::save(db, &c.dsp.id, c.actor(), &BACKUP, &on, 0, false).map(drop)
         })
@@ -280,7 +284,7 @@ async fn a_deleted_writeups_copy_is_taken_back_while_the_dsp_backs_its_copies_up
     assert_eq!(support::files(&dsp).len(), 1);
     let off = c.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let chosen = json!({"signed_copies": false});
             kept_settings::save(db, &off.dsp.id, off.actor(), &BACKUP, &chosen, 1, false).map(drop)
         })

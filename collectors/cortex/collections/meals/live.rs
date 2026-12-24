@@ -5,7 +5,7 @@ use crate::{
     PROVIDER,
     discovery::{CollectionRequest, Scope},
 };
-use dispatch_core::{Error, Result, State, collection::live, ensure};
+use dispatch_core::{Changes, Error, Result, State, collection::live, ensure};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -29,7 +29,7 @@ impl Writer {
         let owner = self.owner.clone();
         let state = self.state.clone();
         self.state
-            .run_bookkeeping(move |db| {
+            .write(Changes::Nothing, move |db| {
                 let row = db.job_row(&job, None)?;
                 let request: Value = serde_json::from_str(&row.request)?;
                 if let Some(request) = super::DayRequest::parse(&request)? {
@@ -51,7 +51,7 @@ impl Writer {
         let state = self.state.clone();
         let dsp = self
             .state
-            .run_bookkeeping(move |db| {
+            .write(Changes::Nothing, move |db| {
                 let dsp = db.guard(&job, &owner)?;
                 state
                     .read_cache
@@ -91,7 +91,7 @@ impl Writer {
         let state = self.state.clone();
         let dsp = self
             .state
-            .run_bookkeeping(move |db| {
+            .write(Changes::Nothing, move |db| {
                 let dsp = db.guard(&job, &owner)?;
                 state
                     .read_cache

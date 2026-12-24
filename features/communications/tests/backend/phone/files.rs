@@ -16,7 +16,7 @@ use crate::backend::{
     texts::filing,
 };
 use axum::body::Bytes;
-use dispatch_core::{db::now, testing};
+use dispatch_core::{Changes, db::now, testing};
 use futures_util::{FutureExt, StreamExt, stream};
 use std::task::Poll;
 
@@ -46,7 +46,7 @@ async fn a_reported_files_size_is_what_its_bytes_are() {
     let arrived = receive(&state, &dsp, upload(b"door").await).await.unwrap();
     let (at, file) = (dsp.clone(), kept[0].files[0].clone());
     let of = state
-        .run_scoped(dsp.clone(), DOMAIN, move |db| {
+        .write(Changes::Domain(dsp.clone(), DOMAIN), move |db| {
             keep_reported(db, &at, &phone.id, &file, &arrived)
         })
         .await
@@ -98,7 +98,9 @@ async fn bytes_sent_again_leave_those_before_them_kept_while_what_keeps_them_fai
     // nothing of it is kept: the picture's bytes are still those before, there to download.
     let schema = |sql: &'static str| {
         let at = dsp.clone();
-        state.run(move |db| db.dsp(&at)?.exec(sql, []).map(drop))
+        state.write(Changes::Everything, move |db| {
+            db.dsp(&at)?.exec(sql, []).map(drop)
+        })
     };
     schema(
         "CREATE TRIGGER settling_fails BEFORE UPDATE OF state ON communications_text_conversations \
@@ -160,7 +162,9 @@ async fn add(state: &Arc<State>, dsp: &str, by: &str, bytes: &'static [u8]) -> S
     };
     let at = dsp.to_owned();
     state
-        .run_scoped(dsp, DOMAIN, move |db| keep_added(db, &at, added, &arrived))
+        .write(Changes::Domain(dsp.to_owned(), DOMAIN), move |db| {
+            keep_added(db, &at, added, &arrived)
+        })
         .await
         .unwrap()
         .id
@@ -194,7 +198,7 @@ async fn a_picture_is_its_adders_alone_until_it_goes_and_its_bytes_are_kept_once
         ..outgoing("(425) 555-0199", vec![theirs.clone()], &owner)
     };
     state
-        .run_scoped(dsp.clone(), DOMAIN, move |db| {
+        .write(Changes::Domain(dsp.clone(), DOMAIN), move |db| {
             send(db, &at, &ours, now())?;
             send(db, &at, &on_desk, now())
         })

@@ -18,7 +18,7 @@ use super::{
 };
 use crate::api::types::{SlackChannel, SlackFolder, SlackFolders};
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     accounts::Context,
     db::{Db, Store, now},
     ensure,
@@ -112,7 +112,7 @@ pub async fn link(
     };
     let asked = c.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let c = linkable(db, of, &asked, access, &link.team, &link.channel)?;
             db.save_slack_channel_link(&c.dsp.id, of, &link)?;
             record(db, &c, of.linked, &link)
@@ -150,7 +150,7 @@ pub async fn move_to(
     let folder = chosen(state, files, &c.dsp.id, &folder).await?;
     let (asked, at) = (c.clone(), team.to_owned());
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let c = access.revalidate(db, &asked)?;
             let linked = db.slack_channel_link(&c.dsp.id, of, &at, &channel)?;
             let mut link = linked.ok_or_else(|| Error::new("slack_channel_not_linked", 404))?;
@@ -174,7 +174,7 @@ pub async fn unlink(
     store(state, of, c, team).await?;
     let (asked, at) = (c.clone(), team.to_owned());
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let c = access.revalidate(db, &asked)?;
             let linked = db.slack_channel_link(&c.dsp.id, of, &at, &channel)?;
             let link = linked.ok_or_else(|| Error::new("slack_channel_not_linked", 404))?;

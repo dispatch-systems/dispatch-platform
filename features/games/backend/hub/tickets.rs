@@ -3,7 +3,7 @@
 use super::{Hub, PAGE_WAITS, Person, administers, still, storage::HubStore, sync};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     accounts::Context,
     db::{Store, now},
     foundation::crypto,
@@ -77,7 +77,7 @@ pub(crate) async fn member(
     let turn = sync::turn(&dsp, PAGE_WAITS).await?;
     let arrives = asks.clone();
     state
-        .run_bookkeeping(move |db| {
+        .write(Changes::Nothing, move |db| {
             let c = arrives(db)?;
             db.hub_arrives(&c.dsp.id, &c.acting.id)
         })

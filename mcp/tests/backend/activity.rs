@@ -1,5 +1,6 @@
 use super::*;
 use crate::api::types::AgentKeyKind;
+use dispatch_core::Changes;
 
 fn call(at: i64, key: &str, outcome: &str) -> Call {
     Call {
@@ -225,7 +226,9 @@ async fn what_agents_did_at_a_dsp_is_never_written_down_once_it_is_deleted() {
     Kept::of(&state).activity.record(call.clone());
     let dsp = north.clone();
     state
-        .run(move |db| db.delete_dsp(&dsp, "Northline Logistics", &owner))
+        .write(Changes::Everything, move |db| {
+            db.delete_dsp(&dsp, "Northline Logistics", &owner)
+        })
         .await
         .unwrap();
     flush(&state).await.unwrap();

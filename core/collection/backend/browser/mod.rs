@@ -9,7 +9,7 @@ pub mod page;
 mod saved;
 pub use crate::collection::registry::Provider;
 use crate::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     accounts::Context,
     collection::{
         api::{jobs::JobKind, types::Connection},
@@ -493,7 +493,7 @@ impl Session {
         let (dsp, provider, revision) = (self.dsp.clone(), self.provider, self.revision);
         let authority = authority.clone();
         let saved = state
-            .run_bookkeeping(move |db| {
+            .write(Changes::Nothing, move |db| {
                 authority.check(db, &dsp, provider)?;
                 db.save_session(&dsp, provider, revision, &session)
             })
@@ -521,7 +521,7 @@ impl Session {
         metrics.phase(crate::collection::metrics::Phase::Verification);
         let (id, worker) = (job.to_owned(), owner.to_owned());
         state
-            .run_bookkeeping(move |db| {
+            .write(Changes::Nothing, move |db| {
                 db.progress(
                     &id,
                     &worker,
@@ -538,7 +538,7 @@ impl Session {
                 *self.last_used.lock().expect("browser idle clock") = std::time::Instant::now();
                 let (id, worker) = (job.to_owned(), owner.to_owned());
                 if state
-                    .run_bookkeeping(move |db| db.resume_job(&id, &worker))
+                    .write(Changes::Nothing, move |db| db.resume_job(&id, &worker))
                     .await?
                 {
                     self.retake_place(&state.browsers);
@@ -792,9 +792,11 @@ impl State {
                 let revision = session.revision;
                 let provider = session.provider;
                 let _ = self
-                    .run_scoped(
-                        session.dsp.clone(),
-                        crate::server::cache::DataDomain::TENANT,
+                    .write(
+                        Changes::Domain(
+                            session.dsp.clone(),
+                            crate::server::cache::DataDomain::TENANT,
+                        ),
                         move |db| {
                             db.connection_state(
                                 &id,
@@ -840,7 +842,7 @@ impl State {
         let initial_authority = authority.clone();
         let fixture = self.config.fixture && self.config.fixture_url.is_none();
         let (dsp, credentials, revision, run, profile, direct, saved) = self
-            .run_bookkeeping(move |db| {
+            .write(Changes::Nothing, move |db| {
                 initial_authority.check(db, &dsp, provider)?;
                 let value = db.ensure_dsp_active(&dsp)?;
                 let connection = db
@@ -979,21 +981,24 @@ impl State {
             ensure(!session.closed(), "verification_expired", 409)?;
             let dsp = id.to_owned();
             let launch_authority = authority.clone();
-            self.run_scoped(id, crate::server::cache::DataDomain::TENANT, move |db| {
-                launch_authority.check(db, &dsp, provider)?;
-                let tenant = db.find_dsp(&dsp)?;
-                ensure(tenant.status == DspStatus::Active, "dsp_unavailable", 409)?;
-                let connection = db
-                    .connection_lease(&dsp, provider)?
-                    .ok_or_else(|| Error::new("connection_required", 409))?;
-                let current = connection.enabled && connection.revision == revision;
-                ensure(current, "connection_changed", 409)?;
-                db.connection_state(&dsp, provider, revision, "signing_in", None)?;
-                match &asking {
-                    Some(checks) => db.connection_checks(&dsp, provider, revision, checks),
-                    None => Ok(()),
-                }
-            })
+            self.write(
+                Changes::Domain(dsp.clone(), crate::server::cache::DataDomain::TENANT),
+                move |db| {
+                    launch_authority.check(db, &dsp, provider)?;
+                    let tenant = db.find_dsp(&dsp)?;
+                    ensure(tenant.status == DspStatus::Active, "dsp_unavailable", 409)?;
+                    let connection = db
+                        .connection_lease(&dsp, provider)?
+                        .ok_or_else(|| Error::new("connection_required", 409))?;
+                    let current = connection.enabled && connection.revision == revision;
+                    ensure(current, "connection_changed", 409)?;
+                    db.connection_state(&dsp, provider, revision, "signing_in", None)?;
+                    match &asking {
+                        Some(checks) => db.connection_checks(&dsp, provider, revision, checks),
+                        None => Ok(()),
+                    }
+                },
+            )
             .await?;
             ensure(!session.closed(), "verification_expired", 409)?;
             db::private_dir(&run)?;
@@ -1107,7 +1112,7 @@ impl State {
         // The session goes only while the job is still current, asked in the same turn.
         let current = session.current(authority);
         let (dsp, provider, revision) = (session.dsp.clone(), session.provider, session.revision);
-        self.run_bookkeeping(move |db| {
+        self.write(Changes::Nothing, move |db| {
             current(db)?;
             db.discard_session_at(&dsp, provider, revision)
         })
@@ -1221,9 +1226,8 @@ impl State {
         }
         .filter(|checks| !checks.is_empty());
         let authority = authority.clone();
-        self.run_scoped(
-            dsp.clone(),
-            crate::server::cache::DataDomain::TENANT,
+        self.write(
+            Changes::Domain(dsp.clone(), crate::server::cache::DataDomain::TENANT),
             move |db| {
                 authority.check(db, &dsp, provider)?;
                 db.connection_state(&dsp, provider, revision, status, error.as_deref())?;

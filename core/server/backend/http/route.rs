@@ -8,7 +8,7 @@ use super::{
     upload::{UPLOAD_LIMIT, Upload},
 };
 use crate::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     accounts::{Auth, Context},
     db::Store,
     ensure,
@@ -260,7 +260,7 @@ pub enum Work {
     Scoped(DataDomain),
     /// Reviewed leases and checkpoints, under the exclusive lock without evicting data.
     Bookkeeping,
-    /// An async handler that makes its own `State::read` and `State::run` calls.
+    /// An async handler that makes its own `State::read` and `State::write` calls.
     Async,
     /// An async handler, as `Async`, given a file as it arrives rather than a JSON body.
     Upload,
@@ -436,7 +436,7 @@ where
 }
 /// `GET path` for work that waits outside the database. The handler receives the
 /// registered access and must call `access.authorize(db, &input)` inside its own
-/// `state.read`/`state.run` closure; leaving `access` unused fails the build's lints.
+/// `state.read`/`state.write` closure; leaving `access` unused fails the build's lints.
 pub fn async_get<A: Grant, F>(
     path: &'static str,
     access: A,
@@ -811,7 +811,7 @@ impl Route {
         let reply = match self.work {
             Work::Read => state.read(work).await?,
             // A write evicts what its handler says it changed, once its caller is authorized.
-            _ => state.run_bookkeeping(work).await?,
+            _ => state.write(Changes::Nothing, work).await?,
         };
         if self.invalidates_schedules {
             state

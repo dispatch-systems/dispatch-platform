@@ -12,7 +12,7 @@ use crate::backend::{
     slack::reply,
     support::{self, USE},
 };
-use dispatch_core::db::now;
+use dispatch_core::{Changes, db::now};
 use futures_util::FutureExt;
 use serde_json::json;
 
@@ -42,7 +42,7 @@ const MANAGED: Pushed = Pushed {
 async fn notifications(state: &Arc<State>, dsp: &str, user: &str, on: bool, revision: i64) {
     let (dsp, user) = (dsp.to_owned(), user.to_owned());
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let values = json!({"notifications": on});
             settings::save(db, &dsp, &user, &DISPLAY, &values, revision, false).map(drop)
         })
@@ -76,7 +76,9 @@ async fn keep_for(
 ) {
     let dsp = dsp.to_owned();
     state
-        .run(move |db| db.keep_communications_push(&dsp, line, &subscription))
+        .write(Changes::Everything, move |db| {
+            db.keep_communications_push(&dsp, line, &subscription)
+        })
         .await
         .unwrap();
 }
@@ -241,7 +243,9 @@ async fn each_lines_texts_are_heard_and_pushed_on_its_own_alone() {
     notifications(&state, &dsp, &owner, true, 0).await;
     let at = dsp.clone();
     let phone = state
-        .run(move |db| Ok(support::pair_to(db, &at, LINE, "+12065550111")))
+        .write(Changes::Everything, move |db| {
+            Ok(support::pair_to(db, &at, LINE, "+12065550111"))
+        })
         .await
         .unwrap();
     // One browser, told of each line apart.
@@ -249,7 +253,9 @@ async fn each_lines_texts_are_heard_and_pushed_on_its_own_alone() {
     keep(&state, &dsp, &owner, browser).await;
     let (at, theirs) = (dsp.clone(), self::browser(&owner, browser, Address::Admin));
     state
-        .run(move |db| db.keep_communications_push(&at, DESK.line, &theirs))
+        .write(Changes::Everything, move |db| {
+            db.keep_communications_push(&at, DESK.line, &theirs)
+        })
         .await
         .unwrap();
     let (mut ours_seen, mut ours_read) = (None, None);

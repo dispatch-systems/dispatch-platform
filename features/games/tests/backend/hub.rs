@@ -12,7 +12,7 @@ use axum::{
     http::{HeaderMap, StatusCode, Uri},
 };
 use dispatch_core::{
-    Result, State,
+    Changes, Result, State,
     accounts::{Auth, Context, api::types::PublicUser},
     db::{Store, now},
     foundation::{config::Site, crypto},
@@ -171,7 +171,7 @@ impl Setup {
     async fn change(&self, work: impl FnOnce(&Store, &Context) + Send + 'static) {
         let dsp = self.dsp.clone();
         self.state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 work(db, &owner(db, &dsp));
                 Ok(())
             })
@@ -181,7 +181,7 @@ impl Setup {
     async fn deleted(&self) {
         let dsp = self.dsp.clone();
         self.state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 testing::set_dsp_status(db, &dsp, "suspended")?;
                 db.delete_dsp(&dsp, "Northline Logistics", &testing::platform_owner(db))
             })

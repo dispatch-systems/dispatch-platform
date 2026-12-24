@@ -1,6 +1,6 @@
 use crate::collection::registry::Provider;
 use crate::{
-    State,
+    Changes, State,
     collection::{
         api::jobs::{ActiveJobStatus, JobRow, JobStatus},
         browser::ProviderAuthority,
@@ -80,7 +80,7 @@ async fn run(state: Arc<State>, job: JobRow, owner: String) {
             .await?;
         let message = provider.collector().progress(&request);
         state
-            .run_bookkeeping(move |db| {
+            .write(Changes::Nothing, move |db| {
                 db.guard(&jid, &worker)?;
                 db.progress(&jid, &worker, 10, message, ActiveJobStatus::Running)
             })
@@ -100,7 +100,7 @@ async fn run(state: Arc<State>, job: JobRow, owner: String) {
         let tenant = dsp.clone();
         let completed_metrics = metrics.clone();
         state
-            .run_scoped(dsp.clone(), domain, move |db| {
+            .write(Changes::Domain(dsp.clone(), domain), move |db| {
                 db.guard(&jid, &worker)?;
                 keeper.publish(db, &tenant, &jid, collected)?;
                 completed_metrics.finish("succeeded", None);
@@ -137,7 +137,7 @@ async fn run(state: Arc<State>, job: JobRow, owner: String) {
                 // The samples since the last beat are saved with the lease, in its one turn:
                 // nothing reads a running job's metrics more often.
                 let jid=id.clone();let worker=owner.clone();let snapshot=metrics.snapshot();
-                let guard=state.run_bookkeeping(move|db|{db.guard(&jid,&worker)?;db.jobs.exec("UPDATE \
+                let guard=state.write(Changes::Nothing, move|db|{db.guard(&jid,&worker)?;db.jobs.exec("UPDATE \
                     jobs SET lease_until=? WHERE id=? AND lease_owner=?",params![now()+super::queue::LEASE_MS,jid,worker])?;
                     let _=db.save_metrics(&jid,&worker,&snapshot);Ok(())}).await;
                 // A publication may have finished the job while this waited for the lock:
@@ -162,7 +162,7 @@ async fn run(state: Arc<State>, job: JobRow, owner: String) {
         let jid = id.clone();
         let worker = owner.clone();
         let attempt = job.attempt;
-        let deferred=state.run_bookkeeping(move |db| db.jobs.transaction(|| {
+        let deferred=state.write(Changes::Nothing, move |db| db.jobs.transaction(|| {
             let changed=db.jobs.exec("UPDATE jobs SET \
                 status='queued',attempt=attempt-1,started_at=NULL,lease_owner=NULL,lease_until=NULL,\
                 available_at=?,message='Waiting for browser resources' WHERE id=? AND lease_owner=? AND \
@@ -224,7 +224,7 @@ async fn run(state: Arc<State>, job: JobRow, owner: String) {
         roster: provider.collector().roster() && request.get("employeeCode").is_none(),
     };
     let _ = state
-        .run_scoped(dsp.clone(), domain, move |db| {
+        .write(Changes::Domain(dsp.clone(), domain), move |db| {
             if let Some(ref error) = error {
                 db.jobs.transaction(|| {
                     db.save_metrics(&id, &owner, &snapshot)?;

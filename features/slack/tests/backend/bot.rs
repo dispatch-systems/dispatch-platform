@@ -4,7 +4,7 @@
 //! past it, and none starts for a DSP disabled while the bot waited Slack out.
 use super::*;
 use crate::backend::fixture;
-use dispatch_core::{Code, testing};
+use dispatch_core::{Changes, Code, testing};
 
 const TEAM: &str = "T0FIXTURE1";
 
@@ -27,7 +27,9 @@ async fn kept_until(bot: &Bot, in_ms: i64) -> Tokens {
     };
     let (dsp, kept) = (bot.dsp.clone(), tokens.clone());
     bot.state
-        .run(move |db| db.save_slack_tokens(&dsp, TEAM, &kept))
+        .write(Changes::Everything, move |db| {
+            db.save_slack_tokens(&dsp, TEAM, &kept)
+        })
         .await
         .unwrap();
     tokens
@@ -109,7 +111,9 @@ async fn a_call_slack_slowed_is_tried_again_only_while_the_dsp_is_active() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     let dsp = bot.dsp.clone();
     state
-        .run(move |db| testing::set_dsp_status(db, &dsp, "suspended"))
+        .write(Changes::Everything, move |db| {
+            testing::set_dsp_status(db, &dsp, "suspended")
+        })
         .await
         .unwrap();
     let refused = calling.await.unwrap().unwrap_err();

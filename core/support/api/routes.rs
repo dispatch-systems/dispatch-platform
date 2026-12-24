@@ -1,5 +1,5 @@
 use crate::{
-    Result, State,
+    Changes, Result, State,
     foundation::validate as v,
     server::http::{
         input::{Input, Reply, optional_text, query_number},
@@ -143,7 +143,7 @@ async fn upload_image(
     state.read(move |db| access.authorize(db, &request)).await?;
     let bytes = bytes(upload).await?;
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let user = access.authorize(db, &input)?;
             v::fields(&input.query, &["name"])?;
             Reply::of_status(

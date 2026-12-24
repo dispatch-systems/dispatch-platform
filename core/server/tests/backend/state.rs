@@ -1,4 +1,4 @@
-use crate::testing::requested;
+use crate::{Changes, testing::requested};
 use std::{sync::Arc, time::Duration};
 
 fn started() -> (tempfile::TempDir, Arc<crate::State>) {
@@ -25,7 +25,7 @@ async fn a_running_job_waits_its_turn_at_the_database_where_a_request_is_turned_
         let state = Arc::clone(&state);
         async move {
             state
-                .run_bookkeeping(move |_| {
+                .write(Changes::Nothing, move |_| {
                     let _ = began.send(());
                     let _ = wait.recv();
                     Ok(())
@@ -37,9 +37,9 @@ async fn a_running_job_waits_its_turn_at_the_database_where_a_request_is_turned_
     let mut behind: Vec<_> = (0..state.db_slots.available_permits())
         .map(|_| {
             let state = Arc::clone(&state);
-            Box::pin(requested(
-                async move { state.run_bookkeeping(|_| Ok(())).await },
-            ))
+            Box::pin(requested(async move {
+                state.write(Changes::Nothing, |_| Ok(())).await
+            }))
         })
         .collect();
     for write in &mut behind {
@@ -365,7 +365,7 @@ async fn polling_worker_waits_share_one_deadline_and_release_cancelled_admission
 #[tokio::test]
 async fn a_cancelled_started_poll_keeps_its_permits_until_its_write_finishes() {
     let (_root, state) = started();
-    requested(state.run_bookkeeping(|db| {
+    requested(state.write(Changes::Nothing, |db| {
         db.platform.exec(
             "CREATE TABLE cancelled_poll_probe(id INTEGER PRIMARY KEY)",
             [],
@@ -379,13 +379,16 @@ async fn a_cancelled_started_poll_keeps_its_permits_until_its_write_finishes() {
     let caller = tokio::spawn({
         let state = state.clone();
         async move {
-            requested(crate::State::polling(state.run_bookkeeping(move |db| {
-                let _ = began.send(());
-                let _ = wait.recv();
-                db.platform
-                    .exec("INSERT INTO cancelled_poll_probe VALUES(1)", [])?;
-                Ok(())
-            })))
+            requested(crate::State::polling(state.write(
+                Changes::Nothing,
+                move |db| {
+                    let _ = began.send(());
+                    let _ = wait.recv();
+                    db.platform
+                        .exec("INSERT INTO cancelled_poll_probe VALUES(1)", [])?;
+                    Ok(())
+                },
+            )))
             .await
         }
     });
@@ -430,7 +433,7 @@ async fn unpublished_writes_allow_foreground_wal_reads_and_wait_by_tenant_before
     let (_root, state, dsp) = tenant_started();
     let at = dsp.clone();
     state
-        .run_bookkeeping(move |db| {
+        .write(Changes::Nothing, move |db| {
             let data = db.dsp(&at)?;
             data.exec(
                 "CREATE TABLE unpublished_probe(id INTEGER PRIMARY KEY,visible INTEGER NOT NULL)",
@@ -541,7 +544,9 @@ async fn unpublished_work_rechecks_tenant_lifetime_after_its_keyed_wait() {
         .await
     );
     state
-        .run(move |db| crate::testing::set_dsp_status(db, &dsp, "suspended"))
+        .write(Changes::Everything, move |db| {
+            crate::testing::set_dsp_status(db, &dsp, "suspended")
+        })
         .await
         .unwrap();
     drop(held);

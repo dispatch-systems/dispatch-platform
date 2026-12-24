@@ -9,7 +9,7 @@
 //! read the one its task reads, and a read kept as its DSP is deleted recording nothing after.
 //! A program of its own, as its registry holds the stand-ins, and a program holds one registry.
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     collection::{
         api::types::LiveReading,
         browser::{self, Collected, Pending, browseros},
@@ -522,7 +522,9 @@ impl Server {
         let owner = self.owner.clone();
         let dsp = self
             .state
-            .run(move |db| Ok(db.new_dsp("Probe DSP", &zone, &owner, false)?.id))
+            .write(Changes::Everything, move |db| {
+                Ok(db.new_dsp("Probe DSP", &zone, &owner, false)?.id)
+            })
             .await
             .unwrap();
         scripts().push((dsp.clone(), self.probe.clone(), script));
@@ -531,7 +533,9 @@ impl Server {
     async fn switch(&self, dsp: &str, on: bool) {
         let (dsp, owner) = (dsp.to_owned(), self.owner.clone());
         self.state
-            .run(move |db| db.set_feature(&dsp, "probe", on, &owner).map(drop))
+            .write(Changes::Everything, move |db| {
+                db.set_feature(&dsp, "probe", on, &owner).map(drop)
+            })
             .await
             .unwrap();
     }
@@ -547,7 +551,9 @@ impl Server {
         let values = json!({"start":start,"stop":stop,"every":every.as_secs() / 60});
         let saved = self
             .state
-            .run(move |db| settings::save(db, &at, &owner, &WINDOW, &values, revision, true))
+            .write(Changes::Everything, move |db| {
+                settings::save(db, &at, &owner, &WINDOW, &values, revision, true)
+            })
             .await
             .unwrap();
         let Saved::Saved { revision, .. } = saved else {
@@ -575,7 +581,9 @@ impl Server {
         let credentials = json!({"username":"probe","password":password});
         let at = dsp.to_owned();
         self.state
-            .run(move |db| testing::connect(db, &at, PROVIDER, &credentials))
+            .write(Changes::Everything, move |db| {
+                testing::connect(db, &at, PROVIDER, &credentials)
+            })
             .await
             .unwrap();
     }
@@ -1259,7 +1267,7 @@ async fn a_dsps_records_go_after_two_weeks_though_none_of_its_reads_was_kept() {
     let (at, older) = (dsp.clone(), now());
     server
         .state
-        .run_bookkeeping(move |db| {
+        .write(Changes::Nothing, move |db| {
             for (ago, code) in [(15, "too_old"), (13, "kept_on")] {
                 db.jobs.exec(
                     "INSERT INTO live_reads(reader,dsp_id,day,at,ms,outcome,code) \
@@ -1379,7 +1387,7 @@ async fn a_read_kept_as_its_dsp_is_deleted_records_nothing_after() {
     let (at, owner) = (dsp.clone(), server.owner.clone());
     server
         .state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             testing::set_dsp_status(db, &at, "suspended")?;
             db.delete_dsp(&at, "Probe DSP", &owner)
         })

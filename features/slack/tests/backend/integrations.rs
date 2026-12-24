@@ -8,7 +8,7 @@ use crate::backend::{
     storage::{integrations::IntegrationStore, workspaces::WorkspaceStore},
     support::{self, LISTENING, STARTING},
 };
-use dispatch_core::{State, testing};
+use dispatch_core::{Changes, State, testing};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -45,7 +45,7 @@ async fn an_integration_hears_of_its_events_only_while_on_in_the_workspace_and_f
         let (state, dsp) = (state.clone(), dsp.clone());
         async move {
             state
-                .run(move |db| match on {
+                .write(Changes::Everything, move |db| match on {
                     true => db.turn_on_slack_integration(&dsp, TEAM, LISTENING.id, "U1"),
                     false => db.turn_off_slack_integration(&dsp, TEAM, LISTENING.id, "U1"),
                 })
@@ -57,7 +57,7 @@ async fn an_integration_hears_of_its_events_only_while_on_in_the_workspace_and_f
         let (state, dsp) = (state.clone(), dsp.clone());
         async move {
             state
-                .run(move |db| {
+                .write(Changes::Everything, move |db| {
                     let owner = testing::a_user(db);
                     db.set_feature(&dsp, "listening", on, &owner).map(drop)
                 })
@@ -94,7 +94,7 @@ async fn an_integration_clears_what_it_keeps_of_a_workspace_slack_forgets_even_w
     let dsp = bot.dsp.clone();
     let of = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let owner = testing::a_user(db);
             db.set_feature(&of, "listening", false, &owner)?;
             db.remove_slack_workspace(&of, TEAM)
@@ -123,7 +123,7 @@ async fn an_integration_that_starts_on_is_on_in_every_workspace_until_switched_o
     // Reconnected, or updated, it's on since when the DSP got the workspace still.
     let of = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let mut workspace = db.slack_workspace(&of, TEAM)?.unwrap();
             workspace.connected_at = "2026-03-01T00:00:00Z".into();
             let tokens = db.slack_tokens(&of, TEAM)?.unwrap();
@@ -138,7 +138,9 @@ async fn an_integration_that_starts_on_is_on_in_every_workspace_until_switched_o
     // Switched off, it stays off, and isn't on since anything.
     let of = dsp.clone();
     let switched = state
-        .run(move |db| db.turn_off_slack_integration(&of, TEAM, STARTING.id, "U1"))
+        .write(Changes::Everything, move |db| {
+            db.turn_off_slack_integration(&of, TEAM, STARTING.id, "U1")
+        })
         .await
         .unwrap();
     assert!(switched);
@@ -147,7 +149,9 @@ async fn an_integration_that_starts_on_is_on_in_every_workspace_until_switched_o
     let before = dispatch_core::db::now();
     let of = dsp.clone();
     state
-        .run(move |db| db.turn_on_slack_integration(&of, TEAM, STARTING.id, "U1"))
+        .write(Changes::Everything, move |db| {
+            db.turn_on_slack_integration(&of, TEAM, STARTING.id, "U1")
+        })
         .await
         .unwrap();
     let (on, since) = state.read(read.clone()).await.unwrap();
@@ -157,7 +161,7 @@ async fn an_integration_that_starts_on_is_on_in_every_workspace_until_switched_o
     // Switched off, then the workspace connected again: on again, as in a new one.
     let of = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.turn_off_slack_integration(&of, TEAM, STARTING.id, "U1")?;
             db.remove_slack_workspace(&of, TEAM).map(drop)
         })

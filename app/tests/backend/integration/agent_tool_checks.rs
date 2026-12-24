@@ -4,6 +4,7 @@
 //! does so only for a key allowed to change with it, recorded in the activity log as made by
 //! the platform owner, through the agent.
 use dispatch_core::{
+    Changes,
     platform_owner::api::types::Visibility,
     testing::{audit_actions, audits, bootstrapped, platform_owner},
 };
@@ -151,7 +152,9 @@ async fn a_tool_runs_only_where_every_feature_it_needs_is_on_hidden_or_not() {
         let (state, dsp, owner) = (state.clone(), dsp.to_owned(), owner.clone());
         async move {
             state
-                .run(move |db| db.set_feature(&dsp, feature, on, &owner).map(|_| ()))
+                .write(Changes::Everything, move |db| {
+                    db.set_feature(&dsp, feature, on, &owner).map(|_| ())
+                })
                 .await
                 .unwrap()
         }
@@ -210,7 +213,7 @@ async fn a_tool_runs_only_where_every_feature_it_needs_is_on_hidden_or_not() {
     // Hidden from the DSP's members, it still runs for agents.
     let (state_, north_, owner_) = (state.clone(), north.clone(), owner.clone());
     state_
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.set_visibility(&north_, "dvic", Visibility::Hidden, &owner_)
                 .map(|_| ())
         })

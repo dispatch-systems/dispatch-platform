@@ -34,7 +34,7 @@ use crate::{
     },
 };
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     accounts::Context,
     db::{Store, now},
     ensure,
@@ -161,7 +161,7 @@ pub async fn upload(
         mime: mime.to_owned(),
     };
     let kept = state
-        .run_scoped(c.dsp.id.clone(), DOMAIN, move |db| {
+        .write(Changes::Domain(c.dsp.id.clone(), DOMAIN), move |db| {
             let c = access.revalidate(db, &asked)?;
             files::keep_added(db, &c.dsp.id, added, &arrived)
         })

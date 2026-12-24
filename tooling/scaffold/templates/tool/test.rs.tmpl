@@ -73,7 +73,9 @@ async fn answers_as_an_agent_calls_it() {
     let owner = platform_owner_of(&state).await;
     let off = dsp.clone();
     state
-        .run(move |db| db.set_feature(&off, "{{firstFeature}}", false, &owner).map(|_| ()))
+        .write(dispatch_core::Changes::Everything, move |db| {
+            db.set_feature(&off, "{{firstFeature}}", false, &owner).map(|_| ())
+        })
         .await
         .unwrap();
     match call_tool(&state, &caller, "{{name}}", asked).await {

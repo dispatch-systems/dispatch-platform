@@ -18,7 +18,7 @@ use crate::{
     integrations::messages::ID,
 };
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     db::{FromRow, Row, Store, now},
     foundation::{crypto, observability},
     manifest::{Maintenance, Upkeep},
@@ -289,7 +289,7 @@ fn pass(state: Arc<State>, due: bool) -> Upkeep {
             }
             let at = dsp.clone();
             let tidied = state
-                .run_scoped(dsp.clone(), DOMAIN, move |db| {
+                .write(Changes::Domain(dsp.clone(), DOMAIN), move |db| {
                     let_go(db, &at, now() - UNSENT_MS);
                     Ok(())
                 })

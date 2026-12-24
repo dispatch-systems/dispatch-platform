@@ -4,6 +4,7 @@ use super::harness::{
 };
 use crate::support::{Answer, Who};
 use dispatch_core::{
+    Changes,
     db::{self, s},
     foundation::crypto,
     testing as common,
@@ -168,7 +169,7 @@ async fn connecting_an_app_again_replaces_its_earlier_connection() {
     // Unused for 30 days, the app is signed out but still listed and counted.
     server
         .state
-        .run(|db| {
+        .write(Changes::Everything, |db| {
             db.platform.exec(
                 "UPDATE oauth_tokens SET expires_at=? WHERE kind='refresh'",
                 [db::at(db::now() - 1000)],
@@ -560,7 +561,7 @@ async fn expired_or_revoked_access_ends_with_invalid_token() {
     let hash = crypto::sha(&access);
     server
         .state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.platform.exec(
                 "UPDATE oauth_tokens SET expires_at=? WHERE hash=?",
                 [db::at(db::now() - 1000), hash],
@@ -882,7 +883,7 @@ async fn platform_owners_hear_when_an_app_connects_and_when_dispatch_ends_one() 
     // Every active platform owner hears; a member, or an owner no longer active, does not.
     server
         .state
-        .run(|db| {
+        .write(Changes::Everything, |db| {
             for (id, email, owner, status) in [
                 ("usr_second", "second@dispatch.test", 1, "active"),
                 ("usr_gone", "gone@dispatch.test", 1, "disabled"),
@@ -1108,7 +1109,7 @@ async fn an_approval_keeps_its_choices_and_one_from_before_still_connects() {
     let hash = crypto::sha(&code);
     server
         .state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.platform
                 .exec("UPDATE oauth_codes SET choices=? WHERE hash=?", [old, hash])?;
             Ok(())
@@ -1207,7 +1208,7 @@ async fn an_app_stops_renewing_and_connecting_once_its_owner_is_no_platform_owne
         let state = server.state.clone();
         async move {
             state
-                .run(move |db| {
+                .write(Changes::Everything, move |db| {
                     db.platform.exec(
                         "UPDATE users SET platform_owner=? WHERE email='owner@dispatch.test'",
                         [platform_owner],

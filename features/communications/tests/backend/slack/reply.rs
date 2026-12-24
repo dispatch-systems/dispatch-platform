@@ -16,8 +16,8 @@ use crate::backend::{
 };
 use crate::integrations::messages::incoming;
 use axum::body::Bytes;
-use dispatch_core::accounts::Context;
 use dispatch_core::db::now;
+use dispatch_core::{Changes, accounts::Context};
 use dispatch_slack::{kit::Bot, testing as slack};
 use futures_util::{TryStreamExt, stream};
 use serde_json::json;
@@ -66,7 +66,9 @@ async fn unkept(
     };
     let (at, note) = (bot.dsp.clone(), noted.clone());
     state
-        .run(move |db| db.note_communications_reply(&at, &note))
+        .write(Changes::Everything, move |db| {
+            db.note_communications_reply(&at, &note)
+        })
         .await
         .unwrap();
     if took {
@@ -273,12 +275,17 @@ async fn an_answer_carries_the_photos_added_for_it_shown_in_slack() {
         db.claim_communications_uploads(&at, &by, &ids, now() + 60_000, None)
             .map(drop)
     };
-    state.run(claim.clone()).await.unwrap();
-    let taken = state.run(claim).await.unwrap_err();
+    state
+        .write(Changes::Everything, claim.clone())
+        .await
+        .unwrap();
+    let taken = state.write(Changes::Everything, claim).await.unwrap_err();
     assert_eq!(taken.code, "communications_upload_not_found");
     let (at, ids) = (dsp.clone(), vec![photo.id.clone()]);
     state
-        .run(move |db| db.release_communications_uploads(&at, &ids))
+        .write(Changes::Everything, move |db| {
+            db.release_communications_uploads(&at, &ids)
+        })
         .await
         .unwrap();
     let message = send(
@@ -466,13 +473,17 @@ async fn sent_again_while_another_try_of_it_is_under_way_an_answer_isnt_posted_t
     // upkeep, which then neither looks for it nor clears it.
     let (at, note) = (dsp.clone(), held.id.clone());
     let claimed = state
-        .run(move |db| db.claim_communications_reply(&at, &note, now() + SENDING_MS, i64::MAX))
+        .write(Changes::Everything, move |db| {
+            db.claim_communications_reply(&at, &note, now() + SENDING_MS, i64::MAX)
+        })
         .await
         .unwrap();
     assert!(claimed);
     let (at, note, stale) = (dsp.clone(), held.id.clone(), held.claimed_until);
     state
-        .run(move |db| db.clear_communications_reply(&at, &note, stale))
+        .write(Changes::Everything, move |db| {
+            db.clear_communications_reply(&at, &note, stale)
+        })
         .await
         .unwrap();
     settle(&state, &dsp).await.unwrap();
@@ -513,7 +524,9 @@ async fn an_answer_noted_on_its_way_to_slack_keeps_its_photos_until_its_settled_
     };
     let (at, note) = (dsp.clone(), noted.clone());
     state
-        .run(move |db| db.note_communications_reply(&at, &note))
+        .write(Changes::Everything, move |db| {
+            db.note_communications_reply(&at, &note)
+        })
         .await
         .unwrap();
     let args = json!({"channel": "D0KEPTPHOTO", "text": "Here's the van",
@@ -534,7 +547,9 @@ async fn an_answer_noted_on_its_way_to_slack_keeps_its_photos_until_its_settled_
     // Upkeep letting go of photos never sent leaves it.
     let at = dsp.clone();
     state
-        .run(move |db| db.forget_unsent_communications(&at, now() + 1))
+        .write(Changes::Everything, move |db| {
+            db.forget_unsent_communications(&at, now() + 1)
+        })
         .await
         .unwrap();
     settle(&state, &dsp).await.unwrap();
@@ -555,7 +570,7 @@ async fn two_first_tries_of_an_answer_begun_together_share_one_note_and_one_is_r
     let by = owner.acting.id.clone();
     let begun = |until: i64| {
         let (at, of, by) = (dsp.clone(), id.clone(), by.clone());
-        state.run(move |db| {
+        state.write(Changes::Everything, move |db| {
             begin(
                 db,
                 &at,
@@ -591,7 +606,7 @@ async fn a_note_whose_conversation_an_earlier_release_forgot_is_cleared() {
     // message, knowing nothing of notes.
     let of = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.dsp(&of)?.exec(
                 "DELETE FROM communications_conversations WHERE team_id=? AND last_at IS NULL",
                 [TEAM],

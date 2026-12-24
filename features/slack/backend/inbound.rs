@@ -26,7 +26,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     db::now,
     foundation::{crypto, observability},
     server::http::{input::Reply, middleware},
@@ -152,7 +152,7 @@ impl Lifecycle {
             return Ok(());
         };
         state
-            .run(move |db| match self {
+            .write(Changes::Everything, move |db| match self {
                 Self::Removed => connection::removed(db, &dsp, &team),
                 Self::Revoked => connection::broken(db, &dsp, &team),
             })

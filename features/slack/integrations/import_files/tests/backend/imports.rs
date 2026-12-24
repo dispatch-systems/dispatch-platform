@@ -22,7 +22,7 @@ use crate::integrations::import_files::{
     ID, LINKING, catch_up,
     storage::{ImportStore, Status},
 };
-use dispatch_core::{Code, State, db::now, manifest::integrations::Heard, testing};
+use dispatch_core::{Changes, Code, State, db::now, manifest::integrations::Heard, testing};
 use dispatch_documents_contract::Author;
 use serde_json::json;
 use std::sync::Arc;
@@ -85,7 +85,7 @@ async fn importing() -> (impl Drop, Arc<State>, String, String) {
     };
     let (at, by) = (dsp.clone(), owner.clone());
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.save_slack_workspace(&at, &workspace, &tokens)?;
             db.keep_slack_members(&at, TEAM, &[posting])?;
             db.turn_on_slack_integration(&at, TEAM, ID, &by)?;
@@ -176,7 +176,9 @@ async fn a_file_shared_in_a_linked_channel_is_saved_once_to_its_folder_as_who_po
     support::ready(&dsp, false);
     let (at, by) = (dsp.clone(), owner.clone());
     state
-        .run(move |db| db.save_slack_channel_link(&at, &LINKING, &link(DISPATCH, "routes", &by)))
+        .write(Changes::Everything, move |db| {
+            db.save_slack_channel_link(&at, &LINKING, &link(DISPATCH, "routes", &by))
+        })
         .await
         .unwrap();
     shared(&state, &dsp, "F0FIXROUTE", DISPATCH, 0).await;
@@ -195,7 +197,7 @@ async fn a_dsp_disabled_while_its_files_are_saved_saves_no_more_until_it_is_enab
     let (_root, state, dsp, owner) = importing().await;
     let (at, by) = (dsp.clone(), owner.clone());
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.save_slack_channel_link(&at, &LINKING, &link(DISPATCH, "routes", &by))?;
             db.notice_slack_import(&at, TEAM, "F0FIXVAN", PHOTOS, now())?;
             db.notice_slack_import(&at, TEAM, "F0FIXROUTE", DISPATCH, now())
@@ -219,7 +221,9 @@ async fn a_dsp_disabled_while_its_files_are_saved_saves_no_more_until_it_is_enab
     // Enabled again, it's saved.
     let at = dsp.clone();
     state
-        .run(move |db| testing::set_dsp_status(db, &at, "active"))
+        .write(Changes::Everything, move |db| {
+            testing::set_dsp_status(db, &at, "active")
+        })
         .await
         .unwrap();
     super::save_due(&state, &dsp).await;
@@ -253,7 +257,7 @@ async fn a_channel_slack_refuses_to_list_leaves_the_catch_up_to_the_others() {
     // A linked channel Slack has no more, as one deleted since, listed before #photos.
     let at = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let archived = link("C0FIXARCHIVED", "archived", &owner);
             db.save_slack_channel_link(&at, &LINKING, &archived)
         })
@@ -268,7 +272,7 @@ async fn the_hourly_catch_up_notices_nothing_where_it_is_switched_off() {
     let (_root, state, dsp, _) = importing().await;
     let at = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.turn_off_slack_integration(&at, TEAM, ID, "user_1")
                 .map(drop)
         })
@@ -287,7 +291,9 @@ async fn a_removed_workspace_takes_its_linked_channels_and_files_with_it() {
     assert!(!noticed(&state, &dsp).await.is_empty());
     let at = dsp.clone();
     state
-        .run(move |db| db.remove_slack_workspace(&at, TEAM))
+        .write(Changes::Everything, move |db| {
+            db.remove_slack_workspace(&at, TEAM)
+        })
         .await
         .unwrap();
     assert!(noticed(&state, &dsp).await.is_empty());

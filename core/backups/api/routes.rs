@@ -1,6 +1,6 @@
 use super::types::BackupRuns;
 use crate::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     backups::{download, history, schedule},
     db::{self, Store},
     ensure,
@@ -102,7 +102,7 @@ fn preview(db: &Store, _: &User, input: &Input) -> Result<Reply> {
 /// Takes a backup of the DSP now, unless one is waiting or being taken already.
 async fn now(state: Arc<State>, input: Input, access: PlatformOwner) -> Result<Reply> {
     let reply = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let owner = access.authorize(db, &input)?;
             let dsp = input.param("id");
             v::fields(&input.body, &[])?;
@@ -178,7 +178,7 @@ async fn saved(state: Arc<State>, input: Input, access: PlatformOwner) -> Result
     }
     let zipped = download::download(&state, vault, &dsp, &id).await?;
     state
-        .run_bookkeeping(move |db| {
+        .write(Changes::Nothing, move |db| {
             let owner = access.authorize(db, &input)?;
             db.audit(
                 Some(&owner.user.id),

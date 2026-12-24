@@ -12,7 +12,7 @@ use crate::backend::{
 };
 use dispatch_core::accounts::api::types::Dsp;
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     db::{self, Store},
     ensure,
     foundation::{config::Site, crypto},
@@ -100,7 +100,7 @@ pub(super) async fn checked_in(state: &Arc<State>, input: &Input, access: Phone)
     }
     let asked = input.clone();
     state
-        .run_bookkeeping(move |db| {
+        .write(Changes::Nothing, move |db| {
             let caller = access.authorize(db, &asked)?;
             phone::seen(db, &caller.dsp, &caller.device, db::now())?;
             Ok(caller)

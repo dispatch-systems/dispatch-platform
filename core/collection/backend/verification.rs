@@ -2,7 +2,7 @@
 //! collector; agents receive only aggregate outcomes. The CLI runs the assigned branch's
 //! normal job/driver/keeper path against an isolated DSP.
 use crate::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     collection::{api::jobs::JobStatus, connections::credential_lease, registry::Provider},
     db::{self, Store},
     ensure,
@@ -187,7 +187,7 @@ pub async fn run(
     ensure(request.request.is_object(), "invalid_input", 400)?;
     let state = State::for_collection_verification(config, authority)?;
     let retained = state
-        .run({
+        .write(Changes::Everything, {
             let request = request.clone();
             move |db| install_credentials(db, &request, provider)
         })
@@ -203,7 +203,7 @@ pub async fn run(
         request.request.clone(),
     );
     let id = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let job_request = provider
                 .collector()
                 .verification_request(db, &dsp, &job_request)?;
@@ -217,7 +217,7 @@ pub async fn run(
     let owner = crypto::id("worker")?;
     let target = request.target_dsp.clone();
     let claimed = state
-        .run_bookkeeping({
+        .write(Changes::Nothing, {
             let owner = owner.clone();
             move |db| {
                 db.claim_job(&owner, |dsp, kind| {
@@ -252,7 +252,9 @@ pub async fn run(
         if revoked || waiting {
             let (job_id, dsp) = (id.clone(), request.target_dsp.clone());
             state
-                .run(move |db| db.cancel(&job_id, &dsp).map(|_| ()))
+                .write(Changes::Everything, move |db| {
+                    db.cancel(&job_id, &dsp).map(|_| ())
+                })
                 .await?;
             executing.abort();
             break;

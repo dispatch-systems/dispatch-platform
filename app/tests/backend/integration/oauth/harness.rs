@@ -1,5 +1,5 @@
 use crate::support::{self, Answer, Who};
-use dispatch_core::{db::s, foundation::crypto, testing as common};
+use dispatch_core::{Changes, db::s, foundation::crypto, testing as common};
 use dispatch_mcp::GuardStore;
 use serde_json::{Value, json};
 
@@ -47,7 +47,7 @@ impl Server {
     /// The platform owner opens the pairing window, as the Connect tab does.
     async fn open_pairing(&self) {
         self.state
-            .run(|db| {
+            .write(Changes::Everything, |db| {
                 let (owner,): (String,) = db
                     .platform
                     .one_as("SELECT id FROM users WHERE email='owner@dispatch.test'", [])?

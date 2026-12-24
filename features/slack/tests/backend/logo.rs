@@ -3,7 +3,7 @@
 //! Slack's, or goes.
 use super::*;
 use crate::backend::{app, maintenance::MAINTENANCE, support, testing::disconnect};
-use dispatch_core::testing;
+use dispatch_core::{Changes, testing};
 
 const OPERATIONS: &str = "T0FIXTURE1";
 const DRIVERS: &str = "T0FIXTURE2";
@@ -32,7 +32,7 @@ async fn the_hourly_check_keeps_a_workspaces_own_logo_and_forgets_slacks() {
     let (_root, state, dsp) = support::platform();
     let of = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let owner = testing::a_user(db);
             db.set_feature(&of, "slack", true, &owner).map(drop)
         })

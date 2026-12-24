@@ -15,7 +15,7 @@ use crate::backend::{
     bytes::{Arrived, Folder},
 };
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     db::{self, Store},
     server::http::{input::Reply, upload::Upload},
 };
@@ -170,7 +170,7 @@ pub async fn fetch(
     let of = line.map(str::to_owned);
     // Bookkeeping: no cached read depends on when a video was asked for.
     let (wanting, device) = state
-        .run_bookkeeping(move |db| {
+        .write(Changes::Nothing, move |db| {
             allowed(db)?;
             // Resolve the owning device in the same serialized write that records demand.
             // Read before mutating so an error cannot leave demand recorded without its wake.

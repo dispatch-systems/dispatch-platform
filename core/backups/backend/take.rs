@@ -6,7 +6,7 @@
 //! which is all a restore needs beside the bucket and the key.
 use super::{FILES, MANIFESTS, Vault, blocking, contents, seal};
 use crate::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     db::{
         self, at, now,
         objects::{Fetched, Objects},
@@ -53,7 +53,7 @@ pub fn staging(state: &State) -> PathBuf {
 pub async fn take(state: &Arc<State>, vault: &Vault, asked: &Asked) -> Result<Taken> {
     let dsp = asked.dsp.clone();
     let (folder, row, features, sizes) = state
-        .run_bookkeeping(move |db| {
+        .write(Changes::Nothing, move |db| {
             let row = db
                 .platform
                 .one("SELECT * FROM dsps WHERE id=?", [&dsp])?
@@ -350,7 +350,9 @@ fn copy_database(from: &Path, to: &Path) -> Result<()> {
 async fn uploading(state: &Arc<State>, id: &str, object: &str) -> Result<()> {
     let (id, object) = (id.to_owned(), object.to_owned());
     state
-        .run_bookkeeping(move |db| super::history::uploading(&db.platform, &id, &object))
+        .write(Changes::Nothing, move |db| {
+            super::history::uploading(&db.platform, &id, &object)
+        })
         .await
 }
 

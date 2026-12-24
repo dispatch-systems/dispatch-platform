@@ -1,5 +1,5 @@
 use super::*;
-use crate::{accounts::api::types::DspInvitation, manifest::registry};
+use crate::{Changes, accounts::api::types::DspInvitation, manifest::registry};
 impl Store {
     /// Invites `email` to the DSP in `role`, as who is acting in `c`: the platform owner may,
     /// and a member holding the permission a feature declares to invite with, as Team's Invite
@@ -335,7 +335,7 @@ impl crate::State {
         let token = raw.clone();
         let at = site.clone();
         let (invite, addressed) = self
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 db.throttle(&format!("invite-token:{}", crypto::sha(&token)), 10, 900000)?;
                 let invite = db.invitation(&token, &at)?;
                 let dsp = s(&invite, "dspId");
@@ -364,7 +364,7 @@ impl crate::State {
         let encoded = self
             .password_work(move || crypto::hash_password(&password))
             .await?;
-        self.run(move |db| {
+        self.write(Changes::Everything, move |db| {
             let fresh_invite = db.invitation(&raw, &site)?;
             ensure(fresh_invite == invite, "invitation_expired", 404)?;
             let (email, dsp) = (s(&invite, "email"), s(&invite, "dspId"));

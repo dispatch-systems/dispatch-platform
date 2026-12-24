@@ -6,7 +6,7 @@ use crate::backend::{
     slack::{conversations, reply, storage::conversations::ConversationStore},
     support,
 };
-use dispatch_core::db::now;
+use dispatch_core::{Changes, db::now};
 use dispatch_slack::testing as slack;
 use serde_json::json;
 
@@ -30,7 +30,7 @@ async fn a_workspace_forgotten_keeps_its_messages_and_lets_go_of_conversations_w
     incoming::heard(&state, &dsp, TEAM, &event).await.unwrap();
     let at = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.open_communications_conversation(&at, TEAM, "U0NOWRITE", "D0NOWRITE", "Quiet")
                 .map(drop)
         })

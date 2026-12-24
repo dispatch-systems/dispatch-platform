@@ -38,18 +38,35 @@ const ROUTINE_QUEUE: usize = 56;
 /// The workers routine callers share, of the database's `DB_SLOTS`.
 const ROUTINE_SLOTS: usize = 3;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Access {
-    Read,
-    Write,
-    Unpublished,
-    LiveStaging,
+/// What a write changes of what cached reads are built from, which are dropped before it runs.
+pub enum Changes {
+    /// Only reviewed bookkeeping no cached read depends on: metrics, leases, outbox or
+    /// invisible cleanup.
+    Nothing,
+    /// Anything, for a write whose dependencies aren't known: every cached read is dropped.
+    Everything,
+    /// One DSP's data in one domain: that DSP's reads that depend on it, and those every DSP
+    /// shares that do.
+    Domain(String, cache::DataDomain),
 }
 
-enum CacheChange {
-    All,
-    Bookkeeping,
-    Tenant(String, cache::DataDomain),
+/// What a database turn does, which sets the lock it takes and the cached reads it drops.
+enum Access {
+    Read,
+    /// Alone, under the exclusive transition.
+    Write(Changes),
+    /// Beside readers: see `State::run_unpublished`.
+    Unpublished,
+    /// Beside readers, in this DSP: see `State::run_live_staging`.
+    LiveStaging(String),
+}
+
+/// How long a database turn waited and worked, for the log.
+struct Timing {
+    started: std::time::Instant,
+    queued_ms: f64,
+    lock_ms: f64,
+    work_ms: f64,
 }
 
 /// What a database turn holds from its admission until its work ends, let go in this order.
@@ -175,22 +192,15 @@ impl State {
     pub fn wait(&self, most: std::time::Duration) -> live::Wait {
         live::Wait::new(most, self.stopping.subscribe())
     }
+    /// Writes alone, under the exclusive transition, having dropped the cached reads `changes`
+    /// names. Authorization reads the database on every request, whatever `changes` says.
     #[track_caller]
-    pub fn run<T: Send + 'static>(
+    pub fn write<T: Send + 'static>(
         self: &Arc<Self>,
+        changes: Changes,
         f: impl FnOnce(&db::Store) -> Result<T> + Send + 'static,
     ) -> impl Future<Output = Result<T>> + Send {
-        self.database(Access::Write, CacheChange::All, f)
-    }
-    /// Writes only reviewed bookkeeping: metrics, leases, outbox or invisible cleanup.
-    /// Authorization still reads the database on every request; this skips derived-data
-    /// invalidation, never the exclusive transition lock.
-    #[track_caller]
-    pub fn run_bookkeeping<T: Send + 'static>(
-        self: &Arc<Self>,
-        f: impl FnOnce(&db::Store) -> Result<T> + Send + 'static,
-    ) -> impl Future<Output = Result<T>> + Send {
-        self.database(Access::Write, CacheChange::Bookkeeping, f)
+        self.database(Access::Write(changes), f)
     }
     /// Writes only unpublished rows that foreground readers ignore. Each caller must recheck
     /// its ownership and feature/connection authority in `f`; final publication still uses an
@@ -213,7 +223,8 @@ impl State {
         dsp: impl Into<String>,
         f: impl FnOnce(&db::Store) -> Result<T> + Send + 'static,
     ) -> impl Future<Output = Result<T>> + Send {
-        self.staging(dsp.into(), Access::LiveStaging, f)
+        let dsp = dsp.into();
+        self.staging(dsp.clone(), Access::LiveStaging(dsp), f)
     }
     #[track_caller]
     fn staging<T: Send + 'static>(
@@ -240,11 +251,6 @@ impl State {
             }
             self.turn(
                 access,
-                if access == Access::LiveStaging {
-                    CacheChange::Tenant(dsp.clone(), cache::DataDomain::LIVE)
-                } else {
-                    CacheChange::Bookkeeping
-                },
                 move |db| {
                     // Once begun, the worker retains this turn even if its caller leaves.
                     let _turn = turn;
@@ -302,8 +308,8 @@ impl State {
     ) -> Result<axum::body::Bytes> {
         self.read_cache.json(scope, key, self.revision(), load)
     }
-    /// What a write route's work changes, said under the exclusive lock of `run_bookkeeping`
-    /// once its caller is authorized and before it changes anything: one DSP's data, which evicts that DSP's cached
+    /// What a write route's work changes, said under the exclusive lock of `write` once its
+    /// caller is authorized and before it changes anything: one DSP's data, which evicts that DSP's cached
     /// reads and those every DSP shares, or with none, anything, which advances the global
     /// revision and so evicts every cached read.
     pub fn changed(&self, dsp: Option<&str>) {
@@ -337,21 +343,12 @@ impl State {
             store.forget_dsp(dsp);
         }
     }
-    /// A tenant mutation with known dependencies. Unknown writes must keep using `run`.
-    #[track_caller]
-    pub fn run_scoped<T: Send + 'static>(
-        self: &Arc<Self>,
-        dsp: impl Into<String>,
-        domain: cache::DataDomain,
-        f: impl FnOnce(&db::Store) -> Result<T> + Send + 'static,
-    ) -> impl Future<Output = Result<T>> + Send {
-        self.database(Access::Write, CacheChange::Tenant(dsp.into(), domain), f)
-    }
     /// Prepares a reviewed scoped write read-only, declares its impact, then writes in the
     /// same exclusive transition. `Unchanged` preserves only this DSP's PEOPLE scope; every
-    /// other dependent read is invalidated as by `run_scoped`, before the writer, even on error.
+    /// other dependent read is invalidated as by `Changes::Domain`, before the writer, even on
+    /// error.
     ///
-    /// Like `run_bookkeeping`, this trusts its caller: Store has interior mutation. Preparation
+    /// Like `Changes::Nothing`, this trusts its caller: Store has interior mutation. Preparation
     /// must perform only guards, reads and in-memory work, never writes, cache fills, events or
     /// outside work. It must prove all PEOPLE inputs unchanged by the actual prepared writer,
     /// or return `MayChange`. Extra proof failures must fall back, not introduce write refusals.
@@ -366,14 +363,14 @@ impl State {
     ) -> impl Future<Output = Result<T>> + Send {
         let dsp = dsp.into();
         let state = self.clone();
-        self.database(Access::Write, CacheChange::Bookkeeping, move |db| {
+        self.write(Changes::Nothing, move |db| {
             let (prepared, people) = prepare(db, &dsp)?;
             state.read_cache.invalidate_prepared(&dsp, domain, people);
             write(db, &dsp, prepared)
         })
     }
-    /// A write in the DSP's data by work acting for it, as upkeep, as `run_scoped`: made only
-    /// while this backend serves the DSP, checked in the same turn, so work begun before the DSP
+    /// A write in the DSP's data by work acting for it, as upkeep, a `write` of `domain`: made
+    /// only while this backend serves the DSP, checked in the same turn, so work begun before the DSP
     /// was disabled changes nothing of it after (`dsp_unavailable`).
     #[track_caller]
     pub fn run_serving<T: Send + 'static>(
@@ -384,7 +381,7 @@ impl State {
     ) -> impl Future<Output = Result<T>> + Send {
         let dsp = dsp.into();
         let at = dsp.clone();
-        self.run_scoped(dsp, domain, move |db| {
+        self.write(Changes::Domain(dsp, domain), move |db| {
             db.ensure_dsp_active(&at)?;
             f(db)
         })
@@ -406,18 +403,17 @@ impl State {
         self: &Arc<Self>,
         f: impl FnOnce(&db::Store) -> Result<T> + Send + 'static,
     ) -> impl Future<Output = Result<T>> + Send {
-        self.database(Access::Read, CacheChange::Bookkeeping, f)
+        self.database(Access::Read, f)
     }
     /// The database work `f`, named in the log by the line that asked for it.
     #[track_caller]
     fn database<T: Send + 'static>(
         self: &Arc<Self>,
         access: Access,
-        change: CacheChange,
         f: impl FnOnce(&db::Store) -> Result<T> + Send + 'static,
     ) -> impl Future<Output = Result<T>> + Send {
         let caller = std::panic::Location::caller();
-        self.turn(access, change, f, caller)
+        self.turn(access, f, caller)
     }
     /// Admits one database turn. Work outside a request (`background`) has no one to try it
     /// again, so it waits at every limiter as a job's does, for up to `PATIENCE`, and takes one
@@ -491,7 +487,6 @@ impl State {
     async fn turn<T: Send + 'static>(
         self: &Arc<Self>,
         access: Access,
-        change: CacheChange,
         f: impl FnOnce(&db::Store) -> Result<T> + Send + 'static,
         caller: &'static std::panic::Location<'static>,
     ) -> Result<T> {
@@ -517,17 +512,13 @@ impl State {
             let waiting = std::time::Instant::now();
             let work = |db: &db::Store| {
                 if let Some(owner) = owner {
-                    crate::ensure(
-                        db.dsp_owning(owner)?.is_some_and(|dsp| db.serves(&dsp)),
-                        "not_found",
-                        404,
-                    )?;
+                    ensure_owner_served(db, owner)?;
                 }
                 f(db)
             };
             let mut lock_ms;
             let work_started;
-            let result = if access == Access::Write {
+            let result = if let Access::Write(changes) = &access {
                 let _guard = state
                     .transition
                     .write()
@@ -535,17 +526,7 @@ impl State {
                 lock_ms = waiting.elapsed().as_secs_f64() * 1000.0;
                 work_started = std::time::Instant::now();
                 // Invalidate before work, including errors after partially committed writes.
-                match &change {
-                    CacheChange::All => {
-                        state
-                            .data_revision
-                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    }
-                    CacheChange::Tenant(dsp, domain) => {
-                        state.read_cache.invalidate_tenant(dsp, *domain)
-                    }
-                    CacheChange::Bookkeeping => {}
-                }
+                state.invalidate(changes);
                 work(&db)
             } else {
                 let _guard = state
@@ -557,50 +538,21 @@ impl State {
                 work(&db)
             };
             let work_ms = work_started.elapsed().as_secs_f64() * 1000.0;
-            if access == Access::LiveStaging {
-                // The blocking worker owns this fence even if its async caller was cancelled.
-                // Acquire only after letting go of the shared transition; no lock upgrade.
-                let fence_started = std::time::Instant::now();
-                let _guard = state
-                    .transition
-                    .write()
-                    .map_err(|_| Error::new("platform_unavailable", 503))?;
-                lock_ms += fence_started.elapsed().as_secs_f64() * 1000.0;
-                if let CacheChange::Tenant(dsp, domain) = &change {
-                    state.read_cache.invalidate_tenant(dsp, *domain);
-                }
+            if let Access::LiveStaging(dsp) = &access {
+                lock_ms += state.fence_live(dsp)?;
             }
-            // Any transaction in the work has committed, so the mailer finds what it queued,
-            // the scheduler the deadlines it moved, and the live readers what was switched.
-            if db.take_mail_queued() {
-                state.mail_wake.notify_one();
-            }
-            if db.take_schedules_moved() {
-                state
-                    .schedule_revision
-                    .fetch_add(1, std::sync::atomic::Ordering::Release);
-            }
-            if db.take_readers_moved() {
-                state.readers_wake.notify_one();
-            }
-            if queued_ms + lock_ms + work_ms >= 25.0 {
-                let context = trace
-                    .as_ref()
-                    .map(|trace| trace.lock().unwrap_or_else(|poison| poison.into_inner()));
-                observability::event(
-                    "info",
-                    "database.slow",
-                    serde_json::json!({
-                        "requestId":context.as_ref().and_then(|c| c.request_id.as_deref()),
-                        "work":format!("{}:{}", caller.file(), caller.line()),
-                        "route":context.as_ref().and_then(|c| c.route),
-                        "dspId":context.as_ref().and_then(|c| c.tenant.as_deref()),
-                        "write":access != Access::Read,
-                        "unpublished":access == Access::Unpublished, "queueMs":queued_ms, "lockMs":lock_ms, "workMs":work_ms,
-                        "totalMs":started.elapsed().as_secs_f64()*1000.0
-                    }),
-                );
-            }
+            state.wake(&db);
+            log_slow(
+                &access,
+                caller,
+                trace.as_ref(),
+                Timing {
+                    started,
+                    queued_ms,
+                    lock_ms,
+                    work_ms,
+                },
+            );
             state
                 .pool
                 .lock()
@@ -611,6 +563,80 @@ impl State {
         .await
         .map_err(|_| Error::new("operation_failed", 500))?
     }
+    /// Drops the cached reads a write of `changes` may leave behind.
+    fn invalidate(&self, changes: &Changes) {
+        match changes {
+            Changes::Nothing => {}
+            Changes::Everything => self.changed(None),
+            Changes::Domain(dsp, domain) => self.read_cache.invalidate_tenant(dsp, *domain),
+        }
+    }
+    /// Waits out the readers that began while `dsp`'s live pages were committed, then drops its
+    /// cached live reads, and says how long the wait was. The blocking worker owns this fence
+    /// even if its async caller was cancelled. Call it only after letting go of the shared
+    /// transition: there is no lock upgrade.
+    fn fence_live(&self, dsp: &str) -> Result<f64> {
+        let waiting = std::time::Instant::now();
+        let _guard = self
+            .transition
+            .write()
+            .map_err(|_| Error::new("platform_unavailable", 503))?;
+        let lock_ms = waiting.elapsed().as_secs_f64() * 1000.0;
+        self.read_cache
+            .invalidate_tenant(dsp, cache::DataDomain::LIVE);
+        Ok(lock_ms)
+    }
+    /// Wakes what follows the work `db` did. Any transaction in it has committed, so the mailer
+    /// finds what it queued, the scheduler the deadlines it moved, and the live readers what was
+    /// switched.
+    fn wake(&self, db: &db::Store) {
+        if db.take_mail_queued() {
+            self.mail_wake.notify_one();
+        }
+        if db.take_schedules_moved() {
+            self.schedule_revision
+                .fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
+        if db.take_readers_moved() {
+            self.readers_wake.notify_one();
+        }
+    }
+}
+
+/// Refuses a custom feature's work once this backend no longer serves the DSP that owns it.
+fn ensure_owner_served(db: &db::Store, owner: &str) -> Result<()> {
+    crate::ensure(
+        db.dsp_owning(owner)?.is_some_and(|dsp| db.serves(&dsp)),
+        "not_found",
+        404,
+    )
+}
+
+/// Logs a database turn that took 25 ms or more, named by the line that asked for it.
+fn log_slow(
+    access: &Access,
+    caller: &std::panic::Location,
+    trace: Option<&observability::RequestTrace>,
+    timing: Timing,
+) {
+    if timing.queued_ms + timing.lock_ms + timing.work_ms < 25.0 {
+        return;
+    }
+    let context = trace.map(|trace| trace.lock().unwrap_or_else(|poison| poison.into_inner()));
+    observability::event(
+        "info",
+        "database.slow",
+        serde_json::json!({
+            "requestId":context.as_ref().and_then(|c| c.request_id.as_deref()),
+            "work":format!("{}:{}", caller.file(), caller.line()),
+            "route":context.as_ref().and_then(|c| c.route),
+            "dspId":context.as_ref().and_then(|c| c.tenant.as_deref()),
+            "write":!matches!(access, Access::Read),
+            "unpublished":matches!(access, Access::Unpublished),
+            "queueMs":timing.queued_ms, "lockMs":timing.lock_ms, "workMs":timing.work_ms,
+            "totalMs":timing.started.elapsed().as_secs_f64()*1000.0
+        }),
+    );
 }
 
 pub async fn cancelled(receiver: &mut tokio::sync::watch::Receiver<bool>) {

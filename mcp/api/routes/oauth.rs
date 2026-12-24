@@ -20,7 +20,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use dispatch_core::{
-    Result, State,
+    Changes, Result, State,
     db::Store,
     foundation::{observability, validate as v},
     server::http::{
@@ -111,9 +111,11 @@ async fn authorize(state: Arc<State>, request: Request) -> Response {
     // pairing window is closed.
     let asked = query.clone();
     let admitted = state
-        .run_bookkeeping(move |db| match db.throttle_authorize(&ip)? {
-            Some(limited) => Ok(Err(limited)),
-            None => db.admit_authorize(&asked),
+        .write(Changes::Nothing, move |db| {
+            match db.throttle_authorize(&ip)? {
+                Some(limited) => Ok(Err(limited)),
+                None => db.admit_authorize(&asked),
+            }
         })
         .await;
     let app = match admitted {
@@ -131,7 +133,9 @@ async fn authorize(state: Arc<State>, request: Request) -> Response {
         _ => None,
     };
     let authorized = state
-        .run_bookkeeping(move |db| db.authorize_oauth(&query, document))
+        .write(Changes::Nothing, move |db| {
+            db.authorize_oauth(&query, document)
+        })
         .await;
     match authorized {
         Ok(authorized) => {
@@ -192,7 +196,7 @@ fn this_browser<'a>(user: &User, input: &'a Input) -> Result<&'a str> {
 async fn token(state: Arc<State>, request: Request) -> Response {
     let answer = match form(&state, request, "/oauth/token", Limited::Token).await {
         Ok(form) => state
-            .run_bookkeeping(move |db| Ok(db.oauth_token(&form)))
+            .write(Changes::Nothing, move |db| Ok(db.oauth_token(&form)))
             .await
             .map_err(Refusal::from)
             .and_then(|answer| answer),
@@ -225,7 +229,7 @@ async fn register(state: Arc<State>, request: Request) -> Response {
         ));
     };
     let answer = state
-        .run_bookkeeping(move |db| {
+        .write(Changes::Nothing, move |db| {
             if let Err(error) = db.throttle_ip("oauth-register", &ip, 20, 60 * 60 * 1000) {
                 return Ok(Err(error.into()));
             }
@@ -244,7 +248,7 @@ async fn register(state: Arc<State>, request: Request) -> Response {
 async fn revoke(state: Arc<State>, request: Request) -> Response {
     let answer = match form(&state, request, "/oauth/revoke", Limited::Revoke).await {
         Ok(form) => state
-            .run_bookkeeping(move |db| Ok(db.revoke_oauth(&form)))
+            .write(Changes::Nothing, move |db| Ok(db.revoke_oauth(&form)))
             .await
             .map_err(Refusal::from)
             .and_then(|answer| answer),

@@ -21,6 +21,7 @@ use crate::backend::{
 };
 use axum::response::IntoResponse;
 use dispatch_core::{
+    Changes,
     foundation::config::ObjectStore,
     server::http::input::Reply,
     testing::{self, objects::Fake},
@@ -318,7 +319,7 @@ async fn a_videos_first_frame_and_bytes_played_come_back_from_the_object_store_u
     // An hour after they came its bytes are let go of, from the object store too; its frame stays.
     let at = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.phones_let_go_fetched(&at, &On::of(db, &at)?, 11_001)?;
             BYTES.reconcile(db, &at)
         })
@@ -413,7 +414,7 @@ async fn a_cache_that_cant_be_used_never_keeps_unkept_bytes_from_going() {
             .unwrap();
         let at = dsp.clone();
         let failed = state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 db.phones_tidy_files(&at, 2_000)?;
                 BYTES.reconcile(db, &at)
             })
@@ -454,7 +455,7 @@ async fn a_dsps_data_that_cant_be_used_never_keeps_unkept_bytes_in_its_cache_fro
     std::fs::write(&data, b"").unwrap();
     let at = dsp.clone();
     let failed = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.phones_tidy_files(&at, 2_000)?;
             BYTES.reconcile(db, &at)
         })
@@ -499,7 +500,7 @@ async fn what_no_file_keeps_goes_from_the_object_store_once_a_day_and_only_the_d
     // The picture never sent is let go of: its cached copy with upkeep, then its object.
     let at = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.phones_tidy_files(&at, 2_000)?;
             BYTES.reconcile(db, &at)
         })
@@ -553,7 +554,9 @@ async fn a_disabled_dsps_bytes_start_no_upload() {
     let (_root, state, dsp, sha256, _) = added(Some(fake.store()), b"door");
     let at = dsp.clone();
     state
-        .run(move |db| testing::set_dsp_status(db, &at, "suspended"))
+        .write(Changes::Everything, move |db| {
+            testing::set_dsp_status(db, &at, "suspended")
+        })
         .await
         .unwrap();
     assert!(copied(&state, &dsp).await.is_empty());

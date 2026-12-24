@@ -2,7 +2,7 @@
 //! member and, for a DSP's first owner, its profile. Whoever invites does so through a
 //! feature's routes, calling `Store::invite`.
 use crate::{
-    Result, State,
+    Changes, Result, State,
     accounts::api::requests::InvitationRequest,
     db::Store,
     foundation::validate as v,
@@ -45,7 +45,9 @@ async fn accept_invitation(state: Arc<State>, input: Input, _: Public) -> Result
     let request = InvitationRequest::parse(&input.body)?;
     let ip = input.ip.clone();
     state
-        .run(move |db| db.throttle_ip("invite-ip", &ip, 20, 3600000))
+        .write(Changes::Everything, move |db| {
+            db.throttle_ip("invite-ip", &ip, 20, 3600000)
+        })
         .await?;
     let token = input.param("token").to_owned();
     let setup = request.dsp_profile.is_some();

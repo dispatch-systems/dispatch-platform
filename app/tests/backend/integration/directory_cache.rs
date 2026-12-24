@@ -4,7 +4,7 @@
 #[allow(dead_code)]
 mod support;
 use dispatch_core::{
-    Error, State,
+    Changes, Error, State,
     collection::browser::Collected,
     db::s,
     manifest::{
@@ -382,15 +382,18 @@ async fn fallback_refusal_and_errors_keep_existing_coherence() {
     for offset in [1_i64, -1] {
         let at = a.clone();
         state
-            .run_scoped(a.clone(), DataDomain::new("routes"), move |db| {
-                let live = db.routes_live_db(&at)?;
-                let day = live.one("SELECT day FROM route_publications", [])?.unwrap();
-                live.exec(
-                    "UPDATE drivers SET first_seen_day=date(?1,?2),last_seen_day=date(?1,?2)",
-                    rusqlite::params![s(&day, "day"), format!("{offset:+} day")],
-                )?;
-                Ok(())
-            })
+            .write(
+                Changes::Domain(a.clone(), DataDomain::new("routes")),
+                move |db| {
+                    let live = db.routes_live_db(&at)?;
+                    let day = live.one("SELECT day FROM route_publications", [])?.unwrap();
+                    live.exec(
+                        "UPDATE drivers SET first_seen_day=date(?1,?2),last_seen_day=date(?1,?2)",
+                        rusqlite::params![s(&day, "day"), format!("{offset:+} day")],
+                    )?;
+                    Ok(())
+                },
+            )
             .await
             .unwrap();
         let before = everyone(state, &a).await;
@@ -427,11 +430,14 @@ async fn fallback_refusal_and_errors_keep_existing_coherence() {
     // writer can still repair it; proof errors must conservatively evict, not reject the poll.
     let at = a.clone();
     state
-        .run_scoped(a.clone(), DataDomain::new("routes"), move |db| {
-            db.routes_live_db(&at)?
-                .exec("UPDATE drivers SET first_seen_day=x'01'", [])?;
-            Ok(())
-        })
+        .write(
+            Changes::Domain(a.clone(), DataDomain::new("routes")),
+            move |db| {
+                db.routes_live_db(&at)?
+                    .exec("UPDATE drivers SET first_seen_day=x'01'", [])?;
+                Ok(())
+            },
+        )
         .await
         .unwrap();
     let before = everyone(state, &a).await;
@@ -440,11 +446,14 @@ async fn fallback_refusal_and_errors_keep_existing_coherence() {
     assert!(!Arc::ptr_eq(&before, &everyone(state, &a).await));
     let at = a.clone();
     state
-        .run_scoped(a.clone(), DataDomain::new("routes"), move |db| {
-            db.routes_live_db(&at)?
-                .exec("UPDATE route_publications SET adapter_version=0", [])?;
-            Ok(())
-        })
+        .write(
+            Changes::Domain(a.clone(), DataDomain::new("routes")),
+            move |db| {
+                db.routes_live_db(&at)?
+                    .exec("UPDATE route_publications SET adapter_version=0", [])?;
+                Ok(())
+            },
+        )
         .await
         .unwrap();
     let before = everyone(state, &a).await;
@@ -459,11 +468,14 @@ async fn fallback_refusal_and_errors_keep_existing_coherence() {
     // A held different day takes the actual reset branch, even with the same names.
     let at = a.clone();
     state
-        .run_scoped(a.clone(), DataDomain::new("routes"), move |db| {
-            db.routes_live_db(&at)?
-                .exec("UPDATE route_publications SET day=date(day,'-1 day')", [])?;
-            Ok(())
-        })
+        .write(
+            Changes::Domain(a.clone(), DataDomain::new("routes")),
+            move |db| {
+                db.routes_live_db(&at)?
+                    .exec("UPDATE route_publications SET day=date(day,'-1 day')", [])?;
+                Ok(())
+            },
+        )
         .await
         .unwrap();
     let before = everyone(state, &a).await;
@@ -472,7 +484,7 @@ async fn fallback_refusal_and_errors_keep_existing_coherence() {
     assert!(!Arc::ptr_eq(&before, &everyone(state, &a).await));
     // Real live SQL rollback: reject the ordinary itinerary update before warming.
     let at = a.clone();
-    state.run_bookkeeping(move |db| {
+    state.write(Changes::Nothing, move |db| {
         db.routes_live_db(&at)?.0.execute_batch(
             "CREATE TRIGGER refuse_itinerary BEFORE UPDATE ON itineraries BEGIN SELECT RAISE(ABORT,'fixture refusal'); END"
         )?; Ok(())
@@ -492,7 +504,7 @@ async fn fallback_refusal_and_errors_keep_existing_coherence() {
     assert_eq!(name(&after, "driver-1"), "Fixture Driver");
     let at = a.clone();
     state
-        .run_bookkeeping(move |db| {
+        .write(Changes::Nothing, move |db| {
             db.routes_live_db(&at)?
                 .0
                 .execute_batch("DROP TRIGGER refuse_itinerary")?;
@@ -523,7 +535,7 @@ async fn fallback_refusal_and_errors_keep_existing_coherence() {
     assert_eq!(name(&after, "driver-1"), "Committed Driver");
     assert!(Arc::ptr_eq(&second, &everyone(state, &b).await));
     // Unclassified writes keep global revision semantics, including another DSP.
-    state.run(|_| Ok(())).await.unwrap();
+    state.write(Changes::Everything, |_| Ok(())).await.unwrap();
     assert!(!Arc::ptr_eq(&after, &everyone(state, &a).await));
     assert!(!Arc::ptr_eq(&second, &everyone(state, &b).await));
     // Existing connection gate still refuses before mutation, even after shaping.
@@ -551,12 +563,15 @@ async fn acknowledging_a_delivered_note_keeps_people_and_cached_counts() {
     // day's job leased, staged and published as the executor runs it.
     let (at, day, mode) = (a.clone(), read.scope.date.clone(), read.mode);
     let job = state
-        .run_scoped(a.clone(), DataDomain::new("routes"), move |db| {
-            let queued = db.enqueue_routes(&at, None, "directory-note", Some(&day), mode, 1)?;
-            let job = db.claim_job("worker", |id, _| id == at)?.unwrap();
-            assert_eq!(job.id, s(&queued[0], "id"));
-            Ok(job.id)
-        })
+        .write(
+            Changes::Domain(a.clone(), DataDomain::new("routes")),
+            move |db| {
+                let queued = db.enqueue_routes(&at, None, "directory-note", Some(&day), mode, 1)?;
+                let job = db.claim_job("worker", |id, _| id == at)?.unwrap();
+                assert_eq!(job.id, s(&queued[0], "id"));
+                Ok(job.id)
+            },
+        )
         .await
         .unwrap();
     let collected = Collected {
@@ -570,9 +585,10 @@ async fn acknowledging_a_delivered_note_keeps_people_and_cached_counts() {
         .unwrap();
     let at = a.clone();
     state
-        .run_scoped(a.clone(), DataDomain::new("routes"), move |db| {
-            db.publish_routes(&at, &job, &serde_json::from_value(staged.data)?)
-        })
+        .write(
+            Changes::Domain(a.clone(), DataDomain::new("routes")),
+            move |db| db.publish_routes(&at, &job, &serde_json::from_value(staged.data)?),
+        )
         .await
         .map(|published| assert!(published))
         .unwrap();
@@ -636,17 +652,20 @@ async fn cached_questions_and_decisions_refresh_while_unchanged_live_inputs_reus
     let state = &server.state;
     let at = a.clone();
     state
-        .run_scoped(a.clone(), DataDomain::new("paycom"), move |db| {
-            let mut roster = dispatch_paycom::fixtures::fixture_date("UTC", None)?;
-            let antonio = roster["employees"]
-                .as_array_mut()
-                .unwrap()
-                .iter_mut()
-                .find(|employee| employee["code"] == "E002")
-                .unwrap();
-            antonio["name"] = json!("REYES, ANTONIO");
-            db.publish_timecards(&at, &roster)
-        })
+        .write(
+            Changes::Domain(a.clone(), DataDomain::new("paycom")),
+            move |db| {
+                let mut roster = dispatch_paycom::fixtures::fixture_date("UTC", None)?;
+                let antonio = roster["employees"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|employee| employee["code"] == "E002")
+                    .unwrap();
+                antonio["name"] = json!("REYES, ANTONIO");
+                db.publish_timecards(&at, &roster)
+            },
+        )
         .await
         .unwrap();
     rename(&mut read, 0, json!("Tony"));
@@ -704,18 +723,22 @@ async fn cached_questions_and_decisions_refresh_while_unchanged_live_inputs_reus
     assert!(Arc::ptr_eq(&second, &everyone(state, &b).await));
     let at = a.clone();
     state
-        .run_scoped(a.clone(), DataDomain::new("paycom"), move |db| {
-            let mut roster = dispatch_paycom::fixtures::fixture_date("UTC", None)?;
-            roster["collectedAt"] = json!(dispatch_core::db::at(dispatch_core::db::now() + 1_000));
-            let antonio = roster["employees"]
-                .as_array_mut()
-                .unwrap()
-                .iter_mut()
-                .find(|employee| employee["code"] == "E002")
-                .unwrap();
-            antonio["name"] = json!("REYES, ROBERTO");
-            db.publish_timecards(&at, &roster)
-        })
+        .write(
+            Changes::Domain(a.clone(), DataDomain::new("paycom")),
+            move |db| {
+                let mut roster = dispatch_paycom::fixtures::fixture_date("UTC", None)?;
+                roster["collectedAt"] =
+                    json!(dispatch_core::db::at(dispatch_core::db::now() + 1_000));
+                let antonio = roster["employees"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|employee| employee["code"] == "E002")
+                    .unwrap();
+                antonio["name"] = json!("REYES, ROBERTO");
+                db.publish_timecards(&at, &roster)
+            },
+        )
         .await
         .unwrap();
     let payroll = everyone(state, &a).await;
@@ -739,17 +762,20 @@ async fn historical_workday_membership_remains_a_broad_matching_input() {
     for back in [2, 1] {
         let (at, date) = (a.clone(), today - back.days());
         state
-            .run_scoped(a.clone(), DataDomain::new("paycom"), move |db| {
-                let mut roster = dispatch_paycom::fixtures::fixture_date("UTC", Some(date))?;
-                let antonio = roster["employees"]
-                    .as_array_mut()
-                    .unwrap()
-                    .iter_mut()
-                    .find(|employee| employee["code"] == "E002")
-                    .unwrap();
-                antonio["name"] = json!("REYES, ANTONIO");
-                db.publish_timecards(&at, &roster)
-            })
+            .write(
+                Changes::Domain(a.clone(), DataDomain::new("paycom")),
+                move |db| {
+                    let mut roster = dispatch_paycom::fixtures::fixture_date("UTC", Some(date))?;
+                    let antonio = roster["employees"]
+                        .as_array_mut()
+                        .unwrap()
+                        .iter_mut()
+                        .find(|employee| employee["code"] == "E002")
+                        .unwrap();
+                    antonio["name"] = json!("REYES, ANTONIO");
+                    db.publish_timecards(&at, &roster)
+                },
+            )
             .await
             .unwrap();
     }

@@ -3,7 +3,7 @@
 //! that isn't whole changes, which is nothing; the day saved into historical route data and live
 //! route data emptied; and Driver Match told of the drivers it names. Made-up days only.
 use dispatch_core::{
-    State,
+    Changes, State,
     db::{Db, Store, s},
     manifest::{Feature, Upkeep, events::PeopleChanged, feature, optional},
     testing as common,
@@ -675,7 +675,7 @@ async fn suspension_before_final_publication_keeps_the_live_capture_for_resumpti
     let (began, staged) = tokio::sync::oneshot::channel();
     let (release, wait) = std::sync::mpsc::channel();
     let at = dsp.clone();
-    state.run_bookkeeping(move |db| {
+    state.write(Changes::Nothing, move |db| {
         let routes = db.routes_db(&at)?;
         let began = Mutex::new(Some(began));
         routes.0.create_scalar_function(
@@ -743,7 +743,7 @@ async fn suspension_before_final_publication_keeps_the_live_capture_for_resumpti
     drop(historical);
     let at = dsp.clone();
     state
-        .run_bookkeeping(move |db| {
+        .write(Changes::Nothing, move |db| {
             db.routes_db(&at)?
                 .0
                 .execute_batch("DROP TRIGGER last_itinerary_staged")?;

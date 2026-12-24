@@ -4,6 +4,7 @@
 use common::{audits, bootstrapped};
 use dispatch_core::testing as common;
 use dispatch_core::{
+    Changes,
     db::{self, Store, s},
     foundation::{config::Environment, crypto},
 };
@@ -195,7 +196,7 @@ async fn mcp_revalidates_admitted_keys_before_protected_reads_and_discovery() {
                 .contains(&dsp)
         );
         state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 match change {
                     "revoked" => {
                         db.revoke_agent_key(&user, &made.key.id)?;
@@ -268,7 +269,7 @@ async fn mcp_uses_current_dsp_reach_for_an_admitted_caller() {
     // The owner gives the key another DSP instead: the admitted caller reaches only that.
     let (actor, key, granted) = (user.clone(), made.key.id.clone(), second.clone());
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.update_agent_key(&actor, &key, &request(reach(&[&granted])))?;
             Ok(())
         })
@@ -278,7 +279,7 @@ async fn mcp_uses_current_dsp_reach_for_an_admitted_caller() {
     assert_eq!(reached(&who), std::slice::from_ref(&second));
     // Suspended, it is reached no longer.
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.platform
                 .exec("UPDATE dsps SET status='suspended' WHERE id=?", [&second])?;
             Ok(())

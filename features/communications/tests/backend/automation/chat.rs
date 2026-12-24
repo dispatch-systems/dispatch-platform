@@ -6,6 +6,7 @@ use crate::backend::{
     support,
 };
 use dispatch_communications_contract::{Request, for_dsp};
+use dispatch_core::Changes;
 use dispatch_slack::testing as slack;
 use serde_json::json;
 
@@ -34,7 +35,7 @@ async fn a_personalized_dm_goes_once_as_the_automation_and_leaves_the_question_w
         .unwrap();
     let at = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let sender = for_dsp(db, &at)?.unwrap();
             let workspaces = sender.workspaces(db, &at)?;
             let members = &workspaces.iter().find(|w| w.id == TEAM).unwrap().members;
@@ -102,7 +103,7 @@ async fn after_expiry_only_a_post_already_in_slack_is_kept() {
     let dsp = &bot.dsp;
     let at = dsp.clone();
     let id = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let text = ChatAsked {
                 user: "U0FIXCAM",
                 body: "Cam, tomorrow at 10:15",
@@ -168,7 +169,7 @@ async fn switching_off_the_chosen_workspace_stops_a_queued_dm_even_with_another_
     support::workspace(&state, dsp, "T0FIXTURE1").await;
     let at = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             ask(
                 db,
                 &at,
@@ -207,7 +208,7 @@ async fn a_deferred_open_retries_without_another_maintenance_pass() {
     let dsp = &bot.dsp;
     let at = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let reminder = ChatAsked {
                 until: now() + 40_000,
                 ..request()

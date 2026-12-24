@@ -9,7 +9,7 @@ use crate::backend::{
     work::{self, Queue},
 };
 use dispatch_core::{
-    Result, State,
+    Changes, Result, State,
     db::{Store, now},
     manifest::{Maintenance, Upkeep, integrations::Heard},
     server::cache::DataDomain,
@@ -52,7 +52,9 @@ async fn noticed(state: &Arc<State>, heard: &Heard) -> Result<()> {
     );
     let at = dsp.clone();
     let new = state
-        .run(move |db| notice(db, &at, &team, &file, &channel, posted))
+        .write(Changes::Everything, move |db| {
+            notice(db, &at, &team, &file, &channel, posted)
+        })
         .await?;
     if new {
         save_due(state, &dsp).await;

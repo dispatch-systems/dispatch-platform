@@ -9,7 +9,7 @@ use crate::{
     backend::{fixture, slack::Tokens, storage::workspaces::WorkspaceStore},
 };
 use dispatch_core::{
-    State,
+    Changes, State,
     accounts::{Context, SessionLifetime, SignIn},
     db::{Store, now},
     foundation::config::Site,
@@ -244,7 +244,9 @@ impl Files for Keeping {
             if DISABLING.lock().unwrap().remove(dsp) {
                 let at = dsp.to_owned();
                 state
-                    .run(move |db| testing::set_dsp_status(db, &at, "suspended"))
+                    .write(Changes::Everything, move |db| {
+                        testing::set_dsp_status(db, &at, "suspended")
+                    })
                     .await?;
             }
             Ok(Saved {
@@ -376,7 +378,7 @@ pub async fn demoted_as_slack_answers(state: &Arc<State>, dsp: &str, team: &str)
     };
     let (at, of, kept) = (dsp.to_owned(), team.to_owned(), tokens.clone());
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             testing::owner_of(db, &at, "casey@example.test", "Casey")?;
             testing::owner_of(db, &at, "robin@example.test", "Robin")?;
             db.save_slack_tokens(&at, &of, &kept)

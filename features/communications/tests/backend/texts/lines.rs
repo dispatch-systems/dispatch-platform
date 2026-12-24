@@ -27,7 +27,7 @@ use crate::backend::{
 };
 use crate::{Communications, Conversation};
 use dispatch_core::{
-    State,
+    Changes, State,
     db::{Store, now},
     server::http::route::Dsp,
     testing,
@@ -49,7 +49,9 @@ const JORDAN: &str = "+14255550199";
 async fn desk(state: &Arc<State>, dsp: &str) -> String {
     let dsp = dsp.to_owned();
     state
-        .run(move |db| Ok(support::pair_to(db, &dsp, DESK, "+12065550111")))
+        .write(Changes::Everything, move |db| {
+            Ok(support::pair_to(db, &dsp, DESK, "+12065550111"))
+        })
         .await
         .unwrap()
 }
@@ -139,7 +141,7 @@ async fn a_number_texting_both_lines_has_a_conversation_on_each_and_each_line_re
     );
     let (shared, at, id) = (state.clone(), dsp.clone(), theirs.id.clone());
     let done = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let reference = crate::backend::model::Reference::Text(id);
             crate::backend::dispatcher::done(db, &shared, &at, None, &reference, "me", None)
         })
@@ -180,7 +182,7 @@ async fn another_lines_texts_are_its_numbers_even_a_drivers_work_phone_and_those
     // files it under the number, on its own line, and filing the day again leaves it.
     let (at, from) = (dsp.clone(), phone.clone());
     let theirs = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let text = Reported {
                 client_id: "desk-1".into(),
                 direction: Direction::In,
@@ -273,7 +275,7 @@ async fn names_and_blocks_are_each_lines_own_and_logged_as_its_own() {
     // and lists no such contact.
     let (shared, at, id) = (state.clone(), dsp.clone(), theirs.id.clone());
     let named = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             contacts::save_contact(db, &shared, &at, Some(DESK.id), &id, "Jordan Ellis", "me")
         })
         .await
@@ -299,7 +301,9 @@ async fn names_and_blocks_are_each_lines_own_and_logged_as_its_own() {
     // A block there is its own too: its conversation stops waiting there alone.
     let (shared, at, id) = (state.clone(), dsp.clone(), theirs.id.clone());
     state
-        .run(move |db| contacts::block(db, &shared, &at, Some(DESK.id), &id, "me", true))
+        .write(Changes::Everything, move |db| {
+            contacts::block(db, &shared, &at, Some(DESK.id), &id, "me", true)
+        })
         .await
         .unwrap();
     assert_eq!(listed(&state, &dsp, Some(DESK.id)).await.waiting, 0);
@@ -425,7 +429,7 @@ async fn another_lines_page_goes_on_with_dispatch_phone_off_and_is_refused_once_
 async fn unplaced(state: &Arc<State>, dsp: &str, from: &str, body: &'static str) -> String {
     let (at, from) = (dsp.to_owned(), from.to_owned());
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let text = Reported {
                 client_id: body.into(),
                 direction: Direction::In,
@@ -443,7 +447,7 @@ async fn unplaced(state: &Arc<State>, dsp: &str, from: &str, body: &'static str)
 async fn queued(state: &Arc<State>, dsp: &str, line: Option<&str>, at: i64) -> String {
     let (dsp, line) = (dsp.to_owned(), line.map(str::to_owned));
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let answer = Outgoing {
                 to: JORDAN.into(),
                 body: "Payroll will call you".into(),
@@ -491,7 +495,9 @@ async fn the_minutes_upkeep_files_and_fails_each_lines_texts_only_while_its_own_
     let long_ago = now() - 2 * EXPIRY_MS;
     let at = dsp.clone();
     state
-        .run(move |db| (db.dsp(&at)?).exec("UPDATE phones_devices SET last_seen_at=?", [long_ago]))
+        .write(Changes::Everything, move |db| {
+            (db.dsp(&at)?).exec("UPDATE phones_devices SET last_seen_at=?", [long_ago])
+        })
         .await
         .unwrap();
     let failed = Some(PHONE_OFFLINE.to_owned());
@@ -554,7 +560,7 @@ async fn a_phone_paired_while_its_lines_texts_werent_filed_has_them_filed_and_te
     // next upkeep files it on its own line, and what it relays from then on is filed as it comes.
     let (at, from) = (dsp.clone(), phone.clone());
     let kept = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             (db.dsp(&at)?).exec("UPDATE phones_devices SET texting=0 WHERE id=?", [&from])?;
             let text = Reported {
                 client_id: "night-1".into(),
@@ -596,7 +602,9 @@ async fn a_phone_paired_while_its_lines_texts_werent_filed_has_them_filed_and_te
     // Texting the number first opens its conversation on each line, each its own line's alone.
     let open = |line: Option<Line<'static>>| {
         let (shared, at) = (state.clone(), dsp.clone());
-        state.run(move |db| contacts::open(db, &shared, &at, line, JORDAN))
+        state.write(Changes::Everything, move |db| {
+            contacts::open(db, &shared, &at, line, JORDAN)
+        })
     };
     let (front, dispatch) = (open(Some(DESK)).await.unwrap(), open(None).await.unwrap());
     assert_eq!(
@@ -615,7 +623,7 @@ async fn what_was_kept_before_the_lines_is_dispatch_phones_own_and_left_as_it_wa
     let (_root, state, dsp) = started();
     let at = dsp.clone();
     let (old, revision) = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             // The tables as migration 23 left them, with a conversation, a name, a block, a browser
             // and a change kept.
             let before = db.dsp(&at)?;
@@ -728,7 +736,7 @@ async fn what_was_kept_before_the_lines_is_dispatch_phones_own_and_left_as_it_wa
     // Another line keeps its own beside them, with the same number and the same browser.
     let at = dsp.clone();
     let theirs = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let browser = Subscription {
                 endpoint,
                 user: "me".into(),
@@ -755,7 +763,7 @@ async fn the_names_another_line_saved_before_its_phones_kept_them_go_to_its_phon
     let phone = desk(&state, &dsp).await;
     let at = dsp.clone();
     let (shown, handed) = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             // As the release before kept them: by the line, apart from its phones.
             db.dsp(&at)?.0.execute_batch(
                 "INSERT INTO communications_line_contacts VALUES \

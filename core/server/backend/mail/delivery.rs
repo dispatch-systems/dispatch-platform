@@ -1,6 +1,6 @@
 use super::PendingMail;
 use crate::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     db::s,
     ensure,
     foundation::{config::Config, crypto},
@@ -55,7 +55,9 @@ pub async fn mailer(state: Arc<State>, mut stop: tokio::sync::watch::Receiver<bo
                 continue;
             }
         }
-        let pending = state.run_bookkeeping(|db| super::due(db, BATCH)).await;
+        let pending = state
+            .write(Changes::Nothing, |db| super::due(db, BATCH))
+            .await;
         let rows = match pending {
             Ok(rows) => rows,
             Err(error) => {
@@ -103,7 +105,9 @@ pub async fn mailer(state: Arc<State>, mut stop: tokio::sync::watch::Receiver<bo
                 json!({"mailId":row.id,"attempt":row.attempts+1,"error":error}),
             );
             if let Err(error) = state
-                .run_bookkeeping(move |db| super::record_delivery(db, &row, error.as_deref()))
+                .write(Changes::Nothing, move |db| {
+                    super::record_delivery(db, &row, error.as_deref())
+                })
                 .await
             {
                 again = false;

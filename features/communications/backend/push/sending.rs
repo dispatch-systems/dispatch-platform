@@ -10,7 +10,7 @@ use super::{
     webpush::{self, Vapid},
 };
 use crate::api::types::{MessageFile, WaitingMessage};
-use dispatch_core::{Result, State, db::now, foundation::observability};
+use dispatch_core::{Changes, Result, State, db::now, foundation::observability};
 use futures_util::{StreamExt, stream};
 use serde_json::json;
 use std::{
@@ -152,7 +152,9 @@ pub async fn send(
     if !gone.is_empty() {
         let at = dsp.to_owned();
         state
-            .run_bookkeeping(move |db| db.drop_communications_pushes(&at, pushed.line, &gone))
+            .write(Changes::Nothing, move |db| {
+                db.drop_communications_pushes(&at, pushed.line, &gone)
+            })
             .await?;
     }
     Ok(())

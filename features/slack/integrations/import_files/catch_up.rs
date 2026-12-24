@@ -8,7 +8,7 @@ use crate::backend::{
     work,
 };
 use dispatch_core::{
-    Result, State,
+    Changes, Result, State,
     manifest::{Maintenance, Upkeep},
 };
 use serde_json::json;
@@ -85,7 +85,9 @@ async fn in_channel(state: &Arc<State>, bot: &Bot, link: &Link) -> Result<()> {
             link.channel.clone(),
         );
         state
-            .run(move |db| queue::notice(db, &at, &team, &id, &channel, created * 1000))
+            .write(Changes::Everything, move |db| {
+                queue::notice(db, &at, &team, &id, &channel, created * 1000)
+            })
             .await?;
     }
     Ok(())

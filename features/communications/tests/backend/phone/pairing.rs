@@ -7,7 +7,7 @@ use crate::backend::{
     phone::storage::DeviceStore,
     support::{cached, started, unwritten},
 };
-use dispatch_core::{State, db::now, testing};
+use dispatch_core::{Changes, State, db::now, testing};
 use std::sync::Arc;
 
 #[test]
@@ -25,7 +25,7 @@ async fn made(state: &Arc<State>, dsp: &str) -> String {
     let (at, code) = (dsp.to_owned(), kept(&new_code().unwrap()).unwrap());
     let kept = code.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let owner = testing::a_user(db);
             db.phones_new_pairing(&at, None, &owner, &kept, now())
         })
@@ -95,7 +95,7 @@ async fn guesses_from_an_address_answering_together_count_against_it_all_the_sam
         let state = Arc::clone(&state);
         async move {
             state
-                .run_bookkeeping(move |_| {
+                .write(Changes::Nothing, move |_| {
                     let _ = began.send(());
                     let _ = wait.recv();
                     Ok(())

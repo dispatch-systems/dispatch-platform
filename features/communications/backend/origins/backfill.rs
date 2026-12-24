@@ -12,7 +12,7 @@ use crate::backend::{
     texts,
 };
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     db::{Db, FromRow, Row, Store},
     ensure,
     foundation::{crypto, observability},
@@ -359,7 +359,7 @@ fn pass(state: Arc<State>, due: bool) -> Upkeep {
             for transport in [Transport::Slack, Transport::Text] {
                 let asked = dsp.clone();
                 let work = state
-                    .run_bookkeeping(move |db| {
+                    .write(Changes::Nothing, move |db| {
                         db.ensure_dsp_active(&asked)?;
                         if !built(db, &asked, transport)? {
                             return Ok(Vec::new());
@@ -391,7 +391,7 @@ fn pass(state: Arc<State>, due: bool) -> Upkeep {
                     }
                     let asked = dsp.clone();
                     let result = state
-                        .run_bookkeeping(move |db| {
+                        .write(Changes::Nothing, move |db| {
                             db.ensure_dsp_active(&asked)?;
                             if !built(db, &asked, transport)? {
                                 return Ok(false);
