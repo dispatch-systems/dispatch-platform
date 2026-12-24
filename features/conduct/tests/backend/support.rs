@@ -5,7 +5,7 @@
 use crate::FEATURE;
 use dispatch_core::{
     Changes, Error, Result, State,
-    accounts::{Auth, Context, api::types::PublicUser},
+    accounts::{Account, Auth, Context, api::types::PublicUser},
     db::{Store, s},
     manifest::{Feature, exposes::Shown, feature, optional},
     server::{http::upload::UPLOAD_LIMIT, operations},
@@ -33,13 +33,15 @@ pub fn ready() -> (tempfile::TempDir, Store, Context) {
     )
     .unwrap();
     let auth = Auth {
-        user: serde_json::from_value(bootstrap["owner"].clone()).unwrap(),
+        account: Account {
+            user: serde_json::from_value(bootstrap["owner"].clone()).unwrap(),
+            scope: None,
+            site: dispatch_core::foundation::config::Site::Admin,
+        },
         hash: String::new(),
         csrf: String::new(),
         raw: String::new(),
         preview: None,
-        site: dispatch_core::foundation::config::Site::Admin,
-        scope: None,
     };
     let mut c = store
         .context(&auth, s(&bootstrap["dsp"], "id"), "conduct.manage")
@@ -47,7 +49,7 @@ pub fn ready() -> (tempfile::TempDir, Store, Context) {
     // They write up as one of the DSP's people.
     c.acting = PublicUser {
         platform_owner: false,
-        ..auth.user
+        ..auth.account.user
     };
     (root, store, c)
 }

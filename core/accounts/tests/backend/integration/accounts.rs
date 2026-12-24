@@ -1,7 +1,7 @@
 use common::{audits, bootstrapped, seeded};
 use dispatch_core::testing as common;
 use dispatch_core::{
-    accounts::{Auth, api::types::PublicUser, preferences::SIDEBAR},
+    accounts::{Account, Auth, api::types::PublicUser, preferences::SIDEBAR},
     db::{self, s},
     foundation::{
         config::{Mail, Site},
@@ -58,7 +58,7 @@ async fn removing_a_member_deletes_their_account_and_settings_and_keeps_their_na
     common::install(&[], &[]);
     use dispatch_core::{
         State,
-        accounts::Auth,
+        accounts::{Account, Auth},
         manifest::settings::{Field, Section, section, toggle},
         settings,
     };
@@ -123,16 +123,18 @@ async fn removing_a_member_deletes_their_account_and_settings_and_keeps_their_na
         .unwrap();
     invite("colleague@dispatch.test", s(&member, "id"));
     let auth = Auth {
-        user: serde_json::from_value(
-            json!({"id":owner["id"],"email":"","firstName":"","lastName":"","platformOwner":true}),
-        )
-        .unwrap(),
+        account: Account {
+            user: serde_json::from_value(json!({
+                "id":owner["id"],"email":"","firstName":"","lastName":"","platformOwner":true
+            }))
+            .unwrap(),
+            scope: None,
+            site: dispatch_core::foundation::config::Site::Admin,
+        },
         hash: String::new(),
         csrf: String::new(),
         raw: String::new(),
         preview: None,
-        site: dispatch_core::foundation::config::Site::Admin,
-        scope: None,
     };
     let context = db.context(&auth, dsp, "members.manage").unwrap();
     db.set_role(&context, s(&membership, "id"), None).unwrap();
@@ -344,13 +346,15 @@ impl Inviting {
     /// role `preview` if any.
     fn session(&self, user: &PublicUser, preview: Option<&str>) -> Auth {
         Auth {
-            user: user.clone(),
+            account: Account {
+                user: user.clone(),
+                scope: (!user.platform_owner).then(|| self.dsp.clone()),
+                site: Site::Admin,
+            },
             hash: String::new(),
             csrf: String::new(),
             raw: String::new(),
             preview: preview.map(str::to_owned),
-            site: Site::Admin,
-            scope: (!user.platform_owner).then(|| self.dsp.clone()),
         }
     }
 }

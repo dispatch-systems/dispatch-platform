@@ -2,7 +2,7 @@ use super::LinkProof;
 use crate::{
     Changes, Result, State,
     accounts::{
-        Auth, SessionLifetime, SignIn,
+        Account, Auth, SessionLifetime, SignIn,
         api::types::{PLATFORM_SUPPORT, PublicUser},
         browser,
     },
@@ -245,16 +245,18 @@ async fn an_account_is_one_platform_owners_and_a_platform_owner_has_one() {
             db.platform
                 .exec("UPDATE users SET platform_owner=1 WHERE id=?", [&other.id])?;
             let other = Auth {
-                user: PublicUser {
-                    platform_owner: true,
-                    ..other
+                account: Account {
+                    user: PublicUser {
+                        platform_owner: true,
+                        ..other
+                    },
+                    scope: None,
+                    site: Site::Admin,
                 },
                 hash: String::new(),
                 csrf: String::new(),
                 raw: String::new(),
                 preview: None,
-                site: Site::Admin,
-                scope: None,
             };
             let people = db.directory(Some(&north))?;
             let row = super::UserRow::find(&people, "id", &member)?.unwrap();
@@ -304,8 +306,11 @@ async fn an_invitation_a_linked_platform_owner_sent_stands_on_their_access_while
             // The member signed in to the DSP themselves asks for nothing with that access, and
             // what they sent stands on their own role, linked or not.
             let themselves = Auth {
-                user: member.clone(),
-                site: Site::Dsp("nll".into()),
+                account: Account {
+                    user: member.clone(),
+                    site: Site::Dsp("nll".into()),
+                    ..owner.account.clone()
+                },
                 ..owner.clone()
             };
             let c = db.context(&themselves, &north, roles::ACCESS)?;

@@ -2,19 +2,17 @@ use super::notices::Change;
 use super::*;
 use crate::Changes;
 impl Store {
-    /// Replaces `user`'s password with `encoded`, ending everything signed in with the old one,
-    /// and tells them, with the way back in at `site`.
+    /// Replaces `account`'s password with `encoded`, ending everything signed in with the old
+    /// one, and tells whose it is, with the way back in.
     pub(super) fn replace_password(
         &self,
-        dsp: Option<&str>,
-        user: &PublicUser,
+        account: &Account,
         encoded: &str,
         action: &str,
-        site: &Site,
         change: Change,
     ) -> Result<()> {
-        let id = user.id.as_str();
-        let people = self.directory(dsp)?;
+        let id = account.user.id.as_str();
+        let people = self.people(account)?;
         self.across(&people, || {
             people.exec(
                 "UPDATE users SET password=?,version=version+1 WHERE id=?",
@@ -25,13 +23,13 @@ impl Store {
             // A new password follows a stolen one or a stolen session, so whatever either may
             // have made stops too, in the same step as the password itself: agents'
             // credentials are platform owners'.
-            if dsp.is_none()
+            if account.scope.is_none()
                 && let Some(agents) = crate::manifest::registry().agents
             {
                 (agents.password_replaced)(self, id)?;
             }
-            self.audit_account(user, dsp, action, "")?;
-            self.tell(user, dsp, site, change);
+            self.audit_account(account, action, "")?;
+            self.tell(account, change);
             Ok(())
         })
     }
@@ -79,7 +77,12 @@ impl Store {
                     MailContext::Reset { user: &user.id },
                 )
             });
-            self.audit_account(&user, dsp, "account.password_reset_requested", "")?;
+            let account = Account {
+                user,
+                scope,
+                site: site.clone(),
+            };
+            self.audit_account(&account, "account.password_reset_requested", "")?;
             made?;
         }
         Ok(())
@@ -194,12 +197,14 @@ impl crate::State {
                 "sign_in_required",
                 401,
             )?;
+            let account = Account {
+                user: row.user,
+                ..a.account
+            };
             db.replace_password(
-                a.scope.as_deref(),
-                &row.user,
+                &account,
                 &encoded,
                 "account.password_changed",
-                &a.site,
                 Change::PasswordChanged,
             )
         })
@@ -219,12 +224,15 @@ impl crate::State {
         self.write(Changes::Nothing, move |db| {
             let (scope, fresh) = db.reset_user(&raw, &site)?;
             ensure(same_password_user(&fresh, &row), "reset_expired", 400)?;
+            let account = Account {
+                user: row.user,
+                scope,
+                site,
+            };
             db.replace_password(
-                scope.as_deref(),
-                &row.user,
+                &account,
                 &encoded,
                 "account.password_reset",
-                &site,
                 Change::PasswordReset,
             )
         })

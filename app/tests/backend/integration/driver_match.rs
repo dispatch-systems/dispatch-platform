@@ -3,7 +3,7 @@
 use crate::pass;
 use dispatch_core::testing as common;
 use dispatch_core::{
-    accounts::{Auth, Context},
+    accounts::{Account, Auth, Context},
     db::{Store, s},
     manifest::{
         Collector,
@@ -81,16 +81,18 @@ fn context(db: &Store, id: &str) -> Context {
         .unwrap()
         .unwrap();
     let auth = Auth {
-        user: serde_json::from_value(
-            json!({"id":owner["id"],"email":"","firstName":"","lastName":"","platformOwner":true}),
-        )
-        .unwrap(),
+        account: Account {
+            user: serde_json::from_value(json!({
+                "id":owner["id"],"email":"","firstName":"","lastName":"","platformOwner":true
+            }))
+            .unwrap(),
+            scope: None,
+            site: dispatch_core::foundation::config::Site::Admin,
+        },
         hash: String::new(),
         csrf: String::new(),
         raw: String::new(),
         preview: None,
-        site: dispatch_core::foundation::config::Site::Admin,
-        scope: None,
     };
     db.context(&auth, id, "driver_match.manage").unwrap()
 }

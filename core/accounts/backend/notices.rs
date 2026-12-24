@@ -79,12 +79,13 @@ fn article(factor: &str) -> String {
 }
 
 impl Store {
-    /// Emails `user`, of `dsp`'s directory or the platform's, that `change` happened to their
-    /// account, with a link to reset their password at `site`, where they sign in.
-    pub(super) fn tell(&self, user: &PublicUser, dsp: Option<&str>, site: &Site, change: Change) {
+    /// Emails whose `account` it is that `change` happened to it, with a link to reset their
+    /// password where they sign in.
+    pub(super) fn tell(&self, account: &Account, change: Change) {
         if !self.config.mail_available() {
             return;
         }
+        let Account { user, scope, site } = account;
         let (subject, heading, said) = change.words(&user.email);
         let url = format!("{}/#forgot", self.config.site_origin(site));
         let mut paragraphs = vec![said.as_str()];
@@ -107,8 +108,8 @@ impl Store {
         });
         let context = MailContext::Security { user: &user.id };
         let queued = self
-            .room_for_notice(&user.id, dsp)
-            .and_then(|()| self.queue_mail(dsp, &user.email, &mail, context));
+            .room_for_notice(account)
+            .and_then(|()| self.queue_mail(scope.as_deref(), &user.email, &mail, context));
         if let Err(error) = queued {
             crate::foundation::observability::event(
                 "warn",
@@ -118,19 +119,19 @@ impl Store {
         }
     }
 
-    /// Refuses another notice while `user` has `NOTICES_PENDING` waiting to be sent, or `dsp`
-    /// its share of every account's: one account changing its factors over and over, or one
+    /// Refuses another notice while `account` has `NOTICES_PENDING` waiting to be sent, or its
+    /// DSP its share of every account's: one account changing its factors over and over, or one
     /// DSP's many, can't fill the queue every other account's notices wait in.
-    fn room_for_notice(&self, user: &str, dsp: Option<&str>) -> Result<()> {
+    fn room_for_notice(&self, account: &Account) -> Result<()> {
         let pending = "SELECT count(*) FROM outbox WHERE status='pending' AND kind='security'";
         ensure(
             self.platform
-                .count(&format!("{pending} AND user_id=?"), [user])?
+                .count(&format!("{pending} AND user_id=?"), [&account.user.id])?
                 < NOTICES_PENDING,
             "email_queue_full",
             429,
         )?;
-        if let Some(dsp) = dsp {
+        if let Some(dsp) = &account.scope {
             ensure(
                 self.platform
                     .count(&format!("{pending} AND dsp_id=?"), [dsp])?

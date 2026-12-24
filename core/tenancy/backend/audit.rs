@@ -115,12 +115,12 @@ impl Store {
     /// owner's under their account, one of a DSP's people's under their id and name.
     pub fn audit_account(
         &self,
-        user: &crate::accounts::api::types::PublicUser,
-        dsp: Option<&str>,
+        account: &crate::accounts::Account,
         action: &str,
         detail: &str,
     ) -> Result<()> {
-        let (actor_id, member_id, name) = match dsp {
+        let user = &account.user;
+        let (actor_id, member_id, name) = match account.scope {
             None => (Some(user.id.as_str()), None, None),
             Some(_) => (None, Some(user.id.as_str()), Some(user.name())),
         };
