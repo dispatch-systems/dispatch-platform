@@ -4,16 +4,6 @@ import { reasons } from './format.js';
 import { unavailable } from './recipients.js';
 import type { AutomationsOverview, Destination, PreviewPerson } from '../api/index.js';
 
-export const weekdays = [
-  'Sunday',
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Saturday',
-];
-
 interface Props {
   overview: AutomationsOverview;
   value: Destination;

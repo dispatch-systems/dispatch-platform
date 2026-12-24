@@ -1,10 +1,9 @@
 import { CalendarClock, Clock, Plus, Smartphone, Users } from 'lucide-react';
 import type { Automation, AutomationsOverview, Covers } from '../api/index.js';
-import { weekdays } from './Delivery.js';
 import { SendTest } from './SendTest.js';
 import { RunNow } from './RunNow.js';
 import { Message } from './MessageBox.js';
-import { amiss, clockTime, dayName, went, when } from './format.js';
+import { amiss, clockTime, dayName, weekdays, went, when } from './format.js';
 import type { Showing } from './address.js';
 
 /** Whom an automation writes to, in words. */

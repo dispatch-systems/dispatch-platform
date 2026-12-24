@@ -5,6 +5,16 @@ import type { Reach } from './recipients.js';
 
 // How Automations words times, days and how a run went.
 
+export const weekdays = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
+
 /** A time of day written HH:MM, as "6:00 PM". */
 export function clockTime(time: string) {
   const [hour = 0, minute = 0] = time.split(':').map(Number);

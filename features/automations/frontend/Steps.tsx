@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 import type { AutomationsOverview, Word } from '../api/index.js';
-import { weekdays, Delivery } from './Delivery.js';
+import { Delivery } from './Delivery.js';
 import { missing, type Change, type Draft } from './draft.js';
-import { clockTime, sendTimes } from './format.js';
+import { clockTime, sendTimes, weekdays } from './format.js';
 import { MessageBox } from './MessageBox.js';
 import { Drivers, Example, RecipientList, ScheduleState, type Reading } from './Review.js';
 import type { Page } from './Setup.js';

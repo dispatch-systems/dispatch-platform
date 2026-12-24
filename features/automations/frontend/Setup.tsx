@@ -1,8 +1,7 @@
 import { CalendarClock, ChevronRight, MessageSquare, Send, Users } from 'lucide-react';
 import type { AutomationsOverview, Preview } from '../api/index.js';
-import { weekdays } from './Delivery.js';
 import { inputOf, type Draft } from './draft.js';
-import { clockTime } from './format.js';
+import { clockTime, weekdays } from './format.js';
 
 export const steps = ['Schedule', 'Delivery', 'Message', 'Review'] as const;
 export type Step = (typeof steps)[number];
