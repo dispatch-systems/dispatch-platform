@@ -212,7 +212,7 @@ async fn the_clients_own_data_center_is_told_by_the_answers_in_whatever_order_th
 }
 
 /// A stand-in for one data center: one that is `down`, `hangs` or `refuses` every client, or
-/// the client's own, where a connection finds all it asks for.
+/// the client's own, with every function `off` or where a connection finds all it asks for.
 async fn center(state: &'static str) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{FIXTURE}:{}", listener.local_addr().unwrap().port());
@@ -221,6 +221,7 @@ async fn center(state: &'static str) -> String {
             "down" => 503,
             "hangs" => std::future::pending().await,
             "refuses" => 401,
+            "off" => 403,
             _ => 200,
         };
         let rows = match uri.path().trim_start_matches(ROOT) {
@@ -240,7 +241,8 @@ async fn center(state: &'static str) -> String {
 }
 
 #[tokio::test]
-async fn a_data_center_that_hangs_holds_up_no_connection_and_one_that_is_down_is_no_refusal() {
+async fn a_data_center_that_hangs_holds_up_no_connection_and_one_down_or_with_a_function_off_is_no_refusal()
+ {
     let connected = async |states: [&'static str; 2]| {
         let mut centers = Vec::new();
         for state in states {
@@ -262,5 +264,12 @@ async fn a_data_center_that_hangs_holds_up_no_connection_and_one_that_is_down_is
     assert_eq!(
         connected(["down", "refuses"]).await,
         (Err("provider_unavailable".to_owned()), CheckState::Waiting)
+    );
+    assert_eq!(
+        connected(["off", "refuses"]).await,
+        (
+            Err("paycom_api_function_off".to_owned()),
+            CheckState::Passed
+        )
     );
 }
