@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     KeyStore,
-    api::types::{AgentAccess, AgentKeyRequest},
+    api::types::AgentKeyRequest,
     testing::{agent, call_tool, serving},
 };
 use dispatch_core::{
@@ -55,7 +55,6 @@ fn caller(dsps: Vec<Dsp>) -> Caller {
         key: "agentkey_a".into(),
         name: "Laptop".into(),
         user: "user_a".into(),
-        access: AgentAccess::Read,
         tools: Grants {
             all: true,
             chosen: HashMap::new(),

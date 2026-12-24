@@ -314,12 +314,12 @@ fn a_key_is_shown_once_kept_as_a_hash_and_reaches_only_its_dsps() {
     assert!(!row.to_string().contains(&made.token));
 
     let caller = db.authenticate_agent(&made.token, "curl 8.5").unwrap();
-    assert_eq!(caller.access, AgentAccess::Read);
     let ids: Vec<&str> = caller.dsps.iter().map(|d| d.id.as_str()).collect();
     assert_eq!(ids, [first.as_str()]);
     let whoami = db.agent_whoami(&caller).unwrap();
     assert_eq!(whoami.dsps.len(), 1);
     assert_eq!(whoami.key.name, "Laptop – Claude Code");
+    assert_eq!(whoami.key.access, AgentAccess::Read);
     assert_eq!(whoami.dsps[0].today.len(), 10);
 
     // Every DSP, those made later included, once the key reaches them all.

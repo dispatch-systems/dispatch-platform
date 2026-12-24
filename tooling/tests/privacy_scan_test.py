@@ -1,9 +1,11 @@
 import hashlib
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("privacy", ROOT / "tooling/security/scan.py")
@@ -88,6 +90,26 @@ class PrivacyTests(unittest.TestCase):
             second.mkdir()
             _, findings = scan.snapshot(root, second, policy())
             self.assertIn((".privacy/export-review.json", 1, "private-state-file"), findings)
+
+    def test_secret_scanner_reports_only_location_and_rule_and_propagates_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tree = root / "snapshot"
+            tree.mkdir()
+            report = root / "secrets.json"
+            report.write_text(json.dumps([{"File": str(tree / "screen.html"), "StartLine": 2,
+                                           "RuleID": "synthetic-secret", "Secret": "never print this"}]))
+            result = subprocess.CompletedProcess([], 1, b"", b"never print this")
+            with patch.object(scan.subprocess, "run", return_value=result):
+                findings = scan.secret_findings("scanner", tree, root)
+            self.assertEqual(findings, [("screen.html", 2, "secret:synthetic-secret")])
+            report.write_text("[]")
+            with patch.object(scan.subprocess, "run", return_value=result):
+                with self.assertRaises(ValueError):
+                    scan.secret_findings("scanner", tree, root)
+            with patch.object(scan.subprocess, "run", side_effect=subprocess.TimeoutExpired("scanner", 120)):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    scan.secret_findings("scanner", tree, root)
 
 
 if __name__ == "__main__":
