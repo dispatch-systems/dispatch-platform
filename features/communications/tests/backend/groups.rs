@@ -12,10 +12,12 @@ use crate::backend::{
     compose::SLACK,
     inbox,
     model::ConversationState,
-    reply,
-    storage::{
-        conversations::Conversation,
-        messages::{MessageStore, Written},
+    slack::{
+        delivery, reply,
+        storage::{
+            conversations::Conversation,
+            messages::{MessageStore, Written},
+        },
     },
     support::{self, DRIVERS, USE},
 };
@@ -93,7 +95,7 @@ async fn sent(
     let group = send::create(state, c, USE, name, &members(people), text, &[])
         .await
         .unwrap();
-    send::drain(state, &c.dsp.id).await;
+    delivery::drain(state, &c.dsp.id).await;
     group
 }
 /// What the bot posted in the workspace's direct message with `user` carrying the group message
@@ -273,7 +275,7 @@ async fn answers_are_the_groups_until_the_dsp_writes_to_them_alone() {
     send::again(&state, &c, USE, &group.id, "Vests are by the door", &[])
         .await
         .unwrap();
-    send::drain(&state, &dsp).await;
+    delivery::drain(&state, &dsp).await;
     let jordan = with(&state, &dsp, DRIVERS_TEAM, "U0FIXJORDAN").await;
     assert_eq!(jordan.state, ConversationState::Waiting);
     assert_eq!(jordan.group.as_deref(), Some(group.id.as_str()));
@@ -493,7 +495,7 @@ async fn sending_picks_up_after_a_restart_without_a_second_copy() {
         )
         .await
         .unwrap();
-    send::drain(&state, &dsp).await;
+    delivery::drain(&state, &dsp).await;
     // Cam has the one post, kept; Casey gets theirs.
     assert_eq!(posts(DRIVERS_TEAM, "U0FIXCAM", &message.id).len(), 1);
     assert_eq!(posts(DRIVERS_TEAM, "U0FIXCASEY", &message.id).len(), 1);
@@ -537,7 +539,7 @@ async fn a_message_waiting_its_turn_waits_while_the_dsp_is_disabled() {
     // disabled meanwhile: it isn't sent, nor given up.
     let sending = tokio::spawn({
         let (state, dsp) = (state.clone(), dsp.clone());
-        async move { send::drain(&state, &dsp).await }
+        async move { delivery::drain(&state, &dsp).await }
     });
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     status("suspended").await;
@@ -547,7 +549,7 @@ async fn a_message_waiting_its_turn_waits_while_the_dsp_is_disabled() {
     assert_eq!(progress().await, Some((1, 0)));
     // Enabled again, it goes.
     status("active").await;
-    send::drain(&state, &dsp).await;
+    delivery::drain(&state, &dsp).await;
     assert_eq!(posts(DRIVERS_TEAM, "U0FIXCASEY", &message.id).len(), 1);
     assert_eq!(progress().await, Some((2, 0)));
 }
@@ -569,7 +571,7 @@ async fn one_that_cant_go_is_not_sent() {
         .await
         .unwrap();
     slack::switch(&state, &dsp, DRIVERS_TEAM, ID, false).await;
-    send::drain(&state, &dsp).await;
+    delivery::drain(&state, &dsp).await;
     let progress = listed(&state, &dsp, &group.id)
         .await
         .last
@@ -600,7 +602,7 @@ async fn a_group_message_not_sent_within_two_hours_is_given_up_as_too_late() {
     let message = first_message(&state, &dsp, &group.id).await;
     // Nothing sent it within two hours, as while Communications was off for the DSP.
     late(&state, &dsp, &message.id).await;
-    send::drain(&state, &dsp).await;
+    delivery::drain(&state, &dsp).await;
     assert!(posts(DRIVERS_TEAM, "U0FIXCAM", &message.id).is_empty());
     assert_eq!(
         panel(&state, &dsp, &group.id).await,
@@ -644,7 +646,7 @@ async fn past_two_hours_a_try_that_may_have_posted_is_looked_for_and_nothing_is_
     .await
     .unwrap();
     late(&state, &dsp, &message.id).await;
-    send::drain(&state, &dsp).await;
+    delivery::drain(&state, &dsp).await;
     assert_eq!(posts(DRIVERS_TEAM, "U0FIXCAM", &message.id).len(), 1);
     assert!(posts(DRIVERS_TEAM, "U0FIXCASEY", &message.id).is_empty());
     assert_eq!(
@@ -667,13 +669,13 @@ async fn a_workspace_needing_reconnecting_holds_its_messages_then_says_why_they_
         .await
         .unwrap();
     slack::disconnect(&state, &dsp, DRIVERS_TEAM).await;
-    send::drain(&state, &dsp).await;
+    delivery::drain(&state, &dsp).await;
     let sending = (GroupPersonState::Sending, None);
     assert_eq!(panel(&state, &dsp, &group.id).await, [sending, sending]);
     // Not back within two hours of being written: given up, with why.
     let message = first_message(&state, &dsp, &group.id).await;
     late(&state, &dsp, &message.id).await;
-    send::drain(&state, &dsp).await;
+    delivery::drain(&state, &dsp).await;
     let disconnected = (GroupPersonState::NotSent, Some(NotSent::Disconnected));
     assert_eq!(
         panel(&state, &dsp, &group.id).await,

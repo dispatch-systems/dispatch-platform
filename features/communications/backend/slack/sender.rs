@@ -4,7 +4,7 @@
 //! profile has until its member gives it one, isn't theirs. With no photo, or no member with
 //! their email address, it goes out under the image of their initials Dispatch publishes. Each
 //! photo found, or found missing, is remembered in memory for an hour, never kept.
-use super::initials;
+use crate::backend::initials;
 use dispatch_core::{State, accounts::api::types::PublicUser, db::now};
 use dispatch_slack::kit::{self, Bot};
 use serde_json::json;

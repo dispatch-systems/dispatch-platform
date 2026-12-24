@@ -15,7 +15,7 @@ use super::super::{
     zone,
 };
 use super::failed;
-use crate::backend::sender;
+use crate::backend::slack::sender;
 use dispatch_core::{
     Error, Result, State,
     db::{Store, now},

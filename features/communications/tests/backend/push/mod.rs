@@ -9,7 +9,7 @@ use super::*;
 use crate::api::types::{FileStatus, MessageFile};
 use crate::backend::{
     phone::storage::Line,
-    reply,
+    slack::reply,
     support::{self, USE},
 };
 use dispatch_core::db::now;

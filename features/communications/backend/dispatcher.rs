@@ -6,10 +6,10 @@
 //! feature's, whose conversations are all by text; a conversation of another line isn't found.
 use super::{
     access::Access,
-    conversations, live,
+    live,
     model::Reference,
-    profile, reply,
-    storage::conversations::ConversationStore,
+    profile,
+    slack::{conversations, reply, storage::conversations::ConversationStore},
     texts::{self, storage::TextStore},
 };
 use crate::api::types::{Conversation, ConversationMessages, MessageGif, Profile, SentMessage};

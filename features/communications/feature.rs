@@ -133,7 +133,7 @@ pub const FEATURE: Feature = Feature {
                 Migration {
                     id: 3,
                     name: "communications_grouped",
-                    apply: Code(backend::storage::add_groups),
+                    apply: Code(backend::slack::storage::add_groups),
                 },
                 Migration {
                     id: 4,
@@ -195,7 +195,7 @@ pub const FEATURE: Feature = Feature {
                 Migration {
                     id: 13,
                     name: "communications_done_places",
-                    apply: Code(backend::storage::add_done_places),
+                    apply: Code(backend::slack::storage::add_done_places),
                 },
                 // How each phone last said it stands, with each wait on its outbox.
                 Migration {
@@ -370,9 +370,9 @@ pub const FEATURE: Feature = Feature {
     // copies within its limit, hourly on its own, so copying never holds it up.
     maintenance: &[
         integrations::messages::catch_up::MAINTENANCE,
-        backend::files::MAINTENANCE,
-        backend::reply::MAINTENANCE,
-        backend::groups::send::MAINTENANCE,
+        backend::slack::files::MAINTENANCE,
+        backend::slack::reply::MAINTENANCE,
+        backend::slack::delivery::MAINTENANCE,
         backend::texts::filing::MAINTENANCE,
         backend::origins::backfill::MAINTENANCE,
         backend::phone::tidy::MAINTENANCE,
@@ -399,7 +399,7 @@ pub const FEATURE: Feature = Feature {
     // Drop a deleted DSP's temporary receipts and cached group messages.
     deleting: Deleting {
         forget: Some(backend::automation::audited::forget),
-        forgotten: Some(|_, dsp| backend::groups::send::forgotten(dsp)),
+        forgotten: Some(|_, dsp| backend::slack::delivery::forgotten(dsp)),
         ..Deleting::NONE
     },
     // What it offers every other feature and agent tool, through its contract.

@@ -70,5 +70,5 @@ pub fn escaped(text: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/backend/text.rs"]
+#[path = "../../tests/backend/slack/text.rs"]
 mod tests;

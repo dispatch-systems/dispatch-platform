@@ -6,7 +6,7 @@
 use super::*;
 use crate::api::types::Today;
 use crate::backend::support::{self, DRIVERS, phoned, route, routed, texted, van};
-use crate::backend::{conversations, model, texts::reading};
+use crate::backend::{model, slack::conversations, texts::reading};
 use crate::integrations::messages::incoming;
 use dispatch_core::{db::now, foundation::clock, manifest::people::PersonRole};
 use dispatch_slack::kit::{self, Bot};

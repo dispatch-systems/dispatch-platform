@@ -7,7 +7,7 @@ use crate::backend::{
         model::Direction as PhoneDirection,
         storage::{Reported, TextStore as PhoneTextStore},
     },
-    storage::messages::MessageStore,
+    slack::storage::messages::MessageStore,
     support::{
         self,
         windows::{AT, bounded, build_origins, fixture, ready, row_100},

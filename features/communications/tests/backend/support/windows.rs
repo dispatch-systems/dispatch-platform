@@ -7,7 +7,7 @@ use crate::backend::{
     model::Reference,
     origins::{Transport, backfill},
     phone::support::paired,
-    storage::messages::MessageStore,
+    slack::storage::messages::MessageStore,
     texts::{self, model::Filed, storage::TextStore},
     windows::{Request, read_origins},
 };

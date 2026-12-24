@@ -11,11 +11,11 @@
 use super::{ID, incoming};
 use crate::backend::{
     model,
-    storage::{
-        DOMAIN,
+    slack::storage::{
         catch_up::CatchUpStore,
         conversations::{Conversation, ConversationStore},
     },
+    storage::DOMAIN,
 };
 use dispatch_core::{
     Result, State,

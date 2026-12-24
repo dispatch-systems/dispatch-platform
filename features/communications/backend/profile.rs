@@ -4,7 +4,7 @@
 //! workspace: a Slack conversation's own, or for one by text, a driver's work conversation or one
 //! with someone's own number, the first of the DSP's workspaces they're in. What none knows is left
 //! out.
-use super::{conversations, people::People, texts::reading};
+use super::{people::People, slack::conversations, texts::reading};
 use crate::api::types::Profile;
 use dispatch_core::{
     Result, State,

@@ -1,10 +1,12 @@
 //! Groups, their members and message history, with page ordering, progress and Done coverage.
 use crate::backend::{
-    files,
     model::ConversationState,
-    storage::{
-        messages::Message,
-        settlement::{mark_done, settle, settle_group},
+    slack::{
+        files,
+        storage::{
+            messages::Message,
+            settlement::{mark_done, settle, settle_group},
+        },
     },
 };
 use dispatch_core::{

@@ -6,7 +6,7 @@ use crate::backend::{
     changes::changed_conversation,
     origins,
     phone::{storage::TextStore as PhoneTextStore, support::paired},
-    storage::messages::{MessageStore, Written},
+    slack::storage::messages::{MessageStore, Written},
     support::{
         self, ReadBudget,
         windows::{AT, bounded, build_origins, fixture, ready, row_100},

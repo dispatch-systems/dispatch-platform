@@ -7,11 +7,10 @@
 //! the page reads. Each is of a line: Dispatch Phone's own has every one; another line's page,
 //! Messaging alone, of its own numbers.
 use super::{
-    conversations,
     groups::{self, storage::groups::GroupStore},
     model::ConversationKind,
     people::People,
-    storage::conversations::ConversationStore,
+    slack::{conversations, storage::conversations::ConversationStore},
     texts::{live_day, numbers::Numbers, reading, storage::TextStore, todays_routes},
 };
 use crate::api::types::{Conversation, Conversations, Group};

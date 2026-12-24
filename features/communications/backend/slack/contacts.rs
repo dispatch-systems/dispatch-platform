@@ -2,13 +2,10 @@
 //! Communications works, or of one of them, as Driver Match knows them, with their photo and
 //! role, and their conversation if they have one: whether it waits and when it was last written
 //! in. By name, or found by a name typed, misspelt or not, the closest first.
-use super::{
-    people::People,
-    search,
-    storage::conversations::{Conversation, ConversationStore},
-};
+use super::storage::conversations::{Conversation, ConversationStore};
 use crate::{
     api::types::{Contact, Contacts},
+    backend::{people::People, search},
     integrations::messages::ID,
 };
 use dispatch_core::{Result, State, db::Store, foundation::names};
@@ -74,5 +71,5 @@ pub fn contacts(
 }
 
 #[cfg(test)]
-#[path = "../tests/backend/contacts.rs"]
+#[path = "../../tests/backend/slack/contacts.rs"]
 mod tests;
