@@ -21,6 +21,8 @@ mod driver_match;
 mod http_requests;
 mod http_routes;
 #[cfg(feature = "timecard")]
+mod job_execution;
+#[cfg(feature = "timecard")]
 mod meal_cache;
 #[cfg(all(feature = "timecard", feature = "driver_match"))]
 mod meal_driver_match;
