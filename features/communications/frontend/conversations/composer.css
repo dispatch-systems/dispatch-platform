@@ -33,6 +33,13 @@
   outline: none;
   font-size: var(--typed-size);
   line-height: var(--line);
+  text-overflow: ellipsis;
+}
+/* Who the message is to keeps to its one line. Chrome takes how it ends from the box itself. */
+.composer textarea::placeholder {
+  overflow: hidden;
+  text-overflow: inherit;
+  white-space: nowrap;
 }
 .composer textarea:disabled {
   cursor: default;
