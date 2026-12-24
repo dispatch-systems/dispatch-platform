@@ -10,6 +10,7 @@ import {
 } from '../../../../core/shell/tests/support/fixtures.js';
 import { seedDvic } from '../support/dvic.js';
 import { connectCortex } from '../../../../collectors/cortex/tests/support/connect.js';
+import type { DvicStatus } from '../../api/index.js';
 
 test('unconfigured collection explains the missing station and Cortex connection', async ({
   page,
@@ -382,6 +383,34 @@ test('a run started elsewhere shows on an open DVIC page as soon as it finishes'
   expect(job.status, job.body).toBe(202);
   // Idle, the page rereads its status once a minute; the finished run reaches it well before.
   await expect(freshness).toContainText('Synced', { timeout: 20000 });
+});
+
+test('a sync started here is over once the list it ended in moves on without it', async ({
+  page,
+  dispatch,
+}) => {
+  const owner = await dispatch.client();
+  const dsp = await connectCortex(owner);
+  await login(page);
+  await openDsp(page, dsp.name);
+  await page.getByRole('link', { name: 'DVIC', exact: true }).click();
+  await page.getByRole('button', { name: 'Sync now', exact: true }).click();
+  await expect(page.locator('.dvic-freshness')).toContainText('Synced', { timeout: 20000 });
+  await expect(page.getByRole('button', { name: 'Sync now', exact: true })).toBeEnabled();
+  // Newer runs push it out of the list, the newest of them failed.
+  await page.route('**/api/dsp/dvic/status', async (route) => {
+    const status = (await (await route.fetch()).json()) as DvicStatus;
+    const newest = { id: 'newest', status: 'failed', error: 'Timed out' } as const;
+    const jobs = [{ ...status.jobs[0]!, ...newest }];
+    await route.fulfill({ json: { ...status, jobs } satisfies DvicStatus });
+  });
+  const elsewhere = await owner.post('/api/dsp/dvic/collect', {
+    requestId: 'started-elsewhere',
+    week: '2026-W39',
+  });
+  expect(elsewhere.status, elsewhere.body).toBe(202);
+  await expect(page.getByText('Last sync failed: Timed out')).toBeVisible({ timeout: 20000 });
+  await expect(page.getByRole('button', { name: 'Sync now', exact: true })).toBeEnabled();
 });
 
 test('DVIC viewers can read without collection controls; a disabled feature has no page or navigation', async ({

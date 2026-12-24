@@ -23,9 +23,10 @@ export function useDvicSync() {
   // another request.
   const request = useRef<{ id: string; viewing: string } | null>(null);
   const jobs = status.data?.jobs ?? [];
-  const pendingStatus = jobs.find((job) => job.id === pending?.id) ?? pending;
-  const running =
-    jobs.find(activeJob) ?? (pendingStatus && activeJob(pendingStatus) ? pendingStatus : undefined);
+  // The run started here shows until the list has it. The list keeps the newest runs alone, so
+  // one it had and no longer has ended long ago.
+  if (pending && jobs.some((job) => job.id === pending.id)) setPending(undefined);
+  const running = jobs.find(activeJob) ?? (pending && activeJob(pending) ? pending : undefined);
   const active = Boolean(running);
   useEffect(() => setCollecting(active), [active]);
   const sync = useAction(
