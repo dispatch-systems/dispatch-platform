@@ -37,8 +37,8 @@ button.elsewhere .dot {
   background: var(--primary);
 }
 
-@container communications (width < 680px) {
-  /* On a phone, part of the head over them: no line between. */
+@container communications (width < 840px) {
+  /* Where the head is tighter, part of it: no line between. */
   .thread-head:has(+ .elsewhere-chips) {
     padding-bottom: 2px;
     border-bottom: 0;

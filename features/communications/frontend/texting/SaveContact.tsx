@@ -74,7 +74,7 @@ export function SaveContact({
     );
     closed();
   });
-  // Its words, which on a phone only its mark shows.
+  // Its words, which short of room only its mark shows.
   const label = conversation.contact ? 'Edit contact' : 'Save contact';
   const saveable = (which: Saving) =>
     (which === 'driver' ? Boolean(picked) : Boolean(name.trim())) && !save.busy;

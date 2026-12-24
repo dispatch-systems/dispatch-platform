@@ -67,8 +67,8 @@
   font-size: var(--ui-size);
 }
 
-@container communications (width < 680px) {
-  /* On a phone, by its mark alone, as the heading's buttons are: the line is who it's with's. */
+@container communications (width < 840px) {
+  /* Short of room, by its mark alone: the line is who it's with's. */
   .save-contact > button > span {
     display: none;
   }
