@@ -284,8 +284,6 @@ pub(crate) mod codes {
     pub const API_FUNCTION_OFF: Code = Code::new("paycom_api_function_off");
     /// An answer of the API's in a shape a collection can't read.
     pub const API_UNREADABLE: Code = Code::new("paycom_api_unreadable");
-    /// The API isn't offered on this server yet.
-    pub const API_UNAVAILABLE: Code = Code::new("paycom_api_unavailable");
     /// The client has no labor allocation category for the delivery station.
     pub const STATION_MISSING: Code = Code::new("paycom_station_missing");
     /// The DSP has no pay period to count from: none collected, and none given.

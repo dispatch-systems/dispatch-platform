@@ -5,15 +5,9 @@ import { PaycomConnect } from './PaycomConnect.js';
 
 /**
  * Paycom connects through its API, with an SID and a Token, or by signing in, with the DSP's
- * client code, a username and password, and five security PINs. The API is offered only where
- * it's being tried, until its hours are proven against Paycom's own.
+ * client code, a username and password, and five security PINs.
  */
-export function PaycomCard({
-  read,
-  environment,
-  ...context
-}: ConnectionCardContext & { read: string }) {
-  const api = environment !== 'production';
+export function PaycomCard({ read, ...context }: ConnectionCardContext & { read: string }) {
   return (
     <ConnectionCard
       {...context}
@@ -22,9 +16,9 @@ export function PaycomCard({
       verification="Paycom needs your verification"
       checks={checks}
       tag={(connection) =>
-        api && connection.enabled ? (connection.checks.length > 0 ? 'API' : 'Sign-in') : undefined
+        connection.enabled ? (connection.checks.length > 0 ? 'API' : 'Sign-in') : undefined
       }
-      dialog={(dialog) => <PaycomConnect {...dialog} api={api} />}
+      dialog={(dialog) => <PaycomConnect {...dialog} />}
     />
   );
 }

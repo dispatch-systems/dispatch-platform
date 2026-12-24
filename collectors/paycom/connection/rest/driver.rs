@@ -16,7 +16,6 @@ use dispatch_core::{
         browser::{Collected, Driver as Drives, Pending, Run, browseros},
     },
     db::{self, Store, s},
-    ensure,
     manifest::registry,
 };
 use futures_util::stream::{FuturesUnordered, Stream, StreamExt};
@@ -29,12 +28,6 @@ const SITE: &str = "https://www.paycomonline.net";
 /// The driver for a DSP's API `credentials`. A server with fixture providers and no stand-in
 /// to reach answers from the fixture instead.
 pub(crate) fn driver(store: &Store, dsp: &str, credentials: &Value) -> Result<Box<dyn Drives>> {
-    // Not offered to DSPs until its hours are proven against the totals Paycom itself shows.
-    ensure(
-        !store.config.environment.is_production(),
-        codes::API_UNAVAILABLE.as_str(),
-        409,
-    )?;
     let credentials = Credentials::parse(credentials)?;
     if store.config.fixture && store.config.fixture_url.is_none() {
         return Ok(Box::new(fixture::Driver::new(credentials)));
