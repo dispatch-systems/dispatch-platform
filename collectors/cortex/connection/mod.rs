@@ -456,15 +456,15 @@ fn authority(run: &Run<'_>) -> impl Fn() -> Pending<'static, ()> + Send + Sync +
         })
     }
 }
-/// What the keeper of meal breaks answers `question`, in a short turn of its own.
-async fn asked_of_keeper(run: &Run<'_>, question: Value) -> Result<Value> {
+/// What the job's keeper already holds, as it answers `question`, in a short turn of its own.
+pub(crate) async fn kept(run: &Run<'_>, question: Value) -> Result<Value> {
     let job = run.job.to_owned();
     run.state
         .read(move |store| {
-            let dsp = store.job_row(&job, None)?.dsp_id;
+            let job = store.job_row(&job, None)?;
             registry()
-                .keeper(crate::meals::JOB_KIND)
-                .kept(store, &dsp, &question)
+                .keeper(job.kind.as_str())
+                .kept(store, &job.dsp_id, &question)
         })
         .await
 }
@@ -475,19 +475,19 @@ async fn asked_of_keeper(run: &Run<'_>, question: Value) -> Result<Value> {
 /// meanwhile gives no more, and is no day. Each route names the Cortex page it would be read
 /// from, and the day is checked as a collected one is.
 async fn live_meals(run: &Run<'_>, scope: &Scope, origin: &str) -> Option<Value> {
-    let live = asked_of_keeper(run, json!({"live": scope})).await.ok()?;
+    let live = kept(run, json!({"live": scope})).await.ok()?;
     let (at, list) = (live["at"].as_i64()?, live["list"].as_str()?.to_owned());
-    let kept = kept_meals(run, scope).await.unwrap_or_default();
+    let held = kept_meals(run, scope).await.unwrap_or_default();
     let itinerary = |id: String| async move {
         let question = json!({"liveItinerary": {"scope": scope, "at": at, "id": id}});
-        let answer = asked_of_keeper(run, question).await?;
+        let answer = kept(run, question).await?;
         Ok(answer.as_str().map(str::to_owned))
     };
-    let mut day = collection::from_responses(scope, list, &kept, at, itinerary)
+    let mut day = collection::from_responses(scope, list, &held, at, itinerary)
         .await
         .ok()??;
     // The read every response came from is the one the keeper still holds.
-    let still = asked_of_keeper(run, json!({"live": scope})).await.ok()?;
+    let still = kept(run, json!({"live": scope})).await.ok()?;
     if still["at"].as_i64() != Some(at) {
         return None;
     }
@@ -500,17 +500,7 @@ async fn live_meals(run: &Run<'_>, scope: &Scope, origin: &str) -> Option<Value>
 /// The routes Timecard already holds for `scope`, which the collection need not read again
 /// while they stay as they were.
 async fn kept_meals(run: &Run<'_>, scope: &Scope) -> Result<Vec<crate::meals::Itinerary>> {
-    let job = run.job.to_owned();
-    let question = serde_json::to_value(scope)?;
-    let kept = run
-        .state
-        .read(move |store| {
-            let dsp = store.job_row(&job, None)?.dsp_id;
-            registry()
-                .keeper(crate::meals::JOB_KIND)
-                .kept(store, &dsp, &question)
-        })
-        .await?;
+    let kept = kept(run, serde_json::to_value(scope)?).await?;
     if kept.is_null() {
         return Ok(Vec::new());
     }

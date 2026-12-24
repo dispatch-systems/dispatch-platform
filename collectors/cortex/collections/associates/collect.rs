@@ -5,13 +5,12 @@
 //! comes; one due a refresh only if Amazon changed it. Nothing after the roster needs a page,
 //! so the browser closes as soon as it is in.
 use super::capture::{
-    Associate, Capture, Collection, JOB_KIND, KeptPhotos, MAX_ASSOCIATES, MAX_PHOTO_BYTES, Photo,
-    Request,
+    Associate, Capture, Collection, KeptPhotos, MAX_ASSOCIATES, MAX_PHOTO_BYTES, Photo, Request,
 };
 use super::shrink::shrink;
 use crate as cortex;
 use crate::connection::{
-    Driver,
+    self, Driver,
     companies::{company, refusal},
     gate::{self, Turn},
 };
@@ -26,7 +25,6 @@ use dispatch_core::{
     },
     db::now,
     ensure,
-    manifest::registry,
 };
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
@@ -145,15 +143,7 @@ async fn list(http: &Http, turn: &Turn, address: &str, referer: &str) -> Result<
 /// The photos Driver Profiles holds for the company: only the rest are downloaded, and those
 /// due a refresh only if Amazon changed them.
 async fn kept_photos(run: &Run<'_>, company: &str) -> Result<KeptPhotos> {
-    let job = run.job.to_owned();
-    let question = json!({"company": company});
-    let kept = run
-        .state
-        .read(move |store| {
-            let dsp = store.job_row(&job, None)?.dsp_id;
-            registry().keeper(JOB_KIND).kept(store, &dsp, &question)
-        })
-        .await?;
+    let kept = connection::kept(run, json!({"company": company})).await?;
     if kept.is_null() {
         return Ok(KeptPhotos::default());
     }

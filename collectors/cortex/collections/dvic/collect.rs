@@ -3,7 +3,7 @@ use super::capture::{Capture, Collection, KnownReport, Report, Request};
 use crate as cortex;
 use crate::{
     connection::{
-        Driver,
+        self, Driver,
         gate::{self, Turn},
         performance::{Api, Found, mismatched},
     },
@@ -20,7 +20,6 @@ use dispatch_core::{
     },
     db::now,
     ensure,
-    manifest::registry,
 };
 use futures_util::{StreamExt, stream};
 use jiff::civil::DateTime;
@@ -348,20 +347,9 @@ impl Driver {
                 false,
             ),
         };
-        let job = run.job.to_owned();
-        let station = request.station.clone();
-        let company = scope.provider.clone();
         // DVIC keeps the reports; only those it lacks or that changed are downloaded.
-        let known = run
-            .state
-            .read(move |store| {
-                let dsp = store.job_row(&job, None)?.dsp_id;
-                let question = json!({"station":station,"company":company});
-                registry()
-                    .keeper(dvic::JOB_KIND)
-                    .kept(store, &dsp, &question)
-            })
-            .await?;
+        let question = json!({"station": request.station, "company": scope.provider});
+        let known = connection::kept(run, question).await?;
         let known: HashMap<String, KnownReport> = serde_json::from_value(known)?;
         run.progress(10, "Checking DVIC reports".into()).await?;
         let listed = loop {
