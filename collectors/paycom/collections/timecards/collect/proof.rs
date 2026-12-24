@@ -117,6 +117,13 @@ where
     }
 }
 
+/// Whether a timecard's records hold a punch.
+fn punched(records: &[Value]) -> bool {
+    records
+        .iter()
+        .any(|day| day["punches"].as_array().is_some_and(|p| !p.is_empty()))
+}
+
 /// Reads one employee both ways and keeps the rendered read. A punch can land
 /// between reads, so only a response that still differs after it counts.
 pub(super) async fn prove(
@@ -133,10 +140,7 @@ pub(super) async fn prove(
     let differed = match response {
         Ok(records) if records == rendered => {
             card.metrics.spot_checked();
-            if rendered
-                .iter()
-                .any(|card| card["punches"].as_array().is_some_and(|p| !p.is_empty()))
-            {
+            if punched(&rendered) {
                 proof.punched.store(true, Ordering::SeqCst);
             }
             return Ok(rendered);
@@ -201,11 +205,8 @@ impl Direct {
         card: &Card<'_>,
         rendered: &[Value],
     ) -> Result<()> {
-        let punched = rendered
-            .iter()
-            .any(|card| card["punches"].as_array().is_some_and(|p| !p.is_empty()));
         // One lane verifies; the other keeps rendering until the result is known.
-        if !punched
+        if !punched(rendered)
             || self
                 .state
                 .compare_exchange(0, Self::VERIFYING, Ordering::SeqCst, Ordering::SeqCst)
