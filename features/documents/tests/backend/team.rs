@@ -379,6 +379,55 @@ async fn two_members_who_swap_accounts_keep_both_shares() {
     assert!(!state.read(move |db| stale(db, &at)).await.unwrap());
 }
 
+// A sync that stops half-way through a member taking over the account another had leaves that
+// share with the member who has it now: it goes when they leave, though the sync never ended.
+#[tokio::test]
+async fn an_account_taken_over_in_a_sync_that_failed_is_still_taken_back() {
+    let (_root, state, dsp) = platform();
+    let account = own_account();
+    crate::backend::support::connect_as(&state, &dsp, &account).await;
+    let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
+    let blake = join(&state, &dsp, "Blake", "blake@example.test").await;
+    let folder = folder(&state, &dsp).await;
+    sync(&state, &dsp).await.unwrap();
+    linking(&state, &dsp, &avery, "avery.r@example.test")();
+    linking(&state, &dsp, &blake, "avery@example.test")();
+    on_sharing(&account, &folder, false, disabling(&state, &dsp));
+    let refused = sync(&state, &dsp).await.unwrap_err();
+    assert!(refused.is(Code::DspUnavailable));
+    enable(&state, &dsp).await;
+    leaves_documents(&state, &dsp, &blake).await;
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shared_with(&account, &folder), ["avery.r@example.test"]);
+}
+
+// Drive tells one account's share by its ID, and may list it at another address than Dispatch
+// shared it at. It stays for the member who uses it at that address when the other leaves.
+#[tokio::test]
+async fn a_share_listed_at_another_address_stays_for_the_member_who_uses_it() {
+    let (_root, state, dsp) = platform();
+    let account = own_account();
+    crate::backend::support::connect_as(&state, &dsp, &account).await;
+    let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
+    let blake = join(&state, &dsp, "Blake", "blake@example.test").await;
+    let folder = folder(&state, &dsp).await;
+    sync(&state, &dsp).await.unwrap();
+    let (at, user) = (dsp.clone(), avery.clone());
+    state
+        .write(Changes::Everything, move |db| {
+            let people = db.documents_people(&at)?;
+            let mut person = known(&people, &user).unwrap().clone();
+            person.shared.as_mut().unwrap().0 = "avery.old@example.test".into();
+            db.save_documents_person(&at, &person)
+        })
+        .await
+        .unwrap();
+    linking(&state, &dsp, &blake, "avery@example.test")();
+    leaves_documents(&state, &dsp, &avery).await;
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shared_with(&account, &folder), ["avery@example.test"]);
+}
+
 // A member who links their account while the folder is being shared at their Dispatch email
 // keeps the account they linked: the minute's check finds it, and moves the folder there.
 #[tokio::test]
