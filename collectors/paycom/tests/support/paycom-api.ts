@@ -25,8 +25,10 @@ export interface PaycomApi {
   /** Where it answers, as `DISPATCH_FIXTURE_PROVIDER_URL` names it. */
   url: string;
   /** The functions the client has switched off, by the last word of their address:
-   * `employeedirectory`, `employee`, `punchhistory` or `category`. */
+   * `employeedirectory`, `employee`, `punchhistory`, `punchaudit` or `category`. */
   off: Set<string>;
+  /** Whether the client has it round punches, to the hour, as only its punch audit says. */
+  rounds: boolean;
   /** How many of the next requests it refuses as too many, asking for each again at once. */
   throttled: number;
   /** The path and query of every request it answered with rows. */
@@ -45,7 +47,7 @@ export async function paycomApi(client: {
 }): Promise<PaycomApi> {
   const off = new Set<string>();
   const answered: string[] = [];
-  const api = { off, answered, throttled: 0 };
+  const api = { off, answered, throttled: 0, rounds: false };
   const signed = `Basic ${Buffer.from(`${client.sid}:${client.token}`).toString('base64')}`;
   const server = http.createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://fixture.dispatch.invalid');
@@ -61,7 +63,8 @@ export async function paycomApi(client: {
     }
     const path = url.pathname.slice(ROOT.length).replace(/\/$/, '');
     const name = path.split('/').at(-1)!;
-    const fn = path.startsWith('v1/employee/') && name !== 'punchhistory' ? 'employee' : name;
+    const punches = ['punchhistory', 'punchaudit'].includes(name);
+    const fn = path.startsWith('v1/employee/') && !punches ? 'employee' : name;
     if (off.has(fn)) return answer(403, { result: false });
     /** A list, a page of it at a time. */
     const list = (rows: unknown[]) => {
@@ -101,7 +104,8 @@ export async function paycomApi(client: {
         { catcode: 2, catdesc: 'Delivery Station Code' },
       ]);
     }
-    const [, code, rest] = /^v1\/employee\/([A-Za-z0-9]+)(?:\/(punchhistory))?$/.exec(path) ?? [];
+    const [, code, rest] =
+      /^v1\/employee\/([A-Za-z0-9]+)(?:\/(punchhistory|punchaudit))?$/.exec(path) ?? [];
     const employee = client.employees.find((each) => each.code === code);
     if (!employee) return answer(404, { result: false });
     if (!rest) {
@@ -115,19 +119,36 @@ export async function paycomApi(client: {
     const from = Number(url.searchParams.get('startdate'));
     const to = Number(url.searchParams.get('enddate'));
     // Whatever the client's own time zone, it writes its office's offset after the clock.
-    list(
-      employee.punches
-        .map((punch) => ({
-          entrytype: 1,
-          punchtime: `${punch.at}:00-06:00`,
+    const written = (punch: ApiPunch) => `${punch.at}:00-06:00`;
+    const punched = employee.punches.filter((punch) => {
+      const at = Date.parse(written(punch)) / 1000;
+      return at >= from && at <= to;
+    });
+    if (rest === 'punchaudit' && punched.length > 0) {
+      answered.push(path);
+      const active = punched.map((punch) => {
+        const [date, clock] = punch.at.split('T') as [string, string];
+        const [year, month, day] = date.split('-');
+        const shown = (hour: number, minute: string) =>
+          `${String(hour % 12 || 12).padStart(2, '0')}:${minute} ${hour < 12 ? 'AM' : 'PM'}`;
+        const [hour, minute] = clock.split(':') as [string, string];
+        return {
           punchtype: punch.type,
-          eecode: employee.code,
-          isdeleted: 0,
-        }))
-        .filter(({ punchtime }) => {
-          const at = Date.parse(punchtime) / 1000;
-          return at >= from && at <= to;
-        }),
+          punchdate: `${month}/${day}/${year}`,
+          punchtime: shown(Number(hour), minute),
+          effective: shown(Number(hour), api.rounds ? '00' : minute),
+        };
+      });
+      return answer(200, { result: true, data: { eecode: employee.code, active } });
+    }
+    list(
+      punched.map((punch) => ({
+        entrytype: 1,
+        punchtime: written(punch),
+        punchtype: punch.type,
+        eecode: employee.code,
+        isdeleted: 0,
+      })),
     );
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

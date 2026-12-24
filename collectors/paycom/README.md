@@ -13,15 +13,15 @@ with the `http_extraction_parity` probe.
 
 A DSP may connect through Paycom's own REST API instead (`connection/rest/`), with the SID and Token
 Paycom issues, in place of signing in: no browser runs, and nothing waits for a member's
-verification. Paycom answers only the addresses the client allowed, at the one of its three
-data centers that holds the client, and only the functions the client switched on, so
-connecting asks all three at once, goes on with the one that takes the SID and Token, and asks
-each function a collection reads through once: Employee Directory, Employee, Punch History and
-Labor Allocation Categories. When none takes them and one failed, connecting fails as that one
-did, since it may be the client's. With a pay period to count from, those are the connection's
-checks (`rest::Checks`), which core keeps for its card. The period is the newest one collected,
-as the feature that keeps timecards answers, or for a DSP never collected the Sunday its
-credentials carry (`periodStart`).
+verification. Paycom answers only the addresses the client allowed, at the one of its three data
+centers that holds the client, and only the functions the client switched on, so connecting asks all
+three at once, goes on with the one that takes the SID and Token, and asks each function a
+collection reads through once: Employee Directory, Employee, Punch History, Punch Audit and Labor
+Allocation Categories. When none takes them and one failed, connecting fails as that one did, since
+it may be the client's. With a pay period to count from, those are the connection's checks
+(`rest::Checks`), which core keeps for its card. The period is the newest one collected, as the
+feature that keeps timecards answers, or for a DSP never collected the Sunday its credentials carry
+(`periodStart`).
 
 A collection through it (`collections/timecards/api.rs`) brings the same data in the same
 shape: the roster from the directory, active people and those on leave, whom signing in leaves
@@ -43,6 +43,13 @@ type not known here is kept with no kind, and its day reads as missing a punch, 
 one error `No Content Found`; any other answer in a shape a collection can't place fails the
 read (`paycom_api_unreadable`) rather than becoming a wrong card.
 
+A client may have Paycom round punches, and its timecard then totals the rounded times, which the
+punch history doesn't give. The Punch Audit function gives both, `punchtime` as the punch was made
+and `effective` as it's totalled, so each collection asks it about twenty of those who punched and
+is refused (`paycom_punches_rounded`) when the two differ for more than one punch in ten: such a
+DSP signs in instead. No client that rounds has been tried, so its hours aren't worked out from
+`effective`; prove those with the probe first.
+
 Paycom allows each client ten calls a second and so many a day, for each function; the client
 (`rest::Client`) keeps to eight. A throttled request holds back all of them for as long as
 Paycom asks, up to a minute, and is given up (`provider_unavailable`) when it is asked for more
@@ -53,16 +60,15 @@ the period last published through the API, with an SID and Token given to it, an
 cards differ from the publication's, printing each function's answer by its shape and never a
 record. They held for the one client tried, but for the meal hour and punches corrected since.
 Before another DSP that signs in moves to the API, run it straight after one of its collections.
-For some of the employees it also reads the Punch Audit function, which a client switches on for
-the probe alone, and counts how many cards each of the times it gives a punch (`punchtime`, and
-`effective`, which differs for a client that has punches rounded) makes with the hours published.
+For some of the employees it also counts how many cards each of the times the Punch Audit function
+gives a punch (`punchtime` and `effective`) makes with the hours published.
 
 In fixture mode the Token chooses how connecting goes (`connection/rest/fixture.rs`):
 `refused-token` is refused and `punch-history-off` finds that function off.
 
 Its card connects a step at a time (`frontend/PaycomConnect.tsx`): which way, then what to do
 in Paycom before anything is entered. Through the API: whom to ask for access, with this
-server's address to give them; the four functions to switch on, and where; then the SID and
+server's address to give them; the five functions to switch on, and where; then the SID and
 Token, and the first day of a pay period when the connection's check found none. Signing in:
 that each of the five security questions is the PIN's, which is how the sign-in tells them
 apart; then the login. The card words the API's checks (`frontend/checks.ts`).

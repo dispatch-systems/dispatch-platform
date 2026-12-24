@@ -3,7 +3,7 @@
 //! the app's registry, so the app's tests run it. The probes that need Paycom alone are
 //! its ignored tests.
 use crate::{
-    collections::timecards::{collect as collection, projection},
+    collections::timecards::{collect as collection, projection, punches},
     connection::{Driver, rest},
 };
 use dispatch_core::{
@@ -342,13 +342,6 @@ fn distinct(
 ) -> std::collections::BTreeSet<String> {
     rows.iter().map(|row| written(&row[field])).collect()
 }
-/// The punches a punch audit lists as they stand now, beside those changed and deleted.
-fn audited(answer: &[Value]) -> &[Value] {
-    answer
-        .first()
-        .and_then(|record| record["active"].as_array())
-        .map_or(&[], Vec::as_slice)
-}
 /// An employee's audited punches as rows of a punch history, each made when `field` says
 /// rather than when it was punched. None when the audit leaves the field empty or writes no
 /// time in it. Hours entered without a punch have no time there.
@@ -377,7 +370,7 @@ async fn answer_shape(client: &rest::Client, function: &str, path: &str) -> Resu
     let mut report = json!({"function":function,"status":answer.status,"bytes":answer.body.len(),
         "wrapper":shape(&parsed),"rows":rows.len(),"record":rows.first().map(shape)});
     if function == "punch_audit" {
-        rows = audited(&rows).to_vec();
+        rows = punches::audited(&rows).to_vec();
         report["punches"] = json!(rows.len());
         report["punch"] = json!(rows.first().map(shape));
         for field in ["punchdate", "rnd", "effective", "hours"] {
@@ -435,12 +428,6 @@ async fn answer_shape(client: &rest::Client, function: &str, path: &str) -> Resu
     Ok(rows)
 }
 
-/// The address of an audit of an employee's punches as they stand between two times, in
-/// seconds since the epoch.
-fn punch_audit(code: &str, from: i64, to: i64) -> String {
-    format!("api/v1/employee/{code}/punchaudit?startdate={from}&enddate={to}&audittype=active")
-}
-
 /// A collection through Paycom's API of the period the feature keeping timecards last
 /// published, compared with that publication card by card: what shows whether hours worked
 /// out from the API's punches are the hours Paycom's own pages total. Run it straight after
@@ -455,7 +442,7 @@ fn punch_audit(code: &str, from: i64, to: i64) -> String {
 /// gives a punch have the hours published: `punchtime`, and `effective`, the one Paycom totals
 /// by, which differs for a client that has punches rounded.
 pub async fn compare_api_collection() -> Result<()> {
-    use crate::timecards::{EmployeeTimecardPeriod, PERIOD_DAYS, api, punches};
+    use crate::timecards::{EmployeeTimecardPeriod, PERIOD_DAYS, api};
     use std::collections::{BTreeMap, BTreeSet};
     let dsp = env_path("DISPATCH_BENCHMARK_DSP")?;
     let variable = |name: &str| {
@@ -526,7 +513,7 @@ pub async fn compare_api_collection() -> Result<()> {
             &api::punch_history(code, start, end),
         )
         .await?;
-        answer_shape(&client, "punch_audit", &punch_audit(code, start, end)).await?;
+        answer_shape(&client, "punch_audit", &api::punch_audit(code, start, end)).await?;
         answer_shape(&client, "labor_allocation_categories", "api/v1/cl/category").await?;
         // Nobody may be on leave: how an empty list answers is as much what a collection meets.
         answer_shape(
@@ -646,14 +633,17 @@ pub async fn compare_api_collection() -> Result<()> {
         .collect();
     let mut audit: BTreeMap<&str, BTreeMap<&str, usize>> = BTreeMap::new();
     for code in sample.into_iter().take(AUDITED) {
-        let answer = source.client.get(&punch_audit(code, start, end)).await?;
+        let answer = source
+            .client
+            .get(&api::punch_audit(code, start, end))
+            .await?;
         let answer = answer.rows()?;
         let history = api::punch_history(code, start, end);
         let mut entered = source.client.all(&history).await?;
         entered.retain(|row| punches::entry(row).is_ok_and(|entry| entry == punches::HOURS));
         for field in ["punchtime", "effective"] {
             let count = audit.entry(field).or_default();
-            let made = made_at(audited(&answer), field).and_then(|mut rows| {
+            let made = made_at(punches::audited(&answer), field).and_then(|mut rows| {
                 rows.extend(entered.iter().cloned());
                 punches::cards(&rows, code, &period, &zone).ok()
             });

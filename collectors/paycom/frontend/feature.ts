@@ -23,6 +23,7 @@ export const feature: FrontendFeature = {
     paycom_api_refused: 'Paycom refused the SID and Token.',
     paycom_api_function_off: 'A function Dispatch reads through is turned off in Paycom.',
     paycom_api_unreadable: "Paycom's answer couldn't be read.",
+    paycom_punches_rounded: 'Paycom rounds these punches. Connect by signing in instead.',
     paycom_station_missing: 'Paycom has no category named Delivery Station Code.',
     paycom_period_required: 'Enter the first day of a pay period.',
   },

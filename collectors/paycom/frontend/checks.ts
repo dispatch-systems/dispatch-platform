@@ -7,6 +7,7 @@ export const functions = [
   { id: 'employee_directory', label: 'Employee Directory' },
   { id: 'employee', label: 'Employee' },
   { id: 'punch_history', label: 'Punch History' },
+  { id: 'punch_audit', label: 'Punch Audit' },
   { id: 'labor_allocation_categories', label: 'Labor Allocation Categories' },
 ] as const;
 

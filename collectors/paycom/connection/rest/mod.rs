@@ -306,13 +306,15 @@ pub(crate) const CREDENTIALS: &str = "credentials";
 pub(crate) const EMPLOYEE_DIRECTORY: &str = "employee_directory";
 pub(crate) const EMPLOYEE: &str = "employee";
 pub(crate) const PUNCH_HISTORY: &str = "punch_history";
+pub(crate) const PUNCH_AUDIT: &str = "punch_audit";
 pub(crate) const CATEGORIES: &str = "labor_allocation_categories";
 pub(crate) const PAY_PERIOD: &str = "pay_period";
-const CHECKS: [&str; 6] = [
+const CHECKS: [&str; 7] = [
     CREDENTIALS,
     EMPLOYEE_DIRECTORY,
     EMPLOYEE,
     PUNCH_HISTORY,
+    PUNCH_AUDIT,
     CATEGORIES,
     PAY_PERIOD,
 ];

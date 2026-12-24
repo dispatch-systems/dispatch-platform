@@ -100,6 +100,29 @@ fn deleted(row: &Value) -> bool {
     number(&row["isdeleted"]).is_some_and(|flag| flag != 0.) || row["isdeleted"] == true
 }
 
+/// The punches a punch audit lists as they stand now, beside those changed and deleted.
+pub(crate) fn audited(answer: &[Value]) -> &[Value] {
+    answer
+        .first()
+        .and_then(|record| record["active"].as_array())
+        .map_or(&[], Vec::as_slice)
+}
+
+/// Whether Paycom rounds the audited `punches`: it totals more than one in ten by another time
+/// (`effective`) than the one it was made at. Fewer are not a rule for all of them. Hours
+/// entered without a punch have no time there.
+pub(super) fn rounded<'a>(punches: impl Iterator<Item = &'a Value>) -> bool {
+    let (mut made, mut moved) = (0, 0);
+    for punch in punches {
+        let (at, counted) = (s(punch, "punchtime"), s(punch, "effective"));
+        if !at.is_empty() && !counted.is_empty() {
+            made += 1;
+            moved += usize::from(at != counted);
+        }
+    }
+    moved * 10 > made
+}
+
 fn pair(entered: Option<&Stamp>, left: Option<&Stamp>, zone: &TimeZone) -> Value {
     let shown = |stamp: &Stamp| zone.to_datetime(stamp.at).strftime("%I:%M %p").to_string();
     json!({

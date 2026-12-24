@@ -3,7 +3,7 @@
 //! asks each function a collection reads through once, so the card can say which is missing.
 use super::{
     Answered, CATEGORIES, CREDENTIALS, Checks, Client, Credentials, DATA_CENTERS, EMPLOYEE,
-    EMPLOYEE_DIRECTORY, PAY_PERIOD, PUNCH_HISTORY, fixture, unreadable,
+    EMPLOYEE_DIRECTORY, PAY_PERIOD, PUNCH_AUDIT, PUNCH_HISTORY, fixture, unreadable,
 };
 use crate::{
     codes,
@@ -175,6 +175,10 @@ impl Driver {
                 .get(&api::punch_history(&code, day - 86400, day))
                 .await?;
             self.checks.answered(PUNCH_HISTORY, &punches);
+            let audit = client
+                .get(&api::punch_audit(&code, day - 86400, day))
+                .await?;
+            self.checks.answered(PUNCH_AUDIT, &audit);
         }
         let categories = client.get("api/v1/cl/category").await?;
         self.checks.answered(CATEGORIES, &categories);

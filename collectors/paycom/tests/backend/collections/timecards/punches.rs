@@ -207,3 +207,24 @@ fn a_punch_sent_as_a_clock_time_is_the_first_a_clock_change_repeats_and_none_it_
     let refused = cards(&skipped, "A0B1", &spring, &chicago()).unwrap_err();
     assert!(refused.is(codes::API_UNREADABLE));
 }
+
+#[test]
+fn punches_are_rounded_when_paycom_counts_more_than_a_stray_few_by_another_time() {
+    let audit = |moved: usize, made: usize| {
+        let mut punches = vec![json!({"punchtime":"09:01 AM","effective":"09:01 AM"}); made];
+        for punch in &mut punches[..moved] {
+            punch["effective"] = json!("09:00 AM");
+        }
+        // Hours entered without a punch have no time to round.
+        punches.push(json!({"punchtime":"","effective":"12:00 AM","hours":"8.00"}));
+        vec![json!({"active":punches,"changed":[],"deleted":[]})]
+    };
+    let is_rounded = |answer: &[Value]| rounded(audited(answer).iter());
+    assert!(!is_rounded(&audit(0, 40)));
+    assert!(!is_rounded(&audit(4, 40)));
+    assert!(is_rounded(&audit(5, 40)));
+    // Rounding to five minutes moves four punches in five.
+    assert!(is_rounded(&audit(32, 40)));
+    // Nobody punched, which Paycom answers with no audit at all.
+    assert!(!is_rounded(&[]));
+}
