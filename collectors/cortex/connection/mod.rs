@@ -3,7 +3,7 @@ pub(crate) mod companies;
 pub(crate) mod gate;
 pub mod performance;
 use self::companies::COMPANIES;
-use crate::collections::{entry_for, meals::collect as collection, routes::Native};
+use crate::collections::{entry_for, routes::Native};
 use crate::discovery::{CollectionRequest, Scope, known::KnownScopes};
 use dispatch_core::collection::browser::{
     Collected, Command, Driver as Drives, Event, Pending, Run,
@@ -455,44 +455,6 @@ pub(crate) async fn kept(run: &Run<'_>, question: Value) -> Result<Value> {
         })
         .await
 }
-/// The scope's day of meals read from the live route data the DSP holds of today, with no
-/// request to Cortex: none when its keeper has no such read to give, or one the day's meals
-/// can't be read from whole, and the day is collected. The keeper gives the read's list, then
-/// each itinerary needed, a turn each, and the meal rules read them here; a read replaced
-/// meanwhile gives no more, and is no day. Each route names the Cortex page it would be read
-/// from, and the day is checked as a collected one is.
-async fn live_meals(run: &Run<'_>, scope: &Scope, origin: &str) -> Option<Value> {
-    let live = kept(run, json!({"live": scope})).await.ok()?;
-    let (at, list) = (live["at"].as_i64()?, live["list"].as_str()?.to_owned());
-    let held = kept_meals(run, scope).await.unwrap_or_default();
-    let itinerary = |id: String| async move {
-        let question = json!({"liveItinerary": {"scope": scope, "at": at, "id": id}});
-        let answer = kept(run, question).await?;
-        Ok(answer.as_str().map(str::to_owned))
-    };
-    let mut day = collection::from_responses(scope, list, &held, at, itinerary)
-        .await
-        .ok()??;
-    // The read every response came from is the one the keeper still holds.
-    let still = kept(run, json!({"live": scope})).await.ok()?;
-    if still["at"].as_i64() != Some(at) {
-        return None;
-    }
-    for route in &mut day.itineraries {
-        route.source_url = Some(format!("{origin}{}", scope.detail_path(&route.id)));
-    }
-    day.validate(scope).ok()?;
-    serde_json::to_value(day).ok()
-}
-/// The routes Timecard already holds for `scope`, which the collection need not read again
-/// while they stay as they were.
-async fn kept_meals(run: &Run<'_>, scope: &Scope) -> Result<Vec<crate::meals::Itinerary>> {
-    let kept = kept(run, serde_json::to_value(scope)?).await?;
-    if kept.is_null() {
-        return Ok(Vec::new());
-    }
-    Ok(serde_json::from_value(kept)?)
-}
 impl Drives for Driver {
     fn request(&mut self, command: Command) -> Pending<'_, Event> {
         Box::pin(Driver::request(self, command))
@@ -518,49 +480,5 @@ impl Drives for Driver {
             };
             Ok(session.filter(|session| !session.cookies.is_empty()))
         })
-    }
-}
-impl Driver {
-    /// A scope's day of meals: read from the live route data the DSP holds of it when its
-    /// keeper can (`live_meals`), and collected from Cortex otherwise, reading again only what
-    /// Timecard does not already hold.
-    pub(crate) async fn day_of_meals<F, Fut>(
-        &mut self,
-        run: &Run<'_>,
-        scope: &Scope,
-        progress: F,
-    ) -> Result<Value>
-    where
-        F: Fn(i64, String) -> Fut,
-        Fut: Future<Output = Result<()>>,
-    {
-        if let Some(day) = live_meals(run, scope, &self.origin).await {
-            run.metrics.method("meals_live_route_data");
-            // The job is still this worker's to publish it, as a collected day's last step asks.
-            progress(95, "Validating meal publication".into()).await?;
-            return Ok(day);
-        }
-        // What Timecard holds only saves reads: without it, every route is read.
-        let kept = kept_meals(run, scope).await.unwrap_or_else(|_| {
-            run.metrics.detail("meal_kept_unavailable");
-            Vec::new()
-        });
-        Driver::collect(
-            self,
-            scope,
-            &kept,
-            &collection::Context {
-                metrics: run.metrics,
-                live: Some(&crate::meals::Writer::new(
-                    run.state.clone(),
-                    run.job,
-                    run.owner,
-                )),
-                check: &*gate::job(run),
-            },
-            progress,
-            &collection::MealMethod::default(),
-        )
-        .await
     }
 }

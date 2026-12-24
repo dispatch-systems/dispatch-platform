@@ -1,11 +1,11 @@
 //! Cortex's meal breaks as a collection finds them: each itinerary, validated against
 //! the run's scope, is shown beside the published day until the job ends.
-use super::{Capture, JOB_KIND};
+use super::{Capture, Itinerary, JOB_KIND};
 use crate::{
     PROVIDER,
     discovery::{CollectionRequest, Scope},
 };
-use dispatch_core::{Changes, Error, Result, State, collection::live, ensure};
+use dispatch_core::{Changes, Error, Result, State, collection::live, db::now, ensure};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -72,6 +72,21 @@ impl Writer {
             dispatch_core::collection::api::types::CollectionChange::provider(PROVIDER.id()),
         );
         Ok(())
+    }
+    /// Shows one route as a collection of `scope`'s day, begun at `started_at`, has just read it.
+    pub(super) async fn route(
+        &self,
+        scope: &Scope,
+        started_at: i64,
+        route: &Itinerary,
+    ) -> Result<()> {
+        self.cortex(&Capture {
+            scope: scope.clone(),
+            started_at,
+            finished_at: now(),
+            itineraries: vec![route.clone()],
+        })
+        .await
     }
     pub async fn cortex(&self, capture: &Capture) -> Result<()> {
         // One complete itinerary, reduced to the four requested meal timestamps.

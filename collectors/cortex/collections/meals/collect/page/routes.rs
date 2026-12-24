@@ -4,7 +4,7 @@ use super::*;
 use crate::connection::gate::{self, Budget};
 use std::collections::VecDeque;
 
-/// One pass over the routes whose record is missing or out of date, shared by the tabs.
+/// The pass's routes, and what its lanes share.
 pub(super) struct Routes<'a, F> {
     pub(super) driver: &'a Driver,
     /// The driver's browser, which every tab is in.
@@ -33,14 +33,14 @@ struct Asked<'a> {
     at: Instant,
     _admitted: gate::Admitted,
 }
-/// A route's record at the revision it was read, or `None` when it changed meanwhile.
-pub(super) type Read = (String, Option<(String, Itinerary)>);
+/// A route as it was read, or `None` when it changed meanwhile.
+pub(super) type Read<'a> = (&'a Candidate, Option<Itinerary>);
 impl<'a, F, Fut> Routes<'a, F>
 where
     F: Fn(i64, String) -> Fut,
     Fut: Future<Output = Result<()>>,
 {
-    pub(super) async fn lane(&self, page: &Page, loaded: bool) -> Result<Vec<Read>> {
+    pub(super) async fn lane(&self, page: &Page, loaded: bool) -> Result<Vec<Read<'a>>> {
         let result = self.moves(page, loaded).await;
         if result.is_err() {
             self.stopped.store(true, Ordering::SeqCst);
@@ -74,46 +74,31 @@ where
     /// A route's read, kept as the pass keeps it, or the error that ends the collection.
     pub(super) async fn end(
         &self,
-        candidate: &Candidate,
+        candidate: &'a Candidate,
         ordinal: usize,
         result: Result<Value>,
-    ) -> Result<Read> {
+    ) -> Result<Read<'a>> {
         self.metrics
             .page_finish(ordinal, result.as_ref().err().map(|e| e.code.as_str()));
         match result {
             Ok(value) => {
                 let mut route: Itinerary = serde_json::from_value(value["itinerary"].clone())
                     .map_err(|_| Error::new("cortex_content_incomplete", 502))?;
-                route.source_url = Some(format!(
-                    "{}{}",
-                    self.driver.origin,
-                    self.scope.detail_path(&candidate.id)
-                ));
+                route.source_url = Some(self.driver.meal_url(self.scope, Some(candidate)));
                 ensure(
                     route.id == candidate.id && route.transporter_id == candidate.transporter_id,
                     "cortex_invalid_identity",
                     502,
                 )?;
                 if let Some(live) = self.live {
-                    live.cortex(&Capture {
-                        scope: self.scope.clone(),
-                        started_at: self.started_at,
-                        finished_at: now(),
-                        itineraries: vec![route.clone()],
-                    })
-                    .await?;
+                    live.route(self.scope, self.started_at, &route).await?;
                 }
                 self.done.fetch_add(1, Ordering::SeqCst);
-                Ok((
-                    candidate.id.clone(),
-                    Some((candidate.revision.clone(), route)),
-                ))
+                Ok((candidate, Some(route)))
             }
             // A meal swipe landed after the list was read. The next pass re-reads this
             // route at its new revision.
-            Err(error) if error.is(codes::CORTEX_SOURCE_CHANGED) => {
-                Ok((candidate.id.clone(), None))
-            }
+            Err(error) if error.is(codes::CORTEX_SOURCE_CHANGED) => Ok((candidate, None)),
             Err(error) => Err(error),
         }
     }
@@ -159,7 +144,7 @@ where
     /// application didn't answer otherwise, or not within 20 s, is read afterwards from its
     /// own loaded page. `loaded` is whether the tab shows the application already; one that
     /// doesn't loads its first route's page.
-    pub(super) async fn moves(&self, page: &Page, loaded: bool) -> Result<Vec<Read>> {
+    pub(super) async fn moves(&self, page: &Page, loaded: bool) -> Result<Vec<Read<'a>>> {
         let driver = self.driver;
         let gate = gate::of(&driver.origin, &self.scope.provider);
         let mut reads = Vec::new();
