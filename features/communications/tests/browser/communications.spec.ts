@@ -782,9 +782,16 @@ test.describe('on a phone', () => {
     await page.setViewportSize({ width: 594, height: 134 });
     await expect(casey.getByText('Cam takes Sunday')).toBeInViewport();
     await expect(box).toBeInViewport({ ratio: 1 });
-    // A swipe back through it right after is the member's own.
-    await thread.dispatchEvent('touchmove');
-    await thread.evaluate((element) => (element.scrollTop = 0));
+    // A swipe back through it while the phone still turns is the member's own.
+    await thread.evaluate(
+      (element) =>
+        new Promise((resolve) => {
+          window.dispatchEvent(new Event('orientationchange'));
+          element.dispatchEvent(new Event('touchmove', { bubbles: true }));
+          element.addEventListener('scroll', resolve, { once: true });
+          element.scrollTop = 0;
+        }),
+    );
     await expect(asked).toBeInViewport();
 
     // The same member on a desktop's screen keeps the desktop's text size, its default.
