@@ -17,11 +17,6 @@ streams a file back under the name it's saved as, and `Reply::picture` answers o
 shows, which the browser keeps for a week for that view of the DSP: its address names the
 version, so a changed picture comes at a new one.
 
-`route.also_at("/old/address")` registers a compatibility address beside a route's canonical
-one. Flatten its two registrations into the owner's routes: both share the handler, access
-gate, upload limit and write policy, and each parses its own path and parameters. Keep both in
-the route inventory while clients use either address.
-
 `route::frames("/api/dsp/<feature>/frames/{frame}", access, FRAMES)` serves a feature's frames:
 each a page of its own at the dashboard's address, which one of the feature's dashboard pages
 shows in an `<iframe>` (`core/shell/frontend/runtime/Frame.tsx`). A `Frame` names its entry,

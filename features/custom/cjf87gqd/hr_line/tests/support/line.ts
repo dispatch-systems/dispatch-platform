@@ -8,7 +8,7 @@ type Fixture = Awaited<ReturnType<typeof fixture>>;
 type Client = Awaited<ReturnType<Fixture['client']>>;
 
 export const hrLine = '/api/dsp/cjf87gqd-hr-line';
-export const dispatchPhone = '/api/dsp/dispatch-phone';
+export const dispatchPhone = '/api/dsp/communications';
 
 /** A phone of the line at `base`, paired at Northline's address: texted as `number` texts it, at
  * `at`, else now. */
@@ -40,7 +40,7 @@ export async function paired(f: Fixture, owner: Client, base: string, number: st
   assert.equal(made.status, 200, made.body);
   const at = f.at('nll');
   const phone = { code: made.value.code, number, model: 'Pixel 8a', version: '1.0.0' };
-  const pair = await f.request('/api/dispatch-phone/phone/pair', phone, at);
+  const pair = await f.request('/api/communications/phone/pair', phone, at);
   assert.equal(pair.status, 200, pair.body);
   const key = { ...at, authorization: `Bearer ${pair.value.key}` };
   let sent = 0;
@@ -55,7 +55,7 @@ export async function paired(f: Fixture, owner: Client, base: string, number: st
         body,
         at,
       };
-      const reported = await f.request('/api/dispatch-phone/phone/texts', { texts: [text] }, key);
+      const reported = await f.request('/api/communications/phone/texts', { texts: [text] }, key);
       assert.equal(reported.status, 200, reported.body);
     },
   } satisfies Phone;

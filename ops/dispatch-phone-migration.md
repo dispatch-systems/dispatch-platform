@@ -1,5 +1,11 @@
 # Dispatch Phone migration
 
+**This rename has stopped.** Step 1 is withdrawn: the API, the phones and the images of initials
+are served at their `/communications` addresses alone, and none is planned at `/dispatch-phone`.
+The page still opens at `dispatch-phone`. The compatibility described below for the migration
+owner `dispatch_phone` and for the settings `dispatch_phone.display` and
+`dispatch_phone.quick_replies` is still in the code. The rest is the plan as it stood.
+
 Dispatch Phone replaces the Communications name. The migration preserves the same DSPs,
 conversations, messages, attachments, settings, access and paired phones. This plan separates
 code changes from releases: merging a bridge is not evidence that Production has installed it,
