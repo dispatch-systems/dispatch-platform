@@ -371,7 +371,7 @@ impl State {
             })
             .unwrap_or_default();
         for session in ids {
-            let expired = session.challenge() || !session.ready();
+            let expired = !session.ready();
             self.browsers.revoke_current(&session).await;
             if expired {
                 let id = session.dsp.clone();
