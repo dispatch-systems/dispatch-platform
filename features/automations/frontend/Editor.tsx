@@ -9,8 +9,9 @@ import { recipients } from './recipients.js';
 
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
 import { useLeaveGuard, type Leave } from '../../../core/shell/frontend/runtime/leave.js';
+import { useSaveChanges } from '../../../core/shell/frontend/runtime/useSaveChanges.js';
 import { useSettled } from '../../../core/shell/frontend/runtime/useSettled.js';
-import { ConfirmDialog, SaveChangesDialog } from '../../../core/shell/frontend/ui/index.js';
+import { ConfirmDialog } from '../../../core/shell/frontend/ui/index.js';
 import { addAutomation, deleteAutomation, saveAutomation, usePreview } from '../api/client.js';
 import type { Automation, AutomationsOverview, Template } from '../api/index.js';
 
@@ -61,7 +62,8 @@ export function Editor({
   const released = useRef(false);
   // A move asked for while a save is on its way waits for it, and goes on in place of the list.
   const held = useRef<(() => void) | null>(null);
-  const save = useAction(async (then: () => void = onDone) => {
+  const goOn = (then: () => void) => (held.current ?? then)();
+  const save = useAction(async () => {
     try {
       await (automation ? saveAutomation(automation.id, value) : addAutomation(template.id, value));
     } catch (failure) {
@@ -70,18 +72,26 @@ export function Editor({
     }
     released.current = true;
     refreshOverview();
-    (held.current ?? then)();
   });
   // Changes leave only through Save or Discard; closing the tab drops them silently.
   const dirty = changed(draft, opened);
-  const [leaving, setLeaving] = useState<(() => void) | null>(null);
+  const { leave, asking } = useSaveChanges({
+    sentence: 'This automation has unsaved changes.',
+    dirty,
+    saveable,
+    save: save.run,
+  });
   const guard = useRef<Leave | null>(null);
   useEffect(() => {
     guard.current = (then) => {
       if (released.current) then();
       else if (save.busy) held.current = then;
-      else if (dirty) setLeaving(() => then);
-      else then();
+      else if (!dirty) then();
+      else
+        leave(() => {
+          released.current = true;
+          goOn(then);
+        });
     };
   });
   useLeaveGuard(guard);
@@ -196,7 +206,9 @@ export function Editor({
           <button
             className="primary"
             disabled={save.busy || !saveable || !current}
-            onClick={() => void save.run()}
+            onClick={async () => {
+              if (await save.run()) goOn(onDone);
+            }}
           >
             {automation ? 'Save changes' : 'Save automation'}
           </button>
@@ -210,20 +222,7 @@ export function Editor({
           </button>
         )}
       </div>
-      {leaving && (
-        <SaveChangesDialog
-          saveable={saveable && !save.busy}
-          discard={() => {
-            released.current = true;
-            setLeaving(null);
-            leaving();
-          }}
-          save={() => save.run(leaving)}
-          stay={() => setLeaving(null)}
-        >
-          This automation has unsaved changes.
-        </SaveChangesDialog>
-      )}
+      {asking}
       {deleting && automation && (
         <ConfirmDialog
           title={`Delete ${automation.name}?`}
