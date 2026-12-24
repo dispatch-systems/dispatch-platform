@@ -69,6 +69,7 @@ class RebuildsTest(unittest.TestCase):
             (["services/support-worker/hermes/skills/dispatch-context/SKILL.md"], True),
             (["features/dvic/frontend/DvicPage.tsx", "features/dvic/api/client.ts"], False),
             (["features/dvic/tests/backend/dvic.rs", "tooling/cli/src/main.rs"], False),
+            (["tooling/cli/src/commands.rs", "tooling/cli/src/line.rs"], False),
             (["README.md", "android/relay/build.gradle.kts", ".github/workflows/checks.yml"], False),
         ]:
             self.assertEqual(changes.rebuilds(paths, pull_request=True), builds, paths)

@@ -214,6 +214,8 @@ fn every_rust_and_embedded_launcher_input_is_fingerprinted_but_dashboard_is_not(
         "app/tests/backend/snapshots/agent-api.json",
         "core/db/tests/support/common.rs",
         "tooling/cli/src/main.rs",
+        "tooling/cli/src/commands.rs",
+        "tooling/cli/src/line.rs",
         "tooling/cli/dispatchdev",
         // Python's bytecode of a script the worker ships, written by running it.
         "services/support-worker/hermes/plugin/__pycache__/__init__.cpython-312.pyc",
