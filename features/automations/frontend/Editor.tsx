@@ -73,10 +73,14 @@ export function Editor({
     released.current = true;
     refreshOverview();
   });
+  const root = useRef<HTMLDivElement>(null);
   // Off while it saves, the Save button loses focus, and has it back unless it has gone elsewhere.
+  // A press on the stage meanwhile leaves it on the editor itself.
   const saver = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!save.busy && document.activeElement === document.body) saver.current?.focus();
+    const focused = document.activeElement;
+    if (!save.busy && (focused === document.body || focused === root.current))
+      saver.current?.focus();
   }, [save.busy]);
   // Changes leave only through Save or Discard; closing the tab drops them silently.
   const dirty = changed(draft, opened);
@@ -108,7 +112,6 @@ export function Editor({
   });
   const [page, setPage] = useState<Page>(automation ? 'Summary' : 'Schedule');
   const [returnTo, setReturnTo] = useState<Page>('Summary');
-  const root = useRef<HTMLDivElement>(null);
   const go = (next: Page) => {
     if (next === 'Drivers') setReturnTo(page);
     // A phone may have gone offline since setup started.
