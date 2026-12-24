@@ -34,6 +34,7 @@ fn an_answer_is_read_as_a_list_a_list_under_data_or_one_record_and_refused_when_
     for answer in [
         json!({"result": false, "errors": ["no"]}).to_string(),
         json!({"result": false, "data": "", "errors": ["No Content Found", "no"]}).to_string(),
+        json!({"result": false, "data": [record], "errors": ["No Content Found"]}).to_string(),
         json!({"data": "text"}).to_string(),
         "\"text\"".to_owned(),
         "<html>".to_owned(),

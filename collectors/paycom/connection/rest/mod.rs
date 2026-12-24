@@ -145,15 +145,13 @@ pub(crate) fn unreadable() -> Error {
 const NOTHING: &str = "No Content Found";
 
 /// The rows of an answer: a list, or one under `data`, or a single record. An answer that says
-/// it failed has none only when all it says is that there is nothing to list.
+/// it failed has none only when it is empty and all it says is that there is nothing to list.
 pub(crate) fn rows(text: &str) -> Result<Vec<Value>> {
     match serde_json::from_str(text).map_err(|_| unreadable())? {
         Value::Array(rows) => Ok(rows),
         Value::Object(mut answer) => {
-            if answer
-                .get("errors")
-                .is_some_and(|errors| *errors == json!([NOTHING]))
-            {
+            let nothing = answer.get("errors") == Some(&json!([NOTHING]));
+            if nothing && answer.get("data") == Some(&json!("")) {
                 return Ok(Vec::new());
             }
             ensure(
