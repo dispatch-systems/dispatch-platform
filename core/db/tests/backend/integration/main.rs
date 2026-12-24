@@ -5,6 +5,8 @@
 mod accounts;
 #[path = "../../../../platform_owner/tests/backend/integration/audit.rs"]
 mod audit;
+#[path = "../../../../server/tests/backend/integration/backup.rs"]
+mod backup;
 #[path = "../../../../server/tests/backend/integration/browser_update.rs"]
 mod browser_update;
 #[path = "../../../../collection/tests/backend/integration/egress.rs"]

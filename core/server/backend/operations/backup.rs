@@ -4,6 +4,7 @@ use crate::{
     db::{self, iso, n, s},
     ensure,
     foundation::{config::Config, crypto},
+    tenancy::dsps::DIRECTORY,
 };
 use serde_json::{Value, json};
 use std::{
@@ -104,6 +105,32 @@ pub fn backup(config: &Config, destination: &Path) -> Result<Value> {
     )?;
     Ok(json!({"destination":destination,"files":files.len()}))
 }
+/// Refuses a backup from before v0.0.29, whose DSPs' people are in the platform's directory,
+/// where nobody at a DSP could sign in. Only an active or disabled DSP tells: one being set up,
+/// or whose setup failed, may not be marked yet. One with no database tells nothing.
+fn ensure_people_kept(source: &Path) -> Result<()> {
+    let accounts = source.join("data/platform/accounts.sqlite");
+    if !accounts.is_file() {
+        return Ok(());
+    }
+    let platform = db::Db(db::read_only(accounts)?);
+    let dsps: Vec<(String,)> = platform.query_as(
+        "SELECT id FROM dsps WHERE status IN ('active','suspended')",
+        [],
+    )?;
+    for (id,) in dsps {
+        let database = source.join("dsps").join(id).join("data/dispatch.sqlite");
+        if database.is_file() {
+            let people = db::Db(db::read_only(database)?);
+            ensure(
+                people.setting(DIRECTORY, Value::Null)?.is_string(),
+                "backup_older_than_v0_0_29",
+                400,
+            )?;
+        }
+    }
+    Ok(())
+}
 pub fn restore(source: &Path, target: &Path) -> Result<Value> {
     ensure(
         source.is_absolute() && target.is_absolute() && !target.starts_with(source),
@@ -150,6 +177,7 @@ pub fn restore(source: &Path, target: &Path) -> Result<Value> {
             400,
         )?;
     }
+    ensure_people_kept(source)?;
     db::private_dir(target)?;
     for file in files {
         let path = s(file, "path");
@@ -169,8 +197,8 @@ pub fn restore(source: &Path, target: &Path) -> Result<Value> {
             (agents.restored)(&db)?;
         }
     }
-    // Each DSP's own sign-ins and grants end the same way. A backup older than DSPs keeping
-    // their people has none.
+    // Each DSP's own sign-ins and grants end the same way. A DSP whose setup failed may have
+    // no tables for them.
     let dsps = target.join("dsps");
     if dsps.is_dir() {
         for entry in fs::read_dir(dsps)? {
