@@ -420,7 +420,9 @@ impl Driver {
         Ok(replies)
     }
     /// The scope `request` covers: what discovery found for its station before, unless
-    /// `rediscover`, else what discovery finds now, kept for the next collections.
+    /// `rediscover`, else what discovery finds now, kept for the next collections. Cortex names
+    /// no company on a day without routes, as before a morning's are planned: what was found
+    /// over a week ago covers it then, and the read checks it as it does any kept scope.
     pub(crate) async fn scope_for(
         &mut self,
         request: &CollectionRequest,
@@ -434,7 +436,16 @@ impl Driver {
             request.validate_scope(&scope)?;
             return Ok((scope, Found::Known));
         }
-        let scope = self.resolve_scope(request, run.metrics).await?;
+        let resolved = self.resolve_scope(request, run.metrics).await;
+        if let (Err(error), CollectionRequest::Discover(discovery)) = (&resolved, request)
+            && error.is(cortex::codes::CORTEX_PROVIDER_AMBIGUOUS)
+            && let Some(scope) = self.known.last_scope(discovery)
+        {
+            request.validate_scope(&scope)?;
+            run.metrics.detail("known_scope_outdated");
+            return Ok((scope, Found::Known));
+        }
+        let scope = resolved?;
         // A scope that can't be kept is found again next time.
         if let CollectionRequest::Discover(discovery) = request
             && self.known.keep(discovery, &scope, now()).is_err()

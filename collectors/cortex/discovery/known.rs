@@ -1,8 +1,9 @@
 //! What discovery found for a station, kept beside the DSP's browser profile so the next
 //! performance and DVIC collections needn't find it again: the station's service area,
 //! the DSP's company there, and where the performance API answered for it. It goes with
-//! the profile when the credentials change (the collector's `browser_entries`), is found
-//! again after a week, and a station whose reads stop matching it is forgotten.
+//! the profile when the credentials change (the collector's `browser_entries`), is looked for
+//! again after a week, though it stands while Cortex names no company for the day, and a station
+//! whose reads stop matching it is forgotten.
 use super::{Discovery, Scope};
 use dispatch_core::{Error, Result, db, ensure, foundation::validate::token};
 use serde::{Deserialize, Serialize};
@@ -82,10 +83,16 @@ impl KnownScopes {
     /// The scope discovery found for the station `discovery` asks about, on its date, when
     /// found within the week for the same DSP, named and coded as now, in its own timezone.
     pub fn scope(&self, discovery: &Discovery, now: i64) -> Option<Scope> {
+        self.found(discovery, |at| (0..FRESH_MS).contains(&(now - at)))
+    }
+    /// The same scope, however long ago it was found.
+    pub fn last_scope(&self, discovery: &Discovery) -> Option<Scope> {
+        self.found(discovery, |_| true)
+    }
+    fn found(&self, discovery: &Discovery, trusted: impl Fn(i64) -> bool) -> Option<Scope> {
         let known = self.read();
         let station = known.stations.get(&discovery.station)?;
-        (now - station.found_at < FRESH_MS
-            && now >= station.found_at
+        (trusted(station.found_at)
             && station.timezone == discovery.timezone
             && station.dsp_name == discovery.dsp_name
             && station.dsp_abbreviation == discovery.dsp_abbreviation)
