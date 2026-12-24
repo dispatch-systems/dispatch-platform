@@ -207,3 +207,49 @@ fn a_punch_sent_as_a_clock_time_is_the_first_a_clock_change_repeats_and_none_it_
     let refused = cards(&skipped, "A0B1", &spring, &chicago()).unwrap_err();
     assert!(refused.is(codes::API_UNREADABLE));
 }
+
+#[test]
+fn punches_are_rounded_when_paycom_counts_more_than_a_stray_few_by_another_time() {
+    // `made` punches, the first `moved` of them totalled by `counted`.
+    let rounds = |moved: usize, made: usize, counted: &str| {
+        let mut punches = vec![json!({"punchtime":"09:01 AM","effective":"09:01 AM"}); made];
+        for punch in &mut punches[..moved] {
+            punch["effective"] = json!(counted);
+        }
+        // Hours entered without a punch have no time to round.
+        punches.push(json!({"punchtime":"","effective":"12:00 AM","hours":"8.00"}));
+        rounded(&punches.iter().collect::<Vec<_>>())
+    };
+    for (moved, made, expected) in [
+        (0, 40, false),
+        (4, 40, false),
+        (5, 40, true),
+        // One is a stray however few there are, as when a pay period has just begun.
+        (1, 4, false),
+        (2, 4, true),
+    ] {
+        assert_eq!(
+            rounds(moved, made, "09:00 AM").unwrap(),
+            expected,
+            "{moved}/{made}"
+        );
+    }
+    // A few that don't say what they're counted by leave the rest to tell; as many as would
+    // show rounding, or nothing but entered hours from people who punched, tell nothing.
+    assert!(!rounds(4, 40, "").unwrap());
+    for refused in [rounds(5, 40, ""), rounds(0, 0, "")] {
+        assert!(refused.unwrap_err().is(codes::API_UNREADABLE));
+    }
+}
+
+#[test]
+fn an_audit_lists_its_active_punches_none_when_there_are_none_and_is_refused_in_another_shape() {
+    let active = json!([{"punchtime":"09:01 AM","effective":"09:01 AM"}]);
+    let answer = [json!({"eecode":"A0B1","active":active,"changed":[]})];
+    assert_eq!(json!(audited(&answer).unwrap()), active);
+    assert!(audited(&[]).unwrap().is_empty());
+    for answer in [json!({}), json!({"active":"none"})] {
+        let refused = audited(std::slice::from_ref(&answer)).unwrap_err();
+        assert!(refused.is(codes::API_UNREADABLE), "{answer}");
+    }
+}

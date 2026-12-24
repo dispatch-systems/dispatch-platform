@@ -30,6 +30,8 @@ use std::{
 
 /// How many employees are read at once. The client paces the requests themselves.
 const LANES: usize = 4;
+/// How many of those who punched have their punches audited, each time a period is read.
+const AUDITED: usize = 20;
 /// The directory's active people, and those on leave, who are still the DSP's.
 const ACTIVE: &str = "api/v1/employeedirectory?eestatus=A";
 const ON_LEAVE: &str = "api/v1/employeedirectory?eestatus=V";
@@ -55,6 +57,11 @@ pub(crate) fn path_code(code: &str) -> bool {
 /// The address of an employee's punches between two times, in seconds since the epoch.
 pub(crate) fn punch_history(code: &str, from: i64, to: i64) -> String {
     format!("api/v1/employee/{code}/punchhistory?startdate={from}&enddate={to}")
+}
+/// The address of an audit of an employee's punches as they stand between two times, in
+/// seconds since the epoch.
+pub(crate) fn punch_audit(code: &str, from: i64, to: i64) -> String {
+    format!("api/v1/employee/{code}/punchaudit?startdate={from}&enddate={to}&audittype=active")
 }
 
 /// Which of the client's labor allocation categories is the delivery station's.
@@ -174,6 +181,54 @@ async fn cards(
     punches::cards(&rows, code, period, zone)
 }
 
+/// Refuses a client that has Paycom round its punches: its timecard totals other times than
+/// the punch history gives, so the hours of `timecards` would be wrong. The punch audit alone
+/// gives both times, and is asked about some of those who punched.
+async fn unrounded(
+    source: &Source<'_>,
+    zone: &TimeZone,
+    period: &EmployeeTimecardPeriod,
+    timecards: &[Value],
+) -> Result<()> {
+    let mut punched = timecards
+        .iter()
+        .filter(|card| {
+            card["punches"]
+                .as_array()
+                .is_some_and(|all| !all.is_empty())
+        })
+        .map(|card| s(card, "employeeCode"))
+        .collect::<Vec<_>>();
+    punched.dedup();
+    punched.truncate(AUDITED);
+    if punched.is_empty() {
+        return Ok(());
+    }
+    let (from, to) = window(zone, period)?;
+    let mut audits = Vec::with_capacity(punched.len());
+    for group in punched.chunks(LANES) {
+        let read = group.iter().map(|code| async move {
+            source
+                .client
+                .get(&punch_audit(code, from, to))
+                .await?
+                .rows()
+        });
+        for audit in futures_util::future::join_all(read).await {
+            audits.push(audit?);
+        }
+    }
+    let mut listed = Vec::new();
+    for audit in &audits {
+        listed.extend(punches::audited(audit)?);
+    }
+    ensure(
+        !punches::rounded(&listed)?,
+        codes::PUNCHES_ROUNDED.as_str(),
+        409,
+    )
+}
+
 /// What the feature that keeps timecards already holds for the job's DSP.
 async fn kept(run: &Run<'_>, question: Value) -> Result<Value> {
     let (job, owner) = (run.job.to_owned(), run.owner.to_owned());
@@ -229,6 +284,7 @@ pub(crate) async fn collect(source: &Source<'_>, run: &Run<'_>) -> Result<Value>
             .await?;
         let period = scope.period();
         let timecards = cards(source, &zone, &code, &period).await?;
+        unrounded(source, &zone, &period, &timecards).await?;
         return workforce(source, vec![employee], timecards, Vec::new(), &period);
     }
     let scope = PeriodSync::parse(run.request)?;
@@ -267,6 +323,8 @@ pub(crate) async fn collect(source: &Source<'_>, run: &Run<'_>) -> Result<Value>
         )
     })
     .await?;
+    let timecards = data["timecards"].as_array().map_or(&[][..], Vec::as_slice);
+    unrounded(source, &zone, &period, timecards).await?;
     if let Some(scope) = scope {
         scope.validate_capture(&data)?;
     }

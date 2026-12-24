@@ -16,32 +16,33 @@ test("a DSP connected through Paycom's API is checked function by function, then
   const zone = 'America/Denver';
   const today = localDate(zone);
   const at = (clock: string) => `${today}T${clock}`;
+  const avery = {
+    code: 'A001',
+    phone: '555-010-0001',
+    email: 'avery.morgan@example.invalid',
+    name: 'Morgan, Avery',
+    department: 'Delivery',
+    station: 'DCK6',
+    position: 'Delivery associate',
+    punches: [
+      { at: at('08:00'), type: 'ID' },
+      { at: at('12:00'), type: 'OL' },
+      { at: at('12:30'), type: 'IL' },
+      { at: at('17:00'), type: 'OD' },
+    ],
+  };
   const api = await paycomApi({
     sid: 'SID123',
     token: 'synthetic-token',
     employees: [
-      {
-        code: 'A001',
-        phone: '555-010-0001',
-        email: 'avery.morgan@example.invalid',
-        name: 'Morgan, Avery',
-        department: 'Delivery',
-        station: 'DCK6',
-        position: 'Delivery associate',
-        punches: [
-          { at: at('08:00'), type: 'ID' },
-          { at: at('12:00'), type: 'OL' },
-          { at: at('12:30'), type: 'IL' },
-          { at: at('17:00'), type: 'OD' },
-        ],
-      },
+      avery,
       {
         code: 'A002',
         name: 'Ellis, Jordan',
         department: 'Delivery',
         station: 'DCK6',
         position: 'Delivery associate',
-        punches: [{ at: at('09:00'), type: 'ID' }],
+        punches: [{ at: at('09:10'), type: 'ID' }],
       },
       {
         code: 'A003',
@@ -79,6 +80,7 @@ test("a DSP connected through Paycom's API is checked function by function, then
     employee_directory: 'waiting',
     employee: 'waiting',
     punch_history: 'waiting',
+    punch_audit: 'waiting',
     labor_allocation_categories: 'waiting',
     pay_period: 'waiting',
   });
@@ -92,6 +94,7 @@ test("a DSP connected through Paycom's API is checked function by function, then
     employee_directory: 'passed',
     employee: 'passed',
     punch_history: 'paycom_api_function_off',
+    punch_audit: 'passed',
     labor_allocation_categories: 'passed',
     pay_period: 'paycom_period_required',
   });
@@ -112,19 +115,28 @@ test("a DSP connected through Paycom's API is checked function by function, then
   const vault = fs.readFileSync(path.join(f.root, 'dsps', dsp.id, 'secrets/paycom.enc'), 'utf8');
   assert(!vault.includes('synthetic-token') && !vault.includes('SID123'));
 
-  const collect = async (requestId: string) => {
+  const run = async (requestId: string) => {
     api.answered.length = 0;
     const queued = await owner.post('/api/dsp/jobs', { requestId });
     assert.equal(queued.status, 202, queued.body);
-    let finished: { id: string; status: string; metrics: { method?: string }[] };
+    let finished: {
+      id: string;
+      status: string;
+      error: string | null;
+      metrics: { method?: string }[];
+    };
     await until(async () => {
       finished = (await owner.read('/api/dsp/jobs')).find(
         (job: { id: string }) => job.id === queued.value.id,
       );
       return ['succeeded', 'failed'].includes(finished?.status);
     });
-    assert.equal(finished!.status, 'succeeded', JSON.stringify(finished!));
-    assert.equal(finished!.metrics[0]?.method, 'api');
+    return finished!;
+  };
+  const collect = async (requestId: string) => {
+    const finished = await run(requestId);
+    assert.equal(finished.status, 'succeeded', JSON.stringify(finished));
+    assert.equal(finished.metrics[0]?.method, 'api');
   };
   // Throttled a few times over, it waits as it is asked to and goes on.
   api.throttled = 3;
@@ -185,4 +197,13 @@ test("a DSP connected through Paycom's API is checked function by function, then
   assert(api.answered.some((request) => request.includes('/punchhistory')));
   assert.deepEqual(records(), ['v1/employee/A001']);
   assert.deepEqual(await employees(), roster);
+
+  // Once Paycom rounds the client's punches, its hours aren't those the punches make: nothing
+  // is published from them, a shift now an hour longer included, and the hours there stay.
+  avery.punches.at(-1)!.at = at('18:00');
+  api.rounds = true;
+  const rounded = await run('rounded');
+  assert.deepEqual([rounded.status, rounded.error], ['failed', 'paycom_punches_rounded']);
+  const kept = (await owner.get(`/api/dsp/timecards?date=${today}`)).value;
+  assert.deepEqual(kept.rows, rows);
 });

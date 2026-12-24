@@ -9,7 +9,7 @@ import { functions } from './checks.js';
 import './paycom.css';
 
 // Connecting Paycom, a step at a time: which way, then what to do in Paycom before anything is
-// entered here. Through its API, a DSP asks for access and switches four functions on; signing
+// entered here. Through its API, a DSP asks for access and switches five functions on; signing
 // in, it makes each security question a PIN's, which is how Dispatch tells them apart.
 
 type Method = 'api' | 'signin';
