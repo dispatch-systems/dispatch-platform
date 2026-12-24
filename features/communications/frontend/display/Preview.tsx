@@ -53,8 +53,8 @@ export function Preview({
   } = useMemo(() => sample(now, texts), [now, texts]);
   const title = useId();
   const page = useRef<HTMLDivElement>(null);
-  const docked =
-    useLayout(page, dockAt(display)) === 'docked' && display.profile_opens === 'beside';
+  const layout = useLayout(page, dockAt(display));
+  const docked = layout === 'docked' && display.profile_opens === 'beside';
   const about = texts
     ? phoneText(open.number ?? '')
     : [roleText(open.with), workspace.name].join(' · ');
@@ -115,7 +115,7 @@ export function Preview({
                   opens={{}}
                   back={nothing}
                   done={nothing}
-                  phone={phone}
+                  narrow={phone || layout === 'narrow'}
                 />
                 {profile && (
                   <aside className="panel profile" aria-labelledby={title}>

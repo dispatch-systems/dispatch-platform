@@ -203,11 +203,13 @@
   margin-left: -6px;
 }
 
-@container communications (width < 680px) {
+@container communications (width < 620px) {
   .to-line .back {
     display: inline-flex;
     margin-right: -4px;
   }
+}
+@container communications (width < 680px) {
   .to-line {
     padding-inline: 10px 14px;
   }

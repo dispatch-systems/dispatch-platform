@@ -44,7 +44,7 @@
 }
 
 /* On a phone the section's count and Waiting's say how many wait, so Messages doesn't again. */
-@container communications (width < 680px) {
+@container communications (width < 620px) {
   .pane-list {
     border-right: 0;
   }

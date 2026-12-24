@@ -9,8 +9,8 @@ import './pane-head.css';
 // it's with, by their face and name, what's said of them, and while it waits how long, which opens
 // their profile or its people where there's one; what else can be done with it; and while it
 // waits, Done, by its word, or once it's answered, Next waiting while another does. Each names its
-// key. On a phone, who it's with keeps the head's line, and how long it waits and Done, or Next
-// waiting, are a line of their own under what shows under the head.
+// key. On a phone, or as narrow, who it's with keeps the head's line, and how long it waits and
+// Done, or Next waiting, are a line of their own under what shows under the head.
 
 export function PaneHead({
   face,
@@ -26,7 +26,7 @@ export function PaneHead({
   done,
   next,
   actions,
-  phone,
+  narrow,
   under,
 }: {
   /** Whom it's with, by their face; none until it's read. */
@@ -52,8 +52,8 @@ export function PaneHead({
   next?: () => void;
   /** What else can be done with it, before Done. */
   actions?: ReactNode;
-  /** Whether one pane shows at a time, as on a phone. */
-  phone: boolean;
+  /** Whether it's as narrow as on a phone. */
+  narrow: boolean;
   /** What shows under the head, as whom it's with's other conversations. */
   under?: ReactNode;
 }) {
@@ -81,9 +81,9 @@ export function PaneHead({
       </button>
     )
   );
-  // Beside who it's with, but on a phone, where they're a line of their own.
-  const waitBeside = !phone && wait;
-  const turnBeside = !phone && turn;
+  // Beside who it's with, but where it's narrow, they're a line of their own.
+  const waitBeside = !narrow && wait;
+  const turnBeside = !narrow && turn;
   const shown = name !== undefined && (
     <>
       {face}
@@ -125,7 +125,7 @@ export function PaneHead({
         )}
       </header>
       {under}
-      {phone && (wait || turn) && (
+      {narrow && (wait || turn) && (
         <div className="thread-turn">
           {wait}
           {turn}

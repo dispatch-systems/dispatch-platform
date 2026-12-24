@@ -18,7 +18,7 @@
 .sections .short {
   display: none;
 }
-@container communications (width < 680px) {
+@container communications (width < 620px) {
   .sections .long {
     display: none;
   }

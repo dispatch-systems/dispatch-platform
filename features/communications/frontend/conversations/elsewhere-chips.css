@@ -47,3 +47,13 @@ button.elsewhere .dot {
     padding: 6px 12px 8px;
   }
 }
+/* Not over a phone's keyboard on a short screen, whose head says which is open. */
+@media (max-height: 300px) {
+  .elsewhere-chips {
+    display: none;
+  }
+  .thread-head:has(+ .elsewhere-chips) {
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--border);
+  }
+}

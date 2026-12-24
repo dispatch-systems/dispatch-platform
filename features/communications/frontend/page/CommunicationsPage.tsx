@@ -211,7 +211,7 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
   };
   const openPane: OpenPane = {
     workspaces: inbox?.workspaces ?? [],
-    phone: layout === 'phone',
+    narrow: layout === 'phone' || layout === 'narrow',
     docked,
     drafts,
     timeZone,

@@ -36,6 +36,12 @@
 .composer textarea:disabled {
   cursor: default;
 }
+/* A phone held sideways can have room over its keyboard for the box alone. */
+@media (max-height: 100px) {
+  .composer {
+    padding-block: 3px;
+  }
+}
 /* The number a text goes to, by its last digits. */
 .texting-to {
   display: inline-flex;

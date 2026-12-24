@@ -48,7 +48,7 @@
 }
 /* On a phone each row stacks what its columns held, so no list scrolls sideways: its headings
    stay for a screen reader alone. */
-@media (max-width: 600px) {
+@media (max-width: 760px) {
   .conduct-toolbar {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -311,7 +311,7 @@
 .conduct-writeup-text {
   display: none;
 }
-@media (max-width: 600px) {
+@media (max-width: 760px) {
   .conduct-actions-main {
     position: fixed;
     z-index: 10;
@@ -583,7 +583,7 @@
 /* On a phone the driver's photo and name share a line above their totals, two by two, and each
    writeup in a category is a row of its own: its date over its supervisor, its tier, and its
    signature. */
-@media (max-width: 600px) {
+@media (max-width: 760px) {
   .conduct-driver-card {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
@@ -801,7 +801,7 @@
 }
 /* On a phone Date and Supervisor still share a line, and the form and its preview take turns:
    the preview stays laid out while it's out of sight, so its lettering fits when it shows. */
-@media (max-width: 600px) {
+@media (max-width: 760px) {
   .conduct-pair {
     grid-template-columns: 1fr;
   }
@@ -884,7 +884,7 @@
 }
 /* On a phone marking a writeup signed is a sheet from the foot of the screen, and the camera
    and the phone's own photos are a button each. */
-@media (max-width: 600px) {
+@media (max-width: 760px) {
   .modal-backdrop:has(.conduct-sign) {
     align-items: flex-end;
     padding: 0;
@@ -970,7 +970,7 @@
 }
 /* On a phone a category's row is its name over the tier it starts at and how it steps down,
    beside how many writeups it has and what changes it. */
-@media (max-width: 600px) {
+@media (max-width: 760px) {
   .conduct-category-table tbody tr {
     grid-template-columns: auto minmax(0, 1fr) auto auto;
     gap: 4px 10px;

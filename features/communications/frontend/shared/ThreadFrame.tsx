@@ -7,6 +7,8 @@ import './thread-frame.css';
 
 const LATEST_PX = 80;
 const EDGE_PX = 240;
+/** How long a phone takes to settle once it's turned. */
+const TURN_MS = 1000;
 /** Bounded conversation paging. Groups without this keep their existing append behavior. */
 export type WindowThread = {
   hasAfter: boolean;
@@ -56,6 +58,7 @@ export function ThreadFrame({
   const activity = useRef(0);
   const explicitLatest = useRef(false);
   const direction = useRef(-1);
+  const turned = useRef(-Infinity);
   const serial = useRef(0);
   const attempted = useRef('');
   const scheduled = useRef<number | undefined>(undefined);
@@ -238,7 +241,6 @@ export function ThreadFrame({
     }
   }, [latest, capture]);
   useLayoutEffect(() => {
-    if (!state.current.window) return;
     const element = scroller.current;
     if (!element) return;
     const observer = new ResizeObserver(() => restore());
@@ -248,17 +250,23 @@ export function ThreadFrame({
     return () => observer.disconnect();
   }, [bind, items, restore]);
   useLayoutEffect(() => {
+    const turn = () => void (turned.current = performance.now());
     mounted.current = true;
     document.addEventListener('selectionchange', wake);
+    globalThis.addEventListener('orientationchange', turn);
     return () => {
       mounted.current = false;
       document.removeEventListener('selectionchange', wake);
+      globalThis.removeEventListener('orientationchange', turn);
       if (scheduled.current !== undefined) cancelAnimationFrame(scheduled.current);
     };
   }, [wake]);
   const scrolled = () => {
     const element = scroller.current;
     if (!element) return;
+    // As a phone turns, it lays the page out at heights it doesn't keep, each of which can scroll the
+    // conversation: it stays where the member had it.
+    if (performance.now() - turned.current < TURN_MS) return restore();
     const delta = element.scrollTop - before.current.top;
     if (delta) {
       serial.current++;

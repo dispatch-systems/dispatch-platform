@@ -79,7 +79,7 @@
   height: calc(var(--ui-size) + 2px);
 }
 
-/* On a phone, how long it waits and Done, or Next waiting, at the line's end. */
+/* On a phone, or as narrow, how long it waits and Done, or Next waiting, at the line's end. */
 .thread-turn {
   display: flex;
   align-items: center;
@@ -115,8 +115,26 @@
     white-space: nowrap;
     padding-inline: 10px;
   }
+}
+@container communications (width < 620px) {
   .thread-head .back {
     display: inline-flex;
     margin-right: -4px;
+  }
+}
+/* A phone's keyboard, up on a short screen, leaves room for who it's with alone. */
+@media (max-height: 300px) {
+  .thread-head {
+    min-height: 0;
+    padding-block: 4px;
+  }
+  .thread-turn {
+    display: none;
+  }
+}
+/* Shorter still, for what's said alone. */
+@media (max-height: 220px) {
+  .thread-head {
+    display: none;
   }
 }
