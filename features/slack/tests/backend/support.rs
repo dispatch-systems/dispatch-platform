@@ -3,10 +3,16 @@
 //! events as an integration would and keeps what it heard, and one that starts on, and hears
 //! when the DSP's people change; and a stand-in for where a DSP keeps its files, which keeps what's saved and written
 //! there in memory, and may disable the DSP as it does. And how a test starts: a platform with one DSP, and its workspaces connected.
-use crate::FEATURE;
+use crate::{
+    FEATURE,
+    api::routes::SETTINGS,
+    backend::{fixture, slack::Tokens, storage::workspaces::WorkspaceStore},
+};
 use dispatch_core::{
     State,
-    db::Store,
+    accounts::{Context, SessionLifetime, SignIn},
+    db::{Store, now},
+    foundation::config::Site,
     manifest::{
         Feature, Upkeep,
         events::PeopleChanged,
@@ -359,6 +365,50 @@ pub fn made(dsp: &str) -> Vec<String> {
         .filter(|(at, _)| at == dsp)
         .map(|(_, name)| name.clone())
         .collect()
+}
+/// Someone who may manage Northline Logistics' Slack until the workspace `team` next answers,
+/// when they are given a role with no permission.
+pub async fn demoted_as_slack_answers(state: &Arc<State>, dsp: &str, team: &str) -> Context {
+    let tokens = Tokens {
+        access: format!("fixture-access:{team}:demoted"),
+        refresh: None,
+        expires_at: Some(now() + 3_600_000),
+    };
+    let (at, of, kept) = (dsp.to_owned(), team.to_owned(), tokens.clone());
+    state
+        .run(move |db| {
+            testing::owner_of(db, &at, "casey@example.test", "Casey")?;
+            testing::owner_of(db, &at, "robin@example.test", "Robin")?;
+            db.save_slack_tokens(&at, &of, &kept)
+        })
+        .await
+        .unwrap();
+    let site = Site::Dsp("nll".into());
+    let sign_in = SignIn {
+        email: "robin@example.test".into(),
+        password: "test-password-long".into(),
+        ..Default::default()
+    };
+    let signed = state
+        .login(sign_in, SessionLifetime::Standard, site.clone())
+        .await
+        .unwrap();
+    let at = dsp.to_owned();
+    let robin = state
+        .read(move |db| db.context(&db.authenticate(&signed.session, &site)?, &at, SETTINGS.0))
+        .await
+        .unwrap();
+    // Jordan's role holds no permission.
+    let (config, key, asked) = (state.config.clone(), state.key.clone(), robin.clone());
+    fixture::on_call(&tokens.access, move || {
+        let db = Store::open(config, key).unwrap();
+        let members = db.members(&asked.dsp.id).unwrap();
+        let of = |email: &str| members.iter().find(|m| m.email == email).unwrap();
+        let role = of("member@dispatch.test").role_id.as_deref();
+        db.set_role(&asked, &of("robin@example.test").id, role)
+            .unwrap();
+    });
+    robin
 }
 /// Has the stand-in disable the DSP once it keeps the next file of theirs, as the platform
 /// owner disabling it while its files are saved.

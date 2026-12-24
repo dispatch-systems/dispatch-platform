@@ -1,12 +1,14 @@
 //! Sync Canvases, against fixture mode's Slack and a stand-in for where the DSP keeps its files:
 //! a linked channel's canvas, or one chosen on its own, is written as a document with its
 //! picture in it, then written over in place once it's edited, or anew once its document is
-//! gone; a change Slack tells of waits for the changes to stop; and one gone from Slack is left.
+//! gone; a change Slack tells of waits for the changes to stop; one gone from Slack is left; and a
+//! choice refused makes no folder.
 use super::super::{
-    ID, check,
+    ID, check, choices,
     storage::{Canvas, Outcome, Status, Synced},
 };
 use super::*;
+use crate::api::routes::SETTINGS;
 use crate::backend::{
     app,
     channel_links::storage::{Link, LinkStore},
@@ -19,12 +21,15 @@ use crate::backend::{
     },
     support,
 };
+use dispatch_core::Code;
 use dispatch_documents_contract::Author;
 use serde_json::json;
 
 const TEAM: &str = "T0FIXTURE1";
 /// The workspace whose canvas a test edits, which no other test reads.
 const EDITING: &str = "T0FIXTURE2";
+/// The workspace where Dispatch joins the canvas's channel, which no other test reads.
+const JOINING: &str = "T0FIXTURE3";
 const PHOTOS: &str = "C0FIXPHOTOS";
 const DISPATCH: &str = "C0FIXDISPATCH";
 
@@ -403,4 +408,22 @@ async fn a_channel_slack_refuses_to_list_leaves_the_check_to_the_others() {
     check::check(&state, &dsp).await.unwrap();
     let synced = kept(&state, &dsp, TEAM, CANVAS).await;
     assert_eq!(synced.map(|canvas| canvas.status), Some(Status::Synced));
+}
+
+// Someone who may no longer manage Slack once it answers about the channel is refused before a
+// folder is made for the canvases they chose.
+#[tokio::test]
+async fn a_member_who_loses_slack_settings_as_they_choose_a_canvas_makes_no_folder() {
+    let (_root, state, dsp, _) = syncing(JOINING).await;
+    Bot::new(&state, &dsp, JOINING)
+        .call("conversations.join", &json!({"channel": PHOTOS}))
+        .await
+        .unwrap();
+    let robin = support::demoted_as_slack_answers(&state, &dsp, JOINING).await;
+    let canvases = vec![CANVAS.to_owned()];
+    let refused = choices::choose(&state, &robin, SETTINGS, JOINING, PHOTOS, canvases, None)
+        .await
+        .unwrap_err();
+    assert!(refused.is(Code::PermissionDenied));
+    assert_eq!(support::made(&dsp), Vec::<String>::new());
 }
