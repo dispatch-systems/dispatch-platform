@@ -1,6 +1,7 @@
 //! Whether the folder needs sharing again, from the team and who it's shared with; what Google
-//! takes back from a member who stops using Documents, and of a shortcut taken out; and a DSP
-//! disabled while it's shared, which Google is asked nothing more for.
+//! takes back from a member who stops using Documents or links another account, unless another
+//! member uses it too, and of a shortcut taken out; and a DSP disabled while it's shared, which
+//! Google is asked nothing more for.
 use super::*;
 use crate::backend::{
     drive, files,
@@ -74,6 +75,32 @@ async fn join(state: &Arc<State>, dsp: &str, first: &str, email: &str) -> String
         .await
         .unwrap()
 }
+/// Changes the role of the member `user` to a new one without Use Documents.
+async fn leaves_documents(state: &Arc<State>, dsp: &str, user: &str) {
+    let (c, at, user) = (context(state, dsp).await, dsp.to_owned(), user.to_owned());
+    state
+        .write(Changes::Everything, move |db| {
+            let role = db.create_role(&c, "Driver", &[])?;
+            let member = db.members(&at)?.into_iter().find(|m| m.user_id == user);
+            db.set_role(&c, &member.unwrap().id, Some(&role.id))
+        })
+        .await
+        .unwrap();
+}
+/// Links the Google account `email` for the member `user`, when it's called.
+fn linking(
+    state: &Arc<State>,
+    dsp: &str,
+    user: &str,
+    email: &str,
+) -> impl FnOnce() + Send + 'static {
+    let (config, key) = (state.config.clone(), state.key.clone());
+    let (dsp, user, email) = (dsp.to_owned(), user.to_owned(), email.to_owned());
+    move || {
+        let db = Store::open(config, key).unwrap();
+        db.link_documents_google(&dsp, &user, &email).unwrap();
+    }
+}
 /// How the folder is shared with the member `user`, at `email`, as Documents tells them.
 async fn mine_of(state: &Arc<State>, dsp: &str, user: &str, email: &str) -> MySharing {
     let auth = Auth {
@@ -127,6 +154,11 @@ fn shared_with(account: &str, id: &str) -> Vec<String> {
     emails.sort();
     emails
 }
+/// Drive's IDs of the shares of `account`'s file or folder `id`, the account's own among them.
+fn shares_of(account: &str, id: &str) -> Vec<String> {
+    let shares = drive::fixture::fixture(account, |drive| Ok(drive.shares(id))).unwrap();
+    shares.into_iter().map(|share| share.id).collect()
+}
 /// Has `then` happen once Google next shares `id` or takes a share of it back: before
 /// Dispatch asks Google for anything more, or with `inside`, while its next request to Google
 /// waits to be let through.
@@ -176,16 +208,7 @@ async fn google_takes_back_the_shares_of_a_member_who_leaves_documents_and_of_a_
     assert_eq!(shared_with(&account, &folder), team);
     assert_eq!(shared_with(&account, &sheet.id), team);
 
-    // Blake's role changes to one without Use Documents.
-    let (c, at) = (context(&state, &dsp).await, dsp.clone());
-    state
-        .write(Changes::Everything, move |db| {
-            let role = db.create_role(&c, "Driver", &[])?;
-            let member = db.members(&at)?.into_iter().find(|m| m.user_id == blake);
-            db.set_role(&c, &member.unwrap().id, Some(&role.id))
-        })
-        .await
-        .unwrap();
+    leaves_documents(&state, &dsp, &blake).await;
     sync(&state, &dsp).await.unwrap();
     assert_eq!(shared_with(&account, &folder), ["avery@example.test"]);
     assert_eq!(shared_with(&account, &sheet.id), ["avery@example.test"]);
@@ -296,13 +319,7 @@ async fn a_dsp_disabled_between_a_members_two_addresses_shares_at_the_new_one_on
         let folder = folder(&state, &dsp).await;
         sync(&state, &dsp).await.unwrap();
         assert_eq!(shared_with(&account, &folder), ["avery@example.test"]);
-        let (at, user) = (dsp.clone(), avery.clone());
-        state
-            .write(Changes::Everything, move |db| {
-                db.link_documents_google(&at, &user, "avery.r@example.test")
-            })
-            .await
-            .unwrap();
+        linking(&state, &dsp, &avery, "avery.r@example.test")();
         on_sharing(&account, &folder, inside, disabling(&state, &dsp));
         let refused = sync(&state, &dsp).await.unwrap_err();
         assert!(refused.is(Code::DspUnavailable));
@@ -317,4 +334,159 @@ async fn a_dsp_disabled_between_a_members_two_addresses_shares_at_the_new_one_on
         let sharing = mine_of(&state, &dsp, &avery, "avery@example.test").await;
         assert_eq!(sharing.state, SharingState::Shared);
     }
+}
+
+// Two members who use one Google account have one share of the folder. The one who linked it no
+// longer has it at the address they moved on from, and the other leaving Documents takes it from
+// neither: it goes once no member uses it.
+#[tokio::test]
+async fn a_share_two_members_use_goes_only_with_the_last_of_them() {
+    let (_root, state, dsp) = platform();
+    let account = own_account();
+    crate::backend::support::connect_as(&state, &dsp, &account).await;
+    let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
+    let blake = join(&state, &dsp, "Blake", "blake@example.test").await;
+    let folder = folder(&state, &dsp).await;
+    sync(&state, &dsp).await.unwrap();
+    linking(&state, &dsp, &avery, "blake@example.test")();
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shared_with(&account, &folder), ["blake@example.test"]);
+    leaves_documents(&state, &dsp, &blake).await;
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shared_with(&account, &folder), ["blake@example.test"]);
+    linking(&state, &dsp, &avery, "avery.r@example.test")();
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shared_with(&account, &folder), ["avery.r@example.test"]);
+}
+
+// Two members who each link the account the other had keep both shares as they are: neither
+// loses the folder meanwhile, as they would if Google then refused to share it again.
+#[tokio::test]
+async fn two_members_who_swap_accounts_keep_both_shares() {
+    let (_root, state, dsp) = platform();
+    let account = own_account();
+    crate::backend::support::connect_as(&state, &dsp, &account).await;
+    let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
+    let blake = join(&state, &dsp, "Blake", "blake@example.test").await;
+    let folder = folder(&state, &dsp).await;
+    sync(&state, &dsp).await.unwrap();
+    let before = shares_of(&account, &folder);
+    assert_eq!(before.len(), 3);
+    linking(&state, &dsp, &avery, "blake@example.test")();
+    linking(&state, &dsp, &blake, "avery@example.test")();
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shares_of(&account, &folder), before);
+    let at = dsp.clone();
+    assert!(!state.read(move |db| stale(db, &at)).await.unwrap());
+}
+
+// A sync that stops half-way through a member taking over the account another had leaves that
+// share with the member who has it now: it goes when they leave, though the sync never ended.
+#[tokio::test]
+async fn an_account_taken_over_in_a_sync_that_failed_is_still_taken_back() {
+    let (_root, state, dsp) = platform();
+    let account = own_account();
+    crate::backend::support::connect_as(&state, &dsp, &account).await;
+    let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
+    let blake = join(&state, &dsp, "Blake", "blake@example.test").await;
+    let folder = folder(&state, &dsp).await;
+    sync(&state, &dsp).await.unwrap();
+    linking(&state, &dsp, &avery, "avery.r@example.test")();
+    linking(&state, &dsp, &blake, "avery@example.test")();
+    on_sharing(&account, &folder, false, disabling(&state, &dsp));
+    let refused = sync(&state, &dsp).await.unwrap_err();
+    assert!(refused.is(Code::DspUnavailable));
+    enable(&state, &dsp).await;
+    leaves_documents(&state, &dsp, &blake).await;
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shared_with(&account, &folder), ["avery.r@example.test"]);
+}
+
+// Drive tells one account's share by its ID, and may list it at another address than Dispatch
+// shared it at. It stays for the member who uses it at that address when the other leaves.
+#[tokio::test]
+async fn a_share_listed_at_another_address_stays_for_the_member_who_uses_it() {
+    let (_root, state, dsp) = platform();
+    let account = own_account();
+    crate::backend::support::connect_as(&state, &dsp, &account).await;
+    let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
+    let blake = join(&state, &dsp, "Blake", "blake@example.test").await;
+    let folder = folder(&state, &dsp).await;
+    sync(&state, &dsp).await.unwrap();
+    let (at, user) = (dsp.clone(), avery.clone());
+    state
+        .write(Changes::Everything, move |db| {
+            let people = db.documents_people(&at)?;
+            let mut person = known(&people, &user).unwrap().clone();
+            person.shared.as_mut().unwrap().0 = "avery.old@example.test".into();
+            db.save_documents_person(&at, &person)
+        })
+        .await
+        .unwrap();
+    linking(&state, &dsp, &blake, "avery@example.test")();
+    leaves_documents(&state, &dsp, &avery).await;
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shared_with(&account, &folder), ["avery@example.test"]);
+}
+
+// Drive may list a share without its address. It's still the one a member was noted with at the
+// address they use, and stays when another who used it leaves.
+#[tokio::test]
+async fn a_share_listed_without_its_address_stays_for_the_member_noted_with_it() {
+    let (_root, state, dsp) = platform();
+    let account = own_account();
+    crate::backend::support::connect_as(&state, &dsp, &account).await;
+    let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
+    join(&state, &dsp, "Blake", "blake@example.test").await;
+    let folder = folder(&state, &dsp).await;
+    linking(&state, &dsp, &avery, "blake@example.test")();
+    sync(&state, &dsp).await.unwrap();
+    let before = shares_of(&account, &folder);
+    assert_eq!(before.len(), 2);
+    drive::fixture::fixture(&account, |drive| {
+        drive.hide_addresses(&folder);
+        Ok(())
+    })
+    .unwrap();
+    leaves_documents(&state, &dsp, &avery).await;
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shares_of(&account, &folder), before);
+}
+
+// A member who links their account while the folder is being shared at their Dispatch email
+// keeps the account they linked: the minute's check finds it, and moves the folder there.
+#[tokio::test]
+async fn an_account_linked_while_the_folder_is_shared_outlasts_the_sync() {
+    let (_root, state, dsp) = platform();
+    let account = own_account();
+    crate::backend::support::connect_as(&state, &dsp, &account).await;
+    let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
+    let folder = folder(&state, &dsp).await;
+    let links = linking(&state, &dsp, &avery, "avery.r@example.test");
+    on_sharing(&account, &folder, false, links);
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shared_with(&account, &folder), ["avery@example.test"]);
+    let at = dsp.clone();
+    assert!(state.read(move |db| stale(db, &at)).await.unwrap());
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shared_with(&account, &folder), ["avery.r@example.test"]);
+}
+
+// A member who uses the Documents account itself has the folder as its owner, which Google takes
+// from no one: they leave Documents as anyone does.
+#[tokio::test]
+async fn a_member_using_the_documents_account_leaves_without_a_share_to_take_back() {
+    let (_root, state, dsp) = platform();
+    let account = own_account();
+    crate::backend::support::connect_as(&state, &dsp, &account).await;
+    let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
+    join(&state, &dsp, "Blake", "blake@example.test").await;
+    let folder = folder(&state, &dsp).await;
+    linking(&state, &dsp, &avery, account.trim_start_matches("fixture:"))();
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shared_with(&account, &folder), ["blake@example.test"]);
+    leaves_documents(&state, &dsp, &avery).await;
+    sync(&state, &dsp).await.unwrap();
+    let at = dsp.clone();
+    assert!(!state.read(move |db| stale(db, &at)).await.unwrap());
 }

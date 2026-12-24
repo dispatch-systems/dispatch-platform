@@ -30,6 +30,15 @@ struct Member {
     user: String,
     email: String,
 }
+impl Member {
+    /// The address to share with them at: the Google account they linked, or else their
+    /// Dispatch email.
+    fn target<'a>(&'a self, person: Option<&'a Person>) -> &'a str {
+        person
+            .and_then(|person| person.linked.as_deref())
+            .unwrap_or(&self.email)
+    }
+}
 fn members(db: &Store, dsp: &str) -> Result<Vec<Member>> {
     let mut wanted = Vec::new();
     for member in db.members(dsp)? {
@@ -47,6 +56,11 @@ fn members(db: &Store, dsp: &str) -> Result<Vec<Member>> {
     Ok(wanted)
 }
 
+/// The member `user` among those the folder was shared with.
+fn known<'a>(people: &'a [Person], user: &str) -> Option<&'a Person> {
+    people.iter().find(|person| person.user == user)
+}
+
 /// Whether the team changed since the folder was last shared: someone joined or left, gained
 /// or lost Use Documents, is shared at an address they moved on from, or isn't shared yet at
 /// the one they moved to. Asks nothing of Google, so it can be checked every minute.
@@ -56,16 +70,10 @@ pub fn stale(db: &Store, dsp: &str) -> Result<bool> {
 fn changed(wanted: &[Member], people: &[Person]) -> bool {
     wanted.len() != people.len()
         || wanted.iter().any(|member| {
-            people
-                .iter()
-                .find(|person| person.user == member.user)
-                .is_none_or(|person| match &person.shared {
-                    Some((email, _)) => {
-                        let target = person.linked.as_deref().unwrap_or(&member.email);
-                        !email.eq_ignore_ascii_case(target)
-                    }
-                    None => moving(person),
-                })
+            known(people, &member.user).is_none_or(|person| match &person.shared {
+                Some((email, _)) => !email.eq_ignore_ascii_case(member.target(Some(person))),
+                None => moving(person),
+            })
         })
 }
 /// Whether the member's share at an address they moved on from was taken back, and the
@@ -92,7 +100,7 @@ async fn sync_held(state: &Arc<State>, owner: &Grant) -> Result<Vec<Share>> {
             .google
             .shares(&drive.access, &owner.connection.folder_id)
     )?;
-    let (wanted, people, name) = owner
+    let (wanted, before, name) = owner
         .read(state, |db, owner| {
             let dsp = &owner.key.dsp;
             Ok((
@@ -102,101 +110,131 @@ async fn sync_held(state: &Arc<State>, owner: &Grant) -> Result<Vec<Share>> {
             ))
         })
         .await?;
-    let mut done = Done::default();
-    let shared = share_folder(&drive, &wanted, people, &mut shares, &mut done).await;
+    let (mut people, mut mail) = (before.clone(), Vec::new());
+    let shared = share_folder(&drive, &wanted, &mut people, &mut shares, &mut mail).await;
+    let addresses: Vec<String> = people
+        .iter()
+        .filter_map(|person| person.shared.as_ref())
+        .map(|(email, _)| email.clone())
+        .collect();
     // What Google did is kept, even when Google was asked nothing more, as with the DSP
     // disabled meanwhile: the next sync goes on from there.
-    save(state, owner, done, name).await?;
-    share_files(state, &drive, &shared?).await?;
+    save(state, owner, before, people, mail, name).await?;
+    shared?;
+    share_files(state, &drive, &addresses).await?;
     access::current(state, owner).await?;
     Ok(shares)
 }
 
-/// What sharing the folder has done so far, to be saved.
-#[derive(Default)]
-struct Done {
-    changed: Vec<Person>,
-    /// Those who left, once the folder is taken back from them.
-    gone: Vec<Person>,
-    /// The members to email how to link a Google account.
-    mail: Vec<String>,
+/// The folder's share with the Google account `target`: the one Drive lists at that address, or
+/// else the one `person` is noted with there, as Drive may list it without its address.
+fn share_at<'a>(shares: &'a [Share], target: &str, person: Option<&Person>) -> Option<&'a Share> {
+    let listed = shares.iter().find(|share| {
+        share.kind == "user"
+            && share
+                .email_address
+                .as_deref()
+                .is_some_and(|other| other.eq_ignore_ascii_case(target))
+    });
+    listed.or_else(|| {
+        let (email, id) = person?.shared.as_ref()?;
+        shares
+            .iter()
+            .find(|share| share.id == *id && email.eq_ignore_ascii_case(target))
+    })
 }
 
 /// Shares the folder with each member in `wanted` and takes it back from the rest of `people`,
-/// up to the first call that fails. Answers the addresses it's shared with the members at, for
-/// the files shared with them too.
+/// up to the first call that fails. `people` then says who has it, and `mail` who to email how
+/// to link a Google account.
+///
+/// Members may have one share between them, or move on to an address another had. So the shares
+/// no member is to have go first; the rest are noted with whoever is to have them now, asking
+/// Google nothing; and only then is the folder shared anew. Wherever it stops, each share
+/// Dispatch made is still noted with someone, for a later sync to take back.
 async fn share_folder(
     drive: &access::Drive,
     wanted: &[Member],
-    people: Vec<Person>,
+    people: &mut Vec<Person>,
     shares: &mut Vec<Share>,
-    done: &mut Done,
-) -> Result<Vec<String>> {
-    let mut addresses = Vec::new();
+    mail: &mut Vec<String>,
+) -> Result<()> {
+    let kept: BTreeSet<String> = wanted
+        .iter()
+        .filter_map(|member| {
+            let person = known(people, &member.user);
+            share_at(shares, member.target(person), person)
+        })
+        .map(|share| share.id.clone())
+        .collect();
+    let unused: BTreeSet<String> = people
+        .iter()
+        .filter_map(|person| person.shared.as_ref())
+        .map(|(_, id)| id.clone())
+        .filter(|id| !kept.contains(id))
+        .collect();
+    for id in unused {
+        take_back(drive, &id, shares).await?;
+        for person in people.iter_mut() {
+            person.shared.take_if(|(_, share)| *share == id);
+        }
+    }
+
+    let before = std::mem::take(people);
+    let mut waiting = Vec::new();
     for member in wanted {
-        let before = people.iter().find(|person| person.user == member.user);
-        let mut person = before.cloned().unwrap_or(Person {
+        let person = known(&before, &member.user);
+        let target = member.target(person).to_owned();
+        let mut now = person.cloned().unwrap_or(Person {
             user: member.user.clone(),
             linked: None,
             shared: None,
             sharing: Sharing::NeedsAccount,
             emailed_at: None,
         });
-        let shared = share_with(drive, member, &mut person, shares).await;
-        if let (Sharing::Shared, Some((email, _))) = (&person.sharing, &person.shared) {
-            addresses.push(email.clone());
+        if !note(&mut now, &target, shares) {
+            waiting.push((now.clone(), target));
+            // Someone new isn't saved until Google answers, so the minute's check still finds
+            // them missing and shares with them.
+            if person.is_none() {
+                continue;
+            }
         }
-        // Someone new whose share failed isn't saved, so the minute's check still finds them
-        // missing and shares with them.
-        if before != Some(&person) && (before.is_some() || shared.is_ok()) {
-            done.changed.push(person);
-        }
-        if shared? {
-            done.mail.push(member.user.clone());
-        }
+        people.push(now);
     }
-    let left = people
-        .into_iter()
-        .filter(|person| !wanted.iter().any(|member| member.user == person.user));
-    for person in left {
-        if let Some((_, id)) = &person.shared {
-            take_back(drive, id, shares).await?;
+
+    for (mut person, target) in waiting {
+        // Another member may just have had it shared at the same address.
+        if !note(&mut person, &target, shares)
+            && share_with(drive, &mut person, target, shares).await?
+        {
+            mail.push(person.user.clone());
         }
-        done.gone.push(person);
+        people.retain(|other| other.user != person.user);
+        people.push(person);
     }
-    Ok(addresses)
+    Ok(())
 }
 
-/// Shares the folder with `member` at the account they linked, or else their Dispatch email,
-/// and notes in `person` what Google did, also when a later call fails. Answers whether to
-/// email them how to link a Google account.
+/// Notes in `person` the share they have at `target`, among `shares`, and none at an address
+/// they moved on from. Answers whether they have one.
+fn note(person: &mut Person, target: &str, shares: &[Share]) -> bool {
+    person.shared =
+        share_at(shares, target, Some(person)).map(|share| (target.to_owned(), share.id.clone()));
+    if person.shared.is_some() {
+        person.sharing = Sharing::Shared;
+    }
+    person.shared.is_some()
+}
+
+/// Shares the folder with `person` at `target`, and notes in them what Google did. Answers
+/// whether to email them how to link a Google account.
 async fn share_with(
     drive: &access::Drive,
-    member: &Member,
     person: &mut Person,
+    target: String,
     shares: &mut Vec<Share>,
 ) -> Result<bool> {
-    let target = person
-        .linked
-        .clone()
-        .unwrap_or_else(|| member.email.clone());
-    let has = shares.iter().find(|share| {
-        share.kind == "user"
-            && share
-                .email_address
-                .as_deref()
-                .is_some_and(|other| other.eq_ignore_ascii_case(&target))
-    });
-    if let Some(share) = has {
-        person.shared = Some((target, share.id.clone()));
-        person.sharing = Sharing::Shared;
-        return Ok(false);
-    }
-    // A share at an address they moved on from goes.
-    if let Some((_, old)) = &person.shared {
-        take_back(drive, old, shares).await?;
-        person.shared = None;
-    }
     let folder = &drive.owner.connection.folder_id;
     match drive.google.share(&drive.access, folder, &target).await? {
         Ok(id) => {
@@ -221,28 +259,45 @@ async fn share_with(
     Ok(false)
 }
 
-/// Takes back the folder's share `id`.
+/// Takes back the folder's share `id`, unless it's the Documents account's own, for a member who
+/// uses that account: Google never takes a folder from its owner.
 async fn take_back(drive: &access::Drive, id: &str, shares: &mut Vec<Share>) -> Result<()> {
+    if shares
+        .iter()
+        .any(|share| share.id == id && share.role == "owner")
+    {
+        return Ok(());
+    }
     let folder = &drive.owner.connection.folder_id;
     drive.google.unshare(&drive.access, folder, id).await?;
     shares.retain(|share| share.id != id);
     Ok(())
 }
 
-/// Saves what sharing the folder did, and emails the members who need a Google account.
-async fn save(state: &Arc<State>, owner: &Grant, done: Done, name: String) -> Result<()> {
+/// Saves who has the folder, in `people`, where it differs from `before`, and emails the members
+/// in `mail`, who need a Google account.
+async fn save(
+    state: &Arc<State>,
+    owner: &Grant,
+    before: Vec<Person>,
+    people: Vec<Person>,
+    mail: Vec<String>,
+    name: String,
+) -> Result<()> {
     let origin = state.config.origin.clone();
     let dev = state.config.environment.is_preview();
     owner
         .run_finished(state, move |db, owner| {
             let dsp = &owner.key.dsp;
-            for person in &done.changed {
+            for person in people.iter().filter(|person| !before.contains(person)) {
                 db.save_documents_person(dsp, person)?;
             }
-            for person in &done.gone {
-                db.remove_documents_person(dsp, &person.user)?;
+            for person in &before {
+                if known(&people, &person.user).is_none() {
+                    db.remove_documents_person(dsp, &person.user)?;
+                }
             }
-            for user in &done.mail {
+            for user in &mail {
                 email(db, dsp, user, &name, &origin, dev);
             }
             Ok(())

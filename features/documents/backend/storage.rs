@@ -202,7 +202,8 @@ pub trait DocumentsStore {
     fn record_documents_change_by(&self, dsp: &str, file: &str, by: &Author) -> Result<()>;
     /// Every member Documents shares with, or tried to.
     fn documents_people(&self, dsp: &str) -> Result<Vec<Person>>;
-    /// Keeps how sharing with a member went.
+    /// Keeps how sharing with a member went, but for the Google account they linked, which only
+    /// `link_documents_google` writes: they may link another while a sync waits on Google.
     fn save_documents_person(&self, dsp: &str, person: &Person) -> Result<()>;
     /// Forgets a member who left, or no longer uses Documents.
     fn remove_documents_person(&self, dsp: &str, user: &str) -> Result<()>;
@@ -380,11 +381,12 @@ impl DocumentsStore for Store {
             Sharing::Refused(code) => ("refused", Some(code.as_str())),
         };
         self.dsp(dsp)?.exec(
-            "INSERT OR REPLACE INTO documents_people (user_id,linked_email,shared_email,share_id,\
-             state,refusal,emailed_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO documents_people (user_id,shared_email,share_id,state,refusal,emailed_at,\
+             updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET \
+             shared_email=excluded.shared_email,share_id=excluded.share_id,state=excluded.state,\
+             refusal=excluded.refusal,emailed_at=excluded.emailed_at,updated_at=excluded.updated_at",
             params![
                 person.user,
-                person.linked,
                 person.shared.as_ref().map(|(email, _)| email),
                 person.shared.as_ref().map(|(_, id)| id),
                 state,
