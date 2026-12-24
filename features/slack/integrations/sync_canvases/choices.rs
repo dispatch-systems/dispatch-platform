@@ -86,10 +86,13 @@ pub async fn choose(
     }
     ensure(!chosen.is_empty(), "invalid_input", 400)?;
     // Those chosen already stay where they were chosen for, and a folder is made only for
-    // those new.
-    let (at, of) = (dsp.clone(), team.to_owned());
+    // those new, by someone who may still choose them.
+    let (asked, of) = (c.clone(), team.to_owned());
     let picks = state
-        .read(move |db| db.slack_canvas_picks(&at, &of))
+        .read(move |db| {
+            let c = access.revalidate(db, &asked)?;
+            db.slack_canvas_picks(&c.dsp.id, &of)
+        })
         .await?;
     chosen.retain(|listed| !picks.iter().any(|pick| pick.canvas == listed.id));
     if chosen.is_empty() {
