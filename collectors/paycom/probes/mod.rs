@@ -508,12 +508,18 @@ pub async fn compare_api_collection() -> Result<()> {
     let parsed = rest::Credentials::parse(&credentials)?;
     for center in rest::DATA_CENTERS {
         let client = rest::Client::new(center, &parsed)?;
-        let listed = answer_shape(
-            &client,
-            "employee_directory",
-            "api/v1/employeedirectory?pagesize=1",
-        )
-        .await?;
+        let directory = "api/v1/employeedirectory?pagesize=1";
+        let listed = match answer_shape(&client, "employee_directory", directory).await {
+            Ok(listed) => listed,
+            // One that is down says nothing of the others, as when connecting.
+            Err(error) => {
+                eprintln!(
+                    "SHAPE {}",
+                    json!({"function":"employee_directory","error":error.code})
+                );
+                continue;
+            }
+        };
         let Some(code) = listed
             .first()
             .map(|row| s(row, "eecode"))

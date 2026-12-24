@@ -85,7 +85,7 @@ fn listed(rows: &[Value]) -> Option<&str> {
 impl Driver {
     /// A driver that reaches `data_centers` with `credentials`, its pay periods counted from
     /// `anchor`, not yet connected.
-    fn new(
+    pub(super) fn new(
         credentials: Credentials,
         site: String,
         data_centers: Vec<String>,
@@ -125,23 +125,26 @@ impl Driver {
             site: &self.site,
         })
     }
+    /// The client at the data center that takes its SID and Token, with the directory's answer
+    /// there; none when they all refuse them. One that fails may be the client's own, so that
+    /// is the answer when no other takes them.
+    async fn locate(&self) -> Result<Option<(Client, Answered)>> {
+        let mut failed = None;
+        for center in &self.data_centers {
+            let client = Client::new(center, &self.credentials)?;
+            match client.get("api/v1/employeedirectory?pagesize=1").await {
+                Ok(Answered::Refused) => {}
+                Ok(directory) => return Ok(Some((client, directory))),
+                Err(error) => failed = Some(error),
+            }
+        }
+        failed.map_or(Ok(None), Err)
+    }
     /// Connects, asking each check in turn; ready only when every one passed.
     pub(crate) async fn connect(&mut self) -> Result<()> {
         self.connected = None;
         self.checks = Checks::waiting();
-        // The client's data center is the first that doesn't refuse its SID and Token.
-        let mut found = None;
-        for center in &self.data_centers {
-            let client = Client::new(center, &self.credentials)?;
-            match client.get("api/v1/employeedirectory?pagesize=1").await? {
-                Answered::Refused => continue,
-                directory => {
-                    found = Some((client, directory));
-                    break;
-                }
-            }
-        }
-        let Some((client, directory)) = found else {
+        let Some((client, directory)) = self.locate().await? else {
             self.checks.fail(CREDENTIALS, codes::API_REFUSED);
             return self.checks.outcome();
         };

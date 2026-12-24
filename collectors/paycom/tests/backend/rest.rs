@@ -1,4 +1,9 @@
 use super::*;
+use axum::{
+    Router,
+    http::{Response, Uri},
+};
+use dispatch_core::collection::browser::http::FIXTURE;
 use serde_json::json;
 
 #[test]
@@ -165,5 +170,61 @@ fn production_refuses_api_credentials_before_a_connection_is_touched_and_takes_a
         store
             .accepts_credentials(&dsp, crate::PROVIDER, &sign_in)
             .is_ok()
+    );
+}
+
+/// A stand-in for one data center: `down`, one that `refuses` every client, or the client's
+/// own, where a connection finds all it asks for.
+async fn center(state: &'static str) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{FIXTURE}:{}", listener.local_addr().unwrap().port());
+    let app = Router::new().fallback(move |uri: Uri| async move {
+        let status = match state {
+            "down" => 503,
+            "refuses" => 401,
+            _ => 200,
+        };
+        let rows = match uri.path().trim_start_matches(ROOT) {
+            "api/v1/employeedirectory" => json!([{"eecode":"A001"}]),
+            "api/v1/cl/category" => json!([{"catcode":1,"catdesc":"Delivery Station Code"}]),
+            _ => json!([]),
+        };
+        Response::builder()
+            .status(status)
+            .header("content-type", "application/json")
+            .header("retry-after", "0")
+            .body(json!({"result":status == 200,"data":rows}).to_string())
+            .unwrap()
+    });
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    origin
+}
+
+#[tokio::test]
+async fn a_data_center_that_is_down_is_passed_over_for_the_clients_own_and_is_no_refusal() {
+    let connected = async |states: &[&'static str]| {
+        let mut centers = Vec::new();
+        for state in states {
+            centers.push(center(state).await);
+        }
+        let credentials = Credentials::parse(&json!({"sid":"abc123","token":"t0ken"})).unwrap();
+        let anchor = Date::new(2026, 11, 1).ok();
+        let mut driver = driver::Driver::new(credentials, String::new(), centers, anchor);
+        let outcome = driver.connect().await.map_err(|error| error.code);
+        let credentials = driver.asked().remove(0);
+        (outcome, credentials.state)
+    };
+    assert_eq!(
+        connected(&["down", "refuses", "own"]).await,
+        (Ok(()), CheckState::Passed)
+    );
+    // Its own may be the one that is down: nothing says the SID and Token are wrong.
+    assert_eq!(
+        connected(&["refuses", "down", "refuses"]).await,
+        (Err("provider_unavailable".to_owned()), CheckState::Waiting)
+    );
+    assert_eq!(
+        connected(&["refuses", "refuses"]).await,
+        (Err("paycom_api_refused".to_owned()), CheckState::Failed)
     );
 }
