@@ -238,7 +238,7 @@ impl KeyStore for Store {
     fn update_agent_key(&self, user: &str, id: &str, input: &AgentKeyRequest) -> Result<AgentKey> {
         let before = agent_key(self, id)?;
         ensure(before.revoked_at.is_none(), "agent_key_revoked", 409)?;
-        // An app is edited like a key, but keeps its access and never expires.
+        // An app is edited like a key, but never expires.
         if before.kind == AgentKeyKind::App {
             ensure(input.expires_at == before.expires_at, "invalid_input", 400)?;
         }
