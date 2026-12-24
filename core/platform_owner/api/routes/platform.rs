@@ -2,14 +2,9 @@
 use crate::{
     Changes, Code, Result, State,
     accounts::Auth,
-    collection::registry::Provider,
     db::{Store, iso},
     ensure,
     foundation::validate as v,
-    manifest::{
-        events::{self, PeopleChanged},
-        registry,
-    },
     platform_owner::api::types::{
         BrowserHealth, DiagnosticsRuntime, DspFeatures, DspVisibility, PlatformDiagnostics,
         PlatformHealth, Visibility,
@@ -21,7 +16,10 @@ use crate::{
         },
         mail, operations,
     },
-    tenancy::{catalog, deletion, roles},
+    tenancy::{
+        deletion, roles,
+        switches::switching::{self, Asked},
+    },
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -345,109 +343,21 @@ fn show_ai_support(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
     Reply::of(&db.show_ai_support(input.param("id"), shown, owner.actor())?)
 }
 
-// Switching a feature off stops what it ran for the DSP: its jobs and live
-// collection in the database, then its browsers outside it. Switching a page that
-// runs collections back on retimes its schedules from now and wakes the scheduler.
 async fn set_feature(state: Arc<State>, input: Input, access: PlatformOwner) -> Result<Reply> {
     let id = input.param("id").to_owned();
-    let dsp = id.clone();
-    let (result, cancelled) = state
-        .write(Changes::Everything, move |db| {
-            let owner = access.authorize(db, &input)?;
-            let b = &input.body;
-            v::fields(b, &["feature", "enabled"])?;
-            let feature = v::text(b, "feature", 1, 40)?.to_owned();
-            let enabled = v::boolean(b, "enabled")?;
-            let changed = if crate::accounts::browser::agent(&owner) {
-                db.set_feature_as_agent(&dsp, &feature, enabled, owner.user.id.as_str())?
-            } else {
-                db.set_feature(&dsp, &feature, enabled, owner.user.id.as_str())?
-            };
-            let result = DspFeatures::from(changed);
-            let mut cancelled = Vec::new();
-            // Each collection's owning feature stops only its own jobs.
-            for provider in Provider::all() {
-                let collector = provider.collector();
-                for kind in provider.job_kinds() {
-                    if catalog::automation(kind).is_some_and(|page| switched(&result, page, false))
-                    {
-                        let jobs = db.jobs.query_as::<crate::collection::api::jobs::JobRow>(
-                            concat!(
-                                "SELECT * FROM jobs WHERE dsp_id=? AND kind=? AND status IN ",
-                                crate::job_statuses!(active)
-                            ),
-                            rusqlite::params![dsp, kind],
-                        )?;
-                        for job in &jobs {
-                            if job.status.is_leased() {
-                                cancelled.push((provider, job.connection_revision));
-                            }
-                        }
-                        db.cancel_jobs(crate::collection::jobs::CancelJobs::Kind {
-                            dsp: &dsp,
-                            kind,
-                        })?;
-                        // Cancelling clears the lease, so a worker's finish no longer owns
-                        // the job and skips this; drop what each job kept, as `cancel` does.
-                        for job in &jobs {
-                            db.clear_live(&dsp, provider, Some(&job.id))?;
-                            collector.discard(db, &dsp, Some(&job.id))?;
-                        }
-                    }
-                }
-            }
-            for provider in stopped(&result) {
-                db.cancel_provider(&dsp, provider)?;
-            }
-            for change in &result.changed {
-                if change.enabled && catalog::automates(std::slice::from_ref(&change.feature)) {
-                    let row = db.find_dsp(&dsp)?;
-                    db.retime_feature_schedules(&dsp, &row.timezone, &change.feature)?;
-                }
-            }
-            Ok((result, cancelled))
+    let switched = switching::switch(&state, &id, move |db| {
+        let owner = access.authorize(db, &input)?;
+        let b = &input.body;
+        v::fields(b, &["feature", "enabled"])?;
+        Ok(Asked {
+            feature: v::text(b, "feature", 1, 40)?.to_owned(),
+            enabled: v::boolean(b, "enabled")?,
+            agent: crate::accounts::browser::agent(&owner),
+            actor: owner.user.id.clone(),
         })
-        .await?;
-    for (provider, revision) in cancelled {
-        state
-            .browsers
-            .revoke_provider_revision(&id, revision, provider)
-            .await;
-    }
-    for provider in stopped(&result) {
-        state.browsers.revoke_for(&id, provider).await;
-    }
-    // A feature whose data names people, switched on, has them told apart at once rather
-    // than at its next collection.
-    let names_people = |feature: &str| {
-        registry()
-            .features
-            .iter()
-            .any(|f| f.switch.id == feature && !f.people.is_empty())
-    };
-    if result
-        .changed
-        .iter()
-        .any(|change| change.enabled && names_people(&change.feature))
-    {
-        events::publish(&state, &id, PeopleChanged).await;
-    }
-    state
-        .schedule_revision
-        .fetch_add(1, std::sync::atomic::Ordering::Release);
-    Reply::of(&result)
-}
-fn switched(result: &DspFeatures, feature: &str, enabled: bool) -> bool {
-    result
-        .changed
-        .iter()
-        .any(|c| c.feature == feature && c.enabled == enabled)
-}
-/// Connections switched off by this change, including dependency cascades.
-fn stopped(result: &DspFeatures) -> Vec<Provider> {
-    Provider::all()
-        .filter(|p| switched(result, p.id(), false))
-        .collect()
+    })
+    .await?;
+    Reply::of(&DspFeatures::from(switched))
 }
 
 fn mail_log(db: &Store, _: &User, _: &Input) -> Result<Reply> {

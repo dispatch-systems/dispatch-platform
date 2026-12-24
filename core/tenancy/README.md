@@ -13,7 +13,9 @@ it counts as later.
 
 `catalog` builds the catalog and checks its permission and capability rules. `switches::plan`
 plans raw switches and ordered transitions without storage; `switches` reads, plans, writes,
-audits and wakes live readers in the same transaction. `visibility` keeps member visibility
+audits and wakes live readers in the same transaction. `switches::switching` is the whole
+operation the platform owner's page asks for: that switch, then the jobs, live collection and
+browsers it stops and the schedules it starts again. `visibility` keeps member visibility
 and beta permissions together. The platform-owner API adapts these domain outcomes to its
 response records and owns the diagnostic report. The shared `Visibility` enum retains its
 existing platform-owner API reexport and generated TypeScript path.
