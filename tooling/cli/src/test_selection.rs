@@ -1,5 +1,9 @@
 //! Workspace discovery and affected-test planning shared by `dispatchdev check` and `test`.
-use crate::{Result, build::frontend};
+use crate::{
+    Result,
+    build::frontend,
+    step::{Command, Step},
+};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -215,10 +219,6 @@ pub fn read(root: &Path) -> (Value, Workspace) {
         .unwrap_or(Value::Null);
     (plan, Workspace::read(root).unwrap_or_default())
 }
-/// The local commands that check what the diff touches: the Rust crates it changes, and the
-/// test files it changes or that watch a source it changes, from `tooling/ci/test-plan.json`.
-/// `npm run check:rules` already runs the rule and dashboard tests, found by where they live and
-/// in the plan's `rules`, so they are left out, and `npm run lint` the linter.
 /// Whether a changed file is a Node or browser test: one `affected` can name.
 fn test_file(file: &str) -> bool {
     (file.starts_with("tests/") || file.contains("/tests/"))
@@ -243,7 +243,17 @@ pub fn checked_tests(changed: &[String], plan: &Value) -> Vec<String> {
         .cloned()
         .collect()
 }
-pub fn affected(changed: &[String], plan: &Value, workspace: &Workspace) -> Vec<String> {
+/// What the diff touches.
+pub struct Affected {
+    /// Whether it touches a crate, and so what clippy judges.
+    pub rust: bool,
+    pub tests: Vec<Command>,
+}
+/// What checks the files the diff touches: the Rust crates it changes, and the test files it
+/// changes or that watch a source it changes, from `tooling/ci/test-plan.json`.
+/// `npm run check:rules` already runs the rule and dashboard tests, found by where they live and
+/// in the plan's `rules`, so they are left out, and `npm run lint` the linter.
+pub fn affected(changed: &[String], plan: &Value, workspace: &Workspace) -> Affected {
     let list = |value: &Value| -> Vec<String> {
         value
             .as_array()
@@ -300,11 +310,10 @@ pub fn affected(changed: &[String], plan: &Value, workspace: &Workspace) -> Vec<
             }
         }
     }
-    let mut commands = vec![];
+    let mut commands: Vec<Command> = vec![];
     if !crates.is_empty() {
-        commands.push("cargo clippy --locked --all-targets -- -D warnings".to_owned());
         let packages: Vec<_> = crates.iter().map(|name| format!("-p {name}")).collect();
-        commands.push(format!("cargo test --locked {}", packages.join(" ")));
+        commands.push(Step::rust(format!("cargo test --locked {}", packages.join(" "))).into());
     }
     let rule = |test: &str| checked(test, plan);
     let shard = |test: &str| {
@@ -326,27 +335,32 @@ pub fn affected(changed: &[String], plan: &Value, workspace: &Workspace) -> Vec<
         }
     }
     if !node.is_empty() {
-        commands.push(format!(
-            "tooling/cli/dispatchdev build && npx tsx --test {}",
-            node.join(" ")
-        ));
+        let tests = Step::tests(format!("npx tsx --test {}", node.join(" ")));
+        commands.push(Command(vec![Step::build(), tests]));
     }
     for shard in shards {
-        commands.push(format!("npm run test:browseros -- --shard {shard}"));
+        commands.push(Step::tests(format!("npm run test:browseros -- --shard {shard}")).into());
     }
     if !specs.is_empty() {
-        commands.push(format!(
-            "{} && npm run test:ui -- {}",
-            crate::test::PACKAGE,
-            specs.join(" ")
-        ));
+        let tests = Step::tests(format!("npm run test:ui -- {}", specs.join(" ")));
+        commands.push(Command(vec![Step::package(), tests]));
     }
-    commands
+    Affected {
+        rust: !crates.is_empty(),
+        tests: commands,
+    }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    /// What `affected` names, as `check` and `test` show it: clippy, then the tests.
+    fn commands(changed: &[String], plan: &Value, workspace: &Workspace) -> Vec<String> {
+        let affected = affected(changed, plan, workspace);
+        let clippy = affected.rust.then(|| crate::check::CLIPPY.to_owned());
+        let tests = affected.tests.iter().map(Command::to_string);
+        clippy.into_iter().chain(tests).collect()
+    }
     /// A file of `text` in the directory `root`, with the directories it needs.
     fn write(root: &Path, file: &str, text: &str) {
         let path = root.join(file);
@@ -413,7 +427,7 @@ mod tests {
         });
         let changed = |files: &[&str]| -> Vec<String> {
             let files: Vec<String> = files.iter().map(|file| (*file).to_owned()).collect();
-            affected(&files, &plan, &workspace)
+            commands(&files, &plan, &workspace)
         };
         // Core's change runs every crate that depends on it.
         assert_eq!(
@@ -484,7 +498,7 @@ mod tests {
         // Without a plan, the changed tests themselves are still named.
         let files = vec!["core/tenancy/tests/api/roles.test.ts".to_owned()];
         assert_eq!(
-            affected(&files, &Value::Null, &workspace),
+            commands(&files, &Value::Null, &workspace),
             [
                 "tooling/cli/dispatchdev build && npx tsx --test core/tenancy/tests/api/roles.test.ts"
             ]
@@ -502,7 +516,7 @@ mod tests {
         );
         let changed = |files: &[&str]| -> Vec<String> {
             let files: Vec<String> = files.iter().map(|file| (*file).to_owned()).collect();
-            affected(&files, &Value::Null, &workspace)
+            commands(&files, &Value::Null, &workspace)
         };
         assert_eq!(
             changed(&["mcp/backend/keys.rs"])[1],
@@ -524,7 +538,7 @@ mod tests {
         fs::create_dir_all(root.path().join("features/timecard/backend")).unwrap();
         let before = Workspace::read(root.path()).unwrap();
         let changed = |workspace: &Workspace, file: &str| {
-            affected(&[file.to_owned()], &Value::Null, workspace)
+            commands(&[file.to_owned()], &Value::Null, workspace)
         };
         let test = |packages: &str| {
             vec![
@@ -619,7 +633,7 @@ mod tests {
                 ("tooling/shared", "dispatch-shared", &[]),
             ],
         );
-        let tested = |file: &str| affected(&[file.to_owned()], &Value::Null, &workspace)[1].clone();
+        let tested = |file: &str| commands(&[file.to_owned()], &Value::Null, &workspace)[1].clone();
         assert_eq!(
             tested("collectors/cortex/collections/routes/mod.rs"),
             "cargo test --locked -p dispatch-backend -p dispatch-cortex -p dispatch-dvic -p dispatch-routes -p dispatch-timecard -p dispatch-weekly-scorecard"
@@ -674,7 +688,7 @@ mod tests {
                 ("app/backend", "dispatch-backend", &["mcp"]),
             ],
         );
-        let tested = |file: &str| affected(&[file.to_owned()], &Value::Null, &workspace)[1].clone();
+        let tested = |file: &str| commands(&[file.to_owned()], &Value::Null, &workspace)[1].clone();
         assert_eq!(
             tested("features/routes/contract/contract.rs"),
             "cargo test --locked -p dispatch-alerts -p dispatch-backend -p dispatch-communications -p dispatch-mcp -p dispatch-routes -p dispatch-routes-contract"
@@ -700,7 +714,7 @@ mod tests {
                 ),
             ],
         );
-        let commands = affected(
+        let commands = commands(
             &["features/custom/east/fuel/backend/store.rs".to_owned()],
             &Value::Null,
             &workspace,

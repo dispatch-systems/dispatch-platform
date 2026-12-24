@@ -334,7 +334,7 @@ impl Worktree {
         .await??;
         let scripts: Vec<_> = ["npm run check:rules".to_owned()]
             .into_iter()
-            .chain(plan.commands)
+            .chain(plan.commands.iter().map(|check| check.command().to_owned()))
             .collect();
         self.sandbox(config, &scripts.join(" && ")).await
     }

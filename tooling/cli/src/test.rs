@@ -4,6 +4,7 @@
 use crate::{
     Result, Runner, check, require,
     slot::{self, Slot},
+    step::{self, Command, Kind, Step},
     test_selection, workspace,
 };
 use fs2::FileExt;
@@ -30,58 +31,6 @@ const MADE: &str = "made";
 /// What the browser tests' packaging makes in the checkout.
 const PACKAGED: [&str; 2] = ["target/release", ".build"];
 
-/// Packages the runtime for the browser tests with the debug backend, which the run's own Rust
-/// builds share or the build cache holds, where a release build takes minutes. A PR's checks do
-/// the same; main's test the release build.
-pub const PACKAGE: &str = "npm run build -- --debug";
-/// What a checkout from before the debug package runs instead: the release build, through the
-/// build cache in the checkout.
-const RELEASE_PACKAGE: &str = "npm run build";
-/// Builds or reuses the browser tests' assessment fixture. It runs as the running dispatchdev, so
-/// a checkout whose own copy predates `--fixture` still gets it.
-const FIXTURE: &str = "dispatchdev build --fixture";
-/// Builds or reuses the debug backend the API and native tests run against.
-const BUILD: &str = "tooling/cli/dispatchdev build";
-
-/// One command of a run, in the run's build folder.
-#[derive(Debug, PartialEq, Serialize)]
-pub struct Step {
-    pub command: String,
-}
-/// The steps of `commands`: packaging the browser tests' runtime, then their fixture, or building
-/// the debug backend, before the tests themselves.
-pub fn steps(commands: &[String]) -> Vec<Step> {
-    let step = |command: &str| Step {
-        command: command.into(),
-    };
-    commands
-        .iter()
-        .flat_map(|command| {
-            if command == PACKAGE {
-                return vec![step(PACKAGE), step(FIXTURE)];
-            }
-            if let Some(rest) = command.strip_prefix(&format!("{BUILD} && ")) {
-                return vec![step(BUILD), step(rest)];
-            }
-            match command.strip_prefix(&format!("{PACKAGE} && ")) {
-                Some(rest) => vec![step(PACKAGE), step(FIXTURE), step(rest)],
-                None => vec![step(command)],
-            }
-        })
-        .collect()
-}
-/// Whether a step builds, and so waits its turn for a build slot (`crate::slot`): Cargo, the
-/// debug backend's and the fixture's builds, and packaging. A step that only runs tests takes
-/// none.
-fn builds(command: &str) -> bool {
-    command.starts_with("cargo ") || [BUILD, FIXTURE, PACKAGE, RELEASE_PACKAGE].contains(&command)
-}
-/// Whether a step only builds, and so runs no tests: a build alone, where `cargo test` builds
-/// and runs them. Every other step waits its turn for the test slot.
-fn only_builds(command: &str) -> bool {
-    [BUILD, FIXTURE, PACKAGE, RELEASE_PACKAGE].contains(&command)
-        || command.starts_with("cargo build")
-}
 /// How far past its cores, as a multiple of them, a machine's load goes before its tests can
 /// fail for the load: their builds and time limits are sized for a machine that keeps up.
 const LOADED: f64 = 1.5;
@@ -119,12 +68,9 @@ pub fn changed(root: &Path, runner: &dyn Runner) -> Result<Vec<String>> {
 }
 /// The commands for the tests `changed` touches, and a note naming the changed tests
 /// `dispatchdev check` runs instead.
-fn selected(root: &Path, changed: &[String]) -> (Vec<String>, Vec<String>) {
+fn selected(root: &Path, changed: &[String]) -> (Vec<Command>, Vec<String>) {
     let (plan, workspace) = test_selection::read(root);
-    let commands = test_selection::affected(changed, &plan, &workspace)
-        .into_iter()
-        .filter(|command| !command.starts_with("cargo clippy"))
-        .collect();
+    let commands = test_selection::affected(changed, &plan, &workspace).tests;
     let checked = test_selection::checked_tests(changed, &plan);
     let notes = match checked.is_empty() {
         true => vec![],
@@ -137,7 +83,7 @@ fn selected(root: &Path, changed: &[String]) -> (Vec<String>, Vec<String>) {
 }
 /// Every Rust test, and every Node test the CI api job runs: the browser and collector suites
 /// stay on GitHub.
-pub fn everything(root: &Path, runner: &dyn Runner) -> Result<Vec<String>> {
+pub fn everything(root: &Path, runner: &dyn Runner) -> Result<Vec<Command>> {
     let listed: Vec<Value> = serde_json::from_str(&workspace::text(
         runner,
         &[
@@ -160,8 +106,8 @@ pub fn everything(root: &Path, runner: &dyn Runner) -> Result<Vec<String>> {
         .map(|arg| format!("'{}'", arg.replace('\'', r"'\''")))
         .collect();
     Ok(vec![
-        "cargo test --locked --workspace".into(),
-        format!("tooling/cli/dispatchdev build && {}", quoted.join(" ")),
+        Step::rust("cargo test --locked --workspace").into(),
+        Command(vec![Step::build(), Step::tests(quoted.join(" "))]),
     ])
 }
 /// The owner `given` names, as its kind and name: `<kind>:<name>`, a feature's integration's as
@@ -219,7 +165,7 @@ pub fn owned(
     only: Option<&str>,
     file: Option<&str>,
     runner: &dyn Runner,
-) -> Result<(Vec<String>, Vec<String>)> {
+) -> Result<(Vec<Command>, Vec<String>)> {
     let (kind, name) = owner(root, given)?;
     let mut args = vec![
         "node",
@@ -243,14 +189,26 @@ pub fn owned(
         text.split_once(" failed: ")
             .map_or(text.clone(), |(_, why)| why.to_owned())
     })?;
-    let lines = |sign: &str| -> Vec<String> {
-        listed
-            .lines()
-            .filter_map(|line| line.strip_prefix(sign))
-            .map(str::to_owned)
-            .collect()
-    };
-    Ok((lines("$ "), lines("# ")))
+    read_list(&listed)
+}
+/// The commands `owner-tests.ts --list` printed, `$ <command>` each, a step alone, after a line
+/// naming its kind, `@ <kind>`, and its notes, `# <note>`. An older checkout's names no kinds.
+fn read_list(listed: &str) -> Result<(Vec<Command>, Vec<String>)> {
+    let (mut commands, mut notes, mut kind) = (vec![], vec![], None);
+    for line in listed.lines() {
+        if let Some(note) = line.strip_prefix("# ") {
+            notes.push(note.to_owned());
+        } else if let Some(name) = line.strip_prefix("@ ") {
+            kind = Some(Kind::named(name)?);
+        } else if let Some(command) = line.strip_prefix("$ ") {
+            let step = match kind.take() {
+                Some(kind) => Step::new(kind, command),
+                None => Step::unnamed(command),
+            };
+            commands.push(step.into());
+        }
+    }
+    Ok((commands, notes))
 }
 /// A file named from the current directory, by its path from `root`, as the owner's tests name
 /// it; as given when it is outside the checkout.
@@ -458,8 +416,6 @@ pub struct Run {
     runs: fs::File,
     binary: PathBuf,
     tmp: PathBuf,
-    /// The checkout's package build can take the debug backend.
-    debug_package: bool,
     /// The assessment fixture, once this run has built or reused it for the checkout's inputs.
     fixture: std::cell::Cell<bool>,
 }
@@ -475,8 +431,6 @@ impl Run {
             build,
             _held: held,
             tmp: tmp.to_owned(),
-            debug_package: fs::read_to_string(root.join("tooling/build/build.ts"))
-                .is_ok_and(|build| build.contains("'--debug'")),
             fixture: std::cell::Cell::new(false),
         })
     }
@@ -489,44 +443,37 @@ impl Run {
         env: &[(&str, &OsStr)],
     ) -> Result<(bool, std::time::Duration)> {
         let fixture = &crate::build::built(&self.build, &crate::build::FIXTURE)[0];
-        // A checkout from before the debug package packages the release build in the checkout
-        // itself, where the build cache serves it.
-        let (command, isolated) = match step.command.as_str() {
-            PACKAGE if !self.debug_package => (RELEASE_PACKAGE, false),
-            command => (command, true),
-        };
         // A step that runs tests waits its turn for the test slot, and one that builds for a
         // build slot, in that order, and passes them on to what it starts.
         let (vars, what) = (std::env::vars().collect(), label(&step.command));
-        let test = match only_builds(&step.command) {
-            true => None,
-            false => Slot::test(&self.root, &what, &vars, &crate::Native)?,
+        let test = match step.kind.tests() {
+            true => Slot::test(&self.root, &what, &vars, &crate::Native)?,
+            false => None,
         };
-        let build = match builds(&step.command) {
+        let build = match step.kind.builds() {
             true => Slot::take(&self.root, &what, &vars, &crate::Native)?,
             false => None,
         };
         let mut own = slot::passed_on(&self.tmp, test.iter().chain(&build));
-        if isolated {
-            own.extend([
-                ("CARGO_TARGET_DIR", self.build.as_os_str()),
-                ("CARGO_INCREMENTAL", OsStr::new("0")),
-                ("DISPATCH_TEST_BINARY", self.binary.as_os_str()),
-            ]);
-            if self.fixture.get() {
-                own.push(("DISPATCH_ASSESSMENT_FIXTURE", fixture.as_os_str()));
-            }
+        own.extend([
+            ("CARGO_TARGET_DIR", self.build.as_os_str()),
+            ("CARGO_INCREMENTAL", OsStr::new("0")),
+            ("DISPATCH_TEST_BINARY", self.binary.as_os_str()),
+        ]);
+        if self.fixture.get() {
+            own.push(("DISPATCH_ASSESSMENT_FIXTURE", fixture.as_os_str()));
         }
-        let command = match command.strip_prefix("dispatchdev ") {
-            Some(rest) => {
+        let command = match step.kind {
+            Kind::Fixture => {
                 let exe = std::env::current_exe()?;
                 let exe = exe.to_str().ok_or("Non-UTF8 path")?;
-                format!("'{}' {rest}", exe.replace('\'', r"'\''"))
+                step.command
+                    .replacen("dispatchdev", &workspace::quote(exe), 1)
             }
-            None => command.to_owned(),
+            Kind::Build | Kind::Package | Kind::Rust | Kind::Tests => step.command.clone(),
         };
         let (ok, took) = workspace::logged(&command, &self.root, log, &[&own[..], env].concat())?;
-        if ok && step.command == FIXTURE {
+        if ok && step.kind == Kind::Fixture {
             self.fixture.set(true);
         }
         Ok((ok, took))
@@ -559,7 +506,7 @@ pub fn explain(log: &Path) {
 /// stops at the first that fails, with the lines saying why. Then everything the run made goes:
 /// its build folder, and the release build and package it made for the browser tests, unless
 /// `keep`.
-pub fn run_commands(root: &Path, commands: &[String], keep: bool) -> Result<bool> {
+pub fn run_commands(root: &Path, commands: &[Command], keep: bool) -> Result<bool> {
     let scratch = workspace::checkout_scratch(root)?;
     // Each run's logs apart, so runs side by side never write over each other's.
     let logs = scratch.join("test").join(std::process::id().to_string());
@@ -570,7 +517,7 @@ pub fn run_commands(root: &Path, commands: &[String], keep: bool) -> Result<bool
     }
     let run = Run::start(root, &scratch)?;
     let mut passed = true;
-    for (index, step) in steps(commands).iter().enumerate() {
+    for (index, step) in step::steps(commands).iter().enumerate() {
         let log = logs.join(format!("{}.log", index + 1));
         let (ok, took) = run.step(step, &log, &[])?;
         line(ok, took, &label(&step.command));
@@ -615,7 +562,7 @@ pub struct Plan {
     pub dirty: bool,
     pub base: Option<String>,
     pub changed: Vec<String>,
-    pub commands: Vec<String>,
+    pub commands: Vec<Command>,
     pub steps: Vec<Step>,
     pub notes: Vec<String>,
 }
@@ -650,7 +597,7 @@ pub fn plan(root: &Path, tests: Tests<'_>, runner: &dyn Runner) -> Result<Plan> 
             (plan.commands, plan.notes) = owned(root, owner, only, file.as_deref(), runner)?;
         }
     }
-    plan.steps = steps(&plan.commands);
+    plan.steps = step::steps(&plan.commands);
     Ok(plan)
 }
 impl Plan {
@@ -670,8 +617,8 @@ impl Plan {
         }
         for step in &self.steps {
             // A build alone, or a step that also runs tests, as `cargo test` does.
-            let build = only_builds(&step.command);
-            println!("{} {}", if build { "Build:" } else { "Run:" }, step.command);
+            let tests = step.kind.tests();
+            println!("{} {}", if tests { "Run:" } else { "Build:" }, step.command);
         }
         if self.steps.is_empty() {
             println!("No tests selected.");
@@ -701,50 +648,35 @@ pub fn run(root: &Path, tests: Tests<'_>, keep: bool, runner: &dyn Runner) -> Re
 mod tests {
     use super::*;
     #[test]
-    fn only_packaging_the_runtime_builds_in_the_checkout() {
-        let commands: Vec<String> = [
-            "cargo test --locked -p dispatch-core",
-            "npm run build -- --debug && npm run test:ui -- app/tests/browser/a.spec.ts",
+    fn an_owners_list_gives_each_steps_kind_and_an_older_checkouts_its_command_alone() {
+        let commands: Vec<Command> = [
+            Step::rust("cargo test --locked -p dispatch-dvic"),
+            Step::build(),
+            Step::tests("node tsx.mjs --test a.test.ts"),
+            Step::package(),
+            Step::tests("npm run test:ui -- a.spec.ts"),
         ]
-        .map(str::to_owned)
+        .map(Command::from)
         .to_vec();
-        let packaged = [
-            Step {
-                command: "cargo test --locked -p dispatch-core".into(),
-            },
-            Step {
-                command: "npm run build -- --debug".into(),
-            },
-            Step {
-                command: "dispatchdev build --fixture".into(),
-            },
-            Step {
-                command: "npm run test:ui -- app/tests/browser/a.spec.ts".into(),
-            },
-        ];
-        assert_eq!(steps(&commands), packaged);
-        // An owner's tests list the packaging on a line of its own.
-        let owned: Vec<String> = [
-            "cargo test --locked -p dispatch-core",
-            "npm run build -- --debug",
-            "npm run test:ui -- app/tests/browser/a.spec.ts",
-        ]
-        .map(str::to_owned)
-        .to_vec();
-        assert_eq!(steps(&owned), packaged);
-        // The debug build before API tests is a step of its own too, as an owner's tests list it,
-        // so it waits for a build slot where the run says so.
-        assert_eq!(
-            steps(&["tooling/cli/dispatchdev build && npx tsx --test a.test.ts".into()]),
-            [
-                Step {
-                    command: "tooling/cli/dispatchdev build".into(),
-                },
-                Step {
-                    command: "npx tsx --test a.test.ts".into(),
-                },
-            ]
+        let read = (
+            commands,
+            vec!["The cortex shard also runs b.test.ts.".to_owned()],
         );
+        let listed = "# The cortex shard also runs b.test.ts.\n\
+            @ rust\n$ cargo test --locked -p dispatch-dvic\n\
+            @ build\n$ tooling/cli/dispatchdev build\n\
+            @ tests\n$ node tsx.mjs --test a.test.ts\n\
+            @ package\n$ npm run build -- --debug\n\
+            @ tests\n$ npm run test:ui -- a.spec.ts";
+        assert_eq!(read_list(listed).unwrap(), read);
+        let older: Vec<&str> = listed.lines().filter(|l| !l.starts_with("@ ")).collect();
+        assert_eq!(read_list(&older.join("\n")).unwrap(), read);
+        // The kind named decides, whatever the command says, and one unknown is refused.
+        assert_eq!(
+            read_list("@ package\n$ npm run package").unwrap().0,
+            [Step::new(Kind::Package, "npm run package").into()]
+        );
+        assert!(read_list("@ lint\n$ npm run lint").is_err());
     }
     #[test]
     fn an_owner_is_named_by_its_kind_and_name_or_found_by_its_name() {

@@ -23,6 +23,7 @@ pub mod shot;
 pub mod signals;
 pub mod slot;
 pub mod status;
+pub mod step;
 pub mod test;
 pub mod test_selection;
 pub mod verify;

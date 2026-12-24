@@ -4,6 +4,7 @@
 //! own program, so beside tests that start commands a folder a run just let go of still looks
 //! held, and the next run builds elsewhere.
 use dispatchdev_cli::{
+    step::{Command, Step},
     test::{Run, run_commands},
     workspace,
 };
@@ -25,7 +26,7 @@ fn a_run_builds_where_the_last_did_and_deletes_it_unless_kept() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("run-test-checkout");
     fs::create_dir_all(&root).unwrap();
-    let command = |text: &str| vec![text.to_owned()];
+    let command = |text: &str| vec![Command::from(Step::tests(text))];
     // Each command sees its run's folder and no incremental builds; the folder goes after.
     let wrote =
         "echo \"$CARGO_TARGET_DIR $CARGO_INCREMENTAL\" > seen && touch \"$CARGO_TARGET_DIR/built\"";
@@ -38,7 +39,7 @@ fn a_run_builds_where_the_last_did_and_deletes_it_unless_kept() {
     assert!(
         !run_commands(
             &root,
-            &[wrote.to_owned(), "exit 1".into(), "touch never".into()],
+            &[wrote, "exit 1", "touch never"].map(|text| Step::tests(text).into()),
             false
         )
         .unwrap()
@@ -72,7 +73,7 @@ fn a_run_leaves_a_folder_it_cannot_hold_and_builds_in_the_next() {
     // Another run holds it, by the lock a run takes on its folder.
     let other = fs::File::open(&first).unwrap();
     other.try_lock_exclusive().expect("no run holds it yet");
-    let wrote = ["echo \"$CARGO_TARGET_DIR\" > seen".to_owned()];
+    let wrote = [Step::tests("echo \"$CARGO_TARGET_DIR\" > seen").into()];
     assert!(run_commands(&root, &wrote, false).unwrap());
     assert_eq!(
         fs::read_to_string(root.join("seen")).unwrap().trim(),
@@ -81,7 +82,7 @@ fn a_run_leaves_a_folder_it_cannot_hold_and_builds_in_the_next() {
     assert!(first.join("active").exists(), "another run holds it");
     // Once that run ended without deleting it, the next takes it, emptied.
     drop(other);
-    assert!(run_commands(&root, &["true".into()], false).unwrap());
+    assert!(run_commands(&root, &[Step::tests("true").into()], false).unwrap());
     assert!(!first.exists());
     // A link a commit carried there is never followed: not the folder's, nor the folders'.
     let outside = temp.path().join("outside");
@@ -95,7 +96,7 @@ fn a_run_leaves_a_folder_it_cannot_hold_and_builds_in_the_next() {
     );
     fs::remove_dir_all(root.join(".test-build")).unwrap();
     std::os::unix::fs::symlink(&outside, root.join(".test-build")).unwrap();
-    let refused = run_commands(&root, &["true".into()], false).unwrap_err();
+    let refused = run_commands(&root, &[Step::tests("true").into()], false).unwrap_err();
     assert!(refused.to_string().contains("is a link"), "{refused}");
     assert!(outside.join("1/mine").exists());
     let _ = fs::remove_dir_all(workspace::scratch("held-test-checkout").unwrap());
