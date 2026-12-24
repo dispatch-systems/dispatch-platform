@@ -89,12 +89,12 @@ fn own_rss() -> u64 {
         * 1024
 }
 
-// One day's routes read by the method in DISPATCH_BENCHMARK_METHOD ("reload" for the
-// original, or a method as JSON; the current default when unset), with the browser in
-// DISPATCH_BENCHMARK_MODE (headless or windowed). Run each method in its own cgroup
-// (systemd-run --user --scope) so CPU and peak memory cover this process and its
-// browser. Prints times, CPU, memory, bytes through the egress proxy, and digests of
-// what was read and of the rows it becomes; never a value.
+// One day's routes read by the method in DISPATCH_BENCHMARK_METHOD (JSON; the current
+// default when unset), with the browser in DISPATCH_BENCHMARK_MODE (headless or
+// windowed). Run each method in its own cgroup (systemd-run --user --scope) so CPU and
+// peak memory cover this process and its browser. Prints times, CPU, memory, bytes
+// through the egress proxy, and digests of what was read and of the rows it becomes;
+// never a value.
 //
 // `prepare` is how the feature that keeps the routes shapes a day into its rows: what
 // the probe times and digests. `sent` and `received` count the bytes through the egress
@@ -107,7 +107,6 @@ pub async fn measure_route_method<R: serde::Serialize>(
     use crate::collections::routes::Method;
     let dsp = env_path("DISPATCH_BENCHMARK_DSP")?;
     let method: Method = match std::env::var("DISPATCH_BENCHMARK_METHOD").as_deref() {
-        Ok("reload") => Method::reload(),
         Ok(text) if !text.is_empty() => serde_json::from_str(text)?,
         _ => Method::default(),
     };
