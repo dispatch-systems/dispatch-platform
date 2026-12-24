@@ -12,7 +12,7 @@ use crate::{
         self, Driver,
         gate::{self, Turn},
     },
-    discovery::{CollectionRequest, Scope, known},
+    discovery::{CollectionRequest, Discovered, Scope, known},
 };
 use dispatch_core::{
     Error, Result,
@@ -420,7 +420,9 @@ impl Driver {
         Ok(replies)
     }
     /// The scope `request` covers: what discovery found for its station before, unless
-    /// `rediscover`, else what discovery finds now, kept for the next collections.
+    /// `rediscover`, else what discovery finds now, kept for the next collections. On a day
+    /// Cortex names no company yet, what was found over a week ago in the same service area
+    /// covers it, and the read checks it as it does any kept scope.
     pub(crate) async fn scope_for(
         &mut self,
         request: &CollectionRequest,
@@ -434,7 +436,16 @@ impl Driver {
             request.validate_scope(&scope)?;
             return Ok((scope, Found::Known));
         }
-        let scope = self.resolve_scope(request, run.metrics).await?;
+        let scope = match (self.discover(request, run.metrics).await?, request) {
+            (Discovered::Unplanned(area), CollectionRequest::Discover(discovery))
+                if !rediscover && let Some(scope) = self.known.last_scope(discovery, &area) =>
+            {
+                request.validate_scope(&scope)?;
+                run.metrics.detail("known_scope_outdated");
+                return Ok((scope, Found::Known));
+            }
+            (discovered, _) => discovered.scope()?,
+        };
         // A scope that can't be kept is found again next time.
         if let CollectionRequest::Discover(discovery) = request
             && self.known.keep(discovery, &scope, now()).is_err()

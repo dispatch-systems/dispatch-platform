@@ -51,6 +51,10 @@ fn kept_scopes_answer_their_station_company_and_week_alone() {
     assert!(known.scope(&recoded, now).is_none());
     assert!(known.scope(&first, now + FRESH_MS).is_none());
     assert!(known.scope(&first, now - 1).is_none());
+    // The last one found outlasts the week, for the same DSP, timezone and service area alone.
+    assert_eq!(known.last_scope(&first, "area-1"), Some(scope.clone()));
+    assert!(known.last_scope(&first, "area-2").is_none());
+    assert!(known.last_scope(&renamed, "area-1").is_none());
 
     let api = Api {
         base: "https://logistics.amazon.com/performance/api/v2".into(),
@@ -72,6 +76,7 @@ fn kept_scopes_answer_their_station_company_and_week_alone() {
 
     known.forget("TST1").unwrap();
     assert!(known.scope(&first, now + 7).is_none());
+    assert!(known.last_scope(&first, "area-1").is_none());
     std::fs::write(root.path().join(FILE), b"not json").unwrap();
     std::fs::set_permissions(root.path().join(FILE), PermissionsExt::from_mode(0o600)).unwrap();
     assert!(known.scope(&first, now).is_none());

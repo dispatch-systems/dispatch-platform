@@ -48,6 +48,8 @@ test(
     let generation = 1;
     // The next weekly quality read names another station, once.
     let foreignOnce = false;
+    // The day has no routes yet, and Cortex names no company on its page.
+    let unplanned = false;
     // Weeks 38 and 36 are posted, 37 is not, and 35's returns are refused.
     const rows = (dataSetId: string, week: string): object[] => {
       if (week === '2026-W37') return [];
@@ -160,11 +162,15 @@ test(
         return html(`<main id="root"></main><script>
           document.querySelector('#root').__reactFiber$fixture={memoizedProps:{
             selectedStation:{serviceAreaID:'area-1',defaultStationCode:'TST1',timeZone:'America/Los_Angeles'},
-            providerFilterOptions:[
-              {value:'company-foreign',label:'Other Delivery'},
-              {value:'company-1',label:'Northline Logistics'},
-              {value:'ALL_DRIVERS',label:'All drivers'}
-            ],
+            providerFilterOptions:${JSON.stringify([
+              ...(unplanned
+                ? []
+                : [
+                    { value: 'company-foreign', label: 'Other Delivery' },
+                    { value: 'company-1', label: 'Northline Logistics' },
+                  ]),
+              { value: 'ALL_DRIVERS', label: 'All drivers' },
+            ])},
             serviceAreaId:'area-1',selectedDay:${JSON.stringify(selectedDay)},
             isLoadingSummaries:false,allItinerarySummaries:[],transporterSummary:{}
           },return:null};
@@ -431,6 +437,19 @@ test(
     assert.equal((await job(foreign)).metrics.length, 1, 'found again within the attempt');
     assert.equal((await job(foreign)).metrics.at(-1).savedSession, 'page_needed');
 
+    // A station found over a week ago is looked for again, and still read for where Cortex names
+    // no company, as before a day's routes are planned.
+    const known = path.join(f.root, `dsps/${dsp.id}/state/browsers/cortex-known.json`);
+    const stations = JSON.parse(fs.readFileSync(known, 'utf8'));
+    stations.stations.TST1.foundAt = 0;
+    fs.writeFileSync(known, JSON.stringify(stations));
+    unplanned = true;
+    const outdated = seen.discovery;
+    const early = await collect('week-38-early', '2026-W38');
+    unplanned = false;
+    assert.ok(seen.discovery > outdated);
+    assert.equal((await job(early)).metrics.length, 1);
+
     // New credentials forget what discovery kept, and the session the old ones saved: the
     // next job finds the station again, going on in the browser the new sign-in left, as the
     // first job did.
@@ -521,7 +540,7 @@ test(
           url.searchParams.get('to') === '2026-10-07',
       ),
     );
-    assert.equal(stored().publications.length, 4);
+    assert.equal(stored().publications.length, 5);
     const dailyDays = (await owner.read('/api/dsp/daily-performance')).days;
     assert.deepEqual(
       dailyDays.map((day: any) => day.date),
