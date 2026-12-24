@@ -1,194 +1,245 @@
 use dispatch_core::{
-    Changes, Error, Result, ensure,
-    foundation::config::Config,
-    manifest::registry,
+    Changes, Error, Result, State,
+    accounts::browser::{self, Access},
+    backups, cancelled,
+    collection::{browser::browseros, jobs, readers, verification},
+    ensure,
+    foundation::{config::Config, observability},
+    manifest::{commands::Commands, registry},
     server::{
+        http, mail,
         operations::{self, Lock},
         startup,
     },
+    supervise,
 };
-use std::{io::Read, path::Path};
+use std::{future::Future, io::Read, path::Path};
+use tokio::{sync::watch, task::JoinHandle};
+
+/// Runs the command the process was given, `serve` without one.
 pub async fn run() -> Result<()> {
     crate::install();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = args.first().map(String::as_str).unwrap_or("serve");
-    if command == "browseros-worker" {
-        ensure(args.len() == 2, "invalid_browser_worker_arguments", 400)?;
-        return dispatch_core::collection::browser::browseros::worker_main(&args[1]).await;
-    }
-    if command == "restore" {
-        ensure(args.len() == 3, "usage_restore_backup_empty_target", 400)?;
-        println!(
-            "{}",
-            operations::restore(Path::new(&args[1]), Path::new(&args[2]))?
-        );
-        return Ok(());
-    }
-    let config = Config::load()?;
-    // An agent's session acts as the platform owner, and only on Dev: mint refuses it elsewhere.
-    let access = match command {
-        "observation-session" => Some(dispatch_core::accounts::browser::Access::Read),
-        "agent-session" => Some(dispatch_core::accounts::browser::Access::Write),
-        _ => None,
-    };
-    if let Some(access) = access {
-        ensure(
-            (2..=3).contains(&args.len()),
-            "usage_session_output_optional_owner",
-            400,
-        )?;
-        println!(
-            "{}",
-            dispatch_core::accounts::browser::mint(
-                &config,
-                Path::new(&args[1]),
-                args.get(2).map(String::as_str),
-                access
-            )?
-        );
-        return Ok(());
-    }
-    if command == "support-provider-egress" {
-        ensure(args.len() == 3, "invalid_verification_arguments", 400)?;
-        return dispatch_core::collection::verification::provider_egress(
-            config,
-            &args[1],
-            Path::new(&args[2]),
-        )
-        .await;
-    }
-    if command == "support-verify-collection" {
-        ensure(args.len() == 1, "invalid_verification_arguments", 400)?;
-        let _lock = Lock::acquire(&config.root)?;
-        let mut input = Vec::new();
-        std::io::stdin().take(16385).read_to_end(&mut input)?;
-        let authority =
-            dispatch_core::collection::browser::browseros::VerificationAuthority::load(&config)?;
-        println!(
-            "{}",
-            dispatch_core::collection::verification::run(config, &input, authority).await?
-        );
-        return Ok(());
-    }
-    if command == "status" {
-        println!("{}", operations::status(&config)?);
-        return Ok(());
-    }
-    // Beside the running server, whose lock it leaves alone: it starts a restored copy at the
-    // root it names, never the configured one, and fails as that start fails.
-    if command == "upgrade-check" {
-        ensure(args.len() == 2, "usage_upgrade_check_restored_root", 400)?;
-        let (report, started) = operations::upgrade_check(&config, Path::new(&args[1]))?;
-        println!("{report}");
-        return started;
-    }
-    // Without the platform lock: each family of commands says why it needs none.
-    let mut families = registry()
-        .features
-        .iter()
-        .filter_map(|f| f.commands.as_ref());
-    if let Some(family) = families.find(|family| command.starts_with(family.prefix)) {
-        println!("{}", (family.run)(&config, &args)?);
-        return Ok(());
-    }
-    let _lock = Lock::acquire(&config.root)?;
     match command {
+        // Needs nothing but its arguments.
+        "browseros-worker" => browser_worker(&args).await,
+        "restore" => restore(&args),
+
+        // Needs the configuration, and leaves alone the lock a running server holds.
+        "observation-session" => mint_session(&Config::load()?, &args, Access::Read),
+        // It acts as the platform owner, and only on Dev: mint refuses it elsewhere.
+        "agent-session" => mint_session(&Config::load()?, &args, Access::Write),
+        "support-provider-egress" => provider_egress(Config::load()?, &args).await,
+        "status" => {
+            println!("{}", operations::status(&Config::load()?)?);
+            Ok(())
+        }
+        "upgrade-check" => upgrade_check(&Config::load()?, &args),
+        // Each family of commands says why it needs no lock.
+        _ if let Some(family) = family(command) => {
+            println!("{}", (family.run)(&Config::load()?, &args)?);
+            Ok(())
+        }
+
+        // Needs the configuration and the platform's lock.
+        "support-verify-collection" => verify_collection(Config::load()?, &args).await,
         "serve" => {
-            ensure(
-                config.platform().join("accounts.sqlite").is_file(),
-                "run_bootstrap_before_starting",
-                503,
-            )?;
-            let state = dispatch_core::State::new(config.clone())?;
-            state.write(Changes::Everything, startup::recover).await?;
-            let listener =
-                tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, config.port)).await?;
-            let (stop, receiver) = (state.stopping.clone(), state.stopping.subscribe());
-            let jobs = tokio::spawn(dispatch_core::supervise(
-                dispatch_core::collection::jobs::start(state.clone(), receiver.clone()),
-                stop.clone(),
-            ));
-            let readers = tokio::spawn(dispatch_core::supervise(
-                dispatch_core::collection::readers::start(state.clone(), receiver.clone()),
-                stop.clone(),
-            ));
-            let backups = tokio::spawn(dispatch_core::supervise(
-                dispatch_core::backups::keeper(state.clone(), receiver.clone()),
-                stop.clone(),
-            ));
-            let mail_state = state.clone();
-            let mail = tokio::spawn(dispatch_core::supervise(
-                async move {
-                    dispatch_core::server::mail::mailer(mail_state, receiver).await;
-                    Ok(())
-                },
-                stop.clone(),
-            ));
-            dispatch_core::foundation::observability::event(
-                "info",
-                "core.started",
-                serde_json::json!({"environment":config.environment.as_str(),"port":config.port,"release":config.release}),
-            );
-            let sender = stop.clone();
-            let mut shutdown_receiver = stop.subscribe();
-            let shutdown = async move {
-                let mut term =
-                    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                        .expect("SIGTERM handler");
-                tokio::select! {_=tokio::signal::ctrl_c()=>{},_=term.recv()=>{},_=dispatch_core::cancelled(&mut shutdown_receiver)=>{}};
-                sender.send_replace(true);
-            };
-            let server = axum::serve(
-                listener,
-                dispatch_core::server::http::router(state.clone())
-                    .into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .with_graceful_shutdown(shutdown);
-            let result = server.await;
-            stop.send_replace(true);
-            state.browsers.close().await;
-            let jobs = jobs.await.map_err(|_| Error::new("scheduler_failed", 500));
-            let readers = readers.await.map_err(|_| Error::new("readers_failed", 500));
-            let mail = mail.await.map_err(|_| Error::new("mailer_failed", 500));
-            let backups = backups.await.map_err(|_| Error::new("backups_failed", 500));
-            jobs??;
-            readers??;
-            mail??;
-            backups??;
-            result?;
+            let (config, _lock) = locked()?;
+            serve(config).await
         }
         "bootstrap" => {
-            ensure(args.len() == 4, "usage_bootstrap_email_first_last", 400)?;
-            ensure(
-                unsafe { libc::isatty(libc::STDIN_FILENO) } == 0,
-                "password_required_on_stdin",
-                400,
-            )?;
-            let mut password = String::new();
-            std::io::stdin().take(1024).read_to_string(&mut password)?;
-            let db = startup::prepare_storage(config)?;
-            println!(
-                "{}",
-                operations::bootstrap(
-                    &db,
-                    &args[1],
-                    &args[2],
-                    &args[3],
-                    password.trim_end_matches(['\r', '\n'])
-                )?
-            );
+            let (config, _lock) = locked()?;
+            bootstrap(config, &args)
         }
-        "seed" => operations::seed(&startup::prepare_storage(config)?)?,
+        "seed" => {
+            let (config, _lock) = locked()?;
+            operations::seed(&startup::prepare_storage(config)?)
+        }
         "backup" => {
-            ensure(args.len() == 2, "usage_backup_destination", 400)?;
-            println!("{}", operations::backup(&config, Path::new(&args[1]))?);
+            let (config, _lock) = locked()?;
+            backup(&config, &args)
         }
+        // A missing configuration or a held lock is answered before a name nothing has.
         _ => {
-            return Err(Error::new(
+            let _locked = locked()?;
+            Err(Error::new(
                 "usage_serve_bootstrap_seed_status_backup_restore",
                 400,
-            ));
+            ))
         }
     }
+}
+
+fn family(command: &str) -> Option<&'static Commands> {
+    registry()
+        .features
+        .iter()
+        .filter_map(|feature| feature.commands.as_ref())
+        .find(|family| command.starts_with(family.prefix))
+}
+
+/// The configuration, and the platform's lock for as long as the caller keeps it.
+fn locked() -> Result<(Config, Lock)> {
+    let config = Config::load()?;
+    let lock = Lock::acquire(&config.root)?;
+    Ok((config, lock))
+}
+
+async fn browser_worker(args: &[String]) -> Result<()> {
+    ensure(args.len() == 2, "invalid_browser_worker_arguments", 400)?;
+    browseros::worker_main(&args[1]).await
+}
+
+fn restore(args: &[String]) -> Result<()> {
+    ensure(args.len() == 3, "usage_restore_backup_empty_target", 400)?;
+    println!(
+        "{}",
+        operations::restore(Path::new(&args[1]), Path::new(&args[2]))?
+    );
     Ok(())
+}
+
+fn mint_session(config: &Config, args: &[String], access: Access) -> Result<()> {
+    ensure(
+        (2..=3).contains(&args.len()),
+        "usage_session_output_optional_owner",
+        400,
+    )?;
+    println!(
+        "{}",
+        browser::mint(
+            config,
+            Path::new(&args[1]),
+            args.get(2).map(String::as_str),
+            access
+        )?
+    );
+    Ok(())
+}
+
+async fn provider_egress(config: Config, args: &[String]) -> Result<()> {
+    ensure(args.len() == 3, "invalid_verification_arguments", 400)?;
+    verification::provider_egress(config, &args[1], Path::new(&args[2])).await
+}
+
+/// Starts a restored copy at the root it names, never the configured one, and fails as that
+/// start fails.
+fn upgrade_check(config: &Config, args: &[String]) -> Result<()> {
+    ensure(args.len() == 2, "usage_upgrade_check_restored_root", 400)?;
+    let (report, started) = operations::upgrade_check(config, Path::new(&args[1]))?;
+    println!("{report}");
+    started
+}
+
+async fn verify_collection(config: Config, args: &[String]) -> Result<()> {
+    ensure(args.len() == 1, "invalid_verification_arguments", 400)?;
+    let _lock = Lock::acquire(&config.root)?;
+    let mut input = Vec::new();
+    std::io::stdin().take(16385).read_to_end(&mut input)?;
+    let authority = browseros::VerificationAuthority::load(&config)?;
+    println!("{}", verification::run(config, &input, authority).await?);
+    Ok(())
+}
+
+fn bootstrap(config: Config, args: &[String]) -> Result<()> {
+    ensure(args.len() == 4, "usage_bootstrap_email_first_last", 400)?;
+    ensure(
+        unsafe { libc::isatty(libc::STDIN_FILENO) } == 0,
+        "password_required_on_stdin",
+        400,
+    )?;
+    let mut password = String::new();
+    std::io::stdin().take(1024).read_to_string(&mut password)?;
+    let db = startup::prepare_storage(config)?;
+    println!(
+        "{}",
+        operations::bootstrap(
+            &db,
+            &args[1],
+            &args[2],
+            &args[3],
+            password.trim_end_matches(['\r', '\n'])
+        )?
+    );
+    Ok(())
+}
+
+fn backup(config: &Config, args: &[String]) -> Result<()> {
+    ensure(args.len() == 2, "usage_backup_destination", 400)?;
+    println!("{}", operations::backup(config, Path::new(&args[1]))?);
+    Ok(())
+}
+
+async fn serve(config: Config) -> Result<()> {
+    ensure(
+        config.platform().join("accounts.sqlite").is_file(),
+        "run_bootstrap_before_starting",
+        503,
+    )?;
+    let state = State::new(config.clone())?;
+    state.write(Changes::Everything, startup::recover).await?;
+    let listener =
+        tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, config.port)).await?;
+    let stop = state.stopping.clone();
+    let mailer = {
+        let (state, stopping) = (state.clone(), stop.subscribe());
+        async move {
+            mail::mailer(state, stopping).await;
+            Ok(())
+        }
+    };
+    // Each with the code its own failure stops the server with. Where several fail, the first
+    // here is the one reported.
+    let tasks = [
+        (
+            "scheduler_failed",
+            start(jobs::start(state.clone(), stop.subscribe()), &stop),
+        ),
+        (
+            "readers_failed",
+            start(readers::start(state.clone(), stop.subscribe()), &stop),
+        ),
+        ("mailer_failed", start(mailer, &stop)),
+        (
+            "backups_failed",
+            start(backups::keeper(state.clone(), stop.subscribe()), &stop),
+        ),
+    ];
+    observability::event(
+        "info",
+        "core.started",
+        serde_json::json!({"environment":config.environment.as_str(),"port":config.port,"release":config.release}),
+    );
+    let served = axum::serve(
+        listener,
+        http::router(state.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown(stop.clone()))
+    .await;
+    stop.send_replace(true);
+    state.browsers.close().await;
+    // Every task ends before any failure is answered.
+    let mut ended = Vec::new();
+    for (failure, task) in tasks {
+        ended.push(task.await.unwrap_or_else(|_| Err(Error::new(failure, 500))));
+    }
+    ended.into_iter().collect::<Result<()>>()?;
+    Ok(served?)
+}
+
+fn start(
+    task: impl Future<Output = Result<()>> + Send + 'static,
+    stop: &watch::Sender<bool>,
+) -> JoinHandle<Result<()>> {
+    tokio::spawn(supervise(task, stop.clone()))
+}
+
+/// Waits for a signal to stop, or for the platform stopping on its own, and tells every task.
+async fn shutdown(stop: watch::Sender<bool>) {
+    let mut stopping = stop.subscribe();
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("SIGTERM handler");
+    tokio::select! {_=tokio::signal::ctrl_c()=>{},_=term.recv()=>{},_=cancelled(&mut stopping)=>{}};
+    stop.send_replace(true);
 }
