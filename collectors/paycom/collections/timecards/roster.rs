@@ -1,5 +1,5 @@
 //! Captured roster requests, complete employee validation and HTTP/browser selection.
-use super::{collect::fallback, validate_workforce};
+use super::{PERIOD_DAYS, collect::fallback, types::period_of, validate_workforce};
 use crate::connection::{Driver, SEARCH};
 use dispatch_core::{
     Error, Result,
@@ -7,7 +7,6 @@ use dispatch_core::{
     db::{self, s},
     ensure,
 };
-use jiff::ToSpan;
 use jiff::civil::Date;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, time::Duration};
@@ -162,18 +161,11 @@ fn selected_body(body: &Value, today: Date) -> Result<(Value, Value, BTreeSet<St
     ensure(
         start.weekday() == jiff::civil::Weekday::Sunday
             && end.weekday() == jiff::civil::Weekday::Saturday
-            && i64::from((end - start).get_days()) == 13,
+            && i64::from((end - start).get_days()) == PERIOD_DAYS - 1,
         "invalid_period",
         409,
     )?;
-    let offset = i64::from((today - start).get_days()).div_euclid(14) * 14;
-    let start = start
-        .checked_add(offset.days())
-        .map_err(|_| Error::new("invalid_period", 409))?;
-    let dates = (0..14)
-        .map(|i| (start + i.days()).to_string())
-        .collect::<Vec<_>>();
-    let period = json!({"start":dates[0],"end":dates[13],"key":format!("{}_{}",dates[0],dates[13]),"dates":dates});
+    let period = period_of(start, today).provider_period()?;
     let mut selected = body.clone();
     selected["startDate"] = period["start"].clone();
     selected["endDate"] = period["end"].clone();

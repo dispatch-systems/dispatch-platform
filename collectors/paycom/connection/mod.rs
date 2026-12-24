@@ -3,6 +3,11 @@
 //! through Paycom's API instead has the driver in `rest`, which needs no browser.
 pub(crate) mod rest;
 
+use crate::timecards::{
+    Checkpoint, Scope,
+    collect::Selection,
+    workforce::{kept, kept_employees},
+};
 use dispatch_core::collection::browser::browseros;
 use dispatch_core::collection::browser::{
     Collected, Driver as Drives, Pending, Run, attempt,
@@ -383,6 +388,20 @@ impl Driver {
         )?;
         result
     }
+    /// Everyone's cards for the job, resuming from its checkpoint. Only a first attempt may read
+    /// over HTTP.
+    async fn collect_everyone(&mut self, run: &Run<'_>, selection: Selection<'_>) -> Result<Value> {
+        Driver::collect(
+            self,
+            run.timezone,
+            selection,
+            run.metrics,
+            Some(&Checkpoint::new(run.state.clone(), run.job, run.owner)),
+            |progress, message| run.progress(progress, message),
+            run.attempt == 1,
+        )
+        .await
+    }
 }
 impl Drives for Driver {
     fn request(&mut self, command: Value) -> Pending<'_, Value> {
@@ -390,75 +409,24 @@ impl Drives for Driver {
     }
     fn collect<'a>(&'a mut self, run: &'a Run<'a>) -> Pending<'a, Collected> {
         Box::pin(async move {
-            let period_scope = crate::timecards::PeriodSync::parse(run.request)?;
-            if let Some(scope) = crate::timecards::EmployeeSync::parse(run.request)? {
-                let code = scope.employee_code.clone();
-                let job = run.job.to_owned();
-                let owner = run.owner.to_owned();
-                // Timecard keeps the employee the sync reads.
-                let employee = run
-                    .state
-                    .read(move |store| {
-                        let dsp = store.guard(&job, &owner)?;
-                        let question = json!({"employeeCode":code});
-                        dispatch_core::manifest::registry()
-                            .keeper(crate::timecards::JOB_KIND)
-                            .kept(store, &dsp.id, &question)
-                    })
-                    .await?;
-                let data = self
-                    .collect_employee(run, &employee, &scope.period())
-                    .await?;
-                return Ok(Collected { data, scope: None });
-            }
-            let known = if let Some(scope) = &period_scope {
-                scope.date(run.timezone)?;
-                let job = run.job.to_owned();
-                let owner = run.owner.to_owned();
-                run.state
-                    .read(move |store| {
-                        let dsp = store.guard(&job, &owner)?;
-                        dispatch_core::manifest::registry()
-                            .keeper(crate::timecards::JOB_KIND)
-                            .kept(store, &dsp.id, &json!({"allEmployees":true}))
-                    })
-                    .await?
-            } else {
-                Value::Null
+            let data = match Scope::parse(run.request, run.timezone)? {
+                Scope::Employee(scope) => {
+                    // Timecard keeps the employee the sync reads.
+                    let employee = kept(run, json!({"employeeCode":scope.employee_code})).await?;
+                    self.collect_employee(run, &employee, &scope.period())
+                        .await?
+                }
+                Scope::Everyone(scope) => {
+                    let known = kept_employees(run, json!({"allEmployees":true})).await?;
+                    let period = scope.period();
+                    let data = self
+                        .collect_everyone(run, Selection::Period(&period, &known))
+                        .await?;
+                    scope.validate_capture(&data)?;
+                    data
+                }
+                Scope::Date(date) => self.collect_everyone(run, Selection::Date(date)).await?,
             };
-            let requested = period_scope
-                .as_ref()
-                .map(crate::timecards::PeriodSync::period);
-            let selection = if let Some(period) = &requested {
-                crate::timecards::collect::Selection::Period(
-                    period,
-                    known
-                        .as_array()
-                        .ok_or_else(|| dispatch_core::Error::new("invalid_workforce", 502))?,
-                )
-            } else {
-                crate::timecards::collect::Selection::Date(crate::timecards::collection_date(
-                    run.request,
-                    run.timezone,
-                )?)
-            };
-            let data = Driver::collect(
-                self,
-                run.timezone,
-                selection,
-                run.metrics,
-                Some(&crate::timecards::Checkpoint::new(
-                    run.state.clone(),
-                    run.job,
-                    run.owner,
-                )),
-                |progress, message| run.progress(progress, message),
-                run.attempt == 1,
-            )
-            .await?;
-            if let Some(scope) = period_scope {
-                scope.validate_capture(&data)?;
-            }
             Ok(Collected { data, scope: None })
         })
     }

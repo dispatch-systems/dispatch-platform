@@ -3,9 +3,12 @@
 //! punch history. It brings what a collection read from Paycom's pages brings, in the same
 //! shape, and the contacts beside it.
 use super::{
-    EmployeeSync, EmployeeTimecardPeriod, JOB_KIND, PERIOD_DAYS, PeriodSync, collect::source_url,
-    collection_date, punches, roster::with_known_employees, validate_workforce,
+    EmployeeTimecardPeriod, PERIOD_DAYS, Scope, punches,
+    roster::with_known_employees,
+    types::period_of,
+    validate_workforce,
     validation::LONGEST_PHONE,
+    workforce::{kept, kept_employees, workforce},
 };
 use crate::{
     codes,
@@ -14,10 +17,9 @@ use crate::{
 use dispatch_core::{
     Error, Result,
     collection::browser::Run,
-    db::{self, s},
+    db::s,
     ensure,
     foundation::{clock, validate as v},
-    manifest::registry,
 };
 use jiff::ToSpan;
 use jiff::civil::Date;
@@ -75,16 +77,6 @@ pub(crate) fn station_category(rows: &[Value]) -> Option<usize> {
         })
         .map(|category| category as usize)
         .filter(|category| (1..=20).contains(category))
-}
-
-/// The pay period `date` falls in, counted in fortnights from `anchor`.
-pub(crate) fn period_of(anchor: Date, date: Date) -> EmployeeTimecardPeriod {
-    let start = anchor
-        + (i64::from((date - anchor).get_days()).div_euclid(PERIOD_DAYS) * PERIOD_DAYS).days();
-    EmployeeTimecardPeriod {
-        from: start.to_string(),
-        to: (start + (PERIOD_DAYS - 1).days()).to_string(),
-    }
 }
 
 /// One employee as the roster keeps them, from their row of the directory. Their position
@@ -229,94 +221,75 @@ async fn unrounded(
     )
 }
 
-/// What the feature that keeps timecards already holds for the job's DSP.
-async fn kept(run: &Run<'_>, question: Value) -> Result<Value> {
-    let (job, owner) = (run.job.to_owned(), run.owner.to_owned());
-    run.state
-        .read(move |store| {
-            let dsp = store.guard(&job, &owner)?;
-            registry().keeper(JOB_KIND).kept(store, &dsp.id, &question)
-        })
-        .await
-}
-
-async fn kept_employees(run: &Run<'_>, question: Value) -> Result<Vec<Value>> {
-    match kept(run, question).await? {
-        Value::Array(employees) => Ok(employees),
-        _ => Err(Error::new("invalid_workforce", 502)),
-    }
-}
-
-fn workforce(
-    source: &Source<'_>,
-    employees: Vec<Value>,
-    timecards: Vec<Value>,
-    contacts: Vec<Value>,
-    period: &EmployeeTimecardPeriod,
-) -> Result<Value> {
-    let key = period.provider_period()?;
-    let sources = employees
-        .iter()
-        .map(|employee| {
-            json!({"employeeCode":employee["code"],"periodKey":key["key"],
-                "url":source_url(source.site, employee, &key)})
-        })
-        .collect::<Vec<_>>();
-    let mut data = json!({"employees":employees,"timecards":timecards,"sources":sources,
-        "from":period.from,"to":period.to,"collectedAt":db::iso()});
-    if !contacts.is_empty() {
-        data["contacts"] = json!(contacts);
-    }
-    validate_workforce(&data)?;
-    Ok(data)
-}
-
 /// Collects what the job asks for: one employee's period, or everyone's.
 pub(crate) async fn collect(source: &Source<'_>, run: &Run<'_>) -> Result<Value> {
     run.metrics.method("api");
     let zone = clock::zone(run.timezone)?;
-    if let Some(scope) = EmployeeSync::parse(run.request)? {
-        // Timecard keeps the employee the sync reads.
-        let employee = kept(run, json!({"employeeCode":scope.employee_code})).await?;
-        let code = s(&employee, "code").to_owned();
-        v::code(&code)?;
-        run.progress(20, format!("Reading timecard for {code}"))
-            .await?;
-        let period = scope.period();
-        let timecards = cards(source, &zone, &code, &period).await?;
-        unrounded(source, &zone, &period, &timecards).await?;
-        return workforce(source, vec![employee], timecards, Vec::new(), &period);
-    }
-    let scope = PeriodSync::parse(run.request)?;
-    let period = match &scope {
-        Some(scope) => {
-            scope.date(run.timezone)?;
-            scope.period()
+    match Scope::parse(run.request, run.timezone)? {
+        Scope::Employee(scope) => {
+            // Timecard keeps the employee the sync reads.
+            let employee = kept(run, json!({"employeeCode":scope.employee_code})).await?;
+            collect_employee(source, run, &zone, employee, &scope.period()).await
         }
-        None => period_of(
-            source.anchor,
-            collection_date(run.request, run.timezone)?.unwrap_or_else(|| clock::today(&zone)),
-        ),
-    };
-    let held = Held {
-        known: match &scope {
+        Scope::Everyone(scope) => {
             // Known people the directory leaves out still get their period read.
-            Some(_) => kept_employees(run, json!({"allEmployees":true})).await?,
-            None => Vec::new(),
-        },
-        positions: kept_employees(run, json!({"rosterOfToday":true}))
-            .await?
-            .iter()
-            .map(|employee| {
-                (
-                    s(employee, "code").to_owned(),
-                    s(employee, "position").to_owned(),
-                )
-            })
-            .collect(),
-    };
+            let known = kept_employees(run, json!({"allEmployees":true})).await?;
+            let data = collect_everyone(source, run, &zone, &scope.period(), known).await?;
+            scope.validate_capture(&data)?;
+            Ok(data)
+        }
+        Scope::Date(date) => {
+            let period = period_of(source.anchor, date.unwrap_or_else(|| clock::today(&zone)));
+            collect_everyone(source, run, &zone, &period, Vec::new()).await
+        }
+    }
+}
+
+async fn collect_employee(
+    source: &Source<'_>,
+    run: &Run<'_>,
+    zone: &TimeZone,
+    employee: Value,
+    period: &EmployeeTimecardPeriod,
+) -> Result<Value> {
+    let code = s(&employee, "code").to_owned();
+    v::code(&code)?;
+    run.progress(20, format!("Reading timecard for {code}"))
+        .await?;
+    let timecards = cards(source, zone, &code, period).await?;
+    unrounded(source, zone, period, &timecards).await?;
+    let data = workforce(
+        source.site,
+        &period.provider_period()?,
+        vec![employee],
+        timecards,
+    );
+    validate_workforce(&data)?;
+    Ok(data)
+}
+
+/// Everyone's cards for `period`, `known` people among them whether or not the directory still
+/// lists them.
+async fn collect_everyone(
+    source: &Source<'_>,
+    run: &Run<'_>,
+    zone: &TimeZone,
+    period: &EmployeeTimecardPeriod,
+    known: Vec<Value>,
+) -> Result<Value> {
+    let positions = kept_employees(run, json!({"rosterOfToday":true}))
+        .await?
+        .iter()
+        .map(|employee| {
+            (
+                s(employee, "code").to_owned(),
+                s(employee, "position").to_owned(),
+            )
+        })
+        .collect();
+    let held = Held { known, positions };
     run.progress(10, "Reading employee roster".into()).await?;
-    let data = everyone(source, &zone, &period, &held, |done, total| {
+    let data = everyone(source, zone, period, &held, |done, total| {
         run.progress(
             10 + (80 * done / total) as i64,
             format!("Reading timecards ({done} of {total})"),
@@ -324,10 +297,7 @@ pub(crate) async fn collect(source: &Source<'_>, run: &Run<'_>) -> Result<Value>
     })
     .await?;
     let timecards = data["timecards"].as_array().map_or(&[][..], Vec::as_slice);
-    unrounded(source, &zone, &period, timecards).await?;
-    if let Some(scope) = scope {
-        scope.validate_capture(&data)?;
-    }
+    unrounded(source, zone, period, timecards).await?;
     Ok(data)
 }
 
@@ -383,7 +353,8 @@ where
         .map(|row| employee(row, source.station))
         .collect::<Result<Vec<_>>>()?;
     let listed = employees.len();
-    employees = with_known_employees(employees, &held.known, &period.provider_period()?)?;
+    let key = period.provider_period()?;
+    employees = with_known_employees(employees, &held.known, &key)?;
     let mut timecards = Vec::with_capacity(employees.len() * PERIOD_DAYS as usize);
     let mut contacts = Vec::new();
     let total = employees.len();
@@ -426,7 +397,12 @@ where
         }
         progress((first + group.len()).min(total), total).await?;
     }
-    workforce(source, employees, timecards, contacts, period)
+    let mut data = workforce(source.site, &key, employees, timecards);
+    if !contacts.is_empty() {
+        data["contacts"] = json!(contacts);
+    }
+    validate_workforce(&data)?;
+    Ok(data)
 }
 
 #[cfg(test)]

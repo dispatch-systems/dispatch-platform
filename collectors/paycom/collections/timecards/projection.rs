@@ -1,5 +1,6 @@
 //! Published daily cards from an extracted Paycom record: reconcile reported hours,
 //! then pair each day's punches without crossing pay-code rows.
+use super::PERIOD_DAYS;
 use dispatch_core::{Error, Result, db::s, ensure};
 use serde_json::{Value, json};
 use std::mem::take;
@@ -9,7 +10,7 @@ pub(crate) fn project(record: &Value, employee: &str) -> Result<Vec<Value>> {
     let days = record["days"].as_array().ok_or_else(error)?;
     let additional = record["additionalRows"].as_array().ok_or_else(error)?;
     ensure(
-        days.len() == 14 && additional.len() <= 200,
+        days.len() == PERIOD_DAYS as usize && additional.len() <= 200,
         "invalid_timecard_hours",
         409,
     )?;
