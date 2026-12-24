@@ -15,11 +15,12 @@ A DSP may connect through Paycom's own REST API instead (`connection/rest/`), wi
 Paycom issues, in place of signing in: no browser runs, and nothing waits for a member's
 verification. Paycom answers only the addresses the client allowed, at the one of its three
 data centers that holds the client, and only the functions the client switched on, so
-connecting finds the data center that takes the SID and Token and asks each function a
-collection reads through once: Employee Directory, Employee, Punch History and Labor
-Allocation Categories. With a pay period to count from, those are the connection's checks
-(`rest::Checks`), which core keeps for its card. The period is the newest one collected, as
-the feature that keeps timecards answers, or for a DSP never collected the Sunday its
+connecting asks all three at once, goes on with the one that takes the SID and Token, and asks
+each function a collection reads through once: Employee Directory, Employee, Punch History and
+Labor Allocation Categories. When none takes them and one failed, connecting fails as that one
+did, since it may be the client's. With a pay period to count from, those are the connection's
+checks (`rest::Checks`), which core keeps for its card. The period is the newest one collected,
+as the feature that keeps timecards answers, or for a DSP never collected the Sunday its
 credentials carry (`periodStart`).
 
 A collection through it (`collections/timecards/api.rs`) brings the same data in the same

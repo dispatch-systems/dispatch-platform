@@ -36,6 +36,7 @@ tokio = { workspace = true }
 ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
+axum = { workspace = true }
 dispatch-core = { path = "../../core", features = ["testing"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
