@@ -4,6 +4,7 @@ import {
   expect,
   login,
   signIn,
+  atPage,
   demo,
   type Dispatch,
 } from '../../../shell/tests/support/fixtures.js';
@@ -49,7 +50,7 @@ test('signing out from the prompt to confirm it’s you closes it for whoever si
   const { confirm } = await disableLongAfterSigningIn(page, dispatch);
   await confirm.getByRole('button', { name: 'Sign out', exact: true }).click();
   await signIn(page);
-  await expect(page.getByRole('region', { name: 'DSPs', exact: true })).toBeVisible();
+  await atPage(page, 'platform:dsps');
   await expect(confirm).toHaveCount(0);
 });
 
