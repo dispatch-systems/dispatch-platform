@@ -184,6 +184,24 @@ test('unsaved edits of a DSP’s backup schedule are asked about, however its ta
   await table.getByRole('button', { name: /Northline Logistics/ }).click();
   await expect(deletes).toHaveCount(2);
 
+  // While a save is on its way the page stays, with nothing asked: its edits can't be discarded.
+  await edit();
+  let land = () => {};
+  const landing = new Promise<void>((resolve) => (land = resolve));
+  await page.route('**/backups/schedule', async (route) => {
+    await landing;
+    await route.continue();
+  });
+  await northline.getByLabel('Time 1').fill('06:30');
+  await northline.getByRole('button', { name: 'Save', exact: true }).click();
+  await northline.getByRole('tab', { name: 'Features', exact: true }).click();
+  await expect(northline.getByRole('button', { name: 'Saving…' })).toBeVisible();
+  await expect(ask).toHaveCount(0);
+  land();
+  await expect(northline.getByRole('button', { name: 'Saving…' })).toHaveCount(0);
+  await expect(deletes).toHaveCount(3);
+  await page.unroute('**/backups/schedule');
+
   // A save another session passed is refused, which keeps the page, and its error goes as the
   // edits are discarded, or the schedule is read again.
   const owner = await dispatch.client();
