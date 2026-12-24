@@ -6,7 +6,7 @@ use super::{
     access, cache,
     google::{self, Google},
     grant::{self, Grant},
-    mirror, picker,
+    link, mirror, picker,
     storage::{Connection, DocumentsStore},
     team,
 };
@@ -153,7 +153,7 @@ pub async fn finish(
     sign_in: String,
     code: String,
 ) -> Result<GoogleConnected> {
-    ensure(!team::is_link(&sign_in), "documents_connect_expired", 409)?;
+    ensure(!link::is_link(&sign_in), "documents_connect_expired", 409)?;
     let (dsp, actor) = (c.dsp.id.clone(), c.actor().to_owned());
     let verifier = state
         .write(Changes::Everything, move |db| {
