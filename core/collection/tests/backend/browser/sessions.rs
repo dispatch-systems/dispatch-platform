@@ -208,12 +208,13 @@ async fn a_browser_waiting_on_a_person_or_closed_leaves_its_place_to_another() {
 }
 
 /// A driver whose session closes just as it answers that it is signed in.
-struct ClosesAsItAnswers(Arc<Session>);
+struct ClosesAsItAnswers(std::sync::Weak<Session>);
 impl Driver for ClosesAsItAnswers {
     fn request(&mut self, _: Command) -> Pending<'_, Event> {
         Box::pin(async {
             // Its close waits for the driver, busy answering.
-            assert!(self.0.close().now_or_never().is_none());
+            let session = self.0.upgrade().unwrap();
+            assert!(session.close().now_or_never().is_none());
             Ok(Event::Ready)
         })
     }
@@ -231,7 +232,7 @@ async fn an_answer_that_comes_as_its_session_closes_leaves_it_closed() {
     let (_root, store, dsp) = testing::bootstrapped();
     let state = State::new(store.config.clone()).unwrap();
     let session = registered(&state, &dsp, None, true);
-    *session.worker.lock().await = Some(Box::new(ClosesAsItAnswers(session.clone())));
+    *session.worker.lock().await = Some(Box::new(ClosesAsItAnswers(Arc::downgrade(&session))));
     let reader = ProviderAuthority::Reader {
         reader: READER,
         feature: "stand_in",
