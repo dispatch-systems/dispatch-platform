@@ -5,7 +5,7 @@ use super::{
     pace::{PARTS, Pace, parts},
     sms,
 };
-use crate::backend::groups::send;
+use crate::backend::slack::delivery;
 use dispatch_communications_contract::Progress;
 use dispatch_core::{
     Result,
@@ -87,8 +87,8 @@ pub(super) fn progress(
         [automation],
     )? {
         let (post, open) = *limits.entry(team.clone()).or_insert_with(|| {
-            (Bot::cooldown_until(dsp,&team,send::POST).unwrap_or(at),
-                Bot::cooldown_until(dsp,&team,send::OPEN).unwrap_or(at))
+            (Bot::cooldown_until(dsp,&team,delivery::POST).unwrap_or(at),
+                Bot::cooldown_until(dsp,&team,delivery::OPEN).unwrap_or(at))
         });
         let ready = if unopened { post.max(open) } else { post };
         queued.push((due.max(ready), team, key));

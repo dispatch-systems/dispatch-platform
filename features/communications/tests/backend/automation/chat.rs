@@ -1,6 +1,10 @@
 //! Drive the public automation contract and the same Slack sender used by maintenance.
 use super::*;
-use crate::backend::{groups::send, model::ConversationState, support};
+use crate::backend::{
+    model::ConversationState,
+    slack::delivery::{self, Work},
+    support,
+};
 use dispatch_communications_contract::{Request, for_dsp};
 use dispatch_slack::testing as slack;
 use serde_json::json;
@@ -59,7 +63,7 @@ async fn a_personalized_dm_goes_once_as_the_automation_and_leaves_the_question_w
         })
         .await
         .unwrap();
-    send::drain(&state, dsp).await;
+    delivery::drain(&state, dsp).await;
     let posts = slack::posted(TEAM, "D0FIXCASEY");
     let posts: Vec<_> = posts.iter().filter(|p| p.text == request().body).collect();
     assert_eq!(posts.len(), 1);
@@ -126,7 +130,7 @@ async fn after_expiry_only_a_post_already_in_slack_is_kept() {
         "channel": "D0FIXCAM", "text": "Cam, tomorrow at 10:15",
         "metadata": {"event_type": "dispatch_automated_message", "event_payload": {"message": id}}
     })).await.unwrap();
-    send::drain(&state, dsp).await;
+    delivery::drain(&state, dsp).await;
     let conversation = support::conversation_with(&state, dsp, TEAM, "U0FIXCAM")
         .await
         .unwrap();
@@ -177,7 +181,7 @@ async fn switching_off_the_chosen_workspace_stops_a_queued_dm_even_with_another_
         .await
         .unwrap();
     slack::switch(&state, dsp, TEAM, messages::ID, false).await;
-    send::drain(&state, dsp).await;
+    delivery::drain(&state, dsp).await;
     let at = dsp.clone();
     state
         .read(move |db| {
@@ -211,7 +215,10 @@ async fn a_deferred_open_retries_without_another_maintenance_pass() {
             ask(db, &at, &reminder)?;
             let item = due(db, &at, TEAM, now())?.unwrap();
             claim(db, &at, &item.message, now(), now() + 60_000)?;
-            item.chat.as_ref().unwrap().finish(
+            let Work::Automated(chat) = &item.work else {
+                panic!("not an automation's");
+            };
+            chat.finish(
                 db,
                 &at,
                 &item,
@@ -237,7 +244,7 @@ async fn a_deferred_open_retries_without_another_maintenance_pass() {
         .unwrap();
 
     let mut updates = crate::backend::live::listen(&state, dsp, None);
-    send::drain(&state, dsp).await;
+    delivery::drain(&state, dsp).await;
     let status = || {
         let at = dsp.clone();
         state.read(move |db| {

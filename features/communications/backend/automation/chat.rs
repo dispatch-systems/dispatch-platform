@@ -3,7 +3,7 @@
 use super::{audited, sms::checked};
 use crate::backend::{
     conversations,
-    groups::{send::Outcome as Attempt, storage::deliveries::Due},
+    slack::delivery::{Due, Outcome as Attempt, Post},
     storage::{
         conversations::opened,
         messages::{Author, Sent, sent_out},
@@ -182,6 +182,17 @@ pub(crate) fn claim(
 }
 
 impl Chat {
+    /// What it posts, under its automation's name alone.
+    pub(crate) fn post(&self) -> Post {
+        Post {
+            text: self.body.clone(),
+            name: self.name.clone(),
+            email: None,
+            initials: None,
+            photos: Vec::new(),
+            uploaded: Vec::new(),
+        }
+    }
     pub(crate) fn finish(
         &self,
         db: &Store,

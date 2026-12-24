@@ -4,6 +4,7 @@ use super::*;
 use crate::backend::{
     groups::send,
     reply,
+    slack::delivery,
     support::{self, USE},
 };
 use std::sync::Arc;
@@ -46,7 +47,7 @@ async fn waiting_names_the_latest_message_each_waits_on_from_whom_its_with() {
     )
     .await
     .unwrap();
-    send::drain(&state, &dsp).await;
+    delivery::drain(&state, &dsp).await;
     assert_eq!(latest(&state, &dsp).await, casey("Where do I park?"));
 
     // Written again, the new message; answered, nothing waits.

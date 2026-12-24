@@ -33,6 +33,7 @@ pub(crate) mod reply;
 pub(crate) mod search;
 pub(crate) mod sections;
 pub(crate) mod sender;
+pub(crate) mod slack;
 pub(crate) mod storage;
 pub(crate) mod text;
 pub(crate) mod texts;
