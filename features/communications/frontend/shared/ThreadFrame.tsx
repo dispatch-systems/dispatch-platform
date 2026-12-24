@@ -54,7 +54,15 @@ export function ThreadFrame({
   const state = useRef(current);
   state.current = current;
   const mounted = useRef(false);
-  const before = useRef({ first: '', height: 0, top: 0, latest: true, parts: [] as Part[] });
+  const before = useRef({
+    first: '',
+    height: 0,
+    top: 0,
+    width: 0,
+    room: 0,
+    latest: true,
+    parts: [] as Part[],
+  });
   const activity = useRef(0);
   const explicitLatest = useRef(false);
   const direction = useRef(-1);
@@ -108,12 +116,21 @@ export function ThreadFrame({
       ...before.current,
       height: element.scrollHeight,
       top: element.scrollTop,
+      width: element.clientWidth,
+      room: element.clientHeight,
       parts: parts(),
       latest:
         !state.current.window?.hasAfter &&
         element.scrollHeight - element.scrollTop - element.clientHeight < LATEST_PX,
     };
   }, [parts]);
+  // Resized since its place was noted, as by a phone's keyboard, the conversation isn't where the
+  // member had it until the observer below puts it back, later in the same frame.
+  const resized = useCallback(() => {
+    const element = scroller.current;
+    const was = before.current;
+    return element?.clientWidth !== was.width || element.clientHeight !== was.room;
+  }, []);
   const edges = useCallback(() => {
     const element = scroller.current;
     const current = state.current;
@@ -137,13 +154,13 @@ export function ThreadFrame({
     if (scheduled.current !== undefined) cancelAnimationFrame(scheduled.current);
     scheduled.current = requestAnimationFrame(() => {
       scheduled.current = undefined;
-      capture();
+      if (!resized()) capture();
       if (!blocked()) {
         state.current.resume?.();
         edges();
       }
     });
-  }, [capture, blocked, edges]);
+  }, [resized, capture, blocked, edges]);
   const active = useCallback(
     (on: boolean) => {
       activity.current += on ? 1 : -1;
@@ -274,7 +291,7 @@ export function ThreadFrame({
       // Explicit latest must not override a subsequent user navigation.
       explicitLatest.current = false;
     }
-    capture();
+    if (delta || !resized()) capture();
     if (delta) {
       edges();
       wake();

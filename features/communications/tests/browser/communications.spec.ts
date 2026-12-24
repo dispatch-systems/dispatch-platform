@@ -800,6 +800,84 @@ test.describe('on a phone', () => {
     await expect(asked).toHaveCSS('font-size', '15px');
   });
 
+  test('as its keyboard opens, a conversation keeps its newest message in view, or the older ones its member is reading', async ({
+    page,
+    dispatch,
+  }) => {
+    const owner = await dispatch.client();
+    const summit = (owner.session.dsps as { id: string; name: string }[]).find(
+      (dsp) => dsp.name === 'Summit Delivery',
+    )!;
+    await owner.select(summit.id);
+    expect((await connect(owner, 'T0FIXTURE2')).status).toBe(200);
+    // More than a phone shows at once, each at a time of its own, which Slack knows it by.
+    const began = Date.now();
+    for (let stop = 1; stop <= 30; stop++) {
+      const written = await fromSlack(
+        dispatch,
+        '/slack/events',
+        event('T0FIXTURE2', {
+          type: 'message',
+          channel_type: 'im',
+          channel: 'D0FIXCASEY',
+          user: 'U0FIXCASEY',
+          text: `Done with stop ${stop}`,
+          ts: ((began + stop) / 1000).toFixed(6),
+        }),
+      );
+      expect(written.status).toBe(200);
+    }
+
+    await login(page);
+    await page.goto(`/#dsp/${summit.id}/communications`);
+    await page
+      .getByRole('region', { name: 'Conversations' })
+      .getByRole('button', { name: /^Casey Rivera/ })
+      .click();
+    const casey = page.getByRole('region', { name: 'Casey Rivera' });
+    const newest = casey.getByText('Done with stop 30', { exact: true });
+    const older = casey.getByText('Done with stop 8', { exact: true });
+    await expect(newest).toBeInViewport();
+    // A tap or a key can reach the conversation in the very frame the keyboard takes its room.
+    await page.evaluate(() =>
+      window.addEventListener('resize', () => document.dispatchEvent(new Event('selectionchange'))),
+    );
+    const drawn = () =>
+      page.evaluate(
+        () =>
+          new Promise<void>((done) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => done()));
+          }),
+      );
+    await drawn();
+    // It can take its room in steps, the next as the page moves the conversation for the last.
+    const thread = casey.locator('.thread');
+    await thread.evaluate((element) =>
+      element.addEventListener('scroll', () => (element.style.maxHeight = '120px'), {
+        capture: true,
+        once: true,
+      }),
+    );
+    await page.setViewportSize({ width: 390, height: 520 });
+    await expect(thread).toHaveCSS('max-height', '120px');
+    await expect(newest).toBeInViewport();
+
+    await thread.evaluate((element) => (element.style.maxHeight = ''));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await drawn();
+    await older.evaluate(
+      (element) =>
+        new Promise((resolve) => {
+          element.closest('.thread')!.addEventListener('scroll', resolve, { once: true });
+          element.scrollIntoView();
+        }),
+    );
+    await page.setViewportSize({ width: 390, height: 420 });
+    await drawn();
+    await expect(older).toBeInViewport({ ratio: 0.9 });
+    await expect(newest).not.toBeInViewport();
+  });
+
   test('a conversation opened from the list is a step after it, so the phone’s Back goes back to the list, and what’s written in it is there again as it opens again, after a reload too', async ({
     page,
     dispatch,
