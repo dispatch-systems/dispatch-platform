@@ -67,10 +67,10 @@ function Backups({
   refresh: () => void;
   error: string;
 }) {
-  // What a save answered, shown until the backups are read again.
+  // What the last save answered, shown while what was read is from before it: each save counts
+  // the revision up.
   const [saved, setSaved] = useState<DspBackups>();
-  useEffect(() => setSaved(undefined), [read]);
-  const backups = saved ?? read;
+  const backups = saved && saved.revision > read.revision ? saved : read;
   const zone = backups.timezone;
   const edits = useScheduleEdits({
     read: backups,
