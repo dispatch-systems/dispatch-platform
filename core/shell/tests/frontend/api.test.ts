@@ -4,7 +4,6 @@ import { ApiError, api, credentials, wordedApi } from '../../frontend/runtime/ap
 import { verified } from '../../frontend/runtime/access-recovery.js';
 import { dataCache } from '../../frontend/runtime/data-cache.js';
 import { readSettings, saveSettings } from '../../../settings/api/client.js';
-import { sectionResolver } from '../../../settings/api/identities.js';
 import type { SettingsAnswer } from '../../../settings/api/index.js';
 
 // The server answers every call with the error code given, as it answers a refused write.
@@ -140,11 +139,11 @@ test("a request waiting on the person to confirm it's them goes again only in it
   }
 });
 
-test('Settings aliases normalize before raw prefetch and repeated save cache replacement', async (t) => {
+test('repeated Settings saves replace their section in what a raw prefetch read', async (t) => {
   t.after(() => credentials(''));
-  credentials('fixture-csrf', 'fixture-view', { id: 'fixture-dsp', customId: 'n1' });
+  credentials('fixture-csrf', 'fixture-view');
   const section = {
-    id: 'dispatch_phone.display',
+    id: 'communications.display',
     page: 'display',
     label: 'Display',
     order: 0,
@@ -184,7 +183,7 @@ test('Settings aliases normalize before raw prefetch and repeated save cache rep
   assert.deepEqual(current.values, { sound: false, notifications: false });
   assert.equal(current.revision, 7);
   for (const sound of [true, false]) {
-    await saveSettings('dispatch_phone.display', {
+    await saveSettings('communications.display', {
       values: { sound, notifications: false },
       revision: current.revision,
     });
@@ -194,30 +193,4 @@ test('Settings aliases normalize before raw prefetch and repeated save cache rep
   }
   assert.equal(current.revision, 9);
   assert.equal(readSettings()!.sections.length, 1);
-});
-
-test('section identity families preserve orientation and tenant eligibility', () => {
-  const bridge = sectionResolver([
-    { id: 'old.display', aliases: ['new.display'], owner: null },
-    { id: 'n1_old.display', aliases: ['n1_new.display'], owner: 'n1' },
-  ]);
-  const future = sectionResolver([
-    { id: 'new.display', aliases: ['old.display'], owner: null },
-    { id: 'n1_new.display', aliases: ['n1_old.display'], owner: 'n1' },
-  ]);
-  for (const owner of ['n1', 's2', null, undefined]) {
-    for (const id of ['old.display', 'new.display']) {
-      assert.equal(bridge(future(id, owner), owner), 'old.display');
-      assert.equal(future(bridge(id, owner), owner), 'new.display');
-    }
-    assert.equal(
-      bridge('n1_new.display', owner),
-      owner === 'n1' ? 'n1_old.display' : 'n1_new.display',
-    );
-    assert.equal(
-      future('n1_old.display', owner),
-      owner === 'n1' ? 'n1_new.display' : 'n1_old.display',
-    );
-  }
-  assert.equal(bridge('unrecognized.display', 'n1'), 'unrecognized.display');
 });

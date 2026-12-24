@@ -1,4 +1,4 @@
-import { checkReply, type Method, type ReplyContext } from '../../../foundation/api/runtime.js';
+import { checkReply, type Method } from '../../../foundation/api/runtime.js';
 import { replies as accounts } from '../../../accounts/api/runtime.js';
 import { replies as settings } from '../../../settings/api/runtime.js';
 import { loadReplyChecks } from './slots.js';
@@ -14,16 +14,14 @@ export async function parseApiResponse(
   path: string,
   method: Method,
   value: unknown,
-  context?: ReplyContext,
 ): Promise<unknown> {
   const route = path.split('?')[0]!;
-  if (core.some((replies) => replies(route, method)))
-    return checkReply(core, path, method, value, context);
+  if (core.some((replies) => replies(route, method))) return checkReply(core, path, method, value);
   if (route.startsWith('/api/platform/')) {
     // Its audit subjects include every owner's declarations. Only a successful platform
     // response needs this validator; the asset server admits its chunk to platform owners.
     const { replies } = await import('../../../platform_owner/api/runtime.js');
     if (replies(route, method)) return checkReply([replies], path, method, value);
   }
-  return checkReply(await loadReplyChecks(), path, method, value, context);
+  return checkReply(await loadReplyChecks(), path, method, value);
 }

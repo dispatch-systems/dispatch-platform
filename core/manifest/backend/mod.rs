@@ -45,8 +45,8 @@ pub use page_sources::{Loads, Origin, PageSource, page_source, page_source_set_b
 pub use permissions::{DefaultRole, Permission, perm};
 pub use preferences::{Preference, PreferenceValue, preference};
 pub use settings::{
-    Days, Field, Group, Kept, Kind, Options, Page, Scope, Section, SharedPage, StoredKey, choice,
-    days, many, number, pick, section, text, time, timezone, toggle,
+    Days, Field, Group, Kept, Kind, Options, Page, Scope, Section, SharedPage, choice, days, many,
+    number, pick, section, text, time, timezone, toggle,
 };
 pub use storage::Tables;
 pub use switches::{Sub, Switch, custom, mandatory, optional, sub, tab};
@@ -203,8 +203,6 @@ pub struct Feature {
     /// Its sections of a DSP's Settings: what its members set, each section's fields saved
     /// together, which Settings draws and core keeps (`settings::Section`).
     pub settings: &'static [Section],
-    /// Raw DSP settings whose key identities need compatible readers and writers.
-    pub settings_keys: &'static [StoredKey],
     /// The collections it keeps.
     pub keeps: &'static [&'static dyn Keeper],
     /// What it adds to databases: its own, kept beside a collector's, or another owner's.
@@ -282,7 +280,6 @@ pub const fn feature(name: &'static str) -> Feature {
         live_readers: &[],
         env: &[],
         settings: &[],
-        settings_keys: &[],
         keeps: &[],
         migrations: &[],
         own_migrations: &[],

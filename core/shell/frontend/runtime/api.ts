@@ -8,13 +8,11 @@ import { dataCache } from './data-cache.js';
 import { clearDestinations } from './navigation.js';
 import { mutationAffects } from './data-policy.js';
 import { errorLabelOf, isLongPoll } from './slots.js';
-import type { ReplyContext } from '../../../foundation/api/runtime.js';
-let replyContext: ReplyContext = {};
 export let csrf = '',
   view = '';
 /** Whose view a view token is: its DSP, and the role viewed as, without its signature. */
 export const viewing = (token: string) => token.slice(0, token.lastIndexOf('.') + 1);
-export function credentials(nextCsrf: string, nextView = '', dsp?: ReplyContext['dsp']) {
+export function credentials(nextCsrf: string, nextView = '') {
   if (csrf && csrf !== nextCsrf) {
     clearNavigationState();
     clearDestinations();
@@ -24,7 +22,6 @@ export function credentials(nextCsrf: string, nextView = '', dsp?: ReplyContext[
   if (csrf !== nextCsrf || view !== nextView) dataCache.clear();
   csrf = nextCsrf;
   view = nextView;
-  replyContext = { dsp };
 }
 export class ApiError extends Error {
   constructor(
@@ -169,9 +166,8 @@ async function request<T>(
   const method = body === undefined ? 'GET' : 'POST';
   const requestCsrf = csrf;
   const requestView = view;
-  const requestContext = replyContext;
   const first = body === undefined ? firstAnswer(url, view) : undefined;
-  if (first !== undefined) return (await parseApiResponse(url, method, first, requestContext)) as T;
+  if (first !== undefined) return (await parseApiResponse(url, method, first)) as T;
   // Opening a DSP changes nothing the page answers, which is for its own view alone.
   if (body !== undefined && url !== '/api/session/dsp') forgetFirstAnswers();
   const finish = body === undefined ? undefined : beginBrowserWrite();
@@ -213,7 +209,7 @@ async function request<T>(
       );
     }
     try {
-      const parsed = (await parseApiResponse(url, method, value, requestContext)) as T;
+      const parsed = (await parseApiResponse(url, method, value)) as T;
       if (body !== undefined && requestView === view)
         dataCache.invalidate((key) => mutationAffects(url, key));
       return parsed;

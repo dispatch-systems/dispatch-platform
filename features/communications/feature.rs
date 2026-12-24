@@ -102,7 +102,6 @@ pub const FEATURE: Feature = Feature {
             ],
         ),
     ],
-    settings_keys: &[backend::quick_replies::KEPT],
     migration_aliases: &["dispatch_phone"],
     own_migrations: &[
         OwnMigrations {
