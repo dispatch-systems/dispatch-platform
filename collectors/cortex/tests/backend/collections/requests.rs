@@ -3,7 +3,7 @@
 use crate::{
     COLLECTOR, associates, daily_performance, dvic, meals, routes, shifts, vans, weekly_scorecard,
 };
-use dispatch_core::{Result, manifest::Collector};
+use dispatch_core::{Code, Result, manifest::Collector};
 use serde_json::{Value, json};
 
 /// A request for the station, naming `collection` and what else it asks for.
@@ -138,7 +138,9 @@ fn a_request_its_collection_cannot_read_fails_as_that_collections() {
         ("shifts", "invalid_input"),
     ] {
         let refused = COLLECTOR.fixture("UTC", &json!({"collection":collection}));
-        let code_of = refused.err().map(|error| error.code.to_string());
-        assert_eq!(code_of.as_deref(), Some(code), "{collection}");
+        assert!(
+            refused.is_err_and(|error| error.is(Code::new(code))),
+            "{collection}"
+        );
     }
 }
