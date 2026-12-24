@@ -325,7 +325,7 @@ pub(crate) fn shown(
 }
 
 /// Whether `text` is a code: uppercase letters and digits.
-fn is_code(text: &str) -> bool {
+pub(crate) fn is_code(text: &str) -> bool {
     text.bytes()
         .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }

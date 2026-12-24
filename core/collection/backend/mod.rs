@@ -13,6 +13,7 @@ pub mod registry;
 pub mod rules;
 pub mod schedules;
 pub mod settings;
+pub(crate) mod summary;
 pub mod verification;
 
 /// Hands the pages a collection or a live read freed back to the host. Each parses tens of

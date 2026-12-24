@@ -10,7 +10,7 @@ pub(crate) mod today;
 
 use dispatch_core::{
     Error, Result, accounts::Context, db::Store, ensure, foundation::config::Config,
-    tenancy::dsps::MemberRow,
+    tenancy::members::MemberRow,
 };
 use serde::Serialize;
 use std::time::Duration;
