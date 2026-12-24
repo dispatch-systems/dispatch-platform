@@ -167,12 +167,9 @@ async fn other_read(state: &Arc<State>, dsp: &str, load: i64) -> i64 {
     let (at, shared) = (dsp.to_owned(), state.clone());
     state
         .read(move |_| {
-            shared.read_cache.read(
+            shared.cached_copy(
                 Scope::tenant(dispatch_core::settings::CACHED, at),
                 "directory.regression".into(),
-                shared
-                    .data_revision
-                    .load(std::sync::atomic::Ordering::Relaxed),
                 || Ok(load),
             )
         })

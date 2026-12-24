@@ -43,10 +43,11 @@ pub trait TimecardStore {
         timezone: &str,
         people: &Everyone,
     ) -> Result<MealPeriod>;
+    fn gap_period(&self, id: &str, date: &str) -> Result<Option<EmployeeTimecardPeriod>>;
     fn meal_period_gaps(
         &self,
         id: &str,
-        date: &str,
+        period: Option<EmployeeTimecardPeriod>,
         timezone: &str,
         people: &Everyone,
     ) -> Result<MealPeriodGaps>;
@@ -172,14 +173,17 @@ impl TimecardStore for Store {
     ) -> Result<MealPeriod> {
         super::meals::period::meal_period(self, id, source, date, requested, timezone, people)
     }
+    fn gap_period(&self, id: &str, date: &str) -> Result<Option<EmployeeTimecardPeriod>> {
+        super::meals::period::gap_period(self, id, date)
+    }
     fn meal_period_gaps(
         &self,
         id: &str,
-        date: &str,
+        period: Option<EmployeeTimecardPeriod>,
         timezone: &str,
         people: &Everyone,
     ) -> Result<MealPeriodGaps> {
-        super::meals::period::meal_period_gaps(self, id, date, timezone, people)
+        super::meals::period::meal_period_gaps(self, id, period, timezone, people)
     }
     fn daily_timecards(
         &self,

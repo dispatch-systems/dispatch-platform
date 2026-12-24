@@ -39,15 +39,12 @@ pub(super) fn employees(db: &Store, c: &Member, input: &Input) -> Result<Reply> 
         "inactive" => Some(false),
         _ => None,
     };
-    let roster = c.state.read_cache.shared(
+    let roster = c.state.cached(
         dispatch_core::server::cache::Scope::tenant(
             crate::backend::punches::employees::CACHED,
             c.dsp_id(),
         ),
         "roster".into(),
-        c.state
-            .data_revision
-            .load(std::sync::atomic::Ordering::Relaxed),
         || crate::backend::punches::employees::roster(db, c.dsp_id()),
     )?;
     let mut page = roster.page(query, offset, limit, desc, active);

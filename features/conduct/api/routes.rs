@@ -62,12 +62,9 @@ pub fn routes() -> Vec<Route> {
 
 fn overview_read(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     v::fields(&input.query, &[])?;
-    let bytes = c.state.read_cache.json(
+    let bytes = c.state.cached_json(
         dispatch_core::server::cache::Scope::tenant(crate::backend::CACHED, &c.dsp.id),
         overview::today(c)?,
-        c.state
-            .data_revision
-            .load(std::sync::atomic::Ordering::Relaxed),
         || overview::read(db, c.state, c),
     )?;
     Ok(Reply::encoded(bytes))

@@ -746,12 +746,10 @@ async fn a_write_on_a_dsps_route_evicts_only_that_dsps_cached_reads() {
     // A cached read of each DSP's: how many times any was read afresh, once this one is read.
     let loads = std::sync::atomic::AtomicUsize::new(0);
     let read = |dsp: &str| {
-        let revision = server.state.data_revision.load(Ordering::Relaxed);
         let scope = Scope::tenant("probe", dsp);
         server
             .state
-            .read_cache
-            .read(scope, "probe".into(), revision, || {
+            .cached_copy(scope, "probe".into(), || {
                 loads.fetch_add(1, Ordering::Relaxed);
                 Ok(())
             })

@@ -13,7 +13,7 @@ use dispatch_core::{
 use jiff::ToSpan;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, atomic::Ordering},
+    sync::Arc,
 };
 
 /// What Driver Match's own answers are made from: everyone as the sources have them, and the
@@ -31,10 +31,9 @@ impl Known {
     /// The same for each of the DSP's managers, so kept among the DSP's people: a decision, or
     /// whatever a collection brings in, evicts it.
     pub(crate) fn shared(store: &Store, state: &State, dsp: &str) -> Result<Arc<Self>> {
-        state.read_cache.shared_sized(
+        state.cached_sized(
             Scope::tenant(PEOPLE, dsp),
             "driver_match.known".to_owned(),
-            state.data_revision.load(Ordering::Relaxed),
             || Self::read(store, dsp),
             |known| Ok(known.size()),
         )

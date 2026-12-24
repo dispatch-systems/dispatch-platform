@@ -45,12 +45,9 @@ fn answer(db: &Store, c: &Member, _: &Input) -> Result<Reply> {
         .filter(|(feature, section)| visible(c, *feature, section));
     let own = own(c, seen.map(|(_, section)| section));
     let access = serde_json::to_vec(&(own, &c.role, c.owner, &c.permissions, &c.features))?;
-    let bytes = c.state.read_cache.json(
+    let bytes = c.state.cached_json(
         Cache::tenant(settings::CACHED, c.dsp_id()),
         crypto::sha(access),
-        c.state
-            .data_revision
-            .load(std::sync::atomic::Ordering::Relaxed),
         || sections(db, c, registry().sections()),
     )?;
     Ok(Reply::encoded(bytes))

@@ -15,7 +15,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, atomic::Ordering},
+    sync::Arc,
 };
 
 /// Everyone with a code, by name, and the questions waiting about them.
@@ -55,10 +55,9 @@ impl Overview {
 
 /// The overview, kept among the DSP's people as what it is made from is (`Known::shared`).
 pub(crate) fn shared(store: &Store, state: &State, dsp: &str) -> Result<Arc<Overview>> {
-    state.read_cache.shared(
+    state.cached(
         Scope::tenant(PEOPLE, dsp),
         "driver_match.overview".to_owned(),
-        state.data_revision.load(Ordering::Relaxed),
         || overview(store, dsp, &*Known::shared(store, state, dsp)?),
     )
 }

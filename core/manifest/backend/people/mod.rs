@@ -26,10 +26,7 @@ use crate::{
     manifest::{Feature, Registry, registry},
     server::cache::{self, Scope},
 };
-use std::{
-    collections::BTreeSet,
-    sync::{Arc, atomic::Ordering},
-};
+use std::{collections::BTreeSet, sync::Arc};
 
 /// How one kind of a feature's data names people, for the feature that tells them apart: what
 /// it is, whose IDs it names them by, and who it names. A feature connects by declaring one in
@@ -197,10 +194,9 @@ impl People {
 /// let found = people.find("cam hayes");                  // by name, ID, email or phone
 /// ```
 pub fn everyone(store: &Store, state: &State, dsp: &str) -> Result<Arc<Everyone>> {
-    state.read_cache.shared(
+    state.cached(
         Scope::tenant(cache::PEOPLE, dsp),
         "everyone".to_owned(),
-        state.data_revision.load(Ordering::Relaxed),
         || read(store, dsp),
     )
 }
