@@ -170,6 +170,40 @@ test('an editor with changes asks before it is left, by its own Back or the brow
   await expect(page.getByText('Everyone scheduled tomorrow and backups')).toBeVisible();
 });
 
+test('an editor left while it saves waits for the save, and goes where it was sent', async ({
+  page,
+}) => {
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Automations', exact: true }).click();
+  await page.getByRole('button', { name: 'Shift reminder', exact: true }).click();
+  await page.getByRole('button', { name: /^Schedule/ }).click();
+  await page.getByRole('checkbox', { name: 'Include backups' }).check();
+  await page.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('button', { name: 'Review', exact: true }).click();
+
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route('**/api/dsp/automations/*/save', async (route) => {
+    await held;
+    await route.continue();
+  });
+  const saving = page.waitForRequest('**/api/dsp/automations/*/save');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await saving;
+  // Its History, in place of the list a save ends on.
+  const history = page.getByRole('tab', { name: 'History' });
+  await history.click();
+  await expect(history).toHaveAttribute('aria-selected', 'false');
+  await expect(page.getByRole('dialog', { name: 'Save changes?' })).toHaveCount(0);
+  answer();
+  await expect(history).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page.getByText('Everyone scheduled tomorrow and backups')).toBeVisible();
+});
+
 test('the list opens on what was asked for ahead, without asking again', async ({ page }) => {
   await login(page);
   let asked = 0;

@@ -4,7 +4,8 @@ import { messageOf } from '../lib/errors.js';
 
 /**
  * A mutation with its busy and error state. Failures show at the top of the page
- * unless `inline`, where the caller renders `error` itself; `success` is toasted.
+ * unless `inline`, where the caller renders `error` itself until the next run or `clear`;
+ * `success` is toasted.
  */
 export function useAction<A extends unknown[]>(
   work: (...args: A) => Promise<unknown>,
@@ -32,5 +33,5 @@ export function useAction<A extends unknown[]>(
       setBusy(false);
     }
   }
-  return { run, busy, error };
+  return { run, busy, error, clear: () => setError('') };
 }

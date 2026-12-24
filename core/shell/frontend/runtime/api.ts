@@ -130,13 +130,20 @@ export const wordedApi =
       throw worded ? new ApiError(error.code, worded, error.status, error.requestId) : error;
     }
   };
-/** A request refused until the person confirms it's them goes through once they have. */
+/**
+ * A request refused until the person confirms it's them goes through once they have, only in the
+ * session and the DSP it was made in: it reaches neither another member's account nor a DSP opened
+ * meanwhile.
+ */
 export async function api<T>(
   url: string,
   body?: unknown,
   signal?: AbortSignal,
   priority: 'auto' | 'high' | 'low' = 'auto',
 ): Promise<T> {
+  const session = csrf;
+  const from = viewing(view);
+  const stillThere = () => session === csrf && from === viewing(view);
   try {
     return await request<T>(url, body, signal, priority);
   } catch (error) {
@@ -144,7 +151,9 @@ export async function api<T>(
       error instanceof ApiError &&
       asksVerification(error.code) &&
       !verifyingRequests.has(url) &&
-      (await verification())
+      stillThere() &&
+      (await verification()) &&
+      stillThere()
     )
       return request<T>(url, body, signal, priority);
     throw error;
