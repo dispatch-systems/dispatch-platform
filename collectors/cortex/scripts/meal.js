@@ -2,8 +2,9 @@
 // references, stop/task IDs, addresses, cookies or tokens leave the page; of the stops,
 // only the places in the route of the two that bound each meal. Runs in the application's world
 // because React's props are not visible from an isolated JavaScript world. `rules` is
-// meal_rules.js. `input.kind` asks for the list's routes, a route's evidence, or only
-// whether the page shows the scope's station, day and provider (`scope`).
+// meal_rules.js. `input.kind` asks for a route's evidence (`detail`), only whether the page
+// shows the scope's station, day and provider (`scope`), or the list's routes (`list`),
+// which the tests hold the hook's list to.
 (input, rules) => {
   const { fail, token, routeMeals, detail } = rules;
   const scope = input.scope;

@@ -19,12 +19,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Navigation {
-    /// Each itinerary's own page is loaded.
-    Reload,
-    /// The list is loaded once per tab and the application moves between itineraries.
-    InApp,
     /// The list's application signs every read, which is downloaded; what that does not
-    /// read is read as `InApp` does.
+    /// read is read by moving the application between itineraries.
     Signed,
     /// Every read is signed here, with no page; a day that does not read whole is read as
     /// `Signed` reads it.
@@ -38,12 +34,6 @@ pub(crate) struct Method {
     pub navigation: Navigation,
     /// Tabs reading itineraries at once.
     pub tabs: usize,
-    /// Extra tabs each get a window of their own rather than a background tab. A
-    /// withheld response needs no window: nothing is rendered.
-    pub windows: bool,
-    /// A captured response is failed for the page, which then never parses or renders
-    /// it.
-    pub withhold: bool,
     /// Reads the application signs downloaded at once.
     pub downloads: usize,
 }
@@ -52,22 +42,7 @@ impl Default for Method {
         Self {
             navigation: Navigation::Native,
             tabs: 3,
-            windows: false,
-            withhold: true,
             downloads: 4,
-        }
-    }
-}
-impl Method {
-    /// How days were read before in-app moves: a page load per itinerary, two windows.
-    #[cfg(feature = "operator-probes")]
-    pub(crate) fn reload() -> Self {
-        Self {
-            navigation: Navigation::Reload,
-            tabs: 2,
-            windows: true,
-            withhold: false,
-            ..Self::default()
         }
     }
 }
