@@ -37,7 +37,7 @@ async fn run(state: Arc<State>, job: JobRow, owner: String) {
             Ok(true) => return,
             Ok(false) => {}
             // Finding no browser free is no failure of the job's: its lease ends, and it is
-            // recovered to the queue as any left unfinished.
+            // recovered as any left unfinished, to the queue while it has attempts left.
             Err(error) => return super::scheduler::failed("job_defer_failed", &error),
         }
     }
