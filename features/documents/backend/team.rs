@@ -126,14 +126,21 @@ async fn sync_held(state: &Arc<State>, owner: &Grant) -> Result<Vec<Share>> {
     Ok(shares)
 }
 
-/// The folder's share with the Google account `email`.
-fn share_at<'a>(shares: &'a [Share], email: &str) -> Option<&'a Share> {
-    shares.iter().find(|share| {
+/// The folder's share with the Google account `target`: the one Drive lists at that address, or
+/// else the one `person` is noted with there, as Drive may list it without its address.
+fn share_at<'a>(shares: &'a [Share], target: &str, person: Option<&Person>) -> Option<&'a Share> {
+    let listed = shares.iter().find(|share| {
         share.kind == "user"
             && share
                 .email_address
                 .as_deref()
-                .is_some_and(|other| other.eq_ignore_ascii_case(email))
+                .is_some_and(|other| other.eq_ignore_ascii_case(target))
+    });
+    listed.or_else(|| {
+        let (email, id) = person?.shared.as_ref()?;
+        shares
+            .iter()
+            .find(|share| share.id == *id && email.eq_ignore_ascii_case(target))
     })
 }
 
@@ -154,7 +161,10 @@ async fn share_folder(
 ) -> Result<()> {
     let kept: BTreeSet<String> = wanted
         .iter()
-        .filter_map(|member| share_at(shares, member.target(known(people, &member.user))))
+        .filter_map(|member| {
+            let person = known(people, &member.user);
+            share_at(shares, member.target(person), person)
+        })
         .map(|share| share.id.clone())
         .collect();
     let unused: BTreeSet<String> = people
@@ -209,7 +219,8 @@ async fn share_folder(
 /// Notes in `person` the share they have at `target`, among `shares`, and none at an address
 /// they moved on from. Answers whether they have one.
 fn note(person: &mut Person, target: &str, shares: &[Share]) -> bool {
-    person.shared = share_at(shares, target).map(|share| (target.to_owned(), share.id.clone()));
+    person.shared =
+        share_at(shares, target, Some(person)).map(|share| (target.to_owned(), share.id.clone()));
     if person.shared.is_some() {
         person.sharing = Sharing::Shared;
     }

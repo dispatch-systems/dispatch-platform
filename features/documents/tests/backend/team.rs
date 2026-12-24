@@ -154,6 +154,11 @@ fn shared_with(account: &str, id: &str) -> Vec<String> {
     emails.sort();
     emails
 }
+/// Drive's IDs of the shares of `account`'s file or folder `id`, the account's own among them.
+fn shares_of(account: &str, id: &str) -> Vec<String> {
+    let shares = drive::fixture::fixture(account, |drive| Ok(drive.shares(id))).unwrap();
+    shares.into_iter().map(|share| share.id).collect()
+}
 /// Has `then` happen once Google next shares `id` or takes a share of it back: before
 /// Dispatch asks Google for anything more, or with `inside`, while its next request to Google
 /// waits to be let through.
@@ -364,17 +369,13 @@ async fn two_members_who_swap_accounts_keep_both_shares() {
     let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
     let blake = join(&state, &dsp, "Blake", "blake@example.test").await;
     let folder = folder(&state, &dsp).await;
-    let shares = || -> Vec<String> {
-        let shares = drive::fixture::fixture(&account, |drive| Ok(drive.shares(&folder))).unwrap();
-        shares.into_iter().map(|share| share.id).collect()
-    };
     sync(&state, &dsp).await.unwrap();
-    let before = shares();
+    let before = shares_of(&account, &folder);
     assert_eq!(before.len(), 3);
     linking(&state, &dsp, &avery, "blake@example.test")();
     linking(&state, &dsp, &blake, "avery@example.test")();
     sync(&state, &dsp).await.unwrap();
-    assert_eq!(shares(), before);
+    assert_eq!(shares_of(&account, &folder), before);
     let at = dsp.clone();
     assert!(!state.read(move |db| stale(db, &at)).await.unwrap());
 }
@@ -426,6 +427,30 @@ async fn a_share_listed_at_another_address_stays_for_the_member_who_uses_it() {
     leaves_documents(&state, &dsp, &avery).await;
     sync(&state, &dsp).await.unwrap();
     assert_eq!(shared_with(&account, &folder), ["avery@example.test"]);
+}
+
+// Drive may list a share without its address. It's still the one a member was noted with at the
+// address they use, and stays when another who used it leaves.
+#[tokio::test]
+async fn a_share_listed_without_its_address_stays_for_the_member_noted_with_it() {
+    let (_root, state, dsp) = platform();
+    let account = own_account();
+    crate::backend::support::connect_as(&state, &dsp, &account).await;
+    let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
+    join(&state, &dsp, "Blake", "blake@example.test").await;
+    let folder = folder(&state, &dsp).await;
+    linking(&state, &dsp, &avery, "blake@example.test")();
+    sync(&state, &dsp).await.unwrap();
+    let before = shares_of(&account, &folder);
+    assert_eq!(before.len(), 2);
+    drive::fixture::fixture(&account, |drive| {
+        drive.hide_addresses(&folder);
+        Ok(())
+    })
+    .unwrap();
+    leaves_documents(&state, &dsp, &avery).await;
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shares_of(&account, &folder), before);
 }
 
 // A member who links their account while the folder is being shared at their Dispatch email

@@ -73,6 +73,13 @@ impl Drive {
         shares.extend(self.shares.get(id).cloned().unwrap_or_default());
         shares
     }
+    /// Has everyone `id` is shared with listed without their address, as Drive may.
+    #[cfg(test)]
+    pub(in crate::backend) fn hide_addresses(&mut self, id: &str) {
+        for share in self.shares.get_mut(id).into_iter().flatten() {
+            share.email_address = None;
+        }
+    }
     pub(super) fn share(
         &mut self,
         id: &str,
