@@ -140,20 +140,6 @@ impl Default for MealMethod {
         }
     }
 }
-impl MealMethod {
-    /// How meals were read before the hook: a rendered page per route, two windows.
-    #[cfg(all(test, feature = "operator-probes"))]
-    pub(crate) fn rendered() -> Self {
-        Self {
-            tabs: 2,
-            in_flight: 1,
-            windows: true,
-            hook: false,
-            ask: false,
-            native: false,
-        }
-    }
-}
 /// What a collection is told as it reads and where it tells of it: the job's metrics, the
 /// live view of what it finds, and the job's authority, asked again after a wait with no page.
 #[derive(Clone, Copy)]
