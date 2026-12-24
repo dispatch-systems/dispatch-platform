@@ -2,10 +2,13 @@
 //! DSP keeps its files (the `files` contract): how a try begins, and what it came to. When it's
 //! tried again is `work`'s.
 use super::{bot::Bot, work};
-use dispatch_core::{Error, Result, State};
+use dispatch_core::{Code, Error, Result, State};
 use dispatch_documents_contract::{self as files, Files};
 use serde_json::{Value, json};
 use std::sync::Arc;
+
+/// What Slack answers of a file no longer there.
+const GONE: Code = Code::new("slack_file_gone");
 
 /// What a try came to: `Done` is what's kept of one that succeeded, and `Status` how the
 /// integration lists one it left.
@@ -73,7 +76,7 @@ pub async fn ready_files(
 /// What Slack says of the file `file` now (`files.info`): none once it's gone from Slack.
 pub async fn file_info(bot: &Bot, file: &str) -> Result<Option<Value>> {
     match bot.call("files.info", &json!({"file": file})).await {
-        Err(error) if error.code == "slack_file_gone" => Ok(None),
+        Err(error) if error.is(GONE) => Ok(None),
         answer => answer.map(Some),
     }
 }
