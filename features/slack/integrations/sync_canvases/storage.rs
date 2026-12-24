@@ -3,6 +3,7 @@
 //! and how syncing it goes; its linked channels are `channel_links`'. Only this module runs SQL
 //! on its tables; a workspace's rows go with it, as removing a workspace clears every table Slack declares by its `team_id`.
 use super::ID;
+use crate::backend::keeping;
 use dispatch_core::{
     Result,
     db::{FromRow, Row, Store},
@@ -104,25 +105,16 @@ impl FromRow for Canvas {
 }
 
 /// What trying to sync a canvas came to.
+pub type Outcome = keeping::Outcome<Synced, Status>;
+
+/// A canvas synced into the document `doc`, which opens at `link`, from the canvas titled
+/// `title` as it was edited at `edit`, in milliseconds.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Outcome {
-    /// Synced into the document `doc`, which opens at `link`, from the canvas titled `title` as
-    /// it was edited at `edit`, in milliseconds.
-    Synced {
-        doc: String,
-        link: String,
-        title: String,
-        edit: i64,
-    },
-    /// Left as it is, for `reason`.
-    Left { status: Status, reason: String },
-    /// Tried again at `at`, in milliseconds, for `reason`; `counted` when it's a failure, which
-    /// counts towards giving up.
-    Later {
-        reason: String,
-        at: i64,
-        counted: bool,
-    },
+pub struct Synced {
+    pub doc: String,
+    pub link: String,
+    pub title: String,
+    pub edit: i64,
 }
 
 /// The canvases chosen, noticed, synced and listed, in each DSP's database.
@@ -342,12 +334,12 @@ impl CanvasStore for Store {
     ) -> Result<()> {
         let db = self.dsp(dsp)?;
         match outcome {
-            Outcome::Synced {
+            Outcome::Done(Synced {
                 doc,
                 link,
                 title,
                 edit,
-            } => db.exec(
+            }) => db.exec(
                 "UPDATE slack_canvases SET status=CASE WHEN coalesce(heard_at,0)>claimed_at \
                  THEN 'waiting' ELSE 'synced' END,reason=NULL,attempts=0,doc_id=?,doc_link=?,\
                  title=?,written_edit=?,edited_at=max(coalesce(edited_at,0),?),synced_at=?,\

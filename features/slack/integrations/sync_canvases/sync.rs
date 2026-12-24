@@ -5,18 +5,17 @@
 //! workspace's admin hasn't approved reading files. A failure is tried again, later each time.
 use super::{
     page::{self, Picture},
-    storage::{Canvas, Outcome, Status},
+    storage::{Canvas, Outcome, Status, Synced},
 };
 use crate::backend::{
     author,
     bot::Bot,
+    keeping,
     slack::{Bytestream, text},
-    work,
 };
 use dispatch_core::{Error, Result, State};
-use dispatch_documents_contract::{self as files, Author, Page};
+use dispatch_documents_contract::{Author, Page};
 use futures_util::TryStreamExt;
-use serde_json::json;
 use std::{collections::BTreeMap, sync::Arc};
 
 /// Where a canvas came from, as where it's kept says.
@@ -53,22 +52,13 @@ pub(super) async fn one(state: &Arc<State>, dsp: &str, canvas: &Canvas, folder: 
 }
 
 async fn attempt(state: &Arc<State>, dsp: &str, canvas: &Canvas, folder: &str) -> Result<Outcome> {
-    let at = dsp.to_owned();
-    let Some(files) = state.read(move |db| files::for_dsp(db, &at)).await? else {
-        return Ok(wait("slack_files_unavailable"));
+    let files = match keeping::ready_files(state, dsp).await? {
+        Ok(files) => files,
+        Err(why) => return Ok(Outcome::wait(&why)),
     };
-    if let Some(why) = files.unready(state, dsp).await? {
-        return Ok(wait(&why));
-    }
     let bot = Bot::new(state, dsp, &canvas.team);
-    let info = match bot
-        .call("files.info", &json!({"file": canvas.canvas}))
-        .await
-    {
-        Err(error) if error.code == "slack_file_gone" => {
-            return Ok(left(Status::Gone, "slack_file_gone"));
-        }
-        answer => answer?,
+    let Some(info) = keeping::file_info(&bot, &canvas.canvas).await? else {
+        return Ok(Outcome::left(Status::Gone, "slack_file_gone"));
     };
     let file = &info["file"];
     // Slack keeps when it was last edited to the second.
@@ -77,7 +67,7 @@ async fn attempt(state: &Arc<State>, dsp: &str, canvas: &Canvas, folder: &str) -
         .or_else(|| text(&file["name"]))
         .unwrap_or_else(|| "Canvas".to_owned());
     let Some(url) = file["url_private_download"].as_str() else {
-        return Ok(left(Status::Gone, "slack_file_gone"));
+        return Ok(Outcome::left(Status::Gone, "slack_file_gone"));
     };
     let html = read(bot.download(url, "text/html").await?, CANVAS_LIMIT).await?;
     let source = String::from_utf8_lossy(&html).into_owned();
@@ -137,10 +127,10 @@ async fn attempt(state: &Arc<State>, dsp: &str, canvas: &Canvas, folder: &str) -
 fn written(answer: Result<Outcome>) -> Result<Outcome> {
     match answer {
         Err(error) if error.code == "files_folder_not_found" => {
-            Ok(left(Status::Failed, "slack_canvas_folder_gone"))
+            Ok(Outcome::left(Status::Failed, "slack_canvas_folder_gone"))
         }
         Err(error) if error.code == "upload_too_large" => {
-            Ok(left(Status::Failed, "upload_too_large"))
+            Ok(Outcome::left(Status::Failed, "upload_too_large"))
         }
         answer => answer,
     }
@@ -150,9 +140,8 @@ fn written(answer: Result<Outcome>) -> Result<Outcome> {
 /// `room` bytes and is of a kind a document shows, or else Slack's largest preview of it; none
 /// for one Slack no longer has, or has no picture of. One that doesn't fit is too large.
 async fn picture(bot: &Bot, id: &str, room: usize) -> Result<Option<Picture>> {
-    let info = match bot.call("files.info", &json!({"file": id})).await {
-        Err(error) if error.code == "slack_file_gone" => return Ok(None),
-        answer => answer?,
+    let Some(info) = keeping::file_info(bot, id).await? else {
+        return Ok(None);
     };
     let file = &info["file"];
     let mime = file["mimetype"].as_str().unwrap_or("");
@@ -212,41 +201,19 @@ async fn read(bytes: Bytestream, limit: usize) -> Result<Vec<u8>> {
 }
 
 fn synced(id: String, link: String, title: String, edit: i64) -> Outcome {
-    Outcome::Synced {
+    Outcome::Done(Synced {
         doc: id,
         link,
         title,
         edit,
-    }
+    })
 }
-/// Waits a while, uncounted, for `reason`.
-fn wait(reason: &str) -> Outcome {
-    Outcome::Later {
-        reason: reason.to_owned(),
-        at: work::waited(),
-        counted: false,
-    }
-}
-fn left(status: Status, reason: &str) -> Outcome {
-    Outcome::Left {
-        status,
-        reason: reason.to_owned(),
-    }
-}
-/// What `error` makes of trying `canvas`: it waits uncounted for an approval or the workspace
-/// to work again, or for the DSP disabled meanwhile to be enabled, is tried again later each
-/// time, or is given up until it's edited again, as one too large is at once.
+/// What `error` makes of trying `canvas`, given up until it's edited again: at once for one
+/// too large.
 fn failure(canvas: &Canvas, error: &Error) -> Outcome {
     // Not a code `work::again` waits on, so it's given up first.
     if error.code == "upload_too_large" {
-        return left(Status::Failed, &error.code);
+        return Outcome::left(Status::Failed, &error.code);
     }
-    match work::again(error, canvas.attempts) {
-        Some((at, counted)) => Outcome::Later {
-            reason: error.code.clone(),
-            at,
-            counted,
-        },
-        None => left(Status::Failed, &error.code),
-    }
+    Outcome::failure(error, canvas.attempts, Status::Failed)
 }

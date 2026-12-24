@@ -7,10 +7,9 @@ use super::{
     LINKING,
     storage::{Described, Import, ImportStore, Outcome, Status},
 };
-use crate::backend::{author, bot::Bot, channel_links::storage::LinkStore, slack::text, work};
-use dispatch_core::{Error, Result, State, server::http::upload::Upload};
-use dispatch_documents_contract::{self as files, Incoming};
-use serde_json::json;
+use crate::backend::{author, bot::Bot, channel_links::storage::LinkStore, keeping, slack::text};
+use dispatch_core::{Result, State, server::http::upload::Upload};
+use dispatch_documents_contract::Incoming;
 use std::sync::Arc;
 
 /// Where a file came from, as where it's saved says.
@@ -20,35 +19,29 @@ const FROM: &str = "Slack";
 pub(super) async fn one(state: &Arc<State>, dsp: &str, import: &Import) -> Outcome {
     match attempt(state, dsp, import).await {
         Ok(outcome) => outcome,
-        Err(error) => failure(import, &error),
+        Err(error) => Outcome::failure(&error, import.attempts, Status::Failed),
     }
 }
 
 async fn attempt(state: &Arc<State>, dsp: &str, import: &Import) -> Result<Outcome> {
-    let at = dsp.to_owned();
-    let Some(files) = state.read(move |db| files::for_dsp(db, &at)).await? else {
-        return Ok(wait("slack_files_unavailable"));
+    let files = match keeping::ready_files(state, dsp).await? {
+        Ok(files) => files,
+        Err(why) => return Ok(Outcome::wait(&why)),
     };
-    if let Some(why) = files.unready(state, dsp).await? {
-        return Ok(wait(&why));
-    }
     let (at, team, channel) = (dsp.to_owned(), import.team.clone(), import.channel.clone());
     let link = state
         .read(move |db| db.slack_channel_link(&at, &LINKING, &team, &channel))
         .await?;
     let Some(link) = link else {
-        return Ok(left(Status::Skipped, "slack_import_unlinked"));
+        return Ok(Outcome::left(Status::Skipped, "slack_import_unlinked"));
     };
     let bot = Bot::new(state, dsp, &import.team);
-    let info = match bot.call("files.info", &json!({"file": import.file})).await {
-        Err(error) if error.code == "slack_file_gone" => {
-            return Ok(left(Status::Gone, "slack_file_gone"));
-        }
-        answer => answer?,
+    let Some(info) = keeping::file_info(&bot, &import.file).await? else {
+        return Ok(Outcome::left(Status::Gone, "slack_file_gone"));
     };
     let file = &info["file"];
     if file["mode"] != "hosted" {
-        return Ok(left(Status::Skipped, "slack_file_not_hosted"));
+        return Ok(Outcome::left(Status::Skipped, "slack_file_not_hosted"));
     }
     let (by, shown) = author::of(&bot, file["user"].as_str()).await?;
     let described = Described {
@@ -69,10 +62,10 @@ async fn attempt(state: &Arc<State>, dsp: &str, import: &Import) -> Result<Outco
         .await?;
     let size = u64::try_from(described.size).unwrap_or(0);
     if size > files.largest() {
-        return Ok(left(Status::TooLarge, "upload_too_large"));
+        return Ok(Outcome::left(Status::TooLarge, "upload_too_large"));
     }
     let Some(url) = file["url_private_download"].as_str() else {
-        return Ok(left(Status::Skipped, "slack_file_not_hosted"));
+        return Ok(Outcome::left(Status::Skipped, "slack_file_not_hosted"));
     };
     let bytes = bot.download(url, &described.mime).await?;
     let incoming = Incoming {
@@ -83,41 +76,10 @@ async fn attempt(state: &Arc<State>, dsp: &str, import: &Import) -> Result<Outco
         from: FROM,
     };
     match files.save(state, dsp, &link.folder, incoming).await {
-        Ok(saved) => Ok(Outcome::Saved {
-            id: saved.id,
-            link: saved.link,
-        }),
+        Ok(saved) => Ok(Outcome::Done(saved)),
         Err(error) if error.code == "files_folder_not_found" => {
-            Ok(left(Status::Failed, "slack_import_folder_gone"))
+            Ok(Outcome::left(Status::Failed, "slack_import_folder_gone"))
         }
         Err(error) => Err(error),
-    }
-}
-
-/// Waits a while, uncounted, for `reason`.
-fn wait(reason: &str) -> Outcome {
-    Outcome::Later {
-        reason: reason.to_owned(),
-        at: work::waited(),
-        counted: false,
-    }
-}
-fn left(status: Status, reason: &str) -> Outcome {
-    Outcome::Left {
-        status,
-        reason: reason.to_owned(),
-    }
-}
-/// What `error` makes of trying `import`: it waits uncounted for an approval or the workspace
-/// to work again, or for the DSP disabled meanwhile to be enabled, is tried again later each
-/// time, or is given up.
-fn failure(import: &Import, error: &Error) -> Outcome {
-    match work::again(error, import.attempts) {
-        Some((at, counted)) => Outcome::Later {
-            reason: error.code.clone(),
-            at,
-            counted,
-        },
-        None => left(Status::Failed, &error.code),
     }
 }
