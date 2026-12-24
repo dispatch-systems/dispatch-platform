@@ -1,73 +1,27 @@
 import { useState } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { phoneText } from '../../../core/shell/frontend/lib/format.js';
 import { PersonAvatar } from '../../../core/shell/frontend/runtime/PersonAvatar.js';
 import { useSaveChanges } from '../../../core/shell/frontend/runtime/useSaveChanges.js';
 import { Modal, SearchInput } from '../../../core/shell/frontend/ui/index.js';
-import type {
-  AutomationsOverview,
-  Destination,
-  Options,
-  Preview,
-  PreviewPerson,
-} from '../api/index.js';
-import { reasons } from './format.js';
-import { Delivery, ready, result } from './Delivery.js';
+import type { AutomationsOverview, Destination, Options, Preview } from '../api/index.js';
+import { reachText } from './format.js';
+import { Delivery } from './Delivery.js';
+import type { Rows } from './recipients.js';
 import { Roster, MessagePreview } from './Roster.js';
 
-export function recipients(
-  people: PreviewPerson[],
-  options: Options,
-  overview: AutomationsOverview,
-) {
-  const custom = new Map(options.overrides.map((o) => [o.code, o.delivery]));
-  return people.map((person, index) => {
-    const override = person.code ? custom.get(person.code) : undefined;
-    const d = override ?? options.delivery;
-    const status = result(d, person, overview);
-    const phone = overview.phones.find((p) => p.id === d.phone);
-    const offline = status.startsWith('SMS') && phone?.online === false;
-    const team = overview.workspaces.find((t) => t.id === d.team);
-    const slack = status === 'Slack';
-    const channel: 'slack' | 'fallback' | 'sms' = slack
-      ? 'slack'
-      : status === 'SMS fallback'
-        ? 'fallback'
-        : 'sms';
-    const account = person.accounts.find(
-      (a) => a.team === d.team && (!d.account || d.account === a.id),
-    );
-    const number = person.numbers.find((n) => !d.number || d.number === n.id);
-    const destination = slack ? account?.label : number?.label;
-    const sender = slack
-      ? d.sender.trim() + ' · ' + team?.name
-      : phone && phone.name + ' · ' + phoneText(phone.number);
-    return {
-      person,
-      id: person.code ?? String(index),
-      custom: !!override,
-      d,
-      status,
-      offline,
-      destination,
-      channel,
-      source: slack ? team?.name : phone?.number,
-      mayTest: slack ? overview.mayChat : phone?.mayText,
-      sender,
-    };
-  });
+/** The schedule as read for the draft, and whom it reaches. */
+export interface Reading {
+  preview?: Preview;
+  error: string;
+  retry: () => void;
+  rows: Rows;
 }
-type Rows = ReturnType<typeof recipients>;
 
 export function ScheduleState({
   preview,
   error,
   retry,
-}: {
-  preview?: Preview;
-  error: string;
-  retry: () => void;
-}) {
+}: Pick<Reading, 'preview' | 'error' | 'retry'>) {
   if (error)
     return (
       <div className="automations-between">
@@ -83,12 +37,20 @@ export function ScheduleState({
   return null;
 }
 
-export function Review({ options, text }: { options: Options; text: string }) {
+/** The message to a made-up person, while there is nobody to show it to. */
+export function Example({
+  options,
+  reading: { preview, rows },
+}: {
+  options: Options;
+  reading: Reading;
+}) {
+  if (!preview || (!preview.incomplete && rows.length)) return null;
   return (
     <div className="automations-thread">
       <p>Example</p>
       <MessagePreview
-        text={text}
+        text={preview.example}
         slack={options.delivery.method !== 'sms'}
         sender={options.delivery.sender}
       />
@@ -96,38 +58,45 @@ export function Review({ options, text }: { options: Options; text: string }) {
   );
 }
 
+/** Whom the draft reaches, or why that can't be shown. */
 export function RecipientList({
-  rows,
-  preview,
-  expanded,
+  reading,
+  expanded = false,
   inspect,
   show,
 }: {
-  rows: Rows;
-  preview: Preview;
-  expanded: boolean;
+  reading: Reading;
+  expanded?: boolean;
+  /** Opens someone's own test, where one can be sent now. */
   inspect?: (code: string) => void;
   show?: () => void;
 }) {
-  const people = rows.map(({ person, status, sender, destination, offline, channel }) => ({
+  const { preview, rows } = reading;
+  const people = rows.map(({ person, channel, skipped, sender, destination, offline }) => ({
     code: person.code,
     name: person.name,
     body: person.text,
-    channel,
+    // A skipped message reads as a text.
+    channel: channel ?? 'sms',
     sender: sender ?? '',
     destination: destination ?? '',
     offline,
-    skipped: ready(status) ? null : status,
+    skipped,
   }));
   return (
-    <Roster
-      inspect={inspect}
-      people={people}
-      day={preview.day}
-      end={preview.end}
-      expanded={expanded}
-      show={show}
-    />
+    <>
+      <ScheduleState {...reading} />
+      {preview?.read && !preview.incomplete && people.length > 0 && (
+        <Roster
+          inspect={preview.canTest ? inspect : undefined}
+          people={people}
+          day={preview.day}
+          end={preview.end}
+          expanded={expanded}
+          show={show}
+        />
+      )}
+    </>
   );
 }
 
@@ -178,7 +147,7 @@ export function Drivers({
       )}
       {visible.length > 0 ? (
         <div className="automations-list automations-drivers">
-          {visible.map(({ person, id, status, custom, offline, d }) => (
+          {visible.map(({ person, id, custom, offline, d, ...reached }) => (
             <button
               key={id}
               disabled={!person.code}
@@ -199,8 +168,8 @@ export function Drivers({
                   {custom ? ' · Custom' : ''}
                 </small>
               </span>
-              <small className={offline || !ready(status) ? 'amiss' : ''}>
-                {reasons[status] ?? status}
+              <small className={offline || reached.skipped ? 'amiss' : ''}>
+                {reachText(reached)}
                 {offline ? ' · Offline' : ''}
               </small>
               {person.code && <ChevronRight size={17} />}

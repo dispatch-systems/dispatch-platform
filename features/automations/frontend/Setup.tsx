@@ -1,7 +1,7 @@
 import { CalendarClock, ChevronRight, MessageSquare, Send, Users } from 'lucide-react';
-import type { AutomationInput, AutomationsOverview, Preview } from '../api/index.js';
-import { weekdays } from './Delivery.js';
-import { clockTime, sendTimes } from './format.js';
+import type { AutomationsOverview, Preview } from '../api/index.js';
+import { inputOf, type Draft } from './draft.js';
+import { clockTime, weekdays } from './format.js';
 
 export const steps = ['Schedule', 'Delivery', 'Message', 'Review'] as const;
 export type Step = (typeof steps)[number];
@@ -25,19 +25,19 @@ export function Progress({ step, go }: { step: Page; go: (page: Page) => void })
 }
 
 export function Summary({
-  value,
+  draft,
   overview,
   preview,
   weekly,
   go,
 }: {
-  value: AutomationInput;
+  draft: Draft;
   overview: AutomationsOverview;
   preview?: Preview;
   weekly: boolean;
   go: (page: Page) => void;
 }) {
-  const { options, sendAt, backups, message } = value;
+  const { options, sendAt, backups, message } = inputOf(draft);
   const d = options.delivery;
   const phone = overview.phones.find((p) => p.id === d.phone);
   const workspace = overview.workspaces.find((t) => t.id === d.team);
@@ -89,69 +89,5 @@ export function Summary({
         </button>
       ))}
     </div>
-  );
-}
-
-interface ScheduleProps {
-  weekly: boolean;
-  initial: string;
-  value: AutomationInput;
-  setTime: (time: string) => void;
-  setDay: (day: number) => void;
-  setBackups: (on: boolean) => void;
-}
-export function Schedule({ weekly, initial, value, setTime, setDay, setBackups }: ScheduleProps) {
-  return (
-    <>
-      <div className="automations-method">
-        <button aria-pressed={!!value.sendAt} onClick={() => setTime(initial)}>
-          Scheduled
-        </button>
-        <button aria-pressed={!value.sendAt} onClick={() => setTime('')}>
-          Manual only
-        </button>
-      </div>
-      {value.sendAt && (
-        <div className="automations-time">
-          {weekly ? (
-            <label>
-              Send every
-              <select
-                value={value.options.weekday}
-                onChange={(e) => setDay(Number(e.target.value))}
-              >
-                {weekdays.map((day, i) => (
-                  <option key={day} value={i}>
-                    {day}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-          <label>
-            {weekly ? 'At' : 'Send every day at'}
-            <select
-              aria-label="Time"
-              value={value.sendAt}
-              onChange={(e) => setTime(e.target.value)}
-            >
-              {sendTimes(initial).map((time) => (
-                <option key={time} value={time}>
-                  {clockTime(time)}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      )}
-      <label className="automations-check">
-        <input
-          type="checkbox"
-          checked={value.backups}
-          onChange={(e) => setBackups(e.target.checked)}
-        />
-        Include backups
-      </label>
-    </>
   );
 }

@@ -237,5 +237,14 @@ test('a large manual roster keeps hidden selections and excludes skipped employe
   await expect(detail).toHaveCount(0);
   await click('All 80');
   await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(39);
+
+  // A send refused says so until the roster is reviewed again, which keeps who was chosen.
+  await page.route('**/api/dsp/automations/*/run', (route) =>
+    route.fulfill({ status: 409, json: { error: 'refused', message: 'Not now' } }),
+  );
+  await click('Send to 39 employees');
+  await expect(dialog.getByRole('alert')).toHaveText('Not now');
+  await click('Review again');
+  await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(39);
   await click('Cancel');
 });
