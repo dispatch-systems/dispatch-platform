@@ -164,7 +164,7 @@ export function Editor({
         </>,
       )}
       {!automation && page !== 'Drivers' && <Progress step={page} go={go} />}
-      <div className="automations-stage">
+      <div className="automations-stage" inert={save.busy}>
         {(editing || page === 'Drivers') && <h2>{page}</h2>}
         {summary && (
           <>
@@ -193,7 +193,7 @@ export function Editor({
       </div>
       <div className="automations-footer">
         {summary && (
-          <button className="danger" onClick={() => setDeleting(true)}>
+          <button className="danger" disabled={save.busy} onClick={() => setDeleting(true)}>
             Delete
           </button>
         )}
