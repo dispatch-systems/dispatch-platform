@@ -5,8 +5,8 @@ import type { AddressInfo } from 'node:net';
 // answers only requests signed with them, refuses a function the client has switched off, and
 // pages its lists, saying how many rows there are in all.
 
-/** One punch: when, in seconds since the epoch, and Paycom's two-letter kind. */
-export type ApiPunch = { at: number; type: string };
+/** One punch: what the clock showed (YYYY-MM-DDTHH:MM), and Paycom's two-letter kind. */
+export type ApiPunch = { at: string; type: string };
 export type ApiEmployee = {
   code: string;
   /** On leave, which its directory lists apart from the active. */
@@ -32,27 +32,6 @@ export interface PaycomApi {
   /** The path and query of every request it answered with rows. */
   answered: string[];
   close(): Promise<void>;
-}
-
-/** The time a clock in `zone` shows `clock` (HH:MM) on `date` (YYYY-MM-DD), in seconds since
- * the epoch. */
-export function clockTime(date: string, clock: string, zone: string): number {
-  const wall = Date.parse(`${date}T${clock}:00Z`);
-  const shown = new Intl.DateTimeFormat('en-CA', {
-    timeZone: zone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-    .formatToParts(wall)
-    .reduce<Record<string, string>>((parts, part) => ({ ...parts, [part.type]: part.value }), {});
-  const there = Date.parse(
-    `${shown.year}-${shown.month}-${shown.day}T${shown.hour}:${shown.minute}:00Z`,
-  );
-  return (wall - (there - wall)) / 1000;
 }
 
 const ROOT = '/v4/rest/index.php/api/';
@@ -90,6 +69,11 @@ export async function paycomApi(client: {
       const size = Math.min(Number(url.searchParams.get('pagesize') ?? 25), PAGE);
       const from = (page - 1) * size;
       answered.push(`${path}${url.search}`);
+      // With nothing to list, it answers as if it had failed.
+      if (from >= rows.length) {
+        const errors = ['No Content Found'];
+        return answer(200, { result: false, data: '', errors, errorCount: 1, records: 0 });
+      }
       answer(
         from + size < rows.length ? 206 : 200,
         { result: true, data: rows.slice(from, from + size) },
@@ -130,16 +114,20 @@ export async function paycomApi(client: {
     }
     const from = Number(url.searchParams.get('startdate'));
     const to = Number(url.searchParams.get('enddate'));
+    // Whatever the client's own time zone, it writes its office's offset after the clock.
     list(
       employee.punches
-        .filter((punch) => punch.at >= from && punch.at <= to)
         .map((punch) => ({
-          entrytype: '1',
-          punchtime: String(punch.at),
+          entrytype: 1,
+          punchtime: `${punch.at}:00-06:00`,
           punchtype: punch.type,
           eecode: employee.code,
           isdeleted: 0,
-        })),
+        }))
+        .filter(({ punchtime }) => {
+          const at = Date.parse(punchtime) / 1000;
+          return at >= from && at <= to;
+        }),
     );
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

@@ -32,11 +32,16 @@ punch history (`punches.rs`), a shift's punches kept on the day it began. The sa
 what the pages don't, as `contacts`: the number Paycom says is a cell phone's, and the
 employee's own email address or, without one, their work one. Nothing else in it is read. The
 API offers the punches alone, not the hours Paycom's timecard totals, so a day's hours are the
-time between each in and its out, plus hours entered without a punch. A transfer to another job
-clocks nobody out, so a card leaves it out. A punch of a type not known here is kept with no
-kind, and its day reads as missing a punch, to be reviewed; `paycom.punch_type` logs the type.
-An answer in a shape it can't place fails the read (`paycom_api_unreadable`) rather than
-becoming a wrong card.
+time between each in and its out, plus hours entered without a punch, counted as the timecard
+counts them: by the minute each clock showed, its seconds dropped, and each pair rounded to the
+hundredth of an hour. The timecard adds one thing these hours leave out, the hour California has
+an employer pay for a meal missed or taken late, which nobody worked. Paycom writes a punch's
+time as the clock where the DSP is showed it, followed by the offset of its own office, which is
+passed over. A transfer to another job clocks nobody out, so a card leaves it out. A punch of a
+type not known here is kept with no kind, and its day reads as missing a punch, to be reviewed;
+`paycom.punch_type` logs the type. With nothing to list, Paycom answers as if it had failed, its
+one error `No Content Found`; any other answer in a shape a collection can't place fails the
+read (`paycom_api_unreadable`) rather than becoming a wrong card.
 
 Paycom allows each client ten calls a second and so many a day, for each function; the client
 (`rest::Client`) keeps to eight. A throttled request holds back all of them for as long as
@@ -49,8 +54,8 @@ Paycom's own totals, and its card offers it only outside Production: the
 and Token given to it, and counts how its cards differ from the publication's, printing each
 function's answer by its shape and never a record. For some of the employees it also reads the
 Punch Audit function, which a client switches on for the probe alone, and counts how many cards
-each of the times it gives a punch (`punchtime`, `rnd` and `effective`) makes with the hours
-published. In fixture mode the Token chooses how
+each of the times it gives a punch (`punchtime`, and `effective`, which differs for a client that
+has punches rounded) makes with the hours published. In fixture mode the Token chooses how
 connecting goes (`connection/rest/fixture.rs`):
 `refused-token` is refused and `punch-history-off` finds that function off.
 

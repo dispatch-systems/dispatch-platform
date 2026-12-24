@@ -21,7 +21,7 @@ use dispatch_core::{
     foundation::validate as v,
 };
 use jiff::civil::{Date, Weekday};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::{
     sync::Mutex,
@@ -141,11 +141,21 @@ pub(crate) fn unreadable() -> Error {
     raise(codes::API_UNREADABLE, 502)
 }
 
-/// The rows of an answer: a list, or one under `data`, or a single record.
+/// The one error an answer gives when there is nothing to list, as if it had failed.
+const NOTHING: &str = "No Content Found";
+
+/// The rows of an answer: a list, or one under `data`, or a single record. An answer that says
+/// it failed has none only when all it says is that there is nothing to list.
 pub(crate) fn rows(text: &str) -> Result<Vec<Value>> {
     match serde_json::from_str(text).map_err(|_| unreadable())? {
         Value::Array(rows) => Ok(rows),
         Value::Object(mut answer) => {
+            if answer
+                .get("errors")
+                .is_some_and(|errors| *errors == json!([NOTHING]))
+            {
+                return Ok(Vec::new());
+            }
             ensure(
                 answer.get("result") != Some(&Value::Bool(false)),
                 codes::API_UNREADABLE.as_str(),
