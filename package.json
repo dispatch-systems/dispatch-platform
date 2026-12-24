@@ -31,7 +31,6 @@
     "test:app": "tsx tooling/testing/owner-tests.ts app",
     "predev": "tooling/cli/dispatchdev build",
     "pretest": "tooling/cli/dispatchdev build",
-    "agents:signin": "tsx tooling/agent-evals/signin.ts",
     "mail:types": "node services/cloudflare-mail/generate-types.mjs",
     "check:privacy": "python3 tooling/security/scan.py",
     "mail:configure": "tsx tooling/mail/mail-config.ts"
