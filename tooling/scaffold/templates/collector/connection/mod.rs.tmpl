@@ -4,7 +4,7 @@ use crate::collections::{{collection}};
 use dispatch_core::{
     Error, Result,
     collection::browser::{
-        Collected, Driver, Pending, Run,
+        Collected, Command, Driver, Event, Pending, Run,
         attempt::Attempts,
         browseros,
         page::{Page, call},
@@ -60,21 +60,21 @@ impl Session {
         Ok("challenge".into())
     }
     /// The connection's reply for where sign-in stands.
-    fn settle(&mut self, state: &str) -> Result<Value> {
+    fn settle(&mut self, state: &str) -> Result<Event> {
         match state {
             "signed_in" => {
                 self.attempts.succeeded()?;
-                Ok(json!({"type": "ready"}))
+                Ok(Event::Ready)
             }
             "invalid_credentials" => Err(Error::new("invalid_credentials", 409)),
             _ => {
                 self.attempts.failed("manual_verification_required")?;
-                Ok(json!({"type": "challenge"}))
+                Ok(Event::Challenge)
             }
         }
     }
-    async fn sign_in(&mut self, command: &Value) -> Result<Value> {
-        let retry = s(command, "action") == "check" || command["ownerRetry"] == true;
+    /// Signs in with `credentials`: `retry` when the owner asked.
+    async fn sign_in(&mut self, credentials: Value, retry: bool) -> Result<Event> {
         let observe_only = self.attempts.check(retry)?;
         if self.page.id.is_empty() {
             self.page = Page::open(self.browser.clone(), self.origin.clone()).await?;
@@ -83,7 +83,7 @@ impl Session {
         let mut state = self.observe(30).await?;
         if state == "sign_in" && !observe_only {
             self.attempts.submitted()?;
-            let input = json!({"action": "sign_in", "credentials": command["credentials"]});
+            let input = json!({"action": "sign_in", "credentials": credentials});
             self.script(input).await?;
             state = self.observe(30).await?;
         }
@@ -91,17 +91,21 @@ impl Session {
     }
 }
 impl Driver for Session {
-    fn request(&mut self, command: Value) -> Pending<'_, Value> {
+    fn request(&mut self, command: Command) -> Pending<'_, Event> {
         Box::pin(async move {
-            let result = match s(&command, "action") {
-                "start" | "check" => self.sign_in(&command).await,
-                "complete_assistance" => {
+            let result = match command {
+                Command::Start {
+                    credentials,
+                    owner_retry,
+                } => self.sign_in(credentials, owner_retry).await,
+                Command::Check { credentials } => self.sign_in(credentials, true).await,
+                Command::CompleteAssistance => {
                     let state = self.observe(2).await?;
                     self.settle(&state)
                 }
-                "screenshot" => self.page.screenshot().await,
-                "assist" => self.page.assisted(&command["input"]).await,
-                _ => Err(Error::new("verification_expired", 409)),
+                Command::Screenshot => self.page.screenshot().await,
+                Command::Assist { input } => self.page.assisted(&input).await,
+                Command::Verify { .. } => Err(Error::new("verification_expired", 409)),
             };
             if let Err(error) = &result {
                 self.attempts.failed(&error.code)?;

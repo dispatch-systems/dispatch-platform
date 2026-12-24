@@ -19,7 +19,7 @@ use crate::{
     ensure,
 };
 pub(crate) use authority::ProviderAuthority;
-pub use driver::{Collected, Driver, Pending, Run};
+pub use driver::{Collected, Command, Driver, Event, Pending, Run};
 pub use session::Session;
 use std::{
     collections::HashMap,
@@ -371,7 +371,7 @@ impl State {
             })
             .unwrap_or_default();
         for session in ids {
-            let expired = session.challenge() || !session.ready();
+            let expired = !session.ready();
             self.browsers.revoke_current(&session).await;
             if expired {
                 let id = session.dsp.clone();

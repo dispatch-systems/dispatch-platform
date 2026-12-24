@@ -1,8 +1,8 @@
 //! How a session starts: with its collector's own driver, with the session a sign-in saved, or
 //! with a browser that signs in.
 use super::{
-    Closing, Driver, Provider, ProviderAuthority, Session, admit, attempt, browseros, fixture,
-    http::SignedIn,
+    Closing, Command, Driver, Event, Provider, ProviderAuthority, Session, admit, attempt,
+    browseros, fixture, http::SignedIn,
 };
 use crate::{
     Changes, Error, Result, State,
@@ -12,7 +12,7 @@ use crate::{
     foundation::crypto,
     tenancy::api::types::DspStatus,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     path::PathBuf,
     sync::{Arc, atomic::Ordering},
@@ -194,8 +194,9 @@ impl State {
     ) -> Result<()> {
         let result = session
             .request_guarded(
-                json!({"action":"check","credentials":credentials}),
-                &["ready", "challenge"],
+                Command::Check {
+                    credentials: credentials.clone(),
+                },
                 SIGN_IN_SECONDS,
                 self,
                 authority,
@@ -223,7 +224,7 @@ impl State {
         prepared: Prepared,
         authority: &ProviderAuthority,
         retry: bool,
-    ) -> Result<Value> {
+    ) -> Result<Event> {
         let Prepared {
             credentials, start, ..
         } = prepared;
@@ -300,17 +301,13 @@ impl State {
         credentials: &Value,
         authority: &ProviderAuthority,
         retry: bool,
-    ) -> Result<Value> {
-        let command = json!({"action":"start","credentials":credentials,
-            "timezone":session.timezone,"ownerRetry":retry,"fixtureUrl":self.config.fixture_url});
+    ) -> Result<Event> {
+        let command = Command::Start {
+            credentials: credentials.clone(),
+            owner_retry: retry,
+        };
         session
-            .request_guarded(
-                command,
-                &["ready", "challenge"],
-                SIGN_IN_SECONDS,
-                self,
-                authority,
-            )
+            .request_guarded(command, SIGN_IN_SECONDS, self, authority)
             .await
     }
     /// A browser for `session`, started from its profile, and its collector's driver on it.
@@ -440,7 +437,7 @@ impl State {
     pub(crate) async fn browser_result(
         self: &Arc<Self>,
         session: &Arc<Session>,
-        result: &Result<Value>,
+        result: &Result<Event>,
         authority: &ProviderAuthority,
     ) -> Result<()> {
         let dsp = session.dsp.clone();

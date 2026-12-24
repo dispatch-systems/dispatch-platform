@@ -6,7 +6,7 @@ use crate::{
     accounts::Context,
     collection::{
         api::types::Connection,
-        browser::{Provider, ProviderAuthority},
+        browser::{Command, Event, Provider, ProviderAuthority},
     },
     db::Store,
     ensure,
@@ -215,25 +215,27 @@ async fn step(state: Arc<State>, input: Input, access: Dsp, step: Step) -> Resul
         let current = v::text(sent, "sessionId", 36, 36)? == session.id;
         ensure(current, "verification_expired", 409)?;
     }
-    let (command, types, timeout) = match step {
+    let (command, timeout) = match step {
         Step::Verify => {
             v::fields(b, &["code"])?;
             (
-                json!({"action":"verify","code":v::text(b, "code", 1, 128)?}),
-                vec!["ready", "challenge"],
+                Command::Verify {
+                    code: v::text(b, "code", 1, 128)?.into(),
+                },
                 180,
             )
         }
         Step::Screenshot => {
             ensure(session.interactive(), "verification_expired", 409)?;
-            (json!({"action":"screenshot"}), vec!["screenshot"], 10)
+            (Command::Screenshot, 10)
         }
         Step::Assist => {
             ensure(session.interactive(), "verification_expired", 409)?;
             validate_browser_input(&b["input"])?;
             (
-                json!({"action":"assist","input":b["input"]}),
-                vec!["assisted"],
+                Command::Assist {
+                    input: b["input"].clone(),
+                },
                 15,
             )
         }
@@ -241,16 +243,12 @@ async fn step(state: Arc<State>, input: Input, access: Dsp, step: Step) -> Resul
             if session.ready() {
                 return answer(&state, &c, provider).await;
             }
-            (
-                json!({"action":"complete_assistance"}),
-                vec!["ready", "challenge"],
-                180,
-            )
+            (Command::CompleteAssistance, 180)
         }
     };
     let authority = ProviderAuthority::Member(Box::new(c.clone()));
     let result = session
-        .request_guarded(command, &types, timeout, &state, &authority)
+        .request_guarded(command, timeout, &state, &authority)
         .await;
     if [Step::Verify, Step::Submit].contains(&step)
         && let Err(error) = state.browser_result(&session, &result, &authority).await
@@ -264,8 +262,8 @@ async fn step(state: Arc<State>, input: Input, access: Dsp, step: Step) -> Resul
         }
         return Err(error);
     }
-    let value = match result {
-        Ok(value) => value,
+    let event = match result {
+        Ok(event) => event,
         Err(error) => {
             if !error.is_any(crate::Code::RECOVERABLE)
                 && authority
@@ -279,12 +277,13 @@ async fn step(state: Arc<State>, input: Input, access: Dsp, step: Step) -> Resul
         }
     };
     revalidate(&state, &c, access).await?;
-    if step == Step::Screenshot {
-        let shot = json!({"image":value["image"],"sessionId":session.id});
-        return Ok(Reply::json(shot));
-    }
-    if step == Step::Assist {
-        return Ok(Reply::ok());
+    match event {
+        Event::Screenshot { image } => {
+            let shot = json!({"image":image,"sessionId":session.id});
+            return Ok(Reply::json(shot));
+        }
+        Event::Assisted => return Ok(Reply::ok()),
+        Event::Ready | Event::Challenge => (),
     }
     ensure(
         step != Step::Submit || session.ready(),

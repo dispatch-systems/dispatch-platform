@@ -5,15 +5,14 @@
 //! reading with a saved session waits for the next place when it needs a page, until it closes,
 //! and one that lost its authority as a page was needed starts no browser. A job its owner
 //! verified collects again beside no more than the server collects at once.
-use super::*;
+use super::{session::Status, *};
 use crate::{
     collection::{jobs::JOBS_AT_ONCE, metrics::SavedSession, readers::turn::Turn},
-    db::s,
     testing,
 };
 use futures_util::FutureExt;
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicBool, AtomicU8};
+use std::sync::atomic::AtomicBool;
 use tokio::sync::watch;
 
 const READER: &str = "probe.routes";
@@ -48,7 +47,7 @@ pub(super) fn registered(
         observed_pss: std::sync::atomic::AtomicU64::new(0),
         place: Mutex::default(),
         browser_exited: std::sync::atomic::AtomicBool::new(false),
-        status: AtomicU8::new(1),
+        status: Mutex::new(Status::Ready),
         worker: AsyncMutex::new(None),
         commands: Semaphore::new(32),
         cancel,
@@ -158,13 +157,13 @@ async fn a_job_closed_while_it_waits_for_a_browser_waits_no_more() {
 /// A driver whose sign-in asks for a code, and is ready once it is given one.
 struct AsksForACode;
 impl Driver for AsksForACode {
-    fn request(&mut self, command: Value) -> Pending<'_, Value> {
-        let answer = if s(&command, "action") == "start" {
-            "challenge"
+    fn request(&mut self, command: Command) -> Pending<'_, Event> {
+        let answer = if matches!(command, Command::Start { .. }) {
+            Event::Challenge
         } else {
-            "ready"
+            Event::Ready
         };
-        Box::pin(async move { Ok(json!({"type": answer})) })
+        Box::pin(async move { Ok(answer) })
     }
     fn collect<'a>(&'a mut self, _: &'a Run<'a>) -> Pending<'a, Collected> {
         Box::pin(async { Err(Error::new("operation_failed", 500)) })
@@ -188,15 +187,20 @@ async fn a_browser_waiting_on_a_person_or_closed_leaves_its_place_to_another() {
         reader: READER,
         feature: "stand_in",
     };
-    let ask = async |action: &str| {
-        let command = json!({"action": action});
-        let types = ["ready", "challenge"];
-        let asked = session.request_guarded(command, &types, 5, &state, &member);
+    let ask = async |command: Command| {
+        let asked = session.request_guarded(command, 5, &state, &member);
         asked.await.unwrap()
     };
-    ask("start").await;
+    ask(Command::Start {
+        credentials: Value::Null,
+        owner_retry: false,
+    })
+    .await;
     assert_eq!(state.browsers.places(), whole);
-    ask("verify").await;
+    ask(Command::Verify {
+        code: "123456".into(),
+    })
+    .await;
     assert_eq!(state.browsers.places(), whole - 1);
     session.browser_exited();
     assert_eq!(state.browsers.places(), whole);
@@ -221,7 +225,7 @@ async fn a_verified_job_collects_again_once_there_is_room_for_it() {
     let (_root, store) = testing::store();
     let state = State::new(store.config.clone()).unwrap();
     let session = registered(&state, "dsp_verified", None, false);
-    session.status.store(2, Ordering::SeqCst);
+    session.set_status(Status::Challenge);
     job_run(&store, "job_verified");
     let metrics = crate::collection::metrics::Recorder::new(&json!({}));
     let mut verified = Box::pin(session.verified(&state, "job_verified", "worker", &metrics));
@@ -233,7 +237,7 @@ async fn a_verified_job_collects_again_once_there_is_room_for_it() {
         .map(|_| state.browsers.place().unwrap())
         .collect();
     session.hold_place(Some(state.browsers.place().unwrap()));
-    session.status.store(1, Ordering::SeqCst);
+    session.set_status(Status::Ready);
     let running = || {
         let running = "SELECT count(*) FROM jobs WHERE status='running'";
         store.jobs.count(running, []).unwrap()
@@ -259,7 +263,7 @@ async fn a_verified_job_collects_again_once_there_is_room_for_it() {
 /// A driver reading with a saved session whose collection needs a page.
 struct NeedsPage;
 impl Driver for NeedsPage {
-    fn request(&mut self, _: Value) -> Pending<'_, Value> {
+    fn request(&mut self, _: Command) -> Pending<'_, Event> {
         Box::pin(async { Err(Error::new(crate::Code::BrowserRequired.as_str(), 409)) })
     }
     fn collect<'a>(&'a mut self, _: &'a Run<'a>) -> Pending<'a, Collected> {

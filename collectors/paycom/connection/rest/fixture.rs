@@ -7,12 +7,10 @@ use dispatch_core::{
     Error,
     collection::{
         api::types::ConnectionCheck,
-        browser::{Collected, Driver as Drives, Pending, Run, browseros},
+        browser::{Collected, Command, Driver as Drives, Event, Pending, Run, browseros},
     },
-    db::s,
     manifest::Collector,
 };
-use serde_json::{Value, json};
 use std::time::Duration;
 
 /// A Token Paycom refuses, as it does one that is wrong or sent from an address it hasn't
@@ -34,9 +32,9 @@ impl Driver {
     }
 }
 impl Drives for Driver {
-    fn request(&mut self, command: Value) -> Pending<'_, Value> {
+    fn request(&mut self, command: Command) -> Pending<'_, Event> {
         Box::pin(async move {
-            if !["start", "check"].contains(&s(&command, "action")) {
+            if !matches!(command, Command::Start { .. } | Command::Check { .. }) {
                 return Err(Error::new("verification_expired", 409));
             }
             self.checks = Checks::waiting();
@@ -51,7 +49,7 @@ impl Drives for Driver {
                 }
             }
             self.checks.outcome()?;
-            Ok(json!({"type":"ready"}))
+            Ok(Event::Ready)
         })
     }
     fn collect<'a>(&'a mut self, run: &'a Run<'a>) -> Pending<'a, Collected> {

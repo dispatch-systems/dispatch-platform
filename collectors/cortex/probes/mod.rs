@@ -5,7 +5,10 @@
 use crate::{connection::Driver, discovery::Scope};
 use dispatch_core::{
     Error, Result,
-    collection::{browser::browseros, metrics::Recorder},
+    collection::{
+        browser::{Command, Event, browseros},
+        metrics::Recorder,
+    },
     db::{self, s},
     ensure,
 };
@@ -145,10 +148,10 @@ pub async fn measure_route_method<R: serde::Serialize>(
             &std::fs::read_to_string(secrets.join("cortex.enc"))?,
         )?;
         let signed = driver
-            .request(json!({"action":"start","credentials":credentials}))
+            .request(Command::Start { credentials, owner_retry: false })
             .await;
         ensure(
-            signed.is_ok_and(|v| v["type"] == "ready"),
+            signed.is_ok_and(|v| v == Event::Ready),
             "benchmark_verification_required",
             409,
         )?;

@@ -1,25 +1,30 @@
 //! One open session with a provider: its driver, its browser if it runs one, and what is asked
 //! of them while it stays open.
 use super::{
-    Collected, Driver, LONGEST_COLLECTION, Manager, Provider, ProviderAuthority, Run,
-    start::Prepared,
+    Collected, Command, Driver, Event, LONGEST_COLLECTION, Manager, Provider, ProviderAuthority,
+    Run, start::Prepared,
 };
-use crate::{
-    Changes, Error, Result, State,
-    collection::metrics::SavedSession,
-    db::{Store, s},
-    ensure,
-};
+use crate::{Changes, Error, Result, State, collection::metrics::SavedSession, db::Store, ensure};
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
 use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore, watch};
+
+/// Where a session stands with its provider.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Status {
+    Starting,
+    Ready,
+    /// Waiting on a person to verify its sign-in.
+    Challenge,
+    Closed,
+}
 
 pub struct Session {
     pub id: String,
@@ -36,7 +41,7 @@ pub struct Session {
     pub(super) place: Mutex<Option<OwnedSemaphorePermit>>,
     /// Its driver closed the browser before the session ended.
     pub(super) browser_exited: std::sync::atomic::AtomicBool,
-    pub(super) status: AtomicU8, // 0 starting, 1 ready, 2 challenge, 3 closed
+    pub(super) status: Mutex<Status>,
     pub(super) worker: AsyncMutex<Option<Box<dyn Driver>>>,
     pub(super) commands: Semaphore,
     pub(super) cancel: watch::Sender<bool>,
@@ -78,7 +83,7 @@ impl Session {
             observed_pss: std::sync::atomic::AtomicU64::new(0),
             place: Mutex::new(place),
             browser_exited: AtomicBool::new(false),
-            status: AtomicU8::new(0),
+            status: Mutex::new(Status::Starting),
             worker: AsyncMutex::new(None),
             commands: Semaphore::new(32),
             cancel,
@@ -126,14 +131,20 @@ impl Session {
         (id != 0 && !self.closed()).then_some(id)
     }
 
+    fn status(&self) -> Status {
+        *self.status.lock().expect("session status")
+    }
+    pub(super) fn set_status(&self, status: Status) {
+        *self.status.lock().expect("session status") = status;
+    }
     pub fn ready(&self) -> bool {
-        self.status.load(Ordering::SeqCst) == 1
+        self.status() == Status::Ready
     }
     pub fn challenge(&self) -> bool {
-        self.status.load(Ordering::SeqCst) == 2
+        self.status() == Status::Challenge
     }
     pub fn closed(&self) -> bool {
-        self.status.load(Ordering::SeqCst) == 3
+        self.status() == Status::Closed
     }
     pub fn interactive(&self) -> bool {
         self.challenge() && !self.browserless()
@@ -178,12 +189,12 @@ impl Session {
         }
     }
     pub fn busy(&self) -> bool {
-        self.status.load(Ordering::SeqCst) == 0
+        self.status() == Status::Starting
             || self.worker.try_lock().is_err()
             || self.collecting.load(Ordering::SeqCst)
     }
     pub(super) async fn close(&self) {
-        self.status.store(3, Ordering::SeqCst);
+        self.set_status(Status::Closed);
         self.cancel.send_replace(true);
         if let Some(worker) = self.worker.lock().await.take()
             && let Some(browser) = worker.browser()
@@ -199,12 +210,11 @@ impl Session {
     }
     pub(crate) async fn request_guarded(
         &self,
-        command: Value,
-        types: &[&str],
+        command: Command,
         seconds: u64,
         state: &Arc<State>,
         authority: &ProviderAuthority,
-    ) -> Result<Value> {
+    ) -> Result<Event> {
         ensure(!self.closed(), "verification_expired", 409)?;
         let _slot = self
             .commands
@@ -220,7 +230,10 @@ impl Session {
         authority
             .revalidate(state, &self.dsp, self.provider)
             .await?;
-        if ["screenshot", "assist", "complete_assistance"].contains(&s(&command, "action")) {
+        if matches!(
+            command,
+            Command::Screenshot | Command::Assist { .. } | Command::CompleteAssistance
+        ) {
             ensure(self.interactive(), "verification_expired", 409)?;
         }
         *self.last_used.lock().expect("browser idle clock") = std::time::Instant::now();
@@ -228,31 +241,28 @@ impl Session {
             .as_mut()
             .ok_or_else(|| Error::new("browser_unavailable", 409))?;
         let mut cancellation = self.cancel.subscribe();
+        let answered_by = command.answered_by();
         let response = worker.request(command);
         let event = tokio::select! {
             _=cancellation.wait_for(|closed|*closed)=>Err(Error::new("verification_expired",409)),
             result=tokio::time::timeout(Duration::from_secs(seconds),response)=>result.map_err(|_|Error::new("provider_timeout",504))?,
         }?;
-        ensure(
-            types.contains(&s(&event, "type")),
-            "browser_protocol_failed",
-            502,
-        )?;
+        ensure(answered_by(&event), "browser_protocol_failed", 502)?;
         // A provider response can arrive after a member, job or feature was
         // revoked. Refuse it before changing the shared session or returning it.
         authority
             .revalidate(state, &self.dsp, self.provider)
             .await?;
         *self.last_used.lock().expect("browser idle clock") = std::time::Instant::now();
-        if s(&event, "type") == "ready" {
+        if event == Event::Ready {
             if self.interactive() {
                 self.retake_place(&state.browsers);
             }
-            self.status.store(1, Ordering::SeqCst);
+            self.set_status(Status::Ready);
             self.keep_session(&mut **worker, state, authority).await;
         }
-        if s(&event, "type") == "challenge" {
-            self.status.store(2, Ordering::SeqCst);
+        if event == Event::Challenge {
+            self.set_status(Status::Challenge);
             // Another's browser works while this one waits on a person.
             self.leave_place();
         }

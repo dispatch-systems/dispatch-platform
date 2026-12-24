@@ -6,7 +6,7 @@ use self::companies::COMPANIES;
 use crate::collections::{entry_for, meals::collect as collection, routes::Native};
 use crate::discovery::{CollectionRequest, Scope, known::KnownScopes};
 use dispatch_core::collection::browser::{
-    Collected, Driver as Drives, Pending, Run,
+    Collected, Command, Driver as Drives, Event, Pending, Run,
     attempt::Attempts,
     browseros,
     http::{Http, Refusal, SignedIn},
@@ -311,7 +311,7 @@ impl Driver {
         }
         Ok(json!({"state":"challenge"}))
     }
-    async fn advance(&mut self, mut value: Value) -> Result<Value> {
+    async fn advance(&mut self, mut value: Value) -> Result<Event> {
         for _ in 0..4 {
             let state = s(&value, "state");
             match state {
@@ -319,7 +319,7 @@ impl Driver {
                     self.attempts.succeeded()?;
                     self.credentials = Value::Null;
                     self.companies = None;
-                    return Ok(json!({"type":"ready"}));
+                    return Ok(Event::Ready);
                 }
                 "invalid_credentials" | "account_locked" | "provider_unavailable" => {
                     return Err(Error::new(state, 409));
@@ -348,71 +348,72 @@ impl Driver {
             }
         }
         self.attempts.failed("manual_verification_required")?;
-        Ok(json!({"type":"challenge"}))
+        Ok(Event::Challenge)
     }
     /// The start of a driver reading with the session a sign-in saved: ready when the session
     /// still stands, as a browser's own is checked, and `browser_required` otherwise.
-    async fn resume(&mut self, command: &Value) -> Result<Value> {
-        ensure(s(command, "action") == "start", "verification_expired", 409)?;
+    async fn resume(&mut self, command: &Command) -> Result<Event> {
+        let starts = matches!(command, Command::Start { .. });
+        ensure(starts, "verification_expired", 409)?;
         let http = self.http().await?;
         let companies = session_stands(&http, &self.origin)
             .await
             .ok_or_else(browser_required)?;
         self.attempts.succeeded()?;
         self.companies = Some(companies);
-        Ok(json!({"type":"ready"}))
+        Ok(Event::Ready)
     }
-    pub async fn request(&mut self, command: Value) -> Result<Value> {
+    /// Signs in with `credentials`: `retry` when the owner asked.
+    async fn authenticate(&mut self, credentials: Value, retry: bool) -> Result<Event> {
+        let observe_only = self.attempts.check(retry)?;
+        self.credentials = if observe_only {
+            Value::Null
+        } else {
+            credentials
+        };
+        self.username_submitted = false;
+        self.password_submitted = false;
+        // A job's new browser starts from the session its profile kept, when
+        // Amazon still accepts it, and opens no page until it needs one. The
+        // owner's own sign-ins always go through the page.
+        if !retry
+            && self.page()?.id.is_empty()
+            && let Some(companies) = session_stands(
+                &Http::signed_in(self.browser()?, &self.origin, &crate::HOSTS).await?,
+                &self.origin,
+            )
+            .await
+        {
+            self.attempts.succeeded()?;
+            self.credentials = Value::Null;
+            self.companies = Some(companies);
+            return Ok(Event::Ready);
+        }
+        self.ensure_page().await?;
+        self.page()?.navigate(LANDING).await?;
+        let value = self.observe("", 30).await?;
+        self.advance(value).await
+    }
+    pub async fn request(&mut self, command: Command) -> Result<Event> {
         if self.application.is_none() {
             return self.resume(&command).await;
         }
         let result = async {
             // A session that started from the saved one has no tab to verify on.
-            if ["complete_assistance", "verify", "screenshot", "assist"]
-                .contains(&s(&command, "action"))
-            {
+            if !matches!(command, Command::Start { .. } | Command::Check { .. }) {
                 ensure(!self.page()?.id.is_empty(), "verification_expired", 409)?;
             }
-            match s(&command, "action") {
-                "start" | "check" => {
-                    let observe_only = self
-                        .attempts
-                        .check(s(&command, "action") == "check" || command["ownerRetry"] == true)?;
-                    self.credentials = if observe_only {
-                        Value::Null
-                    } else {
-                        command["credentials"].clone()
-                    };
-                    self.username_submitted = false;
-                    self.password_submitted = false;
-                    // A job's new browser starts from the session its profile kept, when
-                    // Amazon still accepts it, and opens no page until it needs one. The
-                    // owner's own sign-ins always go through the page.
-                    if s(&command, "action") == "start"
-                        && command["ownerRetry"] != true
-                        && self.page()?.id.is_empty()
-                        && let Some(companies) = session_stands(
-                            &Http::signed_in(self.browser()?, &self.origin, &crate::HOSTS).await?,
-                            &self.origin,
-                        )
-                        .await
-                    {
-                        self.attempts.succeeded()?;
-                        self.credentials = Value::Null;
-                        self.companies = Some(companies);
-                        return Ok(json!({"type":"ready"}));
-                    }
-                    self.ensure_page().await?;
-                    self.page()?.navigate(LANDING).await?;
-                    let value = self.observe("", 30).await?;
-                    self.advance(value).await
-                }
-                "complete_assistance" => {
+            match command {
+                Command::Start {
+                    credentials,
+                    owner_retry,
+                } => self.authenticate(credentials, owner_retry).await,
+                Command::Check { credentials } => self.authenticate(credentials, true).await,
+                Command::CompleteAssistance => {
                     let value = self.observe("", 2).await?;
                     self.advance(value).await
                 }
-                "verify" => {
-                    let code = s(&command, "code");
+                Command::Verify { code } => {
                     ensure(
                         (4..=8).contains(&code.len()) && code.bytes().all(|v| v.is_ascii_digit()),
                         "invalid_verification_code",
@@ -427,9 +428,8 @@ impl Driver {
                     let value = self.observe("challenge", 15).await?;
                     self.advance(value).await
                 }
-                "screenshot" => self.page()?.screenshot().await,
-                "assist" => self.page()?.assisted(&command["input"]).await,
-                _ => Err(Error::new("verification_expired", 409)),
+                Command::Screenshot => self.page()?.screenshot().await,
+                Command::Assist { input } => self.page()?.assisted(&input).await,
             }
         }
         .await;
@@ -494,7 +494,7 @@ async fn kept_meals(run: &Run<'_>, scope: &Scope) -> Result<Vec<crate::meals::It
     Ok(serde_json::from_value(kept)?)
 }
 impl Drives for Driver {
-    fn request(&mut self, command: Value) -> Pending<'_, Value> {
+    fn request(&mut self, command: Command) -> Pending<'_, Event> {
         Box::pin(Driver::request(self, command))
     }
     fn collect<'a>(&'a mut self, run: &'a Run<'a>) -> Pending<'a, Collected> {

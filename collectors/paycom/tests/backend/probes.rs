@@ -2,7 +2,10 @@
 //! against a copy of a DSP, with the `operator-probes` feature. Never run by CI or print
 //! provider records. Each installs a registry of Paycom, as the app installs its own.
 use super::*;
-use dispatch_core::collection::{browser::http::Http, metrics::Recorder};
+use dispatch_core::collection::{
+    browser::{Event, http::Http},
+    metrics::Recorder,
+};
 
 fn concurrency_levels(value: &str) -> Result<Vec<usize>> {
     let levels: Vec<usize> = value
@@ -72,11 +75,7 @@ async fn signed_in() -> Result<Driver> {
             &std::fs::read_to_string(secrets.join("paycom.enc"))?,
         )?;
         let auth = driver.authenticate(credentials, false).await?;
-        ensure(
-            auth["type"] == "ready",
-            "benchmark_verification_required",
-            409,
-        )
+        ensure(auth == Event::Ready, "benchmark_verification_required", 409)
     }
     .await;
     if let Err(error) = ready {

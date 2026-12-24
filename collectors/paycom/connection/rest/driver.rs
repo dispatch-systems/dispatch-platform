@@ -13,7 +13,7 @@ use dispatch_core::{
     Error, Result,
     collection::{
         api::types::ConnectionCheck,
-        browser::{Collected, Driver as Drives, Pending, Run, browseros},
+        browser::{Collected, Command, Driver as Drives, Event, Pending, Run, browseros},
     },
     db::{self, Store, s},
     manifest::registry,
@@ -206,12 +206,12 @@ impl Driver {
 }
 
 impl Drives for Driver {
-    fn request(&mut self, command: Value) -> Pending<'_, Value> {
+    fn request(&mut self, command: Command) -> Pending<'_, Event> {
         Box::pin(async move {
-            match s(&command, "action") {
-                "start" | "check" => {
+            match command {
+                Command::Start { .. } | Command::Check { .. } => {
                     self.connect().await?;
-                    Ok(json!({"type":"ready"}))
+                    Ok(Event::Ready)
                 }
                 // Nothing here waits for a member's verification.
                 _ => Err(Error::new("verification_expired", 409)),
