@@ -46,6 +46,29 @@ async fn page_deadlines_keep_navigation_and_content_failure_diagnostics() -> Res
     }
     Ok(())
 }
+#[tokio::test(start_paused = true)]
+async fn a_settling_page_is_trusted_once_unchanged_and_fails_once_its_table_stays_missing()
+-> Result<()> {
+    let read = |hours: i64| vec![json!({"hours":hours})];
+    let mut settling = reading::Settling::default();
+    assert_eq!(settling.stable(read(1)), None);
+    tokio::time::advance(Duration::from_millis(749)).await;
+    assert_eq!(settling.stable(read(1)), None);
+    // Records that change start their wait again.
+    assert_eq!(settling.stable(read(2)), None);
+    tokio::time::advance(Duration::from_millis(749)).await;
+    assert_eq!(settling.stable(read(2)), None);
+    tokio::time::advance(Duration::from_millis(1)).await;
+    assert_eq!(settling.stable(read(2)), Some(read(2)));
+
+    settling.missing()?;
+    tokio::time::advance(Duration::from_millis(2_999)).await;
+    settling.missing()?;
+    tokio::time::advance(Duration::from_millis(1)).await;
+    let missing = settling.missing().unwrap_err();
+    assert!(missing.is(dispatch_core::Code::ProviderContentMissing));
+    Ok(())
+}
 #[test]
 fn projection_reconciles_additional_totals_without_double_counting() -> Result<()> {
     let days = (0..14)

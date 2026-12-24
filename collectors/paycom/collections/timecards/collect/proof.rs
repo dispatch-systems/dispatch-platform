@@ -1,17 +1,15 @@
 //! Proving that a job's responses, read over HTTP, equal its rendered pages, before the job
 //! relies on them: which employees it renders to prove it, and whether reading direct is on.
-use super::reading::{read_http, read_rendered, read_response};
+use super::reading::{Card, Queue, Reader, read_http, read_rendered, read_response};
 use dispatch_core::{
     Result,
-    collection::{
-        browser::{http::Http, page::Page},
-        metrics::Recorder,
-    },
+    collection::browser::{http::Http, page::Page},
     db::s,
 };
 use serde_json::Value;
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
+    future::Future,
     sync::{
         OnceLock,
         atomic::{AtomicBool, AtomicU8, Ordering},
@@ -91,27 +89,50 @@ pub(super) fn pick(from: &[usize], count: usize) -> Vec<usize> {
     chosen
 }
 
+impl<F, Fut> Queue<'_, F>
+where
+    F: FnMut(i64, String) -> Fut,
+    Fut: Future<Output = Result<()>>,
+{
+    /// Renders this queue's employees while reading the same responses here: the rendered
+    /// reads, and what the comparisons proved.
+    pub(super) async fn prove_sample(
+        &self,
+        page: &mut Page,
+        second: Option<&mut Page>,
+        http: &Http,
+    ) -> Result<(BTreeMap<String, Vec<Value>>, Proof)> {
+        let proof = Proof::default();
+        let lanes = self
+            .tabs(
+                Reader::Proving(page, http, &proof),
+                second.map(|page| Reader::Proving(page, http, &proof)),
+            )
+            .await;
+        let mut pages = BTreeMap::new();
+        for lane in lanes {
+            pages.extend(lane?);
+        }
+        Ok((pages, proof))
+    }
+}
+
 /// Reads one employee both ways and keeps the rendered read. A punch can land
 /// between reads, so only a response that still differs after it counts.
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn prove(
     page: &mut Page,
     http: &Http,
     proof: &Proof,
-    origin: &str,
-    employee: &Value,
-    period: &Value,
-    metrics: &Recorder,
-    ordinal: usize,
+    card: &Card<'_>,
 ) -> Result<Vec<Value>> {
-    let mut response = read_http(http, origin, employee, period, metrics, None).await;
-    let rendered = read_rendered(page, origin, employee, period, metrics, ordinal, false).await?;
+    let mut response = read_http(http, card, true).await;
+    let rendered = read_rendered(page, card, false).await?;
     if response.as_ref().ok() != Some(&rendered) {
-        response = read_http(http, origin, employee, period, metrics, None).await;
+        response = read_http(http, card, true).await;
     }
     let differed = match response {
         Ok(records) if records == rendered => {
-            metrics.spot_checked();
+            card.metrics.spot_checked();
             if rendered
                 .iter()
                 .any(|card| card["punches"].as_array().is_some_and(|p| !p.is_empty()))
@@ -177,9 +198,7 @@ impl Direct {
     pub(super) async fn verify(
         &self,
         page: &Page,
-        origin: &str,
-        employee: &Value,
-        period: &Value,
+        card: &Card<'_>,
         rendered: &[Value],
     ) -> Result<()> {
         let punched = rendered
@@ -194,7 +213,7 @@ impl Direct {
         {
             return Ok(());
         }
-        let response = read_response(page, origin, employee, period, true).await;
+        let response = read_response(page, card, true).await;
         self.state.store(
             if response
                 .as_ref()

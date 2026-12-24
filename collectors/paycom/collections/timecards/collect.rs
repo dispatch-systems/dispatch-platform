@@ -19,7 +19,6 @@ use dispatch_core::{
 use jiff::civil::Date;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
     future::Future,
     sync::atomic::{AtomicBool, AtomicUsize},
     time::Duration,
@@ -34,6 +33,7 @@ use proof::{Direct, Proof};
 pub(super) use reading::source_url;
 use reading::{Queue, Reader, read_timecard};
 // The operator probes' tests read timecards as the lanes read them.
+pub(crate) use reading::Card;
 #[cfg(all(test, feature = "operator-probes"))]
 pub(crate) use reading::{read_http, read_rendered};
 // A timecard page that is still rendering reads as one of these; wait for it to settle.
@@ -101,11 +101,13 @@ impl Driver {
         self.new_page().await?;
         let records = read_timecard(
             &mut self.page,
-            &self.origin,
-            employee,
-            &period,
-            run.metrics,
-            0,
+            &Card {
+                origin: &self.origin,
+                employee,
+                period: &period,
+                ordinal: 0,
+                metrics: run.metrics,
+            },
             &Direct::disabled(),
         )
         .await?;
@@ -190,36 +192,23 @@ impl Driver {
         let mut progress = (pages.len(), progress);
         // Render a few employees while reading the same responses here. Only when
         // they all agree does the browser close and the rest come over HTTP.
-        let reader = match reader.filter(|_| todo.len() >= Direct::SAMPLED_ROSTER) {
-            Some(http) => {
-                let sample = Proof::sample(&raw, &employees, &todo);
-                let proof = Proof::default();
-                let proving = queue(sample.clone(), Direct::disabled(), progress);
-                let (first, others) = tokio::join!(
-                    proving.lane(Reader::Proving(&mut self.page, &http, &proof)),
-                    async {
-                        match &mut second {
-                            Some(page) => proving.lane(Reader::Proving(page, &http, &proof)).await,
-                            None => Ok(BTreeMap::new()),
-                        }
-                    }
-                );
-                progress = proving.progress.into_inner();
-                pages.extend(first?);
-                pages.extend(others?);
-                todo.retain(|index| !sample.contains(index));
-                match proof.refused() {
-                    None => Some(http),
-                    Some(why) => {
-                        // As when the first comparison differs: nothing from a response.
-                        fallback(metrics, "comparison", why);
-                        direct = Direct::disabled();
-                        None
-                    }
-                }
+        let mut reader = reader.filter(|_| todo.len() >= Direct::SAMPLED_ROSTER);
+        if let Some(http) = &reader {
+            let sample = Proof::sample(&raw, &employees, &todo);
+            todo.retain(|index| !sample.contains(index));
+            let proving = queue(sample, Direct::disabled(), progress);
+            let (read, proof) = proving
+                .prove_sample(&mut self.page, second.as_mut(), http)
+                .await?;
+            progress = proving.progress.into_inner();
+            pages.extend(read);
+            if let Some(why) = proof.refused() {
+                // As when the first comparison differs: nothing from a response.
+                fallback(metrics, "comparison", why);
+                direct = Direct::disabled();
+                reader = None;
             }
-            None => None,
-        };
+        }
         let queue = queue(todo, direct, progress);
         // Drain every lane even when one fails. Dropping a sibling's in-flight
         // CDP command intentionally closes the shared browser transport.
@@ -233,14 +222,12 @@ impl Driver {
                 .await
             }
             None => {
-                let (first, others) =
-                    tokio::join!(queue.lane(Reader::Tab(&mut self.page)), async {
-                        match &mut second {
-                            Some(page) => queue.lane(Reader::Tab(page)).await,
-                            None => Ok(BTreeMap::new()),
-                        }
-                    });
-                vec![first, others]
+                queue
+                    .tabs(
+                        Reader::Tab(&mut self.page),
+                        second.as_mut().map(Reader::Tab),
+                    )
+                    .await
             }
         };
         for lane in lanes {
@@ -259,13 +246,9 @@ impl Driver {
     }
 }
 
-async fn extract(
-    page: &Page,
-    employee: &Value,
-    period: &Value,
-    source: &str,
-) -> Result<Vec<Value>> {
-    let config = json!({"employeeCode":employee["code"],"period":period,"sourceUrl":source});
+async fn extract(page: &Page, card: &Card<'_>, source: &str) -> Result<Vec<Value>> {
+    let config =
+        json!({"employeeCode":card.employee["code"],"period":card.period,"sourceUrl":source});
     let record = page
         .evaluate(&call(include_str!("../../scripts/timecard.js"), &config))
         .await
@@ -276,7 +259,7 @@ async fn extract(
                 error
             }
         })?;
-    projection::project(&record, s(employee, "code"))
+    projection::project(&record, s(card.employee, "code"))
 }
 
 #[cfg(test)]
