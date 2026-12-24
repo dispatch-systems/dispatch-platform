@@ -22,7 +22,7 @@ import {
   type Route,
 } from '../../core/shell/frontend/runtime/slots.js';
 import { dspHash } from '../../core/shell/frontend/runtime/navigation.js';
-import type { NavItem } from '../../core/shell/frontend/shell/Shell.js';
+import type { NavItem } from '../../core/shell/frontend/shell/NavList.js';
 import { features } from './features.js';
 import {
   manifests,

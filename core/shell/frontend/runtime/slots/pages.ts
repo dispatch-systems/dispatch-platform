@@ -315,6 +315,8 @@ export function arranged<T extends { id: string }>(
     last,
   };
 }
+/** The sidebar of a member who never arranged it: the app's own. */
+export const unarranged: SidebarArrangement = { order: [], hidden: [] };
 /**
  * `kept` with the listed item `id` moved just after the listed item `after`, or first without
  * one, among the items a member has now, `ids` in their order: the hidden keep their places, and
