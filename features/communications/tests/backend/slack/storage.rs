@@ -3,7 +3,7 @@
 use crate::backend::{
     changes::ChangeStore,
     model::ConversationState,
-    storage::{
+    slack::storage::{
         conversations::ConversationStore,
         messages::{Author, MessageStore, Sent, Written},
         replies::ReplyStore,

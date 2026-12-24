@@ -6,11 +6,12 @@
 use super::*;
 use crate::api::types::{GifVersion, MessageGif};
 use crate::backend::{
-    dispatcher,
-    files::{self, FileStore},
-    inbox, initials,
+    dispatcher, inbox, initials,
     model::{ConversationState, FileStatus, Reference},
-    storage::{conversations::ConversationStore, replies::ReplyStore},
+    slack::{
+        files::{self, FileStore},
+        storage::{conversations::ConversationStore, replies::ReplyStore},
+    },
     support::{self, USE},
 };
 use crate::integrations::messages::incoming;

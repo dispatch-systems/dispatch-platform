@@ -1,9 +1,9 @@
 //! Private Slack messages requested by automations. Keep the request and its outcome together,
 //! separate from groups. Both use the same per-DSP sender and per-workspace pacing.
 use super::{audited, sms::checked};
-use crate::backend::{
+use crate::backend::slack::{
     conversations,
-    slack::delivery::{Due, Outcome as Attempt, Post},
+    delivery::{Due, Outcome as Attempt, Post},
     storage::{
         conversations::opened,
         messages::{Author, Sent, sent_out},

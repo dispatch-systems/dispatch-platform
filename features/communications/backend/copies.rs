@@ -9,7 +9,8 @@
 //! fails is reported and tried again the next hour, and the rest still go.
 use super::{
     bytes::{self, Folder},
-    files, phone,
+    phone,
+    slack::files,
 };
 use dispatch_core::{
     Error, Result, State,

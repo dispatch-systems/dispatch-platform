@@ -10,13 +10,15 @@ pub(crate) mod storage;
 
 use super::{
     compose::SLACK,
-    conversations,
-    files::FileStore,
     model::PAGE,
     people::People,
-    storage::{
-        conversations::{Conversation, ConversationStore},
-        messages::Message,
+    slack::{
+        conversations,
+        files::FileStore,
+        storage::{
+            conversations::{Conversation, ConversationStore},
+            messages::Message,
+        },
     },
 };
 use crate::api::types::{

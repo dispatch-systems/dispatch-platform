@@ -6,8 +6,7 @@ use crate::{
     backend::{
         gifs::{self, Sending},
         model,
-        sender::Identity,
-        text,
+        slack::{sender::Identity, text},
     },
 };
 use dispatch_core::{Error, Result};

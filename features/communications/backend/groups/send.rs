@@ -12,10 +12,12 @@ use super::{
 use crate::{
     api::types::{Group, GroupEntry},
     backend::{
-        compose,
-        files::FileStore,
-        initials, live, sender,
-        slack::delivery::{Due, Outcome, Post},
+        compose, initials, live,
+        slack::{
+            delivery::{Due, Outcome, Post},
+            files::FileStore,
+            sender,
+        },
         storage::DOMAIN,
     },
     integrations::messages::ID,

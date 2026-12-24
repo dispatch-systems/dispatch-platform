@@ -7,12 +7,14 @@
 use super::{
     access::Access,
     changes::ChangeStore,
-    conversations,
     groups::{self, storage::groups::GroupStore},
     live,
     people::People,
     sections::{self, MESSAGING, Reading, SLACK, Section, TODAYS_ROUTES},
-    storage::{conversations::ConversationStore, messages::MessageStore},
+    slack::{
+        conversations,
+        storage::{conversations::ConversationStore, messages::MessageStore},
+    },
     texts::{self, numbers::Numbers, reading, storage::TextStore},
 };
 use crate::api::types::{

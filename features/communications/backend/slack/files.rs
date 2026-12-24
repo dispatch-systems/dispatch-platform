@@ -7,14 +7,16 @@
 //! message is kept as it's uploaded, before the message is sent, and let go if it isn't sent
 //! within a day. Their bytes arrive, take their place and are let go as `bytes` keeps them, with
 //! the files that keep them.
-use super::{
-    bytes::{Arrived, Folder},
-    changes::{ChangeStore, changed_conversation},
-    live,
-    model::FileStatus,
-    storage::DOMAIN,
+use crate::{
+    backend::{
+        bytes::{Arrived, Folder},
+        changes::{ChangeStore, changed_conversation},
+        live,
+        model::FileStatus,
+        storage::DOMAIN,
+    },
+    integrations::messages::ID,
 };
-use crate::integrations::messages::ID;
 use dispatch_core::{
     Error, Result, State,
     db::{FromRow, Row, Store, now},
@@ -531,5 +533,5 @@ fn failure(item: &Due, error: &Error) -> Outcome {
 }
 
 #[cfg(test)]
-#[path = "../tests/backend/files.rs"]
+#[path = "../../tests/backend/slack/files.rs"]
 mod tests;

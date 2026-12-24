@@ -26,10 +26,13 @@ pub use routes::failing;
 use crate::api::types::Message;
 use crate::backend::{
     access::Access,
-    conversations, model,
-    storage::{
-        conversations::{Conversation, ConversationStore},
-        messages::Written,
+    model,
+    slack::{
+        conversations,
+        storage::{
+            conversations::{Conversation, ConversationStore},
+            messages::Written,
+        },
     },
     texts::{model::TextConversation, storage::TextStore},
 };

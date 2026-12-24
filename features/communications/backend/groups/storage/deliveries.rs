@@ -2,11 +2,13 @@
 use super::groups::GroupMessage;
 use crate::backend::{
     changes::changed_conversation,
-    slack::delivery::Due,
-    storage::{
-        conversations::opened,
-        messages::{Author, Sent, sent_out},
-        settlement::settle_with,
+    slack::{
+        delivery::Due,
+        storage::{
+            conversations::opened,
+            messages::{Author, Sent, sent_out},
+            settlement::settle_with,
+        },
     },
 };
 use dispatch_core::{

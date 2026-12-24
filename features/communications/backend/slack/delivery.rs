@@ -21,11 +21,15 @@ use crate::{
     backend::{
         automation::chat::{self, Chat},
         changes::ChangeStore,
-        files,
         groups::{self, storage::deliveries::DeliveryStore},
-        live, model, sender,
-        slack::post::{self, OPEN, POST},
-        storage::{DOMAIN, conversations::ConversationStore},
+        live, model,
+        slack::{
+            files,
+            post::{self, OPEN, POST},
+            sender,
+            storage::conversations::ConversationStore,
+        },
+        storage::DOMAIN,
     },
     integrations::messages::{self, ID},
 };

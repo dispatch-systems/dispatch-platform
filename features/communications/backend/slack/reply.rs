@@ -17,15 +17,11 @@
 //! write that finds none, so a try begun while another of it is under way is refused. A note stays
 //! until it's settled so, and no other message takes its photos meanwhile.
 use super::{
-    compose::{SLACK, checked, photo_kind},
-    conversations, files,
-    files::{File, FileStore},
-    live, model,
-    people::People,
+    conversations,
+    files::{self, File, FileStore},
+    post::{message, opened, post, posted, tag, with_gif},
     sender,
-    slack::post::{message, opened, post, posted, tag, with_gif},
     storage::{
-        DOMAIN,
         conversations::{Conversation as StoredConversation, ConversationStore},
         messages::{Author, Sent},
         replies::{Noted, ReplyStore},
@@ -33,6 +29,12 @@ use super::{
 };
 use crate::{
     api::types::{CommunicationsUpload, Conversation, Message, MessageGif},
+    backend::{
+        compose::{SLACK, checked, photo_kind},
+        live, model,
+        people::People,
+        storage::DOMAIN,
+    },
     integrations::messages::ID,
 };
 use dispatch_core::{
@@ -429,5 +431,5 @@ pub async fn upload(
 }
 
 #[cfg(test)]
-#[path = "../tests/backend/reply.rs"]
+#[path = "../../tests/backend/slack/reply.rs"]
 mod tests;

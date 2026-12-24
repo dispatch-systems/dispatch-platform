@@ -7,13 +7,14 @@
 //! Communications and its integration in the workspace were all on, but an edit of one kept.
 use super::ID;
 use crate::backend::{
-    files, live,
+    live,
     model::millis,
-    storage::{
-        DOMAIN,
-        messages::{Attached, MessageStore, Written},
+    slack::{
+        files,
+        storage::messages::{Attached, MessageStore, Written},
+        text,
     },
-    text,
+    storage::DOMAIN,
 };
 use dispatch_core::{Result, State, db::Store};
 use dispatch_slack::kit::{self, Bot};

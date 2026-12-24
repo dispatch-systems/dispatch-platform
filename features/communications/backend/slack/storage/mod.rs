@@ -9,11 +9,6 @@ pub(crate) mod settlement;
 
 pub(crate) use migrations::{add_done_places, add_groups};
 
-use dispatch_core::server::cache::DataDomain;
-
-/// What Communications' writes change, for the read cache: its own data alone.
-pub const DOMAIN: DataDomain = DataDomain::new("communications");
-
 #[cfg(test)]
-#[path = "../../tests/backend/storage.rs"]
+#[path = "../../../tests/backend/slack/storage.rs"]
 mod tests;

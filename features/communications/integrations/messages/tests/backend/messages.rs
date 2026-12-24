@@ -2,7 +2,9 @@
 //! which of the DSP's workspaces need updating for Communications.
 use super::*;
 use crate::backend::{
-    conversations, model, reply, storage::conversations::ConversationStore, support,
+    model,
+    slack::{conversations, reply, storage::conversations::ConversationStore},
+    support,
 };
 use dispatch_core::db::now;
 use dispatch_slack::testing as slack;

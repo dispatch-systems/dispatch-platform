@@ -12,11 +12,12 @@ use crate::backend::{
     compose::SLACK,
     inbox,
     model::ConversationState,
-    reply,
-    slack::delivery,
-    storage::{
-        conversations::Conversation,
-        messages::{MessageStore, Written},
+    slack::{
+        delivery, reply,
+        storage::{
+            conversations::Conversation,
+            messages::{MessageStore, Written},
+        },
     },
     support::{self, DRIVERS, USE},
 };

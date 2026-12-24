@@ -133,7 +133,7 @@ pub const FEATURE: Feature = Feature {
                 Migration {
                     id: 3,
                     name: "communications_grouped",
-                    apply: Code(backend::storage::add_groups),
+                    apply: Code(backend::slack::storage::add_groups),
                 },
                 Migration {
                     id: 4,
@@ -195,7 +195,7 @@ pub const FEATURE: Feature = Feature {
                 Migration {
                     id: 13,
                     name: "communications_done_places",
-                    apply: Code(backend::storage::add_done_places),
+                    apply: Code(backend::slack::storage::add_done_places),
                 },
                 // How each phone last said it stands, with each wait on its outbox.
                 Migration {
@@ -370,8 +370,8 @@ pub const FEATURE: Feature = Feature {
     // copies within its limit, hourly on its own, so copying never holds it up.
     maintenance: &[
         integrations::messages::catch_up::MAINTENANCE,
-        backend::files::MAINTENANCE,
-        backend::reply::MAINTENANCE,
+        backend::slack::files::MAINTENANCE,
+        backend::slack::reply::MAINTENANCE,
         backend::slack::delivery::MAINTENANCE,
         backend::texts::filing::MAINTENANCE,
         backend::origins::backfill::MAINTENANCE,

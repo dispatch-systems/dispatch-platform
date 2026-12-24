@@ -2,7 +2,7 @@
 //! conversation shows them: the people Driver Match tells apart (`directory`), by their Slack
 //! account, a driver's ID of a source, or a phone number, else by the name a conversation keeps
 //! for them; and the DSP's members, by their email address.
-use super::{storage::messages::Message, texts::numbers::shown};
+use super::{slack::storage::messages::Message, texts::numbers::shown};
 use crate::api::types::{Correspondent, Sender, Typing};
 use dispatch_core::{
     Result, State,

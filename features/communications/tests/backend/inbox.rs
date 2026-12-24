@@ -3,8 +3,7 @@
 use super::*;
 use crate::backend::{
     groups::send,
-    reply,
-    slack::delivery,
+    slack::{delivery, reply},
     support::{self, USE},
 };
 use std::sync::Arc;
