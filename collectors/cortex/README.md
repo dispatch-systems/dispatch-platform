@@ -63,12 +63,12 @@ then, and one read in six asks for them all; its counts say how many it reused (
 many a read of them all found changed, compared the same way, though the list said the same
 (`unseen`).
 `routes::Native` reads a day so for anything holding a session, outside a job too, and says why
-it could not: no key on the page, the key refused, the session ended, or Cortex unavailable.
+it could not: no key on the page, the key refused, the session ended, Cortex unavailable, or a
+day read whole that failed the collection's checks (`routes_native_invalid`).
 Otherwise the day is signed by the application's own API action, stopped before it leaves the
 browser and downloaded four at a time with its session, and whatever does not download is read
 as moves. A job's metrics name what read the day (`method`) and, when native reading fell back,
-why (`fallback`): one of those reasons, or `routes_native_invalid` for a day it read whole that
-failed the collection's checks. A feature reads a day outside a job the same way through
+why (`fallback`): one of those reasons. A feature reads a day outside a job the same way through
 `routes::Browser`, made from the DSP's Cortex browser as `Reading::browser` opened it: the day's
 scope, then the day, with a native reader to keep and read the next with no browser: the one
 that read the day natively, with its key, or after another way one carrying the browser's

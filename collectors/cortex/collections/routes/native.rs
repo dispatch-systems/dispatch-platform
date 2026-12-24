@@ -13,7 +13,7 @@
 //! place at the account's gate (`connection::gate`), which every reader of the account on
 //! this server shares, so a throttle one of them meets cools and narrows them all. A day is
 //! read whole, both lists and every itinerary, or not at all.
-use super::capture::{Capture, Collection, Detail, ItineraryCapture, MAX_BODY, Mode};
+use super::capture::{Capture, Collection, Detail, ItineraryCapture, MAX_BODY, Mode, Request};
 use super::protocol::{
     CaptureBudget, ITINERARY, ROUTE_SUMMARIES, SUMMARIES, itineraries_listed, itinerary_path,
     owned_by, parsed,
@@ -82,6 +82,8 @@ pub enum Failure {
     /// Cortex did not answer every read, or answered what the day cannot be read from; the
     /// error says which.
     Unavailable(Error),
+    /// The day was read whole, and failed the collection's checks.
+    Invalid,
 }
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
@@ -98,6 +100,7 @@ impl Failure {
             Self::Throttled(_) => "routes_native_throttled",
             Self::Stopped(_) => "routes_native_stopped",
             Self::Unavailable(_) => "routes_native_unavailable",
+            Self::Invalid => "routes_native_invalid",
         }
     }
     /// Throttling stops the attempt before another key or browser is asked for. Otherwise
@@ -235,6 +238,13 @@ async fn detail(
     })
     .await
     .map_err(|_| Failure::Unavailable(Error::new("cortex_content_incomplete", 502)))?
+}
+/// `capture`, once it passes the collection's checks against `request`.
+pub(super) async fn checked(
+    capture: Capture,
+    request: &Request,
+) -> std::result::Result<Capture, Failure> {
+    capture.checked(request).await.map_err(|_| Failure::Invalid)
 }
 /// Whether asking again may help: Cortex was briefly unavailable, or redirected for a
 /// moment, as it once did every request of a poll.
@@ -469,14 +479,25 @@ impl Native {
             .as_ref()
             .is_some_and(|throttle| throttle.gate.cooldown().is_some())
     }
+    /// The day `request` names, in `scope`, read whole as `read` reads it and checked as every
+    /// capture is.
+    pub async fn read_checked(
+        &mut self,
+        scope: &Scope,
+        request: &Request,
+        check: &Authority,
+    ) -> std::result::Result<Capture, Failure> {
+        let capture = self.read(scope, request.mode, check).await?;
+        checked(capture, request).await
+    }
     /// The day `scope` names as `mode` reads it, whole: both lists and every itinerary the
-    /// list names, each its driver's. It is checked as every capture is by its caller.
+    /// list names, each its driver's. Its caller has it `checked`.
     ///
     /// A snapshot of the day this reader read last asks Cortex only for the routes
     /// something may be happening on: a route the list shows finished, or not begun, and says
     /// the same of as at its last read keeps the itinerary read then. One read in `WHOLE_EVERY`
     /// read asks for them all, as does a first read, another day's or a completed day's.
-    pub async fn read(
+    pub(super) async fn read(
         &mut self,
         scope: &Scope,
         mode: Mode,
