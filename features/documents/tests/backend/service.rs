@@ -8,7 +8,7 @@ use crate::backend::{
     tree::Mime,
 };
 use axum::body::Bytes;
-use dispatch_core::{server::http::upload::Upload, testing};
+use dispatch_core::{Changes, server::http::upload::Upload, testing};
 use dispatch_documents_contract::{self as files, Files, NewFolder, Page};
 use futures_util::stream;
 use serde_json::json;
@@ -158,7 +158,7 @@ async fn files_are_kept_inside_the_dsps_folder_once_connected_named_for_who_sent
     // Switched off for the DSP, Documents keeps no files for it.
     let at = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let owner = testing::a_user(db);
             db.set_feature(&at, "documents", false, &owner).map(drop)
         })

@@ -5,7 +5,10 @@ use crate::{
     testing::{self, agent, call_tool, serving},
     toolbox::Failure,
 };
-use dispatch_core::testing::{self as common, bootstrapped, platform_owner};
+use dispatch_core::{
+    Changes,
+    testing::{self as common, bootstrapped, platform_owner},
+};
 use dispatch_cortex::{
     self as cortex,
     discovery::{CollectionRequest, Scope},
@@ -357,7 +360,9 @@ async fn says_when_nothing_is_collected_and_is_refused_where_dvic_is_off() {
 
     let off = id.clone();
     state
-        .run(move |db| db.set_feature(&off, "dvic", false, &owner).map(|_| ()))
+        .write(Changes::Everything, move |db| {
+            db.set_feature(&off, "dvic", false, &owner).map(|_| ())
+        })
         .await
         .unwrap();
     let (code, _) = refused(call_tool(&state, &caller, "dvic_short_inspections", json!({})).await);

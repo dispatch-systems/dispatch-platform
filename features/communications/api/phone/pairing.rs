@@ -10,7 +10,7 @@ use crate::backend::{
     storage::DOMAIN,
 };
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     db::{self, Store},
     ensure,
     foundation::{crypto, validate as v},
@@ -84,7 +84,7 @@ pub(super) async fn pair(state: Arc<State>, input: Input, access: Public) -> Res
     let key = pairing::new_key()?;
     let (asked, kept) = (input.clone(), crypto::sha(&key));
     let device = state
-        .run_scoped(dsp.id.clone(), DOMAIN, move |db| {
+        .write(Changes::Domain(dsp.id.clone(), DOMAIN), move |db| {
             let (dsp, on) = site_dsp(db, &asked)?;
             let pairing = Pairing {
                 number: &number,

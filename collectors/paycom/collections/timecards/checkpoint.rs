@@ -4,7 +4,7 @@ use crate::{
     timecards::{JOB_KIND, validate_workforce},
 };
 use dispatch_core::{
-    Result, State,
+    Changes, Result, State,
     collection::live,
     db::{self, Db, Store, n, s},
     ensure,
@@ -130,7 +130,7 @@ impl Checkpoint {
         let job = self.job.clone();
         let owner = self.owner.clone();
         let state = self.state.clone();
-        let (dsp, resume) = self.state.run_bookkeeping(move |db| {
+        let (dsp, resume) = self.state.write(Changes::Nothing, move |db| {
             let dsp=db.guard(&job,&owner)?;
             state.read_cache.invalidate_tenant(&dsp.id, dispatch_core::server::cache::DataDomain::LIVE);
             let row=db.job_row(&job,None)?;

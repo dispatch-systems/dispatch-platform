@@ -14,7 +14,7 @@ use crate::{
     },
 };
 use dispatch_core::{
-    Error, Result, State, accounts::Context, db::now, ensure, server::http::route::Dsp,
+    Changes, Error, Result, State, accounts::Context, db::now, ensure, server::http::route::Dsp,
 };
 use std::sync::Arc;
 
@@ -101,7 +101,7 @@ pub async fn choose(
     let folder = channel_links::folder_for(state, files, c, folder, &seen.name).await?;
     let (asked, at) = (c.clone(), team.to_owned());
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let c = access.revalidate(db, &asked)?;
             let workspace = channel_links::workspace(db, &c.dsp.id, &at)?;
             for listed in chosen {
@@ -146,7 +146,7 @@ pub async fn unchoose(
     channel_links::store(state, &LINKING, c, team).await?;
     let (asked, at) = (c.clone(), team.to_owned());
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let c = access.revalidate(db, &asked)?;
             let pick = db
                 .slack_canvas_pick(&c.dsp.id, &at, &canvas)?
@@ -168,7 +168,7 @@ pub async fn linked(state: &Arc<State>, dsp: &str, team: &str, channel: &str) ->
     let listed = check::canvases_in(&Bot::new(state, dsp, team), channel).await?;
     let (at, of, linked_in) = (dsp.to_owned(), team.to_owned(), channel.to_owned());
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             for listed in &listed {
                 check::note(db, &at, &of, &linked_in, listed)?;
             }

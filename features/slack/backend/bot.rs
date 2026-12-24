@@ -12,7 +12,7 @@ use super::{
     storage::workspaces::WorkspaceStore,
 };
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     db::{Store, now},
 };
 use serde_json::{Value, json};
@@ -226,7 +226,7 @@ impl Bot {
     ) -> Result<T> {
         let dsp = self.dsp.clone();
         self.state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 db.ensure_dsp_active(&dsp)?;
                 f(db)
             })
@@ -277,7 +277,9 @@ impl Bot {
                 let access = tokens.access.clone();
                 let (dsp, team) = (self.dsp.clone(), self.team.clone());
                 self.state
-                    .run(move |db| db.save_slack_tokens(&dsp, &team, &tokens))
+                    .write(Changes::Everything, move |db| {
+                        db.save_slack_tokens(&dsp, &team, &tokens)
+                    })
                     .await?;
                 if acting {
                     self.active().await?;
@@ -296,7 +298,9 @@ impl Bot {
     async fn broken(&self) -> Result<()> {
         let (dsp, team) = (self.dsp.clone(), self.team.clone());
         self.state
-            .run(move |db| connection::broken(db, &dsp, &team))
+            .write(Changes::Everything, move |db| {
+                connection::broken(db, &dsp, &team)
+            })
             .await
     }
 }

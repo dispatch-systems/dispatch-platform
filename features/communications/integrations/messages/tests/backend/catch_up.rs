@@ -6,6 +6,7 @@ use crate::backend::{
     changes::ChangeStore, model::ConversationState, slack::storage::catch_up::CatchUpStore, support,
 };
 use crate::integrations::messages::fixture::{self, JORDAN};
+use dispatch_core::Changes;
 
 const TEAM: &str = "T0FIXTURE1";
 
@@ -78,7 +79,9 @@ async fn a_reply_in_a_thread_begun_before_where_catching_up_left_off_is_caught_u
     let asked: i64 = question.ts.split('.').next().unwrap().parse().unwrap();
     let (at, id) = (dsp.clone(), kept.id.clone());
     state
-        .run(move |db| db.caught_up_communications(&at, &id, (asked + 5) * 1000))
+        .write(Changes::Everything, move |db| {
+            db.caught_up_communications(&at, &id, (asked + 5) * 1000)
+        })
         .await
         .unwrap();
     fixture::reply_later(TEAM, "Swapped with Tyler", 10);

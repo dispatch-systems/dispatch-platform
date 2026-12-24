@@ -5,6 +5,7 @@ use crate::{
     testing::{agent, call_tool, serving},
 };
 use dispatch_core::{
+    Changes,
     foundation::config::Environment,
     tenancy::api::types::DspStatus,
     testing::{audit_actions, audits, bootstrapped, platform_owner},
@@ -217,7 +218,9 @@ async fn a_tool_is_handed_its_arguments_and_refuses_ones_it_does_not_name() {
     // A key revoked hears so first, whatever else is wrong with its call.
     let (key, owner_of) = (reader.key.clone(), reader.user.clone());
     state
-        .run(move |db| db.revoke_agent_key(&owner_of, &key).map(|_| ()))
+        .write(Changes::Everything, move |db| {
+            db.revoke_agent_key(&owner_of, &key).map(|_| ())
+        })
         .await
         .unwrap();
     for (name, arguments) in [("nope", json!({})), ("echo", json!({"driver":"Avery"}))] {
@@ -378,7 +381,9 @@ async fn a_key_reads_or_changes_with_each_tool_as_the_owner_chose() {
     let changing = request(&[("stand_in_actions", "change")], false);
     let (owner_id, key) = (owner.clone(), reader.key.clone());
     state
-        .run(move |db| db.update_agent_key(&owner_id, &key, &changing).map(|_| ()))
+        .write(Changes::Everything, move |db| {
+            db.update_agent_key(&owner_id, &key, &changing).map(|_| ())
+        })
         .await
         .unwrap();
     assert!(
@@ -512,7 +517,7 @@ async fn the_connection_is_checked_again_before_a_tool_writes() {
     // Its key turned to reading only before the tool writes: the write is refused.
     let key = caller.key.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let request = AgentKeyRequest::parse(&json!({"name": caller.name, "allDsps": false,
                 "dsps": [north], "access": "read", "allTools": false,
                 "tools": {"stand_in_change": "read"}, "expiresAt": null}))?;
@@ -525,7 +530,9 @@ async fn the_connection_is_checked_again_before_a_tool_writes() {
     let key = cx.caller().key.clone();
     let owner = state.read(|db| Ok(platform_owner(db))).await.unwrap();
     state
-        .run(move |db| db.revoke_agent_key(&owner, &key).map(|_| ()))
+        .write(Changes::Everything, move |db| {
+            db.revoke_agent_key(&owner, &key).map(|_| ())
+        })
         .await
         .unwrap();
     assert_eq!(refusal(cx.read(|_| Ok(())).await).0, "agent_key_revoked");

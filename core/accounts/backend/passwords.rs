@@ -1,5 +1,6 @@
 use super::notices::Change;
 use super::*;
+use crate::Changes;
 impl Store {
     /// Replaces `user`'s password with `encoded`, ending everything signed in with the old one,
     /// and tells them, with the way back in at `site`.
@@ -104,7 +105,7 @@ impl crate::State {
     ) -> Result<()> {
         let a = auth.clone();
         let row = self
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 db.authenticate(&a.raw, &a.site)?;
                 db.password_attempt(a.scope.as_deref(), &a.user.email, &ip)?;
                 UserRow::find(&*db.people(&a)?, "id", &a.user.id)?
@@ -120,7 +121,7 @@ impl crate::State {
             )
         })
         .await?;
-        self.run(move |db| {
+        self.write(Changes::Everything, move |db| {
             db.authenticate(&auth.raw, &auth.site)?;
             let fresh = UserRow::find(&*db.people(&auth)?, "id", &auth.user.id)?;
             ensure(
@@ -165,7 +166,7 @@ impl crate::State {
     ) -> Result<()> {
         let a = auth.clone();
         let row = self
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 let a = db.authenticate(&a.raw, &a.site)?;
                 db.password_attempt(a.scope.as_deref(), &a.user.email, &ip)?;
                 UserRow::find(&*db.people(&a)?, "id", &a.user.id)?
@@ -183,7 +184,7 @@ impl crate::State {
                 crypto::hash_password(&password)
             })
             .await?;
-        self.run(move |db| {
+        self.write(Changes::Everything, move |db| {
             let a = db.authenticate(&auth.raw, &auth.site)?;
             let fresh = UserRow::find(&*db.people(&a)?, "id", &row.user.id)?;
             ensure(
@@ -215,7 +216,7 @@ impl crate::State {
         let encoded = self
             .password_work(move || crypto::hash_password(&password))
             .await?;
-        self.run(move |db| {
+        self.write(Changes::Everything, move |db| {
             let (scope, fresh) = db.reset_user(&raw, &site)?;
             ensure(same_password_user(&fresh, &row), "reset_expired", 400)?;
             db.replace_password(

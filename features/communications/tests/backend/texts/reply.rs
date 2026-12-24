@@ -26,7 +26,7 @@ use crate::backend::{
     },
 };
 use axum::body::Bytes;
-use dispatch_core::{db::now, server::http::upload::Upload};
+use dispatch_core::{Changes, db::now, server::http::upload::Upload};
 use futures_util::{FutureExt, StreamExt, stream};
 use jiff::tz::TimeZone;
 
@@ -191,7 +191,9 @@ async fn an_answer_its_offline_phone_never_came_for_fails_as_it_expires_and_it_w
     // Disabled as the minute's upkeep came to it, nothing of it changes until it's enabled.
     let status = |status: &'static str| {
         let at = dsp.clone();
-        state.run(move |db| dispatch_core::testing::set_dsp_status(db, &at, status))
+        state.write(Changes::Everything, move |db| {
+            dispatch_core::testing::set_dsp_status(db, &at, status)
+        })
     };
     status("suspended").await.unwrap();
     let refused = expire(&state, &dsp, now() + EXPIRY_MS).await;

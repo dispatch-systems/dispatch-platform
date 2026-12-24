@@ -4,7 +4,7 @@
 //! driving.
 use super::{browseros, http::SignedIn};
 use crate::{
-    Result, State,
+    Changes, Result, State,
     collection::{
         api::{jobs::ActiveJobStatus, types::ConnectionCheck},
         metrics::Recorder,
@@ -32,7 +32,7 @@ impl Run<'_> {
         let job = self.job.to_owned();
         let owner = self.owner.to_owned();
         self.state
-            .run_bookkeeping(move |db| {
+            .write(Changes::Nothing, move |db| {
                 db.guard(&job, &owner)?;
                 db.progress(&job, &owner, progress, &message, ActiveJobStatus::Running)
             })

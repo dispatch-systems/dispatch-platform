@@ -1,5 +1,5 @@
 //! What the read cache evicts for every registered feature's writes.
-use dispatch_core::{Result, foundation::config::Environment, server::cache::*};
+use dispatch_core::{Changes, Result, foundation::config::Environment, server::cache::*};
 fn meals(dsp: &str) -> Scope {
     Scope::tenant("meals", dsp)
 }
@@ -18,7 +18,7 @@ async fn bookkeeping_preserves_cache_and_scoped_dsp_or_unknown_writes_invalidate
     config.environment = Environment::Preview;
     let state = dispatch_core::State::new(config).unwrap();
     state
-        .run(|db| {
+        .write(Changes::Everything, |db| {
             for dsp in ["a", "b"] {
                 db.platform.exec(
                     "INSERT INTO dsps(id,name,environment,status,timezone,created_at) \
@@ -44,7 +44,7 @@ async fn bookkeeping_preserves_cache_and_scoped_dsp_or_unknown_writes_invalidate
     assert_eq!(cached("a").await.unwrap(), "UTC");
     assert_eq!(cached("b").await.unwrap(), "UTC");
     state
-        .run_bookkeeping(|db| {
+        .write(Changes::Nothing, |db| {
             db.platform
                 .exec("DELETE FROM outbox WHERE status='sent'", [])?;
             Ok(())
@@ -55,7 +55,7 @@ async fn bookkeeping_preserves_cache_and_scoped_dsp_or_unknown_writes_invalidate
     assert_eq!(cached("b").await.unwrap(), "UTC");
     assert_eq!(loads.load(Ordering::Relaxed), 2);
     let failed: Result<()> = state
-        .run_scoped("a", DataDomain::TENANT, |db| {
+        .write(Changes::Domain("a".into(), DataDomain::TENANT), |db| {
             db.platform.exec(
                 "UPDATE dsps SET timezone='America/New_York' WHERE id='a'",
                 [],
@@ -68,7 +68,7 @@ async fn bookkeeping_preserves_cache_and_scoped_dsp_or_unknown_writes_invalidate
     assert_eq!(cached("b").await.unwrap(), "UTC");
     assert_eq!(loads.load(Ordering::Relaxed), 3);
     let failed: Result<()> = state
-        .run(|db| {
+        .write(Changes::Everything, |db| {
             db.platform
                 .exec("UPDATE dsps SET timezone='America/Los_Angeles'", [])?;
             Err(dispatch_core::Error::new("after_write", 500))
@@ -82,7 +82,7 @@ async fn bookkeeping_preserves_cache_and_scoped_dsp_or_unknown_writes_invalidate
     // DSP's cached reads and leaves another's; one that names none evicts every DSP's.
     let declaring = state.clone();
     state
-        .run_bookkeeping(move |db| {
+        .write(Changes::Nothing, move |db| {
             declaring.changed(Some("a"));
             db.platform
                 .exec("UPDATE dsps SET timezone='Europe/London' WHERE id='a'", [])?;

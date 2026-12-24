@@ -16,7 +16,7 @@ use crate::backend::{
     },
     storage::DOMAIN,
 };
-use dispatch_core::{Result, State, db::Store};
+use dispatch_core::{Changes, Result, State, db::Store};
 use dispatch_slack::kit::{self, Bot};
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
@@ -138,7 +138,7 @@ pub async fn keep(
     };
     let of = dsp.to_owned();
     let kept = state
-        .run_scoped(dsp, DOMAIN, move |db| {
+        .write(Changes::Domain(dsp.to_owned(), DOMAIN), move |db| {
             db.keep_communications_message(&of, &written)
         })
         .await?;

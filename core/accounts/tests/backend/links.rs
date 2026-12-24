@@ -1,6 +1,6 @@
 use super::LinkProof;
 use crate::{
-    Result, State,
+    Changes, Result, State,
     accounts::{
         Auth, SessionLifetime, SignIn,
         api::types::{PLATFORM_SUPPORT, PublicUser},
@@ -92,7 +92,7 @@ async fn a_linked_platform_owner_acts_as_their_account_in_its_dsp_and_as_themsel
     at.link(PASSWORD).await.unwrap();
     let (owner, north, member) = (at.owner.clone(), at.north.clone(), at.member.clone());
     at.state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let c = db.context(&owner, &north, roles::ACCESS)?;
             // The DSP's person, with the access a platform owner has there.
             assert_eq!(c.acting, member);
@@ -213,7 +213,7 @@ async fn an_account_with_a_passkey_and_no_authenticator_app_is_not_linked() {
     let at = linking().await;
     let (north, member) = (at.north.clone(), at.member.id.clone());
     at.state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.dsp(&north)?.exec(
                 "INSERT INTO account_passkeys(id,user_id,credential,name,created_at) \
                  VALUES ('key',?,'{}','Laptop',0)",
@@ -239,7 +239,7 @@ async fn an_account_is_one_platform_owners_and_a_platform_owner_has_one() {
     );
     let (north, member) = (at.north.clone(), at.member.id.clone());
     at.state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let other =
                 db.create_user(None, "second@dispatch.test", "Second", "Owner", PASSWORD)?;
             db.platform
@@ -292,7 +292,7 @@ async fn an_invitation_a_linked_platform_owner_sent_stands_on_their_access_while
     at.link(PASSWORD).await.unwrap();
     let (owner, north, member) = (at.owner.clone(), at.north.clone(), at.member.clone());
     at.state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             // To the owner's role, which the member they act as could never invite to.
             let c = db.context(&owner, &north, roles::ACCESS)?;
             let raw = db.invite(&c, "new@dispatch.test", &db.owner_role(&north)?)?;
@@ -337,7 +337,7 @@ async fn unlinking_makes_them_the_platform_owner_there_again_and_ends_the_views_
     at.link(PASSWORD).await.unwrap();
     let (owner, north) = (at.owner.clone(), at.north.clone());
     at.state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let token = db.view_token(&db.context(&owner, &north, roles::ACCESS)?);
             db.unlink_account(&owner)?;
             assert_eq!(
@@ -372,7 +372,7 @@ async fn a_link_ends_when_its_account_is_removed_or_its_dsp_deleted() {
     at.link(PASSWORD).await.unwrap();
     let (owner, north, member) = (at.owner.clone(), at.north.clone(), at.member.id.clone());
     at.state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let membership: (String,) = db
                 .dsp(&north)?
                 .one_as("SELECT id FROM memberships WHERE user_id=?", [&member])?
@@ -392,7 +392,7 @@ async fn a_link_ends_when_its_account_is_removed_or_its_dsp_deleted() {
     at.link(PASSWORD).await.unwrap();
     let (owner, north) = (at.owner.user.id.clone(), at.north.clone());
     at.state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             testing::set_dsp_status(db, &north, "suspended")?;
             db.delete_dsp(&north, "Northline Logistics", &owner)?;
             assert_eq!(db.link_of(&owner)?, None);
@@ -408,7 +408,7 @@ async fn a_link_to_an_account_since_disabled_has_ended_and_does_not_come_back_wi
     at.link(PASSWORD).await.unwrap();
     let (owner, north, member) = (at.owner.clone(), at.north.clone(), at.member.id.clone());
     at.state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let status = |to: &str| {
                 db.dsp(&north)?.exec(
                     "UPDATE users SET status=? WHERE id=?",
@@ -440,7 +440,7 @@ async fn linking_asks_for_a_recent_sign_in_where_it_writes_not_only_where_it_is_
     let at = linking().await;
     let owner = at.owner.clone();
     at.state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.people(&owner)?.exec(
                 "UPDATE sessions SET created_at=0 WHERE hash=?",
                 [owner.hash.as_str()],

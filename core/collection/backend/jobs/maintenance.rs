@@ -3,7 +3,7 @@
 //! pass after the server starts has ended, every task's, it logs `upkeep.settled`: the tests'
 //! servers are handed over then, their data as that pass leaves it.
 use crate::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     collection::registry::Provider,
     db::now,
     foundation::observability,
@@ -154,7 +154,7 @@ async fn cleanup(state: &Arc<State>, prune_audit: bool) -> Result<()> {
     const INVITATIONS: &str = "DELETE FROM invitations WHERE expires_at<?1 AND \
          (used_at IS NULL OR used_at<?1-7776000000)";
     let dsps: Vec<(String,)> = state
-        .run_bookkeeping(move |db| {
+        .write(Changes::Nothing, move |db| {
             if prune_audit {
                 db.prune_audit()?;
             }
@@ -176,7 +176,7 @@ async fn cleanup(state: &Arc<State>, prune_audit: bool) -> Result<()> {
     for (dsp,) in dsps {
         let shared = state.clone();
         state
-            .run_bookkeeping(move |db| {
+            .write(Changes::Nothing, move |db| {
                 let people = db.dsp(&dsp)?;
                 people.transaction(|| {
                     for sql in EXPIRED {

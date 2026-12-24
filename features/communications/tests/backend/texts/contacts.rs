@@ -7,13 +7,16 @@ use crate::backend::{
     model::{ConversationKind, Reference},
     support::{self, phoned, phones, today},
 };
+use dispatch_core::Changes;
 use std::sync::Arc;
 
 /// The number `number`'s conversation, opened to text it first.
 async fn opened(state: &Arc<State>, dsp: &str, number: &str) -> Conversation {
     let (shared, dsp, number) = (state.clone(), dsp.to_owned(), number.to_owned());
     state
-        .run(move |db| open(db, &shared, &dsp, None, &number))
+        .write(Changes::Everything, move |db| {
+            open(db, &shared, &dsp, None, &number)
+        })
         .await
         .unwrap()
 }
@@ -142,7 +145,9 @@ async fn a_work_phone_nobody_has_is_named_as_saved_and_never_blocked() {
 
     let (shared, d, i) = (state.clone(), dsp.clone(), id.clone());
     let named = state
-        .run(move |db| save_contact(db, &shared, &d, None, &i, "Spare phone", "me"))
+        .write(Changes::Everything, move |db| {
+            save_contact(db, &shared, &d, None, &i, "Spare phone", "me")
+        })
         .await
         .unwrap();
     assert_eq!(
@@ -153,7 +158,9 @@ async fn a_work_phone_nobody_has_is_named_as_saved_and_never_blocked() {
 
     let (shared, d) = (state.clone(), dsp.clone());
     let refused = state
-        .run(move |db| block(db, &shared, &d, None, &id, "me", true))
+        .write(Changes::Everything, move |db| {
+            block(db, &shared, &d, None, &id, "me", true)
+        })
         .await
         .unwrap_err();
     assert_eq!(refused.code, "invalid_input");

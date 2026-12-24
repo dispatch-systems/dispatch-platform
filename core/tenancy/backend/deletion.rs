@@ -12,7 +12,7 @@
 //! lets the note go once all of it has gone. A delete cut short is finished by the next upkeep
 //! pass, as the server starts too.
 use crate::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     db::{self, Store, iso},
     ensure,
     foundation::observability,
@@ -160,7 +160,7 @@ where
     revoke(state, dsp).await?;
     let at = dsp.to_owned();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let (name, actor) = allowed(db)?;
             db.delete_dsp(&at, &name, &actor)
         })
@@ -207,11 +207,11 @@ pub async fn finish(state: &Arc<State>) {
 async fn finish_one(state: &Arc<State>, dsp: &str) -> Result<()> {
     let at = dsp.to_owned();
     state
-        .run_bookkeeping(move |db| db.forget_dsp_jobs(&at))
+        .write(Changes::Nothing, move |db| db.forget_dsp_jobs(&at))
         .await?;
     let at = dsp.to_owned();
     let aside = state
-        .run_bookkeeping(move |db| {
+        .write(Changes::Nothing, move |db| {
             mail::forget_captured(db)?;
             db.set_folder_aside(&at)
         })
@@ -237,7 +237,7 @@ async fn finish_one(state: &Arc<State>, dsp: &str) -> Result<()> {
     }
     let at = dsp.to_owned();
     state
-        .run_bookkeeping(move |db| {
+        .write(Changes::Nothing, move |db| {
             db.platform
                 .exec("DELETE FROM dsp_deletions WHERE dsp_id=?", [at])?;
             Ok(())

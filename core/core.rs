@@ -30,7 +30,7 @@ pub mod tenancy;
 pub mod testing;
 
 pub use foundation::error::{Code, Error, Result, ensure};
-pub use server::state::{State, cancelled, supervise};
+pub use server::state::{Changes, State, cancelled, supervise};
 
 /// API types written to TypeScript, each by its file's path from the repository root, which
 /// its type's `export_to` names, so ts-rs writes the imports between owners' folders from

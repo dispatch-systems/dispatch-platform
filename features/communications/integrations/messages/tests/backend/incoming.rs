@@ -8,7 +8,7 @@ use crate::backend::{
     slack::files::{self, FileStore},
     support,
 };
-use dispatch_core::db::now;
+use dispatch_core::{Changes, db::now};
 use dispatch_slack::testing as slack;
 use futures_util::TryStreamExt;
 use serde_json::json;
@@ -192,7 +192,9 @@ async fn nothing_sent_before_communications_was_on_in_the_workspace_is_kept_but_
     };
     let at = dsp.clone();
     state
-        .run(move |db| db.keep_communications_message(&at, &earlier).map(drop))
+        .write(Changes::Everything, move |db| {
+            db.keep_communications_message(&at, &earlier).map(drop)
+        })
         .await
         .unwrap();
     let edit = json!({"type": "message", "subtype": "message_changed", "channel": DM,

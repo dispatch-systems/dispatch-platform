@@ -4,7 +4,7 @@
 use super::*;
 use crate::backend::support::{connect, connect_as, platform};
 use dispatch_core::{
-    accounts::SessionLifetime, foundation::config::Site, server::http::route::Dsp,
+    Changes, accounts::SessionLifetime, foundation::config::Site, server::http::route::Dsp,
     tenancy::deletion, testing,
 };
 use std::time::Duration;
@@ -13,7 +13,7 @@ use std::time::Duration;
 async fn a_deleted_dsps_google_account_is_given_back_only_when_no_other_dsp_connects_it() {
     let (_root, state, first) = platform();
     let others = state
-        .run(|db| {
+        .write(Changes::Everything, |db| {
             let owner = testing::platform_owner(db);
             let mut others = Vec::new();
             for name in ["Shared DSP", "Own DSP"] {
@@ -63,7 +63,7 @@ async fn a_sign_in_under_way_keeps_the_google_account_a_deleted_dsp_connected() 
         .session;
     let at = signing.clone();
     let (c, started) = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let auth = db.authenticate(&raw, &Site::Admin)?;
             let c = db.context(&auth, &at, "connections.manage")?;
             let started = start(db, &c, &Site::Admin)?;
@@ -79,7 +79,7 @@ async fn a_sign_in_under_way_keeps_the_google_account_a_deleted_dsp_connected() 
     let (sign_in, code) = (asked("state"), asked("code"));
     // A disabled DSP connects the account the owner signs in to the first DSP with.
     let deleted = state
-        .run(|db| {
+        .write(Changes::Everything, |db| {
             let owner = testing::platform_owner(db);
             let deleted = db.new_dsp("Deleted DSP", "UTC", &owner, false)?.id;
             testing::set_dsp_status(db, &deleted, "suspended")?;
@@ -128,7 +128,7 @@ async fn a_sign_in_under_way_keeps_the_google_account_a_deleted_dsp_connected() 
 async fn a_dsp_isnt_enabled_while_its_delete_waits_to_give_its_google_account_back() {
     let (_root, state, _) = platform();
     let (owner, deleted) = state
-        .run(|db| {
+        .write(Changes::Everything, |db| {
             let owner = testing::platform_owner(db);
             let deleted = db.new_dsp("Deleted DSP", "UTC", &owner, false)?.id;
             testing::set_dsp_status(db, &deleted, "suspended")?;
@@ -154,7 +154,11 @@ async fn a_dsp_isnt_enabled_while_its_delete_waits_to_give_its_google_account_ba
     assert!(waited.is_err(), "deleted while its account was held");
     // Enabled meanwhile, it's refused: its account isn't given back from an enabled DSP.
     let at = deleted.clone();
-    let enabled = state.run(move |db| db.set_enabled(&at, true, &owner)).await;
+    let enabled = state
+        .write(Changes::Everything, move |db| {
+            db.set_enabled(&at, true, &owner)
+        })
+        .await;
     assert_eq!(enabled.unwrap_err().code, "dsp_deleting");
     drop(granting);
     deleting.await.unwrap().unwrap();

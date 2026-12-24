@@ -8,7 +8,7 @@
 //! it themselves, as they keep it.
 use super::{COLLECTION, RoutesStore};
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     db::Db,
     foundation::observability,
     manifest::{
@@ -73,7 +73,9 @@ pub(super) async fn tell(state: &Arc<State>, dsp: &str) {
         let (d, told) = (dsp.to_owned(), day.clone());
         let let_go = state
             // Only acknowledge the notes already delivered, never the route mutation.
-            .run_bookkeeping(move |db| self::told(&*db.routes_db(&d)?, &told, last))
+            .write(Changes::Nothing, move |db| {
+                self::told(&*db.routes_db(&d)?, &told, last)
+            })
             .await;
         if let Err(error) = let_go {
             failed(dsp, Some(&day), &error);

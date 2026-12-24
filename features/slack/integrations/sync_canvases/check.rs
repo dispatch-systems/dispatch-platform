@@ -8,7 +8,7 @@ use super::{
 };
 use crate::backend::{bot::Bot, channel_links::storage::LinkStore, keeping, work};
 use dispatch_core::{
-    Result, State,
+    Changes, Result, State,
     db::{Store, now},
     manifest::{Maintenance, Upkeep},
 };
@@ -175,7 +175,9 @@ async fn in_channel(
             noted.push(listed.id.clone());
             let (at, team, channel) = (bot.dsp.clone(), bot.team.clone(), channel.to_owned());
             state
-                .run(move |db| note(db, &at, &team, &channel, &listed))
+                .write(Changes::Everything, move |db| {
+                    note(db, &at, &team, &channel, &listed)
+                })
                 .await?;
         }
     }
@@ -190,7 +192,7 @@ async fn unlisted(state: &Arc<State>, bot: &Bot, pick: &Pick) -> Result<()> {
         .and_then(|info| listed(&info["file"]));
     let (at, team, pick) = (bot.dsp.clone(), bot.team.clone(), pick.clone());
     state
-        .run(move |db| match found {
+        .write(Changes::Everything, move |db| match found {
             Some(listed) => note(db, &at, &team, &pick.channel, &listed).map(drop),
             None => {
                 let gone = Outcome::Left {

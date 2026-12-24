@@ -3,7 +3,7 @@
 //! hashing; and requests sent as a browser or an agent sends them. A test file with helpers of
 //! its own wraps `Server` in a `Server` of its own that derefs to this one.
 use dispatch_core::{
-    State,
+    Changes, State,
     db::{self, Store, s},
     foundation::{
         config::{Config, Environment},
@@ -234,7 +234,7 @@ impl Server {
         let token = raw.clone();
         let code = self
             .state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 // A platform owner's account is the platform's; anyone else's, its DSP's own.
                 let find = "SELECT id,version FROM users WHERE email=?";
                 let mut found = db

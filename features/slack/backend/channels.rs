@@ -4,7 +4,9 @@
 //! in, so being in one is all the access Dispatch has there.
 use super::{bot::Bot, slack, storage::workspaces::WorkspaceStore};
 use crate::api::types::{SlackChannel, SlackChannels};
-use dispatch_core::{Error, Result, State, accounts::Context, ensure, server::http::route::Dsp};
+use dispatch_core::{
+    Changes, Error, Result, State, accounts::Context, ensure, server::http::route::Dsp,
+};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -121,7 +123,7 @@ async fn record(
 ) -> Result<()> {
     let detail = format!("#{} in {workspace}", channel.name);
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let c = access.revalidate(db, &c)?;
             c.audit(db, action, &detail)
         })

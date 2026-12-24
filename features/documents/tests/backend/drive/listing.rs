@@ -1,5 +1,6 @@
 //! Change-feed decoding.
 use super::{ChangePage, Changed, Then};
+use dispatch_core::Changes;
 use serde_json::json;
 
 #[test]
@@ -78,7 +79,7 @@ async fn every_listing_and_change_page_rechecks_the_captured_member_and_connecti
             let actor = context(&state, &dsp).await;
             let (at, owner) = (dsp.clone(), actor.clone());
             state
-                .run(move |db| {
+                .write(Changes::Everything, move |db| {
                     testing::owner_of(db, &at, "remaining@example.test", "Remaining")?;
                     let user = testing::owner_of(db, &at, "reader@example.test", "Reader")?;
                     let role = db.create_role(&owner, "Reader", &["documents.use".into()])?;
@@ -175,7 +176,7 @@ async fn every_listing_and_change_page_rechecks_the_captured_member_and_connecti
                 c.acting.id.clone(),
             );
             state
-                .run(move |db| {
+                .write(Changes::Everything, move |db| {
                     match loss {
                         "none" => {}
                         "reconnect" => {

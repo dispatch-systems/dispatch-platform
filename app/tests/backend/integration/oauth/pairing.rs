@@ -4,7 +4,7 @@ use super::harness::{
 };
 use crate::support::{Answer, OWNER};
 use dispatch_core::{
-    State,
+    Changes, State,
     db::{self, s},
     foundation::crypto,
 };
@@ -59,7 +59,7 @@ async fn the_owner_can_deny_and_the_app_is_told() {
 async fn close_pairing(server: &Server) {
     server
         .state
-        .run(|db| {
+        .write(Changes::Everything, |db| {
             db.platform.exec(
                 "UPDATE oauth_pairing SET open_until=?",
                 [db::at(db::now() - 1000)],

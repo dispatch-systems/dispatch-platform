@@ -18,7 +18,7 @@ use super::{
 };
 use crate::api::types::{SlackAccount, SlackInstall, SlackLink, SlackWorkspace, WorkspaceStatus};
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     accounts::Context,
     db::{Store, identifier, iso},
     ensure,
@@ -186,7 +186,9 @@ pub async fn finish(
     ensure(ours, "slack_connect_expired", 409)?;
     let (dsp, actor) = (c.dsp.id.clone(), c.actor().to_owned());
     let install = state
-        .run(move |db| db.finish_slack_install(&dsp, &sign_in))
+        .write(Changes::Everything, move |db| {
+            db.finish_slack_install(&dsp, &sign_in)
+        })
         .await?;
     ensure(
         install.starter == Starter::Member(actor.clone()),
@@ -201,7 +203,7 @@ pub async fn finish(
     let id = c.dsp.id.clone();
     let (named, label) = (install.team, install.label);
     let kept = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let c = access.revalidate(db, &c)?;
             let (action, name) = keep(db, &c.dsp.id, installed, Some(&actor), label)?;
             c.audit(db, action, &name)?;
@@ -307,7 +309,7 @@ pub async fn disconnect(
     let token = Bot::new(state, &c.dsp.id, &team).token().await.ok();
     let id = c.dsp.id.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let c = access.revalidate(db, &c)?;
             if let Some(found) = db.remove_slack_workspace(&c.dsp.id, &team)? {
                 c.audit(db, "slack.disconnected", &found.name)?;

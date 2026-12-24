@@ -10,7 +10,7 @@ use super::{
     turn::Turn,
 };
 use crate::{
-    Code, Error, State,
+    Changes, Code, Error, State,
     db::Store,
     foundation::{clock, observability},
     manifest::{Feature, Reads},
@@ -421,7 +421,7 @@ impl Task {
     ) -> crate::Result<()> {
         let (reader, dsp) = (self.reader.id(), self.dsp.clone());
         self.state
-            .run_bookkeeping(move |db| {
+            .write(Changes::Nothing, move |db| {
                 db.find_dsp(&dsp)?;
                 f(db, reader, &dsp)
             })

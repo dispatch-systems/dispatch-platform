@@ -4,6 +4,7 @@ use crate::backend::{
     support::{self, at, driver, filed, phoned, route, saved, started, texted, today, van},
     texts::reading,
 };
+use dispatch_core::Changes;
 use jiff::{ToSpan, civil::Date};
 
 #[tokio::test]
@@ -81,7 +82,7 @@ async fn each_workday_shows_its_route_and_van_however_far_apart_and_however_many
     let tail = at(&zone, day, 10, 0);
     let (shared, at_dsp, conversation, template) =
         (state.clone(), dsp.clone(), id.clone(), text.clone());
-    let page = state.run(move |db| {
+    let page = state.write(Changes::Everything, move |db| {
         let connection = db.dsp(&at_dsp)?;
         connection.transaction(|| {
             for n in 0..220 {

@@ -8,7 +8,7 @@ use crate::backend::{
     support::{self, filed, switch, texted},
     texts::storage::TextStore,
 };
-use dispatch_core::db::now;
+use dispatch_core::{Changes, db::now};
 use std::task::Poll;
 
 const TEAM: &str = "T0FIXTURE2";
@@ -96,7 +96,9 @@ async fn done_covers_only_the_texts_the_page_showed_and_a_newer_one_still_waits(
     let later = texted(&state, &dsp, "+12535550177", "Tire light", now()).await;
     let done = |seen: String| {
         let (shared, at, reference) = (state.clone(), dsp.clone(), reference.clone());
-        state.run(move |db| done(db, &shared, &at, None, &reference, "me", Some(&seen)))
+        state.write(Changes::Everything, move |db| {
+            done(db, &shared, &at, None, &reference, "me", Some(&seen))
+        })
     };
 
     // Done as the page saw it leaves the newer text waiting; once shown, Done covers it.
@@ -121,7 +123,7 @@ async fn done_refuses_a_slack_place_past_what_milliseconds_hold() {
         .id;
     let (shared, reference) = (state.clone(), Reference::Slack(slack));
     let refused = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let seen = Some("9223372036854775807.000000");
             done(db, &shared, &dsp, None, &reference, "me", seen)
         })

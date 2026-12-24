@@ -2,6 +2,7 @@
 //! connection, so an outage never sends an owner to reconnect, and a full account or a file
 //! Dispatch can't reach says so.
 use super::*;
+use dispatch_core::Changes;
 
 #[test]
 fn only_a_token_google_gave_up_on_breaks_the_connection_and_drive_says_why_else() {
@@ -141,7 +142,9 @@ async fn redirect_hops_and_protocol_retries_admit_the_original_owner_for_each_at
             waiting.await.unwrap();
             if removed {
                 state
-                    .run(move |db| db.remove_documents_connection(&dsp))
+                    .write(Changes::Everything, move |db| {
+                        db.remove_documents_connection(&dsp)
+                    })
                     .await
                     .unwrap();
             }

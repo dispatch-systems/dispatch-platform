@@ -13,7 +13,7 @@ use crate::backend::{
 };
 use axum::{body::Body, extract::ConnectInfo, http::Request, response::IntoResponse};
 use dispatch_core::{
-    State,
+    Changes, State,
     db::{Store, now},
     foundation::crypto,
     server::http::{self, middleware},
@@ -571,9 +571,11 @@ async fn an_unchanged_poll_idles_on_its_first_answer(
     // Use the public parser, then a real request trace, when polling the actual handler.
     // Make presence current: this poll needs neither bookkeeping nor metadata writes.
     let (of, device) = (b.clone(), phone_b.id.clone());
-    testing::requested(state.run_bookkeeping(move |db| db.phones_seen(&of, &device, now())))
-        .await
-        .unwrap();
+    testing::requested(state.write(Changes::Nothing, move |db| {
+        db.phones_seen(&of, &device, now())
+    }))
+    .await
+    .unwrap();
     let input = outbox_input(state, host_b, key_b);
     let mut waiting = Box::pin(testing::requested(outbox(
         state.clone(),

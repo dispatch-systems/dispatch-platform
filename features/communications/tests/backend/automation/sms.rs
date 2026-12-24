@@ -9,7 +9,7 @@ use crate::backend::{
     support::{self, filed, started},
     texts::reading,
 };
-use dispatch_core::{accounts::Context, db::now};
+use dispatch_core::{Changes, accounts::Context, db::now};
 
 const DRIVER: &str = "+12535550177";
 
@@ -18,7 +18,7 @@ const DRIVER: &str = "+12535550177";
 async fn asked(state: &Arc<State>, dsp: &str, key: &str, body: &str, at: i64, wait: i64) {
     let (dsp, key, body) = (dsp.to_owned(), key.to_owned(), body.to_owned());
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let from = support::paired_phone(db, &dsp)?;
             let text = Asked {
                 key: &key,
@@ -189,7 +189,7 @@ async fn a_text_asked_for_is_handed_once_at_a_phones_pace_and_fails_once_none_to
     .await;
     let at_dsp = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let phone = support::paired_phone(db, &at_dsp)?;
             assert_eq!(
                 unready(db, &at_dsp, &phone, removed)?,
@@ -215,7 +215,7 @@ async fn a_text_asked_for_is_handed_once_at_a_phones_pace_and_fails_once_none_to
     // though the DSP has paired another since.
     let (at_dsp, failed) = (dsp.clone(), second);
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             support::pair_own(db, &at_dsp, "+12065550101");
             let error = outbox::retry(db, &at_dsp, &failed, removed).unwrap_err();
             assert_eq!(error.code.as_str(), "phones_none");
@@ -285,7 +285,7 @@ async fn a_member_may_text_from_a_phone_only_with_what_its_lines_page_takes() {
     };
     let of = dsp.clone();
     let may = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let own = support::paired_phone(db, &of)?;
             // A line whose feature keeps no Message display has no page to text from.
             let desk = support::pair_to(db, &of, desk, "+12065550144");
@@ -310,7 +310,7 @@ async fn held_messages_wait_for_their_own_receipt_without_blocking_other_texts()
     let at = now();
     asked(&state, &dsp, "regular", "Regular reminder", at, 60_000).await;
     let of = dsp.clone();
-    state.run(move |db| {
+    state.write(Changes::Everything, move |db| {
         let phone = support::paired_phone(db, &of)?;
         for key in ["confirmed", "abandoned"] {
             let text = Asked {
@@ -352,7 +352,7 @@ async fn held_messages_wait_for_their_own_receipt_without_blocking_other_texts()
     assert_eq!(first[0].1, "Regular reminder");
 
     state
-        .run(|db| {
+        .write(Changes::Everything, |db| {
             db.platform.exec("DROP TRIGGER interrupt_release", [])?;
             Ok(())
         })
@@ -444,7 +444,9 @@ async fn a_failure_pause_survives_the_first_failure_aging_out() {
         let key = format!("failed-{index}");
         let of = dsp.clone();
         state
-            .run(move |db| db.phones_seen(&of, &support::paired_phone(db, &of)?, at))
+            .write(Changes::Everything, move |db| {
+                db.phones_seen(&of, &support::paired_phone(db, &of)?, at)
+            })
             .await
             .unwrap();
         asked(&state, &dsp, &key, "Reminder", at, 600_000).await;

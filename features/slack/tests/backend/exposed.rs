@@ -6,7 +6,7 @@ use crate::backend::{
     storage::workspaces::WorkspaceStore,
     support::{connect, platform},
 };
-use dispatch_core::testing;
+use dispatch_core::{Changes, testing};
 use dispatch_slack_contract::{self as chat, ChatAccount};
 
 const OPERATIONS: &str = "T0FIXTURE1";
@@ -22,7 +22,7 @@ async fn chat_accounts_are_the_ones_asked_for_only_while_slack_is_on() {
     }
     let of = dsp.clone();
     let (accounts, refused) = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.label_slack_workspace(&of, DRIVERS, Some("Drivers"))?;
             db.break_slack_workspace(&of, OPERATIONS)?;
             let offered = chat::for_dsp(db, &of)?.expect("Slack is on");
@@ -74,7 +74,7 @@ async fn chat_accounts_are_the_ones_asked_for_only_while_slack_is_on() {
     // 32 IDs are read at once, and one more is refused.
     assert_eq!(refused, "invalid_input");
     let offered = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let owner = testing::a_user(db);
             db.set_feature(&dsp, "slack", false, &owner)?;
             Ok(chat::for_dsp(db, &dsp)?.is_some())

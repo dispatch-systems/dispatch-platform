@@ -7,7 +7,7 @@ use super::{
     FILES, MANIFESTS, Vault, history, schedule,
     take::{self, Asked},
 };
-use crate::{Result, State, db::now, foundation::observability};
+use crate::{Changes, Result, State, db::now, foundation::observability};
 use serde_json::json;
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
@@ -39,7 +39,7 @@ pub async fn keeper(state: Arc<State>, mut stop: tokio::sync::watch::Receiver<bo
 /// One pass: what's due asked for, what waits taken, what expired let go of.
 pub async fn pass(state: &Arc<State>, vault: &Vault) -> Result<()> {
     state
-        .run_bookkeeping(|db| {
+        .write(Changes::Nothing, |db| {
             history::interrupted(&db.platform)?;
             let dsps: Vec<(String,)> = db.platform.query_as(
                 "SELECT id FROM dsps WHERE status IN ('active','suspended')",
@@ -67,13 +67,13 @@ pub async fn pass(state: &Arc<State>, vault: &Vault) -> Result<()> {
         })
         .await?;
     while let Some(history::Waiting { id, dsp, skipped }) = state
-        .run_bookkeeping(|db| history::next(&db.platform))
+        .write(Changes::Nothing, |db| history::next(&db.platform))
         .await?
     {
         let asked = {
             let (id, dsp) = (id.clone(), dsp.clone());
             state
-                .run_bookkeeping(move |db| {
+                .write(Changes::Nothing, move |db| {
                     history::started(&db.platform, &id)?;
                     let generation = schedule::generation_of(&db.platform, &dsp)?;
                     Ok(Asked {
@@ -91,7 +91,7 @@ pub async fn pass(state: &Arc<State>, vault: &Vault) -> Result<()> {
             Err(error) => (Some(error.code.clone()), 0),
         };
         state
-            .run_bookkeeping(move |db| match result {
+            .write(Changes::Nothing, move |db| match result {
                 Ok(taken) => history::succeeded(&db.platform, &id, &taken.files, taken.size),
                 Err(error) => history::failed(&db.platform, &id, &error.code),
             })
@@ -115,7 +115,7 @@ pub async fn pass(state: &Arc<State>, vault: &Vault) -> Result<()> {
 /// keeps what an older one took.
 async fn prune(state: &Arc<State>, vault: &Vault) -> Result<()> {
     let expired = state
-        .run_bookkeeping(|db| {
+        .write(Changes::Nothing, |db| {
             history::outnumbered(&db.platform, now())?;
             history::expired(&db.platform, now())
         })
@@ -124,7 +124,9 @@ async fn prune(state: &Arc<State>, vault: &Vault) -> Result<()> {
         let held = {
             let dsp = dsp.clone();
             state
-                .run_bookkeeping(move |db| history::held(&db.platform, &dsp, now()))
+                .write(Changes::Nothing, move |db| {
+                    history::held(&db.platform, &dsp, now())
+                })
                 .await?
         };
         let mut objects = HashSet::new();
@@ -140,7 +142,9 @@ async fn prune(state: &Arc<State>, vault: &Vault) -> Result<()> {
         }
         let ids: Vec<String> = gone.into_iter().map(|backup| backup.id).collect();
         state
-            .run_bookkeeping(move |db| history::forget(&db.platform, &ids))
+            .write(Changes::Nothing, move |db| {
+                history::forget(&db.platform, &ids)
+            })
             .await?;
     }
     Ok(())

@@ -23,6 +23,7 @@ use crate::backend::{
 };
 use crate::integrations::messages::ID;
 use dispatch_core::{
+    Changes,
     accounts::Context,
     db::now,
     foundation::clock,
@@ -124,7 +125,7 @@ async fn with(state: &Arc<State>, dsp: &str, team: &str, user: &str) -> Conversa
 async fn late(state: &Arc<State>, dsp: &str, id: &str) {
     let (dsp, id) = (dsp.to_owned(), id.to_owned());
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.dsp(&dsp)?.exec(
                 "UPDATE communications_group_messages SET at=at-? WHERE id=?",
                 rusqlite::params![2 * 60 * 60 * 1000 + 60_000, id],
@@ -372,7 +373,7 @@ async fn a_groups_answers_of_one_millisecond_are_shown_and_marked_done_in_slacks
     // Slack's `ts`, their IDs, random, made to say otherwise.
     let at = dsp.clone();
     let group = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let people = [
                 ("U0FIXCASEY", "Casey Rivera"),
                 ("U0FIXJORDAN", "Jordan Ellis"),
@@ -480,7 +481,7 @@ async fn sending_picks_up_after_a_restart_without_a_second_copy() {
     for item in &due {
         let (at, item) = (dsp.clone(), item.clone());
         state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 db.claim_communications_delivery(&at, &item, now(), now() - 1)
                     .map(drop)
             })
@@ -526,7 +527,9 @@ async fn a_message_waiting_its_turn_waits_while_the_dsp_is_disabled() {
         let (shared, at) = (state.clone(), dsp.clone());
         async move {
             shared
-                .run(move |db| testing::set_dsp_status(db, &at, status))
+                .write(Changes::Everything, move |db| {
+                    testing::set_dsp_status(db, &at, status)
+                })
                 .await
                 .unwrap()
         }
@@ -631,7 +634,7 @@ async fn past_two_hours_a_try_that_may_have_posted_is_looked_for_and_nothing_is_
     for item in &due {
         let (at, item) = (dsp.clone(), item.clone());
         state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 db.claim_communications_delivery(&at, &item, now(), now() - 1)
                     .map(drop)
             })

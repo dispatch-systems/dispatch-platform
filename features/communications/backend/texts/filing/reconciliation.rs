@@ -11,7 +11,7 @@ use super::super::{
 use super::{failed, placement::Filer};
 use crate::backend::{live, storage::DOMAIN};
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     db::{Store, now},
     foundation::clock,
 };
@@ -35,7 +35,7 @@ const MOST_REFILING: usize = 4;
 pub(super) async fn note(state: &Arc<State>, dsp: &str, day: &str) -> Result<()> {
     let (at, day) = (dsp.to_owned(), date(day)?.to_string());
     state
-        .run_scoped(dsp, DOMAIN, move |db| {
+        .write(Changes::Domain(dsp.to_owned(), DOMAIN), move |db| {
             db.note_communications_refiling(&at, &day, now())
         })
         .await

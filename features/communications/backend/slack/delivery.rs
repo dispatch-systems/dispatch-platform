@@ -34,7 +34,7 @@ use crate::{
     integrations::messages::{self, ID},
 };
 use dispatch_core::{
-    Code, Error, Result, State,
+    Changes, Code, Error, Result, State,
     db::{FromRow, Row, Store, now},
     ensure,
     manifest::{Maintenance, Upkeep},
@@ -290,7 +290,7 @@ async fn expire(state: &Arc<State>, dsp: &str) {
     }
     let at = dsp.to_owned();
     let expired = state
-        .run_scoped(dsp, DOMAIN, move |db| {
+        .write(Changes::Domain(dsp.to_owned(), DOMAIN), move |db| {
             db.expire_communications_deliveries(&at, before, now(), TOO_LATE)
         })
         .await;
@@ -572,7 +572,7 @@ async fn upload(
         slack_id.clone(),
     );
     state
-        .run_scoped(bot.dsp.clone(), DOMAIN, move |db| {
+        .write(Changes::Domain(bot.dsp.clone(), DOMAIN), move |db| {
             db.add_communications_group_upload(&dsp, &of, &team, &file, &kept)
         })
         .await?;

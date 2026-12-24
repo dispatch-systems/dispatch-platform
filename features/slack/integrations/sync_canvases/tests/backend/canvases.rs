@@ -21,7 +21,7 @@ use crate::backend::{
     },
     support,
 };
-use dispatch_core::Code;
+use dispatch_core::{Changes, Code};
 use dispatch_documents_contract::Author;
 use serde_json::json;
 
@@ -84,7 +84,7 @@ async fn syncing(team: &str) -> (impl Drop, Arc<State>, String, String) {
     };
     let (at, by, of) = (dsp.clone(), owner.clone(), team.to_owned());
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.save_slack_workspace(&at, &workspace, &tokens)?;
             db.keep_slack_members(&at, &of, &[maker])?;
             db.turn_on_slack_integration(&at, &of, ID, &by)
@@ -107,7 +107,9 @@ async fn link(state: &Arc<State>, dsp: &str, team: &str, channel: &str, folder: 
     };
     let at = dsp.to_owned();
     state
-        .run(move |db| db.save_slack_channel_link(&at, &super::super::LINKING, &link))
+        .write(Changes::Everything, move |db| {
+            db.save_slack_channel_link(&at, &super::super::LINKING, &link)
+        })
         .await
         .unwrap();
 }
@@ -125,7 +127,7 @@ async fn kept(state: &Arc<State>, dsp: &str, team: &str, canvas: &str) -> Option
 async fn due_now(state: &Arc<State>, dsp: &str, team: &str, canvas: &str) {
     let (at, of, canvas) = (dsp.to_owned(), team.to_owned(), canvas.to_owned());
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.note_slack_canvas(&at, &of, &canvas, PHOTOS, "Test", now(), now(), now())
                 .map(drop)
         })
@@ -204,7 +206,7 @@ async fn a_canvas_is_kept_only_while_something_covers_it_and_left_once_gone_from
     assert!(support::pages(&dsp).is_empty());
     let at = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.turn_off_slack_integration(&at, TEAM, ID, "user_1")
                 .map(drop)
         })
@@ -218,7 +220,7 @@ async fn a_canvas_is_kept_only_while_something_covers_it_and_left_once_gone_from
     // On, a canvas Slack no longer has is left as gone; its channel's others are kept.
     let at = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.turn_on_slack_integration(&at, TEAM, ID, "user_1")
                 .map(drop)
         })
@@ -226,7 +228,7 @@ async fn a_canvas_is_kept_only_while_something_covers_it_and_left_once_gone_from
         .unwrap();
     let at = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.note_slack_canvas(
                 &at,
                 TEAM,
@@ -271,7 +273,7 @@ async fn a_change_slack_tells_of_waits_for_the_changes_to_stop_and_one_mid_sync_
     link(&state, &dsp, TEAM, PHOTOS, "write-ups").await;
     let at = dsp.clone();
     let checked = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             // Synced at 1,000, from its edit at 500.
             db.note_slack_canvas(&at, TEAM, "F0FIXTEST", PHOTOS, "Test", 500, 1_000, 1_000)?;
             db.claim_slack_canvas(&at, TEAM, "F0FIXTEST", 1_000, 9_000)?;
@@ -311,7 +313,9 @@ async fn a_change_slack_tells_of_waits_for_the_changes_to_stop_and_one_mid_sync_
     // A change to a canvas it doesn't keep is no news.
     let at = dsp.clone();
     let unknown = state
-        .run(move |db| db.heard_slack_canvas(&at, TEAM, "F0FIXOTHER", 1, 2, 3))
+        .write(Changes::Everything, move |db| {
+            db.heard_slack_canvas(&at, TEAM, "F0FIXOTHER", 1, 2, 3)
+        })
         .await
         .unwrap();
     assert!(!unknown);
@@ -319,7 +323,7 @@ async fn a_change_slack_tells_of_waits_for_the_changes_to_stop_and_one_mid_sync_
     // A change heard while it's being synced leaves it waiting, for the change.
     let at = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.claim_slack_canvas(&at, TEAM, "F0FIXTEST", 700_000, 800_000)?;
             db.heard_slack_canvas(&at, TEAM, "F0FIXTEST", 750_000, 750_000 + QUIET_MS, 600_000)?;
             let synced = Outcome::Done(Synced {
@@ -345,7 +349,7 @@ async fn a_canvas_left_comes_back_when_slack_shows_it_or_its_edit_and_follows_it
     link(&state, &dsp, TEAM, PHOTOS, "write-ups").await;
     let at = dsp.clone();
     let after = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let left = |canvas: &str, status: Status| -> dispatch_core::Result<()> {
                 db.claim_slack_canvas(&at, TEAM, canvas, 1_000, 9_000)?;
                 let outcome = Outcome::Left {

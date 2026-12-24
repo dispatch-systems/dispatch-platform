@@ -8,7 +8,7 @@ use crate::{
         tree::tests::item,
     },
 };
-use dispatch_core::{db::Store, testing};
+use dispatch_core::{Changes, db::Store, testing};
 use dispatch_documents_contract::Author;
 
 fn response() -> DocumentsFolder {
@@ -114,7 +114,7 @@ async fn unchanged_still_projects_current_member_names_counts_shortcut_targets_a
     let mut c = context(&state, &dsp).await;
     let at = dsp.clone();
     let (connection, author) = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             // The author's later removal must leave another DSP owner.
             testing::owner_of(db, &at, "remaining@example.test", "Remaining")?;
             Ok((
@@ -155,7 +155,7 @@ async fn unchanged_still_projects_current_member_names_counts_shortcut_targets_a
     let at = dsp.clone();
     let by = author.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.record_documents_change(&at, "shortcut", &by)?;
             // Provenance belongs to the shortcut, never to its external target.
             db.record_documents_change_by(
@@ -193,7 +193,7 @@ async fn unchanged_still_projects_current_member_names_counts_shortcut_targets_a
 
     let (at, by) = (dsp.clone(), author.clone());
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             testing::set_user_name(db, Some(&at), &by, "Renamed", "Owner")?;
             testing::set_user_status(db, Some(&at), &by, "disabled")
         })
@@ -214,7 +214,7 @@ async fn unchanged_still_projects_current_member_names_counts_shortcut_targets_a
     );
     let (at, by, actor) = (dsp.clone(), author, c.clone());
     c = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let member = db
                 .members(&at)?
                 .into_iter()
@@ -231,7 +231,7 @@ async fn unchanged_still_projects_current_member_names_counts_shortcut_targets_a
 
     let at = dsp.clone();
     let support = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let user = db.create_user(
                 None,
                 "support@example.test",
@@ -252,7 +252,9 @@ async fn unchanged_still_projects_current_member_names_counts_shortcut_targets_a
         Some("Platform support")
     );
     state
-        .run(move |db| testing::revoke_platform_owner(db, &support))
+        .write(Changes::Everything, move |db| {
+            testing::revoke_platform_owner(db, &support)
+        })
         .await
         .unwrap();
     let no_support = read(c.clone(), Some(supported.revision)).await.unwrap();
@@ -350,7 +352,7 @@ async fn full_and_unchanged_refuse_permission_loss_disconnect_or_broken_connecti
             let owner = context(&state, &dsp).await;
             let (at, actor) = (dsp.clone(), owner.clone());
             let c = state
-                .run(move |db| {
+                .write(Changes::Everything, move |db| {
                     let role = db.create_role(&actor, "Reader", &["documents.use".into()])?;
                     let mut auth = actor.auth.clone();
                     auth.preview = Some(role.id);

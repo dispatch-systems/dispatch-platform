@@ -4,7 +4,7 @@
 //! was refused, and forgets calls past 90 days.
 use crate::support::{self, Answer, Call, Who};
 use dispatch_core::{
-    State,
+    Changes, State,
     db::{self, s},
     foundation::crypto,
 };
@@ -39,7 +39,7 @@ impl Server {
             "dsps":dsps,"access":"read","allTools":true,"tools":{},"expiresAt":null}))
         .unwrap();
         self.state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 let owner = db
                     .platform
                     .one("SELECT id FROM users WHERE email='owner@dispatch.test'", [])?
@@ -58,7 +58,7 @@ impl Server {
         let id = crypto::id("agentkey").unwrap();
         let key = id.clone();
         self.state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 let owner = db
                     .platform
                     .one("SELECT id FROM users WHERE email='owner@dispatch.test'", [])?
@@ -401,7 +401,9 @@ async fn a_key_past_its_days_calls_is_capped_and_a_restart_keeps_the_cap() {
         .collect();
     server
         .state
-        .run(move |db| db.record_agent_activity(&earlier))
+        .write(Changes::Everything, move |db| {
+            db.record_agent_activity(&earlier)
+        })
         .await
         .unwrap();
     let restarted = State::new(server.state.config.clone()).unwrap();
@@ -492,7 +494,7 @@ async fn calls_past_ninety_days_are_forgotten() {
     ];
     let kept = server
         .state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.record_agent_activity(&calls)?;
             let gone = db.prune_agent_activity()?;
             let kept = db

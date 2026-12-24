@@ -8,7 +8,7 @@
 use super::{locked, piece::Kept, server};
 use crate::api::types::{AgentActivity, AgentActivityKey, AgentActivityPage, AgentDsp};
 use dispatch_core::{
-    Result, State,
+    Changes, Result, State,
     db::{FromRow, Row, Store, now},
     foundation::observability::{self, RequestContext, RequestTrace},
     server::http::Answered,
@@ -294,7 +294,9 @@ pub async fn flush(state: &Arc<State>) -> Result<usize> {
         let calls = Arc::new(taken.calls);
         let writing = calls.clone();
         let result = state
-            .run_bookkeeping(move |db| db.record_agent_activity(&writing))
+            .write(Changes::Nothing, move |db| {
+                db.record_agent_activity(&writing)
+            })
             .await;
         if let Err(error) = result {
             Kept::of(state)

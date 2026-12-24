@@ -16,7 +16,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     db::Store,
     ensure,
     foundation::validate as v,
@@ -341,7 +341,10 @@ async fn install(state: Arc<State>, request: Request) -> Response {
     if let Err(error) = state.read(move |db| link::opened(db, &checked)).await {
         return pages::stopped(&error.code);
     }
-    match state.run(move |db| link::start(db, &opened)).await {
+    match state
+        .write(Changes::Everything, move |db| link::start(db, &opened))
+        .await
+    {
         Ok(url) => Reply::redirect(url).into_response(),
         Err(error) => pages::stopped(&error.code),
     }

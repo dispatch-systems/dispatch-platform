@@ -12,7 +12,7 @@ use crate::backend::{
     texts::{contacts::NAME_MOST, storage::ContactStore},
 };
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     db::now,
     ensure,
     foundation::validate as v,
@@ -41,7 +41,7 @@ pub(super) async fn contacts(state: Arc<State>, input: Input, access: Phone) -> 
     let asked = input.clone();
     let written = line.clone();
     let changed = state
-        .run_scoped(caller.dsp.clone(), DOMAIN, move |db| {
+        .write(Changes::Domain(caller.dsp.clone(), DOMAIN), move |db| {
             let caller = access.authorize(db, &asked)?;
             let changed =
                 db.phones_contacts_reported(&caller.dsp, &caller.device.id, &report, now())?;

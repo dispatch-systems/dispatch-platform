@@ -1,5 +1,6 @@
 use super::*;
 use super::{known_browsers, notices::Change};
+use crate::Changes;
 impl Store {
     /// Counts a password tried for `email` in `dsp`'s directory, or the platform's: an
     /// account's attempts are its directory's, so the same address elsewhere is untouched. A
@@ -415,7 +416,7 @@ impl crate::State {
         // An account another directory keeps, or one this one no longer admits, is as unknown
         // here as a missing one, and takes as long to refuse.
         let read = self
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 db.ensure_site_enabled(&at)?;
                 let Some(scope) = db.site_directory(&at)? else {
                     db.password_attempt(None, &email, &ip)?;
@@ -460,14 +461,16 @@ impl crate::State {
         {
             let (user, scope) = (row.user.clone(), scope.clone());
             noted(
-                self.run(move |db| db.note_wrong_password(&user, scope.as_deref()))
-                    .await,
+                self.write(Changes::Everything, move |db| {
+                    db.note_wrong_password(&user, scope.as_deref())
+                })
+                .await,
             );
         }
         let (Some(scope), Some(row)) = (scope, row.filter(|r| valid && r.active())) else {
             return Err(Error::new("invalid_login", 401));
         };
-        self.run(move |db| {
+        self.write(Changes::Everything, move |db| {
             // The DSP may have been disabled while the password was checked, its sessions ended.
             db.ensure_site_enabled(&site)?;
             let directory = db.directory(scope.as_deref())?;

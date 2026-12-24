@@ -596,21 +596,24 @@ fn empty(db: &Db) -> Result<()> {
 /// Refuses while Routes is off for the DSP (`routes_off`).
 pub async fn clear_live(state: &Arc<State>, dsp: &str) -> Result<()> {
     let d = dsp.to_owned();
-    let day = State::patiently(state.run_scoped(dsp, DOMAIN, move |db| {
-        ensure(db.feature_enabled(&d, COLLECTION)?, "routes_off", 409)?;
-        let live = db.routes_live_db(&d)?;
-        let held = live.transaction(|| {
-            let held = held_publication(&live)?;
-            empty(&live)?;
-            Ok(held.map(|row| s(&row, "day").to_owned()))
-        })?;
-        live.0
-            .execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
-        match held {
-            Some(day) => Ok(day),
-            None => Ok(routes_today(db, &d)?.to_string()),
-        }
-    }))
+    let day = State::patiently(state.write(
+        dispatch_core::Changes::Domain(d.clone(), DOMAIN),
+        move |db| {
+            ensure(db.feature_enabled(&d, COLLECTION)?, "routes_off", 409)?;
+            let live = db.routes_live_db(&d)?;
+            let held = live.transaction(|| {
+                let held = held_publication(&live)?;
+                empty(&live)?;
+                Ok(held.map(|row| s(&row, "day").to_owned()))
+            })?;
+            live.0
+                .execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
+            match held {
+                Some(day) => Ok(day),
+                None => Ok(routes_today(db, &d)?.to_string()),
+            }
+        },
+    ))
     .await?;
     events::publish(state, dsp, RouteDataChanged { day }).await;
     Ok(())

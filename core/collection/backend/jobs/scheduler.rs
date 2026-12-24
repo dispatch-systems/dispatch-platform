@@ -1,6 +1,6 @@
 use super::executor::execute;
 use crate::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     collection::api::jobs::{JobKind, JobRow},
     db::{FromRow, Row, now},
     foundation::crypto,
@@ -109,9 +109,10 @@ impl Scheduler {
         for id in due {
             let dsp = id.clone();
             match state
-                .run_scoped(id.clone(), DataDomain::SCHEDULES, move |db| {
-                    db.schedule_due(&dsp)
-                })
+                .write(
+                    Changes::Domain(id.clone(), DataDomain::SCHEDULES),
+                    move |db| db.schedule_due(&dsp),
+                )
                 .await
             {
                 Ok(Some(next)) => {
@@ -134,7 +135,7 @@ impl Scheduler {
         let owner = self.owner.clone();
         let running = self.running.clone();
         self.state
-            .run_bookkeeping(move |db| {
+            .write(Changes::Nothing, move |db| {
                 let memory_ready = (pool.config.fixture && pool.config.fixture_url.is_none())
                     || pool.browsers.admission().can_start;
                 let message = if memory_ready {
@@ -187,7 +188,7 @@ impl Scheduler {
         if ready.expired
             && let Err(error) = self
                 .state
-                .run_bookkeeping(|db| db.recover_jobs(false))
+                .write(Changes::Nothing, |db| db.recover_jobs(false))
                 .await
         {
             failed("job_recovery_failed", &error);

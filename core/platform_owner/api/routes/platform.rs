@@ -1,6 +1,6 @@
 //! What only a platform owner sees: every DSP, the platform's health and diagnostics.
 use crate::{
-    Code, Result, State,
+    Changes, Code, Result, State,
     accounts::Auth,
     collection::registry::Provider,
     db::{Store, iso},
@@ -176,7 +176,7 @@ async fn change_dsp(
     let id = input.param("id").to_owned();
     let dsp = id.clone();
     let result = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let owner = access.authorize(db, &input)?;
             change(db, &dsp, &owner, &input.body)
         })
@@ -352,7 +352,7 @@ async fn set_feature(state: Arc<State>, input: Input, access: PlatformOwner) -> 
     let id = input.param("id").to_owned();
     let dsp = id.clone();
     let (result, cancelled) = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let owner = access.authorize(db, &input)?;
             let b = &input.body;
             v::fields(b, &["feature", "enabled"])?;

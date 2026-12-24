@@ -2,7 +2,7 @@
 //! wait outside the database and check the member's permission again after
 //! every wait, before anything is written or answered.
 use crate::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     accounts::Context,
     collection::{
         api::types::Connection,
@@ -92,7 +92,7 @@ async fn answer(state: &Arc<State>, c: &Context, provider: Provider) -> Result<R
 async fn stop(state: &Arc<State>, c: &Context, provider: Provider, access: Dsp) -> Result<()> {
     let context = c.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             access.revalidate(db, &context)?;
             db.cancel_provider(context.dsp.id.as_str(), provider)
         })
@@ -124,7 +124,9 @@ async fn save(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     stop(&state, &c, provider, access).await?;
     let context = c.clone();
     state
-        .run(move |db| db.save_credentials(&context, &credentials, provider))
+        .write(Changes::Everything, move |db| {
+            db.save_credentials(&context, &credentials, provider)
+        })
         .await?;
     state
         .ensure_provider_browser(
@@ -161,7 +163,9 @@ async fn disable(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> 
     stop(&state, &c, provider, access).await?;
     let context = c.clone();
     state
-        .run(move |db| db.disable(&context, remove, provider))
+        .write(Changes::Everything, move |db| {
+            db.disable(&context, remove, provider)
+        })
         .await?;
     answer(&state, &c, provider).await
 }
@@ -289,7 +293,7 @@ async fn step(state: Arc<State>, input: Input, access: Dsp, step: Step) -> Resul
     )?;
     let context = c.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             access.revalidate(db, &context)?;
             context.audit(db, "connection.verification_submitted", provider.id())
         })

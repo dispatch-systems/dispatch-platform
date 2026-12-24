@@ -7,6 +7,7 @@
 //! its message.
 use super::*;
 use crate::{
+    Changes,
     accounts::{Auth, UserRow, api::types::PublicUser},
     db::{now, s},
     foundation::{config::Site, crypto},
@@ -445,7 +446,7 @@ async fn a_deleted_dsps_objects_go_none_an_upload_begun_before_leaves_nor_anothe
     assert_eq!((fake.keys(), pending().await), (vec![kept.clone()], 1));
     let (at, long_ago) = (north.clone(), crate::db::at(crate::db::now() - 12 * 60_000));
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.platform.exec(
                 "UPDATE dsp_deletions SET started_at=? WHERE dsp_id=?",
                 [long_ago, at],

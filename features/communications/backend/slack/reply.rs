@@ -38,7 +38,7 @@ use crate::{
     integrations::messages::ID,
 };
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     accounts::Context,
     db::{Store, now},
     ensure,
@@ -108,7 +108,7 @@ pub async fn open(
     };
     let (shared, c, team, user) = (state.clone(), c.clone(), team.to_owned(), user.to_owned());
     state
-        .run_scoped(c.dsp.id.clone(), DOMAIN, move |db| {
+        .write(Changes::Domain(c.dsp.id.clone(), DOMAIN), move |db| {
             let c = access.revalidate(db, &c)?;
             let kept = db.open_communications_conversation(
                 &c.dsp.id,
@@ -145,7 +145,7 @@ pub async fn send(
     let until = now() + SENDING_MS;
     let (asked, name) = (written.to_owned(), sender::name(&c.acting));
     let (conversation, uploads, noted, earlier) = state
-        .run_scoped(c.dsp.id.clone(), DOMAIN, move |db| {
+        .write(Changes::Domain(c.dsp.id.clone(), DOMAIN), move |db| {
             begin(db, &dsp, &at, (&by, &name), (&asked, gif), &chosen, until)
         })
         .await?;
@@ -164,7 +164,7 @@ pub async fn send(
         // try again or settle. Should letting them go fail, the claims end on their own.
         let (dsp, chosen) = (c.dsp.id.clone(), photos.to_vec());
         let _ = state
-            .run_scoped(c.dsp.id.clone(), DOMAIN, move |db| {
+            .write(Changes::Domain(c.dsp.id.clone(), DOMAIN), move |db| {
                 db.release_communications_reply(&dsp, &noted.id, noted.claimed_until)?;
                 db.release_communications_uploads(&dsp, &chosen)
             })
@@ -275,7 +275,7 @@ async fn deliver(
     // Checked again, and noted as it goes, before it goes to Slack: once Slack has it, it's kept.
     let (asked, note) = (c.clone(), noted.clone());
     let c = state
-        .run_bookkeeping(move |db| {
+        .write(Changes::Nothing, move |db| {
             let c = access.revalidate(db, &asked)?;
             db.note_communications_reply(&c.dsp.id, &note)?;
             Ok(c)
@@ -292,20 +292,23 @@ async fn deliver(
 async fn keep(state: &Arc<State>, dsp: &str, noted: &Noted, ts: &str) -> Result<Message> {
     let at = model::millis(ts).ok_or_else(|| Error::new("slack_refused", 502))?;
     let (shared, of, noted, ts) = (state.clone(), dsp.to_owned(), noted.clone(), ts.to_owned());
-    let message = State::patiently(state.run_scoped(dsp, DOMAIN, move |db| {
-        let sent = Sent {
-            ts: &ts,
-            text: &noted.text,
-            at,
-            by: Author::Member(&noted.by),
-            name: &noted.name,
-            photos: &noted.photos,
-            gif: noted.gif.as_ref(),
-        };
-        let kept = db.keep_communications_reply(&of, &noted.conversation, &sent, &noted.id)?;
-        let people = People::read(db, &shared, &of)?;
-        Ok(conversations::messages(db, &people, &of, vec![kept])?.remove(0))
-    }))
+    let message = State::patiently(state.write(
+        Changes::Domain(dsp.to_owned(), DOMAIN),
+        move |db| {
+            let sent = Sent {
+                ts: &ts,
+                text: &noted.text,
+                at,
+                by: Author::Member(&noted.by),
+                name: &noted.name,
+                photos: &noted.photos,
+                gif: noted.gif.as_ref(),
+            };
+            let kept = db.keep_communications_reply(&of, &noted.conversation, &sent, &noted.id)?;
+            let people = People::read(db, &shared, &of)?;
+            Ok(conversations::messages(db, &people, &of, vec![kept])?.remove(0))
+        },
+    ))
     .await?;
     live::changed(state, dsp);
     Ok(message)
@@ -339,7 +342,7 @@ async fn settle(state: &Arc<State>, dsp: &str) -> Result<()> {
     }
     let at = dsp.to_owned();
     let noted = state
-        .run_bookkeeping(move |db| {
+        .write(Changes::Nothing, move |db| {
             let noted = db.claim_communications_replies(&at, now(), now() + SENDING_MS)?;
             let on = kit::workspaces_on(db, &at, ID)?;
             let ids: Vec<String> = noted.iter().map(|each| each.conversation.clone()).collect();
@@ -383,7 +386,9 @@ async fn settle(state: &Arc<State>, dsp: &str) -> Result<()> {
             None => {
                 let (at, id, held) = (dsp.to_owned(), noted.id, noted.claimed_until);
                 state
-                    .run_bookkeeping(move |db| db.clear_communications_reply(&at, &id, held))
+                    .write(Changes::Nothing, move |db| {
+                        db.clear_communications_reply(&at, &id, held)
+                    })
                     .await?
             }
         }
@@ -414,7 +419,7 @@ pub async fn upload(
     )?;
     let (c, name, mime) = (c.clone(), name.to_owned(), mime.to_owned());
     state
-        .run_scoped(c.dsp.id.clone(), DOMAIN, move |db| {
+        .write(Changes::Domain(c.dsp.id.clone(), DOMAIN), move |db| {
             let c = access.revalidate(db, &c)?;
             let (dsp, by, size) = (&c.dsp.id, &c.acting.id, arrived.size);
             let id = files::BYTES.keep(db, dsp, &arrived, || {

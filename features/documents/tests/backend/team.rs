@@ -7,7 +7,7 @@ use crate::backend::{
     support::{ACCOUNT, connect, context, disabling, enable, platform},
 };
 use dispatch_core::{
-    Code,
+    Changes, Code,
     accounts::{Auth, api::types::PublicUser},
     foundation::config::Site,
     testing,
@@ -67,7 +67,9 @@ fn the_folder_needs_sharing_again_only_when_the_team_changed() {
 async fn join(state: &Arc<State>, dsp: &str, first: &str, email: &str) -> String {
     let (at, first, email) = (dsp.to_owned(), first.to_owned(), email.to_owned());
     state
-        .run(move |db| testing::owner_of(db, &at, &email, &first))
+        .write(Changes::Everything, move |db| {
+            testing::owner_of(db, &at, &email, &first)
+        })
         .await
         .unwrap()
 }
@@ -174,7 +176,7 @@ async fn google_takes_back_the_shares_of_a_member_who_leaves_documents_and_of_a_
     // Blake's role changes to one without Use Documents.
     let (c, at) = (context(&state, &dsp).await, dsp.clone());
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let role = db.create_role(&c, "Driver", &[])?;
             let member = db.members(&at)?.into_iter().find(|m| m.user_id == blake);
             db.set_role(&c, &member.unwrap().id, Some(&role.id))
@@ -293,7 +295,9 @@ async fn a_dsp_disabled_between_a_members_two_addresses_shares_at_the_new_one_on
         assert_eq!(shared_with(&account, &folder), ["avery@example.test"]);
         let (at, user) = (dsp.clone(), avery.clone());
         state
-            .run(move |db| db.link_documents_google(&at, &user, "avery.r@example.test"))
+            .write(Changes::Everything, move |db| {
+                db.link_documents_google(&at, &user, "avery.r@example.test")
+            })
             .await
             .unwrap();
         on_sharing(&account, &folder, inside, disabling(&state, &dsp));

@@ -21,7 +21,7 @@ use crate::backend::{
     texts::filing,
 };
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     db::{Store, now},
     foundation::validate as v,
     server::http::{
@@ -215,7 +215,7 @@ async fn waiting(state: Arc<State>, input: Input, access: Phone) -> Result<Reply
         first = None;
         let asked = input.clone();
         caller = state
-            .run_bookkeeping(move |db| {
+            .write(Changes::Nothing, move |db| {
                 let caller = access.authorize(db, &asked)?;
                 phone::seen(db, &caller.dsp, &caller.device, now())?;
                 Ok(caller)
@@ -229,7 +229,7 @@ async fn waiting(state: Arc<State>, input: Input, access: Phone) -> Result<Reply
         first = None;
         let asked = input.clone();
         state
-            .run_scoped(caller.dsp.clone(), DOMAIN, move |db| {
+            .write(Changes::Domain(caller.dsp.clone(), DOMAIN), move |db| {
                 let caller = access.authorize(db, &asked)?;
                 if let Some(app) = &app {
                     db.phones_app_version(&caller.dsp, &caller.device.id, app)?;
@@ -278,7 +278,7 @@ async fn waiting(state: Arc<State>, input: Input, access: Phone) -> Result<Reply
             let (asked, handed) = (input.clone(), wanted.clone());
             // Bookkeeping: no cached read depends on when a video was handed out.
             state
-                .run_bookkeeping(move |db| {
+                .write(Changes::Nothing, move |db| {
                     let caller = access.authorize(db, &asked)?;
                     db.phones_handed(&caller.dsp, &handed, now())
                 })
@@ -289,7 +289,7 @@ async fn waiting(state: Arc<State>, input: Input, access: Phone) -> Result<Reply
             let (asked, handed) = (input.clone(), savings.clone());
             // Bookkeeping, as a video's: no cached read depends on when a name was handed out.
             state
-                .run_bookkeeping(move |db| {
+                .write(Changes::Nothing, move |db| {
                     let caller = access.authorize(db, &asked)?;
                     db.phones_contacts_handed(&caller.dsp, &caller.device.id, &handed, now())
                 })

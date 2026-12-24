@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{ActivityStore, KeyStore, OAuthStore};
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     db::{Store, iso, now},
     ensure,
     foundation::{
@@ -136,7 +136,7 @@ fn upkeep(state: Arc<State>, _due: bool) -> Upkeep {
         let used = Kept::of(&state).usage.take();
         let keys: Vec<String> = used.iter().map(|(key, _)| key.clone()).collect();
         let result = state
-            .run_bookkeeping(move |db| {
+            .write(Changes::Nothing, move |db| {
                 if !used.is_empty() {
                     db.record_agent_use(&used)?;
                 }
@@ -148,7 +148,10 @@ fn upkeep(state: Arc<State>, _due: bool) -> Upkeep {
             Kept::of(&state).usage.unsaved(&keys);
             failed("agent_upkeep_failed", &error);
         }
-        if let Err(error) = state.run_bookkeeping(|db| db.prune_agent_activity()).await {
+        if let Err(error) = state
+            .write(Changes::Nothing, |db| db.prune_agent_activity())
+            .await
+        {
             failed("agent_activity_prune_failed", &error);
         }
     })

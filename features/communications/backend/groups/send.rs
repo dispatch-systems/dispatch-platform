@@ -23,7 +23,7 @@ use crate::{
     integrations::messages::ID,
 };
 use dispatch_core::{
-    Error, Result, State, accounts::Context, db::Store, ensure, server::http::route::Dsp,
+    Changes, Error, Result, State, accounts::Context, db::Store, ensure, server::http::route::Dsp,
 };
 use dispatch_slack::kit;
 use std::{
@@ -62,7 +62,7 @@ pub async fn create(
     let dsp = c.dsp.id.clone();
     let (shared, c, asked, photos) = (state.clone(), c.clone(), people.to_vec(), photos.to_vec());
     let group = state
-        .run_scoped(dsp.clone(), DOMAIN, move |db| {
+        .write(Changes::Domain(dsp.clone(), DOMAIN), move |db| {
             let c = access.revalidate(db, &c)?;
             let dsp = c.dsp.id.as_str();
             let members = reachable(db, &shared, dsp, &asked)?;
@@ -133,7 +133,7 @@ pub async fn again(
     let dsp = c.dsp.id.clone();
     let (shared, c, group, photos) = (state.clone(), c.clone(), id.to_owned(), photos.to_vec());
     let entry = state
-        .run_scoped(dsp.clone(), DOMAIN, move |db| {
+        .write(Changes::Domain(dsp.clone(), DOMAIN), move |db| {
             let c = access.revalidate(db, &c)?;
             let dsp = c.dsp.id.as_str();
             let user = &c.acting;

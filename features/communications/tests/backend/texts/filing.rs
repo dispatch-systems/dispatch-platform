@@ -27,7 +27,7 @@ use crate::backend::{
 };
 use crate::{Communications, ConversationState};
 use dispatch_core::{
-    State,
+    Changes, State,
     db::now,
     manifest::people::{Person, PersonRole},
 };
@@ -52,7 +52,9 @@ async fn block(
 ) -> (bool, ConversationState) {
     let (shared, dsp, id) = (state.clone(), dsp.to_owned(), id.to_owned());
     let after = state
-        .run(move |db| contacts::block(db, &shared, &dsp, None, &id, "me", blocked))
+        .write(Changes::Everything, move |db| {
+            contacts::block(db, &shared, &dsp, None, &id, "me", blocked)
+        })
         .await
         .unwrap();
     (after.blocked, after.state)
@@ -117,7 +119,7 @@ async fn a_numbers_texts_are_with_whom_driver_match_has_it_for_else_the_name_sav
     let lakeside = filed(&state, &dsp, &lakeside).await.id;
     let (shared, at) = (state.clone(), dsp.clone());
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             contacts::save_contact(db, &shared, &at, None, &lakeside, "Lakeside Fleet", "me")
         })
         .await
@@ -475,7 +477,9 @@ async fn a_text_marked_done_stays_done_filed_under_a_driver_whose_own_still_wait
     let number = filed(&state, &dsp, &early).await.id;
     let at_dsp = dsp.clone();
     state
-        .run(move |db| db.mark_communications_text_done(&at_dsp, &number, "me", None))
+        .write(Changes::Everything, move |db| {
+            db.mark_communications_text_done(&at_dsp, &number, "me", None)
+        })
         .await
         .unwrap();
     texted(
@@ -510,7 +514,7 @@ async fn a_text_dispatch_sent_filed_by_the_upkeep_is_under_whoever_at_the_dsp_se
     // One of the DSP's own people, whom only its directory has.
     let at_dsp = dsp.clone();
     let sender = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             db.create_user(
                 Some(&at_dsp),
                 "casey@example.test",
@@ -532,7 +536,7 @@ async fn a_text_dispatch_sent_filed_by_the_upkeep_is_under_whoever_at_the_dsp_se
     };
     let at_dsp = dsp.clone();
     let sent = state
-        .run_scoped(dsp.clone(), DOMAIN, move |db| {
+        .write(Changes::Domain(dsp.clone(), DOMAIN), move |db| {
             outbox::send(db, &at_dsp, &outgoing, now())
         })
         .await
@@ -685,7 +689,9 @@ async fn a_work_phone_nobody_had_added_to_someone_has_its_earlier_texts_moved_to
     let c = support::member(&state, &dsp, "Test", "Owner", "owner@example.test").await;
     let (shared, id) = (state.clone(), work.id.clone());
     state
-        .run(move |db| contacts::add_to_person(db, &shared, &c, &id, "AVERY1", true))
+        .write(Changes::Everything, move |db| {
+            contacts::add_to_person(db, &shared, &c, &id, "AVERY1", true)
+        })
         .await
         .unwrap();
     (MAINTENANCE.run)(state.clone(), false).await;
@@ -733,7 +739,9 @@ async fn a_blocked_numbers_conversation_leaves_the_list_and_never_waits_on_what_
     let id = filed(&state, &dsp, &first).await.id;
     let (at, done) = (dsp.clone(), id.clone());
     state
-        .run(move |db| db.mark_communications_text_done(&at, &done, "me", None))
+        .write(Changes::Everything, move |db| {
+            db.mark_communications_text_done(&at, &done, "me", None)
+        })
         .await
         .unwrap();
     assert!(block(&state, &dsp, &id, true).await.0);
@@ -828,7 +836,9 @@ async fn a_drivers_work_conversation_changes_as_their_work_phone_or_route_change
         async move {
             let shared = state.clone();
             state
-                .run(move |db| contacts::open_driver(db, &shared, &dsp, driver))
+                .write(Changes::Everything, move |db| {
+                    contacts::open_driver(db, &shared, &dsp, driver)
+                })
                 .await
                 .unwrap()
                 .id
@@ -919,7 +929,7 @@ async fn texts_waiting_to_be_filed_are_each_filed_however_many_wait() {
     // those the old copy never read.
     let at_dsp = dsp.clone();
     let came = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let phone = db.phones_devices(&at_dsp, None)?.remove(0).id;
             let texts = (0..=MOST_TEXTS as i64)
                 .map(|n| Reported {

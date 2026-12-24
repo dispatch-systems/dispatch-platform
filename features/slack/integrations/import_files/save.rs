@@ -8,7 +8,7 @@ use super::{
     storage::{Described, Import, ImportStore, Outcome, Status},
 };
 use crate::backend::{author, bot::Bot, channel_links::storage::LinkStore, keeping, slack::text};
-use dispatch_core::{Result, State, server::http::upload::Upload};
+use dispatch_core::{Changes, Result, State, server::http::upload::Upload};
 use dispatch_documents_contract::Incoming;
 use std::sync::Arc;
 
@@ -58,7 +58,9 @@ async fn attempt(state: &Arc<State>, dsp: &str, import: &Import) -> Result<Outco
         described.clone(),
     );
     state
-        .run(move |db| db.describe_slack_import(&at, &team, &id, &kept))
+        .write(Changes::Everything, move |db| {
+            db.describe_slack_import(&at, &team, &id, &kept)
+        })
         .await?;
     let size = u64::try_from(described.size).unwrap_or(0);
     if size > files.largest() {

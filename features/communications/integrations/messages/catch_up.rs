@@ -18,7 +18,7 @@ use crate::backend::{
     storage::DOMAIN,
 };
 use dispatch_core::{
-    Result, State,
+    Changes, Result, State,
     db::now,
     manifest::{Maintenance, Upkeep},
 };
@@ -153,7 +153,7 @@ pub async fn catch_up(state: &Arc<State>, dsp: &str) -> Result<()> {
             };
             let (at, team, user) = (dsp.to_owned(), workspace.team.clone(), direct.user);
             state
-                .run_scoped(dsp, DOMAIN, move |db| {
+                .write(Changes::Domain(dsp.to_owned(), DOMAIN), move |db| {
                     let Some(kept) = db.communications_conversation_with(&at, &team, &user)? else {
                         return Ok(());
                     };

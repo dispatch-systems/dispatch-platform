@@ -7,7 +7,7 @@ use super::{
     storage::HubStore,
 };
 use dispatch_core::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     accounts::api::types::Dsp,
     db::Store,
     foundation::{config::Site, crypto, observability},
@@ -123,10 +123,12 @@ async fn tell_codes(state: &Arc<State>, hub: &Hub, codes: BTreeSet<String>) -> R
     {
         return Ok(());
     }
-    state.run_bookkeeping(|db| db.hub_telling_codes()).await?;
+    state
+        .write(Changes::Nothing, |db| db.hub_telling_codes())
+        .await?;
     hub.call(Call::Codes, None, body, UPKEEP_WAITS).await?;
     state
-        .run_bookkeeping(move |db| db.hub_took_codes(&said))
+        .write(Changes::Nothing, move |db| db.hub_took_codes(&said))
         .await
 }
 
@@ -146,7 +148,7 @@ pub(super) async fn tell(
     // Worked out again in the write that keeps it's being told, so nothing changes in between.
     let at = dsp.to_owned();
     let saying = state
-        .run_bookkeeping(move |db| {
+        .write(Changes::Nothing, move |db| {
             let saying = saying(db, &at)?;
             if saying.is_some() {
                 db.hub_telling(&at)?;
@@ -171,7 +173,7 @@ pub(super) async fn tell(
     let answered = answer["state"].as_str().unwrap_or_default().to_owned();
     let at = dsp.to_owned();
     state
-        .run_bookkeeping(move |db| {
+        .write(Changes::Nothing, move |db| {
             if gone {
                 db.hub_ended(&at)?;
             } else {

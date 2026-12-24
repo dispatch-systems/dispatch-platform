@@ -1,6 +1,6 @@
 //! Trusted adapters hold these credentials; Hermes tools receive only scoped job capabilities.
 use crate::{
-    Result, State,
+    Changes, Result, State,
     db::Store,
     ensure,
     foundation::{config::Site, crypto, validate as v},
@@ -130,7 +130,7 @@ async fn claim(state: Arc<State>, input: Input, access: Worker) -> Result<Reply>
         return Ok(Reply::json(serde_json::Value::Null));
     }
     state
-        .run_bookkeeping(move |db| {
+        .write(Changes::Nothing, move |db| {
             access.authorize(db, &input)?;
             Reply::of(&jobs::claim(db)?)
         })
@@ -251,7 +251,7 @@ async fn upload_image(
         .await?;
     let bytes = super::bytes(upload).await?;
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             access.authorize(db, &input)?;
             let run = jobs::leased(db, input.param("id"), input.header("x-support-lease"))?;
             v::fields(&input.query, &["name"])?;

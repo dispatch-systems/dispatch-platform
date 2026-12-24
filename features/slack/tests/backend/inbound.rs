@@ -10,6 +10,7 @@ use crate::backend::{
     support::{self, LISTENING},
 };
 use axum::http::HeaderValue;
+use dispatch_core::Changes;
 
 const SECRET: &str = "8f742231b10e8888abcd99yyyzzz85a5";
 const AT: i64 = 1_531_420_618;
@@ -80,7 +81,9 @@ async fn a_direct_message_is_answered_by_slack_until_an_integration_on_there_tak
     // One on there hears of it, as `message.im`, and takes it: Slack answers no more.
     let of = dsp.clone();
     state
-        .run(move |db| db.turn_on_slack_integration(&of, TEAM, LISTENING.id, "U1"))
+        .write(Changes::Everything, move |db| {
+            db.turn_on_slack_integration(&of, TEAM, LISTENING.id, "U1")
+        })
         .await
         .unwrap();
     on_event(&bot, &written, false).await.unwrap();

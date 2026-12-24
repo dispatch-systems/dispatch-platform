@@ -9,7 +9,7 @@ use super::{
     storage::{integrations::IntegrationStore, workspaces::WorkspaceStore},
 };
 use dispatch_core::{
-    Code, Error, Result, State,
+    Changes, Code, Error, Result, State,
     db::{Store, now},
     foundation::observability,
     manifest::Upkeep,
@@ -239,10 +239,11 @@ async fn write<Q: Queue, T: Send + 'static>(
     dsp: &str,
     f: impl FnOnce(&Store) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    match Q::CHANGES {
-        Some(domain) => state.run_scoped(dsp, domain, f).await,
-        None => state.run_bookkeeping(f).await,
-    }
+    let changes = match Q::CHANGES {
+        Some(domain) => Changes::Domain(dsp.to_owned(), domain),
+        None => Changes::Nothing,
+    };
+    state.write(changes, f).await
 }
 
 #[cfg(test)]

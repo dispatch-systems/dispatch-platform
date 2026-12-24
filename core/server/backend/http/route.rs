@@ -8,7 +8,7 @@ use super::{
     upload::{UPLOAD_LIMIT, Upload},
 };
 use crate::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     accounts::{Auth, Context},
     db::Store,
     ensure,
@@ -811,7 +811,7 @@ impl Route {
         let reply = match self.work {
             Work::Read => state.read(work).await?,
             // A write evicts what its handler says it changed, once its caller is authorized.
-            _ => state.run_bookkeeping(work).await?,
+            _ => state.write(Changes::Nothing, work).await?,
         };
         if self.invalidates_schedules {
             state

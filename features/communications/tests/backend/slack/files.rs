@@ -8,7 +8,7 @@ use crate::{
     backend::{model, support},
     integrations::messages::incoming,
 };
-use dispatch_core::testing;
+use dispatch_core::{Changes, testing};
 use std::time::SystemTime;
 
 const TEAM: &str = "T0FIXTURE1";
@@ -32,7 +32,7 @@ async fn a_download_whose_bytes_cannot_take_their_place_is_tried_again_until_giv
     shared(&state, &dsp, start).await;
     let at = dsp.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let kept = "SELECT sha256 FROM communications_files WHERE status='kept'";
             let (sha256,): (String,) = db.dsp(&at)?.one_as(kept, [])?.unwrap();
             let bytes = support::files_kept(db, &at).join(sha256);
@@ -61,7 +61,7 @@ async fn a_download_whose_bytes_cannot_take_their_place_is_tried_again_until_giv
     for _ in RETRIES_MS {
         let at = dsp.clone();
         state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 let due = "UPDATE communications_files SET due_at=? WHERE status='waiting'";
                 db.dsp(&at)?.exec(due, [now()]).map(drop)
             })
@@ -78,7 +78,7 @@ async fn upkeep_lets_go_of_photos_never_sent_and_of_bytes_no_file_keeps_or_left_
     let dsp = bot.dsp.clone();
     let at = dsp.clone();
     let folder = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let folder = support::files_kept(db, &at);
             // A photo added two days ago and never sent, one added now, and bytes no file keeps.
             let owner = testing::a_user(db);

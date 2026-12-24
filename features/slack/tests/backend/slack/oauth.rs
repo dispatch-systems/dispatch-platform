@@ -1,13 +1,13 @@
 use super::super::Client;
 use super::*;
 use crate::backend::{app, connection, support};
-use dispatch_core::testing;
+use dispatch_core::{Changes, testing};
 
 #[tokio::test]
 async fn custom_oauth_scopes_and_workspace_updates_belong_only_to_the_owner_dsp() {
     let (_root, state, other) = support::platform();
     let owner = state
-        .run(|db| {
+        .write(Changes::Everything, |db| {
             let actor = testing::platform_owner(db);
             let dsp = db.new_dsp("Custom owner", "UTC", &actor, false)?;
             db.set_custom_id(&dsp.id, "dsp42")?;

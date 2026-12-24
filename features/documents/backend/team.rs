@@ -14,7 +14,7 @@ use super::{
 };
 use crate::api::types::{GoogleSignIn, MySharing, SharingState};
 use dispatch_core::{
-    Result, State,
+    Changes, Result, State,
     accounts::Context,
     db::{Store, iso},
     ensure,
@@ -492,7 +492,9 @@ pub async fn finish_link(
     ensure(is_link(&sign_in), "documents_connect_expired", 409)?;
     let (dsp, actor) = (c.dsp.id.clone(), c.actor().to_owned());
     let verifier = state
-        .run(move |db| db.finish_documents_sign_in(&dsp, &actor, &sign_in))
+        .write(Changes::Everything, move |db| {
+            db.finish_documents_sign_in(&dsp, &actor, &sign_in)
+        })
         .await?;
     let owner = grant::capture_member(state, c, access, None).await?;
     let google = Google::of(&state.config)?;

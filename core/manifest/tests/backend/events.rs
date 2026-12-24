@@ -3,6 +3,7 @@
 //! read.
 use super::*;
 use crate::{
+    Changes,
     manifest::{feature, mandatory, optional},
     testing,
 };
@@ -82,7 +83,9 @@ async fn a_feature_whose_switch_cannot_be_read_is_off_and_a_mandatory_one_on() {
     assert!(on_for(&state, &dsp, &SWITCHED, event).await);
     // Every DSP's switches, gone from under the read.
     state
-        .run(|db| db.platform.exec("DROP TABLE dsp_features", []).map(drop))
+        .write(Changes::Everything, |db| {
+            db.platform.exec("DROP TABLE dsp_features", []).map(drop)
+        })
         .await
         .unwrap();
     assert!(!on_for(&state, &dsp, &SWITCHED, event).await);

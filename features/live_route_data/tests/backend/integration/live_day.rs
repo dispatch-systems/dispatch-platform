@@ -9,7 +9,7 @@
 //! read as other features read it, through its contracts.
 //! A program of its own, as its registry holds the parts it names, and a program holds one.
 use dispatch_core::{
-    Result, State,
+    Changes, Result, State,
     collection::readers,
     db,
     manifest::settings::Section,
@@ -130,7 +130,9 @@ impl Server {
         let (dsp, owner, revision) = (self.dsp.clone(), self.owner.clone(), self.revision);
         let saved = self
             .state
-            .run(move |db| settings::save(db, &dsp, &owner, collection(), &values, revision, true))
+            .write(Changes::Everything, move |db| {
+                settings::save(db, &dsp, &owner, collection(), &values, revision, true)
+            })
             .await
             .unwrap();
         let Saved::Saved { revision, .. } = saved else {
@@ -141,7 +143,7 @@ impl Server {
     async fn switch(&self, on: bool) {
         let (dsp, owner) = (self.dsp.clone(), self.owner.clone());
         self.state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 db.set_feature(&dsp, "live_route_data", on, &owner)
                     .map(drop)
             })
@@ -234,7 +236,7 @@ impl Server {
     async fn connected(&self, on: bool) {
         let dsp = self.dsp.clone();
         self.state
-            .run(move |db| match on {
+            .write(Changes::Everything, move |db| match on {
                 true => testing::ready_connection(db, &dsp, cortex::PROVIDER),
                 false => testing::disable_connection(db, &dsp, cortex::PROVIDER),
             })
@@ -245,7 +247,9 @@ impl Server {
     async fn station(&self, code: &'static str) {
         let dsp = self.dsp.clone();
         self.state
-            .run(move |db| db.set_profile(&dsp, json!({"stationCode":code})).map(drop))
+            .write(Changes::Everything, move |db| {
+                db.set_profile(&dsp, json!({"stationCode":code})).map(drop)
+            })
             .await
             .unwrap();
     }

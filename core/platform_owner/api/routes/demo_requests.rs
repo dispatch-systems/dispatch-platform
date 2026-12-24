@@ -2,7 +2,7 @@
 //! Worker sends each answer to an owner's reply to, and what a platform owner reads, changes
 //! and writes of them.
 use crate::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     db::{Store, now},
     ensure,
     foundation::{config::Site, validate as v},
@@ -124,7 +124,9 @@ async fn intake(state: Arc<State>, request: Request) -> Response {
     let kept = async {
         let sent = signed_body(&state, request, INTAKE_PATH, secret(&state.config)).await?;
         let asked = Asked::of(&sent)?;
-        state.run(move |db| db.keep_demo_request(&asked)).await
+        state
+            .write(Changes::Everything, move |db| db.keep_demo_request(&asked))
+            .await
     };
     answer(kept.await)
 }
@@ -133,7 +135,9 @@ async fn answers(state: Arc<State>, request: Request) -> Response {
         let secret = answers_secret(&state.config);
         let sent = signed_body(&state, request, ANSWERS_PATH, secret).await?;
         let answer = Answer::of(&sent)?;
-        state.run(move |db| db.keep_demo_answer(&answer)).await
+        state
+            .write(Changes::Everything, move |db| db.keep_demo_answer(&answer))
+            .await
     };
     answer(kept.await)
 }

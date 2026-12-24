@@ -6,7 +6,7 @@ use crate::{Caller, KeyStore};
 #[cfg(any(feature = "driver_match", feature = "dvic"))]
 use dispatch_core::manifest::people::{self, Everyone};
 use dispatch_core::{
-    Error, State, accounts::api::types::Dsp, db::Store, tenancy::audit::AuditChange,
+    Changes, Error, State, accounts::api::types::Dsp, db::Store, tenancy::audit::AuditChange,
 };
 use std::sync::Arc;
 
@@ -81,7 +81,7 @@ impl Cx {
         }
         let call = self.clone();
         self.state
-            .run(move |db| {
+            .write(Changes::Everything, move |db| {
                 Ok(call.recheck(db).and_then(|caller| {
                     f(&Writing {
                         store: db,

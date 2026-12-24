@@ -3,7 +3,7 @@
 //! own description, but the platform's key. Put together aside, then sent as it's read.
 use super::{FILES, MANIFESTS, Vault, blocking, history, schedule, seal, take};
 use crate::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     db::{self, s},
     foundation::crypto,
     server::http::input::Reply,
@@ -48,7 +48,7 @@ pub async fn download(state: &Arc<State>, vault: &Vault, dsp: &str, id: &str) ->
     let (name, files) = {
         let (dsp, id) = (dsp.clone(), id.clone());
         state
-            .run_bookkeeping(move |db| {
+            .write(Changes::Nothing, move |db| {
                 let (taken, files) = history::files(&db.platform, &dsp, &id)?;
                 let tz = schedule::timezone(db, &dsp)?;
                 let row = db

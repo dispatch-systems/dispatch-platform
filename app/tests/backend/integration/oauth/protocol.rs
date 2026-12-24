@@ -3,6 +3,7 @@ use super::harness::{
 };
 use crate::support::Answer;
 use dispatch_core::{
+    Changes,
     db::{self, s},
     foundation::crypto,
 };
@@ -316,7 +317,7 @@ async fn registrations_never_used_are_capped_across_every_address() {
     let server = Server::paired().await;
     server
         .state
-        .run(|db| {
+        .write(Changes::Everything, |db| {
             for index in 0..200 {
                 db.platform.exec(
                     "INSERT INTO oauth_clients(id,name,redirect_uris,created_at) \
@@ -347,7 +348,7 @@ async fn registrations_never_used_are_capped_across_every_address() {
     // removed before capacity is counted.
     server
         .state
-        .run(|db| {
+        .write(Changes::Everything, |db| {
             db.platform.exec(
                 "UPDATE oauth_clients SET created_at=? WHERE last_used_at IS NULL",
                 [db::at(db::now() - 16 * 60 * 1000)],
@@ -415,14 +416,18 @@ async fn the_durable_authorization_quota_still_allows_sixty_requests() {
     for _ in 0..60 {
         let redirect = server
             .state
-            .run(|db| db.throttle_authorize("198.51.100.42"))
+            .write(Changes::Everything, |db| {
+                db.throttle_authorize("198.51.100.42")
+            })
             .await
             .unwrap();
         assert_eq!(redirect, None);
     }
     let redirect = server
         .state
-        .run(|db| db.throttle_authorize("198.51.100.42"))
+        .write(Changes::Everything, |db| {
+            db.throttle_authorize("198.51.100.42")
+        })
         .await
         .unwrap();
     assert_eq!(

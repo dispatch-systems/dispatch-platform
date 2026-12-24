@@ -38,14 +38,15 @@ const ROUTINE_QUEUE: usize = 56;
 /// The workers routine callers share, of the database's `DB_SLOTS`.
 const ROUTINE_SLOTS: usize = 3;
 
-/// What a write changes of what cached reads are built from.
-enum Changes {
+/// What a write changes of what cached reads are built from, which are dropped before it runs.
+pub enum Changes {
     /// Only reviewed bookkeeping no cached read depends on: metrics, leases, outbox or
     /// invisible cleanup.
     Nothing,
-    /// Anything: every cached read is dropped.
+    /// Anything, for a write whose dependencies aren't known: every cached read is dropped.
     Everything,
-    /// One DSP's reads that depend on the domain, and those every DSP shares that do.
+    /// One DSP's data in one domain: that DSP's reads that depend on it, and those every DSP
+    /// shares that do.
     Domain(String, cache::DataDomain),
 }
 
@@ -191,22 +192,15 @@ impl State {
     pub fn wait(&self, most: std::time::Duration) -> live::Wait {
         live::Wait::new(most, self.stopping.subscribe())
     }
+    /// Writes alone, under the exclusive transition, having dropped the cached reads `changes`
+    /// names. Authorization reads the database on every request, whatever `changes` says.
     #[track_caller]
-    pub fn run<T: Send + 'static>(
+    pub fn write<T: Send + 'static>(
         self: &Arc<Self>,
+        changes: Changes,
         f: impl FnOnce(&db::Store) -> Result<T> + Send + 'static,
     ) -> impl Future<Output = Result<T>> + Send {
-        self.database(Access::Write(Changes::Everything), f)
-    }
-    /// Writes only reviewed bookkeeping: metrics, leases, outbox or invisible cleanup.
-    /// Authorization still reads the database on every request; this skips derived-data
-    /// invalidation, never the exclusive transition lock.
-    #[track_caller]
-    pub fn run_bookkeeping<T: Send + 'static>(
-        self: &Arc<Self>,
-        f: impl FnOnce(&db::Store) -> Result<T> + Send + 'static,
-    ) -> impl Future<Output = Result<T>> + Send {
-        self.database(Access::Write(Changes::Nothing), f)
+        self.database(Access::Write(changes), f)
     }
     /// Writes only unpublished rows that foreground readers ignore. Each caller must recheck
     /// its ownership and feature/connection authority in `f`; final publication still uses an
@@ -314,8 +308,8 @@ impl State {
     ) -> Result<axum::body::Bytes> {
         self.read_cache.json(scope, key, self.revision(), load)
     }
-    /// What a write route's work changes, said under the exclusive lock of `run_bookkeeping`
-    /// once its caller is authorized and before it changes anything: one DSP's data, which evicts that DSP's cached
+    /// What a write route's work changes, said under the exclusive lock of `write` once its
+    /// caller is authorized and before it changes anything: one DSP's data, which evicts that DSP's cached
     /// reads and those every DSP shares, or with none, anything, which advances the global
     /// revision and so evicts every cached read.
     pub fn changed(&self, dsp: Option<&str>) {
@@ -349,21 +343,12 @@ impl State {
             store.forget_dsp(dsp);
         }
     }
-    /// A tenant mutation with known dependencies. Unknown writes must keep using `run`.
-    #[track_caller]
-    pub fn run_scoped<T: Send + 'static>(
-        self: &Arc<Self>,
-        dsp: impl Into<String>,
-        domain: cache::DataDomain,
-        f: impl FnOnce(&db::Store) -> Result<T> + Send + 'static,
-    ) -> impl Future<Output = Result<T>> + Send {
-        self.database(Access::Write(Changes::Domain(dsp.into(), domain)), f)
-    }
     /// Prepares a reviewed scoped write read-only, declares its impact, then writes in the
     /// same exclusive transition. `Unchanged` preserves only this DSP's PEOPLE scope; every
-    /// other dependent read is invalidated as by `run_scoped`, before the writer, even on error.
+    /// other dependent read is invalidated as by `Changes::Domain`, before the writer, even on
+    /// error.
     ///
-    /// Like `run_bookkeeping`, this trusts its caller: Store has interior mutation. Preparation
+    /// Like `Changes::Nothing`, this trusts its caller: Store has interior mutation. Preparation
     /// must perform only guards, reads and in-memory work, never writes, cache fills, events or
     /// outside work. It must prove all PEOPLE inputs unchanged by the actual prepared writer,
     /// or return `MayChange`. Extra proof failures must fall back, not introduce write refusals.
@@ -378,14 +363,14 @@ impl State {
     ) -> impl Future<Output = Result<T>> + Send {
         let dsp = dsp.into();
         let state = self.clone();
-        self.database(Access::Write(Changes::Nothing), move |db| {
+        self.write(Changes::Nothing, move |db| {
             let (prepared, people) = prepare(db, &dsp)?;
             state.read_cache.invalidate_prepared(&dsp, domain, people);
             write(db, &dsp, prepared)
         })
     }
-    /// A write in the DSP's data by work acting for it, as upkeep, as `run_scoped`: made only
-    /// while this backend serves the DSP, checked in the same turn, so work begun before the DSP
+    /// A write in the DSP's data by work acting for it, as upkeep, a `write` of `domain`: made
+    /// only while this backend serves the DSP, checked in the same turn, so work begun before the DSP
     /// was disabled changes nothing of it after (`dsp_unavailable`).
     #[track_caller]
     pub fn run_serving<T: Send + 'static>(
@@ -396,7 +381,7 @@ impl State {
     ) -> impl Future<Output = Result<T>> + Send {
         let dsp = dsp.into();
         let at = dsp.clone();
-        self.run_scoped(dsp, domain, move |db| {
+        self.write(Changes::Domain(dsp, domain), move |db| {
             db.ensure_dsp_active(&at)?;
             f(db)
         })

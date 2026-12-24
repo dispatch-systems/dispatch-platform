@@ -1,6 +1,6 @@
 //! Live results from both collectors, overlaid on Timecard's views before they publish.
 use dispatch_core::{
-    Result, State,
+    Changes, Result, State,
     collection::registry::Provider,
     db::s,
     foundation::config::{Config, Environment},
@@ -26,7 +26,7 @@ async fn driver_results_overlay_both_views_without_publishing_and_revert_on_fail
     config.environment = Environment::Preview;
     let state = State::new(config)?;
     let (dsp, paycom_job, old) = state
-        .run(|db| {
+        .write(Changes::Everything, |db| {
             let bootstrap = operations::bootstrap(
                 db,
                 "live@example.test",
@@ -87,7 +87,7 @@ async fn driver_results_overlay_both_views_without_publishing_and_revert_on_fail
     let tenant = dsp.clone();
     let old_snapshot = old.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let daily = db
                 .daily_timecards(&tenant, "2026-01-19", "name", false)
                 .map(|value| serde_json::to_value(value).unwrap())?;
@@ -148,7 +148,7 @@ async fn driver_results_overlay_both_views_without_publishing_and_revert_on_fail
     let tenant = dsp.clone();
     let job = paycom_job.clone();
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let comparison = db
                 .meal_comparison(&tenant, "2026-01-19", "UTC", &people::read(db, &tenant)?)
                 .map(|value| serde_json::to_value(value).unwrap())?;
@@ -194,7 +194,7 @@ async fn driver_results_overlay_both_views_without_publishing_and_revert_on_fail
     let tenant = dsp.clone();
     let requested = scope.clone();
     let flex_job = state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let job = db.enqueue_meals(&tenant, None, "live-flex", &requested)?;
             db.claim_job("flex-owner", |_, _| true)?;
             Ok(s(&job, "id").to_owned())
@@ -246,7 +246,7 @@ async fn driver_results_overlay_both_views_without_publishing_and_revert_on_fail
     capture.itineraries[0].meals.clear();
     writer.cortex(&capture).await?;
     state
-        .run(move |db| {
+        .write(Changes::Everything, move |db| {
             let comparison = db
                 .meal_comparison(&dsp, "2026-01-19", "UTC", &people::read(db, &dsp)?)
                 .map(|value| serde_json::to_value(value).unwrap())?;
