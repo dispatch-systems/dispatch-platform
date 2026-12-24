@@ -37,7 +37,7 @@ const CLAIM_PAGE_SIZE: i64 = 200;
 /// verification is none of them until it collects again (`Store::resume_job`).
 pub const JOBS_AT_ONCE: usize = 12;
 /// How long a worker keeps a job it claimed without a heartbeat, in milliseconds.
-pub(super) const LEASE_MS: i64 = 120_000;
+const LEASE_MS: i64 = 120_000;
 // A job a person asked for before one an automation queued, then the oldest queued job of the
 // DSP that has waited longest since its last collection, among the DSPs' providers no worker is
 // collecting from for them. A kind's provider is the
@@ -59,6 +59,10 @@ const CANCEL: &str = concat!(
 );
 const START: &str = "UPDATE jobs SET status='running',attempt=attempt+1,started_at=?,lease_owner=?,\
     lease_until=?,message='Starting collection' WHERE id=?";
+const RENEW: &str = "UPDATE jobs SET lease_until=? WHERE id=? AND lease_owner=?";
+const DEFER: &str = "UPDATE jobs SET status='queued',attempt=attempt-1,started_at=NULL,\
+    lease_owner=NULL,lease_until=NULL,available_at=?,message='Waiting for browser resources' \
+    WHERE id=? AND lease_owner=? AND status='running'";
 const PROGRESS: &str = concat!(
     "UPDATE jobs SET progress=?,message=?,status=? WHERE id=? AND lease_owner=? AND status IN ",
     job_statuses!(leased)
@@ -444,6 +448,27 @@ impl Store {
                 ],
             )?;
             Ok(Some(job))
+        })
+    }
+    /// Keeps a job this worker's for another lease, while it is still its to run.
+    pub(super) fn renew_lease(&self, id: &str, owner: &str) -> Result<()> {
+        self.guard(id, owner)?;
+        self.jobs
+            .exec(RENEW, params![now() + LEASE_MS, id, owner])?;
+        Ok(())
+    }
+    /// Puts a running job no browser may start for back in the queue, without consuming a
+    /// provider attempt or retry history: whether it was still this worker's.
+    pub(super) fn defer_job(&self, id: &str, owner: &str, attempt: i64) -> Result<bool> {
+        self.jobs.transaction(|| {
+            let deferred = self.jobs.exec(DEFER, params![now() + 5000, id, owner])? == 1;
+            if deferred {
+                self.jobs.exec(
+                    "DELETE FROM job_metrics WHERE job_id=? AND attempt=? AND owner=?",
+                    params![id, attempt, owner],
+                )?;
+            }
+            Ok(deferred)
         })
     }
     fn collects_another(&self) -> Result<bool> {
