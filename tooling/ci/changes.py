@@ -48,7 +48,7 @@ INERT = {
 }
 SUITES = [*INERT, "android"]
 # What the package's debug build compiles from: the workspace's files and its crates' folders, but
-# frontend code, tests, and the development CLI's own entry point and launcher.
+# frontend code, tests, and the development CLI's own executable and launcher.
 RUST_FILES = {
     "Cargo.toml",
     "Cargo.lock",
@@ -65,6 +65,12 @@ RUST_ROOTS = (
     "app/", "core/", "collectors/", "features/", "mcp/", "ops/host-manager/",
     "services/support-worker/", "tooling/cli/", "tooling/shared/", ".cargo/",
 )
+CLI_EXECUTABLE = {
+    "tooling/cli/src/main.rs",
+    "tooling/cli/src/commands.rs",
+    "tooling/cli/src/line.rs",
+    "tooling/cli/dispatchdev",
+}
 
 
 def kind(path: str) -> str:
@@ -112,7 +118,7 @@ def compiled(path: str) -> bool:
         path.startswith(RUST_ROOTS)
         and not {"frontend", "node_modules", "tests"} & set(parts[:-1])
         and not path.endswith((".ts", ".tsx", ".mts", ".cts", ".css"))
-        and path not in ("tooling/cli/src/main.rs", "tooling/cli/dispatchdev")
+        and path not in CLI_EXECUTABLE
     )
 
 

@@ -36,12 +36,17 @@ pub const SOURCE_ROOTS: &[&str] = &[
 /// Whether a file in the checkout can change what the package's builds compile: the backend and
 /// the support worker. They compile no test target, and every test module is mounted for tests
 /// only, so test code never reaches them. The worker links the development CLI's library, so
-/// its sources do, but not the `dispatchdev` executable's own entry point or its launcher.
+/// its sources do, but not the `dispatchdev` executable's own modules or its launcher.
 fn reaches_package(file: &Path) -> bool {
     !file.components().any(|part| part.as_os_str() == "tests")
-        && !["tooling/cli/src/main.rs", "tooling/cli/dispatchdev"]
-            .iter()
-            .any(|name| file == Path::new(name))
+        && ![
+            "tooling/cli/src/main.rs",
+            "tooling/cli/src/commands.rs",
+            "tooling/cli/src/line.rs",
+            "tooling/cli/dispatchdev",
+        ]
+        .iter()
+        .any(|name| file == Path::new(name))
 }
 /// Frontend code shares the owners' directories with Rust but never compiles into it: a
 /// `frontend/` folder, or a TypeScript or CSS file. The structure rules forbid Rust from
