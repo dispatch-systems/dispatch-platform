@@ -32,8 +32,14 @@ async fn run(state: Arc<State>, job: JobRow, owner: String) {
     let turned_away = result
         .as_ref()
         .is_err_and(|error| error.is_any(Code::ADMISSION_BUSY));
-    if turned_away && execution.defer().await {
-        return;
+    if turned_away {
+        match execution.defer().await {
+            Ok(true) => return,
+            Ok(false) => {}
+            // Finding no browser free is no failure of the job's: its lease ends, and it is
+            // recovered as any left unfinished, to the queue while it has attempts left.
+            Err(error) => return super::scheduler::failed("job_defer_failed", &error),
+        }
     }
     execution.settle(result).await;
 }
@@ -218,14 +224,13 @@ impl Execution {
     }
 
     /// Puts the job back to wait for a browser, if it is still this worker's: whether it was.
-    async fn defer(self: &Arc<Self>) -> bool {
+    async fn defer(self: &Arc<Self>) -> Result<bool> {
         let run = self.clone();
         self.state
             .write(Changes::Nothing, move |db| {
                 db.defer_job(&run.job.id, &run.owner, run.job.attempt)
             })
             .await
-            .unwrap_or(false)
     }
 
     /// Closes the attempt's browser, then records and announces how it ended.

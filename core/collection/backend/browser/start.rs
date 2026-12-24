@@ -76,14 +76,15 @@ impl Store {
         let saved = if resumes { saved()? } else { None };
         Ok(saved.map_or(Start::Browser, Start::Saved))
     }
-    /// Whether a job of `kind` for the DSP starts with no browser. The session a sign-in saved
-    /// is only looked for: the job's own start opens it.
+    /// Whether a job of `kind` for the DSP starts with no browser, as its own start would find.
     pub(crate) fn starts_browserless(&self, id: &str, kind: JobKind) -> Result<bool> {
         let provider = kind.provider();
         let credentials = self.credentials(id, provider)?;
         let start = self.session_start(id, provider, &credentials, Some(kind), || {
-            let saved = self.saved_session_path(id, provider)?.try_exists()?;
-            Ok(saved.then_some(()))
+            let revision = self
+                .connection_revision(id, provider)?
+                .ok_or_else(|| Error::new("connection_required", 409))?;
+            Ok(self.opens_session(id, provider, revision)?.then_some(()))
         })?;
         Ok(start.browserless())
     }
