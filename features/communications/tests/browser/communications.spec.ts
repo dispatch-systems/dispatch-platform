@@ -772,26 +772,27 @@ test.describe('on a phone', () => {
     await expect(box).toHaveValue('');
     await expect(casey.getByText('Cam takes Sunday')).toBeVisible();
 
-    // Turned sideways with its keyboard up, the last message shows over the whole of the box, though
-    // Safari can put the conversation back at its start as it turns.
+    // Turned sideways with its keyboard up, the last message shows over the whole of the box.
     await box.focus();
-    const thread = casey.locator('.thread');
-    await thread.evaluate((element) =>
-      window.addEventListener('resize', () => (element.scrollTop = 0), { once: true }),
-    );
     await page.setViewportSize({ width: 594, height: 134 });
     await expect(casey.getByText('Cam takes Sunday')).toBeInViewport();
     await expect(box).toBeInViewport({ ratio: 1 });
+    const toStart = (swiped: boolean) =>
+      casey.locator('.thread').evaluate(
+        (element, swiped) =>
+          new Promise((resolve) => {
+            window.dispatchEvent(new Event('orientationchange'));
+            if (swiped) element.dispatchEvent(new Event('touchmove', { bubbles: true }));
+            element.addEventListener('scroll', resolve, { once: true });
+            element.scrollTop = 0;
+          }),
+        swiped,
+      );
+    // Safari can put the conversation back at its start as it turns.
+    await toStart(false);
+    await expect(casey.getByText('Cam takes Sunday')).toBeInViewport();
     // A swipe back through it while the phone still turns is the member's own.
-    await thread.evaluate(
-      (element) =>
-        new Promise((resolve) => {
-          window.dispatchEvent(new Event('orientationchange'));
-          element.dispatchEvent(new Event('touchmove', { bubbles: true }));
-          element.addEventListener('scroll', resolve, { once: true });
-          element.scrollTop = 0;
-        }),
-    );
+    await toStart(true);
     await expect(casey.getByText('Cam takes Sunday')).not.toBeInViewport();
 
     // The same member on a desktop's screen keeps the desktop's text size, its default.
