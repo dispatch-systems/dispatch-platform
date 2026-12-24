@@ -24,7 +24,8 @@
 .composer textarea {
   flex: 1;
   min-height: var(--round-size);
-  max-height: calc(var(--typed-size) * 10);
+  /* Ten lines or so, or what a short screen has room for with Send in view. */
+  max-height: min(calc(var(--typed-size) * 10), calc(100dvh - 72px));
   padding: calc((var(--round-size) - var(--typed-size) * var(--line)) / 2) 6px;
   border: 0;
   background: transparent;
@@ -35,12 +36,6 @@
 }
 .composer textarea:disabled {
   cursor: default;
-}
-/* A phone held sideways can have room over its keyboard for the box alone. */
-@media (max-height: 100px) {
-  .composer {
-    padding-block: 3px;
-  }
 }
 /* The number a text goes to, by its last digits. */
 .texting-to {
@@ -201,6 +196,12 @@
   }
   .composer .box:is(.writing, :has(.quick-replies)) .texting-to {
     margin-right: 6px;
+  }
+}
+/* A phone held sideways can have room over its keyboard for the box alone. */
+@media (max-height: 100px) {
+  .composer {
+    padding-block: 3px;
   }
 }
 /* On a touch screen, what's typed in is 16px, so a phone's browser doesn't zoom in on it. */

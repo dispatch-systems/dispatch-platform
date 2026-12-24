@@ -70,3 +70,16 @@
     font-size: 16px;
   }
 }
+/* Over a phone's keyboard on a short screen, the tools scroll with the rows beside a conversation too. */
+@media (max-height: 300px) {
+  .pane-list {
+    overflow-y: auto;
+  }
+  .pane-list .list-tools,
+  .list-scroll {
+    flex: none;
+  }
+  .list-scroll {
+    overflow-y: visible;
+  }
+}

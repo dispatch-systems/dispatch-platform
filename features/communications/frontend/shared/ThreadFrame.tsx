@@ -285,6 +285,8 @@ export function ThreadFrame({
       className={window ? 'thread windowed' : 'thread'}
       ref={scroller}
       onScroll={scrolled}
+      // A swipe is the member's own, however soon after the phone turned.
+      onTouchMove={() => void (turned.current = -Infinity)}
       onFocusCapture={wake}
       onBlurCapture={wake}
     >

@@ -775,14 +775,17 @@ test.describe('on a phone', () => {
     // Turned sideways with its keyboard up, the last message shows over the whole of the box, though
     // Safari can put the conversation back at its start as it turns.
     await box.focus();
-    await casey
-      .locator('.thread')
-      .evaluate((thread) =>
-        window.addEventListener('resize', () => (thread.scrollTop = 0), { once: true }),
-      );
+    const thread = casey.locator('.thread');
+    await thread.evaluate((element) =>
+      window.addEventListener('resize', () => (element.scrollTop = 0), { once: true }),
+    );
     await page.setViewportSize({ width: 594, height: 134 });
     await expect(casey.getByText('Cam takes Sunday')).toBeInViewport();
     await expect(box).toBeInViewport({ ratio: 1 });
+    // A swipe back through it right after is the member's own.
+    await thread.dispatchEvent('touchmove');
+    await thread.evaluate((element) => (element.scrollTop = 0));
+    await expect(asked).toBeInViewport();
 
     // The same member on a desktop's screen keeps the desktop's text size, its default.
     await page.setViewportSize({ width: 1280, height: 800 });
