@@ -16,7 +16,7 @@ use crate::{
     foundation::validate as v,
 };
 use rusqlite::params;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const SWITCH: &str = "UPDATE collection_schedules SET enabled=?,next_run=?,last_error=NULL,\
     revision=revision+1 WHERE id=?";
@@ -28,6 +28,11 @@ const RETIME: &str = "UPDATE collection_schedules SET anchor=?,next_run=?,last_e
 const UPCOMING: usize = 5;
 /// The most rules a DSP's collections have between them.
 const MOST_RULES: i64 = 50;
+
+/// Where a DSP's settings keep which schedules disconnecting `provider` paused.
+fn paused_key(provider: Provider) -> String {
+    format!("schedules.paused.{}", provider.id())
+}
 
 /// The rules of a request: what each collects by, and when.
 fn requested(
@@ -210,15 +215,45 @@ impl Store {
         })
     }
 
-    /// Pauses the schedules that need `provider`: those of its collections, and of each
-    /// alias that runs one of them.
+    /// Pauses the schedules that need `provider`, as it's disconnected: those of its collections,
+    /// and of each alias that runs one of them. Keeps which were on, for
+    /// `resume_provider_schedules`.
     pub fn pause_provider_schedules(&self, id: &str, provider: Provider) -> Result<()> {
-        for collection in ScheduleCollection::all() {
-            let needs = Self::scheduled_collections(collection).any(|(other, _)| other == provider);
-            if needs {
-                self.dsp(id)?.exec(PAUSE, [collection.as_str()])?;
+        let db = self.dsp(id)?;
+        db.transaction(|| {
+            let mut paused = Vec::new();
+            for collection in ScheduleCollection::all() {
+                let needs =
+                    Self::scheduled_collections(collection).any(|(other, _)| other == provider);
+                if needs && db.exec(PAUSE, [collection.as_str()])? > 0 {
+                    paused.push(collection.as_str());
+                }
             }
-        }
+            db.set(&paused_key(provider), &json!(paused))
+        })
+    }
+    /// Turns back on the schedules disconnecting `provider` paused, as it's connected again, each
+    /// from its next run, and wakes the scheduler once the work is done.
+    pub fn resume_provider_schedules(&self, id: &str, provider: Provider) -> Result<()> {
+        let tz = timezone(&self.find_dsp(id)?.timezone)?;
+        let db = self.dsp(id)?;
+        db.transaction(|| {
+            let paused = db.setting(&paused_key(provider), json!([]))?;
+            let rows: Vec<ScheduleRow> = db.query_as(
+                "SELECT * FROM collection_schedules WHERE enabled=0 \
+                AND collection IN (SELECT value FROM json_each(?)) \
+                AND collection IN (SELECT value FROM json_each(?))",
+                [paused.to_string(), ScheduleCollection::known()?],
+            )?;
+            for row in rows {
+                db.exec(
+                    SWITCH,
+                    params![true, next_run(&row.rule, &tz, now())?, row.id],
+                )?;
+            }
+            Ok(())
+        })?;
+        self.schedules_moved();
         Ok(())
     }
     pub fn retime_schedules(&self, id: &str, tz: &str) -> Result<()> {

@@ -145,6 +145,8 @@ its collection another way when its keeper offers the choice, as Routes' rules r
 (`routes`) or Today so far (`routes_today`, a schedule alias). The rules are saved together,
 against the revision they were read at, and the collection is on or off as a whole; its first
 rules start it on once its collector is connected, and off till then, and coming on needs it.
+Disconnecting a collector turns off the collections that need it, and connecting it again turns
+those same ones back on, which the DSP's settings keep meanwhile (`schedules.paused.<provider>`).
 Each row also keeps the one time, or the start and interval, the previous release runs it by,
 beside what this release wrote of it, so a row that release wrote, or changed since, reads as
 it runs it: one time every day, a repeat all day from its start, or, repeating less often than

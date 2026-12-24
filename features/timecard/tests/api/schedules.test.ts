@@ -23,7 +23,7 @@ const every = (collects: string) => ({
 });
 type Collection = { collection: string; enabled: boolean; revision: string; rules: any[] };
 
-test('meal break schedules wait for Cortex and a station, and a disconnect pauses only what needs it', async (t) => {
+test('meal break schedules wait for Cortex and a station, and a disconnect pauses only what needs it until it connects again', async (t) => {
   const f = await fixture();
   t.after(f.close);
   const owner = await f.client();
@@ -38,20 +38,29 @@ test('meal break schedules wait for Cortex and a station, and a disconnect pause
       rules: [rule],
       revision: (await collection(name)).revision,
     });
-  const on = async (name: string) =>
+  const turn = async (name: string, enabled: boolean) =>
     owner.post(`/api/dsp/collectors/${name}/enabled`, {
-      enabled: true,
+      enabled,
       revision: (await collection(name)).revision,
     });
+  const on = (name: string) => turn(name, true);
+  const connect = async () => {
+    const connected = await owner.post('/api/dsp/connections/cortex', {
+      username: 'fixture@example.test',
+      password: 'fixture-password',
+    });
+    assert.equal(connected.status, 200, connected.body);
+  };
+  const disconnect = async (removeCredentials: boolean) => {
+    const gone = await owner.post('/api/dsp/connections/cortex/disable', { removeCredentials });
+    assert.equal(gone.status, 200, gone.body);
+  };
   // Its first rule is kept, off, until what it reads is ready.
   const waiting = await save('meal_break', daily('meal_break'));
   assert.equal(waiting.status, 200, waiting.body);
   assert.equal(waiting.value.enabled, false);
   assert.equal((await on('meal_break')).value.error, 'schedule_meals_required');
-  await owner.post('/api/dsp/connections/cortex', {
-    username: 'fixture@example.test',
-    password: 'fixture-password',
-  });
+  await connect();
   assert.equal((await on('meal_break')).value.error, 'schedule_scope_required');
   const seed = await owner.post('/api/dsp/cortex/meal-breaks/collect', {
     requestId: 'schedule-scope',
@@ -71,14 +80,23 @@ test('meal break schedules wait for Cortex and a station, and a disconnect pause
   assert.equal(meals.status, 200, meals.body);
   assert.equal(meals.value.enabled, true);
   assert.equal((await save('paycom', daily('paycom'))).value.enabled, true);
-  assert.equal(
-    (await owner.post('/api/dsp/connections/cortex/disable', { removeCredentials: false })).status,
-    200,
-  );
+  await disconnect(false);
   assert.equal((await collection('meal_break')).enabled, false);
   assert.equal((await collection('paycom')).enabled, true);
-  // Nor does it come on again until Cortex is connected.
+  // Nor does it come on again until Cortex is connected, when it does by itself, however often
+  // Cortex was disconnected meanwhile.
   assert.equal((await on('meal_break')).value.error, 'schedule_meals_required');
+  await disconnect(true);
+  await connect();
+  const resumed = await collection('meal_break');
+  assert.equal(resumed.enabled, true);
+  assert(new Date(resumed.rules[0].nextRun).getTime() > Date.now());
+  // One a person turned off stays off.
+  assert.equal((await turn('meal_break', false)).value.enabled, false);
+  await disconnect(true);
+  await connect();
+  assert.equal((await collection('meal_break')).enabled, false);
+  assert.equal((await collection('paycom')).enabled, true);
 });
 
 test('the live scheduler collects an overdue occurrence once and advances to the next run', async (t) => {

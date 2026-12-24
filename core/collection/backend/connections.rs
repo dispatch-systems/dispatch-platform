@@ -145,10 +145,13 @@ impl Store {
             &area.join(format!("{}.enc", provider.id())),
             crypto::encrypt(&key, &format!("{id}:{}:2", provider.id()), value)?.as_bytes(),
         )?;
+        let connected = self.connection_revision(id, provider)?.is_some();
         self.collector(id, provider)?.exec("UPDATE connections SET \
             enabled=1,status='not_connected',error=NULL,account_label=?,verified_at=NULL,revision=revision+1,updated_at=? WHERE provider=?",
                 [provider.collector().account_label(value),&iso(),provider.id()])?;
-
+        if !connected {
+            self.resume_provider_schedules(id, provider)?;
+        }
         self.clear_collector_browser_state(id, provider)?;
         c.audit(self, "connection.credentials_saved", provider.id())
     }
@@ -166,6 +169,7 @@ impl Store {
     pub fn disable(&self, c: &Context, remove: bool, provider: Provider) -> Result<()> {
         self.revalidate(c, "connections.manage")?;
         let id = c.dsp.id.as_str();
+        let connected = self.connection_revision(id, provider)?.is_some();
         let db = self.collector(id, provider)?;
         db.exec(
             "UPDATE connections SET \
@@ -173,7 +177,10 @@ impl Store {
             WHERE provider=?",
             [iso(), provider.id().into()],
         )?;
-        self.pause_provider_schedules(id, provider)?;
+        // Disconnected already, it keeps what was paused then.
+        if connected {
+            self.pause_provider_schedules(id, provider)?;
+        }
         self.clear_collector_browser_state(id, provider)?;
         if remove {
             let file = self
