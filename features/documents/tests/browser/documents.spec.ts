@@ -381,6 +381,29 @@ test('a member drags files into folders and up the path, moves several at once, 
     .click();
   await expect(october).toBeVisible();
 
+  // Undone, its folder's card counts it again before Google answers.
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route(
+    '**/api/dsp/documents/items/*/move',
+    async (route) => {
+      await held;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await expect(sheets).toContainText('1 item');
+  await page
+    .getByRole('status')
+    .filter({ hasText: 'Moved to Documents' })
+    .getByRole('button', { name: 'Undo' })
+    .click();
+  await expect(october).toHaveCount(0);
+  await expect(sheets).toContainText('2 items');
+  answer();
+
   // A file from the computer dropped on a folder goes up into it.
   await page.evaluate(() => {
     const transfer = new DataTransfer();
