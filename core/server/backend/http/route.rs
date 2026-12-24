@@ -704,51 +704,65 @@ impl Route {
         response
     }
     async fn answer(&self, state: Arc<State>, request: Request) -> Result<Response> {
-        let request = if let Some(owner) = self.owner {
-            let (mut parts, body) = request.into_parts();
-            parts.extensions.insert(input::FeatureOwner(owner));
-            let input = middleware::head(&state, &parts, self.path)?;
-            let dsp_route = matches!(self.access, Access::Dsp(_));
-            let admin = matches!(input.site, Site::Admin);
-            ensure(
-                matches!(&input.site, Site::Dsp(_)) || (admin && dsp_route),
-                "not_found",
-                404,
-            )?;
-            state
-                .read(move |db| {
-                    // Only at the address of the DSP whose custom ID owns it, or the admin's.
-                    let own = db
-                        .dsp_owning(owner)?
-                        .filter(|dsp| db.serves(dsp))
-                        .ok_or_else(|| Error::new("not_found", 404))?;
-                    ensure(
-                        admin
-                            || matches!(&input.site, Site::Dsp(code)
-                                if own.code.as_deref() == Some(code.as_str())),
-                        "not_found",
-                        404,
-                    )?;
-                    if dsp_route {
-                        let auth = Session.authorize(db, &input)?;
-                        ensure(!admin || auth.user.platform_owner, "not_found", 404)?;
-                        let context = db.from_view(
-                            &auth,
-                            input.header("x-dispatch-view"),
-                            crate::tenancy::roles::ACCESS,
-                        )?;
-                        ensure(context.dsp.id == own.id, "not_found", 404)?;
-                    }
-                    Ok(())
-                })
-                .await?;
-            Request::from_parts(parts, body)
-        } else {
-            request
+        let request = match self.owner {
+            Some(owner) => self.admit_owner(owner, &state, request).await?,
+            None => request,
         };
-
-        // Even public routes and GET routes registered as writes cannot mutate through the
-        // support browser. The one POST opens a signed view and skips its visit audit below.
+        self.refuse_read_only(&state, &request)?;
+        self.dispatch(state, request).await
+    }
+    /// The request to a custom feature's route, marked with the `owner` it belongs to, once
+    /// its address, and on a DSP's route its caller's view, are that owner's DSP.
+    async fn admit_owner(
+        &self,
+        owner: &'static str,
+        state: &Arc<State>,
+        request: Request,
+    ) -> Result<Request> {
+        let (mut parts, body) = request.into_parts();
+        parts.extensions.insert(input::FeatureOwner(owner));
+        let input = middleware::head(state, &parts, self.path)?;
+        let dsp_route = matches!(self.access, Access::Dsp(_));
+        let admin = matches!(input.site, Site::Admin);
+        ensure(
+            matches!(&input.site, Site::Dsp(_)) || (admin && dsp_route),
+            "not_found",
+            404,
+        )?;
+        state
+            .read(move |db| {
+                // Only at the address of the DSP whose custom ID owns it, or the admin's.
+                let own = db
+                    .dsp_owning(owner)?
+                    .filter(|dsp| db.serves(dsp))
+                    .ok_or_else(|| Error::new("not_found", 404))?;
+                ensure(
+                    admin
+                        || matches!(&input.site, Site::Dsp(code)
+                            if own.code.as_deref() == Some(code.as_str())),
+                    "not_found",
+                    404,
+                )?;
+                if dsp_route {
+                    let auth = Session.authorize(db, &input)?;
+                    ensure(!admin || auth.user.platform_owner, "not_found", 404)?;
+                    let context = db.from_view(
+                        &auth,
+                        input.header("x-dispatch-view"),
+                        crate::tenancy::roles::ACCESS,
+                    )?;
+                    ensure(context.dsp.id == own.id, "not_found", 404)?;
+                }
+                Ok(())
+            })
+            .await?;
+        Ok(Request::from_parts(parts, body))
+    }
+    /// Refuses all but reads from a browser sending a support or observation credential, valid
+    /// or not: even public routes and GET routes registered as writes cannot mutate with one.
+    /// The POSTs it may make open a signed view, which skips its visit audit, and exchange an
+    /// observation token. `Session` holds the session itself to reading, once it is known.
+    fn refuse_read_only(&self, state: &State, request: &Request) -> Result<()> {
         let support = input::cookies(
             request.headers(),
             "dispatch_support_read",
@@ -775,6 +789,11 @@ impl Route {
                 403,
             )?;
         }
+        Ok(())
+    }
+    /// Reads the request as the route's kind of handler takes it, and answers with what that
+    /// handler makes of it.
+    async fn dispatch(&self, state: Arc<State>, request: Request) -> Result<Response> {
         let handler = match &self.handler {
             Handler::Memory(handler) => return Ok(handler(&state).into_response()),
             Handler::Async(handler) => {
