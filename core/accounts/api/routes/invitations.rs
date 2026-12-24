@@ -17,8 +17,12 @@ use std::sync::Arc;
 pub fn routes() -> Vec<Route> {
     vec![
         // Reading an invitation counts against a throttle, which is a write.
-        write("/api/invitations/{token}", Public, invitation).get(),
-        write("/api/invitations/{token}/short-code", Public, short_code).get(),
+        write("/api/invitations/{token}", Public, invitation)
+            .get()
+            .bookkeeping(),
+        write("/api/invitations/{token}/short-code", Public, short_code)
+            .get()
+            .bookkeeping(),
         async_post("/api/invitations/{token}/accept", Public, accept_invitation),
     ]
 }
@@ -45,7 +49,7 @@ async fn accept_invitation(state: Arc<State>, input: Input, _: Public) -> Result
     let request = InvitationRequest::parse(&input.body)?;
     let ip = input.ip.clone();
     state
-        .write(Changes::Everything, move |db| {
+        .write(Changes::Nothing, move |db| {
             db.throttle_ip("invite-ip", &ip, 20, 3600000)
         })
         .await?;

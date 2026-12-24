@@ -416,7 +416,7 @@ impl crate::State {
         // An account another directory keeps, or one this one no longer admits, is as unknown
         // here as a missing one, and takes as long to refuse.
         let read = self
-            .write(Changes::Everything, move |db| {
+            .write(Changes::Nothing, move |db| {
                 db.ensure_site_enabled(&at)?;
                 let Some(scope) = db.site_directory(&at)? else {
                     db.password_attempt(None, &email, &ip)?;
@@ -461,7 +461,7 @@ impl crate::State {
         {
             let (user, scope) = (row.user.clone(), scope.clone());
             noted(
-                self.write(Changes::Everything, move |db| {
+                self.write(Changes::Nothing, move |db| {
                     db.note_wrong_password(&user, scope.as_deref())
                 })
                 .await,
@@ -470,7 +470,7 @@ impl crate::State {
         let (Some(scope), Some(row)) = (scope, row.filter(|r| valid && r.active())) else {
             return Err(Error::new("invalid_login", 401));
         };
-        self.write(Changes::Everything, move |db| {
+        self.write(Changes::Nothing, move |db| {
             // The DSP may have been disabled while the password was checked, its sessions ended.
             db.ensure_site_enabled(&site)?;
             let directory = db.directory(scope.as_deref())?;

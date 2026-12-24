@@ -211,7 +211,7 @@ impl crate::State {
         } = proof;
         let (a, at) = (auth.clone(), dsp.clone());
         let row = self
-            .write(Changes::Everything, move |db| {
+            .write(Changes::Nothing, move |db| {
                 db.authenticate(&a.raw, &a.site)?;
                 ensure(!db.linked(&a.user.id)?, "account_already_linked", 409)?;
                 // The DSP as the platform owner opens it: one of this environment, active.
@@ -241,7 +241,7 @@ impl crate::State {
         if !valid {
             let (user, at) = (row.user.clone(), dsp.clone());
             noted(
-                self.write(Changes::Everything, move |db| {
+                self.write(Changes::Nothing, move |db| {
                     db.note_wrong_password(&user, Some(&at))
                 })
                 .await,

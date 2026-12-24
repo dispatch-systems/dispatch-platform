@@ -31,7 +31,8 @@ pub fn routes() -> Vec<Route> {
             "/api/platform/audit/export",
             PlatformOwner,
             export_platform_audit,
-        ),
+        )
+        .bookkeeping(),
     ]
 }
 

@@ -105,7 +105,7 @@ impl crate::State {
     ) -> Result<()> {
         let a = auth.clone();
         let row = self
-            .write(Changes::Everything, move |db| {
+            .write(Changes::Nothing, move |db| {
                 db.authenticate(&a.raw, &a.site)?;
                 db.password_attempt(a.scope.as_deref(), &a.user.email, &ip)?;
                 UserRow::find(&*db.people(&a)?, "id", &a.user.id)?
@@ -121,7 +121,7 @@ impl crate::State {
             )
         })
         .await?;
-        self.write(Changes::Everything, move |db| {
+        self.write(Changes::Nothing, move |db| {
             db.authenticate(&auth.raw, &auth.site)?;
             let fresh = UserRow::find(&*db.people(&auth)?, "id", &auth.user.id)?;
             ensure(
@@ -166,7 +166,7 @@ impl crate::State {
     ) -> Result<()> {
         let a = auth.clone();
         let row = self
-            .write(Changes::Everything, move |db| {
+            .write(Changes::Nothing, move |db| {
                 let a = db.authenticate(&a.raw, &a.site)?;
                 db.password_attempt(a.scope.as_deref(), &a.user.email, &ip)?;
                 UserRow::find(&*db.people(&a)?, "id", &a.user.id)?
@@ -184,7 +184,7 @@ impl crate::State {
                 crypto::hash_password(&password)
             })
             .await?;
-        self.write(Changes::Everything, move |db| {
+        self.write(Changes::Nothing, move |db| {
             let a = db.authenticate(&auth.raw, &auth.site)?;
             let fresh = UserRow::find(&*db.people(&a)?, "id", &row.user.id)?;
             ensure(
@@ -216,7 +216,7 @@ impl crate::State {
         let encoded = self
             .password_work(move || crypto::hash_password(&password))
             .await?;
-        self.write(Changes::Everything, move |db| {
+        self.write(Changes::Nothing, move |db| {
             let (scope, fresh) = db.reset_user(&raw, &site)?;
             ensure(same_password_user(&fresh, &row), "reset_expired", 400)?;
             db.replace_password(

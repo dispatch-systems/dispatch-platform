@@ -258,7 +258,7 @@ pub enum Work {
     /// As `Write`, changing only this kind of its DSP's data, as its owner reviewed: it evicts
     /// only the cached reads that depend on it.
     Scoped(DataDomain),
-    /// Reviewed leases and checkpoints, under the exclusive lock without evicting data.
+    /// Reviewed leases, checkpoints and sessions, under the exclusive lock without evicting data.
     Bookkeeping,
     /// An async handler that makes its own `State::read` and `State::write` calls.
     Async,

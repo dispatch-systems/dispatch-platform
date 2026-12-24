@@ -40,8 +40,8 @@ const ROUTINE_SLOTS: usize = 3;
 
 /// What a write changes of what cached reads are built from, which are dropped before it runs.
 pub enum Changes {
-    /// Only reviewed bookkeeping no cached read depends on: metrics, leases, outbox or
-    /// invisible cleanup.
+    /// Only reviewed bookkeeping no cached read depends on: metrics, leases, outbox,
+    /// throttles, sessions, the audit log or invisible cleanup.
     Nothing,
     /// Anything, for a write whose dependencies aren't known: every cached read is dropped.
     Everything,

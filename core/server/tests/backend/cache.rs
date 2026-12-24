@@ -223,3 +223,34 @@ fn a_failed_or_panicking_shared_calculation_leaves_the_next_read_free_to_retry()
         11
     );
 }
+
+#[tokio::test]
+async fn failed_and_successful_sign_ins_keep_another_dsps_cached_read() {
+    crate::testing::install(&[], &[]);
+    let (_root, db) = crate::testing::seeded();
+    let state = crate::State::new(db.config.clone()).unwrap();
+    drop(db);
+    let sign_in = |password: &str| {
+        state.login(
+            crate::accounts::SignIn {
+                email: "member@dispatch.test".into(),
+                password: password.into(),
+                ..Default::default()
+            },
+            crate::accounts::SessionLifetime::Standard,
+            crate::foundation::config::Site::Dsp("nll".into()),
+        )
+    };
+    // Which reading of another DSP's data is the one kept.
+    let kept = |reading: i32| {
+        state
+            .cached_copy(meals("summit"), "day".into(), || Ok(reading))
+            .unwrap()
+    };
+    assert_eq!(kept(1), 1);
+    let refused = sign_in("not-the-password").await.err().unwrap();
+    assert_eq!(refused.code, "invalid_login");
+    assert_eq!(kept(2), 1);
+    sign_in("Dispatch-demo-2026!").await.unwrap();
+    assert_eq!(kept(3), 1);
+}
