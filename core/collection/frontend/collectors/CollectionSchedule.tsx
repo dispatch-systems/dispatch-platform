@@ -79,6 +79,10 @@ export function CollectionSchedule({
     leaveRef.current = leave;
   });
   const preview = useSchedulePreview(collection.collection, edits.rules, previewRules);
+  // The collection as it's shown now: its schedule may be saved while a Collect now waits on its
+  // answer.
+  const latest = useRef(collection);
+  latest.current = collection;
 
   // The switch shows as turned at once and saves behind it, nothing else held back; turns made
   // while it saves are sent after it, the last one winning, and it shows the collection's own
@@ -117,7 +121,7 @@ export function CollectionSchedule({
     try {
       await collectNow(collection.collection, collects, randomId());
       notify(`${collection.label} collection queued`);
-      saved({ ...collection, running: true });
+      saved({ ...latest.current, running: true });
     } catch (cause) {
       saving.fail(cause);
     }
