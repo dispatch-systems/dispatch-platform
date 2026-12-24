@@ -7,9 +7,6 @@
 //! features built at once never take each other's numbers. The shared list keeps every
 //! migration features declared there before, recorded as it always was. Both records are
 //! made whenever migrations apply; an older release ignores the second.
-//! A feature's `migration_aliases` recognizes equivalent owner names when deciding what
-//! has run. Receipts keep the original owner, name and time; only genuinely new steps
-//! record the current owner. Tenant-filtered declarations carry their own aliases.
 //!
 //! Contract for migration authors: additive only. New tables, new nullable or
 //! defaulted columns, and new indexes. The previous release must keep working on
@@ -60,11 +57,10 @@ pub struct OwnMigrations {
     pub list: &'static [Migration],
 }
 
-/// One feature's migration, including the other names its immutable receipts may use.
+/// One migration a feature numbers itself, with the feature it is recorded under.
 #[derive(Clone, Copy)]
 pub struct OwnedMigration {
     pub owner: &'static str,
-    pub aliases: &'static [&'static str],
     pub migration: Migration,
 }
 
@@ -137,27 +133,26 @@ pub fn ledger<'a>(kind: Kind, owners: impl IntoIterator<Item = &'a Migrations>) 
 /// feature's must run from 1 without a gap or a repeat, or this panics.
 pub fn owned_ledger<'a>(
     kind: Kind,
-    owners: impl IntoIterator<Item = (&'static str, &'static [&'static str], &'a OwnMigrations)>,
+    owners: impl IntoIterator<Item = (&'static str, &'a OwnMigrations)>,
 ) -> Vec<OwnedMigration> {
-    let mut gathered: Vec<(&'static str, &'static [&'static str], Vec<Migration>)> = Vec::new();
-    for (owner, aliases, owned) in owners {
+    let mut gathered: Vec<(&'static str, Vec<Migration>)> = Vec::new();
+    for (owner, owned) in owners {
         if owned.kind.name != kind.name {
             continue;
         }
-        match gathered.iter_mut().find(|(each, _, _)| *each == owner) {
-            Some((_, _, list)) => list.extend(owned.list.iter().copied()),
-            None => gathered.push((owner, aliases, owned.list.to_vec())),
+        match gathered.iter_mut().find(|(each, _)| *each == owner) {
+            Some((_, list)) => list.extend(owned.list.iter().copied()),
+            None => gathered.push((owner, owned.list.to_vec())),
         }
     }
     let mut ledger = Vec::new();
-    for (owner, aliases, mut list) in gathered {
+    for (owner, mut list) in gathered {
         list.sort_by_key(|migration| migration.id);
         numbered(kind, &list, &format!(" of {owner}"));
-        ledger.extend(list.into_iter().map(|migration| OwnedMigration {
-            owner,
-            aliases,
-            migration,
-        }));
+        ledger.extend(
+            list.into_iter()
+                .map(|migration| OwnedMigration { owner, migration }),
+        );
     }
     ledger
 }
@@ -208,29 +203,14 @@ fn applied(db: &Db) -> Result<BTreeSet<u32>> {
 }
 
 /// The migrations features numbered themselves that the database records, by feature.
-fn applied_owned(db: &Db, owned: &[OwnedMigration]) -> Result<BTreeSet<(String, u32)>> {
+fn applied_owned(db: &Db) -> Result<BTreeSet<(String, u32)>> {
     if !db.has_table("owner_migrations")? {
         return Ok(BTreeSet::new());
     }
     let mut statement = db.0.prepare("SELECT owner,id FROM owner_migrations")?;
-    let rows = statement.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
-    })?;
-    let mut ids = BTreeSet::new();
-    for row in rows {
-        let (owner, id) = row?;
-        // The caller already selected the declarations for this tenant. Never resolve
-        // receipt ownership against the unscoped registry or rewrite historical rows.
-        let current = owned
-            .iter()
-            .find(|each| each.owner == owner || each.aliases.contains(&owner.as_str()))
-            .map_or(owner.as_str(), |each| each.owner);
-        crate::ensure(
-            ids.insert((current.to_owned(), id)),
-            "migration_owner_conflict",
-            503,
-        )?;
-    }
+    let ids = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
     Ok(ids)
 }
 
@@ -281,7 +261,6 @@ pub(super) fn apply(
         NULL, name TEXT NOT NULL, applied_at INTEGER NOT NULL, PRIMARY KEY(owner, id))",
     )?;
     // Read again under the write lock: another connection may have just finished.
-    let done_owned = applied_owned(db, owned)?;
     for migration in pending(&applied(db)?, list) {
         step(db, kind, None, migration)?;
         db.0.execute(
@@ -289,7 +268,7 @@ pub(super) fn apply(
             rusqlite::params![migration.id, migration.name, now()],
         )?;
     }
-    for each in pending_owned(&done_owned, owned) {
+    for each in pending_owned(&applied_owned(db)?, owned) {
         let (owner, migration) = (each.owner, &each.migration);
         step(db, kind, Some(owner), migration)?;
         db.0.execute(
@@ -311,7 +290,7 @@ pub(super) fn run(db: &Db, kind: &str, list: &[Migration], owned: &[OwnedMigrati
     // Startup checks every database and nearly always finds nothing to do, so look
     // without taking the write lock first.
     let done = applied(db)?;
-    let done_owned = applied_owned(db, owned)?;
+    let done_owned = applied_owned(db)?;
     let newer: Vec<u32> = done
         .iter()
         .copied()

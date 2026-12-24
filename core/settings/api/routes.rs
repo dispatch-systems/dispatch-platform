@@ -93,7 +93,7 @@ pub(crate) fn sections(
     let mut sections = Vec::with_capacity(seen.len());
     for ((feature, section), (page, label, group, order)) in seen {
         let member = (section.scope == Scope::Member).then(|| c.actor());
-        let record = records.of(section, member)?;
+        let record = records.of(section, member);
         let shown = match view(db, c, &mut lists, feature, section, page.clone(), record) {
             Ok(shown) => shown,
             Err(error) => {
@@ -147,7 +147,7 @@ pub(crate) fn save_as(
 ) -> Result<SettingsSaved> {
     let (feature, section) = declared
         .into_iter()
-        .find(|(feature, section)| section.accepts(id) && shown(c, *feature, section))
+        .find(|(feature, section)| section.id == id && shown(c, *feature, section))
         .ok_or_else(|| Error::new("not_found", 404))?;
     ensure(c.allows(section.permission), "permission_denied", 403)?;
     let body: SettingsSave =

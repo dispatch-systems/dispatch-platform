@@ -40,14 +40,12 @@ Every field of `Feature`, as `feature.rs` fills it.
 | `routes`                   | `mod.rs`          | Its endpoints, each with its path and access, which the server checks before a handler runs; listed in its `tests/api/routes.txt`.           |
 | `env`                      | `env`             | The server's environment variables it reads with `config.setting`, in groups that go together; part of a group refuses to start.             |
 | `settings`                 | `settings`        | Its sections of a DSP's Settings, each of fields saved together, which Settings draws and core keeps: `settings::read` reads them.           |
-| `settings_keys`            | `settings`        | Raw DSP setting keys with accepted aliases, normalized within the declaring feature's tenant scope.                                          |
 | `keeps`                    | `keeping`         | The collections it keeps: for each, what a run needs, how what it brings is stored, what a schedule of it queues and who sets it (`Keeper`). |
 | `schedule_aliases`         | `keeping`         | A name a schedule collects by that reads one of its collections another way, as Routes' Today so far, offered as its rules' choice.          |
 | `live`                     | `mod.rs`          | The permissions that may follow its collections' progress through the collection updates the dashboard waits on.                             |
 | `live_readers`             | `live_readers`    | What it reads from a provider for each DSP every few minutes, on a schedule each DSP sets, within the server rather than as jobs.            |
 | `migrations`               | `storage`         | What it adds to a database it keeps whole: that database's one list.                                                                         |
 | `own_migrations`           | `storage`         | What it adds to a database other owners add to, numbered by the feature from 1 and recorded under its name.                                  |
-| `migration_aliases`        | `storage`         | Other owner names its immutable migration receipts may use. Lookup accepts them; new receipts use the current feature name.                  |
 | `retired_migrations`       | `storage`         | The ledger of a database it no longer opens, kept so its retired storage can be read during an import.                                       |
 | `retired_identifiers`      | `retirement`      | Identifiers it renamed, migrated at startup and refused by current readers.                                                                  |
 | `retired_schedule_aliases` | `retirement`      | Schedule names it no longer keeps, each split as a DSP opens into a rule of each collection that replaces it, timed as it was.               |

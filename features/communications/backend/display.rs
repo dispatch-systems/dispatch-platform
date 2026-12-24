@@ -73,7 +73,6 @@ pub const DISPLAY: Section = section(
     FIELDS,
 )
 .on("display")
-.aliases(&["dispatch_phone.display"])
 .member()
 .custom()
 .keywords(KEYWORDS);

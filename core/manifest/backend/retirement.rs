@@ -83,7 +83,6 @@ pub(crate) fn platform(store: &Store) -> Result<()> {
     })
 }
 pub(crate) fn dsp(store: &Store, id: &str) -> Result<()> {
-    crate::settings::prepare(store, id)?;
     let owner = store.feature_owner(id)?;
     let data = store.dsp(id)?;
     data.transaction(|| {

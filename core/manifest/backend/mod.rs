@@ -45,8 +45,8 @@ pub use page_sources::{Loads, Origin, PageSource, page_source, page_source_set_b
 pub use permissions::{DefaultRole, Permission, perm};
 pub use preferences::{Preference, PreferenceValue, preference};
 pub use settings::{
-    Days, Field, Group, Kept, Kind, Options, Page, Scope, Section, SharedPage, StoredKey, choice,
-    days, many, number, pick, section, text, time, timezone, toggle,
+    Days, Field, Group, Kept, Kind, Options, Page, Scope, Section, SharedPage, choice, days, many,
+    number, pick, section, text, time, timezone, toggle,
 };
 pub use storage::Tables;
 pub use switches::{Sub, Switch, custom, mandatory, optional, sub, tab};
@@ -203,8 +203,6 @@ pub struct Feature {
     /// Its sections of a DSP's Settings: what its members set, each section's fields saved
     /// together, which Settings draws and core keeps (`settings::Section`).
     pub settings: &'static [Section],
-    /// Raw DSP settings whose key identities need compatible readers and writers.
-    pub settings_keys: &'static [StoredKey],
     /// The collections it keeps.
     pub keeps: &'static [&'static dyn Keeper],
     /// What it adds to databases: its own, kept beside a collector's, or another owner's.
@@ -214,9 +212,6 @@ pub struct Feature {
     /// What it adds to a database other owners add to as well (each DSP's, the platform's,
     /// a collector's), numbered by the feature itself from 1 and recorded under its name.
     pub own_migrations: &'static [OwnMigrations],
-    /// Equivalent owner names accepted in immutable migration receipts. New receipts
-    /// still use `name`; existing receipts are never rewritten or copied.
-    pub migration_aliases: &'static [&'static str],
     /// Immutable ledgers needed to read retired storage during an owner-controlled import.
     /// These databases are never created or opened as current storage.
     pub retired_migrations: &'static [Migrations],
@@ -282,11 +277,9 @@ pub const fn feature(name: &'static str) -> Feature {
         live_readers: &[],
         env: &[],
         settings: &[],
-        settings_keys: &[],
         keeps: &[],
         migrations: &[],
         own_migrations: &[],
-        migration_aliases: &[],
         retired_migrations: &[],
         tables: &[],
         domains: &[],
