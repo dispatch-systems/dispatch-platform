@@ -159,7 +159,7 @@ test('a day of routes is collected on request, stored in normalized rows and lis
   assert.equal((await member.get('/api/dsp/routes/days')).status, 403);
   assert.equal((await member.post('/api/dsp/routes/collect', { requestId: 'member' })).status, 403);
   // A routes schedule's rules each read yesterday or today so far, which is Routes' and no
-  // collection of its own; and they wait while Cortex is disconnected.
+  // collection of its own; and they wait together while Cortex is disconnected.
   const routes = async () =>
     (await owner.read('/api/dsp/collectors')).collections.find(
       (each: { collection: string }) => each.collection === 'routes',
@@ -179,25 +179,46 @@ test('a day of routes is collected on request, stored in normalized rows and lis
     days: [0, 1, 2, 3, 4, 5, 6],
     times: ['05:00'],
   });
-  const schedule = (rules: unknown[]) =>
-    owner.post('/api/dsp/collectors/routes/schedule', { rules, revision: offered.revision });
+  const schedule = async (rules: unknown[]) =>
+    owner.post('/api/dsp/collectors/routes/schedule', {
+      rules,
+      revision: (await routes()).revision,
+    });
+  const connect = async () =>
+    assert.equal((await owner.post('/api/dsp/connections/cortex', cortex)).value.status, 'ready');
+  const disconnect = async () => {
+    const gone = await owner.post('/api/dsp/connections/cortex/disable', {
+      removeCredentials: false,
+    });
+    assert.equal(gone.status, 200, gone.body);
+  };
+  const waits = (each: { nextRun: string | null }) => each.nextRun === null;
   assert.equal((await schedule([rule('paycom')])).value.error, 'invalid_input');
   const today = { rules: [rule('routes_today')], revision: '' };
   assert.equal((await owner.post('/api/dsp/collectors/routes_today/schedule', today)).status, 404);
+  assert.equal((await schedule([rule('routes')])).value.enabled, true);
+  await disconnect();
   const saved = await schedule([rule('routes'), rule('routes_today')]);
   assert.equal(saved.status, 200, saved.body);
   assert.deepEqual(
     saved.value.rules.map((each: { collects: string }) => each.collects),
     ['routes', 'routes_today'],
   );
-  assert.equal(saved.value.enabled, true);
-  assert.equal(
-    (await owner.post('/api/dsp/connections/cortex/disable', { removeCredentials: false })).status,
-    200,
-  );
+  assert.equal(saved.value.enabled, false);
+  // Connected again, it runs every rule it has by then.
+  await connect();
+  const resumed = await routes();
+  assert.equal(resumed.enabled, true);
+  assert(!resumed.rules.some(waits));
+  await disconnect();
   const paused = await routes();
   assert.equal(paused.enabled, false);
-  assert(paused.rules.every((each: { nextRun: string | null }) => each.nextRun === null));
+  assert(paused.rules.every(waits));
+  // One made anew meanwhile, its rules all removed first, isn't the one that was on.
+  assert.equal((await schedule([])).status, 200);
+  assert.equal((await schedule([rule('routes')])).value.enabled, false);
+  await connect();
+  assert.equal((await routes()).enabled, false);
   // The audit names the collection request.
   const events = (await owner.get('/api/platform/audit?limit=50')).value.events;
   assert.ok(
