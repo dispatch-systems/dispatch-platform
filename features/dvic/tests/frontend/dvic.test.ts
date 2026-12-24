@@ -11,6 +11,7 @@ import {
   weekDays,
   weekStart,
 } from '../../frontend/dvic.js';
+import { chosenView, linkedDay, type DvicChoice } from '../../frontend/chosen-view.js';
 import type { DvicInspection } from '../../api/index.js';
 import { mutationAffects } from '../../../../core/shell/frontend/runtime/data-policy.js';
 import { installFeatures } from '../../../../core/shell/frontend/runtime/slots.js';
@@ -56,6 +57,33 @@ test('inspection weeks use Sunday dates across year and DST boundaries; source c
   assert.equal(inspectionShortfall(20.000000000000004), '20s');
   assert.equal(inspectionDuration(19.999999999999996), '20s');
   assert.equal(inspectionShortfall(0), '0s');
+});
+
+test('a linked day wins over the week, day, tab and filters DVIC was left on; a day it cannot show does not', () => {
+  const kept: DvicChoice = {
+    tab: 'week',
+    week: '2026-09-06',
+    day: '2026-09-08',
+    query: 'Taylor',
+    vehicles: 'dot',
+    page: 2,
+  };
+  const chosen = (query: string) => {
+    const linked = linkedDay(new URLSearchParams(query));
+    const {
+      start,
+      day,
+      tab,
+      query: words,
+      vehicles,
+      page,
+    } = chosenView(linked, kept, undefined, '2026-09-30');
+    return [start, day, tab, words, vehicles, page];
+  };
+  assert.deepEqual(chosen('day=2026-09-23'), ['2026-09-20', '2026-09-23', 'day', '', '', 0]);
+  const left = ['2026-09-06', '2026-09-08', 'week', 'Taylor', 'dot', 2];
+  assert.deepEqual(chosen(''), left);
+  assert.deepEqual(chosen('day=2026-02-30'), left);
 });
 test('DVIC mutations refresh DVIC without invalidating timecard data', () => {
   assert.equal(mutationAffects('/api/dsp/dvic/collect', '/api/dsp/dvic/status'), true);
