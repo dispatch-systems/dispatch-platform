@@ -1,4 +1,4 @@
-//! The books a day's reading keeps from one pass to the next, with a page or without.
+//! What a day's reading keeps from one pass to the next, with a page or without.
 use super::*;
 use std::collections::BTreeMap;
 

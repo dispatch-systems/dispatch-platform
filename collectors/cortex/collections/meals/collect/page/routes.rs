@@ -4,7 +4,7 @@ use super::*;
 use crate::connection::gate::{self, Budget};
 use std::collections::VecDeque;
 
-/// One pass over the routes whose record is missing or out of date, shared by the tabs.
+/// The pass's routes, and what its lanes share.
 pub(super) struct Routes<'a, F> {
     pub(super) driver: &'a Driver,
     /// The driver's browser, which every tab is in.
