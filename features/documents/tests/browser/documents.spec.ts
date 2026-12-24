@@ -20,6 +20,26 @@ async function connect(page: Page) {
   await expect(page.getByText('Nothing here yet')).toBeVisible();
 }
 
+/** Uploads two files to the folder open, and gives each once it shows. */
+async function uploadTwo(page: Page) {
+  await page.getByLabel('Files to upload').setInputFiles(
+    ['October EOS.pdf', 'November EOS.pdf'].map((name) => ({
+      name,
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF-1.4'),
+    })),
+  );
+  await page
+    .getByRole('dialog', { name: 'Upload 2 files' })
+    .getByRole('button', { name: 'Upload' })
+    .click();
+  const october = page.getByRole('link', { name: /October EOS\.pdf/ });
+  const november = page.getByRole('link', { name: /November EOS\.pdf/ });
+  await expect(october).toBeVisible();
+  await expect(november).toBeVisible();
+  return { october, november };
+}
+
 test('large folders keep one page mounted in both layouts, search every item and reveal a new folder', async ({
   page,
 }) => {
@@ -320,21 +340,8 @@ test('a member drags files into folders and up the path, moves several at once, 
     await page.getByRole('textbox', { name: 'Name' }).fill(name);
     await page.getByRole('button', { name: 'Create' }).click();
   }
-  await page.getByLabel('Files to upload').setInputFiles(
-    ['October EOS.pdf', 'November EOS.pdf'].map((name) => ({
-      name,
-      mimeType: 'application/pdf',
-      buffer: Buffer.from('%PDF-1.4'),
-    })),
-  );
-  await page
-    .getByRole('dialog', { name: 'Upload 2 files' })
-    .getByRole('button', { name: 'Upload' })
-    .click();
-  const october = page.getByRole('link', { name: /October EOS\.pdf/ });
-  const november = page.getByRole('link', { name: /November EOS\.pdf/ });
+  const { october, november } = await uploadTwo(page);
   const sheets = page.getByRole('link', { name: /^EOS Sheets/ });
-  await expect(november).toBeVisible();
 
   // Dragged onto a folder, a file goes into it; Undo brings it back.
   await october.dragTo(sheets);
@@ -400,22 +407,8 @@ test('a change shows at once, and one Google refuses is put back with why', asyn
   await page.getByRole('button', { name: 'Folder', exact: true }).click();
   await page.getByRole('textbox', { name: 'Name' }).fill('Archive');
   await page.getByRole('button', { name: 'Create' }).click();
-  await page.getByLabel('Files to upload').setInputFiles(
-    ['October EOS.pdf', 'November EOS.pdf'].map((name) => ({
-      name,
-      mimeType: 'application/pdf',
-      buffer: Buffer.from('%PDF-1.4'),
-    })),
-  );
-  await page
-    .getByRole('dialog', { name: 'Upload 2 files' })
-    .getByRole('button', { name: 'Upload' })
-    .click();
-  const october = page.getByRole('link', { name: /October EOS\.pdf/ });
-  const november = page.getByRole('link', { name: /November EOS\.pdf/ });
+  const { october, november } = await uploadTwo(page);
   const archive = page.getByRole('link', { name: /^Archive/ });
-  await expect(october).toBeVisible();
-  await expect(november).toBeVisible();
   const error = page.getByRole('alert');
   /** Refuses the next call to `path` with `code`, once the test lets it answer. */
   const refuse = async (path: string, code: string) => {
