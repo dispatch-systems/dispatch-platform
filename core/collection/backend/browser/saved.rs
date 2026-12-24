@@ -47,6 +47,16 @@ impl Store {
             }
         }
     }
+    /// Whether there is a session saved for the DSP's connection to `provider` that opens at
+    /// `revision`.
+    pub(super) fn opens_session(
+        &self,
+        dsp: &str,
+        provider: Provider,
+        revision: i64,
+    ) -> Result<bool> {
+        Ok(self.opened(dsp, provider, revision)?.is_some())
+    }
     /// What the session's file holds when it opens at `revision`: none when there is none, or it
     /// was saved under another revision or can't be read.
     fn opened(&self, dsp: &str, provider: Provider, revision: i64) -> Result<Option<Saved>> {
