@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError, api, credentials, wordedApi } from '../../frontend/runtime/api.js';
+import { verified } from '../../frontend/runtime/access-recovery.js';
 import { dataCache } from '../../frontend/runtime/data-cache.js';
 import { readSettings, saveSettings } from '../../../settings/api/client.js';
 import { sectionResolver } from '../../../settings/api/identities.js';
@@ -55,15 +56,21 @@ test("an error a proxy answers with a page of its own reads as a refused request
   });
 });
 
-test('a session refused after someone else signed in signs nobody out', async (t) => {
+/** The page's window, for the events a refused request raises. */
+const pageWindow = (t: test.TestContext) => {
   const page = new EventTarget();
-  let signedOut = 0;
-  page.addEventListener('dispatch-signed-out', () => signedOut++);
   Object.defineProperty(globalThis, 'window', { configurable: true, value: page });
   t.after(() => {
     credentials('');
     Reflect.deleteProperty(globalThis, 'window');
   });
+  return page;
+};
+
+test('a session refused after someone else signed in signs nobody out', async (t) => {
+  const page = pageWindow(t);
+  let signedOut = 0;
+  page.addEventListener('dispatch-signed-out', () => signedOut++);
   let refuse!: () => void;
   t.mock.method(
     globalThis,
@@ -85,6 +92,62 @@ test('a session refused after someone else signed in signs nobody out', async (t
   refuse();
   await assert.rejects(own, { status: 401 });
   assert.equal(signedOut, 1);
+});
+
+test("a request waiting on the person to confirm it's them goes again only in its own session and DSP", async (t) => {
+  const page = pageWindow(t);
+  let prompts = 0;
+  let sent = 0;
+  let refuse!: () => void;
+  t.mock.method(globalThis, 'fetch', () =>
+    sent++
+      ? Promise.resolve(Response.json({ ok: true }))
+      : new Promise<Response>((resolve) => {
+          refuse = () =>
+            resolve(Response.json({ error: 'reauthentication_required' }, { status: 403 }));
+        }),
+  );
+  const ask = () => {
+    prompts = sent = 0;
+    credentials('first-csrf', 'north.signed');
+    return api('/api/dsp/example', {});
+  };
+  const prompted = () =>
+    new Promise<void>((resolve) =>
+      page.addEventListener('dispatch-reauthenticate', () => resolve(), { once: true }),
+    );
+  page.addEventListener('dispatch-reauthenticate', () => prompts++);
+
+  // Its DSP opened again meanwhile, as when a role changes, is the same DSP.
+  const confirmed = ask();
+  let prompt = prompted();
+  refuse();
+  await prompt;
+  credentials('first-csrf', 'north.signed-again');
+  verified(true);
+  assert.deepEqual(await confirmed, { ok: true });
+  assert.equal(sent, 2);
+
+  for (const [csrf, view] of [
+    ['first-csrf', 'south.signed'],
+    ['second-csrf', 'north.signed'],
+  ] as const) {
+    const left = ask();
+    prompt = prompted();
+    refuse();
+    await prompt;
+    credentials(csrf, view);
+    verified(true);
+    await assert.rejects(left, { code: 'reauthentication_required' });
+    assert.equal(sent, 1);
+
+    // Refused only once they had left, it asks whoever is there now for nothing.
+    const late = ask();
+    credentials(csrf, view);
+    refuse();
+    await assert.rejects(late, { code: 'reauthentication_required' });
+    assert.deepEqual({ prompts, sent }, { prompts: 0, sent: 1 });
+  }
 });
 
 test('Settings aliases normalize before raw prefetch and repeated save cache replacement', async (t) => {
