@@ -16,7 +16,7 @@ test('a desktop shows at its actual size: the whole page with room for both pane
   // A list grown with the text is drawn no wider than 45% of the page.
   assert.deepEqual(desktop(440, 486), { width: 800, height: 700, scale: 1, aside: 360 });
   // Too narrow for two panes even so: the page as wide as the room, one pane, nothing kept out.
-  assert.deepEqual(desktop(420, 300), { width: 420, height: 700, scale: 1, aside: 0 });
+  assert.deepEqual(desktop(420, 260), { width: 420, height: 700, scale: 1, aside: 0 });
 });
 
 test('to fit, or with no room for its actual size, a desktop’s whole page is made smaller', () => {

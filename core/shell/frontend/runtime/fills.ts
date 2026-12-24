@@ -44,6 +44,22 @@ export function useFillsWindow(media = 'all') {
 /** Whether a part of the open page asks it to fill the window. */
 export const useFillRequested = () => useSyncExternalStore(fill.subscribe, fill.asked);
 
+/** Keeps the page from being slid past its end. An iPhone's Safari takes the keyboard's room from
+ * the page (index.html), then slides it up as far again as the bars over the keyboard are high,
+ * its top out of view and nothing below what's written. Returns what ends it. */
+export function keepToEnd() {
+  const page = document.documentElement;
+  const keep = () => {
+    // An older one lays the keyboard over the page, which stays as high as the window but for its
+    // bars, and has to slide it past its end to show what's written.
+    if (page.clientHeight > (window.outerHeight * 2) / 3) return;
+    const end = page.scrollHeight - page.clientHeight;
+    if (window.scrollY > end) window.scrollTo(0, end);
+  };
+  window.addEventListener('scroll', keep, { passive: true });
+  return () => window.removeEventListener('scroll', keep);
+}
+
 /** Takes the place of the app's bar on a narrow screen while this is drawn and `covering`: for
  * what has its own way back to where the bar is. */
 export function useCoversBar(covering: boolean) {

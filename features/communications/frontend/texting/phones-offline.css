@@ -9,9 +9,15 @@
   margin: -4px 0 12px;
 }
 /* On a phone with something open, the page's first line, at the window's top. */
-@container communications (width < 680px) {
+@container communications (width < 620px) {
   .communications.reading .communications-page > .phones-offline {
     margin-block: 8px;
+  }
+}
+/* Not over a phone's keyboard on a short screen, which leaves room for what's written alone. */
+@media (max-height: 300px) {
+  .communications .communications-page > .phones-offline {
+    display: none;
   }
 }
 .phone-offline {

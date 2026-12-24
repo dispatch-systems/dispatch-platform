@@ -5,8 +5,8 @@ import type { Drafts } from '../conversations/drafts.js';
 export type OpenPane = {
   /** The DSP's workspaces, as each update brings them. */
   workspaces: readonly CommunicationsWorkspace[];
-  /** Whether one pane shows at a time, as on a phone. */
-  phone: boolean;
+  /** Whether it's as narrow as on a phone, alone or beside the list, and drawn as there. */
+  narrow: boolean;
   /** Whether what opens beside it, a profile or a group's people, is a column of its own. */
   docked: boolean;
   /** What's written in each conversation and to each group, kept by the page. */

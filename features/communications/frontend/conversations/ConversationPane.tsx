@@ -40,7 +40,7 @@ export function ConversationPane({
   conversations,
   workspaces,
   texting,
-  phone,
+  narrow,
   docked,
   kept,
   drafts,
@@ -202,7 +202,7 @@ export function ConversationPane({
         done={() => conversation && markDone(conversation)}
         next={next}
         actions={shown && party?.actions?.(shown)}
-        phone={phone}
+        narrow={narrow}
         under={<ElsewhereChips elsewhere={elsewhere} current={id} go={go} />}
       />
       {profile.drawn && person && profiled && (

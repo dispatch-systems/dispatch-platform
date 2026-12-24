@@ -106,9 +106,12 @@ test('a driver is written up from the page, then marked signed with a photo and 
   // Signing removes it from the waiting queue. It remains available under all statuses.
   await expect(page.getByText('No writeups', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Awaiting signature', exact: true }).click();
-  // Its row names who marked it signed on hover.
+  // Its row says so in full on an iPhone Duo open and upright, and names who marked it on hover.
   const row = page.locator('tbody tr').filter({ hasText: name });
-  await row.getByLabel(/^Signed .+, marked by .+/).hover();
+  const signed = row.getByLabel(/^Signed .+, marked by .+/);
+  await page.setViewportSize({ width: 669, height: 867 });
+  await expect(signed).toBeInViewport({ ratio: 1 });
+  await signed.hover();
   await expect(row.getByRole('tooltip')).toHaveText(/^Marked by .+/);
   await row.getByRole('button').first().click();
   await expect(page.getByText(/^Signed \d+\/\d+\/\d{4}$/)).toBeVisible();

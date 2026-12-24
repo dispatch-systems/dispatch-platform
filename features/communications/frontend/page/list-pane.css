@@ -44,7 +44,7 @@
 }
 
 /* On a phone the section's count and Waiting's say how many wait, so Messages doesn't again. */
-@container communications (width < 680px) {
+@container communications (width < 620px) {
   .pane-list {
     border-right: 0;
   }
@@ -68,5 +68,18 @@
 @media (pointer: coarse) {
   .pane-list .search input {
     font-size: 16px;
+  }
+}
+/* Over a phone's keyboard on a short screen, the tools scroll with the rows beside a conversation too. */
+@media (max-height: 300px) {
+  .pane-list {
+    overflow-y: auto;
+  }
+  .pane-list .list-tools,
+  .list-scroll {
+    flex: none;
+  }
+  .list-scroll {
+    overflow-y: visible;
   }
 }

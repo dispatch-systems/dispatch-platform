@@ -505,7 +505,7 @@ test('an owner messages a group from New message, its answers come back together
   await expect(list.getByRole('heading', { name: /^Waiting/ })).toHaveCount(0);
 });
 
-test('Display opens the member’s own Message display, its preview made to fit, where Enter can start a new line, Ctrl+Enter still sends, and a kept profile opens with each conversation, beside the list in a 1024px window', async ({
+test('Display opens the member’s own Message display, its preview made to fit, where Enter can start a new line, Ctrl+Enter still sends, and a kept profile opens with each conversation, beside the list in a 1024px window and on an open iPhone Duo', async ({
   page,
   dispatch,
 }) => {
@@ -584,6 +584,10 @@ test('Display opens the member’s own Message display, its preview made to fit,
   // A 1024px window, the app's sidebar beside the page, still has the list beside the
   // conversation.
   await page.setViewportSize({ width: 1024, height: 768 });
+  await expect(page.getByRole('region', { name: 'Conversations' })).toBeVisible();
+  await expect(box).toBeVisible();
+  // So has an iPhone Duo open and upright.
+  await page.setViewportSize({ width: 669, height: 867 });
   await expect(page.getByRole('region', { name: 'Conversations' })).toBeVisible();
   await expect(box).toBeVisible();
 });
@@ -704,7 +708,7 @@ test('on a wide screen a bubble is as wide as chosen, plain lines stay readable,
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-  test('Communications draws by the phone’s own Message display, where Return starts a new line, Send sends, its text size is the phone’s alone, and its header keeps a line', async ({
+  test('Communications draws by the phone’s own Message display, where Return starts a new line, Send sends, its text size is the phone’s alone, its header keeps a line, and its box is in view sideways over the keyboard', async ({
     page,
     dispatch,
   }) => {
@@ -767,6 +771,28 @@ test.describe('on a phone', () => {
     await casey.getByRole('button', { name: 'Send' }).click();
     await expect(box).toHaveValue('');
     await expect(casey.getByText('Cam takes Sunday')).toBeVisible();
+
+    // Turned sideways with its keyboard up, the last message shows over the whole of the box, though
+    // Safari can put the conversation back at its start as it turns.
+    await box.focus();
+    const thread = casey.locator('.thread');
+    await thread.evaluate((element) =>
+      window.addEventListener('resize', () => (element.scrollTop = 0), { once: true }),
+    );
+    await page.setViewportSize({ width: 594, height: 134 });
+    await expect(casey.getByText('Cam takes Sunday')).toBeInViewport();
+    await expect(box).toBeInViewport({ ratio: 1 });
+    // A swipe back through it while the phone still turns is the member's own.
+    await thread.evaluate(
+      (element) =>
+        new Promise((resolve) => {
+          window.dispatchEvent(new Event('orientationchange'));
+          element.dispatchEvent(new Event('touchmove', { bubbles: true }));
+          element.addEventListener('scroll', resolve, { once: true });
+          element.scrollTop = 0;
+        }),
+    );
+    await expect(casey.getByText('Cam takes Sunday')).not.toBeInViewport();
 
     // The same member on a desktop's screen keeps the desktop's text size, its default.
     await page.setViewportSize({ width: 1280, height: 800 });

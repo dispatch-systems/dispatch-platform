@@ -20,7 +20,7 @@ import { SidebarHead } from '../ui/SidebarHead.js';
 import { useFocusTrap } from '../ui/useFocusTrap.js';
 import { dspHash, platformHash } from '../runtime/navigation.js';
 import { usePreference } from '../runtime/preferences.js';
-import { useBarCovered, useFillRequested } from '../runtime/fills.js';
+import { keepToEnd, useBarCovered, useFillRequested } from '../runtime/fills.js';
 import { initials, personTone } from '../lib/avatar.js';
 import { sourceLink } from '../lib/source.js';
 import {
@@ -214,6 +214,7 @@ export function Shell({
   useEffect(() => {
     document.title = `${label} · Dispatch`;
   }, [label]);
+  useEffect(() => (filled ? keepToEnd() : undefined), [filled]);
   // Navigation closes the drawer; a DSP view that finishes loading behind it does not.
   useEffect(() => setMobile(false), [page, dspId]);
   // The drawer is there only while the menu button is (shell.css, up to 980px wide): widening

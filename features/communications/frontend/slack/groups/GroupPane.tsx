@@ -24,7 +24,7 @@ export function GroupPane({
   id,
   listed,
   workspaces,
-  phone,
+  narrow,
   docked,
   drafts,
   seen,
@@ -94,7 +94,7 @@ export function GroupPane({
         back={back}
         done={() => group && markDone(group)}
         next={next}
-        phone={phone}
+        narrow={narrow}
       />
       {people.drawn && group && (
         <GroupPeople

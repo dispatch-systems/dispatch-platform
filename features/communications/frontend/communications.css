@@ -1,7 +1,8 @@
 /* Page layout and display variables; each part's rules stay beside it.
-   Container width includes the app sidebar: below 680px one pane, from 680px list and
-   conversation. page/useLayout.ts uses the same breakpoint; data-docked marks room for the
-   profile beside them, calculated by dockAt in display.ts (1150px at 14px text). */
+   Container width includes the app sidebar: below 620px one pane, from 620px list and
+   conversation, which below 680px is drawn as on a phone. page/useLayout.ts uses the same
+   breakpoints; data-docked marks room for the profile beside them, calculated by dockAt in
+   display.ts (1150px at 14px text). */
 .communications {
   --bubble-in: #eef1f5;
   --bubble-in-edge: transparent;
@@ -186,25 +187,32 @@
   padding-right: var(--profile-width);
 }
 
-/* On a phone: one pane at a time, the list or the conversation open, which takes the whole page,
-   with a way back. Without hover, Done in the conversation marks it done. */
+/* On a phone, or as narrow: the heading is one line, its buttons by their marks alone but New
+   message, and the conversation comes nearer its edges. */
 @container communications (width < 680px) {
   .communications .page-heading {
     flex-wrap: nowrap;
     align-items: center;
     margin-bottom: 14px;
   }
-  .communications.reading .page-heading {
-    display: none;
-  }
   .communications .heading-actions {
     gap: 8px;
   }
-  .communications .heading-actions > button > span {
+  .communications .heading-actions > button:not(.compose) > span {
     display: none;
   }
-  .communications .heading-actions > button {
+  .communications .heading-actions > button:not(.compose) {
     padding: 8px 10px;
+  }
+  .pane-thread {
+    --side: 14px;
+  }
+}
+/* On a phone: one pane at a time, the list or the conversation open, which takes the whole page,
+   with a way back. Without hover, Done in the conversation marks it done. */
+@container communications (width < 620px) {
+  .communications.reading .page-heading {
+    display: none;
   }
   .chat-frame {
     grid-template-columns: minmax(0, 1fr);
@@ -215,9 +223,6 @@
   }
   .communications.reading .pane-thread {
     display: flex;
-  }
-  .pane-thread {
-    --side: 14px;
   }
   /* New message floats over the list's corner, the page's padding below it out to the window's
      edge. */
@@ -241,6 +246,12 @@
   /* The list alone shows, nothing open beside it for a row to mark. */
   .communications .pane-list .convo.selected .convo-open {
     background: transparent;
+  }
+}
+/* A phone's keyboard, up on a short screen, leaves room for what's searched for alone. */
+@media (max-height: 220px) {
+  .communications :is(.page-heading, .compose) {
+    display: none;
   }
 }
 /* Where the heading takes the place of the app's bar, the list and the conversation start right

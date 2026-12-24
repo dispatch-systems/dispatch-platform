@@ -162,11 +162,12 @@
   margin: 0 auto;
 }
 /* A DSP page that fills the window (`fills`): the page takes the height the app's bars leave and
-   the width every page has, and its parts scroll within it. */
+   the width every page has, and its parts scroll within it. Over a phone's keyboard the window can
+   be too short for them, and the page scrolls to what's written. */
 .main-area.fills {
   display: flex;
   flex-direction: column;
-  height: 100dvh;
+  height: max(100dvh, 120px);
 }
 .main-area.fills > .page-container {
   --page-bottom: 24px;
