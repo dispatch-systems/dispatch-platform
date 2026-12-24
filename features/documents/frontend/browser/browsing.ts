@@ -161,8 +161,13 @@ export function overlaid(
     each.change === 'made' ? !searching && each.folder === folder : true,
   );
   if (!here.length) return items;
-  const latest = (id: string) =>
-    here.findLast((each) => each.change !== 'made' && each.item.id === id);
+  // Where an item is and what it's named change apart: a rename leaves it where it was moved.
+  const placed = (id: string) =>
+    here.findLast(
+      (each) => (each.change === 'moved' || each.change === 'trashed') && each.item.id === id,
+    );
+  const named = (id: string) =>
+    here.findLast((each) => each.change === 'renamed' && each.item.id === id);
   // A folder's card counts what moved in or out of it until it's read again.
   const counted = (item: DocumentsItem) => {
     if (item.items === null) return item;
@@ -181,12 +186,14 @@ export function overlaid(
     )
     .map((each): [string, DocumentsItem] => [each.item.id, each.item]);
   const shown = [...new Map(arrived).values(), ...items].flatMap((item) => {
-    const change = latest(item.id);
-    if (!change) return [counted(item)];
-    if (change.change === 'trashed') return [];
+    const [place, name] = [placed(item.id), named(item.id)];
+    if (place?.change === 'trashed') return [];
     // A search shows what moved where it went; a folder, only what's in it.
-    if (change.change === 'moved' && !searching && change.to !== folder) return [];
-    return [{ ...counted(item), name: change.item.name, location: change.item.location }];
+    if (place && !searching && place.to !== folder) return [];
+    const change = name ?? place;
+    if (!change) return [counted(item)];
+    const { location } = (place ?? change).item;
+    return [{ ...counted(item), name: change.item.name, location }];
   });
   return searching ? shown : arranged(shown);
 }

@@ -253,12 +253,16 @@ test('what was just made or moved in shows what is done to it next, until a read
   const movedOut = change(3, { change: 'moved', to: 'sheets' });
   const movedBack = change(4, { change: 'moved', folder: 'sheets' });
   const trashed = change(5, { change: 'trashed' });
-  const names = (pending: Pending[], items = top.items) =>
-    overlaid(items, pending, undefined, false).map((each) => each.name);
+  const names = (pending: Pending[], items = top.items, at?: string) =>
+    overlaid(items, pending, at, false).map((each) => each.name);
   assert.deepEqual(names([made, renamed]), ['December', 'sheets']);
   assert.deepEqual(names([made, movedOut]), ['sheets']);
   assert.deepEqual(names([made, trashed]), ['sheets']);
   assert.deepEqual(names([movedBack, renamed]), ['December', 'sheets']);
+  // Renamed after a move, or after its undo, it stays where that left it.
+  assert.deepEqual(names([movedOut, renamed], [folder, ...top.items]), ['sheets']);
+  assert.deepEqual(names([movedOut, movedBack, renamed]), ['December', 'sheets']);
+  assert.deepEqual(names([movedOut, movedBack, renamed], [], 'sheets'), []);
 
   // A reading that shows the last of its places leaves none of those before to show again.
   const read = (pending: Pending[], items: DocumentsItem[]) =>
