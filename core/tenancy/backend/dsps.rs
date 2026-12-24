@@ -15,6 +15,7 @@ use crate::{
         crypto,
     },
     manifest::registry,
+    settings::kinds::is_code,
     tenancy::api::types::{DspStatus, OwnerStatus},
 };
 use rusqlite::params;
@@ -425,11 +426,7 @@ impl Store {
                 && crate::foundation::clock::zone(timezone).is_ok()
                 && (abbreviation.is_empty()
                     || crate::foundation::validate::token(abbreviation, 32))
-                && (station.is_empty()
-                    || ((3..=8).contains(&station.len())
-                        && station
-                            .bytes()
-                            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit()))),
+                && (station.is_empty() || is_station_code(station)),
             "invalid_verification_reference",
             400,
         )?;
@@ -509,12 +506,7 @@ impl Store {
             !name.trim().is_empty()
                 && name.chars().count() <= 100
                 && crate::foundation::clock::zone(timezone).is_ok()
-                && station_code.is_none_or(|code| {
-                    (3..=8).contains(&code.len())
-                        && code
-                            .bytes()
-                            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-                }),
+                && station_code.is_none_or(is_station_code),
             "invalid_input",
             400,
         )?;
@@ -602,6 +594,10 @@ impl Store {
 /// when that failed.
 fn has_directory(dsp: &Dsp) -> bool {
     [DspStatus::Active, DspStatus::Suspended].contains(&dsp.status)
+}
+/// Whether `text` can be a station code: 3 to 8 uppercase letters and digits.
+fn is_station_code(text: &str) -> bool {
+    (3..=8).contains(&text.len()) && is_code(text)
 }
 /// Fails unless the platform lists the DSP, for an operator command run beside the
 /// server: it reads the platform's database read-only and changes nothing.
