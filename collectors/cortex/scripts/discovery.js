@@ -113,8 +113,10 @@
     const names = [request.dspName, request.dspAbbreviation].map(normalize).filter(Boolean);
     const matches = options.filter((p) => names.includes(normalize(p.label)));
     const providers = new Set((matches.length ? matches : options).map((p) => p.value));
-    if (providers.size !== 1)
-      return fail('cortex_provider_ambiguous', providers.size ? 'provider_many' : 'provider_none');
+    if (providers.size > 1) return fail('cortex_provider_ambiguous', 'provider_many');
+    // Before a day's routes are planned the page names no company; the area it showed is known.
+    if (!providers.size)
+      return { ...fail('cortex_provider_ambiguous', 'provider_none'), unplanned: serviceAreaId };
     return {
       scope: {
         date: request.date,

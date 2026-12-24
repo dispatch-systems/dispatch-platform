@@ -186,9 +186,14 @@ test('discovery only resolves a scope for the requested day', () => {
 test('discovery reports why a page is not ready', () => {
   assert.equal(discover({ ...props(), isLoadingSummaries: true }).reason, 'summaries_loading');
   assert.equal(discover({}).reason, 'page_loading');
-  assert.equal(discover({ ...props(), providerFilterOptions: [] }).reason, 'provider_none');
-  assert.equal(
-    discover({ ...props(), providerFilterOptions: [{ value: 'a' }, { value: 'b' }] }).reason,
-    'provider_many',
+  // The station's area comes with the first alone: several companies are no unplanned day.
+  assert.deepEqual(discover({ ...props(), providerFilterOptions: [] }), {
+    error: 'cortex_provider_ambiguous',
+    reason: 'provider_none',
+    unplanned: 'area-1',
+  });
+  assert.deepEqual(
+    discover({ ...props(), providerFilterOptions: [{ value: 'a' }, { value: 'b' }] }),
+    { error: 'cortex_provider_ambiguous', reason: 'provider_many' },
   );
 });

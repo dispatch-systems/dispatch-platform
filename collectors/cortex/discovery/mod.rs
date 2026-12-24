@@ -115,12 +115,8 @@ impl Tab<'_> {
                 }
                 Ok(value) => {
                     let error = s(&value, "error");
-                    let reason = s(&value, "reason");
-                    metrics.detail(reason);
-                    // The page it was read from is the one asked for in the station's area.
-                    if reason == "provider_none" {
-                        unplanned.clone_from(&area);
-                    }
+                    metrics.detail(s(&value, "reason"));
+                    unplanned = value["unplanned"].as_str().map(str::to_owned);
                     if Code::text_is_any(
                         error,
                         &[
