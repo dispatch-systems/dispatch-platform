@@ -1,11 +1,12 @@
 use crate::{
     Result,
-    collection::api::jobs::JobStatus,
+    collection::api::jobs::{JobRow, JobStatus},
     db::{FromRow, Row},
     manifest::registry,
     text_enum,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "core/collection/api/generated/"))]
@@ -240,6 +241,17 @@ impl CollectionChange {
         Self {
             provider: provider.into(),
             ..Self::all()
+        }
+    }
+    /// What a job that ended may have changed, by what its request asked for.
+    pub(crate) fn finished(job: &JobRow) -> Self {
+        let request: Value = serde_json::from_str(&job.request).unwrap_or_default();
+        let text = |key: &str| request.get(key).and_then(Value::as_str).map(str::to_owned);
+        Self {
+            provider: job.provider().id().to_owned(),
+            dates: text("date").into_iter().collect(),
+            employee_code: text("employeeCode"),
+            roster: job.provider().collector().roster() && request.get("employeeCode").is_none(),
         }
     }
 }
