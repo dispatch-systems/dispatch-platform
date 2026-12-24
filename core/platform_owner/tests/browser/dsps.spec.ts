@@ -1,9 +1,16 @@
-import { test, expect, login, demo } from '../../../shell/tests/support/fixtures.js';
+import type { Page } from '@playwright/test';
+import {
+  test,
+  expect,
+  login,
+  signIn,
+  atPage,
+  demo,
+  type Dispatch,
+} from '../../../shell/tests/support/fixtures.js';
 
-test('long after signing in, disabling a DSP asks the owner to confirm it’s them, then goes through', async ({
-  page,
-  dispatch,
-}) => {
+/** Has the owner disable Summit Delivery long after signing in, which asks them to confirm it's them. */
+async function disableLongAfterSigningIn(page: Page, dispatch: Dispatch) {
   await login(page);
   await page
     .getByRole('region', { name: 'DSPs', exact: true })
@@ -19,7 +26,14 @@ test('long after signing in, disabling a DSP asks the owner to confirm it’s th
   await page.getByRole('button', { name: 'Disable DSP', exact: true }).click();
   const disable = page.getByRole('dialog', { name: 'Disable Summit Delivery?' });
   await disable.getByRole('button', { name: 'Disable DSP', exact: true }).click();
-  const confirm = page.getByRole('dialog', { name: 'Confirm it’s you' });
+  return { detail, disable, confirm: page.getByRole('dialog', { name: 'Confirm it’s you' }) };
+}
+
+test('long after signing in, disabling a DSP asks the owner to confirm it’s them, then goes through', async ({
+  page,
+  dispatch,
+}) => {
+  const { detail, disable, confirm } = await disableLongAfterSigningIn(page, dispatch);
   await confirm.getByLabel('Password', { exact: true }).fill(demo.password);
   await confirm.getByRole('button', { name: 'Verify password', exact: true }).click();
   // Verified, the DSP is disabled without asking again.
@@ -27,6 +41,17 @@ test('long after signing in, disabling a DSP asks the owner to confirm it’s th
   await expect(confirm).toHaveCount(0);
   await expect(disable).toHaveCount(0);
   await expect(detail.getByRole('heading', { name: /Disabled/ })).toBeVisible();
+});
+
+test('signing out from the prompt to confirm it’s you closes it for whoever signs in next', async ({
+  page,
+  dispatch,
+}) => {
+  const { confirm } = await disableLongAfterSigningIn(page, dispatch);
+  await confirm.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await signIn(page);
+  await atPage(page, 'platform:dsps');
+  await expect(confirm).toHaveCount(0);
 });
 
 test('the table shows a count’s DSPs, opens one across the page, another from beside its name, and Back returns to them all', async ({

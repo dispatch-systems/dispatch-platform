@@ -201,10 +201,13 @@ export function useAppAdmission(
     window.addEventListener('hashchange', changed);
     return () => window.removeEventListener('hashchange', changed);
   }, [fail, startTransition]);
-  // The requests waiting on the prompt are refused when it closes unverified, or with the session.
+  // The requests waiting on the prompt are refused when it closes unverified, or with the session,
+  // which closes it: whoever signs in next has asked for nothing.
   const verifying = reauthenticate && Boolean(session);
   useEffect(() => {
-    if (!verifying) verified(false);
+    if (verifying) return;
+    verified(false);
+    setReauthenticate(false);
   }, [verifying]);
   useEffect(() => {
     const verify = () => setReauthenticate(true);
