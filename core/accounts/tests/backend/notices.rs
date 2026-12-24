@@ -1,11 +1,11 @@
 use super::*;
-use crate::foundation::config::Site;
+use crate::foundation::config::{Mail, Site};
 
 #[test]
 fn an_account_or_dsp_with_notices_waiting_cannot_fill_the_queue_every_account_shares() {
     crate::testing::install(&[], &[]);
     let (_root, mut db) = crate::testing::seeded();
-    db.config.mail_mode = "capture".into();
+    db.config.mail = Mail::Capture;
     db.config.security.mail_tenant_pending = 7;
     let north = db.dsp_at("nll").unwrap().unwrap().id;
     db.create_user(

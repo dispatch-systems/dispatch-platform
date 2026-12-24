@@ -3,7 +3,10 @@ use dispatch_core::testing as common;
 use dispatch_core::{
     accounts::{Auth, api::types::PublicUser, preferences::SIDEBAR},
     db::{self, s},
-    foundation::{config::Site, crypto},
+    foundation::{
+        config::{Mail, Site},
+        crypto,
+    },
     tenancy::roles,
 };
 use serde_json::json;
@@ -264,7 +267,7 @@ fn an_email_to_someone_outside_too_long_for_the_mail_worker_is_never_queued() {
     common::install(&[], &[]);
     use dispatch_core::server::mail::{Envelope, MESSAGE_MOST_BYTES, templates::Message};
     let (_root, mut db) = seeded();
-    db.config.mail_mode = "capture".into();
+    db.config.mail = Mail::Capture;
     let envelope = Envelope {
         name: "Morgan R at DSPDispatch",
         from: "contact@dispatch.test",
@@ -306,7 +309,7 @@ struct Inviting {
 }
 fn inviting() -> Inviting {
     let (root, mut db) = seeded();
-    db.config.mail_mode = "capture".into();
+    db.config.mail = Mail::Capture;
     let dsp: (String,) = db
         .platform
         .one_as("SELECT id FROM dsps WHERE name='Northline Logistics'", [])

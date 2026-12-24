@@ -3,9 +3,12 @@ use crate::{
     Changes, Error, Result, State,
     db::s,
     ensure,
-    foundation::{config::Config, crypto},
+    foundation::{
+        config::{Config, Mail},
+        crypto,
+    },
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 /// Messages sent per look at the outbox.
 const BATCH: usize = 5;
@@ -28,20 +31,20 @@ pub async fn mailer(state: Arc<State>, mut stop: tokio::sync::watch::Receiver<bo
         }
         if transport.is_none() {
             let config = state.config.clone();
-            let result = tokio::task::spawn_blocking(move || MailTransport::new(&config))
+            let result = tokio::task::spawn_blocking(move || MailTransport::new(&config.mail))
                 .await
                 .unwrap_or_else(|_| Err(Error::new("email_transport_task_failed", 500)));
             match result {
                 Ok(client) => {
                     super::transport_status(&state, None);
-                    transport = Some(Arc::new(client));
+                    transport = Some(client);
                 }
                 Err(error) => {
                     super::transport_status(&state, Some(&error.code));
                     crate::foundation::observability::event(
                         "error",
                         "mail.transport_failed",
-                        json!({"error":error.code,"mode":state.config.mail_mode}),
+                        json!({"error":error.code,"mode":state.config.mail.mode()}),
                     );
                     continue;
                 }
@@ -81,9 +84,20 @@ pub async fn mailer(state: Arc<State>, mut stop: tokio::sync::watch::Receiver<bo
             // Its DSP disabled since, it waits until it's enabled; deleted, it's gone.
             let client = transport.as_ref().unwrap().clone();
             let message = row.clone();
-            let delivered = match *client {
+            let delivered = match client {
                 MailTransport::Capture => state.read(move |db| super::capture(db, &message)).await,
-                _ => send(&state, message, client).await,
+                MailTransport::Cloudflare { client, url, token } => {
+                    send(&state, message, move |config, value| {
+                        send_by_worker(&client, &url, &token, config, value)
+                    })
+                    .await
+                }
+                MailTransport::Smtp { client, from } => {
+                    send(&state, message, move |_, value| {
+                        send_by_smtp(&client, &from, value)
+                    })
+                    .await
+                }
             };
             let result = match delivered {
                 Ok(Some(result)) => result,
@@ -123,20 +137,29 @@ pub async fn mailer(state: Arc<State>, mut stop: tokio::sync::watch::Receiver<bo
         }
     }
 }
+#[derive(Clone)]
 enum MailTransport {
     Capture,
-    Cloudflare(reqwest::blocking::Client),
-    Smtp(lettre::SmtpTransport),
+    Cloudflare {
+        client: reqwest::blocking::Client,
+        url: String,
+        token: String,
+    },
+    Smtp {
+        client: lettre::SmtpTransport,
+        from: String,
+    },
 }
 impl MailTransport {
-    fn new(config: &Config) -> Result<Self> {
+    fn new(mail: &Mail) -> Result<Self> {
         let error = || Error::new("email_transport_configuration_failed", 503);
-        Ok(match config.mail_mode.as_str() {
-            "capture" => Self::Capture,
-            "cloudflare" => Self::Cloudflare(
+        Ok(match mail {
+            Mail::Disabled => return Err(error()),
+            Mail::Capture => Self::Capture,
+            Mail::Cloudflare { url, token } => Self::Cloudflare {
                 // HTTP/1.1 without compression, as mail has always been sent; only
                 // Cortex reads use HTTP/2 and gzip.
-                reqwest::blocking::Client::builder()
+                client: reqwest::blocking::Client::builder()
                     .http1_only()
                     .no_gzip()
                     .user_agent("Dispatch-Mail/1.0")
@@ -144,128 +167,126 @@ impl MailTransport {
                     .redirect(reqwest::redirect::Policy::none())
                     .build()
                     .map_err(|_| error())?,
-            ),
-            _ => Self::Smtp(
-                lettre::SmtpTransport::from_url(config.smtp_url.as_deref().ok_or_else(error)?)
+                url: url.clone(),
+                token: token.clone(),
+            },
+            Mail::Smtp { url, from } => Self::Smtp {
+                client: lettre::SmtpTransport::from_url(url)
                     .map_err(|_| error())?
                     .timeout(Some(Duration::from_secs(15)))
                     .build(),
-            ),
+                from: from.clone(),
+            },
         })
     }
 }
-/// Sends the message `row` by `transport`, unless it no longer goes: none, or what became of
+/// Sends the message `row` as `deliver` does, unless it no longer goes: none, or what became of
 /// sending it. Development's captures are written by `capture`.
 async fn send(
     state: &Arc<State>,
     row: PendingMail,
-    transport: Arc<MailTransport>,
+    deliver: impl FnOnce(&Config, &Value) -> Result<()> + Send + 'static,
 ) -> Result<Option<Result<()>>> {
     let id = row.id.clone();
     if !state.read(move |db| super::sendable(db, &id)).await? {
         return Ok(None);
     }
     let (config, key) = (state.config.clone(), state.key.clone());
-    let result =
-        tokio::task::spawn_blocking(move || deliver(&config, &key, &row, &transport)).await;
+    let result = tokio::task::spawn_blocking(move || {
+        let value = crypto::decrypt(&key, &row.id, &row.encrypted_message)?;
+        deliver(&config, &value)
+    })
+    .await;
     Ok(Some(result.unwrap_or_else(|_| {
         Err(Error::new("email_delivery_task_failed", 500))
     })))
 }
-fn deliver(
+/// Hands the message `value` to the email Worker at `url`, which sends only its own server's.
+fn send_by_worker(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    token: &str,
     config: &Config,
-    key: &[u8],
-    row: &PendingMail,
-    transport: &MailTransport,
+    value: &Value,
 ) -> Result<()> {
-    let value = crypto::decrypt(key, &row.id, &row.encrypted_message)?;
-    if let MailTransport::Cloudflare(client) = transport {
-        ensure(
-            s(&value, "environment") == config.environment.as_str()
-                && s(&value, "origin") == config.origin,
-            "email_environment_mismatch",
-            503,
-        )?;
-        let error = || Error::new("email_delivery_failed", 503);
-        let response = client
-            .post(config.mail_worker_url.as_deref().ok_or_else(error)?)
-            .bearer_auth(config.mail_worker_token.as_deref().ok_or_else(error)?)
-            .json(&value)
-            .send()
-            .map_err(|e| {
-                Error::new(
-                    if e.is_timeout() {
-                        "email_timeout"
-                    } else if e.is_connect() {
-                        "email_connection_failed"
-                    } else {
-                        "email_request_failed"
-                    },
-                    503,
-                )
-            })?;
-        ensure(
-            response.status().is_success(),
-            &format!("email_http_{}", response.status().as_u16()),
-            503,
-        )?;
-    } else {
-        use lettre::{
-            Transport,
-            message::{MultiPart, SinglePart},
-        };
-        let error = || Error::new("email_delivery_failed", 503);
-        // An owner's own message names who it comes from, at what address, and where an answer
-        // goes (`Envelope`); every other comes from the one address automated email does.
-        let from: lettre::message::Mailbox = match value["from"].as_str() {
-            Some(address) => lettre::message::Mailbox::new(
-                value["fromName"].as_str().map(str::to_owned),
-                address.parse().map_err(|_| error())?,
-            ),
-            None => config
-                .mail_from
-                .as_deref()
-                .ok_or_else(error)?
-                .parse()
-                .map_err(|_| error())?,
-        };
-        let mut message = lettre::Message::builder()
-            .from(from)
-            .to(s(&value, "to").parse().map_err(|_| error())?)
-            .subject(s(&value, "subject"));
-        if let Some(reply_to) = value["replyTo"].as_str() {
-            message = message.reply_to(reply_to.parse().map_err(|_| error())?);
-        }
-        if let Some(answered) = value["headers"]["In-Reply-To"].as_str() {
-            message = message
-                .in_reply_to(answered.to_owned())
-                .references(answered.to_owned());
-        }
-        let message = if let Some(html) = value["html"].as_str() {
-            message.multipart(
-                MultiPart::alternative()
-                    .singlepart(SinglePart::plain(s(&value, "text").to_owned()))
-                    .singlepart(SinglePart::html(html.to_owned())),
-            )
-        } else {
-            message.body(s(&value, "text").to_owned())
-        }
-        .map_err(|_| error())?;
-        let MailTransport::Smtp(transport) = transport else {
-            unreachable!()
-        };
-        transport.send(&message).map_err(|e| {
+    ensure(
+        s(value, "environment") == config.environment.as_str()
+            && s(value, "origin") == config.origin,
+        "email_environment_mismatch",
+        503,
+    )?;
+    let response = client
+        .post(url)
+        .bearer_auth(token)
+        .json(value)
+        .send()
+        .map_err(|e| {
             Error::new(
                 if e.is_timeout() {
                     "email_timeout"
-                } else if e.is_response() {
-                    "email_smtp_rejected"
+                } else if e.is_connect() {
+                    "email_connection_failed"
                 } else {
-                    "email_smtp_delivery_failed"
+                    "email_request_failed"
                 },
                 503,
             )
         })?;
+    ensure(
+        response.status().is_success(),
+        &format!("email_http_{}", response.status().as_u16()),
+        503,
+    )
+}
+/// Hands the message `value` to the mail server `client` speaks to. An owner's own message names
+/// who it comes from, at what address, and where an answer goes (`Envelope`); every other comes
+/// from `automated`, the one address automated email does.
+fn send_by_smtp(client: &lettre::SmtpTransport, automated: &str, value: &Value) -> Result<()> {
+    use lettre::{
+        Transport,
+        message::{MultiPart, SinglePart},
+    };
+    let error = || Error::new("email_delivery_failed", 503);
+    let from: lettre::message::Mailbox = match value["from"].as_str() {
+        Some(address) => lettre::message::Mailbox::new(
+            value["fromName"].as_str().map(str::to_owned),
+            address.parse().map_err(|_| error())?,
+        ),
+        None => automated.parse().map_err(|_| error())?,
+    };
+    let mut message = lettre::Message::builder()
+        .from(from)
+        .to(s(value, "to").parse().map_err(|_| error())?)
+        .subject(s(value, "subject"));
+    if let Some(reply_to) = value["replyTo"].as_str() {
+        message = message.reply_to(reply_to.parse().map_err(|_| error())?);
     }
+    if let Some(answered) = value["headers"]["In-Reply-To"].as_str() {
+        message = message
+            .in_reply_to(answered.to_owned())
+            .references(answered.to_owned());
+    }
+    let message = if let Some(html) = value["html"].as_str() {
+        message.multipart(
+            MultiPart::alternative()
+                .singlepart(SinglePart::plain(s(value, "text").to_owned()))
+                .singlepart(SinglePart::html(html.to_owned())),
+        )
+    } else {
+        message.body(s(value, "text").to_owned())
+    }
+    .map_err(|_| error())?;
+    client.send(&message).map_err(|e| {
+        Error::new(
+            if e.is_timeout() {
+                "email_timeout"
+            } else if e.is_response() {
+                "email_smtp_rejected"
+            } else {
+                "email_smtp_delivery_failed"
+            },
+            503,
+        )
+    })?;
     Ok(())
 }
