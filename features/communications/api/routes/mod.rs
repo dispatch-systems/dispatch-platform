@@ -54,279 +54,224 @@ const PLACE_MOST: usize = 14 + texting::ID_MOST;
 
 pub fn routes() -> Vec<Route> {
     let mut routes = vec![
-        read("/api/dsp/dispatch-phone", USE, inbox::overview).also_at("/api/dsp/communications"),
-        read("/api/dsp/dispatch-phone/waiting", USE, inbox::waiting)
-            .also_at("/api/dsp/communications/waiting"),
-        async_get("/api/dsp/dispatch-phone/updates", USE, inbox::updates)
-            .also_at("/api/dsp/communications/updates"),
-        read("/api/dsp/dispatch-phone/conversations", USE, inbox::found)
-            .also_at("/api/dsp/communications/conversations"),
+        read("/api/dsp/communications", USE, inbox::overview),
+        read("/api/dsp/communications/waiting", USE, inbox::waiting),
+        async_get("/api/dsp/communications/updates", USE, inbox::updates),
+        read("/api/dsp/communications/conversations", USE, inbox::found),
         async_post(
-            "/api/dsp/dispatch-phone/conversations",
+            "/api/dsp/communications/conversations",
             USE,
             conversations::open,
-        )
-        .also_at("/api/dsp/communications/conversations"),
+        ),
         read(
-            "/api/dsp/dispatch-phone/conversations/{id}",
+            "/api/dsp/communications/conversations/{id}",
             USE,
             conversations::conversation,
-        )
-        .also_at("/api/dsp/communications/conversations/{id}"),
+        ),
         read(
-            "/api/dsp/dispatch-phone/conversations/{id}/window",
+            "/api/dsp/communications/conversations/{id}/window",
             USE,
             conversations::window,
-        )
-        .also_at("/api/dsp/communications/conversations/{id}/window"),
+        ),
         read(
-            "/api/dsp/dispatch-phone/conversations/{id}/profile",
+            "/api/dsp/communications/conversations/{id}/profile",
             USE,
             conversations::profile,
-        )
-        .also_at("/api/dsp/communications/conversations/{id}/profile"),
+        ),
         async_post(
-            "/api/dsp/dispatch-phone/conversations/{id}/messages",
+            "/api/dsp/communications/conversations/{id}/messages",
             USE,
             conversations::send,
-        )
-        .also_at("/api/dsp/communications/conversations/{id}/messages"),
-        read("/api/dsp/dispatch-phone/gifs", USE, gifs::search)
-            .also_at("/api/dsp/communications/gifs"),
+        ),
+        read("/api/dsp/communications/gifs", USE, gifs::search),
         read(
-            "/api/dispatch-phone/gifs/fixture/gifs/{list}",
+            "/api/communications/gifs/fixture/gifs/{list}",
             Public,
             gifs::fixture_results,
-        )
-        .also_at("/api/communications/gifs/fixture/gifs/{list}"),
+        ),
         async_post(
-            "/api/dispatch-phone/gifs/fixture/gifs/share/{slug}",
+            "/api/communications/gifs/fixture/gifs/share/{slug}",
             Public,
             gifs::fixture_shared,
-        )
-        .also_at("/api/communications/gifs/fixture/gifs/share/{slug}"),
+        ),
         read(
-            "/api/dispatch-phone/gifs/fixture/media/{name}",
+            "/api/communications/gifs/fixture/media/{name}",
             Public,
             gifs::fixture_media,
-        )
-        .also_at("/api/communications/gifs/fixture/media/{name}"),
+        ),
         write(
-            "/api/dsp/dispatch-phone/conversations/{id}/done",
+            "/api/dsp/communications/conversations/{id}/done",
             USE,
             conversations::done,
         )
-        .changes(DOMAIN)
-        .also_at("/api/dsp/communications/conversations/{id}/done"),
+        .changes(DOMAIN),
         async_post(
-            "/api/dsp/dispatch-phone/conversations/{id}/typing",
+            "/api/dsp/communications/conversations/{id}/typing",
             USE,
             conversations::typing,
-        )
-        .also_at("/api/dsp/communications/conversations/{id}/typing"),
+        ),
         async_post(
-            "/api/dsp/dispatch-phone/conversations/{id}/messages/{message}/retry",
+            "/api/dsp/communications/conversations/{id}/messages/{message}/retry",
             USE,
             texts::retry,
-        )
-        .also_at("/api/dsp/communications/conversations/{id}/messages/{message}/retry"),
+        ),
         write(
-            "/api/dsp/dispatch-phone/conversations/{id}/contact",
+            "/api/dsp/communications/conversations/{id}/contact",
             USE,
             texts::save_contact,
         )
-        .changes(DOMAIN)
-        .also_at("/api/dsp/communications/conversations/{id}/contact"),
+        .changes(DOMAIN),
         // Changes who the number is, which every feature showing people reads: not only its own.
         write(
-            "/api/dsp/dispatch-phone/conversations/{id}/person",
+            "/api/dsp/communications/conversations/{id}/person",
             USE,
             texts::add_to_person,
-        )
-        .also_at("/api/dsp/communications/conversations/{id}/person"),
+        ),
         write(
-            "/api/dsp/dispatch-phone/conversations/{id}/person/remove",
+            "/api/dsp/communications/conversations/{id}/person/remove",
             USE,
             texts::remove_from_person,
-        )
-        .also_at("/api/dsp/communications/conversations/{id}/person/remove"),
+        ),
         write(
-            "/api/dsp/dispatch-phone/conversations/{id}/block",
+            "/api/dsp/communications/conversations/{id}/block",
             USE,
             texts::block,
         )
-        .changes(DOMAIN)
-        .also_at("/api/dsp/communications/conversations/{id}/block"),
+        .changes(DOMAIN),
         write(
-            "/api/dsp/dispatch-phone/conversations/{id}/unblock",
+            "/api/dsp/communications/conversations/{id}/unblock",
             USE,
             texts::unblock,
         )
-        .changes(DOMAIN)
-        .also_at("/api/dsp/communications/conversations/{id}/unblock"),
+        .changes(DOMAIN),
         write(
-            "/api/dsp/dispatch-phone/texts/conversations",
+            "/api/dsp/communications/texts/conversations",
             USE,
             texts::text_first,
         )
-        .changes(DOMAIN)
-        .also_at("/api/dsp/communications/texts/conversations"),
+        .changes(DOMAIN),
         read(
-            "/api/dsp/dispatch-phone/texts/contacts",
+            "/api/dsp/communications/texts/contacts",
             USE,
             texts::text_contacts,
-        )
-        .also_at("/api/dsp/communications/texts/contacts"),
-        read("/api/dsp/dispatch-phone/texts/people", USE, texts::addable)
-            .also_at("/api/dsp/communications/texts/people"),
+        ),
+        read("/api/dsp/communications/texts/people", USE, texts::addable),
         async_get(
-            "/api/dsp/dispatch-phone/texts/files/{id}",
+            "/api/dsp/communications/texts/files/{id}",
             USE,
             texts::text_file,
-        )
-        .also_at("/api/dsp/communications/texts/files/{id}"),
+        ),
         async_get(
-            "/api/dsp/dispatch-phone/texts/files/{id}/preview",
+            "/api/dsp/communications/texts/files/{id}/preview",
             USE,
             texts::text_file_preview,
-        )
-        .also_at("/api/dsp/communications/texts/files/{id}/preview"),
+        ),
         async_post(
-            "/api/dsp/dispatch-phone/texts/files/{id}/fetch",
+            "/api/dsp/communications/texts/files/{id}/fetch",
             USE,
             texts::fetch_text_file,
-        )
-        .also_at("/api/dsp/communications/texts/files/{id}/fetch"),
+        ),
         // As large as any upload: the phone side refuses a picture past what a text carries.
         upload(
-            "/api/dsp/dispatch-phone/texts/uploads",
+            "/api/dsp/communications/texts/uploads",
             USE,
             UPLOAD_LIMIT,
             texts::add_text_photo,
-        )
-        .also_at("/api/dsp/communications/texts/uploads"),
-        read("/api/dsp/dispatch-phone/routes", USE, texts::todays_routes)
-            .also_at("/api/dsp/communications/routes"),
+        ),
+        read("/api/dsp/communications/routes", USE, texts::todays_routes),
         read(
-            "/api/dsp/dispatch-phone/quick-replies",
+            "/api/dsp/communications/quick-replies",
             USE,
             replies::quick_replies,
-        )
-        .also_at("/api/dsp/communications/quick-replies"),
+        ),
         write(
-            "/api/dsp/dispatch-phone/quick-replies",
+            "/api/dsp/communications/quick-replies",
             USE,
             replies::save_quick_replies,
         )
-        .changes(DOMAIN)
-        .also_at("/api/dsp/communications/quick-replies"),
+        .changes(DOMAIN),
         read(
-            "/api/dsp/dispatch-phone/contacts",
+            "/api/dsp/communications/contacts",
             USE,
             conversations::listed,
-        )
-        .also_at("/api/dsp/communications/contacts"),
+        ),
         read(
-            "/api/dsp/dispatch-phone/groups/choices",
+            "/api/dsp/communications/groups/choices",
             USE,
             groups::group_choices,
-        )
-        .also_at("/api/dsp/communications/groups/choices"),
-        async_post("/api/dsp/dispatch-phone/groups", USE, groups::create_group)
-            .also_at("/api/dsp/communications/groups"),
-        read("/api/dsp/dispatch-phone/groups/{id}", USE, groups::group)
-            .also_at("/api/dsp/communications/groups/{id}"),
+        ),
+        async_post("/api/dsp/communications/groups", USE, groups::create_group),
+        read("/api/dsp/communications/groups/{id}", USE, groups::group),
         read(
-            "/api/dsp/dispatch-phone/groups/{id}/people",
+            "/api/dsp/communications/groups/{id}/people",
             USE,
             groups::group_people,
-        )
-        .also_at("/api/dsp/communications/groups/{id}/people"),
+        ),
         async_post(
-            "/api/dsp/dispatch-phone/groups/{id}/messages",
+            "/api/dsp/communications/groups/{id}/messages",
             USE,
             groups::message_group,
-        )
-        .also_at("/api/dsp/communications/groups/{id}/messages"),
+        ),
         write(
-            "/api/dsp/dispatch-phone/groups/{id}/done",
+            "/api/dsp/communications/groups/{id}/done",
             USE,
             groups::group_done,
         )
-        .changes(DOMAIN)
-        .also_at("/api/dsp/communications/groups/{id}/done"),
+        .changes(DOMAIN),
         upload(
-            "/api/dsp/dispatch-phone/uploads",
+            "/api/dsp/communications/uploads",
             USE,
             compose::SLACK.largest,
             files::add_photo,
-        )
-        .also_at("/api/dsp/communications/uploads"),
-        async_get("/api/dsp/dispatch-phone/files/{id}", USE, files::file)
-            .also_at("/api/dsp/communications/files/{id}"),
+        ),
+        async_get("/api/dsp/communications/files/{id}", USE, files::file),
         async_get(
-            "/api/dsp/dispatch-phone/files/{id}/preview",
+            "/api/dsp/communications/files/{id}/preview",
             USE,
             files::file_preview,
-        )
-        .also_at("/api/dsp/communications/files/{id}/preview"),
+        ),
         read(
-            "/api/dsp/dispatch-phone/workspaces/{team}/logo",
+            "/api/dsp/communications/workspaces/{team}/logo",
             USE,
             files::logo,
-        )
-        .also_at("/api/dsp/communications/workspaces/{team}/logo"),
-        read("/api/dsp/dispatch-phone/push", USE, push::key)
-            .also_at("/api/dsp/communications/push"),
-        async_post("/api/dsp/dispatch-phone/push", USE, push::subscribe)
-            .also_at("/api/dsp/communications/push"),
+        ),
+        read("/api/dsp/communications/push", USE, push::key),
+        async_post("/api/dsp/communications/push", USE, push::subscribe),
         write(
-            "/api/dsp/dispatch-phone/push/remove",
+            "/api/dsp/communications/push/remove",
             USE,
             push::unsubscribe,
         )
-        .changes(DOMAIN)
-        .also_at("/api/dsp/communications/push/remove"),
-        protocol(
-            Method::GET,
-            "/dispatch-phone/initials/1/{name}",
-            |_, request| Box::pin(async move { files::picture(request) }),
-        )
-        .also_at(initials::PATH),
+        .changes(DOMAIN),
+        protocol(Method::GET, initials::PATH, |_, request| {
+            Box::pin(async move { files::picture(request) })
+        }),
         read(
-            "/api/dsp/dispatch-phone/phones",
+            "/api/dsp/communications/phones",
             phones::MANAGE,
             phones::listed,
-        )
-        .also_at("/api/dsp/communications/phones"),
+        ),
         write(
-            "/api/dsp/dispatch-phone/phones/pairing",
+            "/api/dsp/communications/phones/pairing",
             phones::MANAGE,
             phones::new_pairing,
-        )
-        .also_at("/api/dsp/communications/phones/pairing"),
+        ),
         read(
-            "/api/dsp/dispatch-phone/phones/pairing/{id}",
+            "/api/dsp/communications/phones/pairing/{id}",
             phones::MANAGE,
             phones::pairing_status,
-        )
-        .also_at("/api/dsp/communications/phones/pairing/{id}"),
+        ),
         write(
-            "/api/dsp/dispatch-phone/phones/{id}/rename",
+            "/api/dsp/communications/phones/{id}/rename",
             phones::MANAGE,
             phones::rename,
-        )
-        .also_at("/api/dsp/communications/phones/{id}/rename"),
+        ),
         async_post(
-            "/api/dsp/dispatch-phone/phones/{id}/remove",
+            "/api/dsp/communications/phones/{id}/remove",
             phones::MANAGE,
             phones::remove,
-        )
-        .also_at("/api/dsp/communications/phones/{id}/remove"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>();
+        ),
+    ];
     routes.extend(super::phone::routes());
     routes
 }

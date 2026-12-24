@@ -39,13 +39,13 @@ test('HR Line works with Dispatch Phone off, and only while its own switch is on
     text: 'Payroll will call you',
   });
   assert.equal(answered.status, 201, answered.body);
-  const outbox = await f.request('/api/dispatch-phone/phone/outbox', undefined, hr.key);
+  const outbox = await f.request('/api/communications/phone/outbox', undefined, hr.key);
   assert.deepEqual(
     outbox.value.texts.map((each: { body: string }) => each.body),
     ['Payroll will call you'],
   );
   assert.equal((await f.request(app, undefined, at)).value.error, 'phones_app_not_found');
-  const asleep = await f.request('/api/dispatch-phone/phone/outbox', undefined, dispatch.key);
+  const asleep = await f.request('/api/communications/phone/outbox', undefined, dispatch.key);
   assert.equal(asleep.value.error, 'phones_off');
   assert.equal((await owner.get(`${dispatchPhone}/phones`)).status, 404);
   const code = await owner.post(`${hrLine}/phones/pairing`);
@@ -57,7 +57,7 @@ test('HR Line works with Dispatch Phone off, and only while its own switch is on
   await turn('cjf87gqd_hr_line', false);
   assert.equal((await owner.get(hrLine)).status, 403);
   assert.equal((await owner.get(`${hrLine}/phones`)).status, 404);
-  const refused = await f.request('/api/dispatch-phone/phone/outbox', undefined, hr.key);
+  const refused = await f.request('/api/communications/phone/outbox', undefined, hr.key);
   assert.equal(refused.value.error, 'phones_off');
   const phone = {
     code: code.value.code,
@@ -65,7 +65,7 @@ test('HR Line works with Dispatch Phone off, and only while its own switch is on
     model: 'Pixel 8a',
     version: '1',
   };
-  const unpaired = await f.request('/api/dispatch-phone/phone/pair', phone, at);
+  const unpaired = await f.request('/api/communications/phone/pair', phone, at);
   assert.equal(unpaired.value.error, 'phones_off');
   await dispatch.texted('4255550123', 'Is this dispatch?');
 

@@ -7,7 +7,7 @@ import { fixture } from '../../../../../../core/shell/tests/support/support.js';
 // every other DSP has no HR Line.
 
 const hr = '/api/dsp/cjf87gqd-hr-line/phones';
-const dispatch = '/api/dsp/dispatch-phone/phones';
+const dispatch = '/api/dsp/communications/phones';
 
 test("HR Line's phones and Dispatch Phone's are each managed only on their own card", async (t) => {
   const f = await fixture();
@@ -26,7 +26,7 @@ test("HR Line's phones and Dispatch Phone's are each managed only on their own c
   await owner.select(north.id);
   const pair = async (code: string, number: string) => {
     const phone = { code, number, model: 'Pixel 8a', version: '1.0.0' };
-    const paired = await f.request('/api/dispatch-phone/phone/pair', phone, f.at('nll'));
+    const paired = await f.request('/api/communications/phone/pair', phone, f.at('nll'));
     assert.equal(paired.status, 200, paired.body);
     return { ...paired.value.phone, line: paired.value.line.name } as {
       id: string;

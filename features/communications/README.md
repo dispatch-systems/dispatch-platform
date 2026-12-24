@@ -1,35 +1,5 @@
 # Dispatch Phone
 
-## Name migration
-
-The page accepts `dispatch-phone` and `communications`, preserving conversation, group and
-other query parameters. APIs accept `/api/dsp/dispatch-phone` and `/api/dispatch-phone/phone`
-alongside their existing `/communications` addresses. Both are registrations of the same
-handlers, authorization, upload limits and write policies. This bridge still emits the existing
-addresses, including notification, initials and app-download links, so its predecessor can read
-them after rollback. The new addresses become canonical only once this bridge is an installed
-rollback target.
-
-This is the bridge release. Stored feature and permission IDs, settings keys, migration owner,
-table names, attachment directories and object-store keys, browser drafts and notification
-coordination retain their existing identities. There is one data set: changing the displayed
-name or address neither copies nor clears it. Relay continues using its existing protocol
-address until the bridge is an installed rollback target. The staged plan and release gates are
-in [the migration plan](../../ops/dispatch-phone-migration.md).
-
-Migration receipts also accept the future owner `dispatch_phone`. Existing receipt names,
-IDs and timestamps remain unchanged, and new steps still record `communications`. Recognizing
-either owner prevents an applied migration running again after a rename or rollback. It does
-not activate a stored-identity, table or attachment migration.
-
-Display and Quick replies accept the future section IDs `dispatch_phone.display` and
-`dispatch_phone.quick_replies`, and the raw quick-reply payload accepts the future key too.
-Reads and writes keep one authority and preserve revision checks. Startup can rekey these
-records back to this bridge's canonical names after rollback, retaining every member's
-settings and the raw payload. Conflicting records stop preparation instead of guessing a
-winner. The browser normalizes known section IDs before prefetch/cache use; this does not yet
-switch feature, permission, integration or Settings page identities.
-
 ## Purpose
 
 The DSP's direct messages with the members of its Slack workspaces, and the texts its dispatch
@@ -417,7 +387,7 @@ decides ([Texts](#texts)).
   removed, with `phones_removed` as their error, filed as they fail; those waiting on a phone
   offline fail as they expire ([Texts](#texts)). A phone calling an address no DSP has, as once its
   DSP is deleted, is refused as `phones_removed` too, and unpairs.
-- **Their address:** `/api/dispatch-phone/phone/…`, at the DSP's own address alone, never from a
+- **Their address:** `/api/communications/phone/…`, at the DSP's own address alone, never from a
   browser (a request with a cookie is refused) but for the app, while the DSP is active and a line
   is on there (`phones_off` otherwise): the app while any line is, a code while the line it pairs
   to is, and a phone while the line it serves is. Pairing by the code, and the app, public;
@@ -791,7 +761,7 @@ never call it. GIFs go in a conversation, not yet to a group.
   address, the conversation's workspace first (`users.info`): Slack's own drawn photo isn't
   theirs. Each photo found, or found missing, is remembered in memory for an hour, never kept.
   With none, it goes under an image of their first and last initials, which Dispatch publishes
-  at a public address on the admin's (`/dispatch-phone/initials/1/<letters>.png`), because
+  at a public address on the admin's (`/communications/initials/1/<letters>.png`), because
   Slack shows a message's photo only from a web address: one or two capitals in Inter at weight
   600 on one of the dashboard's identity tones, and nothing else. `tooling/initials-glyphs.mjs`
   writes the letters' outlines (`backend/initials/glyphs.rs`) from the font the dashboard
@@ -990,7 +960,7 @@ name's UTF-16 code units, for the page to mark.
 
 Behind `communications.use`:
 
-- `GET /api/dsp/dispatch-phone`, with `team=<id>` for one workspace's answered conversations
+- `GET /api/dsp/communications`, with `team=<id>` for one workspace's answered conversations
   alone: the conversations waiting, the longest waiting first, and the groups waiting, then the
   fifty latest answered conversations and groups of each section, Slack's, the numbers' and,
   with live route data, the work ones of any day, and whether older are left of each (`more`,
@@ -1101,7 +1071,7 @@ Behind `communications.use`:
 Behind `phones.manage` or `connections.manage`, while Dispatch Phone is on (`not_found`
 otherwise), the phones' card's:
 
-- `GET /api/dsp/dispatch-phone/phones`: the DSP's phones, those removed left out, in the order
+- `GET /api/dsp/communications/phones`: the DSP's phones, those removed left out, in the order
   paired, each with what needs attention on it (`health`), none from an app that never said.
 - `POST …/phones/pairing`: a new code to pair the next phone, in place of any shown before, with
   its picture and when it expires.
@@ -1109,9 +1079,9 @@ otherwise), the phones' card's:
 - `POST …/phones/{id}/rename` (`name`, up to 60 characters), and `…/remove`, its access checked
   again as it's removed.
 
-Public, on the admin's address: `GET /dispatch-phone/initials/1/{letters}.png`. Public to the
+Public, on the admin's address: `GET /communications/initials/1/{letters}.png`. Public to the
 server, at a DSP's own address, by a phone's key, the phones' own:
-`/api/dispatch-phone/phone/{pair,outbox,texts,statuses,files/{id},files/{id}/preview,files/{id}/gone}`, as their
+`/api/communications/phone/{pair,outbox,texts,statuses,files/{id},files/{id}/preview,files/{id}/gone}`, as their
 [protocol reference](api/phone/README.md) says.
 
 ## Data and upkeep
@@ -1281,7 +1251,7 @@ server, at a DSP's own address, by a phone's key, the phones' own:
 
 ## Conversation window protocol
 
-`GET /api/dsp/dispatch-phone/conversations/{id}/window`, under `communications.use`, answers with
+`GET /api/dsp/communications/conversations/{id}/window`, under `communications.use`, answers with
 one window of a conversation, at most 150 of its messages, oldest first, and, apart from it, the
 conversation's latest 50. The page reads a conversation through it, holding that window and the
 latest 50 in place of every page it loaded; while a conversation's origins aren't ready, and for
