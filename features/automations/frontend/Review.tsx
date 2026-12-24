@@ -9,15 +9,19 @@ import { Delivery } from './Delivery.js';
 import type { Rows } from './recipients.js';
 import { Roster, MessagePreview } from './Roster.js';
 
+/** The schedule as read for the draft, and whom it reaches. */
+export interface Reading {
+  preview?: Preview;
+  error: string;
+  retry: () => void;
+  rows: Rows;
+}
+
 export function ScheduleState({
   preview,
   error,
   retry,
-}: {
-  preview?: Preview;
-  error: string;
-  retry: () => void;
-}) {
+}: Pick<Reading, 'preview' | 'error' | 'retry'>) {
   if (error)
     return (
       <div className="automations-between">
@@ -33,12 +37,20 @@ export function ScheduleState({
   return null;
 }
 
-export function Review({ options, text }: { options: Options; text: string }) {
+/** The message to a made-up person, while there is nobody to show it to. */
+export function Example({
+  options,
+  reading: { preview, rows },
+}: {
+  options: Options;
+  reading: Reading;
+}) {
+  if (!preview || (!preview.incomplete && rows.length)) return null;
   return (
     <div className="automations-thread">
       <p>Example</p>
       <MessagePreview
-        text={text}
+        text={preview.example}
         slack={options.delivery.method !== 'sms'}
         sender={options.delivery.sender}
       />
@@ -46,19 +58,20 @@ export function Review({ options, text }: { options: Options; text: string }) {
   );
 }
 
+/** Whom the draft reaches, or why that can't be shown. */
 export function RecipientList({
-  rows,
-  preview,
-  expanded,
+  reading,
+  expanded = false,
   inspect,
   show,
 }: {
-  rows: Rows;
-  preview: Preview;
-  expanded: boolean;
+  reading: Reading;
+  expanded?: boolean;
+  /** Opens someone's own test, where one can be sent now. */
   inspect?: (code: string) => void;
   show?: () => void;
 }) {
+  const { preview, rows } = reading;
   const people = rows.map(({ person, channel, skipped, sender, destination, offline }) => ({
     code: person.code,
     name: person.name,
@@ -71,14 +84,19 @@ export function RecipientList({
     skipped,
   }));
   return (
-    <Roster
-      inspect={inspect}
-      people={people}
-      day={preview.day}
-      end={preview.end}
-      expanded={expanded}
-      show={show}
-    />
+    <>
+      <ScheduleState {...reading} />
+      {preview?.read && !preview.incomplete && people.length > 0 && (
+        <Roster
+          inspect={preview.canTest ? inspect : undefined}
+          people={people}
+          day={preview.day}
+          end={preview.end}
+          expanded={expanded}
+          show={show}
+        />
+      )}
+    </>
   );
 }
 

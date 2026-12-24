@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { RunNow } from './RunNow.js';
 import { EmployeeTest, SendTest } from './SendTest.js';
-import { Progress, Schedule, Summary, steps, type Page } from './Setup.js';
-import { Drivers, RecipientList, Review, ScheduleState } from './Review.js';
-import { Delivery } from './Delivery.js';
+import { Progress, Summary, steps, type Page } from './Setup.js';
+import { RecipientList } from './Review.js';
+import { DeliveryStep, DriversStep, MessageStep, ReviewStep, ScheduleStep } from './Steps.js';
 import { changed, inputOf, missing, openDraft, type Change } from './draft.js';
 import { recipients } from './recipients.js';
 
@@ -12,8 +12,7 @@ import { useLeaveGuard, type Leave } from '../../../core/shell/frontend/runtime/
 import { useSettled } from '../../../core/shell/frontend/runtime/useSettled.js';
 import { ConfirmDialog, SaveChangesDialog } from '../../../core/shell/frontend/ui/index.js';
 import { addAutomation, deleteAutomation, saveAutomation, usePreview } from '../api/client.js';
-import type { Automation, AutomationsOverview, Options, Template } from '../api/index.js';
-import { MessageBox } from './MessageBox.js';
+import type { Automation, AutomationsOverview, Template } from '../api/index.js';
 
 /** Creation and quick edits share a draft. Moving between sections never saves it. */
 export function Editor({
@@ -37,8 +36,8 @@ export function Editor({
   const [opened] = useState(() => openDraft(template, automation, overview));
   const [draft, setDraft] = useState(opened);
   const change: Change = (patch) => setDraft((now) => ({ ...now, ...patch }));
+  const step = { draft, change };
   const { manual, options } = draft;
-  const setOptions = (patch: Partial<Options>) => change({ options: { ...options, ...patch } });
   const value = inputOf(draft);
   const { message: written, sendAt } = value;
   const [deleting, setDeleting] = useState(false);
@@ -57,8 +56,7 @@ export function Editor({
   const preview = error ? undefined : (data ?? stale);
   const current = Boolean(preview && data && settled === written);
   const needs = missing(draft, overview);
-  const { sender } = needs;
-  const saveable = !needs.message && !sender;
+  const saveable = !needs.message && !needs.sender;
   // Once saved or discarded, nothing is left to ask about, however the page then moves.
   const released = useRef(false);
   // A move asked for while a save is on its way waits for it, and goes on in place of the list.
@@ -106,9 +104,12 @@ export function Editor({
     setPage(next);
     root.current?.focus();
   };
-  const rows = recipients(preview?.people ?? [], options, overview);
-  const drivers = () => go('Drivers');
-  const loaded = <ScheduleState preview={preview} error={error} retry={refresh} />;
+  const reading = {
+    preview,
+    error,
+    retry: refresh,
+    rows: recipients(preview?.people ?? [], options, overview),
+  };
   const index = steps.findIndex((s) => s === page);
   const next = steps[index + 1];
   function advance() {
@@ -156,114 +157,28 @@ export function Editor({
       <div className="automations-stage">
         {(editing || page === 'Drivers') && <h2>{page}</h2>}
         {summary && (
-          <Summary value={value} overview={overview} weekly={weekly} preview={preview} go={go} />
-        )}
-        {page === 'Schedule' && (
-          <Schedule
-            value={value}
-            weekly={weekly}
-            initial={draft.time}
-            setTime={(time) => change(time ? { manual: false, time } : { manual: true })}
-            setBackups={(backups) => change({ backups })}
-            setDay={(weekday) => setOptions({ weekday })}
-          />
-        )}
-        {page === 'Delivery' && (
-          <Delivery
-            overview={overview}
-            value={options.delivery}
-            onChange={(delivery) => setOptions({ delivery })}
-          />
-        )}
-        {page === 'Message' && (
           <>
-            <MessageBox
-              value={draft.message}
-              words={template.words}
-              disabled={false}
-              onChange={(message) => change({ message })}
-            />
-            {weekly && (
-              <div className="automations-format">
-                <label className="automations-check">
-                  <input
-                    type="checkbox"
-                    checked={options.names}
-                    onChange={(e) => setOptions({ names: e.target.checked })}
-                  />
-                  Shift names
-                </label>
-                <label className="automations-check">
-                  <input
-                    type="checkbox"
-                    checked={options.daysOff}
-                    onChange={(e) => setOptions({ daysOff: e.target.checked })}
-                  />
-                  Days off
-                </label>
-              </div>
-            )}
+            <Summary draft={draft} overview={overview} weekly={weekly} preview={preview} go={go} />
+            <RecipientList reading={reading} expanded inspect={setTestCode} />
           </>
+        )}
+        {page === 'Schedule' && <ScheduleStep {...step} weekly={weekly} />}
+        {page === 'Delivery' && <DeliveryStep {...step} overview={overview} reading={reading} />}
+        {page === 'Message' && (
+          <MessageStep {...step} words={template.words} weekly={weekly} reading={reading} />
         )}
         {page === 'Drivers' && (
-          <>
-            {loaded}
-            {preview && (
-              <Drivers
-                rows={rows}
-                overview={overview}
-                options={options}
-                update={(options) => change({ options })}
-                weekly={weekly}
-              />
-            )}
-          </>
-        )}
-        {page !== 'Drivers' && page !== 'Schedule' && (
-          <>
-            {loaded}
-            {preview?.read && !preview.incomplete && rows.length > 0 && (
-              <RecipientList
-                key={page}
-                rows={rows}
-                preview={preview}
-                expanded={review || summary}
-                show={review ? drivers : undefined}
-                inspect={preview.canTest && (review || summary) ? setTestCode : undefined}
-              />
-            )}
-            {(review || page === 'Message') && preview && (preview.incomplete || !rows.length) && (
-              <Review options={options} text={preview.example} />
-            )}
-          </>
+          <DriversStep {...step} overview={overview} weekly={weekly} reading={reading} />
         )}
         {review && (
-          <>
-            {needs.message && (
-              <button className="text-button" onClick={() => go('Message')}>
-                Write a message
-              </button>
-            )}
-            {sender && (
-              <button className="text-button" onClick={() => go(sender)}>
-                Choose a sender
-              </button>
-            )}
-            <div className="automations-between">
-              {!manual && (
-                <label className="automations-on">
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    checked={draft.enabled}
-                    onChange={(event) => change({ enabled: event.target.checked })}
-                  />
-                  Enable automation
-                </label>
-              )}
-              {test}
-            </div>
-          </>
+          <ReviewStep
+            {...step}
+            overview={overview}
+            reading={reading}
+            go={go}
+            inspect={setTestCode}
+            test={test}
+          />
         )}
       </div>
       <div className="automations-footer">
