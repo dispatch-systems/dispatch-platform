@@ -33,16 +33,41 @@ pub struct Config {
     pub dashboard: PathBuf,
     pub browseros: PathBuf,
     pub sandbox: PathBuf,
-    pub mail_mode: String,
-    pub mail_worker_url: Option<String>,
-    pub mail_worker_token: Option<String>,
-    pub smtp_url: Option<String>,
-    pub mail_from: Option<String>,
+    pub mail: Mail,
     /// The bucket the DSPs' pictures are kept in (`db::objects`): none keeps them on this
     /// server's disk alone.
     pub objects: Option<ObjectStore>,
     /// Where the DSPs' backups are kept, and the key that seals them: none takes none.
     pub backups: Option<BackupStore>,
+}
+/// How the server's email goes out, and what sending it that way needs. The Worker's token and
+/// the mail server's URL, which may hold a password, are never shown: it has no `Debug`.
+#[derive(Clone)]
+pub enum Mail {
+    Disabled,
+    /// Kept on this server's disk, to be read there while developing.
+    Capture,
+    /// Through the email Worker (`services/cloudflare-mail/`).
+    Cloudflare {
+        url: String,
+        token: String,
+    },
+    /// Through a mail server, automated email coming from the address `from`.
+    Smtp {
+        url: String,
+        from: String,
+    },
+}
+impl Mail {
+    /// What `MAIL_MODE` calls it.
+    pub fn mode(&self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::Capture => "capture",
+            Self::Cloudflare { .. } => "cloudflare",
+            Self::Smtp { .. } => "smtp",
+        }
+    }
 }
 /// A bucket of Cloudflare R2, spoken to as S3 is, and the key that may use it. Its secret is
 /// never shown: it has no `Debug`.
@@ -136,172 +161,94 @@ impl Config {
                 .ok()
                 .filter(|v| !v.trim().is_empty())
         };
-        let source = source(&bundle, environment.is_production());
-        let mut c = Self {
-            security: SecurityPolicy::parse(&variable("DISPATCH_SECURITY_POLICY", "{}"))?,
-            root: PathBuf::from(variable(
-                "DISPATCH_STATE_ROOT",
-                "/tmp/dispatch-rust-development",
-            )),
-            environment,
-            development,
-            trusted_proxy: crate::server::http::proxy::TrustedProxy::parse(&variable(
-                "DISPATCH_TRUSTED_PROXY",
-                "none",
-            ))?,
-            origin: variable("DISPATCH_ORIGIN", "http://127.0.0.1:5173"),
-            invite_origin: String::new(),
-            dsp_origin: String::new(),
-            port: variable("PORT", "5180")
-                .parse()
-                .map_err(|_| crate::Error::new("invalid_port", 400))?,
-            release: variable("DISPATCH_RELEASE", "development"),
-            source,
-            fixture: provider == "fixture",
-            fixture_url: env::var("DISPATCH_FIXTURE_PROVIDER_URL").ok(),
-            unlimited_sign_in: variable("DISPATCH_FIXTURE_UNLIMITED_SIGN_IN", "0") == "1",
-            movable_clock: variable("DISPATCH_FIXTURE_MOVABLE_CLOCK", "0") == "1",
-            browser_capacity: browser_capacity(&variable("DISPATCH_BROWSER_CAPACITY", "4"))?,
-            dashboard: bundle.join("dashboard"),
-            browseros: PathBuf::from(variable(
-                "DISPATCH_BROWSEROS_EXECUTABLE",
-                "/opt/dispatch-browseros/0.50.5/browseros",
-            )),
-            sandbox: PathBuf::from(variable("DISPATCH_BWRAP_EXECUTABLE", "/usr/bin/bwrap")),
-            mail_mode: mail_variable("MAIL_MODE")
-                .unwrap_or_else(|| if development { "capture" } else { "disabled" }.into()),
-            mail_worker_url: mail_variable("MAIL_WORKER_URL"),
-            mail_worker_token: mail_variable("MAIL_WORKER_TOKEN"),
-            smtp_url: mail_variable("SMTP_URL"),
-            mail_from: mail_variable("MAIL_FROM"),
-            objects: object_store(|suffix| {
-                let name = format!("{mail_prefix}_{suffix}");
-                (name.clone(), mail_variable(suffix))
-            })?,
-            backups: backup_store(|suffix| {
-                let name = format!("{mail_prefix}_{suffix}");
-                (name.clone(), mail_variable(suffix))
-            })?,
-        };
-        if bundle.join("release.json").exists() {
+        let fixture = provider == "fixture";
+        let security = SecurityPolicy::parse(&variable("DISPATCH_SECURITY_POLICY", "{}"))?;
+        let trusted_proxy = crate::server::http::proxy::TrustedProxy::parse(&variable(
+            "DISPATCH_TRUSTED_PROXY",
+            "none",
+        ))?;
+        let port = variable("PORT", "5180")
+            .parse()
+            .map_err(|_| crate::Error::new("invalid_port", 400))?;
+        let browser_capacity = browser_capacity(&variable("DISPATCH_BROWSER_CAPACITY", "4"))?;
+        let objects = object_store(|suffix| {
+            let name = format!("{mail_prefix}_{suffix}");
+            (name.clone(), mail_variable(suffix))
+        })?;
+        let backups = backup_store(|suffix| {
+            let name = format!("{mail_prefix}_{suffix}");
+            (name.clone(), mail_variable(suffix))
+        })?;
+        let release = if bundle.join("release.json").exists() {
             let manifest: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(bundle.join("release.json"))?)?;
-            c.release = manifest["digest"].as_str().unwrap_or("unknown").into();
-        }
+            manifest["digest"].as_str().unwrap_or("unknown").into()
+        } else {
+            variable("DISPATCH_RELEASE", "development")
+        };
+        let root = PathBuf::from(variable(
+            "DISPATCH_STATE_ROOT",
+            "/tmp/dispatch-rust-development",
+        ));
         ensure(
-            c.root.is_absolute() && c.root.parent().is_some(),
+            root.is_absolute() && root.parent().is_some(),
             "absolute_state_root_required",
             400,
         )?;
-        let origin = url::Url::parse(&c.origin)
+        let origin = variable("DISPATCH_ORIGIN", "http://127.0.0.1:5173");
+        let address = url::Url::parse(&origin)
             .map_err(|_| crate::Error::new("canonical_origin_required", 400))?;
         ensure(
-            origin.origin().ascii_serialization() == c.origin
-                && origin.username().is_empty()
-                && origin.password().is_none(),
+            address.origin().ascii_serialization() == origin
+                && address.username().is_empty()
+                && address.password().is_none(),
             "canonical_origin_required",
             400,
         )?;
         // Fixture providers sign with secrets anyone can read in the source, Slack's and the
         // demo requests', so only a development server runs on them, never Dev or Production.
         ensure(
-            development || (origin.scheme() == "https" && !c.fixture),
+            development || (address.scheme() == "https" && !fixture),
             "production_configuration_required",
             400,
         )?;
-        (c.invite_origin, c.dsp_origin) = addresses(
-            &origin,
+        let (invite_origin, dsp_origin) = addresses(
+            &address,
             development,
             env::var("DISPATCH_INVITE_ORIGIN").ok(),
             env::var("DISPATCH_DSP_ORIGIN").ok(),
         )?;
-        if let Some(url) = &c.fixture_url {
-            let url =
-                url::Url::parse(url).map_err(|_| crate::Error::new("fixture_forbidden", 403))?;
-            ensure(
-                c.development
-                    && c.fixture
-                    && url.scheme() == "http"
-                    && url.host_str() == Some("fixture.dispatch.invalid")
-                    && url.port().is_some()
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.path() == "/"
-                    && url.query().is_none()
-                    && url.fragment().is_none(),
-                "fixture_forbidden",
-                403,
-            )?;
-        }
-        // The day a test server takes as today: only with fixture providers, while developing.
-        // Loading the config pins it for the process (`clock`).
-        let today = env::var("DISPATCH_FIXTURE_TODAY")
-            .ok()
-            .map(|day| {
-                super::clock::date(&day)
-                    .map_err(|_| crate::Error::new("invalid_fixture_today", 400))
-            })
-            .transpose()?;
-        ensure(
-            today.is_none() || (c.development && c.fixture),
-            "fixture_forbidden",
-            403,
-        )?;
-        ensure(
-            !c.unlimited_sign_in || (c.development && c.fixture),
-            "fixture_forbidden",
-            403,
-        )?;
-        ensure(
-            !c.movable_clock || (c.development && c.fixture),
-            "fixture_forbidden",
-            403,
-        )?;
-        ensure(
-            ["capture", "cloudflare", "smtp", "disabled"].contains(&c.mail_mode.as_str()),
-            "invalid_mail_mode",
-            400,
-        )?;
-        ensure(
-            c.mail_mode != "capture" || development,
-            "mail_capture_requires_development",
-            400,
-        )?;
-        if c.mail_mode == "cloudflare" {
-            let endpoint = c
-                .mail_worker_url
-                .as_deref()
-                .and_then(|u| url::Url::parse(u).ok())
-                .ok_or_else(|| crate::Error::new("mail_configuration_required", 400))?;
-            ensure(
-                (endpoint.scheme() == "https"
-                    || (development
-                        && endpoint.scheme() == "http"
-                        && endpoint.host_str() == Some("127.0.0.1")))
-                    && endpoint.username().is_empty()
-                    && endpoint.password().is_none()
-                    && endpoint.query().is_none()
-                    && endpoint.fragment().is_none()
-                    && c.mail_worker_token.as_ref().is_some_and(|t| t.len() >= 32),
-                "mail_configuration_required",
-                400,
-            )?;
-        }
-        if c.mail_mode == "smtp" {
-            let smtp = c
-                .smtp_url
-                .as_deref()
-                .and_then(|value| url::Url::parse(value).ok());
-            ensure(
-                smtp.as_ref()
-                    .is_some_and(|endpoint| secure_smtp_url(endpoint, c.development))
-                    && c.mail_from.is_some(),
-                "mail_configuration_required",
-                400,
-            )?;
-        }
-        crate::foundation::clock::pin(today);
-        Ok(c)
+        let fixtures = fixtures(development && fixture)?;
+        let mail = mail(mail_variable, development)?;
+        // Loading the config pins the day for the process (`clock`).
+        crate::foundation::clock::pin(fixtures.today);
+        Ok(Self {
+            security,
+            root,
+            environment,
+            development,
+            trusted_proxy,
+            origin,
+            invite_origin,
+            dsp_origin,
+            port,
+            release,
+            source: source(&bundle, environment.is_production()),
+            fixture,
+            fixture_url: fixtures.url,
+            unlimited_sign_in: fixtures.unlimited_sign_in,
+            movable_clock: fixtures.movable_clock,
+            browser_capacity,
+            dashboard: bundle.join("dashboard"),
+            browseros: PathBuf::from(variable(
+                "DISPATCH_BROWSEROS_EXECUTABLE",
+                "/opt/dispatch-browseros/0.50.5/browseros",
+            )),
+            sandbox: PathBuf::from(variable("DISPATCH_BWRAP_EXECUTABLE", "/usr/bin/bwrap")),
+            mail,
+            objects,
+            backups,
+        })
     }
     /// Which of this server's addresses a request's `Host` names, if any. This machine's own
     /// address is the admin's, as the updater and health checks call it.
@@ -346,7 +293,7 @@ impl Config {
         self.root.join("data").join(self.environment.as_str())
     }
     pub fn mail_available(&self) -> bool {
-        self.mail_mode != "disabled"
+        !matches!(self.mail, Mail::Disabled)
     }
     /// A feature's own setting, as its manifest declares it, for this environment:
     /// `DISPATCH_DEV_<name>` on Dev and its previews, `DISPATCH_PRODUCTION_<name>` on
@@ -500,6 +447,55 @@ text_enum! {
     }
 }
 
+/// What only a server on fixture providers, while developing, may be started with.
+struct Fixtures {
+    url: Option<String>,
+    unlimited_sign_in: bool,
+    movable_clock: bool,
+    /// The day it takes as today.
+    today: Option<jiff::civil::Date>,
+}
+/// The fixture settings, refused as `fixture_forbidden` with any of them set where they aren't
+/// `allowed`, or with a provider's URL that isn't the stand-in site's.
+fn fixtures(allowed: bool) -> Result<Fixtures> {
+    let url = env::var("DISPATCH_FIXTURE_PROVIDER_URL").ok();
+    if let Some(url) = &url {
+        let url = url::Url::parse(url).map_err(|_| crate::Error::new("fixture_forbidden", 403))?;
+        ensure(
+            allowed
+                && url.scheme() == "http"
+                && url.host_str() == Some("fixture.dispatch.invalid")
+                && url.port().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.path() == "/"
+                && url.query().is_none()
+                && url.fragment().is_none(),
+            "fixture_forbidden",
+            403,
+        )?;
+    }
+    let today = env::var("DISPATCH_FIXTURE_TODAY")
+        .ok()
+        .map(|day| {
+            super::clock::date(&day).map_err(|_| crate::Error::new("invalid_fixture_today", 400))
+        })
+        .transpose()?;
+    let unlimited_sign_in = variable("DISPATCH_FIXTURE_UNLIMITED_SIGN_IN", "0") == "1";
+    let movable_clock = variable("DISPATCH_FIXTURE_MOVABLE_CLOCK", "0") == "1";
+    ensure(
+        allowed || (today.is_none() && !unlimited_sign_in && !movable_clock),
+        "fixture_forbidden",
+        403,
+    )?;
+    Ok(Fixtures {
+        url,
+        unlimited_sign_in,
+        movable_clock,
+        today,
+    })
+}
+
 /// The object store the environment's `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID` and
 /// `R2_SECRET_ACCESS_KEY` name, and whether bytes may leave the disk for it, `R2_ONLY` (`1`, or
 /// `0` as unset), each as `variable` reads it with the variable it's read from: none with none of
@@ -623,6 +619,51 @@ fn bucket_of(
         400,
     )?;
     Ok(Some(values))
+}
+/// The environment's mail, by its `MAIL_MODE`, as `variable` reads each of its settings: with no
+/// mode, captured while developing and disabled otherwise. A mode without all it needs is refused
+/// as `mail_configuration_required`.
+fn mail(variable: impl Fn(&str) -> Option<String>, development: bool) -> Result<Mail> {
+    let Some(mode) = variable("MAIL_MODE") else {
+        return Ok(if development {
+            Mail::Capture
+        } else {
+            Mail::Disabled
+        });
+    };
+    let required = |suffix: &str, valid: &dyn Fn(&str) -> bool| {
+        variable(suffix)
+            .filter(|value| valid(value))
+            .ok_or_else(|| crate::Error::new("mail_configuration_required", 400))
+    };
+    match mode.as_str() {
+        "disabled" => Ok(Mail::Disabled),
+        "capture" => {
+            ensure(development, "mail_capture_requires_development", 400)?;
+            Ok(Mail::Capture)
+        }
+        "cloudflare" => Ok(Mail::Cloudflare {
+            url: required("MAIL_WORKER_URL", &|value| {
+                url::Url::parse(value).is_ok_and(|url| secure_worker_url(&url, development))
+            })?,
+            token: required("MAIL_WORKER_TOKEN", &|value| value.len() >= 32)?,
+        }),
+        "smtp" => Ok(Mail::Smtp {
+            url: required("SMTP_URL", &|value| {
+                url::Url::parse(value).is_ok_and(|url| secure_smtp_url(&url, development))
+            })?,
+            from: required("MAIL_FROM", &|_| true)?,
+        }),
+        _ => Err(crate::Error::new("invalid_mail_mode", 400)),
+    }
+}
+fn secure_worker_url(endpoint: &url::Url, development: bool) -> bool {
+    (endpoint.scheme() == "https"
+        || (development && endpoint.scheme() == "http" && endpoint.host_str() == Some("127.0.0.1")))
+        && endpoint.username().is_empty()
+        && endpoint.password().is_none()
+        && endpoint.query().is_none()
+        && endpoint.fragment().is_none()
 }
 fn secure_smtp_url(endpoint: &url::Url, development: bool) -> bool {
     endpoint.host_str().is_some()

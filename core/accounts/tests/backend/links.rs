@@ -6,7 +6,7 @@ use crate::{
         api::types::{PLATFORM_SUPPORT, PublicUser},
         browser,
     },
-    foundation::config::Site,
+    foundation::config::{Mail, Site},
     tenancy::roles,
     testing,
 };
@@ -36,7 +36,7 @@ async fn linking() -> Linking {
         .unwrap()
         .unwrap();
     let mut config = db.config.clone();
-    config.mail_mode = "capture".into();
+    config.mail = Mail::Capture;
     drop(db);
     let state = State::new(config).unwrap();
     let signed = state
