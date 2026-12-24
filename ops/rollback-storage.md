@@ -27,20 +27,25 @@ When each DSP's people moved into its own directory in v0.0.29 (#398), the move 
 left the platform's rows where they were. The platform's directory admits its owners alone
 (`admitted` in `core/accounts/backend/sessions.rs`), so nobody signs in with any of them.
 
-- Kept for an older backup: the `roles`, `memberships` and `invitations` of each DSP, and the
-  `users`, `authenticator_apps` and `recovery_codes` of everyone who isn't a platform owner, so
-  their password hashes, encrypted authenticator secrets and recovery-code hashes. They are what
-  the move reads for a DSP restored from a backup older than v0.0.29
-  (`core/accounts/backend/directories.rs`). Once those backups are no longer restored, their
-  `authenticator_apps` and `recovery_codes` rows can be deleted, and so can a `users` row that
-  nothing names. A `users` row that the platform's log or an invitation still names stays for
-  its name, as `forget_legacy_people` keeps it when a DSP is deleted; its password hash is a
-  column of that row, so it is gone only once `password` is overwritten with a value no
-  password matches.
-- Kept for nothing: the same people's `account_passkeys`, each a passkey as it was registered
-  and the name its owner gave it. The move never copies them, since a passkey belongs to the
-  address it was made at, and nothing reads them. They can go, as deleted rows, in a change of
-  their own.
+A restore takes a backup from v0.0.29 or later, whose DSPs hold their own people, and refuses an
+older one as `backup_older_than_v0_0_29` before it writes anything
+(`core/server/backend/operations/backup.rs`). To open any backup from before v0.0.36, restore it
+with v0.0.38, start that release on it and back it up again. That start moves the people, and
+v0.0.38 is the last release to also carry over the preferences kept before Settings and import
+Weekly Scorecard's retired database (#995): a later one skips both and says nothing.
+
+So nothing reads these rows to sign anyone in or to restore, and they wait for a deletion of
+their own:
+
+- The `roles`, `memberships` and `invitations` of each DSP. Deleting a DSP reads its
+  `memberships` for which of its people are in no other DSP.
+- The `users`, `authenticator_apps`, `recovery_codes` and `account_passkeys` of everyone who
+  isn't a platform owner, so their password hashes, encrypted authenticator secrets,
+  recovery-code hashes, and each passkey with the name its owner gave it. A `users` row that the
+  platform's log or an invitation still names stays for its name, as `forget_legacy_people`
+  (`core/accounts/backend/directories.rs`) keeps it when a DSP is deleted; its password hash is a
+  column of that row, so it is gone only once `password` is overwritten with a value no password
+  matches.
 
 Their sign-ins there went on their own: upkeep deletes each expired row of `sessions`
 (`core/collection/backend/jobs/maintenance.rs`).

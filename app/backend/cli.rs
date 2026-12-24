@@ -74,11 +74,6 @@ pub async fn run() -> Result<()> {
         println!("{}", operations::status(&config)?);
         return Ok(());
     }
-    // Read-only, as status is: what starting this release moves into each DSP's directory.
-    if command == "directories" {
-        println!("{}", operations::directories(&config)?);
-        return Ok(());
-    }
     // Beside the running server, whose lock it leaves alone: it starts a restored copy at the
     // root it names, never the configured one, and fails as that start fails.
     if command == "upgrade-check" {
