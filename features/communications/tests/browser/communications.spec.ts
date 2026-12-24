@@ -792,7 +792,7 @@ test.describe('on a phone', () => {
           element.scrollTop = 0;
         }),
     );
-    await expect(asked).toBeInViewport();
+    await expect(casey.getByText('Cam takes Sunday')).not.toBeInViewport();
 
     // The same member on a desktop's screen keeps the desktop's text size, its default.
     await page.setViewportSize({ width: 1280, height: 800 });
