@@ -3,7 +3,7 @@ pub(crate) mod companies;
 pub(crate) mod gate;
 pub mod performance;
 use self::companies::COMPANIES;
-use crate::collections::{meals::collect as collection, routes::Native};
+use crate::collections::{entry_for, meals::collect as collection, routes::Native};
 use crate::discovery::{CollectionRequest, Scope, known::KnownScopes};
 use dispatch_core::collection::browser::{
     Collected, Driver as Drives, Pending, Run,
@@ -521,102 +521,7 @@ impl Drives for Driver {
         Box::pin(Driver::request(self, command))
     }
     fn collect<'a>(&'a mut self, run: &'a Run<'a>) -> Pending<'a, Collected> {
-        Box::pin(async move {
-            if let Some(request) = crate::associates::Request::parse(run.request)? {
-                let capture = self.collect_associates(&request, run).await?;
-                return Ok(Collected {
-                    data: serde_json::to_value(capture)?,
-                    scope: None,
-                });
-            }
-            if let Some(request) = crate::vans::Request::parse(run.request)? {
-                let capture = self.collect_vans(&request, run).await?;
-                return Ok(Collected {
-                    data: serde_json::to_value(capture)?,
-                    scope: None,
-                });
-            }
-            if let Some(request) = crate::shifts::Request::parse(run.request)? {
-                let capture = self.collect_shifts(&request, run).await?;
-                return Ok(Collected {
-                    data: serde_json::to_value(capture)?,
-                    scope: None,
-                });
-            }
-            if let Some(request) = crate::dvic::Request::parse(run.request)? {
-                let (capture, scope) = self.collect_dvic(&request, run).await?;
-                return Ok(Collected {
-                    data: serde_json::to_value(capture)?,
-                    scope: Some(serde_json::to_value(scope)?),
-                });
-            }
-            if let Some(request) = crate::weekly_scorecard::Request::parse(run.request)? {
-                let (capture, scope) = self.collect_weekly_scorecard(&request, run).await?;
-                return Ok(Collected {
-                    data: serde_json::to_value(capture)?,
-                    scope: Some(serde_json::to_value(scope)?),
-                });
-            }
-            if let Some(request) = crate::daily_performance::Request::parse(run.request)? {
-                let (capture, scope) = self.collect_daily_performance(&request, run).await?;
-                return Ok(Collected {
-                    data: serde_json::to_value(capture)?,
-                    scope: Some(serde_json::to_value(scope)?),
-                });
-            }
-            if let Some(request) = crate::routes::Request::parse(run.request)? {
-                let capture = self.collect_routes(&request, run).await?;
-                let scope = serde_json::to_value(&capture.scope)?;
-                return Ok(Collected {
-                    data: capture.carried()?,
-                    scope: Some(scope),
-                });
-            }
-            if let Some(request) = crate::meals::DayRequest::parse(run.request)? {
-                let count = request.scope_requests.len();
-                let mut captures = Vec::with_capacity(count);
-                for (index, scope_request) in request.scope_requests.iter().enumerate() {
-                    // Every scope begins with a lease/connection/permission check.
-                    run.progress(
-                        10 + (index * 85 / count) as i64,
-                        format!("{} · scope {} of {}", request.date, index + 1, count),
-                    )
-                    .await?;
-                    let scope = self.resolve_scope(scope_request, run.metrics).await?;
-                    let data = self
-                        .day_of_meals(run, &scope, |progress, message| {
-                            run.progress(
-                                10 + (index as i64 * 100 + progress) * 85 / (count as i64 * 100),
-                                format!("{} · {} · {message}", request.date, scope.station),
-                            )
-                        })
-                        .await?;
-                    captures.push(serde_json::from_value(data)?);
-                }
-                let data = crate::meals::DayCapture {
-                    date: request.date.clone(),
-                    captures,
-                };
-                data.validate(&request)?;
-                run.progress(95, "Publishing meal breaks".into()).await?;
-                return Ok(Collected {
-                    data: serde_json::to_value(data)?,
-                    scope: None,
-                });
-            }
-            let scope = self
-                .resolve_scope(&serde_json::from_value(run.request.clone())?, run.metrics)
-                .await?;
-            let data = self
-                .day_of_meals(run, &scope, |progress, message| {
-                    run.progress(progress, message)
-                })
-                .await?;
-            Ok(Collected {
-                data,
-                scope: Some(serde_json::to_value(scope)?),
-            })
-        })
+        (entry_for(run.request).collect)(self, run)
     }
     fn browser(&self) -> Option<&browseros::Session> {
         Driver::browser(self).ok()
@@ -642,7 +547,7 @@ impl Driver {
     /// A scope's day of meals: read from the live route data the DSP holds of it when its
     /// keeper can (`live_meals`), and collected from Cortex otherwise, reading again only what
     /// Timecard does not already hold.
-    async fn day_of_meals<F, Fut>(
+    pub(crate) async fn day_of_meals<F, Fut>(
         &mut self,
         run: &Run<'_>,
         scope: &Scope,

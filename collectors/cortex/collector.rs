@@ -19,7 +19,6 @@ pub use probes::measure_route_method;
 
 use collections::associates::collect::PHOTO_HOST;
 use collections::dvic::collect::REPORT_HOST;
-use discovery::CollectionRequest;
 use dispatch_core::collection::registry::Provider;
 use dispatch_core::{
     Code, Result,
@@ -239,23 +238,7 @@ impl Collector for Cortex {
         &COLLECTIONS
     }
     fn job_kind_for(&self, request: &Value) -> &'static str {
-        if associates::Request::is(request) {
-            associates::JOB_KIND
-        } else if vans::Request::is(request) {
-            vans::JOB_KIND
-        } else if shifts::Request::is(request) {
-            shifts::JOB_KIND
-        } else if dvic::Request::is(request) {
-            dvic::JOB_KIND
-        } else if daily_performance::Request::is(request) {
-            daily_performance::JOB_KIND
-        } else if weekly_scorecard::Request::is(request) {
-            weekly_scorecard::JOB_KIND
-        } else if routes::Request::is(request) {
-            routes::JOB_KIND
-        } else {
-            meals::JOB_KIND
-        }
+        collections::entry_for(request).job_kind
     }
     fn verification_request(
         &self,
@@ -332,83 +315,10 @@ impl Collector for Cortex {
         })
     }
     fn fixture(&self, _: &str, request: &Value) -> Result<Collected> {
-        if let Some(request) = associates::Request::parse(request)? {
-            return Ok(Collected {
-                data: serde_json::to_value(associates::fixture(&request)?)?,
-                scope: None,
-            });
-        }
-        if let Some(request) = vans::Request::parse(request)? {
-            return Ok(Collected {
-                data: serde_json::to_value(vans::fixture(&request)?)?,
-                scope: None,
-            });
-        }
-        if let Some(request) = shifts::Request::parse(request)? {
-            return Ok(Collected {
-                data: serde_json::to_value(shifts::fixture(&request)?)?,
-                scope: None,
-            });
-        }
-        if let Some(request) = dvic::Request::parse(request)? {
-            let scope = request
-                .scope_request()
-                .scope("area-fixture", "company-fixture")?;
-            return Ok(Collected {
-                data: serde_json::to_value(dvic::fixture(&request)?)?,
-                scope: Some(serde_json::to_value(scope)?),
-            });
-        }
-        if let Some(request) = weekly_scorecard::Request::parse(request)? {
-            let scope = request
-                .scope_request()
-                .scope("area-fixture", "company-fixture")?;
-            return Ok(Collected {
-                data: serde_json::to_value(weekly_scorecard::fixture(&request)?)?,
-                scope: Some(serde_json::to_value(scope)?),
-            });
-        }
-        if let Some(request) = daily_performance::Request::parse(request)? {
-            let scope = request
-                .scope_request()
-                .scope("area-fixture", "company-fixture")?;
-            return Ok(Collected {
-                data: serde_json::to_value(daily_performance::fixture(&request)?)?,
-                scope: Some(serde_json::to_value(scope)?),
-            });
-        }
-        if let Some(request) = routes::Request::parse(request)? {
-            let capture = routes::fixture(&request)?;
-            let scope = serde_json::to_value(&capture.scope)?;
-            return Ok(Collected {
-                data: capture.carried()?,
-                scope: Some(scope),
-            });
-        }
-        if let Some(request) = meals::DayRequest::parse(request)? {
-            return Ok(Collected {
-                data: serde_json::to_value(request.fixture()?)?,
-                scope: None,
-            });
-        }
-        let scope = serde_json::from_value::<CollectionRequest>(request.clone())?
-            .scope("area-demo", "provider-demo")?;
-        Ok(Collected {
-            data: serde_json::to_value(meals::fixture(&scope))?,
-            scope: Some(serde_json::to_value(scope)?),
-        })
+        (collections::entry_for(request).fixture)(request)
     }
     fn progress(&self, request: &Value) -> &'static str {
-        match self.job_kind_for(request) {
-            associates::JOB_KIND => "Collecting the roster",
-            vans::JOB_KIND => "Collecting vans",
-            shifts::JOB_KIND => "Collecting schedules",
-            dvic::JOB_KIND => "Collecting DVIC",
-            daily_performance::JOB_KIND => "Collecting daily performance",
-            weekly_scorecard::JOB_KIND => "Collecting weekly scorecard",
-            routes::JOB_KIND => "Collecting routes",
-            _ => "Collecting meal breaks",
-        }
+        collections::entry_for(request).progress
     }
     fn counts(&self, data: &Value) -> Counts {
         let total_rows = |items: &Value| {

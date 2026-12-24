@@ -57,13 +57,14 @@ impl Request {
         value.get("collection") == Some(&json!("dvic"))
     }
     pub fn parse(value: &Value) -> Result<Option<Self>> {
-        if !Self::is(value) {
-            return Ok(None);
-        }
+        Self::is(value).then(|| Self::read(value)).transpose()
+    }
+    /// The DVIC request `value` is.
+    pub(crate) fn read(value: &Value) -> Result<Self> {
         let request: Self = serde_json::from_value(value.clone())
             .map_err(|_| Error::new("invalid_dvic_request", 400))?;
         request.validate()?;
-        Ok(Some(request))
+        Ok(request)
     }
     pub fn validate(&self) -> Result<()> {
         ensure(

@@ -1,5 +1,6 @@
 use super::{
     capture::{Capture, Coverage, Itinerary},
+    day::{DayCapture, DayRequest},
     live::Writer,
 };
 use crate::{
@@ -12,7 +13,7 @@ use dispatch_core::{
     Error, Result,
     collection::{
         browser::{
-            browseros,
+            Run, browseros,
             page::{Page, call},
         },
         metrics::Recorder,
@@ -484,6 +485,40 @@ impl Driver {
             ensure(Instant::now() < deadline, "cortex_content_incomplete", 502)?;
             sleep(Duration::from_millis(50)).await;
         }
+    }
+    /// Every scope the day's request names, one after another.
+    pub(super) async fn collect_meals_of_day(
+        &mut self,
+        request: &DayRequest,
+        run: &Run<'_>,
+    ) -> Result<DayCapture> {
+        let count = request.scope_requests.len();
+        let mut captures = Vec::with_capacity(count);
+        for (index, scope_request) in request.scope_requests.iter().enumerate() {
+            // Every scope begins with a lease/connection/permission check.
+            run.progress(
+                10 + (index * 85 / count) as i64,
+                format!("{} · scope {} of {}", request.date, index + 1, count),
+            )
+            .await?;
+            let scope = self.resolve_scope(scope_request, run.metrics).await?;
+            let data = self
+                .day_of_meals(run, &scope, |progress, message| {
+                    run.progress(
+                        10 + (index as i64 * 100 + progress) * 85 / (count as i64 * 100),
+                        format!("{} · {} · {message}", request.date, scope.station),
+                    )
+                })
+                .await?;
+            captures.push(serde_json::from_value(data)?);
+        }
+        let day = DayCapture {
+            date: request.date.clone(),
+            captures,
+        };
+        day.validate(request)?;
+        run.progress(95, "Publishing meal breaks".into()).await?;
+        Ok(day)
     }
     /// Every route of the scope's day, read as `method` says until one pass finds each
     /// route's record at its latest revision. `kept` is what Timecard already holds for
