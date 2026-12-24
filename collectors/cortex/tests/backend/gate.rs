@@ -64,5 +64,5 @@ async fn a_throttle_met_while_the_authority_is_asked_holds_the_request_back() {
     let sent = turn
         .ask("/fixture", || async { Ok(started.elapsed()) })
         .await;
-    assert_eq!(sent.unwrap().unwrap(), Duration::from_secs(10));
+    assert_eq!(sent.unwrap().ok(), Some(Duration::from_secs(10)));
 }
