@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { fixture, until } from '../../../../core/shell/tests/support/support.js';
 import { localDate } from '../../../../core/shell/frontend/lib/day.js';
-import { clockTime, paycomApi } from '../../../../collectors/paycom/tests/support/paycom-api.js';
+import { paycomApi } from '../../../../collectors/paycom/tests/support/paycom-api.js';
 
 type Check = { id: string; state: string; error?: string };
 
@@ -15,7 +15,7 @@ test("a DSP connected through Paycom's API is checked function by function, then
   // Where Summit Delivery is.
   const zone = 'America/Denver';
   const today = localDate(zone);
-  const at = (clock: string) => clockTime(today, clock, zone);
+  const at = (clock: string) => `${today}T${clock}`;
   const api = await paycomApi({
     sid: 'SID123',
     token: 'synthetic-token',

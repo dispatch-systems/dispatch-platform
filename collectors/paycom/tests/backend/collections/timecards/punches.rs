@@ -9,11 +9,11 @@ fn period() -> EmployeeTimecardPeriod {
         to: "2026-09-19".into(),
     }
 }
-/// A punch at a Chicago clock time, as the API sends one: in seconds since the epoch.
+/// A punch at a Chicago clock time, as the API sends one: with an offset that isn't Chicago's
+/// that day.
 fn punch(date: &str, clock: &str, kind: &str) -> Value {
-    let local = format!("{date}T{clock}").parse().unwrap();
-    let at = clock::instant(&chicago(), local).unwrap() / 1000;
-    json!({"entrytype":"1","punchtime":at.to_string(),"punchtype":kind,"isdeleted":0})
+    let at = format!("{date}T{clock}-06:00");
+    json!({"entrytype":1,"punchtime":at,"punchtype":kind,"isdeleted":0})
 }
 fn day<'a>(cards: &'a [Value], date: &str) -> &'a Value {
     cards.iter().find(|card| card["date"] == date).unwrap()
@@ -52,8 +52,10 @@ fn punches_become_a_periods_cards_paired_on_the_day_their_shift_began() {
         punch("2026-09-12", "09:00", "ID"),
         punch("2026-09-12", "10:30", "OD"),
         // A punch that was deleted, and eight hours of leave entered without one.
-        json!({"entrytype":1,"punchtime":"2026-09-14 08:00:00","punchtype":"ID","isdeleted":1}),
-        json!({"entrytype":"2","punchtime":"2026-09-14 00:00:00","hours":"8.00","isdeleted":"0"}),
+        json!({"entrytype":1,"punchtime":"2026-09-14T08:00:00-06:00","punchtype":"ID",
+            "isdeleted":1}),
+        json!({"entrytype":2,"punchtime":"2026-09-14T00:00:00-06:00","punchtype":"HR",
+            "hours":"8.00","isdeleted":0}),
         // The evening before the period, which belongs to the one before.
         punch("2026-09-05", "22:00", "ID"),
         punch("2026-09-06", "02:00", "OD"),
@@ -110,6 +112,20 @@ fn punches_become_a_periods_cards_paired_on_the_day_their_shift_began() {
 }
 
 #[test]
+fn hours_are_counted_as_paycoms_timecard_counts_them_by_the_minute_and_pair_by_pair() {
+    // Twenty minutes twice, by the minutes its clocks showed: 0.33 and 0.33, where forty minutes
+    // at once are 0.67 and the seconds between them make 0.64.
+    let rows = [
+        punch("2026-09-07", "09:00:59", "ID"),
+        punch("2026-09-07", "09:20:05", "OL"),
+        punch("2026-09-07", "09:40:30", "IL"),
+        punch("2026-09-07", "10:00:00", "OD"),
+    ];
+    let cards = cards(&rows, "A0B1", &period(), &chicago()).unwrap();
+    assert_eq!(day(&cards, "2026-09-07")["hours"], 0.66);
+}
+
+#[test]
 fn a_transfer_leaves_its_shift_whole_and_a_kind_not_known_leaves_only_its_day_to_review() {
     let rows = [
         // Moved to another job at noon, which clocks nobody out.
@@ -156,9 +172,9 @@ fn a_transfer_leaves_its_shift_whole_and_a_kind_not_known_leaves_only_its_day_to
 #[test]
 fn a_punch_it_cannot_place_fails_the_read_rather_than_becoming_a_wrong_card() {
     for row in [
-        // No kind, a time in milliseconds, one that is no time, and no type of entry.
+        // No kind, a time that isn't a clock's, one that is no time, and no type of entry.
         punch("2026-09-07", "08:00", ""),
-        json!({"entrytype":1,"punchtime":1_788_786_000_000_i64,"punchtype":"ID"}),
+        json!({"entrytype":1,"punchtime":1_788_786_000,"punchtype":"ID"}),
         json!({"entrytype":1,"punchtime":"yesterday","punchtype":"ID"}),
         json!({"punchtime":"2026-09-07 08:00:00","punchtype":"ID"}),
     ] {

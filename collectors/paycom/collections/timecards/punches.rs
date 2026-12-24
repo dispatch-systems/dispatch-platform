@@ -1,6 +1,8 @@
 //! Daily cards from the punches Paycom's API lists for one employee. The API offers the
 //! punches alone, not the hours Paycom's own timecard totals, so a day's hours here are the
-//! time between each in and its out, and the hours entered without a punch.
+//! time between each in and its out, and the hours entered without a punch, counted as the
+//! timecard counts them. It alone adds the hour California has an employer pay for a meal
+//! missed or taken late, which nobody worked.
 use super::{EmployeeTimecardPeriod, roster::shown};
 use crate::codes;
 use dispatch_core::{
@@ -60,31 +62,22 @@ struct Stamp {
     kind: Kind,
 }
 
-/// When a punch was made: seconds since the epoch, as the API takes its dates, or a date and
-/// time, which without an offset is the clock where the DSP is.
+/// When a punch was made. Paycom writes what the clock showed where the DSP is, and after it the
+/// offset of its own office from UTC, wherever that DSP is, so the offset is passed over.
 fn time(value: &Value, zone: &TimeZone) -> Result<Timestamp> {
-    let seconds = value
-        .as_i64()
-        .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()));
-    if let Some(seconds) = seconds {
-        // Between 2000 and 2100: a count in another unit is refused, not misread.
-        ensure(
-            (946_684_800..4_102_444_800).contains(&seconds),
-            codes::API_UNREADABLE.as_str(),
-            502,
-        )?;
-        return Timestamp::from_second(seconds).map_err(|_| unreadable());
-    }
-    let text = value.as_str().ok_or_else(unreadable)?.trim();
-    if let Ok(at) = text.parse() {
-        return Ok(at);
-    }
-    ["%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M"]
-        .iter()
-        .find_map(|format| DateTime::strptime(format, text).ok())
+    value
+        .as_str()
+        .and_then(|text| text.trim().parse::<DateTime>().ok())
         .and_then(|local| clock::instant(zone, local))
         .and_then(|at| Timestamp::from_millisecond(at).ok())
         .ok_or_else(unreadable)
+}
+
+/// The hundredths of an hour from an in to its out, by the minute each clock showed and rounded
+/// for each pair, as Paycom's timecard counts them.
+fn hundredths(entered: Timestamp, left: Timestamp) -> i64 {
+    let minute = |at: Timestamp| at.as_second().div_euclid(60);
+    ((minute(left) - minute(entered)) * 5 + 1) / 3
 }
 
 /// A count Paycom sends as a number or as its text.
@@ -130,7 +123,7 @@ pub(crate) fn cards(
     let start = period.start()?;
     let mut stamps = Vec::new();
     // Hours entered without a punch, as paid leave is, by the day they are entered on.
-    let mut entered: BTreeMap<Date, f64> = BTreeMap::new();
+    let mut entered: BTreeMap<Date, i64> = BTreeMap::new();
     let mut unknown = None;
     for row in rows.iter().filter(|row| !deleted(row)) {
         let at = time(&row["punchtime"], zone)?;
@@ -147,8 +140,9 @@ pub(crate) fn cards(
                 stamps.push(Stamp { at, kind });
             }
             HOURS => {
+                let hours = number(&row["hours"]).ok_or_else(unreadable)?;
                 *entered.entry(zone.to_datetime(at).date()).or_default() +=
-                    number(&row["hours"]).ok_or_else(unreadable)?;
+                    (hours * 100.).round() as i64;
             }
             // Earnings and units add no time to a day.
             3 | 4 => {}
@@ -189,7 +183,7 @@ pub(crate) fn cards(
         .map(|offset| {
             let date = start + offset.days();
             let mut punches = Vec::new();
-            let mut seconds = 0;
+            let mut worked = 0;
             let mut open: Option<&Stamp> = None;
             for &stamp in days.get(&date).map_or(&[][..], Vec::as_slice) {
                 match stamp.kind {
@@ -201,7 +195,7 @@ pub(crate) fn cards(
                     Kind::Out(_) => {
                         let entered = open.take();
                         if let Some(entered) = entered {
-                            seconds += entered.at.duration_until(stamp.at).as_secs();
+                            worked += hundredths(entered.at, stamp.at);
                         }
                         let began = entered.unwrap_or(stamp).at;
                         punches.push((began, pair(entered, Some(stamp), zone)));
@@ -220,8 +214,7 @@ pub(crate) fn cards(
             let missing = punches
                 .iter()
                 .any(|punch| punch["in"].is_null() || punch["out"].is_null());
-            let hours = seconds as f64 / 3600. + entered.get(&date).copied().unwrap_or(0.);
-            let hours = (hours * 100.).round() / 100.;
+            let hours = (worked + entered.get(&date).copied().unwrap_or(0)) as f64 / 100.;
             ensure(
                 (0.0..=48.0).contains(&hours),
                 codes::INVALID_TIMECARD_HOURS.as_str(),

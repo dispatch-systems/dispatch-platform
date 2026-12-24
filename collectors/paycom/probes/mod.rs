@@ -350,26 +350,17 @@ fn audited(answer: &[Value]) -> &[Value] {
         .map_or(&[], Vec::as_slice)
 }
 /// An employee's audited punches as rows of a punch history, each made when `field` says
-/// rather than when it was punched: a time alone is on its punch's day. None when the audit
-/// leaves the field empty or writes no time in it.
+/// rather than when it was punched. None when the audit leaves the field empty or writes no
+/// time in it. Hours entered without a punch have no time there.
 fn made_at(punches: &[Value], field: &str) -> Option<Vec<Value>> {
     punches
         .iter()
-        .filter(|punch| !s(punch, "punchtype").is_empty())
+        .filter(|punch| !s(punch, "punchtime").is_empty())
         .map(|punch| {
-            let written = s(punch, field).trim();
-            let time = match jiff::civil::Time::strptime("%I:%M %p", written)
-                .or_else(|_| jiff::civil::Time::strptime("%H:%M", written))
-                .or_else(|_| jiff::civil::Time::strptime("%H:%M:%S", written))
-            {
-                Ok(time) => {
-                    let day = s(punch, "punchdate").get(..10)?;
-                    json!(format!("{day} {}", time.strftime("%H:%M:%S")))
-                }
-                Err(_) if written.is_empty() => return None,
-                Err(_) => punch[field].clone(),
-            };
-            Some(json!({"entrytype":1,"punchtype":punch["punchtype"],"punchtime":time}))
+            let day = jiff::civil::Date::strptime("%m/%d/%Y", s(punch, "punchdate")).ok()?;
+            let time = jiff::civil::Time::strptime("%I:%M %p", s(punch, field)).ok()?;
+            Some(json!({"entrytype":1,"punchtype":punch["punchtype"],
+                "punchtime":day.to_datetime(time).to_string()}))
         })
         .collect()
 }
@@ -461,8 +452,8 @@ fn punch_audit(code: &str, from: i64, to: i64) -> String {
 /// function's answer by its shape, and counts: never a name, a code, a time or an hour of
 /// anyone's, nor any field's name or value that a collection doesn't itself read. For some of
 /// them it also asks the punch audit, and counts how many cards made from each time the audit
-/// gives a punch (`punchtime`, `rnd` and `effective`, which the guide leaves unsaid) have the
-/// hours published: what shows which of them Paycom totals by.
+/// gives a punch have the hours published: `punchtime`, and `effective`, the one Paycom totals
+/// by, which differs for a client that has punches rounded.
 pub async fn compare_api_collection() -> Result<()> {
     use crate::timecards::{EmployeeTimecardPeriod, PERIOD_DAYS, api, punches};
     use std::collections::{BTreeMap, BTreeSet};
@@ -660,7 +651,7 @@ pub async fn compare_api_collection() -> Result<()> {
         let history = api::punch_history(code, start, end);
         let mut entered = source.client.all(&history).await?;
         entered.retain(|row| punches::entry(row).is_ok_and(|entry| entry == punches::HOURS));
-        for field in ["punchtime", "rnd", "effective"] {
+        for field in ["punchtime", "effective"] {
             let count = audit.entry(field).or_default();
             let made = made_at(audited(&answer), field).and_then(|mut rows| {
                 rows.extend(entered.iter().cloned());
