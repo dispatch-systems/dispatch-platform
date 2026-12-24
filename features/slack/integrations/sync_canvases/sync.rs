@@ -16,7 +16,6 @@ use crate::backend::{
 use dispatch_core::{Error, Result, State};
 use dispatch_documents_contract::{Author, Page};
 use futures_util::TryStreamExt;
-use serde_json::json;
 use std::{collections::BTreeMap, sync::Arc};
 
 /// Where a canvas came from, as where it's kept says.
@@ -141,9 +140,8 @@ fn written(answer: Result<Outcome>) -> Result<Outcome> {
 /// `room` bytes and is of a kind a document shows, or else Slack's largest preview of it; none
 /// for one Slack no longer has, or has no picture of. One that doesn't fit is too large.
 async fn picture(bot: &Bot, id: &str, room: usize) -> Result<Option<Picture>> {
-    let info = match bot.call("files.info", &json!({"file": id})).await {
-        Err(error) if error.code == "slack_file_gone" => return Ok(None),
-        answer => answer?,
+    let Some(info) = keeping::file_info(bot, id).await? else {
+        return Ok(None);
     };
     let file = &info["file"];
     let mime = file["mimetype"].as_str().unwrap_or("");

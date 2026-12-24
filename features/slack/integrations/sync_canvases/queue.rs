@@ -12,6 +12,7 @@ use super::{
 use crate::backend::{
     bot::Bot,
     channel_links::storage::LinkStore,
+    keeping,
     work::{self, Queue},
 };
 use dispatch_core::{
@@ -20,7 +21,6 @@ use dispatch_core::{
     manifest::{Maintenance, Upkeep, integrations::Heard},
     server::cache::DataDomain,
 };
-use serde_json::json;
 use std::{sync::Arc, time::Duration};
 
 /// How a failure is reported.
@@ -73,9 +73,8 @@ async fn told(state: &Arc<State>, heard: &Heard) -> Result<()> {
                 return Ok(());
             }
             let bot = Bot::new(state, &dsp, &team);
-            let info = match bot.call("files.info", &json!({"file": file})).await {
-                Err(error) if error.code == "slack_file_gone" => return Ok(()),
-                answer => answer?,
+            let Some(info) = keeping::file_info(&bot, &file).await? else {
+                return Ok(());
             };
             let Some(listed) = check::listed(&info["file"]) else {
                 return Ok(());

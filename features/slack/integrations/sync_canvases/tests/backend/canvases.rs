@@ -20,6 +20,7 @@ use crate::backend::{
     support,
 };
 use dispatch_documents_contract::Author;
+use serde_json::json;
 
 const TEAM: &str = "T0FIXTURE1";
 /// The workspace whose canvas a test edits, which no other test reads.
