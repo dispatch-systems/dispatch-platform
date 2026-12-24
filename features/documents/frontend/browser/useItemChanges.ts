@@ -90,7 +90,12 @@ export function useItemChanges(
    * Moves `items` out of `from` into `to`, one at a time, as Google takes them; Undo takes each
    * back to the folder it was in.
    */
-  const move = (moving: DocumentsItem[], to: Place, from = folder, undoing = false) => {
+  const relocate = (
+    moving: DocumentsItem[],
+    to: Place,
+    from: string | undefined,
+    undoing: boolean,
+  ) => {
     const location = to.id ? to.name : null;
     const moved: Moved[] = [];
     const sends = moving.map((item) =>
@@ -130,8 +135,9 @@ export function useItemChanges(
       const name = from
         ? (trails.get(from)?.at(-1)?.name ?? group[0]!.location ?? '')
         : 'Documents';
-      move(group, { id: from ?? undefined, name }, to.id, true);
+      relocate(group, { id: from ?? undefined, name }, to.id, true);
     }
   };
+  const move = (moving: DocumentsItem[], to: Place) => relocate(moving, to, folder, false);
   return { make, rename, trash, move };
 }

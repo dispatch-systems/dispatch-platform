@@ -238,3 +238,39 @@ test('optimistic folder contents keep server order when names or modification ti
     assert.deepEqual(overlaid(reading, pending, undefined, false), expected);
   }
 });
+
+test('what was just made or moved in shows what is done to it next, until a reading has it', () => {
+  const folder = item('november', 0);
+  const change = (at: number, each: Omit<Pending, 'key' | 'item'>, name = 'november'): Pending => ({
+    ...each,
+    key: String(at),
+    item: { ...folder, name },
+    settled: Date.now(),
+    confirmed: at,
+  });
+  const made = change(1, { change: 'made' });
+  const renamed = change(2, { change: 'renamed' }, 'December');
+  const movedOut = change(3, { change: 'moved', to: 'sheets' });
+  const movedBack = change(4, { change: 'moved', folder: 'sheets' });
+  const trashed = change(5, { change: 'trashed' });
+  const names = (pending: Pending[], items = top.items, at?: string) =>
+    overlaid(items, pending, at, false).map((each) => each.name);
+  assert.deepEqual(names([made, renamed]), ['December', 'sheets']);
+  assert.deepEqual(names([made, movedOut]), ['sheets']);
+  assert.deepEqual(names([made, trashed]), ['sheets']);
+  assert.deepEqual(names([movedBack, renamed]), ['December', 'sheets']);
+  // Renamed after a move, or after its undo, it stays where that left it.
+  assert.deepEqual(names([movedOut, renamed], [folder, ...top.items]), ['sheets']);
+  assert.deepEqual(names([movedOut, movedBack, renamed]), ['December', 'sheets']);
+  assert.deepEqual(names([movedOut, movedBack, renamed], [], 'sheets'), []);
+
+  // A reading that shows the last of its places leaves none of those before to show again.
+  const read = (pending: Pending[], items: DocumentsItem[]) =>
+    names(reconciled(pending, { items, asked: 6 }, undefined, false), items);
+  assert.deepEqual(read([made, trashed], top.items), ['sheets']);
+  assert.deepEqual(read([made, movedOut], top.items), ['sheets']);
+  assert.deepEqual(read([movedOut, movedBack], [folder, ...top.items]), ['november', 'sheets']);
+  const again = change(6, { change: 'renamed' }, 'January');
+  const latest = { ...folder, name: 'January' };
+  assert.deepEqual(read([renamed, again], [latest, ...top.items]), ['January', 'sheets']);
+});

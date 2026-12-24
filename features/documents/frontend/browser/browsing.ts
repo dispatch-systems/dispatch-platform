@@ -114,20 +114,36 @@ export function reconciled(
   folder: string | undefined,
   searching: boolean,
 ) {
-  let changed = false;
-  const left = pending.flatMap((each) => {
-    if (!each.settled || (read.asked ?? 0) < (each.confirmed ?? 0)) return [each];
+  /** Whether the reading was asked for after Google confirmed `each`, so it may show it. */
+  const answers = (each: Pending) =>
+    Boolean(each.settled) && (read.asked ?? 0) >= (each.confirmed ?? 0);
+  const shows = (each: Pending) => {
     const listed = read.items.find((item) => item.id === each.item.id);
     const inside = !searching && each.folder === folder;
-    const shown =
-      Date.now() - each.settled > SETTLING_MS ||
+    return (
+      Date.now() - each.settled! > SETTLING_MS ||
       (each.change === 'renamed'
         ? listed?.name === each.item.name
         : each.change === 'made'
           ? inside && Boolean(listed)
           : each.change === 'moved'
             ? !searching && (each.to === folder ? Boolean(listed) : inside && !listed)
-            : inside && !listed);
+            : inside && !listed)
+    );
+  };
+  let changed = false;
+  const left = pending.flatMap((each, at) => {
+    if (!answers(each)) return [each];
+    // An item's name or place the reading shows ends the names or places it had before.
+    const shown = pending
+      .slice(at)
+      .some(
+        (later) =>
+          later.item.id === each.item.id &&
+          (later.change === 'renamed') === (each.change === 'renamed') &&
+          answers(later) &&
+          shows(later),
+      );
     changed ||= shown || (each.change === 'moved' && !each.counted);
     if (shown) return [];
     return [each.change === 'moved' ? { ...each, counted: true } : each];
@@ -145,8 +161,13 @@ export function overlaid(
     each.change === 'made' ? !searching && each.folder === folder : true,
   );
   if (!here.length) return items;
-  const latest = (id: string) =>
-    here.findLast((each) => each.change !== 'made' && each.item.id === id);
+  // Where an item is and what it's named change apart: a rename leaves it where it was moved.
+  const placed = (id: string) =>
+    here.findLast(
+      (each) => (each.change === 'moved' || each.change === 'trashed') && each.item.id === id,
+    );
+  const named = (id: string) =>
+    here.findLast((each) => each.change === 'renamed' && each.item.id === id);
   // A folder's card counts what moved in or out of it until it's read again.
   const counted = (item: DocumentsItem) => {
     if (item.items === null) return item;
@@ -155,24 +176,26 @@ export function overlaid(
     const out = moved.filter((each) => each.folder === item.id).length;
     return into === out ? item : { ...item, items: Math.max(0, item.items + into - out) };
   };
-  const shown = items.flatMap((item) => {
-    const change = latest(item.id);
-    if (!change) return [counted(item)];
-    if (change.change === 'trashed') return [];
-    // A search shows what moved where it went; a folder, only what's in it.
-    if (change.change === 'moved' && !searching && change.to !== folder) return [];
-    return [{ ...counted(item), name: change.item.name, location: change.item.location }];
-  });
-  if (searching) return shown;
+  // What was made or moved here and no reading of the folder has yet.
   const arrived = here
     .filter(
       (each) =>
-        (each.change === 'made' ||
-          (each.change === 'moved' && each.to === folder && latest(each.item.id) === each)) &&
+        !searching &&
+        (each.change === 'made' || (each.change === 'moved' && each.to === folder)) &&
         !items.some((item) => item.id === each.item.id),
     )
-    .map((each) => each.item);
-  return arranged([...arrived, ...shown]);
+    .map((each): [string, DocumentsItem] => [each.item.id, each.item]);
+  const shown = [...new Map(arrived).values(), ...items].flatMap((item) => {
+    const [place, name] = [placed(item.id), named(item.id)];
+    if (place?.change === 'trashed') return [];
+    // A search shows what moved where it went; a folder, only what's in it.
+    if (place && !searching && place.to !== folder) return [];
+    const change = name ?? place;
+    if (!change) return [counted(item)];
+    const { location } = (place ?? change).item;
+    return [{ ...counted(item), name: change.item.name, location }];
+  });
+  return searching ? shown : arranged(shown);
 }
 
 /** The way to each folder the page has shown, so its path shows before the folder comes. */
