@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { ConfirmDialog, Modal } from '../../../../core/shell/frontend/ui/index.js';
-import type { DocumentsItem } from '../../api/client.js';
+import type { DocumentsItem, FolderStep } from '../../api/client.js';
+import { MoveTo } from '../Moving.js';
+import { NEW, type Asked } from './browsing.js';
+import type { useItemChanges } from './useItemChanges.js';
 
-/**
 /**
  * Asks for a name, to make something or rename it: a file's `extension` stays, unshown. It
  * closes as the name is given; the page shows the change while Google makes it.
  */
-export function Naming({
+function Naming({
   title,
   initial,
   extension = '',
@@ -55,7 +57,7 @@ export function Naming({
   );
 }
 
-export function Trash({
+function Trash({
   item,
   done,
   trash,
@@ -79,5 +81,63 @@ export function Trash({
         ? 'It and everything in it go to the trash of the Google account that holds Documents, for 30 days. Its owner can restore them from Google Drive.'
         : 'It goes to the trash of the Google account that holds Documents, for 30 days. Its owner can restore it from Google Drive.'}
     </ConfirmDialog>
+  );
+}
+
+/**
+ * The dialog for what the page is `asked` to do with an item, which makes its change. `path` is
+ * the way to the folder open, and `from` the folder items move out of, `null` for the top; a
+ * search has none.
+ */
+export function Dialogs({
+  asked,
+  done,
+  path,
+  from,
+  changes,
+}: {
+  asked?: Asked;
+  done: () => void;
+  path: FolderStep[];
+  from?: string | null;
+  changes: ReturnType<typeof useItemChanges>;
+}) {
+  return (
+    <>
+      {asked?.to === 'make' && (
+        <Naming
+          title={`New ${NEW.find(([kind]) => kind === asked.kind)![1]}`}
+          initial={NEW.find(([kind]) => kind === asked.kind)![2]}
+          confirm="Create"
+          done={done}
+          save={(name) => changes.make(asked.kind, name)}
+        />
+      )}
+      {asked?.to === 'rename' && (
+        <Naming
+          title={`Rename ${asked.item.kind === 'folder' ? 'folder' : 'file'}`}
+          initial={asked.item.name.slice(
+            0,
+            asked.item.name.length - (asked.item.extension ?? '').length,
+          )}
+          extension={asked.item.extension ?? ''}
+          confirm="Rename"
+          done={done}
+          save={(name) => changes.rename(asked.item, name)}
+        />
+      )}
+      {asked?.to === 'move' && (
+        <MoveTo
+          items={asked.items}
+          path={path}
+          from={from}
+          move={(to) => changes.move(asked.items, to)}
+          done={done}
+        />
+      )}
+      {asked?.to === 'trash' && (
+        <Trash item={asked.item} done={done} trash={() => changes.trash(asked.item)} />
+      )}
+    </>
   );
 }

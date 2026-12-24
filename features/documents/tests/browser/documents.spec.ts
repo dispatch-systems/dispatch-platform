@@ -20,6 +20,26 @@ async function connect(page: Page) {
   await expect(page.getByText('Nothing here yet')).toBeVisible();
 }
 
+/** Uploads two files to the folder open, and gives each once it shows. */
+async function uploadTwo(page: Page) {
+  await page.getByLabel('Files to upload').setInputFiles(
+    ['October EOS.pdf', 'November EOS.pdf'].map((name) => ({
+      name,
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF-1.4'),
+    })),
+  );
+  await page
+    .getByRole('dialog', { name: 'Upload 2 files' })
+    .getByRole('button', { name: 'Upload' })
+    .click();
+  const october = page.getByRole('link', { name: /October EOS\.pdf/ });
+  const november = page.getByRole('link', { name: /November EOS\.pdf/ });
+  await expect(october).toBeVisible();
+  await expect(november).toBeVisible();
+  return { october, november };
+}
+
 test('large folders keep one page mounted in both layouts, search every item and reveal a new folder', async ({
   page,
 }) => {
@@ -322,21 +342,8 @@ test('a member drags files into folders and up the path, moves several at once, 
     await page.getByRole('textbox', { name: 'Name' }).fill(name);
     await page.getByRole('button', { name: 'Create' }).click();
   }
-  await page.getByLabel('Files to upload').setInputFiles(
-    ['October EOS.pdf', 'November EOS.pdf'].map((name) => ({
-      name,
-      mimeType: 'application/pdf',
-      buffer: Buffer.from('%PDF-1.4'),
-    })),
-  );
-  await page
-    .getByRole('dialog', { name: 'Upload 2 files' })
-    .getByRole('button', { name: 'Upload' })
-    .click();
-  const october = page.getByRole('link', { name: /October EOS\.pdf/ });
-  const november = page.getByRole('link', { name: /November EOS\.pdf/ });
+  const { october, november } = await uploadTwo(page);
   const sheets = page.getByRole('link', { name: /^EOS Sheets/ });
-  await expect(november).toBeVisible();
 
   // Dragged onto a folder, a file goes into it; Undo brings it back.
   await october.dragTo(sheets);
@@ -392,6 +399,96 @@ test('a member drags files into folders and up the path, moves several at once, 
     .click();
   await expect(page.getByRole('link', { name: /^Archive/ })).toContainText('1 item');
   await expect(page.getByRole('link', { name: /Checklist\.txt/ })).toHaveCount(0);
+});
+
+test('a change shows at once, and one Google refuses is put back with why', async ({ page }) => {
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await connect(page);
+  await page.getByLabel('New').click();
+  await page.getByRole('button', { name: 'Folder', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Name' }).fill('Archive');
+  await page.getByRole('button', { name: 'Create' }).click();
+  const { october, november } = await uploadTwo(page);
+  const archive = page.getByRole('link', { name: /^Archive/ });
+  const error = page.getByRole('alert');
+  /** Refuses the next call to `path` with `code`, once the test lets it answer. */
+  const refuse = async (path: string, code: string) => {
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route(
+      `**/api/dsp/documents/${path}`,
+      async (route) => {
+        await held;
+        await route.fulfill({ status: 409, json: { error: code } });
+      },
+      { times: 1 },
+    );
+    return answer;
+  };
+
+  const refuseRename = await refuse('items/*/rename', 'documents_name_invalid');
+  await page.getByLabel('Actions for October EOS.pdf').click();
+  await page.getByRole('button', { name: 'Rename' }).click();
+  const renaming = page.getByRole('dialog', { name: 'Rename file' });
+  await renaming.getByRole('textbox', { name: 'Name' }).fill('Week 40');
+  await renaming.getByRole('button', { name: 'Rename' }).click();
+  await expect(page.getByRole('link', { name: /Week 40\.pdf/ })).toBeVisible();
+  await expect(october).toHaveCount(0);
+  refuseRename();
+  await expect(october).toBeVisible();
+  await expect(error).toContainText('Choose a name of up to 200 characters.');
+
+  const refuseTrash = await refuse('items/*/trash', 'documents_item_not_found');
+  await page.getByLabel('Actions for October EOS.pdf').click();
+  await page.getByRole('button', { name: 'Move to trash' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Move to trash' }).click();
+  await expect(october).toHaveCount(0);
+  refuseTrash();
+  await expect(october).toBeVisible();
+  await expect(error).toContainText('That file or folder is gone');
+
+  // The tab a Doc opens in goes with it.
+  const refuseDoc = await refuse('new', 'documents_storage_full');
+  await page.getByLabel('New').click();
+  await page.getByRole('button', { name: 'Google Doc' }).click();
+  await page.getByRole('textbox', { name: 'Name' }).fill('Rescue plan');
+  const opened = page.waitForEvent('popup');
+  await page.getByRole('button', { name: 'Create' }).click();
+  const tab = await opened;
+  await expect(page.getByText('Rescue plan', { exact: true })).toBeVisible();
+  const closed = tab.waitForEvent('close');
+  refuseDoc();
+  await closed;
+  await expect(page.getByText('Rescue plan', { exact: true })).toHaveCount(0);
+  await expect(error).toContainText('is out of storage');
+
+  // Of two moved together, one after the other, the first is refused: it alone comes back, and
+  // Undo takes back the other.
+  const refuseMove = await refuse('items/*/move', 'documents_cannot_move');
+  const both = page.getByRole('link', { name: /EOS\.pdf/ });
+  await october.click({ modifiers: ['ControlOrMeta'] });
+  await november.click({ modifiers: ['ControlOrMeta'] });
+  await page.getByLabel('Actions for November EOS.pdf').click();
+  await page.getByRole('button', { name: 'Move to…' }).click();
+  const moving = page.getByRole('dialog', { name: 'Move 2 items' });
+  await moving.getByRole('button', { name: 'Archive' }).click();
+  await moving.getByRole('button', { name: 'Move here' }).click();
+  await expect(both).toHaveCount(0);
+  await expect(archive).toContainText('2 items');
+  refuseMove();
+  await expect(both).toHaveCount(1);
+  await expect(archive).toContainText('1 item');
+  await expect(error).toContainText('Only its owner can move this file.');
+  await page
+    .getByRole('status')
+    .filter({ hasText: 'Moved to Archive' })
+    .getByRole('button', { name: 'Undo' })
+    .click();
+  await expect(both).toHaveCount(2);
+  await expect(archive).toContainText('0 items');
 });
 
 test('a file the Documents account reaches comes in from its link at once', async ({ page }) => {

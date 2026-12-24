@@ -1,58 +1,38 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSettled } from '../../../core/shell/frontend/runtime/useSettled.js';
-import {
-  ExternalLink,
-  FileUp,
-  FolderUp,
-  HardDriveDownload,
-  LayoutGrid,
-  Link2,
-  List,
-  Plus,
-  Upload,
-} from 'lucide-react';
+import { LayoutGrid, List, Upload } from 'lucide-react';
 import type { DspView } from '../../../core/accounts/api/index.js';
-import { useFeedback } from '../../../core/shell/frontend/runtime/feedback.js';
 import {
   DataState,
   Empty,
-  Popover,
   SearchInput,
   useKeptView,
   ViewSwitch,
   type ViewOption,
 } from '../../../core/shell/frontend/ui/index.js';
 import {
-  createItem,
   foldersChanged,
-  moveItem,
-  renameItem,
-  trashItem,
   useDocumentsFolder,
   type DocumentsConnection,
   type DocumentsOverview,
-  type DocumentsItem,
-  type NewKind,
 } from '../api/client.js';
-import { Tile, kindLabel } from './items.js';
-import { UploadNaming, UploadsPanel, dropped, picked, useUploads, type Picked } from './Uploads.js';
+import { UploadNaming, UploadsPanel, dropped, useUploads, type Picked } from './Uploads.js';
 import { useFromDrive } from './FromDrive.js';
-import { MoveTo, type Place } from './Moving.js';
 import {
   FILTERS,
   LAYOUT,
-  NEW,
   overlaid,
   shown,
-  trails,
   useFolder,
   type Asked,
   type Filter,
   type Layout,
-  type Moved,
 } from './browser/browsing.js';
-import { Naming, Trash } from './browser/dialogs.js';
+import { Dialogs } from './browser/dialogs.js';
+import { Heading } from './browser/Heading.js';
 import { useDragging } from './browser/useDragging.js';
+import { useItemChanges } from './browser/useItemChanges.js';
+import { useListing } from './browser/useListing.js';
 import { usePending } from './browser/usePending.js';
 import { useSelection } from './browser/useSelection.js';
 import { Listing, Path, type Moves } from './browser/views.js';
@@ -83,7 +63,6 @@ export function Browser({
   const [layout, choose] = useKeptView(LAYOUT, LAYOUTS, 'grid');
   const listing = useDocumentsFolder(folder, query);
   const [asked, ask] = useState<Asked>();
-  const { perform, notify } = useFeedback();
   const searching = Boolean(query.trim());
   const read = listing.data;
   const changes = usePending(folder, read, searching);
@@ -102,145 +81,19 @@ export function Browser({
     listing.refresh();
     overviewChanged();
   });
-  const files = useRef<HTMLInputElement>(null);
-  const folders = useRef<HTMLInputElement>(null);
   // A listing Google refused may mean the connection broke: the overview says.
   useEffect(() => {
     if (listing.error) overviewChanged();
   }, [listing.error, overviewChanged]);
   useEffect(() => setSearch(''), [folder]);
-  // Until the folder comes, the last one shown stays, under the folder's own path.
-  const at = read ?? listing.stale;
-  const coming = !read && !listing.error && Boolean(at);
-  const path = read?.path ?? (folder ? (trails.get(folder) ?? at?.path ?? []) : []);
+  const { at, coming, path, name, showsSearch } = useListing(folder, searching, listing);
   const top = !folder;
-  const name = path.at(-1)?.name ?? read?.name ?? '';
-  // What shows is a search's results while the last reading shown came from one.
-  const [searchShown, setSearchShown] = useState(false);
-  useEffect(() => {
-    if (read) setSearchShown(searching);
-  }, [read, searching]);
-  const showsSearch = read ? searching : searchShown;
-  useEffect(() => {
-    if (!read || searching) return;
-    read.path.forEach((_, index) =>
-      trails.set(read.path[index]!.id, read.path.slice(0, index + 1)),
-    );
-    for (const item of read.items)
-      if (item.kind === 'folder')
-        trails.set(item.id, [...read.path, { id: item.id, name: item.name }]);
-  }, [read, searching]);
   const items = at
     ? overlaid(at.items, changes.pending, folder, showsSearch).filter(shown(filter))
     : [];
   const selection = useSelection(items, [folder, query, filter]);
-  const make = (kind: NewKind, title: string) => {
-    // A tab opened by the click itself, so no popup blocker stops it; it goes to the file once
-    // Google has made it.
-    const tab = kind === 'folder' ? null : window.open('about:blank', '_blank');
-    const into = folder;
-    const key = changes.show({
-      folder: into,
-      change: 'made',
-      item: {
-        id: changes.standIn(),
-        name: title,
-        kind,
-        size: null,
-        modifiedAt: new Date().toISOString(),
-        modifiedBy: null,
-        addedBy: null,
-        items: kind === 'folder' ? 0 : null,
-        url: '',
-        location: null,
-        thumbnail: null,
-        extension: null,
-        shortcut: false,
-        unavailable: false,
-      },
-    });
-    void perform(
-      async () => {
-        try {
-          const made = await createItem(into, kind, title);
-          if (tab) tab.location.href = made.url;
-          changes.settle(key, made);
-        } catch (error) {
-          tab?.close();
-          changes.drop(key);
-          throw error;
-        }
-      },
-      `${kindLabel(kind)} created`,
-    );
-  };
-  const rename = (item: DocumentsItem, title: string) => {
-    const key = changes.show({ folder, change: 'renamed', item: { ...item, name: title } });
-    void perform(async () => {
-      try {
-        changes.settle(key, await renameItem(item.id, title));
-      } catch (error) {
-        changes.drop(key);
-        throw error;
-      }
-    }, 'Renamed');
-  };
-  const trash = (item: DocumentsItem) => {
-    const key = changes.show({ folder, change: 'trashed', item });
-    void perform(async () => {
-      try {
-        await trashItem(item.id);
-        changes.settle(key);
-      } catch (error) {
-        changes.drop(key);
-        throw error;
-      }
-    }, 'Moved to the trash');
-  };
-  /**
-   * Moves `items` out of `from` into `to`, one at a time, as Google takes them; Undo takes each
-   * back to the folder it was in.
-   */
-  const move = (moving: DocumentsItem[], to: Place, from = folder, undoing = false) => {
-    const location = to.id ? to.name : null;
-    const keys = moving.map((item) =>
-      changes.show({ folder: from, change: 'moved', item: { ...item, location }, to: to.id }),
-    );
-    selection.clear();
-    void perform(async () => {
-      const moved: Moved[] = [];
-      let failed: unknown;
-      for (const [index, item] of moving.entries()) {
-        try {
-          const answer = await moveItem(item.id, to.id);
-          changes.settle(keys[index]!);
-          moved.push({ item, from: answer.from });
-        } catch (error) {
-          changes.drop(keys[index]!);
-          failed ??= error;
-        }
-      }
-      if (moved.length) {
-        foldersChanged();
-        if (undoing) notify('Move undone');
-        else notify(`Moved to ${to.name}`, { label: 'Undo', run: () => undo(moved, to) });
-      }
-      if (failed instanceof Error) throw failed;
-      if (failed) throw new Error('The move did not finish.');
-    });
-  };
-  const undo = (moved: Moved[], to: Place) => {
-    const back = new Map<string | null, DocumentsItem[]>();
-    for (const { item, from } of moved) back.set(from, [...(back.get(from) ?? []), item]);
-    for (const [from, group] of back) {
-      // A search names the folder each was in; a folder, the one it is.
-      const name = from
-        ? (trails.get(from)?.at(-1)?.name ?? group[0]!.location ?? '')
-        : 'Documents';
-      move(group, { id: from ?? undefined, name }, to.id, true);
-    }
-  };
-  const dragging = useDragging({ chosen: selection.chosen, move, offer });
+  const itemChanges = useItemChanges(folder, changes, selection.clear);
+  const dragging = useDragging({ chosen: selection.chosen, move: itemChanges.move, offer });
   const moves: Moves = {
     selected: selection.selected,
     carrying: dragging.carrying,
@@ -262,106 +115,12 @@ export function Browser({
         : 'Documents';
   return (
     <>
-      <div className="page-heading documents-heading">
-        <div>
-          <h1>Documents</h1>
-        </div>
-        <div className="heading-actions">
-          <a
-            className="link-button documents-link-button"
-            href={read?.url ?? connection.folderUrl}
-            target="_blank"
-            rel="noreferrer"
-          >
-            <ExternalLink size={16} />
-            Open in Drive
-          </a>
-          <Popover
-            className="row-menu documents-upload"
-            triggerClassName="link-button documents-link-button"
-            label="Upload"
-            trigger={
-              <>
-                <Upload size={16} />
-                Upload
-              </>
-            }
-            anchored
-          >
-            <button onClick={() => files.current?.click()}>
-              <span className="documents-menu-icon">
-                <FileUp size={16} />
-              </span>
-              Files
-            </button>
-            <button onClick={() => folders.current?.click()}>
-              <span className="documents-menu-icon">
-                <FolderUp size={16} />
-              </span>
-              Folder
-            </button>
-            {overview.picker && (
-              <>
-                <span className="documents-menu-rule" role="separator" />
-                <button onClick={fromDrive.askLink}>
-                  <span className="documents-menu-icon">
-                    <Link2 size={16} />
-                  </span>
-                  Drive link
-                </button>
-                <button onClick={fromDrive.open}>
-                  <span className="documents-menu-icon">
-                    <HardDriveDownload size={16} />
-                  </span>
-                  Google Drive
-                </button>
-              </>
-            )}
-          </Popover>
-          <Popover
-            className="row-menu documents-new"
-            label="New"
-            trigger={
-              <>
-                <Plus size={16} />
-                New
-              </>
-            }
-            anchored
-          >
-            {NEW.map(([kind, label]) => (
-              <button key={kind} onClick={() => ask({ to: 'make', kind })}>
-                <Tile kind={kind} />
-                {label}
-              </button>
-            ))}
-          </Popover>
-          <input
-            ref={files}
-            type="file"
-            multiple
-            hidden
-            aria-label="Files to upload"
-            onChange={(event) => {
-              offer(picked(event.target.files));
-              event.target.value = '';
-            }}
-          />
-          <input
-            ref={(input) => {
-              folders.current = input;
-              if (input) input.webkitdirectory = true;
-            }}
-            type="file"
-            hidden
-            aria-label="Folder to upload"
-            onChange={(event) => {
-              offer(picked(event.target.files));
-              event.target.value = '';
-            }}
-          />
-        </div>
-      </div>
+      <Heading
+        url={read?.url ?? connection.folderUrl}
+        fromDrive={overview.picker ? fromDrive : undefined}
+        ask={ask}
+        offer={offer}
+      />
       <div className="documents-toolbar">
         {path.length > 0 ? (
           <Path view={view} path={path} moves={moves} />
@@ -459,40 +218,13 @@ export function Browser({
         />
       )}
       {fromDrive.dialog}
-      {asked?.to === 'make' && (
-        <Naming
-          title={`New ${NEW.find(([kind]) => kind === asked.kind)![1]}`}
-          initial={NEW.find(([kind]) => kind === asked.kind)![2]}
-          confirm="Create"
-          done={() => ask(undefined)}
-          save={(name) => make(asked.kind, name)}
-        />
-      )}
-      {asked?.to === 'rename' && (
-        <Naming
-          title={`Rename ${asked.item.kind === 'folder' ? 'folder' : 'file'}`}
-          initial={asked.item.name.slice(
-            0,
-            asked.item.name.length - (asked.item.extension ?? '').length,
-          )}
-          extension={asked.item.extension ?? ''}
-          confirm="Rename"
-          done={() => ask(undefined)}
-          save={(name) => rename(asked.item, name)}
-        />
-      )}
-      {asked?.to === 'move' && (
-        <MoveTo
-          items={asked.items}
-          path={path}
-          from={showsSearch ? undefined : (folder ?? null)}
-          move={(to) => move(asked.items, to)}
-          done={() => ask(undefined)}
-        />
-      )}
-      {asked?.to === 'trash' && (
-        <Trash item={asked.item} done={() => ask(undefined)} trash={() => trash(asked.item)} />
-      )}
+      <Dialogs
+        asked={asked}
+        done={() => ask(undefined)}
+        path={path}
+        from={showsSearch ? undefined : (folder ?? null)}
+        changes={itemChanges}
+      />
     </>
   );
 }
