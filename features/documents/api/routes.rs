@@ -8,7 +8,7 @@ use crate::{
         drive::PICTURE_SIZES,
         files,
         google::{self, RETURN_PATH},
-        picker, team,
+        link, picker, team,
     },
 };
 use axum::{
@@ -292,7 +292,7 @@ fn link(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     let from = optional(&input.body, "from", |b, key| {
         v::choice(b, key, &["settings"])
     })?;
-    Reply::of(&team::start_link(db, c, &input.site, from.is_some())?)
+    Reply::of(&link::start_link(db, c, &input.site, from.is_some())?)
 }
 async fn finish_link(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
@@ -300,7 +300,7 @@ async fn finish_link(state: Arc<State>, input: Input, access: Dsp) -> Result<Rep
     v::fields(&input.body, &["state", "code"])?;
     let sign_in = v::text(&input.body, "state", 40, 200)?.to_owned();
     let code = v::text(&input.body, "code", 1, 2048)?.to_owned();
-    Reply::of(&team::finish_link(&state, c, access, sign_in, code).await?)
+    Reply::of(&link::finish_link(&state, c, access, sign_in, code).await?)
 }
 /// Google sends the browser back here, without the session: its cookie stays on Dispatch's
 /// own site. So the browser goes on with what Google sent to the page the sign-in started on,
@@ -331,7 +331,7 @@ async fn returned(state: Arc<State>, request: Request) -> Response {
     };
     let (page, back) = {
         let mut back = url::form_urlencoded::Serializer::new(String::new());
-        let page = if team::back_to_documents(sign_in) {
+        let page = if link::back_to_documents(sign_in) {
             "documents"
         } else {
             back.append_pair("tab", "connections");

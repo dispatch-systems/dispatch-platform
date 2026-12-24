@@ -8,18 +8,16 @@
 use super::{
     access::{self, on_drive},
     drive::{Refused, Share},
-    google::{self, Google},
     grant::{self, Grant},
     storage::{DocumentsStore, Person, SharedFile, Sharing},
 };
-use crate::api::types::{GoogleSignIn, MySharing, SharingState};
+use crate::api::types::{MySharing, SharingState};
 use dispatch_core::{
-    Changes, Result, State,
+    Result, State,
     accounts::Context,
     db::{Store, iso},
-    ensure,
-    foundation::{config::Site, crypto, observability},
-    server::{http::route::Dsp, mail::templates},
+    foundation::observability,
+    server::mail::templates,
 };
 use serde_json::json;
 use std::{collections::BTreeSet, sync::Arc};
@@ -104,29 +102,39 @@ async fn sync_held(state: &Arc<State>, owner: &Grant) -> Result<Vec<Share>> {
             ))
         })
         .await?;
-    let folder = owner.connection.folder_id.clone();
-    let shared_with = |shares: &[Share], email: &str| {
-        shares
-            .iter()
-            .find(|share| {
-                share.kind == "user"
-                    && share
-                        .email_address
-                        .as_deref()
-                        .is_some_and(|other| other.eq_ignore_ascii_case(email))
-            })
-            .map(|share| share.id.clone())
-    };
-    let mut changed: Vec<Person> = Vec::new();
-    let mut mail: Vec<String> = Vec::new();
-    // Where the folder is shared with each member, for the files shared with them too.
-    let mut addresses: Vec<String> = Vec::new();
-    // Why Google was asked nothing more: the DSP disabled meanwhile.
-    let mut stopped = None;
-    for member in &wanted {
+    let mut done = Done::default();
+    let shared = share_folder(&drive, &wanted, people, &mut shares, &mut done).await;
+    // What Google did is kept, even when Google was asked nothing more, as with the DSP
+    // disabled meanwhile: the next sync goes on from there.
+    save(state, owner, done, name).await?;
+    share_files(state, &drive, &shared?).await?;
+    access::current(state, owner).await?;
+    Ok(shares)
+}
+
+/// What sharing the folder has done so far, to be saved.
+#[derive(Default)]
+struct Done {
+    changed: Vec<Person>,
+    /// Those who left, once the folder is taken back from them.
+    gone: Vec<Person>,
+    /// The members to email how to link a Google account.
+    mail: Vec<String>,
+}
+
+/// Shares the folder with each member in `wanted` and takes it back from the rest of `people`,
+/// up to the first call that fails. Answers the addresses it's shared with the members at, for
+/// the files shared with them too.
+async fn share_folder(
+    drive: &access::Drive,
+    wanted: &[Member],
+    people: Vec<Person>,
+    shares: &mut Vec<Share>,
+    done: &mut Done,
+) -> Result<Vec<String>> {
+    let mut addresses = Vec::new();
+    for member in wanted {
         let before = people.iter().find(|person| person.user == member.user);
-        let linked = before.and_then(|person| person.linked.clone());
-        let target = linked.clone().unwrap_or_else(|| member.email.clone());
         let mut person = before.cloned().unwrap_or(Person {
             user: member.user.clone(),
             linked: None,
@@ -134,103 +142,112 @@ async fn sync_held(state: &Arc<State>, owner: &Grant) -> Result<Vec<Share>> {
             sharing: Sharing::NeedsAccount,
             emailed_at: None,
         });
-        if let Some(id) = shared_with(&shares, &target) {
-            person.shared = Some((target, id));
-            person.sharing = Sharing::Shared;
-        } else {
-            // A share at an address they moved on from goes.
-            if let Some((_, old)) = person.shared.clone() {
-                if let Err(error) = drive.google.unshare(&drive.access, &folder, &old).await {
-                    stopped = Some(error);
-                    break;
-                }
-                shares.retain(|share| share.id != old);
-                person.shared = None;
-            }
-            let sharing = match drive.google.share(&drive.access, &folder, &target).await {
-                Ok(sharing) => sharing,
-                Err(error) => {
-                    // Only the share at their old address was taken back, if any: someone not
-                    // shared with yet isn't saved, so the minute's check still finds them
-                    // missing and shares with them.
-                    if before.is_some_and(|before| before != &person) {
-                        changed.push(person);
-                    }
-                    stopped = Some(error);
-                    break;
-                }
-            };
-            match sharing {
-                Ok(id) => {
-                    shares.push(Share {
-                        id: id.clone(),
-                        role: "writer".into(),
-                        kind: "user".into(),
-                        email_address: Some(target.clone()),
-                    });
-                    person.shared = Some((target, id));
-                    person.sharing = Sharing::Shared;
-                }
-                Err(Refused::NoGoogleAccount) => {
-                    person.sharing = Sharing::NeedsAccount;
-                    if person.emailed_at.is_none() {
-                        mail.push(member.user.clone());
-                        person.emailed_at = Some(iso());
-                    }
-                }
-                Err(Refused::Other(code)) => person.sharing = Sharing::Refused(code),
-            }
-        }
+        let shared = share_with(drive, member, &mut person, shares).await;
         if let (Sharing::Shared, Some((email, _))) = (&person.sharing, &person.shared) {
             addresses.push(email.clone());
         }
-        if before != Some(&person) {
-            changed.push(person);
+        // Someone new whose share failed isn't saved, so the minute's check still finds them
+        // missing and shares with them.
+        if before != Some(&person) && (before.is_some() || shared.is_ok()) {
+            done.changed.push(person);
+        }
+        if shared? {
+            done.mail.push(member.user.clone());
         }
     }
-    // Those who left, once the folder is taken back from them.
-    let mut gone: Vec<Person> = Vec::new();
     let left = people
         .into_iter()
         .filter(|person| !wanted.iter().any(|member| member.user == person.user));
     for person in left {
-        if stopped.is_some() {
-            break;
-        }
         if let Some((_, id)) = &person.shared {
-            if let Err(error) = drive.google.unshare(&drive.access, &folder, id).await {
-                stopped = Some(error);
-                break;
-            }
-            shares.retain(|share| &share.id != id);
+            take_back(drive, id, shares).await?;
         }
-        gone.push(person);
+        done.gone.push(person);
     }
+    Ok(addresses)
+}
+
+/// Shares the folder with `member` at the account they linked, or else their Dispatch email,
+/// and notes in `person` what Google did, also when a later call fails. Answers whether to
+/// email them how to link a Google account.
+async fn share_with(
+    drive: &access::Drive,
+    member: &Member,
+    person: &mut Person,
+    shares: &mut Vec<Share>,
+) -> Result<bool> {
+    let target = person
+        .linked
+        .clone()
+        .unwrap_or_else(|| member.email.clone());
+    let has = shares.iter().find(|share| {
+        share.kind == "user"
+            && share
+                .email_address
+                .as_deref()
+                .is_some_and(|other| other.eq_ignore_ascii_case(&target))
+    });
+    if let Some(share) = has {
+        person.shared = Some((target, share.id.clone()));
+        person.sharing = Sharing::Shared;
+        return Ok(false);
+    }
+    // A share at an address they moved on from goes.
+    if let Some((_, old)) = &person.shared {
+        take_back(drive, old, shares).await?;
+        person.shared = None;
+    }
+    let folder = &drive.owner.connection.folder_id;
+    match drive.google.share(&drive.access, folder, &target).await? {
+        Ok(id) => {
+            shares.push(Share {
+                id: id.clone(),
+                role: "writer".into(),
+                kind: "user".into(),
+                email_address: Some(target.clone()),
+            });
+            person.shared = Some((target, id));
+            person.sharing = Sharing::Shared;
+        }
+        Err(Refused::NoGoogleAccount) => {
+            person.sharing = Sharing::NeedsAccount;
+            if person.emailed_at.is_none() {
+                person.emailed_at = Some(iso());
+                return Ok(true);
+            }
+        }
+        Err(Refused::Other(code)) => person.sharing = Sharing::Refused(code),
+    }
+    Ok(false)
+}
+
+/// Takes back the folder's share `id`.
+async fn take_back(drive: &access::Drive, id: &str, shares: &mut Vec<Share>) -> Result<()> {
+    let folder = &drive.owner.connection.folder_id;
+    drive.google.unshare(&drive.access, folder, id).await?;
+    shares.retain(|share| share.id != id);
+    Ok(())
+}
+
+/// Saves what sharing the folder did, and emails the members who need a Google account.
+async fn save(state: &Arc<State>, owner: &Grant, done: Done, name: String) -> Result<()> {
     let origin = state.config.origin.clone();
     let dev = state.config.environment.is_preview();
-    // What Google made is kept, the DSP disabled meanwhile or not: the next sync once it's
-    // enabled goes on from there.
     owner
         .run_finished(state, move |db, owner| {
             let dsp = &owner.key.dsp;
-            for person in &changed {
+            for person in &done.changed {
                 db.save_documents_person(dsp, person)?;
             }
-            for person in &gone {
+            for person in &done.gone {
                 db.remove_documents_person(dsp, &person.user)?;
             }
-            for user in &mail {
+            for user in &done.mail {
                 email(db, dsp, user, &name, &origin, dev);
             }
             Ok(())
         })
-        .await?;
-    if let Some(error) = stopped {
-        return Err(error);
-    }
-    share_files(state, &drive, &addresses).await?;
-    access::current(state, owner).await?;
-    Ok(shares)
+        .await
 }
 
 /// Shares each file someone else owns that Documents holds a shortcut to with everyone the
@@ -254,7 +271,21 @@ async fn share_files(
     let made = owner
         .read(state, |db, owner| db.documents_shared_files(&owner.key.dsp))
         .await?;
-    for file in &targets {
+    share_missing(state, drive, &targets, &wanted, &made).await?;
+    take_back_files(state, drive, &targets, &wanted, made).await
+}
+
+/// Shares each file in `targets` with each address in `wanted` that has it neither through a
+/// share in `made` nor from anyone else.
+async fn share_missing(
+    state: &Arc<State>,
+    drive: &access::Drive,
+    targets: &BTreeSet<String>,
+    wanted: &BTreeSet<String>,
+    made: &[SharedFile],
+) -> Result<()> {
+    let owner = &drive.owner;
+    for file in targets {
         let missing: Vec<&String> = wanted
             .iter()
             .filter(|email| {
@@ -314,6 +345,19 @@ async fn share_files(
             }
         }
     }
+    Ok(())
+}
+
+/// Takes back each share in `made` whose file is no longer in `targets`, or whose address is
+/// no longer in `wanted`.
+async fn take_back_files(
+    state: &Arc<State>,
+    drive: &access::Drive,
+    targets: &BTreeSet<String>,
+    wanted: &BTreeSet<String>,
+    made: Vec<SharedFile>,
+) -> Result<()> {
+    let owner = &drive.owner;
     for shared in made {
         if targets.contains(&shared.file) && wanted.contains(&shared.email) {
             continue;
@@ -449,67 +493,6 @@ pub(super) fn share_soon(state: &Arc<State>, owner: &Grant) {
             );
         }
     });
-}
-
-/// A link sign-in's state names the DSP, then says it links a member's own account, and
-/// whether they started on Settings' Connections rather than Documents.
-const LINK: &str = ".link.";
-const FROM_SETTINGS: &str = ".link.settings.";
-pub fn is_link(sign_in: &str) -> bool {
-    sign_in.contains(LINK)
-}
-/// Whether Google sends the browser back to Documents: for a member who linked their account
-/// from there. Every other sign-in started on Settings' Connections.
-pub fn back_to_documents(sign_in: &str) -> bool {
-    is_link(sign_in) && !sign_in.contains(FROM_SETTINGS)
-}
-/// Starts a member's sign-in with Google to link their own account, from Settings'
-/// Connections or else from Documents, at the address `site`.
-pub fn start_link(
-    db: &Store,
-    c: &Context,
-    site: &Site,
-    from_settings: bool,
-) -> Result<GoogleSignIn> {
-    let google = Google::of(&db.config)?;
-    let link = if from_settings { FROM_SETTINGS } else { LINK };
-    let named = google::sign_in_of(&c.dsp.id, site);
-    let state = format!("{named}{link}{}", crypto::token()?);
-    let verifier = crypto::token()?;
-    db.start_documents_sign_in(&c.dsp.id, c.actor(), &state, &verifier)?;
-    Ok(GoogleSignIn {
-        url: google.link_url(&db.config.origin, &state, &verifier),
-    })
-}
-/// Finishes it: keeps the address Google proved, and shares the folder with it.
-pub async fn finish_link(
-    state: &Arc<State>,
-    c: Context,
-    access: Dsp,
-    sign_in: String,
-    code: String,
-) -> Result<Option<MySharing>> {
-    ensure(is_link(&sign_in), "documents_connect_expired", 409)?;
-    let (dsp, actor) = (c.dsp.id.clone(), c.actor().to_owned());
-    let verifier = state
-        .write(Changes::Everything, move |db| {
-            db.finish_documents_sign_in(&dsp, &actor, &sign_in)
-        })
-        .await?;
-    let owner = grant::capture_member(state, c, access, None).await?;
-    let google = Google::of(&state.config)?;
-    let email = google
-        .linked_email(&state.config.origin, &code, &verifier)
-        .await?;
-    let c = owner
-        .run_member(state, move |db, c| {
-            db.link_documents_google(&c.dsp.id, c.actor(), &email)?;
-            c.audit(db, "documents.linked", &email)?;
-            Ok(c)
-        })
-        .await?;
-    sync_for(state, &owner).await?;
-    owner.read(state, move |db, _| mine(db, &c)).await
 }
 
 #[cfg(test)]
