@@ -309,6 +309,34 @@ impl Store {
         self.clear_live(dsp, provider, Some(id))?;
         self.public_job(self.job_row(id, Some(dsp))?)
     }
+    /// Cancels a DSP's unfinished jobs of one of the provider's kinds. Answers with the
+    /// connection revision of each that a worker held.
+    pub(crate) fn cancel_kind(
+        &self,
+        dsp: &str,
+        provider: Provider,
+        kind: &str,
+    ) -> Result<Vec<i64>> {
+        let jobs = self.jobs.query_as::<JobRow>(
+            concat!(
+                "SELECT * FROM jobs WHERE dsp_id=? AND kind=? AND status IN ",
+                job_statuses!(active)
+            ),
+            params![dsp, kind],
+        )?;
+        self.cancel_jobs(CancelJobs::Kind { dsp, kind })?;
+        // Cancelling clears the lease, so a worker's finish no longer owns
+        // the job and skips this; drop what each job kept, as `cancel` does.
+        for job in &jobs {
+            self.clear_live(dsp, provider, Some(&job.id))?;
+            provider.collector().discard(self, dsp, Some(&job.id))?;
+        }
+        Ok(jobs
+            .iter()
+            .filter(|job| job.status.is_leased())
+            .map(|job| job.connection_revision)
+            .collect())
+    }
     pub fn cancel_provider(&self, id: &str, provider: Provider) -> Result<()> {
         self.clear_live(id, provider, None)?;
         self.cancel_jobs(CancelJobs::Provider { dsp: id, provider })?;

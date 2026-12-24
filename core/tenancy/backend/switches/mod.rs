@@ -1,5 +1,6 @@
 //! Per-DSP switch state, startup carryover, and the audited switch command.
 pub mod plan;
+pub mod switching;
 use super::{
     audit::AuditChange,
     catalog::{Feature, Kind, catalog, effective, find, reads_live},
@@ -243,7 +244,8 @@ impl Store {
     /// the same capability; disabling a provider disables the pages and parts left without
     /// one; a page left with none of its tabs on is disabled. A page switched off keeps its
     /// parts' switches as they are, so they come back as they were. A mandatory feature or
-    /// part has no switch. Every switch is audited; the answer lists them.
+    /// part has no switch. Every switch is audited; the answer lists them. This is the switch
+    /// alone: `switching::switch` also stops what goes off and starts what comes on.
     pub fn set_feature(
         &self,
         dsp: &str,
@@ -252,18 +254,6 @@ impl Store {
         actor: &str,
     ) -> Result<SwitchedFeatures> {
         self.switch_feature(dsp, id, enabled, actor, false)
-    }
-    /// `set_feature`, as an agent's session on Dev asks it: refused when it would switch on a
-    /// feature that reads a provider live, as those reads go on until someone switches it off,
-    /// on an account Dev may share with Production.
-    pub fn set_feature_as_agent(
-        &self,
-        dsp: &str,
-        id: &str,
-        enabled: bool,
-        actor: &str,
-    ) -> Result<SwitchedFeatures> {
-        self.switch_feature(dsp, id, enabled, actor, true)
     }
     fn switch_feature(
         &self,
