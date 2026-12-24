@@ -23,7 +23,8 @@ use crate::{
         changes::ChangeStore,
         files,
         groups::{self, storage::deliveries::DeliveryStore},
-        live, model, reply, sender,
+        live, model, sender,
+        slack::post::{self, OPEN, POST},
         storage::{DOMAIN, conversations::ConversationStore},
     },
     integrations::messages::{self, ID},
@@ -152,9 +153,6 @@ pub fn forgotten(dsp: &str) {
         .unwrap_or_else(|poison| poison.into_inner())
         .retain(|(of, _), _| of != dsp);
 }
-
-pub(crate) const POST: &str = "chat.postMessage";
-pub(crate) const OPEN: &str = "conversations.open";
 
 fn throttled(dsp: &str, team: &str, method: &str, error: Error, unposted: bool) -> Outcome {
     Outcome::Later {
@@ -487,7 +485,7 @@ async fn deliver(
         .before_call(move |db| recipient(db, &at, &due).map(drop));
     let channel = match channel {
         Some(channel) => channel,
-        None => match reply::opened(&bot, &item.user).await {
+        None => match post::opened(&bot, &item.user).await {
             Err(error) if error.is(kit::RATE_LIMITED) => {
                 return Ok(throttled(dsp, &item.team, OPEN, error, *unposted));
             }
@@ -515,7 +513,7 @@ async fn deliver(
         })
     };
     if let Some(since) = since
-        && let Some(ts) = reply::posted(&bot, &channel, event, &item.message, since).await?
+        && let Some(ts) = post::posted(&bot, &channel, event, &item.message, since).await?
     {
         return sent(ts);
     }
@@ -532,15 +530,15 @@ async fn deliver(
         message.initials.as_deref(),
     )
     .await;
-    let mut args = reply::message(&channel, &message.text, &shown, &identity);
-    args["metadata"] = reply::tag(event, &item.message);
+    let mut args = post::message(&channel, &message.text, &shown, &identity);
+    args["metadata"] = post::tag(event, &item.message);
     // Check again after any pacing delay, including a token renewal or a photo retry.
     let (at, due) = (dsp.to_owned(), item.clone());
     let poster = Bot::new(state, dsp, &item.team)
         .until(deadline)
         .before_call(move |db| recipient(db, &at, &due).map(drop));
     *unposted = false;
-    let answer = match reply::post(&poster, &args, !shown.is_empty()).await {
+    let answer = match post::post(&poster, &args, !shown.is_empty()).await {
         Err(error) if error.is(kit::PAST_DEADLINE) => return Ok(too_late()),
         // Slack took nothing, and no earlier try's post is there: the next needn't look for one.
         Err(error) if error.is(kit::RATE_LIMITED) => {
