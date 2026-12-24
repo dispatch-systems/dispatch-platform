@@ -106,28 +106,28 @@ pub fn backup(config: &Config, destination: &Path) -> Result<Value> {
     Ok(json!({"destination":destination,"files":files.len()}))
 }
 /// Refuses a backup from before v0.0.29, whose DSPs' people are in the platform's directory,
-/// where nobody at a DSP could sign in. Only an active or disabled DSP tells: one being set up,
-/// or whose setup failed, may not be marked yet. One with no database tells nothing.
-fn ensure_people_kept(source: &Path) -> Result<()> {
-    let accounts = source.join("data/platform/accounts.sqlite");
-    if !accounts.is_file() {
+/// where nobody at a DSP could sign in. Only an active or disabled DSP tells, and a backup without
+/// its database could not start: one being set up, or whose setup failed, may not be marked yet.
+/// `listed` is each file the backup is made of, found as it was kept.
+fn ensure_people_kept(source: &Path, listed: &HashSet<&str>) -> Result<()> {
+    let accounts = "data/platform/accounts.sqlite";
+    if !listed.contains(accounts) {
         return Ok(());
     }
-    let platform = db::Db(db::read_only(accounts)?);
+    let platform = db::Db(db::read_only(source.join(accounts))?);
     let dsps: Vec<(String,)> = platform.query_as(
         "SELECT id FROM dsps WHERE status IN ('active','suspended')",
         [],
     )?;
     for (id,) in dsps {
-        let database = source.join("dsps").join(id).join("data/dispatch.sqlite");
-        if database.is_file() {
-            let people = db::Db(db::read_only(database)?);
-            ensure(
-                people.setting(DIRECTORY, Value::Null)?.is_string(),
-                "backup_older_than_v0_0_29",
-                400,
-            )?;
-        }
+        let database = format!("dsps/{id}/data/dispatch.sqlite");
+        ensure(listed.contains(database.as_str()), "invalid_backup", 400)?;
+        let people = db::Db(db::read_only(source.join(database))?);
+        ensure(
+            people.setting(DIRECTORY, Value::Null)?.is_string(),
+            "backup_older_than_v0_0_29",
+            400,
+        )?;
     }
     Ok(())
 }
@@ -177,7 +177,7 @@ pub fn restore(source: &Path, target: &Path) -> Result<Value> {
             400,
         )?;
     }
-    ensure_people_kept(source)?;
+    ensure_people_kept(source, &seen)?;
     db::private_dir(target)?;
     for file in files {
         let path = s(file, "path");

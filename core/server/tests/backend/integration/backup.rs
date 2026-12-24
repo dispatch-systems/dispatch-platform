@@ -4,6 +4,8 @@ use dispatch_core::{
     server::operations::{backup, restore},
     testing::{bootstrapped, install},
 };
+use serde_json::Value;
+use std::fs;
 
 /// Leaves the DSP's database as one before v0.0.29 was, unmarked as holding its people.
 fn unmark(db: &Store, dsp: &str) {
@@ -34,6 +36,28 @@ fn a_backup_from_before_dsps_held_their_people_is_refused_with_nothing_written()
         );
         assert!(!restored.exists());
     }
+}
+
+#[test]
+fn a_backup_that_does_not_list_an_active_dsps_database_is_refused_with_nothing_written() {
+    install(&[], &[]);
+    let (_root, db, dsp) = bootstrapped();
+    let external = tempfile::tempdir().unwrap();
+    let (kept, restored) = (external.path().join("kept"), external.path().join("copy"));
+    backup(&db.config, &kept).unwrap();
+    // The database itself stays beside the list, marked, and unchecked.
+    let list = kept.join("backup.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
+    let database = format!("dsps/{dsp}/data/dispatch.sqlite");
+    let files = manifest["files"].as_array_mut().unwrap();
+    files.retain(|file| file["path"] != database.as_str());
+    fs::write(&list, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    assert!(kept.join(&database).is_file());
+    assert_eq!(
+        restore(&kept, &restored).unwrap_err().code,
+        "invalid_backup"
+    );
+    assert!(!restored.exists());
 }
 
 #[test]
