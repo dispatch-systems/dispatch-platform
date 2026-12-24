@@ -299,6 +299,8 @@ test('a member names files as they upload, drops one on the page, renames and do
   await expect(renaming.getByRole('textbox', { name: 'Name' })).toHaveValue('Route notes');
   await renaming.getByRole('textbox', { name: 'Name' }).fill('Route notes week 41');
   await renaming.getByRole('button', { name: 'Rename' }).click();
+  // Its new name shows at once; it downloads under it once Google has it.
+  await expect(page.getByText('Renamed', { exact: true })).toBeVisible();
 
   // Right-clicking a file opens the same menu as its button.
   const saving = page.waitForEvent('download');
