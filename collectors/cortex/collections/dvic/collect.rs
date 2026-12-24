@@ -5,7 +5,7 @@ use crate::{
     connection::{
         self, Driver,
         gate::{self, Turn},
-        performance::{Api, Found, mismatched},
+        performance::Api,
     },
     discovery::Scope,
 };
@@ -267,24 +267,17 @@ impl Driver {
         request.validate()?;
         run.progress(5, "Finding DVIC reports".into()).await?;
         let started_at = now();
-        // A kept scope whose listing named another station, company or DSP is found again,
-        // while the browser is still open for it. A report is checked after the browser
-        // has closed, against what its listing already bound it to: finding the station
-        // again would not change it.
-        let (scope, found) = self.scope_for(&request.scope_request(), false, run).await?;
-        let (scope, listing) = match self.dvic_list(request, &scope, run).await {
-            Err(error) if mismatched(&error) => {
-                let _ = self.known.forget(&request.station);
-                if found == Found::Discovered {
-                    return Err(error);
-                }
-                run.metrics.detail("known_scope_mismatched");
-                let (scope, _) = self.scope_for(&request.scope_request(), true, run).await?;
-                let listing = self.dvic_list(request, &scope, run).await?;
-                (scope, listing)
-            }
-            listing => (scope, listing?),
-        };
+        // Only the listing is read in scope, while the browser is still open to find the
+        // station again. A report is checked after the browser has closed, against what its
+        // listing already bound it to: finding the station again would not change it.
+        let (listing, scope) = self
+            .in_scope(
+                request,
+                &request.scope_request(),
+                run,
+                |driver, request, scope, _, run| Box::pin(driver.dvic_list(request, scope, run)),
+            )
+            .await?;
         self.dvic_read(request, scope, listing, started_at, run)
             .await
     }

@@ -18,7 +18,7 @@ use dispatch_core::{
     Error, Result,
     collection::{
         browser::{
-            Run,
+            Pending, Run,
             http::{Http, Refusal},
         },
         metrics::Recorder,
@@ -442,6 +442,30 @@ impl Driver {
             run.metrics.detail("known_scope_unwritten");
         }
         Ok((scope, Found::Discovered))
+    }
+    /// What `read` reads for `request` in the scope `covers` asks for, with that scope. A
+    /// scope whose read named another station, company or DSP is forgotten; one that was kept
+    /// is found again, and read once more.
+    pub(crate) async fn in_scope<R, T>(
+        &mut self,
+        request: &R,
+        covers: &CollectionRequest,
+        run: &Run<'_>,
+        read: for<'a> fn(&'a mut Self, &'a R, &'a Scope, Found, &'a Run<'a>) -> Pending<'a, T>,
+    ) -> Result<(T, Scope)> {
+        let (scope, found) = self.scope_for(covers, false, run).await?;
+        match read(self, request, &scope, found, run).await {
+            Err(error) if mismatched(&error) => {
+                let _ = self.known.forget(&scope.station);
+                if found == Found::Discovered {
+                    return Err(error);
+                }
+                run.metrics.detail("known_scope_mismatched");
+                let (scope, found) = self.scope_for(covers, true, run).await?;
+                Ok((read(self, request, &scope, found, run).await?, scope))
+            }
+            answer => Ok((answer?, scope)),
+        }
     }
     /// Where the API last answered for `scope`'s company at its station, kept with its scope.
     pub(crate) fn known_api(&self, scope: &Scope, expected_dsp: &str) -> Option<Api> {

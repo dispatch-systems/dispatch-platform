@@ -5,10 +5,7 @@
 use super::{Capture, Collection, DATASETS, Days, Request};
 use crate::{
     codes,
-    connection::{
-        Driver,
-        performance::{Found, mismatched},
-    },
+    connection::{Driver, performance::Found},
     discovery::Scope,
     performance::{Dataset, DatasetCapture, Read},
 };
@@ -111,20 +108,15 @@ impl Driver {
         run: &Run<'_>,
     ) -> Result<(Days, Scope)> {
         request.validate()?;
-        // A kept scope whose reads named another station, company or DSP is found again.
-        let (scope, found) = self.scope_for(&request.scope_request(), false, run).await?;
-        match self.daily_capture(request, &scope, found, run).await {
-            Err(error) if mismatched(&error) => {
-                let _ = self.known.forget(&request.station);
-                if found == Found::Discovered {
-                    return Err(error);
-                }
-                run.metrics.detail("known_scope_mismatched");
-                let (scope, found) = self.scope_for(&request.scope_request(), true, run).await?;
-                self.daily_capture(request, &scope, found, run).await
-            }
-            captured => captured,
-        }
+        self.in_scope(
+            request,
+            &request.scope_request(),
+            run,
+            |driver, request, scope, found, run| {
+                Box::pin(driver.daily_capture(request, scope, found, run))
+            },
+        )
+        .await
     }
     async fn daily_capture(
         &mut self,
@@ -132,7 +124,7 @@ impl Driver {
         scope: &Scope,
         found: Found,
         run: &Run<'_>,
-    ) -> Result<(Days, Scope)> {
+    ) -> Result<Days> {
         let started_at = now();
         // Ranges, unless an earlier attempt met one it couldn't read whole.
         let ranges = if range_failed(run).await? {
@@ -210,7 +202,7 @@ impl Driver {
         days.validate_scope(request, scope)?;
         // Checked, the capture needs the browser no more.
         self.close_browser().await;
-        Ok((days, scope.clone()))
+        Ok(days)
     }
 }
 
