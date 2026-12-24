@@ -381,6 +381,7 @@ async fn a_member_using_the_documents_account_leaves_without_a_share_to_take_bac
     let account = own_account();
     crate::backend::support::connect_as(&state, &dsp, &account).await;
     let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
+    join(&state, &dsp, "Blake", "blake@example.test").await;
     linking(&state, &dsp, &avery, &account)();
     sync(&state, &dsp).await.unwrap();
     leaves_documents(&state, &dsp, &avery).await;
