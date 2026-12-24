@@ -145,7 +145,8 @@ test('with its phone and no Slack, Communications opens on Recents, where its te
         .evaluate((number) => number.scrollWidth - number.clientWidth),
     )
     .toBe(0);
-  // Its box, too narrow for the number, keeps to one line.
+  // On a phone held sideways its box has no room for the number, and keeps to one line.
+  await page.setViewportSize({ width: 734, height: 340 });
   expect(
     await unknown.getByLabel('Message').evaluate((box) => box.scrollHeight - box.clientHeight),
   ).toBe(0);
