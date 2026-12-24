@@ -177,8 +177,9 @@ impl FromRow for RoleRow {
     }
 }
 impl RoleRow {
+    /// What the `role` column records beside `role_id`: whether it's the owner's.
     pub fn legacy(&self) -> &'static str {
-        legacy(self.system, &self.permissions)
+        if self.system { "owner" } else { "member" }
     }
     fn public(self, counts: Option<(i64, i64)>) -> Role {
         Role {
@@ -196,16 +197,6 @@ impl FromRow for CountedRole {
     fn from_row(row: &Row<'_>) -> Result<Self> {
         let counts = (row.get("members")?, row.get("invitations")?);
         Ok(Self(RoleRow::from_row(row)?.public(Some(counts))))
-    }
-}
-// The legacy role column stays populated so an older Rust runtime keeps
-// working after rollback, never with more access than the role grants. That runtime's
-// managers were the members holding the one permission that declares it (`legacy_role`).
-fn legacy(system: bool, permissions: &[String]) -> &'static str {
-    if system {
-        "owner"
-    } else {
-        registry().legacy_role(permissions).unwrap_or("member")
     }
 }
 
@@ -453,15 +444,6 @@ impl Store {
             people.exec(
                 "UPDATE roles SET name=?,permissions=? WHERE id=?",
                 params![name, json!(permissions).to_string(), id],
-            )?;
-            let mirror = legacy(false, &permissions);
-            people.exec(
-                "UPDATE memberships SET role=? WHERE role_id=?",
-                [mirror, id],
-            )?;
-            people.exec(
-                "UPDATE invitations SET role=? WHERE role_id=? AND used_at IS NULL",
-                [mirror, id],
             )?;
             self.expire_views(dsp)?;
             let mut changes = permission_changes(&role.permissions, &permissions);
