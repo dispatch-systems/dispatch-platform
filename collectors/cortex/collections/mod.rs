@@ -20,3 +20,7 @@ fn extra_drivers() -> Vec<(String, String)> {
         .map(|(i, name)| (format!("preview-{i}"), name.to_owned()))
         .collect()
 }
+
+#[cfg(test)]
+#[path = "../tests/backend/collections/requests.rs"]
+mod tests;
