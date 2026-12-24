@@ -1,7 +1,7 @@
 //! A platform owner's link to the account they have at one DSP, as one of its people. Inside
 //! that DSP what they do is that person's: `Store::context` names them as who is acting there,
 //! with the access a platform owner has. Every other DSP knows them as before.
-use super::sessions::{admitted, noted};
+use super::sessions::{noted, standing};
 use super::*;
 use crate::{Changes, accounts::api::types::AccountLink};
 
@@ -21,10 +21,7 @@ impl Store {
     /// found: the account coming back is not its platform owner's again without its proof.
     fn linked_person(&self, dsp: &str, member: &str) -> Result<Option<PublicUser>> {
         let people = self.directory(Some(dsp))?;
-        let person = match UserRow::find(&people, "id", member)?.filter(UserRow::active) {
-            Some(row) if admitted(&people, &row.user, Some(dsp))? => Some(row.user),
-            _ => None,
-        };
+        let person = standing(&people, "id", member, Some(dsp))?.map(|row| row.user);
         drop(people);
         if person.is_none() {
             self.forget_linked_member(dsp, member)?;
@@ -101,10 +98,9 @@ impl Store {
     /// address, so an account with a passkey and no app can't be proved here.
     fn link(&self, a: &Auth, dsp: &str, row: &UserRow, code: Option<&str>) -> Result<()> {
         let people = self.directory(Some(dsp))?;
-        let fresh = UserRow::find(&people, "id", &row.user.id)?;
+        let fresh = standing(&people, "id", &row.user.id, Some(dsp))?;
         ensure(
-            fresh.is_some_and(|fresh| passwords::same_password_user(&fresh, row))
-                && admitted(&people, &row.user, Some(dsp))?,
+            fresh.is_some_and(|fresh| passwords::same_password_user(&fresh, row)),
             "invalid_login",
             403,
         )?;
@@ -219,12 +215,7 @@ impl crate::State {
                     return Err(error);
                 }
                 let people = db.directory(Some(&at))?;
-                Ok(match UserRow::find(&people, "email", &email)? {
-                    Some(row) if row.active() && admitted(&people, &row.user, Some(&at))? => {
-                        Some((row, site))
-                    }
-                    _ => None,
-                })
+                Ok(standing(&people, "email", &email, Some(&at))?.map(|row| (row, site)))
             })
             .await?;
         let Some((row, site)) = found else {

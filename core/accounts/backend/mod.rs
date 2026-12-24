@@ -304,9 +304,7 @@ impl Store {
     /// `user` of the platform's directory while they are an active platform owner, as whom
     /// an outside agent acts: `None` once they are not.
     pub fn active_platform_owner(&self, user: &str) -> Result<Option<PublicUser>> {
-        Ok(UserRow::find(&self.platform, "id", user)?
-            .filter(|row| row.active() && row.user.platform_owner)
-            .map(|row| row.user))
+        Ok(sessions::standing(&self.platform, "id", user, None)?.map(|row| row.user))
     }
     /// The name of `user` of the platform's directory, whatever their standing: `None` once
     /// their account is gone.

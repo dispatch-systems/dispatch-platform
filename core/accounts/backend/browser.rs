@@ -2,7 +2,7 @@
 //! sessions and never conferring fresh-auth authority: observation, which only reads, on Dev
 //! or Production; and an agent's, which acts as the platform owner to test changes, on Dev
 //! alone.
-use super::{Auth, UserRow};
+use super::Auth;
 use crate::{
     Error, Result,
     accounts::api::types::PublicUser,
@@ -250,8 +250,8 @@ fn signed(key: &[u8], config: &Config, raw: &str) -> Result<(Claims, Access)> {
 }
 
 fn owner(db: &Store, value: &Claims) -> Result<PublicUser> {
-    let row = UserRow::find(&db.platform, "id", &value.user)?
-        .filter(|row| row.active() && row.user.platform_owner && row.version == value.version)
+    let row = super::sessions::standing(&db.platform, "id", &value.user, None)?
+        .filter(|row| row.version == value.version)
         .ok_or_else(invalid)?;
     Ok(row.user)
 }

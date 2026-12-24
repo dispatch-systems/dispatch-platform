@@ -28,12 +28,9 @@ impl Store {
     /// a refusal by the limit of the address the passwords came from.
     pub(super) fn note_lockout(&self, email: &str, scope: Option<&str>, site: &Site) -> Result<()> {
         let directory = self.directory(scope)?;
-        let Some(row) = UserRow::find(&directory, "email", email)? else {
+        let Some(row) = standing(&directory, "email", email, scope)? else {
             return Ok(());
         };
-        if !row.active() || !admitted(&directory, &row.user, scope)? {
-            return Ok(());
-        }
         drop(directory);
         let account = Account {
             user: row.user,
@@ -149,14 +146,8 @@ impl Store {
         if raw.starts_with(crate::support::browser::PREFIX) {
             let (id, scope) = crate::support::browser::identity(self, raw, site)?;
             let directory = self.directory(scope.as_deref())?;
-            let row = UserRow::find(&directory, "id", &id)?
-                .filter(UserRow::active)
+            let row = standing(&directory, "id", &id, scope.as_deref())?
                 .ok_or_else(|| Error::new("sign_in_required", 401))?;
-            ensure(
-                admitted(&directory, &row.user, scope.as_deref())?,
-                "sign_in_required",
-                401,
-            )?;
             return Ok(auth(row.user, scope));
         }
         ensure(
@@ -318,12 +309,9 @@ impl Store {
         };
         let account = linked.as_deref().unwrap_or(user);
         let directory = self.directory(scope.as_deref())?;
-        let Some(row) = UserRow::find(&directory, "id", account)?.filter(UserRow::active) else {
+        let Some(row) = standing(&directory, "id", account, scope.as_deref())? else {
             return Ok(false);
         };
-        if !admitted(&directory, &row.user, scope.as_deref())? {
-            return Ok(false);
-        }
         let a = Auth {
             account: Account {
                 user: row.user,
@@ -440,11 +428,7 @@ impl crate::State {
                     return Err(error);
                 }
                 let directory = db.directory(scope.as_deref())?;
-                let row = UserRow::find(&directory, "email", &email)?;
-                let row = match row {
-                    Some(row) if admitted(&directory, &row.user, scope.as_deref())? => Some(row),
-                    _ => None,
-                };
+                let row = known(&directory, "email", &email, scope.as_deref())?;
                 Ok((Some(scope), row))
             })
             .await;
@@ -485,12 +469,9 @@ impl crate::State {
             // The DSP may have been disabled while the password was checked, its sessions ended.
             db.ensure_site_enabled(&site)?;
             let directory = db.directory(scope.as_deref())?;
-            let current = UserRow::find(&directory, "id", &row.user.id)?
-                .ok_or_else(|| Error::new("invalid_login", 401))?;
+            let current = standing(&directory, "id", &row.user.id, scope.as_deref())?;
             ensure(
-                current.active()
-                    && current.version == row.version
-                    && admitted(&directory, &current.user, scope.as_deref())?,
+                current.is_some_and(|current| current.version == row.version),
                 "invalid_login",
                 401,
             )?;
@@ -571,9 +552,29 @@ pub(super) fn noted(note: Result<()>) {
     }
 }
 
+/// The active account whose `column`, `id` or `email`, is `value` in `directory`, that of
+/// `dsp`'s people or the platform's, while it admits them: who may be let in, or acted for.
+pub(super) fn standing(
+    directory: &Db,
+    column: &str,
+    value: &str,
+    dsp: Option<&str>,
+) -> Result<Option<UserRow>> {
+    Ok(known(directory, column, value, dsp)?.filter(UserRow::active))
+}
+
+/// The account `standing` finds, active or not: signing in checks an inactive one's own
+/// password before refusing it.
+fn known(directory: &Db, column: &str, value: &str, dsp: Option<&str>) -> Result<Option<UserRow>> {
+    Ok(match UserRow::find(directory, column, value)? {
+        Some(row) if admitted(directory, &row.user, dsp)? => Some(row),
+        _ => None,
+    })
+}
+
 /// Whether `directory` admits `user`: the platform's its owners alone, whose every DSP is
 /// theirs to open, and a DSP's own the people it still has.
-pub(super) fn admitted(directory: &Db, user: &PublicUser, dsp: Option<&str>) -> Result<bool> {
+fn admitted(directory: &Db, user: &PublicUser, dsp: Option<&str>) -> Result<bool> {
     Ok(match dsp {
         None => user.platform_owner,
         Some(dsp) => directory

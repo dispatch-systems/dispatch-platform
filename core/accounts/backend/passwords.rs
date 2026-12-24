@@ -1,5 +1,5 @@
-use super::notices::Change;
 use super::*;
+use super::{notices::Change, sessions::standing};
 use crate::Changes;
 impl Store {
     /// Replaces `account`'s password with `encoded`, ending everything signed in with the old
@@ -43,11 +43,7 @@ impl Store {
         };
         let dsp = scope.as_deref();
         let people = self.directory(dsp)?;
-        let found = UserRow::find(&people, "email", &email.trim().to_lowercase())?;
-        let found = match found.filter(UserRow::active) {
-            Some(row) if super::sessions::admitted(&people, &row.user, dsp)? => Some(row),
-            _ => None,
-        };
+        let found = standing(&people, "email", &email.trim().to_lowercase(), dsp)?;
         if let Some(UserRow { user, version, .. }) = found {
             let raw = crypto::token()?;
             // Asked for, the link is noted whether or not it could be queued.
