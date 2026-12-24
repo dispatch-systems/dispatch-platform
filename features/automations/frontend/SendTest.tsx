@@ -6,10 +6,10 @@ import { phoneText } from '../../../core/shell/frontend/lib/format.js';
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
 import { Modal, SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import { sendEmployeeTest, sendTest, usePreview, useSample } from '../api/client.js';
-import { recipients, ScheduleState } from './Review.js';
+import { ScheduleState } from './Review.js';
 import { MessagePreview } from './Roster.js';
-import { ready } from './Delivery.js';
-import { fullDay, reasons } from './format.js';
+import { recipients } from './recipients.js';
+import { channels, fullDay, reachText } from './format.js';
 import type { AutomationsOverview, AutomationInput, Destination } from '../api/index.js';
 
 interface Props {
@@ -266,7 +266,7 @@ export function EmployeeTest({
     .sort((a, b) => a.person.name.localeCompare(b.person.name));
   const valid = !error && data?.read && !data.incomplete;
   const canSend =
-    valid && data.canTest && !!message.trim() && selected?.mayTest && ready(selected.status);
+    valid && data.canTest && !!message.trim() && selected?.mayTest && selected.channel;
   const send = useAction(
     async (retry: boolean) => {
       if (retry) {
@@ -326,7 +326,7 @@ export function EmployeeTest({
                     </option>
                     {matches.map((row) => (
                       <option key={row.id} value={row.id}>
-                        {row.person.name} · {reasons[row.status] ?? row.status}
+                        {row.person.name} · {reachText(row)}
                       </option>
                     ))}
                   </select>
@@ -340,10 +340,8 @@ export function EmployeeTest({
             {code && !selected && <span role="alert">Employee no longer scheduled</span>}
             {selected && (
               <div className="automations-detail">
-                {!ready(selected.status) ? (
-                  <span className="automations-warning">
-                    {reasons[selected.status] ?? selected.status}
-                  </span>
+                {!selected.channel ? (
+                  <span className="automations-warning">{reachText(selected)}</span>
                 ) : (
                   <>
                     {selected.offline && (
@@ -354,7 +352,7 @@ export function EmployeeTest({
                       <dd>{selected.sender}</dd>
                       <dt>To</dt>
                       <dd>
-                        {selected.status} · {selected.destination}
+                        {channels[selected.channel]} · {selected.destination}
                       </dd>
                     </dl>
                     {!selected.mayTest && (
@@ -365,7 +363,7 @@ export function EmployeeTest({
                 <div className="automations-thread">
                   <MessagePreview
                     text={selected.person.text}
-                    slack={selected.status === 'Slack'}
+                    slack={selected.channel === 'slack'}
                     sender={selected.d.sender}
                   />
                 </div>

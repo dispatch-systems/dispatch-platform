@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { RunNow } from './RunNow.js';
 import { EmployeeTest, SendTest } from './SendTest.js';
 import { Progress, Schedule, Summary, steps, type Page } from './Setup.js';
-import { Drivers, RecipientList, Review, ScheduleState, recipients } from './Review.js';
-import { Delivery, available } from './Delivery.js';
+import { Drivers, RecipientList, Review, ScheduleState } from './Review.js';
+import { Delivery } from './Delivery.js';
+import { available, recipients } from './recipients.js';
 
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
 import { useLeaveGuard, type Leave } from '../../../core/shell/frontend/runtime/leave.js';

@@ -1,6 +1,7 @@
 import { MessageSquare, Smartphone } from 'lucide-react';
 import { phoneText } from '../../../core/shell/frontend/lib/format.js';
 import { reasons } from './format.js';
+import { unavailable } from './recipients.js';
 import type { AutomationsOverview, Destination, PreviewPerson } from '../api/index.js';
 
 export const weekdays = [
@@ -12,40 +13,6 @@ export const weekdays = [
   'Friday',
   'Saturday',
 ];
-
-export function available(d: Destination, overview: AutomationsOverview) {
-  return (
-    (d.method === 'sms' ||
-      (Boolean(d.sender.trim()) && overview.workspaces.some((t) => t.id === d.team))) &&
-    (d.method === 'slack' || overview.phones.some((p) => p.id === d.phone))
-  );
-}
-
-function unavailable(person: PreviewPerson, number: string) {
-  if (!number) return person.numberIssue ?? 'no_number';
-  return Object.hasOwn(person.blockedNumbers, number)
-    ? (person.blockedNumbers[number] ?? 'number_changed')
-    : 'number_changed';
-}
-
-export function result(d: Destination, p: PreviewPerson, overview: AutomationsOverview) {
-  if (!p.text.trim()) return 'Empty message';
-  if (Array.from(p.text).length > 1000) return 'Too long';
-  if (d.method !== 'sms') {
-    if (!d.sender.trim()) return 'No sender';
-    if (!overview.workspaces.some((t) => t.id === d.team)) return 'No workspace';
-    const matched = p.accounts.filter(
-      (a) => a.team === d.team && (!d.account || a.id === d.account),
-    );
-    if (matched.length === 1) return 'Slack';
-    if (matched.length > 1) return 'Choose account';
-    if (d.method !== 'fallback' || d.account) return 'No Slack match';
-  }
-  if (!overview.phones.some((t) => t.id === d.phone)) return 'No sender';
-  if (!p.numbers.some((n) => !d.number || d.number === n.id)) return unavailable(p, d.number);
-  return d.method === 'fallback' ? 'SMS fallback' : 'SMS';
-}
-export const ready = (status: string) => ['Slack', 'SMS', 'SMS fallback'].includes(status);
 
 interface Props {
   overview: AutomationsOverview;
