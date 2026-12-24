@@ -75,12 +75,12 @@ async fn join(state: &Arc<State>, dsp: &str, first: &str, email: &str) -> String
         .await
         .unwrap()
 }
-/// Changes the role of the member `user` to one of their own without Use Documents.
+/// Changes the role of the member `user` to a new one without Use Documents.
 async fn leaves_documents(state: &Arc<State>, dsp: &str, user: &str) {
     let (c, at, user) = (context(state, dsp).await, dsp.to_owned(), user.to_owned());
     state
         .write(Changes::Everything, move |db| {
-            let role = db.create_role(&c, &format!("Driver {user}"), &[])?;
+            let role = db.create_role(&c, "Driver", &[])?;
             let member = db.members(&at)?.into_iter().find(|m| m.user_id == user);
             db.set_role(&c, &member.unwrap().id, Some(&role.id))
         })
@@ -92,13 +92,13 @@ fn linking(
     state: &Arc<State>,
     dsp: &str,
     user: &str,
-    email: &'static str,
+    email: &str,
 ) -> impl FnOnce() + Send + 'static {
     let (config, key) = (state.config.clone(), state.key.clone());
-    let (dsp, user) = (dsp.to_owned(), user.to_owned());
+    let (dsp, user, email) = (dsp.to_owned(), user.to_owned(), email.to_owned());
     move || {
         let db = Store::open(config, key).unwrap();
-        db.link_documents_google(&dsp, &user, email).unwrap();
+        db.link_documents_google(&dsp, &user, &email).unwrap();
     }
 }
 /// How the folder is shared with the member `user`, at `email`, as Documents tells them.
@@ -380,7 +380,8 @@ async fn a_member_using_the_documents_account_leaves_without_a_share_to_take_bac
     let (_root, state, dsp) = platform();
     let account = own_account();
     crate::backend::support::connect_as(&state, &dsp, &account).await;
-    let avery = join(&state, &dsp, "Avery", &account).await;
+    let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
+    linking(&state, &dsp, &avery, &account)();
     sync(&state, &dsp).await.unwrap();
     leaves_documents(&state, &dsp, &avery).await;
     sync(&state, &dsp).await.unwrap();
