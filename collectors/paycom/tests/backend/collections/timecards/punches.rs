@@ -248,7 +248,6 @@ fn an_audit_lists_its_active_punches_none_when_there_are_none_and_is_refused_in_
     let answer = [json!({"eecode":"A0B1","active":active,"changed":[]})];
     assert_eq!(json!(audited(&answer).unwrap()), active);
     assert!(audited(&[]).unwrap().is_empty());
-    assert!(!rounded(&[]).unwrap());
     for answer in [json!({}), json!({"active":"none"})] {
         let refused = audited(std::slice::from_ref(&answer)).unwrap_err();
         assert!(refused.is(codes::API_UNREADABLE), "{answer}");

@@ -111,10 +111,10 @@ pub(crate) fn audited(answer: &[Value]) -> Result<&[Value]> {
     }
 }
 
-/// Whether Paycom rounds the audited `punches`: it totals more than one in ten by another time
-/// (`effective`) than the one it was made at, and more than one in all, which are no stray's.
-/// Unreadable when none was made at a time, or as many don't say what they're totalled by.
-/// Hours entered without a punch have no time there.
+/// Whether Paycom rounds the audited `punches` of people who punched: it totals more than one
+/// in ten by another time (`effective`) than the one it was made at, and more than one in all,
+/// which are no stray's. Unreadable when none was made at a time, or as many don't say what
+/// they're totalled by. Hours entered without a punch have no time there.
 pub(super) fn rounded(punches: &[&Value]) -> Result<bool> {
     let made = punches
         .iter()
@@ -123,7 +123,7 @@ pub(super) fn rounded(punches: &[&Value]) -> Result<bool> {
         .collect::<Vec<_>>();
     let many = |some: usize| some * 10 > made.len();
     let unsaid = made.iter().filter(|(_, counted)| counted.is_empty());
-    let read = (punches.is_empty() || !made.is_empty()) && !many(unsaid.count());
+    let read = !made.is_empty() && !many(unsaid.count());
     ensure(read, codes::API_UNREADABLE.as_str(), 502)?;
     let moved = made
         .iter()

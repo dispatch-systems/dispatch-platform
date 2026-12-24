@@ -201,6 +201,9 @@ async fn unrounded(
         .collect::<Vec<_>>();
     punched.dedup();
     punched.truncate(AUDITED);
+    if punched.is_empty() {
+        return Ok(());
+    }
     let (from, to) = window(zone, period)?;
     let mut audits = Vec::with_capacity(punched.len());
     for group in punched.chunks(LANES) {

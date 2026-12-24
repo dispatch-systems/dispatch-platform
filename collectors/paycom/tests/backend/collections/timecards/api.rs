@@ -1,4 +1,7 @@
 use super::*;
+use crate::connection::rest::Credentials;
+use axum::{Json, Router};
+use dispatch_core::collection::browser::http::FIXTURE;
 
 #[test]
 fn a_directory_row_reads_as_the_pages_roster_does_with_its_station_from_the_named_category() {
@@ -126,4 +129,45 @@ fn the_punches_asked_for_reach_a_whole_day_either_side_of_the_period() {
         (from, to),
         (at("2026-09-05", "00:00"), at("2026-09-21", "00:00"))
     );
+}
+
+#[tokio::test]
+async fn hours_someone_punched_for_need_an_audit_that_compares_and_none_punched_for_need_none() {
+    let period = period_of(jiff::civil::date(2026, 9, 6), jiff::civil::date(2026, 9, 6));
+    let card = |punches: Value| json!({"employeeCode":"A001","punches":punches});
+    let punched = [card(json!([{"in":"09:01 AM","out":"05:02 PM"}]))];
+    let nobody = [card(json!([]))];
+    // How a client whose audit answers `audit` is judged by the cards read from its punches.
+    let judged = async |audit: Value, cards: &[Value]| {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{FIXTURE}:{}", listener.local_addr().unwrap().port());
+        let app = Router::new().fallback(move || async move { Json(audit) });
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let credentials = Credentials::parse(&json!({"sid":"abc123","token":"t0ken"})).unwrap();
+        let source = Source {
+            client: &Client::new(&origin, &credentials).unwrap(),
+            station: 1,
+            anchor: period.start().unwrap(),
+            site: "",
+        };
+        let zone = clock::zone("America/Chicago").unwrap();
+        let outcome = unrounded(&source, &zone, &period, cards).await;
+        outcome.map_err(|error| error.code)
+    };
+    let audit = |active: Value| json!({"result":true,"data":{"active":active}});
+    let made = |counted: &str| json!({"punchtime":"09:01 AM","effective":counted});
+    let unreadable = || Err(codes::API_UNREADABLE.as_str().to_owned());
+    let nothing = json!({"result":false,"data":"","errors":["No Content Found"]});
+    for (answer, expected) in [
+        (audit(json!([made("09:01 AM"), made("09:01 AM")])), Ok(())),
+        (
+            audit(json!([made("09:00 AM"), made("09:00 AM")])),
+            Err(codes::PUNCHES_ROUNDED.as_str().to_owned()),
+        ),
+        (audit(json!([])), unreadable()),
+        (nothing.clone(), unreadable()),
+    ] {
+        assert_eq!(judged(answer.clone(), &punched).await, expected, "{answer}");
+    }
+    assert_eq!(judged(nothing, &nobody).await, Ok(()));
 }
