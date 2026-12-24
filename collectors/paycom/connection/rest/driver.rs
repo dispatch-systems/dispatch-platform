@@ -19,6 +19,7 @@ use dispatch_core::{
     ensure,
     manifest::registry,
 };
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use jiff::civil::Date;
 use serde_json::{Value, json};
 
@@ -126,19 +127,32 @@ impl Driver {
         })
     }
     /// The client at the data center that takes its SID and Token, with the directory's answer
-    /// there; none when they all refuse them. One that fails may be the client's own, so that
-    /// is the answer when no other takes them.
+    /// there; none when they all refuse them. All are asked at once, so one that is down or slow
+    /// holds up no other. When none gives its rows, one with the function off, or else one that
+    /// failed, may be the client's own, and is the answer.
     async fn locate(&self) -> Result<Option<(Client, Answered)>> {
-        let mut failed = None;
-        for center in &self.data_centers {
-            let client = Client::new(center, &self.credentials)?;
-            match client.get("api/v1/employeedirectory?pagesize=1").await {
-                Ok(Answered::Refused) => {}
-                Ok(directory) => return Ok(Some((client, directory))),
+        let mut asked = self
+            .data_centers
+            .iter()
+            .map(async |center| {
+                let client = Client::new(center, &self.credentials)?;
+                let directory = client.get("api/v1/employeedirectory?pagesize=1").await?;
+                Ok::<_, Error>((client, directory))
+            })
+            .collect::<FuturesUnordered<_>>();
+        let (mut other, mut failed) = (None, None);
+        while let Some(answer) = asked.next().await {
+            match answer {
+                Ok(found @ (_, Answered::Rows(_))) => return Ok(Some(found)),
+                Ok((_, Answered::Refused)) => {}
+                Ok(answered) => other = Some(answered),
                 Err(error) => failed = Some(error),
             }
         }
-        failed.map_or(Ok(None), Err)
+        match (other, failed) {
+            (None, Some(error)) => Err(error),
+            (other, _) => Ok(other),
+        }
     }
     /// Connects, asking each check in turn; ready only when every one passed.
     pub(crate) async fn connect(&mut self) -> Result<()> {

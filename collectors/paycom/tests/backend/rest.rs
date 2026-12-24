@@ -173,16 +173,22 @@ fn production_refuses_api_credentials_before_a_connection_is_touched_and_takes_a
     );
 }
 
-/// A stand-in for one data center: `down`, one that `refuses` every client, or the client's
-/// own, where a connection finds all it asks for.
+/// A stand-in for one data center: one that is `down`, `hangs` or `refuses` every client, one
+/// with every function `off`, or the client's own, where a connection finds all it asks for,
+/// though it answers last.
 async fn center(state: &'static str) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{FIXTURE}:{}", listener.local_addr().unwrap().port());
     let app = Router::new().fallback(move |uri: Uri| async move {
         let status = match state {
             "down" => 503,
+            "hangs" => std::future::pending().await,
             "refuses" => 401,
-            _ => 200,
+            "off" => 403,
+            _ => {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                200
+            }
         };
         let rows = match uri.path().trim_start_matches(ROOT) {
             "api/v1/employeedirectory" => json!([{"eecode":"A001"}]),
@@ -201,7 +207,7 @@ async fn center(state: &'static str) -> String {
 }
 
 #[tokio::test]
-async fn a_data_center_that_is_down_is_passed_over_for_the_clients_own_and_is_no_refusal() {
+async fn connecting_finds_the_clients_own_data_center_whatever_the_others_do() {
     let connected = async |states: &[&'static str]| {
         let mut centers = Vec::new();
         for state in states {
@@ -210,21 +216,29 @@ async fn a_data_center_that_is_down_is_passed_over_for_the_clients_own_and_is_no
         let credentials = Credentials::parse(&json!({"sid":"abc123","token":"t0ken"})).unwrap();
         let anchor = Date::new(2026, 11, 1).ok();
         let mut driver = driver::Driver::new(credentials, String::new(), centers, anchor);
-        let outcome = driver.connect().await.map_err(|error| error.code);
-        let credentials = driver.asked().remove(0);
-        (outcome, credentials.state)
+        // Less than one that hangs is given to answer.
+        let connecting = tokio::time::timeout(Duration::from_secs(30), driver.connect());
+        let outcome = connecting.await.expect("a data center in time");
+        let taken = driver.asked().remove(0).state;
+        (outcome.map_err(|error| error.code), taken)
     };
-    assert_eq!(
-        connected(&["down", "refuses", "own"]).await,
-        (Ok(()), CheckState::Passed)
-    );
-    // Its own may be the one that is down: nothing says the SID and Token are wrong.
-    assert_eq!(
-        connected(&["refuses", "down", "refuses"]).await,
-        (Err("provider_unavailable".to_owned()), CheckState::Waiting)
-    );
-    assert_eq!(
-        connected(&["refuses", "refuses"]).await,
-        (Err("paycom_api_refused".to_owned()), CheckState::Failed)
-    );
+    for other in ["down", "hangs", "refuses", "off"] {
+        assert_eq!(
+            connected(&[other, "own"]).await,
+            (Ok(()), CheckState::Passed),
+            "{other}"
+        );
+    }
+    // With none taking them, its own may be the one that is down or has the function off: only
+    // when all refuse are the SID and Token wrong.
+    for (other, error, taken) in [
+        ("down", "provider_unavailable", CheckState::Waiting),
+        ("off", "paycom_api_function_off", CheckState::Passed),
+        ("refuses", "paycom_api_refused", CheckState::Failed),
+    ] {
+        assert_eq!(
+            connected(&[other, "refuses"]).await,
+            (Err(error.to_owned()), taken)
+        );
+    }
 }
