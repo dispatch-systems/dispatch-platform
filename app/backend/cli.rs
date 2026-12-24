@@ -189,8 +189,8 @@ async fn serve(config: Config) -> Result<()> {
             Ok(())
         }
     };
-    // Each with the code its own failure stops the server with. Where several fail, the first
-    // here is the one reported.
+    // Each with the code for its supervisor failing; `supervise` answers for the task itself.
+    // Where several fail, the first here is the one reported.
     let tasks = [
         (
             "scheduler_failed",
