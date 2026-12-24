@@ -1,5 +1,6 @@
 //! The books a day's reading keeps from one pass to the next, with a page or without.
 use super::*;
+use std::collections::BTreeMap;
 
 /// Each route's record at the revision it was read, what Timecard already held of the day,
 /// and the routes the day's lists have named.
