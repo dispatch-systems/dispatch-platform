@@ -96,6 +96,21 @@ impl Manager {
         lock.try_lock_owned()
             .map_err(|_| Error::new("connection_busy", 409))
     }
+    /// Adds `session`, unless the DSP has one for its provider or memory admits no browser it
+    /// needs.
+    fn register(&self, session: &Arc<Session>) -> Result<()> {
+        let mut sessions = self
+            .sessions
+            .lock()
+            .map_err(|_| Error::new("browser_unavailable", 503))?;
+        let key = session.provider.key(&session.dsp);
+        ensure(!sessions.contains_key(&key), "connection_busy", 409)?;
+        if !session.browserless() {
+            admit(&sessions)?;
+        }
+        sessions.insert(key, session.clone());
+        Ok(())
+    }
     pub async fn revoke_current(&self, session: &Arc<Session>) {
         let removed = {
             let mut sessions = self.sessions.lock().expect("browser registry");

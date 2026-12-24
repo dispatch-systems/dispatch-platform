@@ -1,6 +1,9 @@
 //! One open session with a provider: its driver, its browser if it runs one, and what is asked
 //! of them while it stays open.
-use super::{Collected, Driver, LONGEST_COLLECTION, Manager, Provider, ProviderAuthority, Run};
+use super::{
+    Collected, Driver, LONGEST_COLLECTION, Manager, Provider, ProviderAuthority, Run,
+    start::Prepared,
+};
 use crate::{
     Changes, Error, Result, State,
     collection::metrics::SavedSession,
@@ -53,6 +56,41 @@ pub struct Session {
     pub(super) credential_lease: Mutex<Option<std::fs::File>>,
 }
 impl Session {
+    /// A session about to start as `prepared`, holding its browser's `place` and its sign-in's
+    /// `lease`; `reader` is the live reader opening it, if one is.
+    pub(super) fn new(
+        prepared: &Prepared,
+        place: Option<OwnedSemaphorePermit>,
+        lease: std::fs::File,
+        reader: Option<&'static str>,
+    ) -> Self {
+        let (cancel, _) = watch::channel(false);
+        let run = &prepared.run;
+        Self {
+            id: run.file_name().unwrap().to_string_lossy().into_owned(),
+            dsp: prepared.dsp.clone(),
+            provider: prepared.provider,
+            revision: prepared.revision,
+            timezone: prepared.timezone.clone(),
+            run: run.clone(),
+            profile: prepared.profile.clone(),
+            process_id: std::sync::atomic::AtomicU32::new(0),
+            observed_pss: std::sync::atomic::AtomicU64::new(0),
+            place: Mutex::new(place),
+            browser_exited: AtomicBool::new(false),
+            status: AtomicU8::new(0),
+            worker: AsyncMutex::new(None),
+            commands: Semaphore::new(32),
+            cancel,
+            browserless: AtomicBool::new(prepared.browserless()),
+            saved: Mutex::new(prepared.saved()),
+            started: std::time::Instant::now(),
+            last_used: Mutex::new(std::time::Instant::now()),
+            collecting: AtomicBool::new(reader.is_some()),
+            reader,
+            credential_lease: Mutex::new(Some(lease)),
+        }
+    }
     pub fn observe_memory(&self, memory: &crate::collection::metrics::Memory) {
         if memory.complete {
             self.observed_pss.store(memory.pss, Ordering::Release);

@@ -2,6 +2,7 @@
 //! with a browser that signs in.
 use super::{
     Closing, Driver, Provider, ProviderAuthority, Session, admit, attempt, browseros, fixture,
+    http::SignedIn,
 };
 use crate::{
     Changes, Error, Result, State,
@@ -12,32 +13,84 @@ use crate::{
     tenancy::api::types::DspStatus,
 };
 use serde_json::{Value, json};
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, AtomicU8, Ordering},
+use std::{
+    path::PathBuf,
+    sync::{Arc, atomic::Ordering},
 };
-use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore, watch};
+use tokio::sync::OwnedSemaphorePermit;
 /// How long a sign-in waits for its page to be ready or to ask for a code, in seconds.
 const SIGN_IN_SECONDS: u64 = 180;
+/// How a session starts. `S` is what its caller takes of the session a sign-in saved.
+enum Start<S> {
+    /// With its collector's own driver, as its credentials need no browser.
+    Direct(Box<dyn Driver>),
+    /// In fixture mode, with no provider.
+    Fixture,
+    /// Reading with the session a sign-in saved, until it needs a browser.
+    Saved(S),
+    Browser,
+}
+impl<S> Start<S> {
+    fn browserless(&self) -> bool {
+        !matches!(self, Self::Browser)
+    }
+}
+/// What a session is made from, read in one database turn.
+pub(super) struct Prepared {
+    pub(super) dsp: String,
+    pub(super) provider: Provider,
+    pub(super) revision: i64,
+    pub(super) timezone: String,
+    pub(super) run: PathBuf,
+    pub(super) profile: PathBuf,
+    credentials: Value,
+    start: Start<SignedIn>,
+}
+impl Prepared {
+    pub(super) fn browserless(&self) -> bool {
+        self.start.browserless()
+    }
+    pub(super) fn saved(&self) -> Option<SavedSession> {
+        matches!(self.start, Start::Saved(_)).then_some(SavedSession::Browserless)
+    }
+}
 impl Store {
-    /// Whether a job of `kind` for the DSP starts with no browser, as
-    /// `State::ensure_provider_browser` starts it: with its collector's own driver, or the
-    /// session a sign-in saved.
-    pub(crate) fn starts_browserless(&self, id: &str, kind: JobKind) -> Result<bool> {
+    /// How a session for the DSP starts with these `credentials`: `saved` looks for the session
+    /// a sign-in saved, asked only when a job of `kind` may read with one.
+    fn session_start<S>(
+        &self,
+        dsp: &str,
+        provider: Provider,
+        credentials: &Value,
+        kind: Option<JobKind>,
+        saved: impl FnOnce() -> Result<Option<S>>,
+    ) -> Result<Start<S>> {
+        let collector = provider.collector();
+        if let Some(driver) = collector.direct(self, dsp, credentials)? {
+            return Ok(Start::Direct(driver));
+        }
         if self.config.fixture && self.config.fixture_url.is_none() {
-            return Ok(true);
+            return Ok(Start::Fixture);
         }
-        let (provider, collector) = (kind.provider(), kind.provider().collector());
-        if collector.resumes(kind.as_str())
-            && self.saved_session_path(id, provider)?.try_exists()?
-        {
-            return Ok(true);
-        }
+        let resumes = kind.is_some_and(|kind| collector.resumes(kind.as_str()));
+        let saved = if resumes { saved()? } else { None };
+        Ok(saved.map_or(Start::Browser, Start::Saved))
+    }
+    /// Whether a job of `kind` for the DSP starts with no browser. The session a sign-in saved
+    /// is only looked for: the job's own start opens it.
+    pub(crate) fn starts_browserless(&self, id: &str, kind: JobKind) -> Result<bool> {
+        let provider = kind.provider();
         let credentials = self.credentials(id, provider)?;
-        Ok(collector.direct(self, id, &credentials)?.is_some())
+        let start = self.session_start(id, provider, &credentials, Some(kind), || {
+            let saved = self.saved_session_path(id, provider)?.try_exists()?;
+            Ok(saved.then_some(()))
+        })?;
+        Ok(start.browserless())
     }
 }
 impl State {
+    /// The DSP's session with `provider`, signed in or waiting on a person to finish: the one
+    /// open, checked again on an owner's `retry`, or one started now.
     pub(crate) async fn ensure_provider_browser(
         self: &Arc<Self>,
         id: &str,
@@ -45,49 +98,8 @@ impl State {
         provider: Provider,
         authority: ProviderAuthority,
     ) -> Result<Arc<Session>> {
-        let dsp = id.to_owned();
-        let initial_authority = authority.clone();
-        let fixture = self.config.fixture && self.config.fixture_url.is_none();
-        let (dsp, credentials, revision, run, profile, direct, saved) = self
-            .write(Changes::Nothing, move |db| {
-                initial_authority.check(db, &dsp, provider)?;
-                let value = db.ensure_dsp_active(&dsp)?;
-                let connection = db
-                    .connection_lease(&dsp, provider)?
-                    .ok_or_else(|| Error::new("connection_required", 409))?;
-                ensure(connection.enabled, "connection_required", 409)?;
-                let runs = db::private_dir(&db.config.environment_root().join("browser-runs"))?;
-                let run = runs.join(crypto::id("run")?);
-                let profile = db::private_dir(&db.area(&dsp, "state")?.join("browsers"))?
-                    .join(format!("{}-browseros", provider.id()));
-                let credentials = db.credentials(&dsp, provider)?;
-                // The collector's own driver, when these credentials need no browser.
-                let direct = provider.collector().direct(db, &dsp, &credentials)?;
-                // The session a sign-in saved, for a job whose collection may read with it and
-                // start no browser. An owner's retry signs in as always.
-                let saved = match &initial_authority {
-                    ProviderAuthority::Job { id, .. }
-                        if direct.is_none()
-                            && !retry
-                            && !fixture
-                            && provider
-                                .collector()
-                                .resumes(db.job_row(id, Some(&dsp))?.kind.as_str()) =>
-                    {
-                        db.saved_session(&dsp, provider, connection.revision)?
-                    }
-                    _ => None,
-                };
-                Ok((
-                    value,
-                    credentials,
-                    connection.revision,
-                    run,
-                    profile,
-                    direct,
-                    saved,
-                ))
-            })
+        let prepared = self
+            .prepare_session(id, provider, &authority, retry)
             .await?;
         if let Some(session) = self.browsers.get_for(id, provider) {
             ensure(
@@ -95,177 +107,211 @@ impl State {
                 "connection_busy",
                 409,
             )?;
-            ensure(session.revision == revision, "connection_changed", 409)?;
+            let current = session.revision == prepared.revision;
+            ensure(current, "connection_changed", 409)?;
             if retry {
-                let result = session
-                    .request_guarded(
-                        json!({"action":"check","credentials":credentials}),
-                        &["ready", "challenge"],
-                        SIGN_IN_SECONDS,
-                        self,
-                        &authority,
-                    )
-                    .await;
-                let persisted = self.browser_result(&session, &result, &authority).await;
-                if result.is_err() || persisted.is_err() {
-                    // An existing browser may belong to another authorized member
-                    // or job. A caller losing authority must not tear it down.
-                    if authority
-                        .revalidate(self, &session.dsp, session.provider)
-                        .await
-                        .is_ok()
-                    {
-                        self.browsers.revoke_current(&session).await;
-                    }
-                }
-                persisted?;
-                result?;
+                self.recheck_session(&session, &prepared.credentials, &authority)
+                    .await?;
             }
             return Ok(session);
         }
-        let browserless = direct.is_some() || fixture || saved.is_some();
         // Before its sign-in is leased, which others may need while it waits.
-        let place = if browserless {
+        let place = if prepared.browserless() {
             None
         } else {
             Some(self.browsers.place_to_start().await?)
         };
-        let credential_lease = self
-            .read({
-                let dsp = id.to_owned();
-                move |db| db.browser_lease(&dsp, provider)
-            })
+        let dsp = id.to_owned();
+        let lease = self
+            .read(move |db| db.browser_lease(&dsp, provider))
             .await?;
-        let (cancel, _) = watch::channel(false);
-        let session = Arc::new(Session {
-            id: run.file_name().unwrap().to_string_lossy().into_owned(),
-            dsp: id.into(),
-            provider,
-            revision,
-            timezone: dsp.timezone.clone(),
-            run: run.clone(),
-            profile: profile.clone(),
-            process_id: std::sync::atomic::AtomicU32::new(0),
-            observed_pss: std::sync::atomic::AtomicU64::new(0),
-            place: Mutex::new(place),
-            browser_exited: AtomicBool::new(false),
-            status: AtomicU8::new(0),
-            worker: AsyncMutex::new(None),
-            commands: Semaphore::new(32),
-            cancel,
-            browserless: AtomicBool::new(browserless),
-            saved: Mutex::new(saved.is_some().then_some(SavedSession::Browserless)),
-            started: std::time::Instant::now(),
-            last_used: Mutex::new(std::time::Instant::now()),
-            collecting: AtomicBool::new(authority.reader().is_some()),
-            reader: authority.reader(),
-            credential_lease: Mutex::new(Some(credential_lease)),
-        });
-        {
-            let mut sessions = self
-                .browsers
-                .sessions
-                .lock()
-                .map_err(|_| Error::new("browser_unavailable", 503))?;
-            ensure(
-                !sessions.contains_key(&provider.key(id)),
-                "connection_busy",
-                409,
-            )?;
-            if !browserless {
-                admit(&sessions)?;
-            }
-            sessions.insert(provider.key(id), session.clone());
-        }
+        let session = Arc::new(Session::new(&prepared, place, lease, authority.reader()));
+        self.browsers.register(&session)?;
         // Registered, it closes unless the start ends with it ready to use: a start dropped
         // partway, as a read cut off or switched off, leaves nothing behind.
         let mut starting = Closing::new(self, session.clone());
-        // What a driver without a browser is about to ask, each still waiting.
-        let asking = direct.as_ref().map(|driver| driver.checks());
-        let command = self.start_command(&credentials, &session.timezone, retry);
-        let start = async {
-            let mut worker = session.worker.lock().await;
-            ensure(!session.closed(), "verification_expired", 409)?;
-            let dsp = id.to_owned();
-            let launch_authority = authority.clone();
-            self.write(
-                Changes::Domain(dsp.clone(), crate::server::cache::DataDomain::TENANT),
-                move |db| {
-                    launch_authority.check(db, &dsp, provider)?;
-                    let tenant = db.find_dsp(&dsp)?;
-                    ensure(tenant.status == DspStatus::Active, "dsp_unavailable", 409)?;
-                    let connection = db
-                        .connection_lease(&dsp, provider)?
-                        .ok_or_else(|| Error::new("connection_required", 409))?;
-                    let current = connection.enabled && connection.revision == revision;
-                    ensure(current, "connection_changed", 409)?;
-                    db.connection_state(&dsp, provider, revision, "signing_in", None)?;
-                    match &asking {
-                        Some(checks) => db.connection_checks(&dsp, provider, revision, checks),
-                        None => Ok(()),
-                    }
-                },
-            )
-            .await?;
-            ensure(!session.closed(), "verification_expired", 409)?;
-            db::private_dir(&run)?;
-            if let Some(driver) = direct {
-                *worker = Some(driver);
-            } else if fixture {
-                db::private_dir(&profile)?;
-                *worker = Some(Box::new(fixture::Driver::new(provider)));
-            } else {
-                db::private_dir(&profile)?;
-                attempt::preflight(&profile, provider.id(), retry)?;
-                *worker = Some(match saved {
-                    Some(saved) => {
-                        provider
-                            .collector()
-                            .resumed(saved, &profile, self.config.fixture_url.as_deref())
-                            .await?
-                    }
-                    None => self.browser_driver(&session).await?,
-                });
-            }
-            drop(worker);
-            let started = session
-                .request_guarded(
-                    command.clone(),
-                    &["ready", "challenge"],
-                    SIGN_IN_SECONDS,
-                    self,
-                    &authority,
-                )
-                .await;
-            match started {
-                Err(error) if error.is(crate::Code::BrowserRequired) && session.saved() => {
-                    self.refused(&session, &authority, retry).await?;
-                    session
-                        .request_guarded(
-                            command,
-                            &["ready", "challenge"],
-                            SIGN_IN_SECONDS,
-                            self,
-                            &authority,
-                        )
-                        .await
-                }
-                started => started,
-            }
-        }
-        .await;
-        let persisted = self.browser_result(&session, &start, &authority).await;
-        if start.is_err() || persisted.is_err() {
+        let started = self
+            .begin_session(&session, prepared, &authority, retry)
+            .await;
+        let persisted = self.browser_result(&session, &started, &authority).await;
+        if started.is_err() || persisted.is_err() {
             starting.close().await;
         }
         persisted?;
-        start?;
+        started?;
         Ok(starting.keep())
     }
-    /// What a start asks of a session's driver.
-    fn start_command(&self, credentials: &Value, timezone: &str, retry: bool) -> Value {
-        json!({"action":"start","credentials":credentials,"timezone":timezone,
-            "ownerRetry":retry,"fixtureUrl":self.config.fixture_url})
+    async fn prepare_session(
+        self: &Arc<Self>,
+        id: &str,
+        provider: Provider,
+        authority: &ProviderAuthority,
+        retry: bool,
+    ) -> Result<Prepared> {
+        let (dsp, authority) = (id.to_owned(), authority.clone());
+        self.write(Changes::Nothing, move |db| {
+            authority.check(db, &dsp, provider)?;
+            let timezone = db.ensure_dsp_active(&dsp)?.timezone;
+            let connection = db
+                .connection_lease(&dsp, provider)?
+                .ok_or_else(|| Error::new("connection_required", 409))?;
+            ensure(connection.enabled, "connection_required", 409)?;
+            let revision = connection.revision;
+            let runs = db::private_dir(&db.config.environment_root().join("browser-runs"))?;
+            let run = runs.join(crypto::id("run")?);
+            let profile = db::private_dir(&db.area(&dsp, "state")?.join("browsers"))?
+                .join(format!("{}-browseros", provider.id()));
+            let credentials = db.credentials(&dsp, provider)?;
+            // Only a job reads with a saved session. An owner's retry signs in as always.
+            let kind = match &authority {
+                ProviderAuthority::Job { id, .. } if !retry => {
+                    Some(db.job_row(id, Some(&dsp))?.kind)
+                }
+                _ => None,
+            };
+            let start = db.session_start(&dsp, provider, &credentials, kind, || {
+                db.saved_session(&dsp, provider, revision)
+            })?;
+            Ok(Prepared {
+                dsp,
+                provider,
+                revision,
+                timezone,
+                run,
+                profile,
+                credentials,
+                start,
+            })
+        })
+        .await
+    }
+    /// Has an open session's driver check that it's still signed in, as its owner asked.
+    async fn recheck_session(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        credentials: &Value,
+        authority: &ProviderAuthority,
+    ) -> Result<()> {
+        let result = session
+            .request_guarded(
+                json!({"action":"check","credentials":credentials}),
+                &["ready", "challenge"],
+                SIGN_IN_SECONDS,
+                self,
+                authority,
+            )
+            .await;
+        let persisted = self.browser_result(session, &result, authority).await;
+        if result.is_err() || persisted.is_err() {
+            // An existing browser may belong to another authorized member
+            // or job. A caller losing authority must not tear it down.
+            if authority
+                .revalidate(self, &session.dsp, session.provider)
+                .await
+                .is_ok()
+            {
+                self.browsers.revoke_current(session).await;
+            }
+        }
+        persisted?;
+        result.map(drop)
+    }
+    /// Gives a registered `session` the driver it was prepared with, and signs it in.
+    async fn begin_session(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        prepared: Prepared,
+        authority: &ProviderAuthority,
+        retry: bool,
+    ) -> Result<Value> {
+        let Prepared {
+            credentials, start, ..
+        } = prepared;
+        // What a driver without a browser is about to ask, each still waiting.
+        let asking = match &start {
+            Start::Direct(driver) => Some(driver.checks()),
+            _ => None,
+        };
+        let mut worker = session.worker.lock().await;
+        ensure(!session.closed(), "verification_expired", 409)?;
+        let (dsp, provider, revision) = (session.dsp.clone(), session.provider, session.revision);
+        let launch_authority = authority.clone();
+        self.write(
+            Changes::Domain(dsp.clone(), crate::server::cache::DataDomain::TENANT),
+            move |db| {
+                launch_authority.check(db, &dsp, provider)?;
+                let tenant = db.find_dsp(&dsp)?;
+                ensure(tenant.status == DspStatus::Active, "dsp_unavailable", 409)?;
+                let connection = db
+                    .connection_lease(&dsp, provider)?
+                    .ok_or_else(|| Error::new("connection_required", 409))?;
+                let current = connection.enabled && connection.revision == revision;
+                ensure(current, "connection_changed", 409)?;
+                db.connection_state(&dsp, provider, revision, "signing_in", None)?;
+                match &asking {
+                    Some(checks) => db.connection_checks(&dsp, provider, revision, checks),
+                    None => Ok(()),
+                }
+            },
+        )
+        .await?;
+        ensure(!session.closed(), "verification_expired", 409)?;
+        db::private_dir(&session.run)?;
+        *worker = Some(self.starting_driver(session, start, retry).await?);
+        drop(worker);
+        match self
+            .sign_in_session(session, &credentials, authority, retry)
+            .await
+        {
+            Err(error) if error.is(crate::Code::BrowserRequired) && session.saved() => {
+                self.refused(session, authority, retry).await?;
+                self.sign_in_session(session, &credentials, authority, retry)
+                    .await
+            }
+            started => started,
+        }
+    }
+    /// The driver a session begins with.
+    async fn starting_driver(
+        self: &Arc<Self>,
+        session: &Session,
+        start: Start<SignedIn>,
+        retry: bool,
+    ) -> Result<Box<dyn Driver>> {
+        let (provider, profile) = (session.provider, &session.profile);
+        if let Start::Direct(driver) = start {
+            return Ok(driver);
+        }
+        db::private_dir(profile)?;
+        if let Start::Fixture = start {
+            return Ok(Box::new(fixture::Driver::new(provider)));
+        }
+        attempt::preflight(profile, provider.id(), retry)?;
+        if let Start::Saved(saved) = start {
+            let fixture = self.config.fixture_url.as_deref();
+            return provider.collector().resumed(saved, profile, fixture).await;
+        }
+        self.browser_driver(session).await
+    }
+    /// Has a session's driver sign in, until it's ready or asks for a code.
+    async fn sign_in_session(
+        self: &Arc<Self>,
+        session: &Session,
+        credentials: &Value,
+        authority: &ProviderAuthority,
+        retry: bool,
+    ) -> Result<Value> {
+        let command = json!({"action":"start","credentials":credentials,
+            "timezone":session.timezone,"ownerRetry":retry,"fixtureUrl":self.config.fixture_url});
+        session
+            .request_guarded(
+                command,
+                &["ready", "challenge"],
+                SIGN_IN_SECONDS,
+                self,
+                authority,
+            )
+            .await
     }
     /// A browser for `session`, started from its profile, and its collector's driver on it.
     async fn browser_driver(self: &Arc<Self>, session: &Session) -> Result<Box<dyn Driver>> {
@@ -375,15 +421,7 @@ impl State {
                     db.credentials(&dsp, provider)
                 })
                 .await?;
-            let command = self.start_command(&credentials, &session.timezone, false);
-            session
-                .request_guarded(
-                    command,
-                    &["ready", "challenge"],
-                    SIGN_IN_SECONDS,
-                    self,
-                    authority,
-                )
+            self.sign_in_session(session, &credentials, authority, false)
                 .await
         }
         .await;
