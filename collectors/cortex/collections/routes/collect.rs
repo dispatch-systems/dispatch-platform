@@ -12,9 +12,9 @@
 //! A job reads a day in its driver's tab; a feature reading outside a job, in the browser it
 //! opened (`Browser`), the same way.
 use super::{
-    Authority, Day, INVALID, Method, NATIVE, Navigation,
+    Authority, Day, Method, NATIVE, Navigation,
     capture::{Capture, Collection, Detail, ItineraryCapture, Request},
-    native::{Failure, Native},
+    native::{Failure, Native, checked},
     page::{MOVE_FAILED, patterns},
     protocol::{CaptureBudget, ITINERARY, SUMMARIES, itineraries_listed, owned_by, parsed},
 };
@@ -32,6 +32,7 @@ use dispatch_core::{
     db::now,
     ensure,
 };
+use serde_json::Value;
 use std::{
     future::Future,
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -54,8 +55,8 @@ impl Tab<'_> {
         request.validate()?;
         self.resolve_scope(&request.scope_request(), metrics).await
     }
-    /// The day `request` names, in `scope`, as `method` reads it. A day read natively closes
-    /// the browser once it is read whole and checked: nothing needs it after.
+    /// The day `request` names, in `scope`, as `method` reads it: natively when it says so, and
+    /// in the application's page otherwise or when that fails.
     pub(super) async fn read_routes<F, Fut>(
         &mut self,
         request: &Request,
@@ -69,7 +70,6 @@ impl Tab<'_> {
         F: Fn(i64, String) -> Fut,
         Fut: Future<Output = Result<()>>,
     {
-        let (metrics, check) = (context.metrics, context.check);
         request.validate()?;
         ensure(
             (1..=4).contains(&method.tabs) && (1..=16).contains(&method.downloads),
@@ -81,34 +81,76 @@ impl Tab<'_> {
         progress(10, "Reading the route list".into()).await?;
         let mut fallback = None;
         if method.navigation == Navigation::Native {
-            let session = SignedIn::of(self.browser, self.origin, &cortex::HOSTS).await?;
-            // A day is checked before the browser closes: one that fails is read with it.
-            let reader = Native::new(&session)?;
-            match read_natively(reader, request, scope, &progress, check).await? {
+            match self.natively(request, scope, context, &progress).await? {
+                Ok(day) => return Ok(day),
+                Err(label) => fallback = Some(label),
+            }
+        }
+        let read = self.read_in_page(scope, method, context, &progress).await?;
+        progress(95, "Validating routes".into()).await?;
+        let method = Some(read.method);
+        Ok(Day {
+            capture: read.assemble(request, scope, started_at).await?,
+            method,
+            fallback,
+            native: None,
+        })
+    }
+    /// The day read with the browser's session and no page, or why it was not. The browser
+    /// closes once the day is read whole and checked: nothing needs it after.
+    async fn natively<F, Fut>(
+        &self,
+        request: &Request,
+        scope: &Scope,
+        context: &ReadContext<'_>,
+        progress: &F,
+    ) -> Result<std::result::Result<Day, &'static str>>
+    where
+        F: Fn(i64, String) -> Fut,
+        Fut: Future<Output = Result<()>>,
+    {
+        let metrics = context.metrics;
+        let session = SignedIn::of(self.browser, self.origin, &cortex::HOSTS).await?;
+        let reader = Native::new(&session)?;
+        Ok(
+            match read_natively(reader, request, scope, progress, context.check).await? {
                 Ok((reader, capture)) => {
-                    // Nothing needs the browser now: it closes before the day is kept.
                     self.browser.close().await;
                     metrics.method(NATIVE);
-                    return Ok(Day {
+                    Ok(Day {
                         capture,
                         method: Some(NATIVE),
                         fallback: None,
                         native: Some(reader),
-                    });
+                    })
                 }
                 Err(label) => {
                     metrics.detail(label);
                     metrics.fallback(label);
-                    fallback = Some(label);
+                    Err(label)
                 }
-            }
-        }
+            },
+        )
+    }
+    /// Everything the day in `scope` is made of, read in the application's page: the list as
+    /// the page loads it, the rest as the application signs it, and by moves what that misses.
+    async fn read_in_page<F, Fut>(
+        &mut self,
+        scope: &Scope,
+        method: &Method,
+        context: &ReadContext<'_>,
+        progress: &F,
+    ) -> Result<PageRead>
+    where
+        F: Fn(i64, String) -> Fut,
+        Fut: Future<Output = Result<()>>,
+    {
+        let metrics = context.metrics;
         self.ensure_page().await?;
-        let origin = self.origin;
         let summaries_body = self
             .capture_page(
                 self.page,
-                &format!("{origin}{}", scope.list_path()),
+                &format!("{}{}", self.origin, scope.list_path()),
                 SUMMARIES,
                 false,
                 metrics,
@@ -119,7 +161,7 @@ impl Tab<'_> {
         let listed = itineraries_listed(&summaries, scope)?;
         progress(15, format!("Reading {} itineraries", listed.len())).await?;
         let read = self
-            .read_signed(scope, &listed, method.downloads, &bytes, context, &progress)
+            .read_signed(scope, &listed, method.downloads, &bytes, context, progress)
             .await?;
         let mut itineraries = read.itineraries;
         let todo: Vec<usize> = (0..listed.len())
@@ -127,54 +169,21 @@ impl Tab<'_> {
             .collect();
         if !todo.is_empty() {
             metrics.detail("routes_signed_moved");
-        }
-        let mut others = Vec::new();
-        for _ in 1..method.tabs.min(todo.len()) {
-            let mut page = Page::open(self.browser.clone(), origin.to_owned()).await?;
-            page.allow_origins(&self.origins.iter().map(String::as_str).collect::<Vec<_>>());
-            others.push(page);
-        }
-        let lanes = Lanes {
-            tab: &*self,
-            scope,
-            listed: &listed,
-            todo: &todo,
-            metrics,
-            progress: &progress,
-            next: AtomicUsize::new(0),
-            done: AtomicUsize::new(listed.len() - todo.len()),
-            stopped: AtomicBool::new(false),
-            bytes,
-        };
-        // Drain every tab even when one fails. Dropping a sibling's in-flight command
-        // closes the shared browser transport. The first tab shows the list's
-        // application already; the others load their first itinerary's page.
-        let lanes_read = if todo.is_empty() {
-            Vec::new()
-        } else {
-            futures_util::future::join_all(
-                std::iter::once((&*self.page, true))
-                    .chain(others.iter().map(|page| (page, false)))
-                    .map(|(page, loaded)| lanes.read(page, loaded)),
-            )
-            .await
-        };
-        let mut failure = None;
-        for lane in lanes_read {
-            match lane {
-                Ok(read) => {
-                    for (index, captured) in read {
-                        itineraries[index] = Some(captured);
-                    }
-                }
-                Err(error) => failure = failure.or(Some(error)),
+            let lanes = Lanes {
+                tab: &*self,
+                scope,
+                listed: &listed,
+                todo: &todo,
+                metrics,
+                progress,
+                next: AtomicUsize::new(0),
+                done: AtomicUsize::new(listed.len() - todo.len()),
+                stopped: AtomicBool::new(false),
+                bytes: &bytes,
+            };
+            for (index, captured) in lanes.read_all(method.tabs).await? {
+                itineraries[index] = Some(captured);
             }
-        }
-        for page in &others {
-            let _ = page.close().await;
-        }
-        if let Some(error) = failure {
-            return Err(error);
         }
         // Whether moves read any of the day, after the application's signatures.
         let moved = !todo.is_empty() || read.routes.is_none();
@@ -182,7 +191,7 @@ impl Tab<'_> {
             Some(value) => value,
             None => {
                 let body = self.route_summaries(scope, metrics).await?;
-                lanes.bytes.add(body.len())?;
+                bytes.add(body.len())?;
                 parsed(&body)?
             }
         };
@@ -196,38 +205,52 @@ impl Tab<'_> {
             .map(|c| c.ok_or_else(|| Error::new("routes_capture_invalid", 502)))
             .collect::<Result<Vec<_>>>()?;
         // The application's signatures alone read the day, or moves as well.
-        let read_by = if moved {
+        let method = if moved {
             "routes_signed_moved"
         } else {
             "routes_signed"
         };
-        metrics.method(read_by);
-        progress(95, "Validating routes".into()).await?;
-        let capture = Capture {
+        metrics.method(method);
+        Ok(PageRead {
+            summaries,
+            route_summaries,
+            itineraries,
+            method,
+        })
+    }
+}
+
+/// A day as the application's page gave it, before it is a capture.
+struct PageRead {
+    summaries: Value,
+    route_summaries: Value,
+    itineraries: Vec<ItineraryCapture>,
+    /// What read it, as a job's metrics name it.
+    method: &'static str,
+}
+impl PageRead {
+    /// The day's capture, checked against `request`.
+    async fn assemble(self, request: &Request, scope: &Scope, started_at: i64) -> Result<Capture> {
+        Capture {
             version: 1,
             collection: Collection::Routes,
             mode: request.mode,
             scope: scope.clone(),
             started_at,
             finished_at: now().max(started_at),
-            summaries,
-            route_summaries,
-            itineraries,
-        };
-        Ok(Day {
-            capture: capture.checked(request).await?,
-            method: Some(read_by),
-            fallback,
-            native: None,
-        })
+            summaries: self.summaries,
+            route_summaries: self.route_summaries,
+            itineraries: self.itineraries,
+        }
+        .checked(request)
+        .await
     }
 }
 
 /// The day `request` names, in `scope`, read natively by `reader` and checked as every
 /// capture is: the day, with its reader, to keep and read the next with; or why
-/// it is not kept: what `Failure::label` calls it, or `routes_native_invalid` for a day read
-/// whole that failed the checks. A reader that failed is let go, as reading another way may
-/// change the browser's session.
+/// it is not kept: what `Failure::label` calls it. A reader that failed is let go, as reading
+/// another way may change the browser's session.
 pub(super) async fn read_natively<F, Fut>(
     mut reader: Native,
     request: &Request,
@@ -239,14 +262,15 @@ where
     F: Fn(i64, String) -> Fut,
     Fut: Future<Output = Result<()>>,
 {
-    Ok(match reader.read(scope, request.mode, check).await {
+    let read = match reader.read(scope, request.mode, check).await {
         Ok(capture) => {
             progress(95, "Validating routes".into()).await?;
-            match capture.checked(request).await {
-                Ok(capture) => Ok((reader, capture)),
-                Err(_) => Err(INVALID),
-            }
+            checked(capture, request).await
         }
+        Err(failure) => Err(failure),
+    };
+    Ok(match read {
+        Ok(capture) => Ok((reader, capture)),
         Err(Failure::Throttled(error) | Failure::Stopped(error)) => return Err(error),
         Err(failure) => Err(failure.label()),
     })
@@ -351,13 +375,41 @@ struct Lanes<'a, F> {
     next: AtomicUsize,
     done: AtomicUsize,
     stopped: AtomicBool,
-    bytes: CaptureBudget,
+    bytes: &'a CaptureBudget,
 }
 impl<F, Fut> Lanes<'_, F>
 where
     F: Fn(i64, String) -> Fut,
     Fut: Future<Output = Result<()>>,
 {
+    /// Every itinerary still to read, by its place in `listed`, in at most `tabs` tabs at once.
+    async fn read_all(&self, tabs: usize) -> Result<Vec<(usize, ItineraryCapture)>> {
+        let tab = self.tab;
+        let mut others = Vec::new();
+        for _ in 1..tabs.min(self.todo.len()) {
+            let mut page = Page::open(tab.browser.clone(), tab.origin.to_owned()).await?;
+            page.allow_origins(&tab.origins.iter().map(String::as_str).collect::<Vec<_>>());
+            others.push(page);
+        }
+        // Drain every tab even when one fails. Dropping a sibling's in-flight command
+        // closes the shared browser transport. The first tab shows the list's
+        // application already; the others load their first itinerary's page.
+        let read = futures_util::future::join_all(
+            std::iter::once((&*tab.page, true))
+                .chain(others.iter().map(|page| (page, false)))
+                .map(|(page, loaded)| self.read(page, loaded)),
+        )
+        .await;
+        for page in &others {
+            let _ = page.close().await;
+        }
+        Ok(read
+            .into_iter()
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect())
+    }
     /// Reads itineraries in one tab until none are left. `loaded` is whether the tab
     /// already shows the application it can move within.
     async fn read(&self, page: &Page, loaded: bool) -> Result<Vec<(usize, ItineraryCapture)>> {

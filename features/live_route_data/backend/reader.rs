@@ -174,24 +174,19 @@ impl Held {
                 && handed.serves(request, revision)
         });
         let fallback = if let Some(handed) = native {
-            let fallback = match handed.native.read(&handed.scope, request.mode, check).await {
-                Ok(capture) => match capture.checked(request).await {
-                    Ok(capture) => {
-                        self.ladder.read_natively();
-                        let revision = handed.revision;
-                        return Ok(Ok(Read {
-                            capture,
-                            revision,
-                            browser: false,
-                            labels: vec![routes::NATIVE],
-                            met: handed.native.counts(),
-                        }));
-                    }
-                    Err(_) => {
-                        self.ladder.failed();
-                        routes::INVALID
-                    }
-                },
+            let native = &mut handed.native;
+            let fallback = match native.read_checked(&handed.scope, request, check).await {
+                Ok(capture) => {
+                    self.ladder.read_natively();
+                    let revision = handed.revision;
+                    return Ok(Ok(Read {
+                        capture,
+                        revision,
+                        browser: false,
+                        labels: vec![routes::NATIVE],
+                        met: native.counts(),
+                    }));
+                }
                 Err(failure) => {
                     let label = failure.label();
                     match failure {
@@ -241,20 +236,18 @@ impl Held {
             revision,
         });
         let handed = self.native.as_mut().expect("installed native reader");
-        let fallback = match handed.native.read(&handed.scope, request.mode, check).await {
-            Ok(capture) => match capture.checked(request).await {
-                Ok(capture) => {
-                    self.ladder.browsed();
-                    return Ok(Ok(Read {
-                        capture,
-                        revision,
-                        browser: true,
-                        labels: vec![routes::NATIVE],
-                        met: handed.native.counts(),
-                    }));
-                }
-                Err(_) => routes::INVALID,
-            },
+        let native = &mut handed.native;
+        let fallback = match native.read_checked(&handed.scope, request, check).await {
+            Ok(capture) => {
+                self.ladder.browsed();
+                return Ok(Ok(Read {
+                    capture,
+                    revision,
+                    browser: true,
+                    labels: vec![routes::NATIVE],
+                    met: native.counts(),
+                }));
+            }
             Err(Failure::Stopped(error)) => {
                 self.native = None;
                 return Err(error);
