@@ -6,7 +6,6 @@ import { NEW, type Asked } from './browsing.js';
 import type { useItemChanges } from './useItemChanges.js';
 
 /**
-/**
  * Asks for a name, to make something or rename it: a file's `extension` stays, unshown. It
  * closes as the name is given; the page shows the change while Google makes it.
  */
