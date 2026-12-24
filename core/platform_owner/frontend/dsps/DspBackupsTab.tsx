@@ -21,6 +21,7 @@ import { BackupRuleEditor } from './BackupRuleEditor.js';
 import { finished, newRule, ruleText, until, when, type Draft } from './backupRules.js';
 import { ApiError, errorLabel } from '../../../shell/frontend/runtime/api.js';
 import { useAction } from '../../../shell/frontend/runtime/useAction.js';
+import { useUnsavedEdits } from '../../../shell/frontend/runtime/useUnsavedEdits.js';
 import { randomId } from '../../../shell/frontend/lib/random-id.js';
 import { timezoneName } from '../../../shell/frontend/lib/format.js';
 import { Empty, ErrorBox } from '../../../shell/frontend/ui/index.js';
@@ -81,14 +82,6 @@ function Backups({
   const [open, setOpen] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const dirty = !same(drafts, base.drafts);
-  // The backups read afresh replace the rules unless they're being edited.
-  useEffect(() => {
-    if (backups.revision === base.revision || dirty) return;
-    const fresh = { drafts: draftsOf(backups.rules), revision: backups.revision };
-    setBase(fresh);
-    setDrafts(fresh.drafts);
-    setStale(false);
-  }, [backups, base.revision, dirty]);
   const rules = useMemo(() => drafts.map(finished), [drafts]);
   const whole = rules.every(Boolean);
 
@@ -117,6 +110,24 @@ function Backups({
     },
     { success: 'Schedule saved', inline: true },
   );
+  // A failed save's error goes with the edits it was for.
+  const { clear } = saving;
+  // The backups read afresh replace the rules unless they're being edited.
+  useEffect(() => {
+    if (backups.revision === base.revision || dirty) return;
+    const fresh = { drafts: draftsOf(backups.rules), revision: backups.revision };
+    setBase(fresh);
+    setDrafts(fresh.drafts);
+    clear();
+    setStale(false);
+  }, [backups, base.revision, dirty, clear]);
+  const { asking } = useUnsavedEdits({
+    sentence: `${dsp.name}’s schedule has unsaved changes.`,
+    busy: saving.busy,
+    dirty,
+    saveable: whole && !stale,
+    save: () => saving.run(),
+  });
   // Neither changes the rules: edits carry on against the schedule they were read from. The
   // switch shows as turned at once and saves behind it, nothing else held back; turns made while
   // it saves are sent after it, the last one winning, and it shows as turned until the schedule
@@ -162,6 +173,7 @@ function Backups({
   const discard = () => {
     setDrafts(base.drafts);
     setOpen(null);
+    clear();
     setStale(false);
   };
   const reload = () => {
@@ -169,6 +181,7 @@ function Backups({
     setBase(fresh);
     setDrafts(fresh.drafts);
     setOpen(null);
+    clear();
     setStale(false);
   };
   const add = () => {
@@ -380,6 +393,7 @@ function Backups({
           <Empty title="No backups yet" />
         )}
       </div>
+      {asking}
     </section>
   );
 }

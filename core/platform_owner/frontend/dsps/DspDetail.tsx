@@ -1,6 +1,8 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronLeft, Ellipsis, ExternalLink, Eye } from 'lucide-react';
 import type { DspSummary } from '../../../accounts/api/index.js';
+import { holdAddress } from '../../../shell/frontend/runtime/holds.js';
+import { LeaveGuards, leaving, type Guards } from '../../../shell/frontend/runtime/leave.js';
 import { useUpdateState } from '../../../shell/frontend/runtime/navigation-state.js';
 import {
   hashQuery,
@@ -47,11 +49,17 @@ export function DspDetail({
     addEventListener('hashchange', followed);
     return () => removeEventListener('hashchange', followed);
   }, [setTab]);
-  // Leaving the Features tab leaves its feature out of the address.
+  // The editor open is asked before another tab opens, or the address moves on.
+  const [guards] = useState<Guards>(() => new Set());
+  useEffect(() => holdAddress((then) => leaving(guards, then)), [guards]);
   const openTab = (to: string) => {
-    setTab(to);
-    const { feature, ...rest } = Object.fromEntries(hashQuery());
-    if (feature && to !== 'features') replaceHashQuery(rest);
+    if (to === tab) return;
+    leaving(guards, () => {
+      setTab(to);
+      // Leaving the Features tab leaves its feature out of the address.
+      const { feature, ...rest } = Object.fromEntries(hashQuery());
+      if (feature && to !== 'features') replaceHashQuery(rest);
+    });
   };
   const state = dspState(dsp);
   const viewable = dsp.status === 'active';
@@ -134,13 +142,15 @@ export function DspDetail({
         ]}
         label="DSP"
       />
-      {tab === 'beta' ? (
-        <DspBetaTab key={dsp.id} dsp={dsp} />
-      ) : tab === 'backups' ? (
-        <DspBackupsTab dsp={dsp} />
-      ) : (
-        <DspFeaturesTab dsp={dsp} changed={changed} />
-      )}
+      <LeaveGuards value={guards}>
+        {tab === 'beta' ? (
+          <DspBetaTab key={dsp.id} dsp={dsp} />
+        ) : tab === 'backups' ? (
+          <DspBackupsTab dsp={dsp} />
+        ) : (
+          <DspFeaturesTab dsp={dsp} changed={changed} />
+        )}
+      </LeaveGuards>
     </section>
   );
 }

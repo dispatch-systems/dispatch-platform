@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Plus } from 'lucide-react';
 import type { DspSummary } from '../../../accounts/api/index.js';
 import { useUpdateState } from '../../../shell/frontend/runtime/navigation-state.js';
@@ -56,11 +57,9 @@ export function DspsPage() {
     `${dsp.name} ${dsp.ownerEmail ?? ''}`.toLowerCase().includes(query.toLowerCase()),
   );
   const shown = dsps.find((dsp) => dsp.id === chosen);
-  // Opening a DSP, or going back to them all, is a step of the browser's history.
-  const select = (dsp?: DspSummary) => {
-    setChosen(dsp?.id ?? '');
-    navigate(platformHash('dsps', dsp && { dsp: dsp.id }));
-  };
+  // Opening a DSP, or going back to them all, is a step of the browser's history, which the page
+  // follows once the DSP open lets the address move.
+  const select = (dsp?: DspSummary) => navigate(platformHash('dsps', dsp && { dsp: dsp.id }));
   const create = useAction(
     async (ownerEmail: FormDataEntryValue | null) => {
       await api('/api/platform/dsps', { ownerEmail });
@@ -83,6 +82,8 @@ export function DspsPage() {
     async (dsp: DspSummary, name: string) => {
       await api(`/api/platform/dsps/${dsp.id}/delete`, { name });
       setDeleting(undefined);
+      // Deleted, it has nothing left to save, so it closes before the address moves and asks it.
+      flushSync(() => setChosen(''));
       select();
       refresh();
     },
