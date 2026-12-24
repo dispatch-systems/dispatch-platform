@@ -134,8 +134,13 @@ impl Session {
     fn status(&self) -> Status {
         *self.status.lock().expect("session status")
     }
-    pub(super) fn set_status(&self, status: Status) {
-        *self.status.lock().expect("session status") = status;
+    /// Moves it on to `status`, unless it closed, which it stays: an answer its driver gave
+    /// just before must not open it again.
+    pub(super) fn set_status(&self, status: Status) -> Result<()> {
+        let mut current = self.status.lock().expect("session status");
+        ensure(*current != Status::Closed, "verification_expired", 409)?;
+        *current = status;
+        Ok(())
     }
     pub fn ready(&self) -> bool {
         self.status() == Status::Ready
@@ -194,7 +199,7 @@ impl Session {
             || self.collecting.load(Ordering::SeqCst)
     }
     pub(super) async fn close(&self) {
-        self.set_status(Status::Closed);
+        *self.status.lock().expect("session status") = Status::Closed;
         self.cancel.send_replace(true);
         if let Some(worker) = self.worker.lock().await.take()
             && let Some(browser) = worker.browser()
@@ -258,11 +263,11 @@ impl Session {
             if self.interactive() {
                 self.retake_place(&state.browsers);
             }
-            self.set_status(Status::Ready);
+            self.set_status(Status::Ready)?;
             self.keep_session(&mut **worker, state, authority).await;
         }
         if event == Event::Challenge {
-            self.set_status(Status::Challenge);
+            self.set_status(Status::Challenge)?;
             // Another's browser works while this one waits on a person.
             self.leave_place();
         }
