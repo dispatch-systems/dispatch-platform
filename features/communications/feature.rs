@@ -102,7 +102,6 @@ pub const FEATURE: Feature = Feature {
             ],
         ),
     ],
-    migration_aliases: &["dispatch_phone"],
     own_migrations: &[
         OwnMigrations {
             kind: Kind::PLATFORM,

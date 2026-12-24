@@ -68,7 +68,7 @@ impl Registry {
                 feature
                     .own_migrations
                     .iter()
-                    .map(move |owned| (feature.name, feature.migration_aliases, owned))
+                    .map(move |owned| (feature.name, owned))
             });
         db::owned_ledger(kind, owners)
     }
@@ -108,38 +108,6 @@ pub(crate) fn check(registry: &Registry) {
             owners.insert(feature.name),
             "migration owner is declared twice"
         );
-    }
-    for feature in registry.features {
-        assert!(
-            feature.migration_aliases.is_empty() || !feature.own_migrations.is_empty(),
-            "{} declares migration aliases without own migrations",
-            feature.name
-        );
-        for alias in feature.migration_aliases {
-            assert!(
-                !alias.is_empty()
-                    && alias
-                        .bytes()
-                        .all(|b| b.is_ascii_lowercase() || b == b'_' || b.is_ascii_digit())
-                    && alias.as_bytes()[0].is_ascii_lowercase(),
-                "{} declares an invalid migration owner alias",
-                feature.name
-            );
-            assert!(
-                *alias != "core"
-                    && *alias != "agents"
-                    && registry.collectors.iter().all(|c| c.id() != *alias)
-                    && owners.insert(alias),
-                "migration owner alias {alias} is claimed more than once or is already active"
-            );
-            assert!(
-                feature
-                    .owner
-                    .is_none_or(|code| alias.starts_with(&format!("{code}_"))),
-                "{} declares a migration alias outside its DSP namespace",
-                feature.name
-            );
-        }
     }
     let databases: Vec<Kind> = registry.databases().collect();
     for (index, kind) in databases.iter().enumerate() {
