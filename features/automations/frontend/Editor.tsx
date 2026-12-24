@@ -4,7 +4,8 @@ import { EmployeeTest, SendTest } from './SendTest.js';
 import { Progress, Schedule, Summary, steps, type Page } from './Setup.js';
 import { Drivers, RecipientList, Review, ScheduleState } from './Review.js';
 import { Delivery } from './Delivery.js';
-import { available, recipients } from './recipients.js';
+import { changed, inputOf, missing, openDraft, type Change } from './draft.js';
+import { recipients } from './recipients.js';
 
 import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
 import { useLeaveGuard, type Leave } from '../../../core/shell/frontend/runtime/leave.js';
@@ -32,69 +33,32 @@ export function Editor({
   onDone: () => void;
   onRun: (id: string) => void;
 }) {
-  const { phones, workspaces } = overview;
   const weekly = template.covers !== 'tomorrow';
-  const [start] = useState(() => {
-    const phone = automation?.phone ?? (phones.length === 1 ? phones[0]?.id : '') ?? '';
-    const saved = automation?.options;
-    const options: Options = {
-      weekday: saved?.weekday ?? template.weekday,
-      names: saved?.names ?? false,
-      daysOff: saved?.daysOff ?? false,
-      overrides: saved?.overrides ?? [],
-      delivery: {
-        method: saved?.delivery.method ?? (phones.length ? 'sms' : 'slack'),
-        team: saved?.delivery.team || (workspaces.length === 1 ? workspaces[0]?.id : '') || '',
-        sender: saved?.delivery.sender || 'Scheduling',
-        phone,
-        number: '',
-        account: '',
-      },
-    };
-    return {
-      options,
-      enabled: automation?.enabled ?? false,
-      sendAt: automation?.sendAt ?? template.sendAt,
-      backups: automation?.backups ?? false,
-      message: automation?.message ?? template.message,
-    };
-  });
-  const [options, setOptions] = useState(start.options);
-  const d = options.delivery;
-  const [enabled, setEnabled] = useState(start.enabled);
-  const [time, setTime] = useState(start.sendAt || template.sendAt);
-  const [manual, setManual] = useState(!start.sendAt);
-  const sendAt = manual ? '' : time;
-  const [backups, setBackups] = useState(start.backups);
-  const [message, setMessage] = useState(start.message);
+  const [opened] = useState(() => openDraft(template, automation, overview));
+  const [draft, setDraft] = useState(opened);
+  const change: Change = (patch) => setDraft((now) => ({ ...now, ...patch }));
+  const { manual, options } = draft;
+  const setOptions = (patch: Partial<Options>) => change({ options: { ...options, ...patch } });
+  const value = inputOf(draft);
+  const { message: written, sendAt } = value;
   const [deleting, setDeleting] = useState(false);
-  const written = message.trim();
   const settled = useSettled(written, 300);
   const { data, stale, error, refresh } = usePreview(
     settled,
-    backups,
+    draft.backups,
     template.id,
     options.names,
     options.daysOff,
-    enabled ? sendAt : '',
+    draft.enabled ? sendAt : '',
     options.weekday,
     automation?.id,
   );
   // The last answer stays on screen until the next one is read, but only that one lets it save.
   const preview = error ? undefined : (data ?? stale);
   const current = Boolean(preview && data && settled === written);
-  // One that is off may be saved with no phone yet.
-  const invalid =
-    !available(d, overview) || options.overrides.some((o) => !available(o.delivery, overview));
-  const value = {
-    enabled: !manual && enabled,
-    sendAt,
-    backups,
-    phone: d.phone,
-    options,
-    message: written,
-  };
-  const saveable = Boolean(written) && (!(enabled || manual) || !invalid);
+  const needs = missing(draft, overview);
+  const { sender } = needs;
+  const saveable = !needs.message && !sender;
   // Once saved or discarded, nothing is left to ask about, however the page then moves.
   const released = useRef(false);
   // A move asked for while a save is on its way waits for it, and goes on in place of the list.
@@ -111,12 +75,7 @@ export function Editor({
     (held.current ?? then)();
   });
   // Changes leave only through Save or Discard; closing the tab drops them silently.
-  const dirty =
-    value.enabled !== start.enabled ||
-    sendAt !== start.sendAt ||
-    backups !== start.backups ||
-    JSON.stringify(options) !== JSON.stringify(start.options) ||
-    message !== start.message;
+  const dirty = changed(draft, opened);
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
   const guard = useRef<Leave | null>(null);
   useEffect(() => {
@@ -162,8 +121,8 @@ export function Editor({
   const review = page === 'Review';
   const summary = page === 'Summary';
   const [testCode, setTestCode] = useState<string>();
-  const draft = { ...value, template: template.id, id: automation?.id };
-  const test = <SendTest draft={draft} overview={overview} />;
+  const tested = { ...value, template: template.id, id: automation?.id };
+  const test = <SendTest draft={tested} overview={overview} />;
   const editing = !!automation && !summary && !review && page !== 'Drivers';
 
   return (
@@ -174,7 +133,7 @@ export function Editor({
     >
       {testCode && (
         <EmployeeTest
-          draft={draft}
+          draft={tested}
           overview={overview}
           initial={testCode}
           close={() => setTestCode(undefined)}
@@ -183,7 +142,7 @@ export function Editor({
       {heading(
         <>
           <span className={'automations-pill' + (value.enabled ? ' blue' : '')}>
-            {manual ? 'Manual only' : enabled ? 'On' : 'Off'}
+            {manual ? 'Manual only' : draft.enabled ? 'On' : 'Off'}
           </span>
           {automation && summary && (
             <>
@@ -203,29 +162,26 @@ export function Editor({
           <Schedule
             value={value}
             weekly={weekly}
-            initial={time}
-            setTime={(next) => {
-              setManual(!next);
-              if (next) setTime(next);
-            }}
-            setBackups={setBackups}
-            setDay={(weekday) => setOptions({ ...options, weekday })}
+            initial={draft.time}
+            setTime={(time) => change(time ? { manual: false, time } : { manual: true })}
+            setBackups={(backups) => change({ backups })}
+            setDay={(weekday) => setOptions({ weekday })}
           />
         )}
         {page === 'Delivery' && (
           <Delivery
             overview={overview}
-            value={d}
-            onChange={(delivery) => setOptions({ ...options, delivery })}
+            value={options.delivery}
+            onChange={(delivery) => setOptions({ delivery })}
           />
         )}
         {page === 'Message' && (
           <>
             <MessageBox
-              value={message}
+              value={draft.message}
               words={template.words}
               disabled={false}
-              onChange={setMessage}
+              onChange={(message) => change({ message })}
             />
             {weekly && (
               <div className="automations-format">
@@ -233,7 +189,7 @@ export function Editor({
                   <input
                     type="checkbox"
                     checked={options.names}
-                    onChange={(e) => setOptions({ ...options, names: e.target.checked })}
+                    onChange={(e) => setOptions({ names: e.target.checked })}
                   />
                   Shift names
                 </label>
@@ -241,7 +197,7 @@ export function Editor({
                   <input
                     type="checkbox"
                     checked={options.daysOff}
-                    onChange={(e) => setOptions({ ...options, daysOff: e.target.checked })}
+                    onChange={(e) => setOptions({ daysOff: e.target.checked })}
                   />
                   Days off
                 </label>
@@ -257,7 +213,7 @@ export function Editor({
                 rows={rows}
                 overview={overview}
                 options={options}
-                update={setOptions}
+                update={(options) => change({ options })}
                 weekly={weekly}
               />
             )}
@@ -283,16 +239,13 @@ export function Editor({
         )}
         {review && (
           <>
-            {!written && (
+            {needs.message && (
               <button className="text-button" onClick={() => go('Message')}>
                 Write a message
               </button>
             )}
-            {(enabled || manual) && invalid && (
-              <button
-                className="text-button"
-                onClick={() => go(available(d, overview) ? 'Drivers' : 'Delivery')}
-              >
+            {sender && (
+              <button className="text-button" onClick={() => go(sender)}>
                 Choose a sender
               </button>
             )}
@@ -302,8 +255,8 @@ export function Editor({
                   <input
                     type="checkbox"
                     role="switch"
-                    checked={enabled}
-                    onChange={(event) => setEnabled(event.target.checked)}
+                    checked={draft.enabled}
+                    onChange={(event) => change({ enabled: event.target.checked })}
                   />
                   Enable automation
                 </label>
