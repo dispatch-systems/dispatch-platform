@@ -5,7 +5,7 @@ use super::fixture::fixture_sharing_changed;
 use crate::backend::google::{
     Connected, DRIVE_HTTP as HTTP, FILES, Google, read, transport::Policy,
 };
-use dispatch_core::Result;
+use dispatch_core::{Result, ensure};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -105,6 +105,8 @@ impl Connected {
         if let Google::Fixture = self.google {
             let unshared = self
                 .fixture(access, |drive| {
+                    // Drive takes no folder from its owner.
+                    ensure(share != "owner", "google_unavailable", 502)?;
                     if let Some(shares) = drive.shares.get_mut(id) {
                         shares.retain(|each| each.id != share);
                     }

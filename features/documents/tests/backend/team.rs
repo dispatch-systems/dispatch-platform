@@ -1,6 +1,7 @@
 //! Whether the folder needs sharing again, from the team and who it's shared with; what Google
-//! takes back from a member who stops using Documents, and of a shortcut taken out; and a DSP
-//! disabled while it's shared, which Google is asked nothing more for.
+//! takes back from a member who stops using Documents or links another account, unless another
+//! member uses it too, and of a shortcut taken out; and a DSP disabled while it's shared, which
+//! Google is asked nothing more for.
 use super::*;
 use crate::backend::{
     drive, files,
@@ -73,6 +74,32 @@ async fn join(state: &Arc<State>, dsp: &str, first: &str, email: &str) -> String
         })
         .await
         .unwrap()
+}
+/// Changes the role of the member `user` to one of their own without Use Documents.
+async fn leaves_documents(state: &Arc<State>, dsp: &str, user: &str) {
+    let (c, at, user) = (context(state, dsp).await, dsp.to_owned(), user.to_owned());
+    state
+        .write(Changes::Everything, move |db| {
+            let role = db.create_role(&c, &format!("Driver {user}"), &[])?;
+            let member = db.members(&at)?.into_iter().find(|m| m.user_id == user);
+            db.set_role(&c, &member.unwrap().id, Some(&role.id))
+        })
+        .await
+        .unwrap();
+}
+/// Links the Google account `email` for the member `user`, when it's called.
+fn linking(
+    state: &Arc<State>,
+    dsp: &str,
+    user: &str,
+    email: &'static str,
+) -> impl FnOnce() + Send + 'static {
+    let (config, key) = (state.config.clone(), state.key.clone());
+    let (dsp, user) = (dsp.to_owned(), user.to_owned());
+    move || {
+        let db = Store::open(config, key).unwrap();
+        db.link_documents_google(&dsp, &user, email).unwrap();
+    }
 }
 /// How the folder is shared with the member `user`, at `email`, as Documents tells them.
 async fn mine_of(state: &Arc<State>, dsp: &str, user: &str, email: &str) -> MySharing {
@@ -176,16 +203,7 @@ async fn google_takes_back_the_shares_of_a_member_who_leaves_documents_and_of_a_
     assert_eq!(shared_with(&account, &folder), team);
     assert_eq!(shared_with(&account, &sheet.id), team);
 
-    // Blake's role changes to one without Use Documents.
-    let (c, at) = (context(&state, &dsp).await, dsp.clone());
-    state
-        .write(Changes::Everything, move |db| {
-            let role = db.create_role(&c, "Driver", &[])?;
-            let member = db.members(&at)?.into_iter().find(|m| m.user_id == blake);
-            db.set_role(&c, &member.unwrap().id, Some(&role.id))
-        })
-        .await
-        .unwrap();
+    leaves_documents(&state, &dsp, &blake).await;
     sync(&state, &dsp).await.unwrap();
     assert_eq!(shared_with(&account, &folder), ["avery@example.test"]);
     assert_eq!(shared_with(&account, &sheet.id), ["avery@example.test"]);
@@ -296,13 +314,7 @@ async fn a_dsp_disabled_between_a_members_two_addresses_shares_at_the_new_one_on
         let folder = folder(&state, &dsp).await;
         sync(&state, &dsp).await.unwrap();
         assert_eq!(shared_with(&account, &folder), ["avery@example.test"]);
-        let (at, user) = (dsp.clone(), avery.clone());
-        state
-            .write(Changes::Everything, move |db| {
-                db.link_documents_google(&at, &user, "avery.r@example.test")
-            })
-            .await
-            .unwrap();
+        linking(&state, &dsp, &avery, "avery.r@example.test")();
         on_sharing(&account, &folder, inside, disabling(&state, &dsp));
         let refused = sync(&state, &dsp).await.unwrap_err();
         assert!(refused.is(Code::DspUnavailable));
@@ -317,4 +329,61 @@ async fn a_dsp_disabled_between_a_members_two_addresses_shares_at_the_new_one_on
         let sharing = mine_of(&state, &dsp, &avery, "avery@example.test").await;
         assert_eq!(sharing.state, SharingState::Shared);
     }
+}
+
+// Two members who use one Google account have one share of the folder. The one who linked it no
+// longer has it at the address they moved on from, and the other leaving Documents takes it from
+// neither: it goes once no member uses it.
+#[tokio::test]
+async fn a_share_two_members_use_goes_only_with_the_last_of_them() {
+    let (_root, state, dsp) = platform();
+    let account = own_account();
+    crate::backend::support::connect_as(&state, &dsp, &account).await;
+    let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
+    let blake = join(&state, &dsp, "Blake", "blake@example.test").await;
+    let folder = folder(&state, &dsp).await;
+    sync(&state, &dsp).await.unwrap();
+    linking(&state, &dsp, &avery, "blake@example.test")();
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shared_with(&account, &folder), ["blake@example.test"]);
+    leaves_documents(&state, &dsp, &blake).await;
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shared_with(&account, &folder), ["blake@example.test"]);
+    linking(&state, &dsp, &avery, "avery.r@example.test")();
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shared_with(&account, &folder), ["avery.r@example.test"]);
+}
+
+// A member who links their account while the folder is being shared at their Dispatch email
+// keeps the account they linked: the minute's check finds it, and moves the folder there.
+#[tokio::test]
+async fn an_account_linked_while_the_folder_is_shared_outlasts_the_sync() {
+    let (_root, state, dsp) = platform();
+    let account = own_account();
+    crate::backend::support::connect_as(&state, &dsp, &account).await;
+    let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
+    let folder = folder(&state, &dsp).await;
+    let links = linking(&state, &dsp, &avery, "avery.r@example.test");
+    on_sharing(&account, &folder, false, links);
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shared_with(&account, &folder), ["avery@example.test"]);
+    let at = dsp.clone();
+    assert!(state.read(move |db| stale(db, &at)).await.unwrap());
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shared_with(&account, &folder), ["avery.r@example.test"]);
+}
+
+// A member who uses the Documents account itself has the folder as its owner, which Google takes
+// from no one: they leave Documents as anyone does.
+#[tokio::test]
+async fn a_member_using_the_documents_account_leaves_without_a_share_to_take_back() {
+    let (_root, state, dsp) = platform();
+    let account = own_account();
+    crate::backend::support::connect_as(&state, &dsp, &account).await;
+    let avery = join(&state, &dsp, "Avery", &account).await;
+    sync(&state, &dsp).await.unwrap();
+    leaves_documents(&state, &dsp, &avery).await;
+    sync(&state, &dsp).await.unwrap();
+    let at = dsp.clone();
+    assert!(!state.read(move |db| stale(db, &at)).await.unwrap());
 }
