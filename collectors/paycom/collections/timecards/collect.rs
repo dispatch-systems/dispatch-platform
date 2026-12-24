@@ -1,6 +1,7 @@
 use super::{
-    Checkpoint, EmployeeTimecardPeriod, projection,
+    Checkpoint, EmployeeTimecardPeriod, PERIOD_DAYS, projection,
     roster::{Roster, with_known_employees},
+    workforce::workforce,
 };
 use crate::{codes, connection::Driver};
 use dispatch_core::{
@@ -12,7 +13,7 @@ use dispatch_core::{
         },
         metrics::Recorder,
     },
-    db::{self, s},
+    db::s,
     ensure,
 };
 use jiff::civil::Date;
@@ -29,8 +30,8 @@ mod proof;
 mod reading;
 
 use proof::{Direct, Proof};
-// A timecard's link, which a collection through the API keeps too.
-pub(crate) use reading::source_url;
+// A timecard's link, which every collection keeps.
+pub(super) use reading::source_url;
 use reading::{Queue, Reader, read_timecard};
 // The operator probes' tests read timecards as the lanes read them.
 #[cfg(all(test, feature = "operator-probes"))]
@@ -108,9 +109,12 @@ impl Driver {
             &Direct::disabled(),
         )
         .await?;
-        Ok(json!({"employees":[employee],"timecards":records,
-            "sources":[{"employeeCode":employee["code"],"periodKey":period["key"],"url":source_url(&self.origin,employee,&period)}],
-            "from":requested.from,"to":requested.to,"collectedAt":db::iso()}))
+        Ok(workforce(
+            &self.origin,
+            &period,
+            vec![employee.clone()],
+            records,
+        ))
     }
     pub(crate) async fn collect<F, Fut>(
         &mut self,
@@ -247,21 +251,11 @@ impl Driver {
             .flat_map(|employee| pages.remove(s(employee, "code")).unwrap_or_default())
             .collect::<Vec<_>>();
         ensure(
-            timecards.len() == employees.len() * 14,
+            timecards.len() == employees.len() * PERIOD_DAYS as usize,
             "roster_not_complete",
             409,
         )?;
-        let sources = employees
-            .iter()
-            .map(|employee| {
-                json!({"employeeCode":employee["code"],"periodKey":period["key"],
-                "url":source_url(&self.origin, employee, &period)})
-            })
-            .collect::<Vec<_>>();
-        Ok(
-            json!({"employees":employees,"timecards":timecards,"sources":sources,"from":period["start"],
-                "to":period["end"],"collectedAt":db::iso()}),
-        )
+        Ok(workforce(&self.origin, &period, employees, timecards))
     }
 }
 

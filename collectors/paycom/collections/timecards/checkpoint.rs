@@ -1,7 +1,7 @@
 //! Host-owned, unpublished Paycom progress. Workers never receive storage paths.
 use crate::{
     PROVIDER,
-    timecards::{JOB_KIND, validate_workforce},
+    timecards::{JOB_KIND, PERIOD_DAYS, validate_workforce},
 };
 use dispatch_core::{
     Changes, Result, State,
@@ -249,7 +249,11 @@ impl Checkpoint {
     }
 }
 fn validate_page(employee: &Value, period: &Value, records: &[Value]) -> Result<()> {
-    ensure(records.len() == 14, "invalid_checkpoint", 502)?;
+    ensure(
+        records.len() == PERIOD_DAYS as usize,
+        "invalid_checkpoint",
+        502,
+    )?;
     let start = dispatch_core::foundation::clock::date(s(period, "start"))
         .map_err(|_| dispatch_core::Error::new("invalid_checkpoint", 502))?;
     for (index, record) in records.iter().enumerate() {

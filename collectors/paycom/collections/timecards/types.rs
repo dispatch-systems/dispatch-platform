@@ -61,6 +61,38 @@ impl EmployeeTimecardPeriod {
     }
 }
 
+/// The pay period `date` falls in, counted in fortnights from `anchor`, the first day of one.
+pub(crate) fn period_of(anchor: Date, date: Date) -> EmployeeTimecardPeriod {
+    let start = anchor
+        + (i64::from((date - anchor).get_days()).div_euclid(PERIOD_DAYS) * PERIOD_DAYS).days();
+    EmployeeTimecardPeriod {
+        from: start.to_string(),
+        to: (start + (PERIOD_DAYS - 1).days()).to_string(),
+    }
+}
+
+/// What a collection's request asks it to read.
+pub(crate) enum Scope {
+    /// One employee's period.
+    Employee(EmployeeSync),
+    /// Everyone's cards for a period the request names, which has begun where the DSP is.
+    Everyone(PeriodSync),
+    /// Everyone's cards for the period a day falls in: today's without one.
+    Date(Option<Date>),
+}
+impl Scope {
+    pub(crate) fn parse(request: &Value, timezone: &str) -> Result<Self> {
+        if let Some(scope) = EmployeeSync::parse(request)? {
+            return Ok(Self::Employee(scope));
+        }
+        if let Some(scope) = PeriodSync::parse(request)? {
+            scope.date(timezone)?;
+            return Ok(Self::Everyone(scope));
+        }
+        Ok(Self::Date(super::collection_date(request, timezone)?))
+    }
+}
+
 /// An explicit full-workforce capture whose period cannot move while it is queued.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

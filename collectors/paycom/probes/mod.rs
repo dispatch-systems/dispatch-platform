@@ -5,6 +5,7 @@
 use crate::{
     collections::timecards::{collect as collection, projection, punches},
     connection::{Driver, rest},
+    timecards::EmployeeTimecardPeriod,
 };
 use dispatch_core::{
     Error, Result,
@@ -180,10 +181,8 @@ pub async fn measure_live_collection() -> Result<()> {
         // `http_extraction_parity` confirms its reads.
         if !http && !differences.is_empty() {
             driver.new_page().await?;
-            let from=s(&data,"from"); let to=s(&data,"to");
-            let day=dispatch_core::foundation::clock::date(from).map_err(|_|Error::new("invalid_period",409))?;
-            let period=json!({"start":from,"end":to,"key":format!("{from}_{to}"),
-                "dates":(0..14).map(|i|(day+i.days()).to_string()).collect::<Vec<_>>()});
+            let period=EmployeeTimecardPeriod{from:s(&data,"from").to_owned(),to:s(&data,"to").to_owned()}
+                .provider_period()?;
             let mut confirmed=0;
             for code in &differences {
                 let reference=reference_timecard(&driver,code,&period).await?;
@@ -442,7 +441,7 @@ async fn answer_shape(client: &rest::Client, function: &str, path: &str) -> Resu
 /// gives a punch have the hours published: `punchtime`, and `effective`, the one Paycom totals
 /// by, which differs for a client that has punches rounded.
 pub async fn compare_api_collection() -> Result<()> {
-    use crate::timecards::{EmployeeTimecardPeriod, PERIOD_DAYS, api};
+    use crate::timecards::{PERIOD_DAYS, api};
     use std::collections::{BTreeMap, BTreeSet};
     let dsp = env_path("DISPATCH_BENCHMARK_DSP")?;
     let variable = |name: &str| {

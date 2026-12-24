@@ -35,7 +35,7 @@ use dispatch_core::{
 };
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::Path};
-use timecards::{EmployeeSync, PeriodSync};
+use timecards::Scope;
 
 /// Core's test support, for this crate's module tests.
 #[cfg(test)]
@@ -242,12 +242,10 @@ impl Collector for Paycom {
         rest::driver(store, dsp, credentials).map(Some)
     }
     fn fixture(&self, timezone: &str, request: &Value) -> Result<Collected> {
-        let data = if let Some(scope) = PeriodSync::parse(request)? {
-            scope.fixture(timezone)?
-        } else if let Some(scope) = EmployeeSync::parse(request)? {
-            scope.fixture(timezone)?
-        } else {
-            fixtures::fixture_date(timezone, timecards::collection_date(request, timezone)?)?
+        let data = match Scope::parse(request, timezone)? {
+            Scope::Employee(scope) => scope.fixture(timezone)?,
+            Scope::Everyone(scope) => scope.fixture(timezone)?,
+            Scope::Date(date) => fixtures::fixture_date(timezone, date)?,
         };
         Ok(Collected { data, scope: None })
     }
