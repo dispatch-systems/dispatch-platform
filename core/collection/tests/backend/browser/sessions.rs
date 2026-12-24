@@ -4,7 +4,8 @@
 //! reader's browser waits for its place, where any other's start is turned away. A job
 //! reading with a saved session waits for the next place when it needs a page, until it closes,
 //! and one that lost its authority as a page was needed starts no browser. A job its owner
-//! verified collects again beside no more than the server collects at once.
+//! verified collects again beside no more than the server collects at once. A session that closed
+//! stays closed, whatever its driver answers then.
 use super::{session::Status, *};
 use crate::{
     collection::{jobs::JOBS_AT_ONCE, metrics::SavedSession, readers::turn::Turn},
@@ -206,6 +207,45 @@ async fn a_browser_waiting_on_a_person_or_closed_leaves_its_place_to_another() {
     assert_eq!(state.browsers.places(), whole);
 }
 
+/// A driver whose session closes just as it answers that it is signed in.
+struct ClosesAsItAnswers(Arc<Session>);
+impl Driver for ClosesAsItAnswers {
+    fn request(&mut self, _: Command) -> Pending<'_, Event> {
+        Box::pin(async {
+            // Its close waits for the driver, busy answering.
+            assert!(self.0.close().now_or_never().is_none());
+            Ok(Event::Ready)
+        })
+    }
+    fn collect<'a>(&'a mut self, _: &'a Run<'a>) -> Pending<'a, Collected> {
+        Box::pin(async { Err(Error::new("operation_failed", 500)) })
+    }
+    fn browser(&self) -> Option<&browseros::Session> {
+        None
+    }
+}
+
+#[tokio::test]
+async fn an_answer_that_comes_as_its_session_closes_leaves_it_closed() {
+    testing::install(&[], &[]);
+    let (_root, store, dsp) = testing::bootstrapped();
+    let state = State::new(store.config.clone()).unwrap();
+    let session = registered(&state, &dsp, None, true);
+    *session.worker.lock().await = Some(Box::new(ClosesAsItAnswers(session.clone())));
+    let reader = ProviderAuthority::Reader {
+        reader: READER,
+        feature: "stand_in",
+    };
+    let start = Command::Start {
+        credentials: Value::Null,
+        owner_retry: false,
+    };
+    let answered = session.request_guarded(start, 5, &state, &reader).await;
+    let refused = answered.err().map(|error| error.code);
+    assert_eq!(refused.as_deref(), Some("verification_expired"));
+    assert!(session.closed());
+}
+
 /// A job `worker` runs, of a DSP of its own.
 fn job_run(store: &Store, id: &str) {
     store
@@ -225,7 +265,7 @@ async fn a_verified_job_collects_again_once_there_is_room_for_it() {
     let (_root, store) = testing::store();
     let state = State::new(store.config.clone()).unwrap();
     let session = registered(&state, "dsp_verified", None, false);
-    session.set_status(Status::Challenge);
+    session.set_status(Status::Challenge).unwrap();
     job_run(&store, "job_verified");
     let metrics = crate::collection::metrics::Recorder::new(&json!({}));
     let mut verified = Box::pin(session.verified(&state, "job_verified", "worker", &metrics));
@@ -237,7 +277,7 @@ async fn a_verified_job_collects_again_once_there_is_room_for_it() {
         .map(|_| state.browsers.place().unwrap())
         .collect();
     session.hold_place(Some(state.browsers.place().unwrap()));
-    session.set_status(Status::Ready);
+    session.set_status(Status::Ready).unwrap();
     let running = || {
         let running = "SELECT count(*) FROM jobs WHERE status='running'";
         store.jobs.count(running, []).unwrap()
