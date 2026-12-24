@@ -4,6 +4,7 @@ use axum::{
     http::{Response, Uri},
 };
 use dispatch_core::collection::browser::http::FIXTURE;
+use futures_util::stream;
 use serde_json::json;
 
 #[test]
@@ -173,9 +174,45 @@ fn production_refuses_api_credentials_before_a_connection_is_touched_and_takes_a
     );
 }
 
-/// A stand-in for one data center: one that is `down`, `hangs` or `refuses` every client, one
-/// with every function `off`, or the client's own, where a connection finds all it asks for,
-/// though it answers last.
+#[tokio::test]
+async fn the_clients_own_data_center_is_told_by_the_answers_in_whatever_order_they_come() {
+    let answer = |state: &'static str| match state {
+        "own" => Ok((
+            state,
+            Answered::Rows(Page {
+                rows: Vec::new(),
+                partial: false,
+                total: None,
+            }),
+        )),
+        "off" => Ok((state, Answered::Off)),
+        "missing" => Ok((state, Answered::Missing)),
+        "refuses" => Ok((state, Answered::Refused)),
+        _ => Err(Error::new("provider_unavailable", 502)),
+    };
+    for (one, another, expected) in [
+        ("own", "refuses", Ok(Some("own"))),
+        ("own", "off", Ok(Some("own"))),
+        ("own", "missing", Ok(Some("own"))),
+        ("own", "down", Ok(Some("own"))),
+        ("off", "missing", Ok(Some("off"))),
+        ("off", "down", Ok(Some("off"))),
+        // Its own may be the one that failed: only when all refuse are the SID and Token wrong.
+        ("down", "refuses", Err("provider_unavailable")),
+        ("missing", "refuses", Err("paycom_api_unreadable")),
+        ("refuses", "refuses", Ok(None)),
+    ] {
+        for order in [[one, another], [another, one]] {
+            let found = driver::own(stream::iter(order.map(answer))).await;
+            let found = found.map(|found| found.map(|(center, _)| center));
+            let found = found.map_err(|error| error.code);
+            assert_eq!(found, expected.map_err(str::to_owned), "{order:?}");
+        }
+    }
+}
+
+/// A stand-in for one data center: one that is `down`, `hangs` or `refuses` every client, or
+/// the client's own, where a connection finds all it asks for.
 async fn center(state: &'static str) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{FIXTURE}:{}", listener.local_addr().unwrap().port());
@@ -184,11 +221,7 @@ async fn center(state: &'static str) -> String {
             "down" => 503,
             "hangs" => std::future::pending().await,
             "refuses" => 401,
-            "off" => 403,
-            _ => {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                200
-            }
+            _ => 200,
         };
         let rows = match uri.path().trim_start_matches(ROOT) {
             "api/v1/employeedirectory" => json!([{"eecode":"A001"}]),
@@ -207,8 +240,8 @@ async fn center(state: &'static str) -> String {
 }
 
 #[tokio::test]
-async fn connecting_finds_the_clients_own_data_center_whatever_the_others_do() {
-    let connected = async |states: &[&'static str]| {
+async fn a_data_center_that_hangs_holds_up_no_connection_and_one_that_is_down_is_no_refusal() {
+    let connected = async |states: [&'static str; 2]| {
         let mut centers = Vec::new();
         for state in states {
             centers.push(center(state).await);
@@ -222,23 +255,12 @@ async fn connecting_finds_the_clients_own_data_center_whatever_the_others_do() {
         let taken = driver.asked().remove(0).state;
         (outcome.map_err(|error| error.code), taken)
     };
-    for other in ["down", "hangs", "refuses", "off"] {
-        assert_eq!(
-            connected(&[other, "own"]).await,
-            (Ok(()), CheckState::Passed),
-            "{other}"
-        );
-    }
-    // With none taking them, its own may be the one that is down or has the function off: only
-    // when all refuse are the SID and Token wrong.
-    for (other, error, taken) in [
-        ("down", "provider_unavailable", CheckState::Waiting),
-        ("off", "paycom_api_function_off", CheckState::Passed),
-        ("refuses", "paycom_api_refused", CheckState::Failed),
-    ] {
-        assert_eq!(
-            connected(&[other, "refuses"]).await,
-            (Err(error.to_owned()), taken)
-        );
-    }
+    assert_eq!(
+        connected(["hangs", "own"]).await,
+        (Ok(()), CheckState::Passed)
+    );
+    assert_eq!(
+        connected(["down", "refuses"]).await,
+        (Err("provider_unavailable".to_owned()), CheckState::Waiting)
+    );
 }

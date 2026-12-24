@@ -3,7 +3,7 @@
 //! asks each function a collection reads through once, so the card can say which is missing.
 use super::{
     Answered, CATEGORIES, CREDENTIALS, Checks, Client, Credentials, DATA_CENTERS, EMPLOYEE,
-    EMPLOYEE_DIRECTORY, PAY_PERIOD, PUNCH_HISTORY, fixture,
+    EMPLOYEE_DIRECTORY, PAY_PERIOD, PUNCH_HISTORY, fixture, unreadable,
 };
 use crate::{
     codes,
@@ -19,7 +19,7 @@ use dispatch_core::{
     ensure,
     manifest::registry,
 };
-use futures_util::stream::{FuturesUnordered, StreamExt};
+use futures_util::stream::{FuturesUnordered, Stream, StreamExt};
 use jiff::civil::Date;
 use serde_json::{Value, json};
 
@@ -83,6 +83,28 @@ fn listed(rows: &[Value]) -> Option<&str> {
         .filter(|code| api::path_code(code))
 }
 
+/// The client's own data center, by how each answered for its directory, in whatever order they
+/// did: the one that gives its rows. Without one, the one with the function off, or else a
+/// failure, as its own may be the one that failed; none when they all refuse.
+pub(super) async fn own<T>(
+    mut answers: impl Stream<Item = Result<(T, Answered)>> + Unpin,
+) -> Result<Option<(T, Answered)>> {
+    let (mut off, mut failed) = (None, None);
+    while let Some(answer) = answers.next().await {
+        match answer {
+            Ok(found @ (_, Answered::Rows(_))) => return Ok(Some(found)),
+            Ok((_, Answered::Refused)) => {}
+            Ok(found @ (_, Answered::Off)) => off = Some(found),
+            Ok((_, Answered::Missing)) => failed = Some(unreadable()),
+            Err(error) => failed = Some(error),
+        }
+    }
+    match (off, failed) {
+        (None, Some(error)) => Err(error),
+        (off, _) => Ok(off),
+    }
+}
+
 impl Driver {
     /// A driver that reaches `data_centers` with `credentials`, its pay periods counted from
     /// `anchor`, not yet connected.
@@ -128,31 +150,14 @@ impl Driver {
     }
     /// The client at the data center that takes its SID and Token, with the directory's answer
     /// there; none when they all refuse them. All are asked at once, so one that is down or slow
-    /// holds up no other. When none gives its rows, one with the function off, or else one that
-    /// failed, may be the client's own, and is the answer.
+    /// holds up no other.
     async fn locate(&self) -> Result<Option<(Client, Answered)>> {
-        let mut asked = self
-            .data_centers
-            .iter()
-            .map(async |center| {
-                let client = Client::new(center, &self.credentials)?;
-                let directory = client.get("api/v1/employeedirectory?pagesize=1").await?;
-                Ok::<_, Error>((client, directory))
-            })
-            .collect::<FuturesUnordered<_>>();
-        let (mut other, mut failed) = (None, None);
-        while let Some(answer) = asked.next().await {
-            match answer {
-                Ok(found @ (_, Answered::Rows(_))) => return Ok(Some(found)),
-                Ok((_, Answered::Refused)) => {}
-                Ok(answered) => other = Some(answered),
-                Err(error) => failed = Some(error),
-            }
-        }
-        match (other, failed) {
-            (None, Some(error)) => Err(error),
-            (other, _) => Ok(other),
-        }
+        let asked = self.data_centers.iter().map(async |center| {
+            let client = Client::new(center, &self.credentials)?;
+            let directory = client.get("api/v1/employeedirectory?pagesize=1").await?;
+            Ok((client, directory))
+        });
+        own(asked.collect::<FuturesUnordered<_>>()).await
     }
     /// Connects, asking each check in turn; ready only when every one passed.
     pub(crate) async fn connect(&mut self) -> Result<()> {
