@@ -29,61 +29,72 @@ pub fn routes() -> Vec<Route> {
             "/api/auth/security/passkeys/register/start",
             Session,
             passkey_register_start,
-        ),
+        )
+        .bookkeeping(),
         write(
             "/api/auth/security/passkeys/register/finish",
             Session,
             passkey_register_finish,
-        ),
+        )
+        .bookkeeping(),
         write(
             "/api/auth/security/passkeys/verify/start",
             Session,
             passkey_verify_start,
-        ),
+        )
+        .bookkeeping(),
         write(
             "/api/auth/security/passkeys/verify/finish",
             Session,
             passkey_verify_finish,
-        ),
+        )
+        .bookkeeping(),
         write(
             "/api/auth/security/passkeys/{id}/remove",
             Session,
             remove_passkey,
-        ),
+        )
+        .bookkeeping(),
         write(
             "/api/auth/security/authenticator/register/start",
             Session,
             authenticator_register_start,
-        ),
+        )
+        .bookkeeping(),
         write(
             "/api/auth/security/authenticator/register/finish",
             Session,
             authenticator_register_finish,
-        ),
+        )
+        .bookkeeping(),
         write(
             "/api/auth/security/authenticator/verify",
             Session,
             authenticator_verify,
-        ),
+        )
+        .bookkeeping(),
         write(
             "/api/auth/security/authenticator/remove",
             Session,
             remove_authenticator,
-        ),
-        write("/api/auth/security/recover", Session, recover),
-        write("/api/auth/security/recovery-codes", Session, recovery_codes),
+        )
+        .bookkeeping(),
+        write("/api/auth/security/recover", Session, recover).bookkeeping(),
+        write("/api/auth/security/recovery-codes", Session, recovery_codes).bookkeeping(),
         read("/api/auth/security/sessions", Session, sessions),
-        write("/api/auth/security/sessions/{id}/revoke", Session, revoke),
+        write("/api/auth/security/sessions/{id}/revoke", Session, revoke).bookkeeping(),
         write(
             "/api/auth/security/sessions/revoke-others",
             Session,
             revoke_others,
-        ),
+        )
+        .bookkeeping(),
         write(
             "/api/auth/security/sessions/revoke-all",
             Session,
             revoke_all,
-        ),
+        )
+        .bookkeeping(),
         async_post("/api/auth/security/reauthenticate", Session, reauthenticate),
         read("/api/auth/security/link", PlatformOwner, link),
         async_post("/api/auth/security/link/add", PlatformOwner, add_link),

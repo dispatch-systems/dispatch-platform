@@ -123,7 +123,7 @@ async fn record(
 ) -> Result<()> {
     let detail = format!("#{} in {workspace}", channel.name);
     state
-        .write(Changes::Everything, move |db| {
+        .write(Changes::Nothing, move |db| {
             let c = access.revalidate(db, &c)?;
             c.audit(db, action, &detail)
         })

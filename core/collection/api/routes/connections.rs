@@ -293,7 +293,7 @@ async fn step(state: Arc<State>, input: Input, access: Dsp, step: Step) -> Resul
     )?;
     let context = c.clone();
     state
-        .write(Changes::Everything, move |db| {
+        .write(Changes::Nothing, move |db| {
             access.revalidate(db, &context)?;
             context.audit(db, "connection.verification_submitted", provider.id())
         })

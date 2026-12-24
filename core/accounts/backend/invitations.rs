@@ -335,7 +335,7 @@ impl crate::State {
         let token = raw.clone();
         let at = site.clone();
         let (invite, addressed) = self
-            .write(Changes::Everything, move |db| {
+            .write(Changes::Nothing, move |db| {
                 db.throttle(&format!("invite-token:{}", crypto::sha(&token)), 10, 900000)?;
                 let invite = db.invitation(&token, &at)?;
                 let dsp = s(&invite, "dspId");

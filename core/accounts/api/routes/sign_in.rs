@@ -18,7 +18,7 @@ pub fn routes() -> Vec<Route> {
     vec![
         async_post("/api/auth/login", Public, login),
         async_post(crate::accounts::browser::EXCHANGE, Public, observation),
-        write("/api/auth/logout", Session, logout),
+        write("/api/auth/logout", Session, logout).bookkeeping(),
         async_post("/api/auth/password", Session, change_password),
         async_post("/api/auth/forgot-password", Public, forgot_password),
         async_post("/api/auth/reset-password", Public, reset_password),
@@ -80,7 +80,7 @@ async fn forgot_password(state: Arc<State>, input: Input, _: Public) -> Result<R
         let email = v::email(b, "email")?.to_owned();
         let (ip, site) = (input.ip, input.site);
         state
-            .write(Changes::Everything, move |db| {
+            .write(Changes::Nothing, move |db| {
                 db.throttle_ip("forgot-ip", &ip, 20, 3600000)?;
                 db.throttle(&format!("forgot:email:{email}"), 5, 3600000)?;
                 if let Err(error) = db.recovery(&email, &site) {
@@ -106,7 +106,7 @@ async fn reset_password(state: Arc<State>, input: Input, _: Public) -> Result<Re
     let request = ResetRequest::parse(&input.body)?;
     let ip = input.ip;
     state
-        .write(Changes::Everything, move |db| {
+        .write(Changes::Nothing, move |db| {
             db.throttle_ip("reset-ip", &ip, 30, 3600000)
         })
         .await?;

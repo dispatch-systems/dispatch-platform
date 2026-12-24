@@ -125,7 +125,7 @@ async fn intake(state: Arc<State>, request: Request) -> Response {
         let sent = signed_body(&state, request, INTAKE_PATH, secret(&state.config)).await?;
         let asked = Asked::of(&sent)?;
         state
-            .write(Changes::Everything, move |db| db.keep_demo_request(&asked))
+            .write(Changes::Nothing, move |db| db.keep_demo_request(&asked))
             .await
     };
     answer(kept.await)
@@ -136,7 +136,7 @@ async fn answers(state: Arc<State>, request: Request) -> Response {
         let sent = signed_body(&state, request, ANSWERS_PATH, secret).await?;
         let answer = Answer::of(&sent)?;
         state
-            .write(Changes::Everything, move |db| db.keep_demo_answer(&answer))
+            .write(Changes::Nothing, move |db| db.keep_demo_answer(&answer))
             .await
     };
     answer(kept.await)
