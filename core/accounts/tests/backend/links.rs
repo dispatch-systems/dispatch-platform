@@ -261,7 +261,8 @@ async fn an_account_is_one_platform_owners_and_a_platform_owner_has_one() {
             let people = db.directory(Some(&north))?;
             let row = super::UserRow::find(&people, "id", &member)?.unwrap();
             drop(people);
-            let refused = db.link(&other, &north, &row, None).unwrap_err();
+            let c = db.context(&other, &north, roles::ACCESS)?;
+            let refused = db.link(&c, &row, None).unwrap_err();
             assert_eq!(refused.code, "account_linked_elsewhere");
             Ok(())
         })

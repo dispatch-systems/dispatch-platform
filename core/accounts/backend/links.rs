@@ -92,11 +92,12 @@ impl Store {
             role: role.map_or_else(String::new, |role| role.name),
         }))
     }
-    /// Links the platform owner `a` signs in as to `row`, the account at `dsp` whose password
-    /// they gave, once its authenticator app's `code` proves it too, where it has one: a wrong
-    /// code counts as one given signing in would. A passkey answers only at its DSP's own
-    /// address, so an account with a passkey and no app can't be proved here.
-    fn link(&self, a: &Auth, dsp: &str, row: &UserRow, code: Option<&str>) -> Result<()> {
+    /// Links the platform owner of `c` to `row`, the account at its DSP whose password they gave,
+    /// once its authenticator app's `code` proves it too, where it has one: a wrong code counts
+    /// as one given signing in would. A passkey answers only at its DSP's own address, so an
+    /// account with a passkey and no app can't be proved here.
+    fn link(&self, c: &Context, row: &UserRow, code: Option<&str>) -> Result<()> {
+        let dsp = c.dsp.id.as_str();
         let people = self.directory(Some(dsp))?;
         let fresh = standing(&people, "id", &row.user.id, Some(dsp))?;
         ensure(
@@ -108,7 +109,7 @@ impl Store {
         let member = Account {
             user: row.user.clone(),
             scope: Some(dsp.to_owned()),
-            site: self.invitation_site(dsp)?,
+            site: c.dsp.site(),
         };
         let (passkeys, authenticator) = self.factor_counts(&member)?;
         if authenticator {
@@ -123,7 +124,7 @@ impl Store {
         }
         self.platform.transaction(|| {
             ensure(
-                self.link_of(&a.user.id)?.is_none(),
+                self.link_of(&c.auth.user.id)?.is_none(),
                 "account_already_linked",
                 409,
             )?;
@@ -134,11 +135,11 @@ impl Store {
             )?;
             self.platform.exec(
                 "INSERT INTO account_links(owner_id,dsp_id,member_id,linked_at) VALUES (?,?,?,?)",
-                params![a.user.id, dsp, row.user.id, iso()],
+                params![c.auth.user.id, dsp, row.user.id, iso()],
             )?;
             let name = row.user.name();
             self.audit_with(
-                Some(&a.user.id),
+                Some(&c.auth.user.id),
                 Some(dsp),
                 "account.linked",
                 "",
@@ -206,8 +207,8 @@ impl crate::State {
                 db.authenticate(&a.raw, &a.site)?;
                 ensure(!db.linked(&a.user.id)?, "account_already_linked", 409)?;
                 // The DSP as the platform owner opens it: one of this environment, active.
-                db.context(&a, &at, crate::tenancy::roles::ACCESS)?;
-                let site = db.invitation_site(&at)?;
+                let c = db.context(&a, &at, crate::tenancy::roles::ACCESS)?;
+                let site = c.dsp.site();
                 if let Err(error) = db.password_attempt(Some(&at), &email, &ip) {
                     if error.is(Code::RateLimited) {
                         noted(db.note_lockout(&email, Some(&at), &site));
@@ -242,8 +243,8 @@ impl crate::State {
         self.write(Changes::Everything, move |db| {
             let auth = db.authenticate(&auth.raw, &auth.site)?;
             db.ensure_recent(&auth)?;
-            db.context(&auth, &dsp, crate::tenancy::roles::ACCESS)?;
-            db.link(&auth, &dsp, &row, code.as_deref())
+            let c = db.context(&auth, &dsp, crate::tenancy::roles::ACCESS)?;
+            db.link(&c, &row, code.as_deref())
         })
         .await
     }

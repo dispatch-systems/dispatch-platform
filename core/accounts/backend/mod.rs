@@ -187,6 +187,13 @@ impl Store {
         Ok(())
     }
 }
+impl Dsp {
+    /// The address its people come to: its own, once it has a short code, and until then the
+    /// invite page, where its first owner gives it one.
+    fn site(&self) -> Site {
+        self.code.clone().map_or(Site::Invite, Site::Dsp)
+    }
+}
 /// Someone's account: who they are, the directory that keeps it and where they sign in to it.
 #[derive(Clone)]
 pub struct Account {
