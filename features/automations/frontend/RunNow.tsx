@@ -30,39 +30,8 @@ export function RunNow({
     previous.current = null;
     setOpen(false);
   };
-  async function prepare(existingTicket?: string) {
-    request.current?.abort();
-    const controller = new AbortController();
-    request.current = controller;
-    const { signal } = controller;
-    setOpen(true);
-    setReadError('');
-    setReady(undefined);
-    const deadline = Date.now() + 90000;
-    try {
-      const ticket = existingTicket ?? (await prepareRun(automation.id, signal)).ticket;
-      let timer: number | undefined;
-      signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
-      async function read() {
-        if (signal.aborted) return;
-        try {
-          const review = await readRunReview(automation.id, ticket, signal);
-          if (signal.aborted) return;
-          if (review) setReady({ ticket, review });
-          else if (Date.now() >= deadline) setReadError('Schedule refresh timed out.');
-          else timer = window.setTimeout(() => void read(), 1500);
-        } catch (e) {
-          if (!signal.aborted) setReadError(messageOf(e));
-        }
-      }
-      await read();
-    } catch (e) {
-      if (!signal.aborted) throw e;
-    }
-  }
-  const action = useAction(
-    async (selected?: string[], refreshTicket?: string) => {
-      if (!selected) return prepare(refreshTicket);
+  const confirm = useAction(
+    async (selected: string[]) => {
       if (!ready || !selected.length) return;
       previous.current = new Set(selected);
       await confirmRun(automation.id, ready.ticket, ready.review.revision, selected);
@@ -73,11 +42,46 @@ export function RunNow({
     },
     { inline: true },
   );
-  const busy = !!ready && action.busy;
-  const error = readError || action.error;
+  /** Reads who a run would reach now, under a new ticket or `existingTicket`. */
+  const prepare = useAction(
+    async (existingTicket?: string) => {
+      request.current?.abort();
+      const controller = new AbortController();
+      request.current = controller;
+      const { signal } = controller;
+      setOpen(true);
+      setReadError('');
+      confirm.clear();
+      setReady(undefined);
+      const deadline = Date.now() + 90000;
+      try {
+        const ticket = existingTicket ?? (await prepareRun(automation.id, signal)).ticket;
+        let timer: number | undefined;
+        signal.addEventListener('abort', () => window.clearTimeout(timer), { once: true });
+        async function read() {
+          if (signal.aborted) return;
+          try {
+            const review = await readRunReview(automation.id, ticket, signal);
+            if (signal.aborted) return;
+            if (review) setReady({ ticket, review });
+            else if (Date.now() >= deadline) setReadError('Schedule refresh timed out.');
+            else timer = window.setTimeout(() => void read(), 1500);
+          } catch (e) {
+            if (!signal.aborted) setReadError(messageOf(e));
+          }
+        }
+        await read();
+      } catch (e) {
+        if (!signal.aborted) throw e;
+      }
+    },
+    { inline: true },
+  );
+  const { busy } = confirm;
+  const error = readError || prepare.error || confirm.error;
   return (
     <>
-      <button type="button" disabled={disabled} onClick={() => void action.run()}>
+      <button type="button" disabled={disabled} onClick={() => void prepare.run()}>
         <Play size={15} />
         Run now
       </button>
@@ -91,7 +95,7 @@ export function RunNow({
                 </p>
                 <div className="form-actions">
                   <button onClick={close}>Close</button>
-                  <button onClick={() => void action.run()}>Review again</button>
+                  <button onClick={() => void prepare.run()}>Review again</button>
                 </div>
               </>
             ) : ready ? (
@@ -100,11 +104,11 @@ export function RunNow({
                 review={ready.review}
                 refresh={(selected) => {
                   previous.current = new Set(selected);
-                  void action.run(undefined, ready.ticket);
+                  void prepare.run(ready.ticket);
                 }}
                 busy={busy}
                 send={(selected) => {
-                  if (!busy) void action.run(selected);
+                  if (!busy) void confirm.run(selected);
                 }}
                 close={close}
               />

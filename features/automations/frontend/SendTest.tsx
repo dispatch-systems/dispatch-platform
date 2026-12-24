@@ -268,11 +268,7 @@ export function EmployeeTest({
   const canSend =
     valid && data.canTest && !!message.trim() && selected?.mayTest && selected.channel;
   const send = useAction(
-    async (retry: boolean) => {
-      if (retry) {
-        refresh();
-        return;
-      }
+    async () => {
       if (!canSend) throw new Error('Review the employee again.');
       await sendEmployeeTest({
         id,
@@ -288,8 +284,12 @@ export function EmployeeTest({
         channel: selected.channel,
       });
     },
-    { success: (retry) => (retry ? '' : 'Test queued'), inline: true },
+    { success: 'Test queued', inline: true },
   );
+  const readAgain = () => {
+    send.clear();
+    refresh();
+  };
   const name = selected?.person.name;
   const dialog = (
     <Modal title={initial && name ? name : 'Send test'} onClose={close} dismissible={!send.busy}>
@@ -382,7 +382,7 @@ export function EmployeeTest({
           </button>
           {send.error ||
           (!error && data && (!valid || !data.people.length || (code && !selected))) ? (
-            <button type="button" disabled={send.busy} onClick={() => void send.run(true)}>
+            <button type="button" disabled={send.busy} onClick={readAgain}>
               Refresh schedule
             </button>
           ) : (
@@ -391,7 +391,7 @@ export function EmployeeTest({
               className="primary"
               disabled={!canSend || send.busy}
               onClick={async () => {
-                if (await send.run(false)) close();
+                if (await send.run()) close();
               }}
             >
               {name ? 'Send test to ' + name.split(' ')[0] : 'Send test'}
