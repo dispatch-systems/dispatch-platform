@@ -12,7 +12,7 @@ export function InvitationAccepted({
 }: {
   email: string;
   dspName: string;
-  role: string;
+  role: string | null;
   signIn: string | null;
 }) {
   return (
@@ -23,7 +23,7 @@ export function InvitationAccepted({
         <p className="member-profile-invitation">
           <DspAvatar name={dspName} />
           <strong>{dspName}</strong>
-          <span className="member-profile-role">{role}</span>
+          {role && <span className="member-profile-role">{role}</span>}
         </p>
       }
     >

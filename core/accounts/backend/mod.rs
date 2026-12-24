@@ -63,9 +63,10 @@ const RESET_USER: &str = "SELECT u.* FROM resets r JOIN users u ON u.id=r.user_i
 const INVITATION: &str = "SELECT i.email,i.dsp_id dspId,r.name role,r.id roleId,\
     r.system owner FROM invitations i JOIN roles r ON r.id=i.role_id AND r.dsp_id=i.dsp_id \
     WHERE i.hash=? AND i.used_at IS NULL AND i.expires_at>?";
-/// A used invitation still names its DSP and role, so opening its link again can point to Sign In.
+/// A used invitation still names its DSP and its role, unless that was deleted since, so opening
+/// its link again can point to Sign In.
 /// It does so only until the invitation would have expired, the same window an open one has.
-const ACCEPTED_INVITATION: &str = "SELECT i.email,i.dsp_id dspId,COALESCE(r.name,i.role) role \
+const ACCEPTED_INVITATION: &str = "SELECT i.email,i.dsp_id dspId,r.name role \
     FROM invitations i LEFT JOIN roles r ON r.id=i.role_id AND r.dsp_id=i.dsp_id \
     WHERE i.hash=? AND i.used_at IS NOT NULL AND i.expires_at>?";
 

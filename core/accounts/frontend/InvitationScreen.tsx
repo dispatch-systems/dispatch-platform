@@ -22,7 +22,8 @@ type AcceptedInvitation = {
   accepted: true;
   email: string;
   dspName: string;
-  role: string;
+  /** `null` once the role was deleted. */
+  role: string | null;
   signIn: string | null;
 };
 
