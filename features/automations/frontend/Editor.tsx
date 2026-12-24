@@ -73,6 +73,11 @@ export function Editor({
     released.current = true;
     refreshOverview();
   });
+  // Off while it saves, the Save button loses focus, and has it back unless it has gone elsewhere.
+  const saver = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!save.busy && document.activeElement === document.body) saver.current?.focus();
+  }, [save.busy]);
   // Changes leave only through Save or Discard; closing the tab drops them silently.
   const dirty = changed(draft, opened);
   const { leave, asking } = useSaveChanges({
@@ -164,7 +169,7 @@ export function Editor({
         </>,
       )}
       {!automation && page !== 'Drivers' && <Progress step={page} go={go} />}
-      <div className="automations-stage">
+      <div className="automations-stage" inert={save.busy}>
         {(editing || page === 'Drivers') && <h2>{page}</h2>}
         {summary && (
           <>
@@ -204,6 +209,7 @@ export function Editor({
         )}
         {review ? (
           <button
+            ref={saver}
             className="primary"
             disabled={save.busy || !saveable || !current}
             onClick={async () => {

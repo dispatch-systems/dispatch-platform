@@ -170,7 +170,7 @@ test('an editor with changes asks before it is left, by its own Back or the brow
   await expect(page.getByText('Everyone scheduled tomorrow and backups')).toBeVisible();
 });
 
-test('an editor left while it saves waits for the save, and goes where it was sent', async ({
+test('an editor takes no edit while it saves, and left then goes on once it has saved', async ({
   page,
 }) => {
   await login(page);
@@ -190,9 +190,19 @@ test('an editor left while it saves waits for the save, and goes where it was se
     await held;
     await route.continue();
   });
+  // Refused, it is where it was, to be saved again.
+  await page.route('**/api/dsp/automations/*/save', (route) => route.abort(), { times: 1 });
+  const save = page.getByRole('button', { name: 'Save changes' });
+  await save.click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(save).toBeFocused();
   const saving = page.waitForRequest('**/api/dsp/automations/*/save');
-  await page.getByRole('button', { name: 'Save changes' }).click();
+  await save.click();
   await saving;
+  // Pressed where it's drawn, as it can't be used.
+  const enable = page.getByRole('switch', { name: 'Enable automation' });
+  await enable.click({ force: true });
+  await expect(enable).not.toBeChecked();
   // Its History, in place of the list a save ends on.
   const history = page.getByRole('tab', { name: 'History' });
   await history.click();
@@ -202,6 +212,7 @@ test('an editor left while it saves waits for the save, and goes where it was se
   await expect(history).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(page.getByText('Everyone scheduled tomorrow and backups')).toBeVisible();
+  await expect(page.getByRole('switch', { name: 'Shift reminder on' })).not.toBeChecked();
 });
 
 test('the list opens on what was asked for ahead, without asking again', async ({ page }) => {
