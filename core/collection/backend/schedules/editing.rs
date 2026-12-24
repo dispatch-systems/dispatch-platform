@@ -11,7 +11,7 @@ use crate::{
         registry::Provider,
         rules::{self, Rule},
     },
-    db::{AuditChange, Store, at, now},
+    db::{AuditChange, Db, Store, at, now},
     ensure,
     foundation::validate as v,
 };
@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 const SWITCH: &str = "UPDATE collection_schedules SET enabled=?,next_run=?,last_error=NULL,\
     revision=revision+1 WHERE id=?";
 const PAUSE: &str = "UPDATE collection_schedules SET enabled=0,next_run=NULL,last_error=NULL,\
-    revision=revision+1 WHERE enabled=1 AND collection=?";
+    revision=revision+1 WHERE enabled=1 AND collection IN (SELECT value FROM json_each(?))";
 const RETIME: &str = "UPDATE collection_schedules SET anchor=?,next_run=?,last_error=NULL,\
     revision=revision+1 WHERE id=?";
 /// How many runs a preview lists.
@@ -29,9 +29,15 @@ const UPCOMING: usize = 5;
 /// The most rules a DSP's collections have between them.
 const MOST_RULES: i64 = 50;
 
-/// Where a DSP's settings keep which schedules disconnecting `provider` paused.
+/// Where a DSP's settings keep what disconnecting `provider` paused.
 fn paused_key(provider: Provider) -> String {
     format!("schedules.paused.{}", provider.id())
+}
+/// The collections whose schedules disconnecting `provider` paused, by their own schedule names.
+fn paused(db: &Db, provider: Provider) -> Result<Vec<String>> {
+    Ok(serde_json::from_value(
+        db.setting(&paused_key(provider), json!([]))?,
+    )?)
 }
 
 /// The rules of a request: what each collects by, and when.
@@ -152,6 +158,12 @@ impl Store {
                     db.exec("DELETE FROM collection_schedules WHERE id=?", [&row.id])?;
                 }
             }
+            // One left with no rules is gone: what is saved here next is another.
+            if requested.is_empty() {
+                let mut paused = paused(&db, scheduled.provider())?;
+                paused.retain(|name| name != scheduled.collection.schedule);
+                db.set(&paused_key(scheduled.provider()), &json!(paused))?;
+            }
             let words = |rows: Vec<(ScheduleCollection, Rule)>| described(&rows, scheduled);
             let was = words(
                 before
@@ -215,41 +227,39 @@ impl Store {
         })
     }
 
-    /// Pauses the schedules that need `provider`, as it's disconnected: those of its collections,
-    /// and of each alias that runs one of them. Keeps which were on, for
-    /// `resume_provider_schedules`.
+    /// Pauses the schedules of `provider`'s collections, as it's disconnected, and keeps which
+    /// were on, for `resume_provider_schedules`.
     pub fn pause_provider_schedules(&self, id: &str, provider: Provider) -> Result<()> {
         let db = self.dsp(id)?;
         db.transaction(|| {
             let mut paused = Vec::new();
-            for collection in ScheduleCollection::all() {
-                let needs =
-                    Self::scheduled_collections(collection).any(|(other, _)| other == provider);
-                if needs && db.exec(PAUSE, [collection.as_str()])? > 0 {
-                    paused.push(collection.as_str());
+            for scheduled in Scheduled::all().filter(|s| s.provider() == provider) {
+                if db.exec(PAUSE, [scheduled.names()?])? > 0 {
+                    paused.push(scheduled.collection.schedule);
                 }
             }
             db.set(&paused_key(provider), &json!(paused))
         })
     }
     /// Turns back on the schedules disconnecting `provider` paused, as it's connected again, each
-    /// from its next run, and wakes the scheduler once the work is done.
+    /// with the rules it has by now and from its next run, and wakes the scheduler once the work
+    /// is done.
     pub fn resume_provider_schedules(&self, id: &str, provider: Provider) -> Result<()> {
         let tz = timezone(&self.find_dsp(id)?.timezone)?;
         let db = self.dsp(id)?;
         db.transaction(|| {
-            let paused = db.setting(&paused_key(provider), json!([]))?;
-            let rows: Vec<ScheduleRow> = db.query_as(
-                "SELECT * FROM collection_schedules WHERE enabled=0 \
-                AND collection IN (SELECT value FROM json_each(?)) \
-                AND collection IN (SELECT value FROM json_each(?))",
-                [paused.to_string(), ScheduleCollection::known()?],
-            )?;
-            for row in rows {
-                db.exec(
-                    SWITCH,
-                    params![true, next_run(&row.rule, &tz, now())?, row.id],
-                )?;
+            let paused = paused(&db, provider)?;
+            for scheduled in Scheduled::all().filter(|s| s.provider() == provider) {
+                if !paused
+                    .iter()
+                    .any(|name| name == scheduled.collection.schedule)
+                {
+                    continue;
+                }
+                for row in self.rows_of(id, scheduled)? {
+                    let next = next_run(&row.rule, &tz, now())?;
+                    db.exec(SWITCH, params![true, next, row.id])?;
+                }
             }
             Ok(())
         })?;
