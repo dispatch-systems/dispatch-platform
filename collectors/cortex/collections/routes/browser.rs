@@ -4,7 +4,7 @@
 use super::capture::{Request, fixture_in, fixture_scope};
 use super::collect::ReadContext;
 use super::native::Native;
-use super::{Check, Day, Method, Navigation};
+use super::{Authority, Day, Method, Navigation};
 use crate::{
     HOSTS,
     connection::{Tab, application},
@@ -94,7 +94,12 @@ impl Browser {
     /// The day `request` names after the native reader could not read it: the application's
     /// signatures, then moves and pages. On success it hands back a reader carrying the
     /// browser's session as the read left it, which the application may have changed.
-    pub async fn read(mut self, request: &Request, scope: &Scope, check: &Check) -> Result<Day> {
+    pub async fn read(
+        mut self,
+        request: &Request,
+        scope: &Scope,
+        check: &Authority,
+    ) -> Result<Day> {
         let Some(application) = &mut self.application else {
             return Ok(Day {
                 capture: fixture_in(request, scope)?,

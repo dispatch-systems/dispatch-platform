@@ -443,19 +443,6 @@ impl Driver {
         result
     }
 }
-/// Whether the job is still this worker's to run: asked again before a read with no page
-/// goes on after a wait, as each step with one asks through its progress.
-fn authority(run: &Run<'_>) -> impl Fn() -> Pending<'static, ()> + Send + Sync + 'static {
-    let (state, job, owner) = (run.state.clone(), run.job.to_owned(), run.owner.to_owned());
-    move || {
-        let (state, job, owner) = (state.clone(), job.clone(), owner.clone());
-        Box::pin(async move {
-            state
-                .read(move |db| db.guard(&job, &owner).map(|_| ()))
-                .await
-        })
-    }
-}
 /// What the job's keeper already holds, as it answers `question`, in a short turn of its own.
 pub(crate) async fn kept(run: &Run<'_>, question: Value) -> Result<Value> {
     let job = run.job.to_owned();
@@ -569,7 +556,7 @@ impl Driver {
                     run.job,
                     run.owner,
                 )),
-                check: &authority(run),
+                check: &*gate::job(run),
             },
             progress,
             &collection::MealMethod::default(),

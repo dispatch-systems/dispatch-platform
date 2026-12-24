@@ -211,7 +211,7 @@ const DATASETS: [&str; 14] = [
     "d13",
 ];
 /// An authority that never stops a read.
-fn allowed() -> crate::connection::gate::Authority {
+fn allowed() -> Box<crate::connection::gate::Authority> {
     Box::new(|| Box::pin(async { Ok(()) }))
 }
 /// Every dataset of a week read as `read_all` reads them, fourteen lanes at once, at the
@@ -221,7 +221,7 @@ async fn read_week(
     held: bool,
     throttles: Option<(&'static str, u64)>,
     fails: Option<(&'static str, u64)>,
-    authority: crate::connection::gate::Authority,
+    authority: Box<crate::connection::gate::Authority>,
 ) -> (
     std::sync::Arc<Stand>,
     std::sync::Arc<crate::connection::gate::Gate>,
