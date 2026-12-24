@@ -135,6 +135,17 @@ test('with its phone and no Slack, Communications opens on Recents, where its te
   const gate = list.getByRole('listitem').filter({ hasText: '(425) 555-0131' });
   await gate.getByRole('button').first().click();
   const unknown = page.getByRole('region', { name: '(425) 555-0131' });
+  // While it waits, its head says the whole number in a 1024px window too.
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await expect(unknown.getByRole('button', { name: 'Done' })).toBeVisible();
+  await expect
+    .poll(() =>
+      unknown
+        .locator('.thread-head strong')
+        .evaluate((number) => number.scrollWidth - number.clientWidth),
+    )
+    .toBe(0);
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await unknown.getByRole('button', { name: 'Save contact' }).click();
   await page.getByRole('button', { name: 'Alex Parker' }).click();
   await page.getByRole('button', { name: 'Add', exact: true }).click();

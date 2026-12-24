@@ -1,8 +1,8 @@
 /* Page layout and display variables; each part's rules stay beside it.
    Container width includes the app sidebar: below 620px one pane, from 620px list and
-   conversation, which below 680px is drawn as on a phone. page/useLayout.ts uses the same
-   breakpoints; data-docked marks room for the profile beside them, calculated by dockAt in
-   display.ts (1150px at 14px text). */
+   conversation, which below 680px is drawn as on a phone, its head tighter below 840px.
+   page/useLayout.ts uses the first two; data-docked marks room for the profile beside them,
+   calculated by dockAt in display.ts (1150px at 14px text). */
 .communications {
   --bubble-in: #eef1f5;
   --bubble-in-edge: transparent;

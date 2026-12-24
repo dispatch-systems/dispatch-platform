@@ -102,7 +102,8 @@
   height: calc(var(--ui-size) + 2px);
 }
 
-@container communications (width < 680px) {
+/* Short of room for its buttons' words, tighter. */
+@container communications (width < 840px) {
   /* Who it's with keeps the line between the way back and what can be done with it, cut short
      before anything leaves it. */
   .thread-head {
