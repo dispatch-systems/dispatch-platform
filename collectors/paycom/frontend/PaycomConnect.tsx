@@ -28,8 +28,7 @@ const failed = (connection: Connection, id: string) =>
   connection.checks.some((check) => check.id === id && check.state === 'failed');
 
 /** Where the dialog opens: on the step that puts right what the connection's checks found. */
-function first(connection: Connection, api: boolean, fixing: boolean): Step {
-  if (!api) return 'questions';
+function first(connection: Connection, fixing: boolean): Step {
   if (!fixing) return 'method';
   if (failed(connection, 'credentials')) return 'access';
   if (functions.some((each) => failed(connection, each.id))) return 'functions';
@@ -39,7 +38,6 @@ function first(connection: Connection, api: boolean, fixing: boolean): Step {
 export function PaycomConnect({
   connection,
   development,
-  api,
   fixing,
   connect,
   check,
@@ -47,23 +45,21 @@ export function PaycomConnect({
 }: {
   connection: Connection;
   development: boolean;
-  /** Whether connecting through Paycom's API is offered here. */
-  api: boolean;
   fixing: boolean;
   connect: (credentials: Record<string, unknown>, direct?: boolean) => void;
   check: () => void;
   close: () => void;
 }) {
-  const [step, setStep] = useState(() => first(connection, api, fixing));
+  const [step, setStep] = useState(() => first(connection, fixing));
   // A DSP not yet connected starts on the API; one that is, on the way it's connected.
   const [method, setMethod] = useState<Method>(
-    api && (!connection.enabled || connection.checks.length > 0) ? 'api' : 'signin',
+    !connection.enabled || connection.checks.length > 0 ? 'api' : 'signin',
   );
   const [refused, setRefused] = useState('');
   const copy = useAction((address: string) => toClipboard(address), { success: 'Address copied' });
   const order = steps[method];
   const at = order.indexOf(step);
-  const back = at > 0 ? order[at - 1] : at === 0 && api ? 'method' : undefined;
+  const back = at > 0 ? order[at - 1] : at === 0 ? 'method' : undefined;
   const next = order[at + 1];
   const off = functions.filter((each) => failed(connection, each.id));
 

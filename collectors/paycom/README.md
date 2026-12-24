@@ -48,15 +48,16 @@ Paycom allows each client ten calls a second and so many a day, for each functio
 Paycom asks, up to a minute, and is given up (`provider_unavailable`) when it is asked for more
 or throttled five times over.
 
-It isn't offered in Production (`paycom_api_unavailable`) until those hours are proven against
-Paycom's own totals, and its card offers it only outside Production: the
-`compare_api_collection` probe collects the period last published through the API, with an SID
-and Token given to it, and counts how its cards differ from the publication's, printing each
-function's answer by its shape and never a record. For some of the employees it also reads the
-Punch Audit function, which a client switches on for the probe alone, and counts how many cards
-each of the times it gives a punch (`punchtime`, and `effective`, which differs for a client that
-has punches rounded) makes with the hours published. In fixture mode the Token chooses how
-connecting goes (`connection/rest/fixture.rs`):
+The `compare_api_collection` probe proves those hours against Paycom's own totals: it collects
+the period last published through the API, with an SID and Token given to it, and counts how its
+cards differ from the publication's, printing each function's answer by its shape and never a
+record. They held for the one client tried, but for the meal hour and punches corrected since.
+Before another DSP that signs in moves to the API, run it straight after one of its collections.
+For some of the employees it also reads the Punch Audit function, which a client switches on for
+the probe alone, and counts how many cards each of the times it gives a punch (`punchtime`, and
+`effective`, which differs for a client that has punches rounded) makes with the hours published.
+
+In fixture mode the Token chooses how connecting goes (`connection/rest/fixture.rs`):
 `refused-token` is refused and `punch-history-off` finds that function off.
 
 Its card connects a step at a time (`frontend/PaycomConnect.tsx`): which way, then what to do
