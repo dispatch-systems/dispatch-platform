@@ -4,7 +4,7 @@ pub(crate) mod gate;
 pub mod performance;
 use self::companies::COMPANIES;
 use crate::collections::{entry_for, routes::Native};
-use crate::discovery::{CollectionRequest, Scope, known::KnownScopes};
+use crate::discovery::{CollectionRequest, Discovered, Scope, known::KnownScopes};
 use dispatch_core::collection::browser::{
     Collected, Command, Driver as Drives, Event, Pending, Run,
     attempt::Attempts,
@@ -230,9 +230,17 @@ impl Driver {
         request: &CollectionRequest,
         metrics: &Recorder,
     ) -> Result<Scope> {
+        self.discover(request, metrics).await?.scope()
+    }
+    /// The scope `request` names, or what Cortex says of its station.
+    pub(crate) async fn discover(
+        &mut self,
+        request: &CollectionRequest,
+        metrics: &Recorder,
+    ) -> Result<Discovered> {
         match request.named()? {
-            Some(scope) => Ok(scope),
-            None => self.tab()?.resolve_scope(request, metrics).await,
+            Some(scope) => Ok(Discovered::Scope(scope)),
+            None => self.tab()?.discover(request, metrics).await,
         }
     }
     /// A reader of a day's routes with no page, on the account's session as it is now: the

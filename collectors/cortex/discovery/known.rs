@@ -85,9 +85,10 @@ impl KnownScopes {
     pub fn scope(&self, discovery: &Discovery, now: i64) -> Option<Scope> {
         self.found(discovery, |at| (0..FRESH_MS).contains(&(now - at)))
     }
-    /// The same scope, however long ago it was found.
-    pub fn last_scope(&self, discovery: &Discovery) -> Option<Scope> {
+    /// The same scope, however long ago it was found, when it was in the service area `area`.
+    pub fn last_scope(&self, discovery: &Discovery, area: &str) -> Option<Scope> {
         self.found(discovery, |_| true)
+            .filter(|scope| scope.service_area_id == area)
     }
     fn found(&self, discovery: &Discovery, trusted: impl Fn(i64) -> bool) -> Option<Scope> {
         let known = self.read();

@@ -23,14 +23,39 @@ const PAGE_NOT_READY: &[dispatch_core::Code] = &[
 
 const DISCOVER: &str = include_str!("../scripts/discovery.js");
 
+/// What Cortex says of a station on a day.
+pub(crate) enum Discovered {
+    Scope(Scope),
+    /// It names no company there, as before the day's routes are planned: the station's service
+    /// area alone.
+    Unplanned(String),
+}
+impl Discovered {
+    pub(crate) fn scope(self) -> Result<Scope> {
+        match self {
+            Self::Scope(scope) => Ok(scope),
+            Self::Unplanned(_) => Err(Error::new(codes::CORTEX_PROVIDER_AMBIGUOUS.as_str(), 502)),
+        }
+    }
+}
+
 impl Tab<'_> {
     pub(crate) async fn resolve_scope(
         &mut self,
         request: &CollectionRequest,
         metrics: &Recorder,
     ) -> Result<Scope> {
+        self.discover(request, metrics).await?.scope()
+    }
+    pub(crate) async fn discover(
+        &mut self,
+        request: &CollectionRequest,
+        metrics: &Recorder,
+    ) -> Result<Discovered> {
         let discovery = match request {
-            CollectionRequest::Scoped(scope) => return scope.validate().map(|()| scope.clone()),
+            CollectionRequest::Scoped(scope) => {
+                return scope.validate().map(|()| Discovered::Scope(scope.clone()));
+            }
             CollectionRequest::Discover(discovery) => discovery,
         };
         discovery.scope("discovery", "discovery")?;
@@ -53,7 +78,9 @@ impl Tab<'_> {
         let deadline = Instant::now() + Duration::from_secs(30);
         let mut area = None;
         let mut last_error = "cortex_content_incomplete".to_owned();
+        let mut unplanned = None;
         while Instant::now() < deadline {
+            unplanned = None;
             let result = async {
                 let frame = self.page.frame().await?;
                 let url = url::Url::parse(s(&frame, "url"))
@@ -73,7 +100,7 @@ impl Tab<'_> {
                 Ok(value) if value.get("scope").is_some() => {
                     let scope: Scope = serde_json::from_value(value["scope"].clone())?;
                     request.validate_scope(&scope)?;
-                    return Ok(scope);
+                    return Ok(Discovered::Scope(scope));
                 }
                 Ok(value) if value.get("serviceAreaId").is_some() => {
                     let found = s(&value, "serviceAreaId");
@@ -88,7 +115,12 @@ impl Tab<'_> {
                 }
                 Ok(value) => {
                     let error = s(&value, "error");
-                    metrics.detail(s(&value, "reason"));
+                    let reason = s(&value, "reason");
+                    metrics.detail(reason);
+                    // The page it was read from is the one asked for in the station's area.
+                    if reason == "provider_none" {
+                        unplanned.clone_from(&area);
+                    }
                     if Code::text_is_any(
                         error,
                         &[
@@ -120,6 +152,8 @@ impl Tab<'_> {
             }
             sleep(Duration::from_millis(300)).await;
         }
-        Err(Error::new(&last_error, 502))
+        unplanned
+            .map(Discovered::Unplanned)
+            .ok_or_else(|| Error::new(&last_error, 502))
     }
 }
