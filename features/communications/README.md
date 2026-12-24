@@ -1230,8 +1230,8 @@ server, at a DSP's own address, by a phone's key, the phones' own:
   The same contract offers private Slack DMs. `workspaces` gives the active members of each
   connected workspace with Dispatch Phone enabled and its scopes approved. `ask` queues
   personalized text for exactly one workspace and Slack user, once per automation and key.
-  Migration 30 keeps those requests in `communications_automated_chat`. The group sender
-  shares its pacing and retries with them, checks the account again before posting, and uses
+  Migration 30 keeps those requests in `communications_automated_chat`. The Slack sender
+  paces and retries them with groups' copies, checks the account again before posting, and uses
   a random message ID in Slack metadata to find interrupted posts even after expiry. No new
   post starts after the deadline. The automation name appears on the app's post and in the
   conversation (`communications_messages.automation` identifies the sender). It answers no
