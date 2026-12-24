@@ -1,4 +1,3 @@
-use crate::collection::registry::Provider;
 use crate::{
     Code, Error, Result,
     accounts::{
@@ -8,7 +7,7 @@ use crate::{
             types::{Dsp, DspProfile, DspSummary},
         },
     },
-    collection::api::types::ConnectionStatus,
+    collection::{registry::Provider, summary::CollectionSummary},
     db::{self, Store, iso, now},
     ensure,
     foundation::{
@@ -279,113 +278,90 @@ impl Store {
     /// The DSPs a session lists: every one for a platform owner, and for one of a DSP's
     /// people, the DSP whose directory holds their account.
     pub fn dsps(&self, a: &Auth) -> Result<Vec<DspSummary>> {
-        let platform = a.user.platform_owner;
         let rows: Vec<Dsp> = self.platform.query_as(
             "SELECT * FROM dsps WHERE ?1 OR id=?2 ORDER BY permanent DESC,name",
-            params![platform, a.scope],
+            params![a.user.platform_owner, a.scope],
         )?;
         let platform_email: Option<(Option<String>,)> = self.platform.one_as(
             "SELECT MIN(email) FROM users WHERE platform_owner=1 AND status='active'",
             [],
         )?;
         let platform_email = platform_email.and_then(|(email,)| email);
-        let mut result = Vec::new();
-        for dsp in rows {
-            // A DSP still being provisioned, or that failed to be, has no directory yet.
-            let opened = [DspStatus::Active, DspStatus::Suspended].contains(&dsp.status);
-            let (mut owner_email, mut invite_email, mut member_role) = (None, None, None);
-            let mut members = 0;
-            if opened {
-                let people = self.dsp(&dsp.id)?;
-                let owner: Option<(Option<String>,)> = people.one_as(OWNER_EMAIL, [&dsp.id])?;
-                owner_email = owner.and_then(|(email,)| email);
-                let invite: Option<(String,)> =
-                    people.one_as(INVITE_EMAIL, params![dsp.id, now()])?;
-                invite_email = invite.map(|(email,)| email);
-                members =
-                    people.count("SELECT count(*) FROM memberships WHERE dsp_id=?", [&dsp.id])?;
-                if !platform {
-                    member_role = self.grant(&a.user.id, &dsp.id)?.map(|grant| grant.name);
-                }
+        rows.into_iter()
+            .map(|dsp| self.summary(a, dsp, platform_email.as_deref()))
+            .collect()
+    }
+    /// A DSP as the list `a` reads shows it.
+    fn summary(&self, a: &Auth, dsp: Dsp, platform_email: Option<&str>) -> Result<DspSummary> {
+        let platform = a.user.platform_owner;
+        let opened = has_directory(&dsp);
+        let (owner_email, owner_status) = self.ownership(&dsp, platform_email)?;
+        let mut members = 0;
+        let mut role = platform.then(|| "platform_owner".to_owned());
+        let mut profile = DspProfile::default();
+        let mut collection = CollectionSummary::default();
+        if opened {
+            let id = &dsp.id;
+            members = self
+                .dsp(id)?
+                .count("SELECT count(*) FROM memberships WHERE dsp_id=?", [id])?;
+            if !platform {
+                role = self.grant(&a.user.id, id)?.map(|grant| grant.name);
             }
-            let owner = owner_email
-                .as_deref()
-                .or(platform_email.as_deref().filter(|_| dsp.permanent));
-            let invite = invite_email.as_deref();
-            let owner_status = if owner.is_some() {
-                OwnerStatus::Active
-            } else if invite.is_some() {
-                OwnerStatus::Invited
-            } else {
-                OwnerStatus::Missing
-            };
-            // A member's list never names what is hidden from them, nor what is in beta there
-            // unless they test it.
-            let stored = self.stored_features(&dsp)?;
-            let features = if platform {
-                stored.features()
-            } else {
-                let tester = opened && self.beta_tester(&dsp.id, &a.user.id)?;
-                stored.shown(tester)
-            };
-            let private: Vec<_> = crate::tenancy::catalog::catalog()
-                .iter()
-                .filter(|feature| {
-                    feature.owner.is_some() && feature.owner == dsp.custom_id.as_deref()
-                })
-                .map(|feature| feature.id.to_owned())
-                .collect();
-            let mut summary = DspSummary {
-                custom_features: (!private.is_empty()).then_some(private),
-                features,
-                members,
-                profile: DspProfile::default(),
-                owner_email: owner.or(invite).map(str::to_owned),
-                owner_status,
-                connections: std::collections::BTreeMap::new(),
-                last_collection: None,
-                next_collection: None,
-                role: if platform {
-                    Some("platform_owner".to_owned())
-                } else {
-                    member_role
-                },
-                dsp,
-            };
-            if opened {
-                let id = &summary.dsp.id;
-                summary.profile = self.profile(id)?;
-                for provider in Provider::all() {
-                    let status: Option<(ConnectionStatus,)> =
-                        self.collector(id, provider)?.one_as(
-                            "SELECT status FROM connections WHERE provider=?",
-                            [provider.id()],
-                        )?;
-                    if let Some((status,)) = status {
-                        summary.connections.insert(provider.id().to_owned(), status);
-                    }
-                }
-                // The latest collection any keeper knows of.
-                let owner = self.feature_owner(id)?;
-                for keeper in registry()
-                    .features
-                    .iter()
-                    .filter(|feature| feature.belongs_to(owner.as_deref()))
-                    .flat_map(|feature| feature.keeps)
-                {
-                    let collected = keeper.last_collected(self, id)?;
-                    summary.last_collection = summary.last_collection.take().max(collected);
-                }
-                let next: Option<(Option<String>,)> = self.dsp(id)?.one_as(
-                    "SELECT MIN(next_run) FROM collection_schedules WHERE enabled=1 \
-                    AND collection IN (SELECT value FROM json_each(?))",
-                    [crate::collection::api::types::ScheduleCollection::known()?],
-                )?;
-                summary.next_collection = next.and_then(|(at,)| at);
-            }
-            result.push(summary);
+            profile = self.profile(id)?;
+            collection = self.collection_summary(id)?;
         }
-        Ok(result)
+        // A member's list never names what is hidden from them, nor what is in beta there
+        // unless they test it.
+        let stored = self.stored_features(&dsp)?;
+        let features = if platform {
+            stored.features()
+        } else {
+            let tester = opened && self.beta_tester(&dsp.id, &a.user.id)?;
+            stored.shown(tester)
+        };
+        let private: Vec<_> = crate::tenancy::catalog::catalog()
+            .iter()
+            .filter(|feature| feature.owner.is_some() && feature.owner == dsp.custom_id.as_deref())
+            .map(|feature| feature.id.to_owned())
+            .collect();
+        Ok(DspSummary {
+            custom_features: (!private.is_empty()).then_some(private),
+            features,
+            members,
+            profile,
+            owner_email,
+            owner_status,
+            connections: collection.connections,
+            last_collection: collection.last,
+            next_collection: collection.next,
+            role,
+            dsp,
+        })
+    }
+    /// Who owns a DSP, by email, and whether they have joined: its owner, else the platform
+    /// owner at `platform_email` for the permanent DSP, else whoever is invited to own it.
+    fn ownership(
+        &self,
+        dsp: &Dsp,
+        platform_email: Option<&str>,
+    ) -> Result<(Option<String>, OwnerStatus)> {
+        let (mut owner, mut invite) = (None, None);
+        if has_directory(dsp) {
+            let people = self.dsp(&dsp.id)?;
+            let found: Option<(Option<String>,)> = people.one_as(OWNER_EMAIL, [&dsp.id])?;
+            owner = found.and_then(|(email,)| email);
+            let found: Option<(String,)> = people.one_as(INVITE_EMAIL, params![dsp.id, now()])?;
+            invite = found.map(|(email,)| email);
+        }
+        let platform_email = platform_email.filter(|_| dsp.permanent).map(str::to_owned);
+        Ok(if let Some(owner) = owner.or(platform_email) {
+            (Some(owner), OwnerStatus::Active)
+        } else if let Some(invite) = invite {
+            (Some(invite), OwnerStatus::Invited)
+        } else {
+            (None, OwnerStatus::Missing)
+        })
     }
     pub fn profile(&self, id: &str) -> Result<DspProfile> {
         Ok(serde_json::from_value(
@@ -621,6 +597,11 @@ impl Store {
             ],
         )
     }
+}
+/// Whether the DSP has a directory of its people: none while it's still being provisioned, or
+/// when that failed.
+fn has_directory(dsp: &Dsp) -> bool {
+    [DspStatus::Active, DspStatus::Suspended].contains(&dsp.status)
 }
 /// Fails unless the platform lists the DSP, for an operator command run beside the
 /// server: it reads the platform's database read-only and changes nothing.
