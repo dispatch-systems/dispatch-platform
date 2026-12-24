@@ -1124,9 +1124,9 @@
           "required": ["name", "access", "tools"]
         },
         "AgentAccess": {
-          "description": "What an agent key may do: look things up, or also run collections and test\nconnections.",
+          "description": "The one level a key or app has. What it may do with each tool is in `tools`.",
           "type": "string",
-          "enum": ["read", "operator"]
+          "enum": ["read"]
         },
         "ToolLevel": {
           "description": "What a key or app may do with a tool: nothing, read, or read and change.",

@@ -1,9 +1,11 @@
 //! A timecard collection read through Paycom's API: the roster from its employee directory,
-//! each employee's position from their record, and their cards from their punch history. It
-//! brings what a collection read from Paycom's pages brings, in the same shape.
+//! each employee's position and how to reach them from their record, and their cards from their
+//! punch history. It brings what a collection read from Paycom's pages brings, in the same
+//! shape, and the contacts beside it.
 use super::{
     EmployeeSync, EmployeeTimecardPeriod, JOB_KIND, PERIOD_DAYS, PeriodSync, collect::source_url,
     collection_date, punches, roster::with_known_employees, validate_workforce,
+    validation::LONGEST_PHONE,
 };
 use crate::{
     codes,
@@ -107,12 +109,36 @@ pub(crate) fn employee(row: &Value, station: usize) -> Result<Value> {
 }
 
 /// An employee's position, from their record.
-pub(crate) fn position(rows: &[Value]) -> Result<&str> {
-    let record = rows.first().ok_or_else(unreadable)?;
-    Ok(match s(record, "position").trim() {
+pub(crate) fn position(record: &Value) -> &str {
+    match s(record, "position").trim() {
         "" => s(record, "position_title").trim(),
         position => position,
-    })
+    }
+}
+
+/// How to reach an employee, from their record: a number Paycom says is a cell phone's, and
+/// their own email address before the one they work by. Nothing else of the record is read, and
+/// one of these Paycom doesn't have, or has only text that can't be one for, is empty.
+pub(crate) fn contact(code: &str, record: &Value) -> Value {
+    /// The type of a cell phone's number, in Paycom's guide.
+    const CELL: f64 = 2.;
+    let phone = ["primary_phone", "secondary_phone"]
+        .into_iter()
+        .filter(|phone| punches::number(&record[format!("{phone}_type")]) == Some(CELL))
+        .map(|phone| written(&record[phone]))
+        .find(|number| (1..=LONGEST_PHONE).contains(&number.chars().count()));
+    let email = ["personal_email", "work_email"]
+        .into_iter()
+        .find_map(|email| v::email(record, email).ok());
+    json!({"employeeCode":code,"phone":phone.unwrap_or_default(),"email":email.unwrap_or_default()})
+}
+/// A field Paycom sends as text or as a number, as its text.
+fn written(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.trim().to_owned(),
+        Value::Number(number) => number.to_string(),
+        _ => String::new(),
+    }
 }
 
 /// The start of `date` where the DSP is, in seconds since the epoch.
@@ -170,6 +196,7 @@ fn workforce(
     source: &Source<'_>,
     employees: Vec<Value>,
     timecards: Vec<Value>,
+    contacts: Vec<Value>,
     period: &EmployeeTimecardPeriod,
 ) -> Result<Value> {
     let key = period.provider_period()?;
@@ -180,8 +207,11 @@ fn workforce(
                 "url":source_url(source.site, employee, &key)})
         })
         .collect::<Vec<_>>();
-    let data = json!({"employees":employees,"timecards":timecards,"sources":sources,
+    let mut data = json!({"employees":employees,"timecards":timecards,"sources":sources,
         "from":period.from,"to":period.to,"collectedAt":db::iso()});
+    if !contacts.is_empty() {
+        data["contacts"] = json!(contacts);
+    }
     validate_workforce(&data)?;
     Ok(data)
 }
@@ -199,7 +229,7 @@ pub(crate) async fn collect(source: &Source<'_>, run: &Run<'_>) -> Result<Value>
             .await?;
         let period = scope.period();
         let timecards = cards(source, &zone, &code, &period).await?;
-        return workforce(source, vec![employee], timecards, &period);
+        return workforce(source, vec![employee], timecards, Vec::new(), &period);
     }
     let scope = PeriodSync::parse(run.request)?;
     let period = match &scope {
@@ -297,6 +327,7 @@ where
     let listed = employees.len();
     employees = with_known_employees(employees, &held.known, &period.provider_period()?)?;
     let mut timecards = Vec::with_capacity(employees.len() * PERIOD_DAYS as usize);
+    let mut contacts = Vec::new();
     let total = employees.len();
     for (lane, group) in employees.chunks_mut(LANES).enumerate() {
         let first = lane * LANES;
@@ -306,32 +337,38 @@ where
                 // An employee the directory lists has a record, read unless it was earlier
                 // today; one known from before keeps the position they were last collected
                 // with.
-                let position = if let Some(position) = held.positions.get(&code) {
-                    Some(position.clone())
+                let (position, contact) = if let Some(position) = held.positions.get(&code) {
+                    (Some(position.clone()), None)
                 } else if first + index < listed {
                     let record = source
                         .client
                         .get(&format!("api/v1/employee/{code}"))
                         .await?
                         .rows()?;
-                    Some(position(&record)?.to_owned())
+                    let record = record.first().ok_or_else(unreadable)?;
+                    (
+                        Some(position(record).to_owned()),
+                        Some(contact(&code, record)),
+                    )
                 } else {
-                    None
+                    (None, None)
                 };
-                Ok::<_, Error>((position, cards(source, zone, &code, period).await?))
+                let cards = cards(source, zone, &code, period).await?;
+                Ok::<_, Error>((position, contact, cards))
             }
         });
         let results = futures_util::future::join_all(read).await;
         for (employee, result) in group.iter_mut().zip(results) {
-            let (position, cards) = result?;
+            let (position, contact, cards) = result?;
             if let Some(position) = position {
                 employee["position"] = json!(position);
             }
+            contacts.extend(contact);
             timecards.extend(cards);
         }
         progress((first + group.len()).min(total), total).await?;
     }
-    workforce(source, employees, timecards, period)
+    workforce(source, employees, timecards, contacts, period)
 }
 
 #[cfg(test)]

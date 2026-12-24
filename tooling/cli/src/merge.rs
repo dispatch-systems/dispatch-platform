@@ -390,7 +390,7 @@ mod tests {
         let failed = r#""status":"COMPLETED","conclusion":"FAILURE""#;
         let passed = r#""status":"COMPLETED","conclusion":"SUCCESS""#;
         let older = check("Platform checks", 5, "platform", failed);
-        let caches = check("PR caches", 6, "delete", passed);
+        let caches = check("Shared caches", 6, "packages", passed);
         let newer = |name, state| check("Platform checks", 7, name, state);
         assert_eq!(pull(&older), Some(Check::Failed));
         assert_eq!(

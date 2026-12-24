@@ -5,11 +5,22 @@
 //! are kept, and checks the member again before it writes.
 use super::{LINKING, choices, overview::overview};
 use crate::{
-    api::routes::{SETTINGS, channel, folder, team},
-    backend::{channel_links, slack},
+    api::{
+        routes::{SETTINGS, channel, folder, team},
+        types::SlackCanvases,
+    },
+    backend::{
+        channel_links::{
+            Linking,
+            api::{Links, folders, link, move_to, unlink},
+        },
+        slack,
+    },
 };
 use dispatch_core::{
-    Error, Result, State, ensure,
+    Error, Result, State,
+    accounts::Context,
+    ensure,
     foundation::validate as v,
     server::http::{
         input::{Input, Reply, optional},
@@ -31,7 +42,7 @@ pub fn routes() -> Vec<Route> {
         async_get(
             "/api/dsp/slack/workspaces/{team}/canvases/folders",
             SETTINGS,
-            folders,
+            folders::<SyncCanvases>,
         ),
         async_get(
             "/api/dsp/slack/workspaces/{team}/canvases/channels/{channel}",
@@ -41,17 +52,17 @@ pub fn routes() -> Vec<Route> {
         async_post(
             "/api/dsp/slack/workspaces/{team}/canvases/links",
             SETTINGS,
-            link,
+            link::<SyncCanvases>,
         ),
         async_post(
             "/api/dsp/slack/workspaces/{team}/canvases/links/{channel}/folder",
             SETTINGS,
-            move_to,
+            move_to::<SyncCanvases>,
         ),
         async_post(
             "/api/dsp/slack/workspaces/{team}/canvases/links/{channel}/remove",
             SETTINGS,
-            unlink,
+            unlink::<SyncCanvases>,
         ),
         async_post(
             "/api/dsp/slack/workspaces/{team}/canvases/chosen",
@@ -64,6 +75,20 @@ pub fn routes() -> Vec<Route> {
             unchoose,
         ),
     ]
+}
+
+/// Sync Canvases, as it links channels: a channel's canvases are kept once it's linked.
+struct SyncCanvases;
+impl Links for SyncCanvases {
+    const LINKING: &'static Linking = &LINKING;
+    type Overview = SlackCanvases;
+
+    async fn overview(state: &Arc<State>, c: &Context, team: &str) -> Result<SlackCanvases> {
+        overview(state, c, team).await
+    }
+    async fn linked(state: &Arc<State>, dsp: &str, team: &str, channel: &str) -> Result<()> {
+        choices::linked(state, dsp, team, channel).await
+    }
 }
 
 /// A canvas's ID, as Slack writes a file's.
@@ -79,52 +104,12 @@ async fn canvases(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply>
     let team = team(input.param("team"))?;
     Reply::of(&overview(&state, &c, &team).await?)
 }
-async fn folders(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
-    let asked = input.clone();
-    let c = state.read(move |db| access.authorize(db, &asked)).await?;
-    v::fields(&input.query, &["folder"])?;
-    let team = team(input.param("team"))?;
-    let within = optional(&input.query, "folder", |q, key| {
-        folder(v::text(q, key, 1, 128)?)
-    })?;
-    Reply::of(&channel_links::browse(&state, &LINKING, &c, &team, within).await?)
-}
 async fn of_channel(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();
     let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.query, &[])?;
     let (team, of) = (team(input.param("team"))?, channel(input.param("channel"))?);
     Reply::of(&choices::of_channel(&state, &c, &team, &of).await?)
-}
-async fn link(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
-    let asked = input.clone();
-    let c = state.read(move |db| access.authorize(db, &asked)).await?;
-    v::fields(&input.body, &["channel", "folder"])?;
-    let team = team(input.param("team"))?;
-    let linked = channel(v::text(&input.body, "channel", 2, 32)?)?;
-    let into = optional(&input.body, "folder", |body, key| {
-        folder(v::text(body, key, 1, 128)?)
-    })?;
-    channel_links::link(&state, &LINKING, &c, access, &team, &linked, into).await?;
-    choices::linked(&state, &c.dsp.id, &team, &linked).await?;
-    Reply::of(&overview(&state, &c, &team).await?)
-}
-async fn move_to(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
-    let asked = input.clone();
-    let c = state.read(move |db| access.authorize(db, &asked)).await?;
-    v::fields(&input.body, &["folder"])?;
-    let (team, linked) = (team(input.param("team"))?, channel(input.param("channel"))?);
-    let into = folder(v::text(&input.body, "folder", 1, 128)?)?;
-    channel_links::move_to(&state, &LINKING, &c, access, &team, linked, into).await?;
-    Reply::of(&overview(&state, &c, &team).await?)
-}
-async fn unlink(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
-    let asked = input.clone();
-    let c = state.read(move |db| access.authorize(db, &asked)).await?;
-    v::fields(&input.body, &[])?;
-    let (team, linked) = (team(input.param("team"))?, channel(input.param("channel"))?);
-    channel_links::unlink(&state, &LINKING, &c, access, &team, linked).await?;
-    Reply::of(&overview(&state, &c, &team).await?)
 }
 async fn choose(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let asked = input.clone();

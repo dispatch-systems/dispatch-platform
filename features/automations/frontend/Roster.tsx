@@ -5,7 +5,7 @@ import { OpenPage } from '../../../core/shell/frontend/runtime/PageTabs.js';
 import { pageHash } from '../../../core/shell/frontend/runtime/navigation.js';
 import { Modal, SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type { RunRecipient } from '../api/index.js';
-import { fullDay, reasons } from './format.js';
+import { channels, fullDay, reasons } from './format.js';
 
 interface Selection {
   codes: ReadonlySet<string>;
@@ -40,8 +40,7 @@ function label(person: RunRecipient) {
   if (person.skipped === 'number_changed') return 'Check number';
   if (person.skipped) return reasons[person.skipped] ?? person.skipped;
   if (person.offline) return 'SMS offline';
-  if (person.channel === 'fallback') return 'SMS fallback';
-  return person.channel === 'slack' ? 'Slack' : 'SMS';
+  return channels[person.channel];
 }
 
 function sortedName(name: string, last: boolean) {

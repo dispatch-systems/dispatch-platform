@@ -256,6 +256,52 @@ impl State {
             .await
         }
     }
+    /// The revision a cached read is kept at, read before it loads: a write that advances it
+    /// meanwhile leaves what was loaded behind.
+    fn revision(&self) -> u64 {
+        self.data_revision
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+    /// What `load` reads, kept in the read cache and shared by everyone asking for it: see
+    /// `ReadCache::shared`. As for each cached read here, call it only once its caller is
+    /// authorized, in a database turn.
+    pub fn cached<T: serde::Serialize + Send + Sync + 'static>(
+        &self,
+        scope: cache::Scope,
+        key: String,
+        load: impl FnOnce() -> Result<T>,
+    ) -> Result<Arc<T>> {
+        self.read_cache.shared(scope, key, self.revision(), load)
+    }
+    /// `cached`, for what is never sent as it is kept: `size` estimates its bytes.
+    pub fn cached_sized<T: Send + Sync + 'static>(
+        &self,
+        scope: cache::Scope,
+        key: String,
+        load: impl FnOnce() -> Result<T>,
+        size: impl FnOnce(&T) -> Result<usize>,
+    ) -> Result<Arc<T>> {
+        self.read_cache
+            .shared_sized(scope, key, self.revision(), load, size)
+    }
+    /// A cached read each caller gets its own copy of: see `ReadCache::read`.
+    pub fn cached_copy<T: serde::Serialize + Clone + Send + 'static>(
+        &self,
+        scope: cache::Scope,
+        key: String,
+        load: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        self.read_cache.read(scope, key, self.revision(), load)
+    }
+    /// A cached response, kept as the JSON it's sent as: see `ReadCache::json`.
+    pub fn cached_json<T: serde::Serialize>(
+        &self,
+        scope: cache::Scope,
+        key: String,
+        load: impl FnOnce() -> Result<T>,
+    ) -> Result<axum::body::Bytes> {
+        self.read_cache.json(scope, key, self.revision(), load)
+    }
     /// What a write route's work changes, said under the exclusive lock of `run_bookkeeping`
     /// once its caller is authorized and before it changes anything: one DSP's data, which evicts that DSP's cached
     /// reads and those every DSP shares, or with none, anything, which advances the global

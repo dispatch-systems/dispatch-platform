@@ -3,8 +3,8 @@
 //! (`directory`), who is scheduled (`scheduled_shifts`) and the texts it asks Dispatch Phone for
 //! (`automated_texts`).
 use dispatch_communications_contract::{
-    Asked, AutomatedTexts, ChatAsked, ChatMember, ChatWorkspace, Outcome, Phone as Connected,
-    Request, Unready,
+    AutomatedTexts, ChatMember, ChatWorkspace, Outcome, Phone as Connected, Progress, Request,
+    Unready,
 };
 use dispatch_core::{
     Error, Result, State,
@@ -18,7 +18,7 @@ use dispatch_core::{
 };
 use dispatch_shifts_contract::{Day, Kind, ScheduledShifts, Shift};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex},
 };
 
@@ -142,6 +142,15 @@ fn remember(dsp: &str, text: AskedText) -> bool {
 }
 
 impl AutomatedTexts for Phone {
+    fn progress(
+        &self,
+        _: &Store,
+        _: &str,
+        _: &str,
+        _: &[&str],
+    ) -> Result<HashMap<String, Progress>> {
+        Ok(HashMap::new())
+    }
     fn ask_audited(
         &self,
         db: &Store,
@@ -149,11 +158,7 @@ impl AutomatedTexts for Phone {
         request: Request<'_>,
         audit: &dyn Fn() -> Result<()>,
     ) -> Result<()> {
-        let inserted = match request {
-            Request::Sms(text) => self.ask(db, dsp, &text)?,
-            Request::Slack(text) => self.ask_chat(db, dsp, &text)?,
-        };
-        if inserted {
+        if self.ask(db, dsp, request)? {
             audit()?;
         }
         Ok(())
@@ -166,6 +171,9 @@ impl AutomatedTexts for Phone {
             _ => None,
         }
     }
+    fn may_chat(&self, _: &Context) -> bool {
+        false
+    }
     fn workspaces(&self, _: &Store, _: &str) -> Result<Vec<ChatWorkspace>> {
         Ok(vec![ChatWorkspace {
             id: "T1".into(),
@@ -175,17 +183,6 @@ impl AutomatedTexts for Phone {
                 name: "Aisha".into(),
             }],
         }])
-    }
-    fn ask_chat(&self, _: &Store, dsp: &str, text: &ChatAsked<'_>) -> Result<bool> {
-        Ok(remember(
-            dsp,
-            (
-                text.key.into(),
-                text.name.into(),
-                format!("{}:{}", text.team, text.user),
-                text.body.into(),
-            ),
-        ))
     }
     fn phones(&self, _: &Store, _: &str) -> Result<Vec<Connected>> {
         Ok(vec![Connected {
@@ -201,17 +198,20 @@ impl AutomatedTexts for Phone {
     fn may_text(&self, _: &Store, c: &Context, from: &str) -> Result<bool> {
         Ok(from == DESK && c.can(TEXTING))
     }
-    fn ask(&self, _: &Store, dsp: &str, text: &Asked<'_>) -> Result<bool> {
-        dispatch_core::ensure(text.from == DESK, "phones_none", 409)?;
-        Ok(remember(
-            dsp,
-            (
-                text.key.into(),
-                text.name.into(),
-                text.to.into(),
-                text.body.into(),
+    fn ask(&self, _: &Store, dsp: &str, request: Request<'_>) -> Result<bool> {
+        let (key, name, to, body) = match request {
+            Request::Sms(text) => {
+                dispatch_core::ensure(text.from == DESK, "phones_none", 409)?;
+                (text.key, text.name, text.to.into(), text.body)
+            }
+            Request::Slack(text) => (
+                text.key,
+                text.name,
+                format!("{}:{}", text.team, text.user),
+                text.body,
             ),
-        ))
+        };
+        Ok(remember(dsp, (key.into(), name.into(), to, body.into())))
     }
     fn outcomes(
         &self,

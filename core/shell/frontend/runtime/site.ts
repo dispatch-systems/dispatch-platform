@@ -7,6 +7,8 @@ let current: SiteInfo = { kind: 'admin', dsp: null, dspAddress: '' };
 export const site = () => current;
 /** At a DSP's address, that DSP: the only one the dashboard opens there. */
 export const siteDsp = () => current.dsp?.id;
+/** The outside address this server's settings give the pages' `id` (`page_sources`), if any. */
+export const pageSource = (id: string) => current.pageSources?.[id];
 /** The address of the DSP whose short code is `code`. */
 export const dspAddress = (code: string) =>
   current.dspAddress.replace('{code}', code.toLowerCase());

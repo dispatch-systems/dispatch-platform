@@ -6,11 +6,12 @@ use super::{
     DOMAIN,
     audience::Period,
     audience::{self, Audience},
-    delivery::Delivery,
+    delivery::{self, Delivery, Message, To},
     storage::{Automation, AutomationsStore, Run, SENT, SKIPPED, Text},
-    templates::{self, Words, minutes, written},
+    templates::{self, minutes},
 };
-use dispatch_communications_contract::{self as texts, Asked, Unready};
+use crate::api::types::Channel;
+use dispatch_communications_contract::{self as texts, Unready};
 use dispatch_core::{
     Error, Result, State,
     accounts::Context,
@@ -37,7 +38,7 @@ const READ_WAIT_MS: i64 = 15 * 60 * 1000;
 /// How long Dispatch Phone has to hand a run's texts to a phone, in milliseconds.
 pub(super) const SEND_WITHIN_MS: i64 = 2 * 60 * 60 * 1000;
 /// How long it has for a test's.
-pub(crate) const TEST_WITHIN_MS: i64 = 10 * 60 * 1000;
+pub(super) const TEST_WITHIN_MS: i64 = 10 * 60 * 1000;
 
 /// When the automation sends on `day` in `zone`, in milliseconds: an hour on where the clocks
 /// skip its time that day.
@@ -231,27 +232,22 @@ fn send(
     };
     // All of it or none: a run cut short is sent whole on the next pass, to whoever is scheduled
     // then, with no text of the first try kept or asked for.
-    let delivery = Delivery {
-        db,
-        dsp,
-        sender,
-        automation,
-        until: at + SEND_WITHIN_MS,
-        teams: sender.workspaces(db, dsp)?,
-    };
+    let delivery = Delivery::new(db, dsp, sender, automation, at + SEND_WITHIN_MS)?;
     let asked = db.dsp(dsp)?.transaction(|| {
         let mut asked = 0;
         for (index, person) in audience.people.iter().enumerate() {
-            let mut text = Text {
-                key: format!("{}_{index}", run.id),
+            let key = format!("{}_{index}", run.id);
+            let body = person.body(&automation.message);
+            let (channel, left_out) = delivery.ask(person, &key, &body);
+            asked += usize::from(left_out.is_none());
+            let text = Text {
+                key,
                 run_id: run.id.clone(),
                 name: person.name.clone(),
-                body: person.body(&automation.message),
-                channel: "sms".into(),
-                left_out: None,
+                body,
+                channel,
+                left_out,
             };
-            text.left_out = delivery.ask(person, &mut text);
-            asked += usize::from(text.left_out.is_none());
             db.add_automation_text(dsp, &text)?;
         }
         db.finish_automation_run(dsp, &run.id, SENT, None, at)?;
@@ -341,55 +337,66 @@ fn pass(state: Arc<State>, _: bool) -> Upkeep {
     })
 }
 
-/// Sends `message` now, as the automation called `name` would write it, from the phone `from`
-/// to `to` alone, with `words` in place of a scheduled person's. A text
-/// the member `c` writes to a number they choose is theirs to send only if they may text from
-/// that phone themselves: refused as `automations_test_refused` otherwise, as
-/// `automations_phone_off` while Dispatch Phone is off for the DSP, and as `automations_no_phone`
-/// unless `from` is one of its connected phones.
-pub fn test(
-    db: &Store,
-    c: &Context,
-    name: &str,
-    message: &str,
-    words: &Words,
-    (from, to): (&str, &str),
-) -> Result<()> {
+/// Sends `body` now to `to` alone, as a test of the automation called `name`. A message the
+/// member `c` writes to someone they choose is theirs to send only if they may send one from
+/// there themselves: refused as `automations_test_refused` otherwise, as `automations_phone_off`
+/// while Dispatch Phone is off for the DSP, as `automations_no_phone` unless a text is from one
+/// of its connected phones, and as `automations_no_workspace` unless a private message is to a
+/// member of one of its workspaces.
+pub(crate) fn test(db: &Store, c: &Context, name: &str, body: &str, to: To<'_>) -> Result<()> {
     let dsp = c.dsp.id.as_str();
     let sender =
         texts::for_dsp(db, dsp)?.ok_or_else(|| Error::new("automations_phone_off", 409))?;
-    ensure(
-        sender.phones(db, dsp)?.iter().any(|phone| phone.id == from),
-        "automations_no_phone",
-        409,
-    )?;
-    ensure(
-        sender.may_text(db, c, from)?,
-        "automations_test_refused",
-        403,
-    )?;
-    let (key, at) = (crypto::id("test")?, now());
-    let ask = Asked {
-        key: &key,
-        automation: "test",
-        name,
-        from,
-        to,
-        body: &written(message, words),
-        until: at + TEST_WITHIN_MS,
+    let channel = match to {
+        To::Sms { from, .. } => {
+            ensure(
+                sender.phones(db, dsp)?.iter().any(|phone| phone.id == from),
+                "automations_no_phone",
+                409,
+            )?;
+            ensure(
+                sender.may_text(db, c, from)?,
+                "automations_test_refused",
+                403,
+            )?;
+            Channel::Sms
+        }
+        To::Slack { team, user, .. } => {
+            ensure(sender.may_chat(c), "automations_test_refused", 403)?;
+            ensure(
+                sender
+                    .workspaces(db, dsp)?
+                    .iter()
+                    .any(|w| w.id == team && w.members.iter().any(|m| m.id == user)),
+                "automations_no_workspace",
+                409,
+            )?;
+            Channel::Slack
+        }
     };
-    sender.ask(db, dsp, &ask).map(|_| ())
+    let message = Message {
+        key: &crypto::id("test")?,
+        automation: "test",
+        body,
+        until: now() + TEST_WITHIN_MS,
+    };
+    delivery::queue(db, dsp, sender, to, message, None)?;
+    record_test(db, c, name, channel)
 }
 
 /// A test records its channel only. The queue owns the address and message.
-pub(crate) fn record_test(db: &Store, c: &Context, name: &str, channel: &str) -> Result<()> {
+pub(super) fn record_test(db: &Store, c: &Context, name: &str, channel: Channel) -> Result<()> {
+    let label = match channel {
+        Channel::Slack => "Slack",
+        Channel::Sms | Channel::Fallback => "SMS",
+    };
     db.audit_with(
         Some(c.actor()),
         Some(&c.dsp.id),
         "automations.test_sent",
         name,
         None,
-        &[("channel", None, Some(channel.into()))],
+        &[("channel", None, Some(label.into()))],
     )
 }
 

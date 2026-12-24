@@ -51,18 +51,8 @@ pub(crate) fn meal_period(
     })
 }
 
-/// Every person's verified gaps over the timecard period holding `date`, counted as their
-/// own period's summary counts them. Every Paycom period follows one calendar, so the DSP's
-/// period for the day is each person's.
-pub(crate) fn meal_period_gaps(
-    store: &Store,
-    id: &str,
-    date: &str,
-    timezone: &str,
-    people: &Everyone,
-) -> Result<MealPeriodGaps> {
-    gaps_for(store, id, gap_period(store, id, date)?, timezone, people)
-}
+/// The timecard period holding `date`, or none where Paycom has no period for it. Every Paycom
+/// period follows one calendar, so the DSP's period for the day is each person's.
 pub(crate) fn gap_period(
     store: &Store,
     id: &str,
@@ -81,7 +71,9 @@ pub(crate) fn gap_period(
         Err(error) => Err(error),
     }
 }
-pub(crate) fn gaps_for(
+/// Every person's verified gaps over `period`, counted as their own period's summary counts
+/// them.
+pub(crate) fn meal_period_gaps(
     store: &Store,
     id: &str,
     period: Option<EmployeeTimecardPeriod>,

@@ -55,6 +55,9 @@ fn dispatchdev_shows_its_usage_and_refuses_what_it_does_not_take() {
     let (ok, _, error) = run(&["check", "--release"]);
     assert!(!ok);
     assert!(error.contains("check takes no --release"), "{error}");
+    let (ok, _, error) = run(&["test", "--owner", "dvic", "--file", "a", "--file", "b"]);
+    assert!(!ok);
+    assert!(error.contains("--file takes one"), "{error}");
     let (ok, _, error) = run(&["build", "--scope=full"]);
     assert!(!ok);
     assert!(error.contains("build takes no --scope=full"), "{error}");

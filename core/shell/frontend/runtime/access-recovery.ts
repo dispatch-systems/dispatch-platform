@@ -26,7 +26,6 @@ export function verified(done: boolean) {
 
 /** The recovery events shared by ordinary requests and best-effort presence beats. */
 export function recoverAccess(url: string, status: number, code?: string) {
-  if (asksVerification(code)) void verification();
   if (code === 'mfa_required') window.dispatchEvent(new Event('dispatch-mfa-required'));
   if (status === 401 && url !== '/api/auth/login')
     window.dispatchEvent(new Event('dispatch-signed-out'));

@@ -1,6 +1,5 @@
 //! Route data read from page loads and in-app moves, with interception cleanup kept here.
 use super::{
-    Method,
     capture::MAX_BODY,
     protocol::{ITINERARY, ROUTE_SUMMARIES, owned_by},
 };
@@ -37,7 +36,7 @@ pub(crate) const MOVE: &str = r#"(url)=>{const next=new URL(url);if(next.origin!
   dispatchEvent(new PopStateEvent('popstate',{state:history.state}));return true;}"#;
 
 /// The newer routes page for the scope.
-pub(super) fn routes_page(origin: &str, scope: &Scope) -> String {
+fn routes_page(origin: &str, scope: &Scope) -> String {
     let routes = scope
         .list_path()
         .replacen("/itineraries?", "/dv/routes?", 1);
@@ -87,7 +86,8 @@ impl Tab<'_> {
                 .await;
         }
     }
-    /// The body of a paused data response, as JSON text, then the response released.
+    /// The body of a paused data response, as JSON text, then the response released, or
+    /// failed for the page with `withhold`, which then never parses or renders it.
     async fn body(
         &self,
         page: &Page,
@@ -195,13 +195,12 @@ impl Tab<'_> {
         page: &Page,
         scope: &Scope,
         (id, transporter): (&str, &str),
-        method: &Method,
         metrics: &Recorder,
     ) -> Result<String> {
         let url = format!("{}{}", self.origin, scope.detail_path(id));
         for attempt in 0..2 {
             let detail = self
-                .capture_page(page, &url, ITINERARY, method.withhold, metrics)
+                .capture_page(page, &url, ITINERARY, true, metrics)
                 .await?;
             if owned_by(&detail, id, transporter) {
                 return Ok(detail);
@@ -221,7 +220,6 @@ impl Tab<'_> {
         page: &Page,
         url: &str,
         path: &str,
-        method: &Method,
         metrics: &Recorder,
         accepts: impl Fn(&str) -> bool,
     ) -> Result<String> {
@@ -232,7 +230,7 @@ impl Tab<'_> {
             let event = self
                 .next_response(page, path, deadline, "routes_move_unanswered")
                 .await?;
-            let text = self.body(page, &event, method.withhold, metrics).await?;
+            let text = self.body(page, &event, true, metrics).await?;
             if accepts(&text) {
                 return Ok(text);
             }
@@ -244,7 +242,6 @@ impl Tab<'_> {
     pub(super) async fn route_summaries(
         &self,
         scope: &Scope,
-        method: &Method,
         metrics: &Recorder,
     ) -> Result<String> {
         let url = routes_page(self.origin, scope);
@@ -252,7 +249,7 @@ impl Tab<'_> {
             .command("Fetch.enable", patterns(&[ROUTE_SUMMARIES], "Response"))
             .await?;
         let moved = self
-            .move_to(self.page, &url, ROUTE_SUMMARIES, method, metrics, |_| true)
+            .move_to(self.page, &url, ROUTE_SUMMARIES, metrics, |_| true)
             .await;
         self.stop_pausing(self.page).await;
         match moved {

@@ -1,11 +1,13 @@
 //! What Import Files keeps in each DSP's own database: each file Slack told of in a linked
 //! channel, with how saving it went; its links are `linked`'s. Only this module runs SQL on its
 //! table; a workspace's rows go with it, as removing a workspace clears every table Slack declares by its `team_id`.
+use crate::backend::keeping;
 use dispatch_core::{
     Result,
     db::{Db, FromRow, Row, Store},
     text_enum,
 };
+use dispatch_documents_contract::Saved;
 use rusqlite::params;
 
 text_enum! {
@@ -85,20 +87,7 @@ pub struct Described {
 }
 
 /// What trying to save a file came to.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Outcome {
-    /// Saved, with its ID where it went and where it opens.
-    Saved { id: String, link: String },
-    /// Left as it is, for `reason`.
-    Left { status: Status, reason: String },
-    /// Tried again at `at`, in milliseconds, for `reason`; `counted` when it's a failure, which
-    /// counts towards giving up.
-    Later {
-        reason: String,
-        at: i64,
-        counted: bool,
-    },
-}
+pub type Outcome = keeping::Outcome<Saved, Status>;
 
 /// The files noticed, saved and listed, in each DSP's database.
 pub trait ImportStore {
@@ -218,10 +207,10 @@ impl ImportStore for Store {
     ) -> Result<()> {
         let db = self.dsp(dsp)?;
         match outcome {
-            Outcome::Saved { id, link } => db.exec(
+            Outcome::Done(saved) => db.exec(
                 "UPDATE slack_imports SET status='saved',reason=NULL,saved_id=?,saved_link=?,\
                  done_at=? WHERE team_id=? AND file_id=?",
-                params![id, link, at, team, file],
+                params![saved.id, saved.link, at, team, file],
             )?,
             Outcome::Left { status, reason } => db.exec(
                 "UPDATE slack_imports SET status=?,reason=?,done_at=? \

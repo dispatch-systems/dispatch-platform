@@ -2,11 +2,12 @@
 //! kept, a workspace's logo, and the public image of someone's initials.
 use super::{id, slack_id};
 use crate::backend::{
-    attachments,
-    files::{self, FileStore},
-    initials,
+    attachments, initials,
     model::FileStatus,
-    reply,
+    slack::{
+        files::{self, FileStore},
+        reply,
+    },
 };
 use axum::{
     body::Body,

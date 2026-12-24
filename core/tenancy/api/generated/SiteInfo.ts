@@ -14,4 +14,9 @@ dsp: SiteDsp | null,
 /**
  * Every DSP's address, with `{code}` where its short code goes.
  */
-dspAddress: string, };
+dspAddress: string,
+/**
+ * The outside addresses this server's settings give its pages, by the id each is declared
+ * under (`page_sources`): left out where it has none.
+ */
+pageSources?: { [key in string]: string }, };

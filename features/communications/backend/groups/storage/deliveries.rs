@@ -1,53 +1,23 @@
 //! Durable group deliveries: claims, recovery, retries and per-workspace photo uploads.
 use super::groups::GroupMessage;
 use crate::backend::{
-    automated_chat::Chat,
     changes::changed_conversation,
-    storage::{
-        conversations::opened,
-        messages::{Author, Sent, sent_out},
-        settlement::settle_with,
+    slack::{
+        delivery::Due,
+        storage::{
+            conversations::opened,
+            messages::{Author, Sent, sent_out},
+            settlement::settle_with,
+        },
     },
 };
 use dispatch_core::{
     Error, Result,
-    db::{FromRow, Row, Store, now},
+    db::{Store, now},
     foundation::crypto,
 };
 use rusqlite::params;
 
-/// A group delivery or an automated private message, in the order they came due.
-#[derive(Clone, Debug)]
-pub struct Due {
-    pub message: String,
-    pub team: String,
-    pub user: String,
-    pub attempts: i64,
-    pub written: i64,
-    pub due_at: i64,
-    pub chat: Option<Chat>,
-}
-impl FromRow for Due {
-    fn from_row(row: &Row<'_>) -> Result<Self> {
-        Ok(Self {
-            message: row.get("message_id")?,
-            team: row.get("team_id")?,
-            user: row.get("user_id")?,
-            attempts: row.get("attempts")?,
-            written: row.get("at")?,
-            due_at: row.get("due_at")?,
-            chat: match row.get("automation")? {
-                Some(automation) => Some(Chat {
-                    automation,
-                    name: row.get("name")?,
-                    body: row.get("body")?,
-                    until: row.get("until")?,
-                }),
-                None => None,
-            },
-        })
-    }
-}
 /// A group message as Slack took it in one of its people's direct message.
 pub struct Delivered<'a> {
     pub channel: &'a str,

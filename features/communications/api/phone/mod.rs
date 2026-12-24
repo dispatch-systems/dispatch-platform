@@ -27,60 +27,42 @@ pub(in crate::api) const DOWNLOAD: &str = "/api/communications/phone/app/downloa
 /// other call by the key a phone was given.
 pub(in crate::api) fn routes() -> Vec<Route> {
     vec![
-        async_post("/api/dispatch-phone/phone/pair", Public, pairing::pair)
-            .also_at("/api/communications/phone/pair"),
-        async_get("/api/dispatch-phone/phone/app", Address, app::details)
-            .also_at("/api/communications/phone/app"),
-        async_get(
-            "/api/dispatch-phone/phone/app/download",
-            Address,
-            app::download,
-        )
-        .also_at(DOWNLOAD),
-        async_get("/api/dispatch-phone/phone/outbox", Phone, outbox::outbox)
-            .also_at("/api/communications/phone/outbox"),
-        async_post("/api/dispatch-phone/phone/texts", Phone, texts::texts)
-            .also_at("/api/communications/phone/texts"),
+        async_post("/api/communications/phone/pair", Public, pairing::pair),
+        async_get("/api/communications/phone/app", Address, app::details),
+        async_get(DOWNLOAD, Address, app::download),
+        async_get("/api/communications/phone/outbox", Phone, outbox::outbox),
+        async_post("/api/communications/phone/texts", Phone, texts::texts),
         upload(
-            "/api/dispatch-phone/phone/files/{id}",
+            "/api/communications/phone/files/{id}",
             Phone,
             LIMITS.largest,
             files::file_in,
-        )
-        .also_at("/api/communications/phone/files/{id}"),
+        ),
         async_get(
-            "/api/dispatch-phone/phone/files/{id}",
+            "/api/communications/phone/files/{id}",
             Phone,
             files::file_out,
-        )
-        .also_at("/api/communications/phone/files/{id}"),
+        ),
         upload(
-            "/api/dispatch-phone/phone/files/{id}/preview",
+            "/api/communications/phone/files/{id}/preview",
             Phone,
             PREVIEW_MOST,
             files::preview_in,
-        )
-        .also_at("/api/communications/phone/files/{id}/preview"),
+        ),
         async_post(
-            "/api/dispatch-phone/phone/files/{id}/gone",
+            "/api/communications/phone/files/{id}/gone",
             Phone,
             files::gone,
-        )
-        .also_at("/api/communications/phone/files/{id}/gone"),
+        ),
         async_post(
-            "/api/dispatch-phone/phone/statuses",
+            "/api/communications/phone/statuses",
             Phone,
             outbox::statuses,
-        )
-        .also_at("/api/communications/phone/statuses"),
+        ),
+        async_post(
+            "/api/communications/phone/contacts",
+            Phone,
+            contacts::contacts,
+        ),
     ]
-    .into_iter()
-    .flatten()
-    // Newer than the phones' old address, at the new one alone.
-    .chain([async_post(
-        "/api/communications/phone/contacts",
-        Phone,
-        contacts::contacts,
-    )])
-    .collect()
 }

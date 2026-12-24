@@ -281,7 +281,6 @@ type Uploaded = Arc<dyn Fn(Arc<State>, Input, Upload) -> Pending + Send + Sync>;
 type Signer = Arc<
     dyn Fn(&Store, &State, &Input) -> Result<Box<dyn FnOnce(&mut Extensions) + Send>> + Send + Sync,
 >;
-#[derive(Clone)]
 enum Handler {
     Blocking(Blocking),
     Async(Arc<dyn Fn(Arc<State>, Input) -> Pending + Send + Sync>),
@@ -576,23 +575,6 @@ pub fn probe(path: &'static str, handler: fn(&State) -> Reply) -> Route {
 }
 
 impl Route {
-    /// Serves this route at another address with the same handler, authorization, limits and
-    /// invalidation policy. Both registrations retain their own request path and parameters.
-    pub fn also_at(self, path: &'static str) -> [Self; 2] {
-        let alias = Self {
-            owner: self.owner,
-            method: self.method.clone(),
-            path,
-            access: self.access,
-            work: self.work,
-            invalidates_schedules: self.invalidates_schedules,
-            logged: self.logged,
-            gate: self.gate.clone(),
-            handler: self.handler.clone(),
-        };
-        [self, alias]
-    }
-
     fn new<A: Grant>(
         method: Method,
         path: &'static str,

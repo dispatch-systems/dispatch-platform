@@ -1,7 +1,7 @@
 import { Trophy } from 'lucide-react';
 import { useState } from 'react';
 import type { PinCity } from '../../../api/generated/PinCity.js';
-import type { PinCityResult } from '../../../api/generated/PinCityResult.js';
+import type { DailyResult } from '../../../api/generated/DailyResult.js';
 import type { GameServer } from '../../game/index.js';
 import { Summary } from '../../game/Rounds.js';
 import { away, Map } from './Map.js';
@@ -14,7 +14,7 @@ export function Results({
   server,
 }: {
   day: PinCity;
-  result: PinCityResult;
+  result: DailyResult;
   server: GameServer;
 }) {
   const { number, rounds, resetsAt } = day;

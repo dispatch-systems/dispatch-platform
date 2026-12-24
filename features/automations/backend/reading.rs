@@ -7,7 +7,7 @@ use super::{
     templates::{self, TEMPLATES, Template, Words, written},
 };
 use crate::api::types::{
-    Automation, AutomationsOverview, History, LastRun, Phone, Preview, PreviewPerson, Run,
+    Automation, AutomationsOverview, Channel, History, LastRun, Phone, Preview, PreviewPerson, Run,
     RunDetails, RunStatus, SentText, TextOutcome, Word,
 };
 use dispatch_communications_contract::{self as texts, Outcome};
@@ -267,23 +267,13 @@ fn results(
     let Some(sender) = texts::for_dsp(db, dsp)? else {
         return Ok(HashMap::new());
     };
-    let (chat, sms): (Vec<_>, Vec<_>) = asks
+    let keys: Vec<_> = asks
         .iter()
         .filter(|ask| !ask.left_out)
-        .partition(|ask| ask.channel == "slack");
-    let keys = |rows: Vec<&storage::Ask>| {
-        rows.into_iter()
-            .map(|ask| ask.key.clone())
-            .collect::<Vec<_>>()
-    };
-    let mut outcomes = HashMap::new();
-    if !sms.is_empty() {
-        outcomes.extend(sender.outcomes(db, dsp, automation, &keys(sms))?);
-    }
-    if !chat.is_empty() {
-        outcomes.extend(sender.chat_outcomes(db, dsp, automation, &keys(chat))?);
-    }
-    Ok(outcomes)
+        .map(|ask| ask.key.clone())
+        .collect();
+    let outcomes = sender.outcomes(db, dsp, automation, &keys)?;
+    Ok(outcomes.into_iter().collect())
 }
 
 /// Whether a text is still to go.
@@ -366,10 +356,9 @@ pub fn run(db: &Store, dsp: &str, automation: &str, id: &str) -> Result<RunDetai
                         reason = Some("waiting_for_phone".into());
                     } else if estimate.slowed {
                         reason = Some(
-                            if text.channel == "slack" {
-                                "slack_slowed"
-                            } else {
-                                "phone_slowed"
+                            match text.channel {
+                                Channel::Slack => "slack_slowed",
+                                Channel::Sms | Channel::Fallback => "phone_slowed",
                             }
                             .into(),
                         );

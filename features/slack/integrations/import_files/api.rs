@@ -4,14 +4,21 @@
 //! database, as it asks where the files are kept, and checks the member again before it writes.
 use super::{LINKING, links};
 use crate::{
-    api::routes::{SETTINGS, channel, folder, team},
-    backend::channel_links,
+    api::{
+        routes::{SETTINGS, team},
+        types::SlackImports,
+    },
+    backend::channel_links::{
+        Linking,
+        api::{Links, folders, link, move_to, unlink},
+    },
 };
 use dispatch_core::{
     Result, State,
+    accounts::Context,
     foundation::validate as v,
     server::http::{
-        input::{Input, Reply, optional},
+        input::{Input, Reply},
         route::{Dsp, Grant, Route, async_get, async_post},
     },
 };
@@ -27,24 +34,35 @@ pub fn routes() -> Vec<Route> {
         async_get(
             "/api/dsp/slack/workspaces/{team}/imports/folders",
             SETTINGS,
-            folders,
+            folders::<ImportFiles>,
         ),
         async_post(
             "/api/dsp/slack/workspaces/{team}/imports/links",
             SETTINGS,
-            link,
+            link::<ImportFiles>,
         ),
         async_post(
             "/api/dsp/slack/workspaces/{team}/imports/links/{channel}/folder",
             SETTINGS,
-            move_to,
+            move_to::<ImportFiles>,
         ),
         async_post(
             "/api/dsp/slack/workspaces/{team}/imports/links/{channel}/remove",
             SETTINGS,
-            unlink,
+            unlink::<ImportFiles>,
         ),
     ]
+}
+
+/// Import Files, as it links channels.
+struct ImportFiles;
+impl Links for ImportFiles {
+    const LINKING: &'static Linking = &LINKING;
+    type Overview = SlackImports;
+
+    async fn overview(state: &Arc<State>, c: &Context, team: &str) -> Result<SlackImports> {
+        links::overview(state, c, team).await
+    }
 }
 
 async fn overview(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
@@ -52,44 +70,5 @@ async fn overview(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply>
     let c = state.read(move |db| access.authorize(db, &asked)).await?;
     v::fields(&input.query, &[])?;
     let team = team(input.param("team"))?;
-    Reply::of(&links::overview(&state, &c, &team).await?)
-}
-async fn folders(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
-    let asked = input.clone();
-    let c = state.read(move |db| access.authorize(db, &asked)).await?;
-    v::fields(&input.query, &["folder"])?;
-    let team = team(input.param("team"))?;
-    let within = optional(&input.query, "folder", |q, key| {
-        folder(v::text(q, key, 1, 128)?)
-    })?;
-    Reply::of(&channel_links::browse(&state, &LINKING, &c, &team, within).await?)
-}
-async fn link(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
-    let asked = input.clone();
-    let c = state.read(move |db| access.authorize(db, &asked)).await?;
-    v::fields(&input.body, &["channel", "folder"])?;
-    let team = team(input.param("team"))?;
-    let linked = channel(v::text(&input.body, "channel", 2, 32)?)?;
-    let into = optional(&input.body, "folder", |body, key| {
-        folder(v::text(body, key, 1, 128)?)
-    })?;
-    channel_links::link(&state, &LINKING, &c, access, &team, &linked, into).await?;
-    Reply::of(&links::overview(&state, &c, &team).await?)
-}
-async fn move_to(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
-    let asked = input.clone();
-    let c = state.read(move |db| access.authorize(db, &asked)).await?;
-    v::fields(&input.body, &["folder"])?;
-    let (team, linked) = (team(input.param("team"))?, channel(input.param("channel"))?);
-    let into = folder(v::text(&input.body, "folder", 1, 128)?)?;
-    channel_links::move_to(&state, &LINKING, &c, access, &team, linked, into).await?;
-    Reply::of(&links::overview(&state, &c, &team).await?)
-}
-async fn unlink(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
-    let asked = input.clone();
-    let c = state.read(move |db| access.authorize(db, &asked)).await?;
-    v::fields(&input.body, &[])?;
-    let (team, linked) = (team(input.param("team"))?, channel(input.param("channel"))?);
-    channel_links::unlink(&state, &LINKING, &c, access, &team, linked).await?;
     Reply::of(&links::overview(&state, &c, &team).await?)
 }

@@ -1,8 +1,19 @@
 import { addDays } from '../../../core/shell/frontend/lib/calendar.js';
 import { localDate } from '../../../core/shell/frontend/lib/day.js';
-import type { LastRun, TextOutcome, Word } from '../api/index.js';
+import type { Channel, LastRun, TextOutcome, Word } from '../api/index.js';
+import type { Reach } from './recipients.js';
 
 // How Automations words times, days and how a run went.
+
+export const weekdays = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
 
 /** A time of day written HH:MM, as "6:00 PM". */
 export function clockTime(time: string) {
@@ -53,7 +64,11 @@ export function when(at: number, zone: string) {
 }
 
 export const reasons: Record<string, string> = {
+  empty_message: 'Empty message',
+  too_long: 'Too long',
   no_sender: 'No sender',
+  no_workspace: 'No workspace',
+  choose_account: 'Choose account',
   no_number: 'No phone number',
   no_profile: 'No matching profile',
   invalid_number: 'Invalid number',
@@ -85,6 +100,14 @@ export const reasons: Record<string, string> = {
   shifts_station_required: 'Station not set',
   shifts_abbreviation_required: 'Station not set',
 };
+export const channels: Record<Channel, string> = {
+  slack: 'Slack',
+  sms: 'SMS',
+  fallback: 'SMS fallback',
+};
+/** How someone is reached, or why they are skipped. */
+export const reachText = ({ channel, skipped }: Reach) =>
+  channel ? channels[channel] : (reasons[skipped] ?? skipped);
 type Summary = Omit<LastRun, 'day'>;
 export function went(run: Summary) {
   if (run.status === 'reading') return 'Reading the schedule';

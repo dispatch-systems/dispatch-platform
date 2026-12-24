@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect } from 'react';
 import {
   ArrowRight,
   ExternalLink,
@@ -23,7 +23,7 @@ import {
 } from '../api/client.js';
 import { Browser } from './Browser.js';
 import { GoogleLogo } from './GoogleLogo.js';
-import { cancelled, isLink, settle, takeGoogleReturn } from './googleReturn.js';
+import { isLink, useGoogleReturn } from './googleReturn.js';
 
 // The DSP's Documents, once Google is connected and the member can edit in it: the folder is
 // shared with them at a Google account. Its Google account is connected on Settings'
@@ -36,25 +36,14 @@ export function DocumentsPage({ view }: { view: DspView }) {
   const overview = useDocumentsOverview();
   const manages = can(view, 'connections.manage');
   // A member who linked their own Google account from here comes back here.
-  const [returned] = useState(() => {
-    const found = takeGoogleReturn();
-    return found && isLink(found) ? found : undefined;
-  });
-  const finishing = useAction(
-    async (state: string, code: string) => {
+  const returned = useGoogleReturn(
+    isLink,
+    async (state, code) => {
       await finishLink(state, code);
       overview.refresh();
     },
-    { success: 'Google account linked', inline: true },
+    'Google account linked',
   );
-  const finished = useRef(false);
-  useEffect(() => {
-    if (!returned) return;
-    settle(returned);
-    if (!returned.code || finished.current) return;
-    finished.current = true;
-    void finishing.run(returned.state, returned.code);
-  }, [returned, finishing]);
   const connection = overview.data?.connection;
   const me = overview.data?.me;
   // Until Documents first asks Google about the member, it does so now: ask again in a moment.
@@ -64,12 +53,11 @@ export function DocumentsPage({ view }: { view: DspView }) {
     const again = setTimeout(overview.refresh, 2000);
     return () => clearTimeout(again);
   }, [checking, overview.data, overview.refresh]);
-  const notice = (returned?.error && cancelled(returned.error)) || finishing.error;
   // The platform owner isn't one of the DSP's members: the folder is never shared with them.
-  if (connection?.status === 'connected' && !finishing.busy && (!me || me.state === 'shared'))
+  if (connection?.status === 'connected' && !returned.busy && (!me || me.state === 'shared'))
     return (
       <>
-        <ErrorBox message={notice} />
+        <ErrorBox message={returned.notice} />
         <Browser
           view={view}
           overview={overview.data!}
@@ -81,8 +69,8 @@ export function DocumentsPage({ view }: { view: DspView }) {
   return (
     <>
       <Header title="Documents" />
-      <ErrorBox message={notice} />
-      {finishing.busy ? (
+      <ErrorBox message={returned.notice} />
+      {returned.busy ? (
         <div className="loading" role="status">
           <LoaderCircle className="spin" size={20} /> Finishing with Google…
         </div>

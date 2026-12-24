@@ -4,6 +4,7 @@ use super::{before, file_id, id, photos, place, slack_id};
 use crate::backend::{
     compose,
     groups::{self, choices, send},
+    slack::delivery,
 };
 use dispatch_core::{
     Error, Result, State,
@@ -83,7 +84,7 @@ pub(super) async fn create_group(state: Arc<State>, input: Input, access: Dsp) -
     let text = optional_text(&input.body, "text", compose::SLACK.read())?;
     let photos = photos(&input.body, file_id)?;
     let group = send::create(&state, &c, access, name, &people, text, &photos).await?;
-    send::send_soon(&state, &c.dsp.id);
+    delivery::send_soon(&state, &c.dsp.id);
     Reply::of_status(&group, 201)
 }
 /// Sends a group another message, to the same people: its `text` and the `photos` added for it.
@@ -95,6 +96,6 @@ pub(super) async fn message_group(state: Arc<State>, input: Input, access: Dsp) 
     let text = optional_text(&input.body, "text", compose::SLACK.read())?;
     let photos = photos(&input.body, file_id)?;
     let entry = send::again(&state, &c, access, &group, text, &photos).await?;
-    send::send_soon(&state, &c.dsp.id);
+    delivery::send_soon(&state, &c.dsp.id);
     Reply::of_status(&entry, 201)
 }

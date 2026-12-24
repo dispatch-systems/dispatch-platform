@@ -7,7 +7,8 @@
 //! after it; the activity log records each change.
 //!
 //! A new integration of the kind declares its `Linking`, with a table like
-//! `slack_import_links`, and calls these from its routes.
+//! `slack_import_links`, implements `api::Links`, and lists its handlers at its own paths.
+pub(crate) mod api;
 pub mod storage;
 
 use super::{

@@ -1,9 +1,10 @@
 //! Complete bounded reads. Cursors carry positions, never permission or a persistent snapshot.
 use super::{
     changes::ChangeStore,
-    conversations, dispatcher,
+    dispatcher,
     model::{Reference, WINDOW},
     people::People,
+    slack::conversations,
     texts::{self, numbers::Numbers},
 };
 use crate::api::types::{ConversationMessages, ConversationWindow, Message, MessageRange, Workday};

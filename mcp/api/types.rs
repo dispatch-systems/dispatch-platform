@@ -14,11 +14,9 @@ text_enum! {
     #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
     #[cfg_attr(feature = "ts", ts(export_to = "mcp/api/generated/"))]
     #[derive(schemars::JsonSchema)]
-    /// What an agent key may do: look things up, or also run collections and test
-    /// connections.
+    /// The one level a key or app has. What it may do with each tool is in `tools`.
     pub enum AgentAccess {
         Read => "read",
-        Operator => "operator",
     }
 }
 text_enum! {
@@ -115,7 +113,7 @@ impl FromRow for AgentKey {
             client,
             name: row.get("name")?,
             hint: row.get("hint")?,
-            access: row.get("access")?,
+            access: AgentAccess::Read,
             all_dsps: row.get::<i64>("all_dsps")? == 1,
             dsps: vec![],
             all_tools: row.get::<i64>("all_tools")? == 1,
@@ -192,8 +190,6 @@ impl AgentKeyRequest {
     pub fn parse(value: &Value) -> Result<Self> {
         let mut input: Self = request(value)?;
         input.name = shown_name(value)?;
-        // A key only ever reads: the operator level is nothing a key may be given.
-        ensure(input.access == AgentAccess::Read, "invalid_input", 400)?;
         ensure(input.dsps.len() <= 500, "invalid_input", 400)?;
         input.dsps.sort();
         input.dsps.dedup();

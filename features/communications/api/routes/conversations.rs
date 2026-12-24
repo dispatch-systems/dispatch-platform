@@ -5,8 +5,11 @@
 //! where another line's conversation, or Slack's, isn't found.
 use super::{PLACE_MOST, gif, photo_id, photos, served, slack_id, team};
 use crate::backend::{
-    access::Access, compose, contacts, dispatcher, live, model::Reference, phone::storage::Line,
-    reply,
+    access::Access,
+    compose, dispatcher, live,
+    model::Reference,
+    phone::storage::Line,
+    slack::{contacts, reply},
 };
 use dispatch_core::{
     Result, State,

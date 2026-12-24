@@ -6,7 +6,7 @@ use super::{
     ID, LINKING, queue,
     storage::{CanvasStore, Outcome, Pick, Status},
 };
-use crate::backend::{bot::Bot, channel_links::storage::LinkStore, work};
+use crate::backend::{bot::Bot, channel_links::storage::LinkStore, keeping, work};
 use dispatch_core::{
     Result, State,
     db::{Store, now},
@@ -185,10 +185,9 @@ async fn in_channel(
 /// Notes the canvas `pick`, chosen on its own, that its channel no longer lists, as Slack has
 /// it now: gone, once Slack has it no more.
 async fn unlisted(state: &Arc<State>, bot: &Bot, pick: &Pick) -> Result<()> {
-    let found = match bot.call("files.info", &json!({"file": pick.canvas})).await {
-        Err(error) if error.code == "slack_file_gone" => None,
-        answer => listed(&answer?["file"]),
-    };
+    let found = keeping::file_info(bot, &pick.canvas)
+        .await?
+        .and_then(|info| listed(&info["file"]));
     let (at, team, pick) = (bot.dsp.clone(), bot.team.clone(), pick.clone());
     state
         .run(move |db| match found {

@@ -26,10 +26,13 @@ pub use routes::failing;
 use crate::api::types::Message;
 use crate::backend::{
     access::Access,
-    conversations, model,
-    storage::{
-        conversations::{Conversation, ConversationStore},
-        messages::Written,
+    model,
+    slack::{
+        conversations,
+        storage::{
+            conversations::{Conversation, ConversationStore},
+            messages::Written,
+        },
     },
     texts::{model::TextConversation, storage::TextStore},
 };
@@ -59,7 +62,7 @@ use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -98,13 +101,9 @@ pub fn started() -> (impl Drop, Arc<State>, String) {
 pub fn cached(state: &Arc<State>, dsp: &str) -> impl Fn() -> bool + use<> {
     let read = |state: &State, dsp: &str, value: u8| {
         state
-            .read_cache
-            .read(
-                Scope::tenant(settings::CACHED, dsp),
-                "kept".into(),
-                state.data_revision.load(Ordering::Relaxed),
-                || Ok(value),
-            )
+            .cached_copy(Scope::tenant(settings::CACHED, dsp), "kept".into(), || {
+                Ok(value)
+            })
             .unwrap()
     };
     read(state, dsp, 1);

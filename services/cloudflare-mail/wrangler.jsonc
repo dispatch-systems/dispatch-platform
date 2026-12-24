@@ -1,6 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
   // Template for types and local checks. Generate a private deployment config with mail:configure.
+  // `npm run mail:types` writes worker-configuration.d.ts from it: run it after a change here.
   "name": "dispatch-dev-email-example",
   "main": "worker.ts",
   "compatibility_date": "2026-09-17",

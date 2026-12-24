@@ -40,7 +40,6 @@ pub struct Caller {
     pub key: String,
     pub name: String,
     pub user: String,
-    pub access: AgentAccess,
     pub tools: Grants,
     pub expires_at: Option<String>,
     pub dsps: Vec<Dsp>,
@@ -239,13 +238,9 @@ impl KeyStore for Store {
     fn update_agent_key(&self, user: &str, id: &str, input: &AgentKeyRequest) -> Result<AgentKey> {
         let before = agent_key(self, id)?;
         ensure(before.revoked_at.is_none(), "agent_key_revoked", 409)?;
-        // An app is edited like a key, but keeps its access and never expires.
+        // An app is edited like a key, but never expires.
         if before.kind == AgentKeyKind::App {
-            ensure(
-                input.access == AgentAccess::Read && input.expires_at == before.expires_at,
-                "invalid_input",
-                400,
-            )?;
+            ensure(input.expires_at == before.expires_at, "invalid_input", 400)?;
         }
         check_agent_key(self, Some(&before), input, &[])?;
         // An expiry left as it was stays, even one that is close or already past, unless a key
@@ -274,11 +269,6 @@ impl KeyStore for Store {
             }
         };
         change("name", before.name.clone(), input.name.clone());
-        change(
-            "access",
-            before.access.as_str().into(),
-            input.access.as_str().into(),
-        );
         change(
             "dsps",
             reach(before.all_dsps, &before.dsps),
@@ -373,7 +363,7 @@ impl KeyStore for Store {
         let row = self
             .platform
             .one(
-                "SELECT id,name,user_id,all_dsps,access,all_tools,expires_at,revoked_at \
+                "SELECT id,name,user_id,all_dsps,all_tools,expires_at,revoked_at \
                  FROM agent_keys WHERE hash=?",
                 [crypto::sha(token)],
             )?
@@ -385,7 +375,7 @@ impl KeyStore for Store {
         let row = self
             .platform
             .one(
-                "SELECT id,name,user_id,all_dsps,access,all_tools,expires_at,revoked_at \
+                "SELECT id,name,user_id,all_dsps,all_tools,expires_at,revoked_at \
                  FROM agent_keys WHERE id=? AND user_id=?",
                 [&caller.key, &caller.user],
             )?
@@ -440,7 +430,7 @@ impl KeyStore for Store {
         Ok(AgentWhoami {
             key: AgentWhoamiKey {
                 name: caller.name.clone(),
-                access: caller.access,
+                access: AgentAccess::Read,
                 expires_at: caller.expires_at.clone(),
                 tools: Toolbox::installed()
                     .all()
@@ -662,8 +652,6 @@ pub(crate) fn agent_caller(db: &Store, row: &serde_json::Value, client: &str) ->
     Ok(Caller {
         name: text("name"),
         user: text("user_id"),
-        access: AgentAccess::parse(&text("access"))
-            .ok_or_else(|| Error::new("invalid_stored_record", 500))?,
         tools: agent_key_grants(db, &key, row["all_tools"] == 1)?,
         expires_at,
         dsps,

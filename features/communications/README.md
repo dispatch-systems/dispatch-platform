@@ -1,35 +1,5 @@
 # Dispatch Phone
 
-## Name migration
-
-The page accepts `dispatch-phone` and `communications`, preserving conversation, group and
-other query parameters. APIs accept `/api/dsp/dispatch-phone` and `/api/dispatch-phone/phone`
-alongside their existing `/communications` addresses. Both are registrations of the same
-handlers, authorization, upload limits and write policies. This bridge still emits the existing
-addresses, including notification, initials and app-download links, so its predecessor can read
-them after rollback. The new addresses become canonical only once this bridge is an installed
-rollback target.
-
-This is the bridge release. Stored feature and permission IDs, settings keys, migration owner,
-table names, attachment directories and object-store keys, browser drafts and notification
-coordination retain their existing identities. There is one data set: changing the displayed
-name or address neither copies nor clears it. Relay continues using its existing protocol
-address until the bridge is an installed rollback target. The staged plan and release gates are
-in [the migration plan](../../ops/dispatch-phone-migration.md).
-
-Migration receipts also accept the future owner `dispatch_phone`. Existing receipt names,
-IDs and timestamps remain unchanged, and new steps still record `communications`. Recognizing
-either owner prevents an applied migration running again after a rename or rollback. It does
-not activate a stored-identity, table or attachment migration.
-
-Display and Quick replies accept the future section IDs `dispatch_phone.display` and
-`dispatch_phone.quick_replies`, and the raw quick-reply payload accepts the future key too.
-Reads and writes keep one authority and preserve revision checks. Startup can rekey these
-records back to this bridge's canonical names after rollback, retaining every member's
-settings and the raw payload. Conflicting records stop preparation instead of guessing a
-winner. The browser normalizes known section IDs before prefetch/cache use; this does not yet
-switch feature, permission, integration or Settings page identities.
-
 ## Purpose
 
 The DSP's direct messages with the members of its Slack workspaces, and the texts its dispatch
@@ -417,7 +387,7 @@ decides ([Texts](#texts)).
   removed, with `phones_removed` as their error, filed as they fail; those waiting on a phone
   offline fail as they expire ([Texts](#texts)). A phone calling an address no DSP has, as once its
   DSP is deleted, is refused as `phones_removed` too, and unpairs.
-- **Their address:** `/api/dispatch-phone/phone/…`, at the DSP's own address alone, never from a
+- **Their address:** `/api/communications/phone/…`, at the DSP's own address alone, never from a
   browser (a request with a cookie is refused) but for the app, while the DSP is active and a line
   is on there (`phones_off` otherwise): the app while any line is, a code while the line it pairs
   to is, and a phone while the line it serves is. Pairing by the code, and the app, public;
@@ -604,7 +574,7 @@ queues a text for a phone.
   written on the page: kept by the key its automation gives it (`communications_automated_texts`,
   keyed by automation and key, so no automation claims or reads another's),
   once however often it's asked for, so asking again after a restart sends no second. Every
-  minute's upkeep (`backend/automated.rs`) hands what waits to the phone each was asked from,
+  minute's upkeep (`backend/automation/sms.rs`) hands what waits to the phone each was asked from,
   one of the DSP's connected phones of any line, and never to another, the earliest asked first,
   while that phone is online and its line on. Each phone takes one at a time, at least four
   seconds apart, with at most fifteen estimated SMS parts in a rolling minute including recent
@@ -791,7 +761,7 @@ never call it. GIFs go in a conversation, not yet to a group.
   address, the conversation's workspace first (`users.info`): Slack's own drawn photo isn't
   theirs. Each photo found, or found missing, is remembered in memory for an hour, never kept.
   With none, it goes under an image of their first and last initials, which Dispatch publishes
-  at a public address on the admin's (`/dispatch-phone/initials/1/<letters>.png`), because
+  at a public address on the admin's (`/communications/initials/1/<letters>.png`), because
   Slack shows a message's photo only from a web address: one or two capitals in Inter at weight
   600 on one of the dashboard's identity tones, and nothing else. `tooling/initials-glyphs.mjs`
   writes the letters' outlines (`backend/initials/glyphs.rs`) from the font the dashboard
@@ -990,7 +960,7 @@ name's UTF-16 code units, for the page to mark.
 
 Behind `communications.use`:
 
-- `GET /api/dsp/dispatch-phone`, with `team=<id>` for one workspace's answered conversations
+- `GET /api/dsp/communications`, with `team=<id>` for one workspace's answered conversations
   alone: the conversations waiting, the longest waiting first, and the groups waiting, then the
   fifty latest answered conversations and groups of each section, Slack's, the numbers' and,
   with live route data, the work ones of any day, and whether older are left of each (`more`,
@@ -1101,7 +1071,7 @@ Behind `communications.use`:
 Behind `phones.manage` or `connections.manage`, while Dispatch Phone is on (`not_found`
 otherwise), the phones' card's:
 
-- `GET /api/dsp/dispatch-phone/phones`: the DSP's phones, those removed left out, in the order
+- `GET /api/dsp/communications/phones`: the DSP's phones, those removed left out, in the order
   paired, each with what needs attention on it (`health`), none from an app that never said.
 - `POST …/phones/pairing`: a new code to pair the next phone, in place of any shown before, with
   its picture and when it expires.
@@ -1109,9 +1079,9 @@ otherwise), the phones' card's:
 - `POST …/phones/{id}/rename` (`name`, up to 60 characters), and `…/remove`, its access checked
   again as it's removed.
 
-Public, on the admin's address: `GET /dispatch-phone/initials/1/{letters}.png`. Public to the
+Public, on the admin's address: `GET /communications/initials/1/{letters}.png`. Public to the
 server, at a DSP's own address, by a phone's key, the phones' own:
-`/api/dispatch-phone/phone/{pair,outbox,texts,statuses,files/{id},files/{id}/preview,files/{id}/gone}`, as their
+`/api/communications/phone/{pair,outbox,texts,statuses,files/{id},files/{id}/preview,files/{id}/gone}`, as their
 [protocol reference](api/phone/README.md) says.
 
 ## Data and upkeep
@@ -1249,22 +1219,23 @@ server, at a DSP's own address, by a phone's key, the phones' own:
   on Production; 10 GB unless it's set. The object store, and `R2_ONLY`, are core's.
 - **Exposed:** `automated_texts`, through its contract in `contract/`
   (`dispatch-communications-contract`), for any feature or agent tool, while it's on for the DSP:
-  `ask` keeps a text to send for an automation, in the caller's own write; `outcomes` says how
-  each went, by the keys they were asked with; `phones` lists the DSP's connected phones, of
+  `ask` keeps a text or a private Slack message (`Request`) to send for an automation, in the
+  caller's own write; `outcomes` says how each went, by the keys they were asked with, whichever
+  way they went; `phones` lists the DSP's connected phones, of
   every line that is on, one of which each text names; `unready` says why that phone wouldn't
   be handed one now, removed or offline; `may_text` says whether a member may write a text of
   their own from a phone, by what its line's page takes, for a caller that sends one by hand. Whom an automation texts, from which phone, when and
   what it says are its feature's; pacing and the conversation are Dispatch Phone's.
 
   The same contract offers private Slack DMs. `workspaces` gives the active members of each
-  connected workspace with Dispatch Phone enabled and its scopes approved. `ask_chat` queues
+  connected workspace with Dispatch Phone enabled and its scopes approved. `ask` queues
   personalized text for exactly one workspace and Slack user, once per automation and key.
-  Migration 30 keeps those requests in `communications_automated_chat`. The group sender
-  shares its pacing and retries with them, checks the account again before posting, and uses
+  Migration 30 keeps those requests in `communications_automated_chat`. The Slack sender
+  paces and retries them with groups' copies, checks the account again before posting, and uses
   a random message ID in Slack metadata to find interrupted posts even after expiry. No new
   post starts after the deadline. The automation name appears on the app's post and in the
   conversation (`communications_messages.automation` identifies the sender). It answers no
-  waiting message. `chat_outcomes` reports waiting, sending, sent or failed for requested keys.
+  waiting message. `outcomes` reports each as waiting, sending, sent or failed.
 
   For an audited request, DSP migration 31 adds a nullable `pending_audit` receipt to
   each queue. Workers skip held messages. The queue commits first, while the platform
@@ -1280,7 +1251,7 @@ server, at a DSP's own address, by a phone's key, the phones' own:
 
 ## Conversation window protocol
 
-`GET /api/dsp/dispatch-phone/conversations/{id}/window`, under `communications.use`, answers with
+`GET /api/dsp/communications/conversations/{id}/window`, under `communications.use`, answers with
 one window of a conversation, at most 150 of its messages, oldest first, and, apart from it, the
 conversation's latest 50. The page reads a conversation through it, holding that window and the
 latest 50 in place of every page it loaded; while a conversation's origins aren't ready, and for

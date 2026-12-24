@@ -15,6 +15,9 @@ export type ApiEmployee = {
   department: string;
   station: string;
   position: string;
+  /** Their cell phone's number, and their own email address. */
+  phone?: string;
+  email?: string;
   punches: ApiPunch[];
 };
 
@@ -119,7 +122,11 @@ export async function paycomApi(client: {
     if (!employee) return answer(404, { result: false });
     if (!rest) {
       answered.push(path);
-      return answer(200, { result: true, data: { position: employee.position } });
+      const { position, phone = '', email = '' } = employee;
+      return answer(200, {
+        result: true,
+        data: { position, primary_phone: phone, primary_phone_type: '2', personal_email: email },
+      });
     }
     const from = Number(url.searchParams.get('startdate'));
     const to = Number(url.searchParams.get('enddate'));

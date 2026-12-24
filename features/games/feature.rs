@@ -5,21 +5,31 @@ mod backend;
 
 /// What its API answers with, which the app writes to TypeScript.
 pub use api::types::{
-    Categories, CategoryGroup, CategoryResult, CategoryStats, Game, GameLeaderboard, GameRank,
-    GameStanding, GamesLibrary, Huey, HueyResult, HueyRound, Introduction, PinCity, PinCityResult,
-    PinCityRound, Slice, SliceResult, SliceRound, Vault, VaultGuess, VaultStats, Wordy, WordyGuess,
-    WordyMark, WordyOutcome, WordyResult,
+    Categories, CategoryGroup, CategoryResult, CategoryStats, DailyResult, Game, GameLeaderboard,
+    GameRank, GameStanding, GamesLibrary, HubGame, HubTicket, HubToday, Huey, HueyRound,
+    Introduction, PinCity, PinCityRound, Slice, SliceRound, Vault, VaultGuess, VaultStats, Wordy,
+    WordyGuess, WordyMark, WordyOutcome, WordyResult,
 };
 pub use backend::DOMAIN;
 
 use dispatch_core::db::{Kind, Migration, OwnMigrations, migrations::Apply::Sql};
-use dispatch_core::manifest::{Deleting, Feature, feature, optional, perm};
+use dispatch_core::manifest::{
+    Deleting, Feature, Loads, feature, optional, page_source_set_by, perm,
+};
 
 pub const FEATURE: Feature = Feature {
     place: 190,
     switch: optional("games", "Games", &[]),
     permissions: &[perm("games.play", "Play Games", 200)],
     routes: api::routes::routes,
+    env: &[backend::hub::SETTINGS],
+    maintenance: &[backend::hub::sync::MAINTENANCE],
+    // The hub's own pages, which the Games page shows in a frame.
+    page_sources: &[page_source_set_by(
+        "games.hub",
+        Loads::Frames,
+        backend::hub::ORIGIN,
+    )],
     tables: &[
         (
             "platform",
@@ -27,6 +37,9 @@ pub const FEATURE: Feature = Feature {
                 "games_categories_days",
                 "games_categories_players",
                 "games_categories_plays",
+                "games_hub_codes",
+                "games_hub_dsps",
+                "games_hub_members",
                 "games_huey_days",
                 "games_huey_players",
                 "games_huey_plays",
@@ -92,6 +105,11 @@ pub const FEATURE: Feature = Feature {
                     name: "pin_city",
                     apply: Sql(include_str!("migrations/platform/0008_pin_city.sql")),
                 },
+                Migration {
+                    id: 9,
+                    name: "hub",
+                    apply: Sql(include_str!("migrations/platform/0009_hub.sql")),
+                },
             ],
         },
         OwnMigrations {
@@ -118,7 +136,7 @@ pub const FEATURE: Feature = Feature {
     demo: Some(backend::demo::demo),
     // A deleted DSP's players and their days go with it, and a removed member's with them.
     deleting: Deleting {
-        forget: Some(backend::daily::forget_dsp),
+        forget: Some(backend::forget_dsp),
         forget_member: Some(backend::forget_member),
         ..Deleting::NONE
     },
@@ -136,15 +154,13 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         CategoryGroup,
         CategoryResult,
         CategoryStats,
+        DailyResult,
         Introduction,
         Huey,
-        HueyResult,
         HueyRound,
         PinCity,
-        PinCityResult,
         PinCityRound,
         Slice,
-        SliceResult,
         SliceRound,
         Vault,
         VaultGuess,
@@ -157,5 +173,8 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         GameStanding,
         GameRank,
         GameLeaderboard,
+        HubGame,
+        HubTicket,
+        HubToday,
     )
 }

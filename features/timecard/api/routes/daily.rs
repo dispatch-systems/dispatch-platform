@@ -1,5 +1,5 @@
 //! Daily timecard pages and punches, sharing one cached day.
-use super::{DAILY, KINDS, day_key, page_bounds, tab};
+use super::{DAILY, collecting, day_key, fresh_or_kept, page_bounds, tab};
 use crate::backend::TimecardStore;
 use dispatch_core::{
     Error, Result,
@@ -82,20 +82,11 @@ fn cached_daily(
     desc: bool,
 ) -> Result<std::sync::Arc<crate::api::types::DailyTimecards>> {
     let load = || db.daily_timecards(c.dsp_id(), date, sort, desc);
-    let day = if db.any_active_job(c.dsp_id(), KINDS)? {
-        std::sync::Arc::new(load()?)
-    } else {
-        c.state.read_cache.shared(
-            dispatch_core::server::cache::Scope::tenant(
-                crate::backend::punches::daily::CACHED,
-                c.dsp_id(),
-            ),
-            format!("{date}:{sort}:{desc}"),
-            c.state
-                .data_revision
-                .load(std::sync::atomic::Ordering::Relaxed),
-            load,
-        )?
-    };
-    Ok(day)
+    fresh_or_kept(
+        c,
+        collecting(db, c)?,
+        crate::backend::punches::daily::CACHED,
+        format!("{date}:{sort}:{desc}"),
+        load,
+    )
 }

@@ -3,11 +3,11 @@ pub(crate) mod cities;
 
 use super::{
     Game,
-    daily::{self, Daily, DemoDay, Finished, today},
+    daily::{self, Daily, DemoDay, Finished, MemberDay, today},
 };
-use crate::api::types::{PinCity, PinCityResult, PinCityRound};
+use crate::api::types::{PinCity, PinCityRound};
 use cities::{City, Spot, miles, puzzle};
-use dispatch_core::{Result, accounts::Context, db::Store, ensure, server::http::Frame};
+use dispatch_core::{Result, accounts::Context, db::Store, server::http::Frame};
 use std::f64::consts::TAU;
 
 pub(crate) static GAME: Game = Game {
@@ -67,34 +67,23 @@ pub(crate) fn board(
 ) -> Result<PinCity> {
     let day = today()?;
     let puzzle = puzzle(db, &day)?;
-    let before = SCORES.guesses(db, &c.dsp.id, &c.acting.id, &day)?;
+    let mut mine = MemberDay::read(&SCORES, db, c, day)?;
     let mut rounds = Vec::with_capacity(ROUNDS);
-    for (city, pin) in puzzle.cities.iter().zip(&before) {
+    for (city, pin) in puzzle.cities.iter().zip(&mine.turns) {
         rounds.push(round(city, serde_json::from_str(pin)?));
     }
     if let Some((shown, turn, pin)) = placed {
-        ensure(
-            day == shown && turn == before.len() && turn < ROUNDS,
-            "pin_city_moved",
-            409,
-        )?;
+        mine.expect(shown, turn == mine.turns.len() && turn < ROUNDS)?;
         rounds.push(round(&puzzle.cities[turn], pin));
-        let mut after = before.clone();
-        after.push(serde_json::to_string(&pin)?);
-        let points = (rounds.len() == ROUNDS).then(|| total(&rounds));
-        let kept = daily::keep(&SCORES, db, c, &day, &before, &after, points)?;
-        ensure(kept, "pin_city_moved", 409)?;
+        mine.turns.push(serde_json::to_string(&pin)?);
+        mine.keep((rounds.len() == ROUNDS).then(|| total(&rounds)))?;
     }
-    let result = if rounds.len() == ROUNDS {
-        let (streak, rank) = daily::placed(&SCORES, db, c, &day)?;
-        Some(PinCityResult { streak, rank })
-    } else {
-        None
-    };
+    let over = rounds.len() == ROUNDS;
+    let result = over.then(|| mine.placed()).transpose()?;
     Ok(PinCity {
         number: puzzle.number,
-        resets_at: daily::resets_at(&day)?,
-        day,
+        resets_at: daily::resets_at(&mine.day)?,
+        day: mine.day,
         ask: puzzle.cities.get(rounds.len()).map(ask),
         rounds,
         result,

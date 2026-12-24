@@ -4,8 +4,8 @@
 //! Slack is deleted here.
 use super::*;
 use crate::backend::{
-    files::{self, FileStore},
     model::{ConversationState, FileStatus, ts},
+    slack::files::{self, FileStore},
     support,
 };
 use dispatch_core::db::now;

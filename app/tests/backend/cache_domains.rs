@@ -35,15 +35,10 @@ async fn bookkeeping_preserves_cache_and_scoped_dsp_or_unknown_writes_invalidate
         let reader = state.clone();
         let loads = loads.clone();
         state.read(move |db| {
-            reader.read_cache.read(
-                meals(dsp),
-                "timezone".into(),
-                reader.data_revision.load(Ordering::Relaxed),
-                || {
-                    loads.fetch_add(1, Ordering::Relaxed);
-                    Ok(db.find_dsp(dsp)?.timezone)
-                },
-            )
+            reader.cached_copy(meals(dsp), "timezone".into(), || {
+                loads.fetch_add(1, Ordering::Relaxed);
+                Ok(db.find_dsp(dsp)?.timezone)
+            })
         })
     };
     assert_eq!(cached("a").await.unwrap(), "UTC");

@@ -5,7 +5,7 @@ use dispatch_core::{
 };
 use dispatch_paycom::{
     self as paycom,
-    timecards::{sources, validate_workforce},
+    timecards::{contacts, sources, validate_workforce},
 };
 use rusqlite::params;
 use serde_json::{Value, json};
@@ -30,6 +30,21 @@ pub(crate) fn publish_timecards(store: &Store, id: &str, value: &Value) -> Resul
     let fingerprint = crypto::sha(serde_json::to_vec(&fingerprint)?);
     db.transaction(|| {
         super::people_summary::prepare(&db)?;
+        // Kept as last read, beside the publications: a collection that didn't read someone's
+        // record brings no contact of theirs, and one that changed nothing else still does.
+        for contact in contacts(value) {
+            db.exec(
+                "INSERT INTO paycom_contacts(code,phone,email,collected_at) VALUES (?,?,?,?) \
+                 ON CONFLICT(code) DO UPDATE SET phone=excluded.phone,email=excluded.email,\
+                 collected_at=excluded.collected_at WHERE excluded.collected_at>=collected_at",
+                [
+                    s(contact, "employeeCode"),
+                    s(contact, "phone"),
+                    s(contact, "email"),
+                    s(value, "collectedAt"),
+                ],
+            )?;
+        }
         let previous = db.setting("paycom.publicationFingerprint", Value::Null)?;
         if s(&previous, "digest") == fingerprint {
             let updated = db.exec(

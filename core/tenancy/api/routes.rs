@@ -48,6 +48,8 @@ fn site(db: &Store, _: &Anyone, input: &Input) -> Result<Reply> {
         kind,
         dsp,
         dsp_address: db.config.dsp_origin.clone(),
+        page_sources: Some(crate::manifest::registry().page_sources_set(&db.config))
+            .filter(|set| !set.is_empty()),
     })
 }
 
@@ -193,7 +195,7 @@ pub(crate) fn summaries(
     db: &Store,
     user: &User,
 ) -> Result<Vec<crate::accounts::api::types::DspSummary>> {
-    user.state.read_cache.read(
+    user.state.cached_copy(
         crate::server::cache::Scope::listings(),
         format!(
             "dsps:{}:{}:{}",
@@ -201,9 +203,6 @@ pub(crate) fn summaries(
             user.user.platform_owner,
             user.scope.as_deref().unwrap_or("")
         ),
-        user.state
-            .data_revision
-            .load(std::sync::atomic::Ordering::Relaxed),
         || db.dsps(user),
     )
 }

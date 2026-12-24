@@ -48,7 +48,7 @@ read through that feature's contract. A tool is a type implementing
   them, so the tool takes neither itself.
 - `FEATURES`: the features, or their parts, it needs, by their switches, as
   `&["timecard", "routes"]`. It runs at a DSP only where every one is on. One it uses only where it
-  is on, it asks about with `cx.has(dsp, "dvic")`. The tool reads a feature through what it exposes,
+  is on isn't listed: that feature's contract says whether it is. The tool reads a feature through what it exposes,
   its contract crate, as `dispatch_dvic_contract::for_dsp(db, dsp)`, so it never depends on the
   feature's storage; `dispatchdev list exposes` lists them, and `dispatchdev generate` gives the MCP
   each contract its tools name. A contract's `for_dsp` answers none where its feature is off or
@@ -106,5 +106,7 @@ as the server does. `npm run test:mcp` runs every test of the MCP's.
 (`allowed`), and whether it may also change something with it (`changes`); and
 `agent_keys.all_tools` whether tools added later come, to read. The tables keep columns an older release reads
 and writes: what a key reads (`areas`,
-`bypass`, `locations`, `tools`, `agent_key_dsp_reads`) and whether a call bypassed a feature
-(`bypassed`). This release writes a new key's as reading nothing, and reads none of them.
+`bypass`, `locations`, `tools`, `agent_key_dsp_reads`), whether it only reads (`access`), and
+whether a call bypassed a feature (`bypassed`). This release writes a new key's as reading
+nothing, with the `access` `read`, and reads none of them: a stored `operator` gives a key
+nothing.

@@ -1,4 +1,7 @@
 use super::*;
+use crate::testing;
+use dispatch_core::testing::{bootstrapped, platform_owner};
+use serde_json::json;
 
 #[test]
 fn clients_are_named_without_their_whole_user_agent() {
@@ -57,4 +60,50 @@ fn a_key_gains_change_with_each_tool_it_may_newly_change_with() {
         &one,
         &tools(&[("a", ToolLevel::Change), ("b", ToolLevel::Change)])
     ));
+}
+
+#[test]
+fn a_key_an_older_release_stored_as_operator_works_and_lists_as_one_that_reads() {
+    testing::install();
+    let (_root, db, dsp) = bootstrapped();
+    let owner = platform_owner(&db);
+    let request = |name: &str| {
+        AgentKeyRequest::parse(&json!({"name": name, "allDsps": false, "dsps": [dsp],
+            "access": "read", "allTools": true, "tools": {}, "expiresAt": null}))
+        .unwrap()
+    };
+    let made = db.create_agent_key(&owner, &request("Laptop")).unwrap();
+    let stored = |access: &str| {
+        db.platform
+            .count(
+                "SELECT count(*) FROM agent_keys WHERE id=? AND access=?",
+                [made.key.id.as_str(), access],
+            )
+            .unwrap()
+    };
+    // A new key is still written with the level an older release reads.
+    assert_eq!(stored("read"), 1);
+    db.platform
+        .exec(
+            "UPDATE agent_keys SET access='operator' WHERE id=?",
+            [&made.key.id],
+        )
+        .unwrap();
+    assert_eq!(stored("operator"), 1);
+
+    let caller = db.authenticate_agent(&made.token, "curl 8.5").unwrap();
+    let caller = db.revalidate_agent(&caller).unwrap();
+    let me = db.agent_whoami(&caller).unwrap();
+    assert_eq!(me.key.access, AgentAccess::Read);
+    assert_eq!(me.dsps[0].id, dsp);
+    let listed = db.agent_keys(&HashMap::new()).unwrap().keys;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        (listed[0].id.as_str(), listed[0].access),
+        (made.key.id.as_str(), AgentAccess::Read)
+    );
+    let renamed = db
+        .update_agent_key(&owner, &made.key.id, &request("Desk"))
+        .unwrap();
+    assert_eq!(renamed.name, "Desk");
 }

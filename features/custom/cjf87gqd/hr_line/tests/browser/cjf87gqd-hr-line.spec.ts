@@ -19,7 +19,7 @@ test("HR Line's page lists, names and answers HR Line's texts alone, and Dispatc
   const phone = await paired(dispatch, owner, hrLine, '(206) 555-0111');
   await phone.texted('4255550199', 'About my paycheck');
   // Dispatch Phone's quick replies, which HR Line's page and its Display section's preview lack.
-  const saved = await owner.post('/api/dsp/dispatch-phone/quick-replies', {
+  const saved = await owner.post('/api/dsp/communications/quick-replies', {
     replies: ['On my way'],
     revision: 0,
   });

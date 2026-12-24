@@ -1,6 +1,6 @@
 //! What Games's endpoints answer with. Each type is written to TypeScript in
 //! `generated/`, which `client.ts` imports.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// `GET /api/dsp/games`: the games, in the library's order.
 #[derive(Clone, Debug, Serialize)]
@@ -163,16 +163,18 @@ pub struct Huey {
     pub number: i64,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub resets_at: i64,
-    pub result: Option<HueyResult>,
+    pub result: Option<DailyResult>,
     pub day: String,
     pub name: Option<String>,
     pub rounds: Vec<HueyRound>,
 }
 
+/// A member's finished day: the streak it makes, and its rank today in the player's
+/// own DSP, absent for an unranked visit.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
-pub struct HueyResult {
+pub struct DailyResult {
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub streak: i64,
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
@@ -303,7 +305,7 @@ pub struct Slice {
     /// The corners of the shape to cut next, in a square 4000 across. None once all are cut.
     pub shape: Option<Vec<[i32; 2]>>,
     pub rounds: Vec<SliceRound>,
-    pub result: Option<SliceResult>,
+    pub result: Option<DailyResult>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -314,16 +316,6 @@ pub struct SliceRound {
     /// Two places the cut runs through, and on past.
     pub line: [[i32; 2]; 2],
     pub points: u8,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
-pub struct SliceResult {
-    #[cfg_attr(feature = "ts", ts(type = "number"))]
-    pub streak: i64,
-    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
-    pub rank: Option<i64>,
 }
 
 /// The member's five pins so far, and the city to find next.
@@ -342,7 +334,7 @@ pub struct PinCity {
     /// pinned.
     pub ask: Option<String>,
     pub rounds: Vec<PinCityRound>,
-    pub result: Option<PinCityResult>,
+    pub result: Option<DailyResult>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -358,12 +350,36 @@ pub struct PinCityRound {
     pub points: u8,
 }
 
+/// `POST /api/dsp/games/ticket` and `POST /api/platform/games/ticket`: what signs the member, or
+/// the platform owner, in at the games hub, once and for a minute.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
-pub struct PinCityResult {
-    #[cfg_attr(feature = "ts", ts(type = "number"))]
-    pub streak: i64,
-    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
-    pub rank: Option<i64>,
+pub struct HubTicket {
+    pub ticket: String,
+}
+
+/// `GET /api/dsp/games/today`: how the member's day at the games hub goes. No games where it has
+/// none for the DSP or doesn't answer.
+#[derive(Clone, Debug, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct HubToday {
+    pub games: Vec<HubGame>,
+    /// The DSP's place among the DSPs today, none without one, and how many have one.
+    pub rank: Option<u32>,
+    pub of: u32,
+}
+
+/// One of the hub's daily games: its color, as `#rrggbb`, its cover, as a `data:` address, and
+/// how much of today's the member has played, in percent.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "features/games/api/generated/"))]
+pub struct HubGame {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    pub cover: String,
+    pub progress: u8,
 }

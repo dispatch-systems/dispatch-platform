@@ -1,7 +1,7 @@
 import { Trophy } from 'lucide-react';
 import { useState } from 'react';
 import type { Slice } from '../../../api/generated/Slice.js';
-import type { SliceResult } from '../../../api/generated/SliceResult.js';
+import type { DailyResult } from '../../../api/generated/DailyResult.js';
 import type { GameServer } from '../../game/index.js';
 import { Summary } from '../../game/Rounds.js';
 import { ROUNDS, shareOf } from './cut.js';
@@ -15,7 +15,7 @@ export function Results({
   server,
 }: {
   day: Slice;
-  result: SliceResult;
+  result: DailyResult;
   server: GameServer;
 }) {
   const { number, rounds, resetsAt } = day;

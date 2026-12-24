@@ -4,9 +4,9 @@ mod palette;
 
 use super::{
     Game,
-    daily::{self, Daily, DemoDay, Finished, today},
+    daily::{self, Daily, DemoDay, Finished, MemberDay, today},
 };
-use crate::api::types::{Huey, HueyResult, HueyRound};
+use crate::api::types::{Huey, HueyRound};
 use dispatch_core::{
     Result,
     accounts::Context,
@@ -52,60 +52,48 @@ fn comparisons(colors: &[Shade], guesses: &[String]) -> Result<Vec<HueyRound>> {
 fn board(
     db: &Store,
     c: &Context,
-    day: String,
+    mine: MemberDay<'_>,
     colors: &[Shade],
     mut rounds: Vec<HueyRound>,
 ) -> Result<Huey> {
     for row in db.platform.all(
         "SELECT turn FROM games_huey_reports WHERE dsp_id=? AND user_id=? AND day=?",
-        [&c.dsp.id, &c.acting.id, &day],
+        [&c.dsp.id, &c.acting.id, &mine.day],
     )? {
         if let Some(round) = rounds.get_mut(n(&row, "turn") as usize) {
             round.reported = true;
         }
     }
-    let result = if rounds.len() == ROUNDS {
-        let (streak, rank) = daily::placed(&SCORES, db, c, &day)?;
-        Some(HueyResult { streak, rank })
-    } else {
-        None
-    };
+    let over = rounds.len() == ROUNDS;
+    let result = over.then(|| mine.placed()).transpose()?;
     Ok(Huey {
         number: db.platform.count(
             "SELECT count(*) FROM games_huey_days WHERE turn=0 AND day<=?",
-            [&day],
+            [&mine.day],
         )?,
-        resets_at: daily::resets_at(&day)?,
+        resets_at: daily::resets_at(&mine.day)?,
         result,
-        day,
+        day: mine.day,
         name: colors.get(rounds.len()).map(|c| c.name.clone()),
         rounds,
     })
 }
 
 pub(crate) fn day(db: &Store, c: &Context) -> Result<Huey> {
-    let day = today()?;
-    let guesses = SCORES.guesses(db, &c.dsp.id, &c.acting.id, &day)?;
-    let colors = palette(db, &day)?;
-    board(db, c, day, &colors, comparisons(&colors, &guesses)?)
+    let mine = MemberDay::read(&SCORES, db, c, today()?)?;
+    let colors = palette(db, &mine.day)?;
+    let rounds = comparisons(&colors, &mine.turns)?;
+    board(db, c, mine, &colors, rounds)
 }
 
 pub(crate) fn guess(db: &Store, c: &Context, hex: &str, shown: &str, turn: usize) -> Result<Huey> {
-    let day = today()?;
-    let before = SCORES.guesses(db, &c.dsp.id, &c.acting.id, &day)?;
-    ensure(
-        day == shown && turn == before.len() && turn < ROUNDS,
-        "huey_moved",
-        409,
-    )?;
-    let mut after = before.clone();
-    after.push(hex.to_ascii_uppercase());
-    let colors = palette(db, &day)?;
-    let rounds = comparisons(&colors, &after)?;
-    let points = (rounds.len() == ROUNDS).then(|| rounds.iter().map(|r| i64::from(r.points)).sum());
-    let kept = daily::keep(&SCORES, db, c, &day, &before, &after, points)?;
-    ensure(kept, "huey_moved", 409)?;
-    board(db, c, day, &colors, rounds)
+    let mut mine = MemberDay::read(&SCORES, db, c, today()?)?;
+    mine.expect(shown, turn == mine.turns.len() && turn < ROUNDS)?;
+    mine.turns.push(hex.to_ascii_uppercase());
+    let colors = palette(db, &mine.day)?;
+    let rounds = comparisons(&colors, &mine.turns)?;
+    mine.keep((rounds.len() == ROUNDS).then(|| rounds.iter().map(|r| i64::from(r.points)).sum()))?;
+    board(db, c, mine, &colors, rounds)
 }
 
 /// Accept only a round this player has revealed, even if midnight passed on the comparison.

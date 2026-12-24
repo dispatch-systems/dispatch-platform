@@ -3,7 +3,7 @@ import { ChevronDown, Clock3 } from 'lucide-react';
 import { DataState, Empty, SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import { useHistory, useRun } from '../api/client.js';
 import type { Run, RunDetails, SentText } from '../api/index.js';
-import { amiss, dayName, fullDay, outcomes, went, reasons } from './format.js';
+import { amiss, channels, dayName, fullDay, outcomes, went, reasons } from './format.js';
 
 const pending = (text: SentText) => text.outcome === 'waiting' || text.outcome === 'sending';
 const sent = (text: SentText) => text.outcome === 'delivered' || text.outcome === 'sent';
@@ -104,13 +104,7 @@ function Recipients({ texts }: { texts: SentText[] }) {
             <details key={index}>
               <summary>
                 <strong>{text.name}</strong>
-                <span className="muted">
-                  {text.channel === 'slack'
-                    ? 'Slack'
-                    : text.channel === 'fallback'
-                      ? 'SMS fallback'
-                      : 'SMS'}
-                </span>
+                <span className="muted">{channels[text.channel]}</span>
                 <span className={`automations-pill ${outcome.tone}`}>
                   {reasons[text.reason ?? ''] ?? outcome.label}
                 </span>

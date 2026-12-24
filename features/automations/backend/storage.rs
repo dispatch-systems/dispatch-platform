@@ -1,5 +1,6 @@
 //! Automations's storage, in each DSP's own database: its automations, each day's run of one,
 //! and whom a run wrote to. Only this crate writes SQL against them.
+use crate::api::types::Channel;
 use dispatch_core::{
     Error, Result,
     db::{Db, FromRow, Row, Store, migrations::add_column},
@@ -140,7 +141,7 @@ pub struct Text {
     pub run_id: String,
     pub name: String,
     pub body: String,
-    pub channel: String,
+    pub channel: Channel,
     pub left_out: Option<String>,
 }
 impl FromRow for Text {
@@ -150,24 +151,23 @@ impl FromRow for Text {
             run_id: row.get("run_id")?,
             name: row.get("name")?,
             body: row.get("body")?,
-            channel: row.get("channel")?,
+            // One this version doesn't know, as after a rollback, is shown as a text.
+            channel: Channel::parse(&row.get::<String>("channel")?).unwrap_or(Channel::Sms),
             left_out: row.get("left_out")?,
         })
     }
 }
 
-/// What tells how a text went, without what it says: the key it was asked by and on which
-/// channel, or that it wasn't.
+/// What tells how a text went, without what it says: the key it was asked by, or that
+/// it wasn't.
 pub struct Ask {
     pub key: String,
-    pub channel: String,
     pub left_out: bool,
 }
 impl From<&Text> for Ask {
     fn from(text: &Text) -> Self {
         Self {
             key: text.key.clone(),
-            channel: text.channel.clone(),
             left_out: text.left_out.is_some(),
         }
     }
@@ -176,7 +176,6 @@ impl FromRow for Ask {
     fn from_row(row: &Row<'_>) -> Result<Self> {
         Ok(Self {
             key: row.get("key")?,
-            channel: row.get("channel")?,
             left_out: row.get("left_out")?,
         })
     }
@@ -395,7 +394,7 @@ impl AutomationsStore for Store {
     }
     fn automation_asks(&self, dsp: &str, run: &str) -> Result<Vec<Ask>> {
         self.dsp(dsp)?.query_as(
-            "SELECT key,channel,left_out IS NOT NULL AS left_out FROM automations_texts \
+            "SELECT key,left_out IS NOT NULL AS left_out FROM automations_texts \
              WHERE run_id=? ORDER BY rowid",
             [run],
         )

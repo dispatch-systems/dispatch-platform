@@ -27,7 +27,7 @@ fn a_directory_row_reads_as_the_pages_roster_does_with_its_station_from_the_name
             .is(codes::API_UNREADABLE)
     );
     assert_eq!(
-        position(&[json!({"position":"","position_title":"Driver"})]).unwrap(),
+        position(&json!({"position":"","position_title":"Driver"})),
         "Driver"
     );
 }
@@ -54,6 +54,36 @@ fn someone_on_both_lists_is_one_person_and_a_list_that_repeats_someone_is_refuse
             "roster_not_complete"
         );
     }
+}
+
+#[test]
+fn a_record_gives_a_cell_phone_and_an_email_and_nothing_else_it_holds() {
+    let record = json!({"position":"Driver","birthdate":"1990-01-01",
+        "primary_phone":"555-010-0001","primary_phone_type":"1",
+        "secondary_phone":" 555-010-0002 ","secondary_phone_type":2,
+        "personal_email":"avery@example.invalid","work_email":"work@example.invalid"});
+    assert_eq!(
+        contact("A0B1", &record),
+        json!({"employeeCode":"A0B1","phone":"555-010-0002","email":"avery@example.invalid"})
+    );
+    // A number that isn't a cell phone's is nobody's to be reached on, and an address Paycom
+    // left out falls to the one they work by.
+    let mut home = record.clone();
+    home["secondary_phone_type"] = json!("1");
+    home["personal_email"] = json!(null);
+    assert_eq!(
+        contact("A0B1", &home),
+        json!({"employeeCode":"A0B1","phone":"","email":"work@example.invalid"})
+    );
+    // Nor is text no number or address can be, which would otherwise fail the collection.
+    let mut unusable = record.clone();
+    unusable["primary_phone"] = json!("5".repeat(65));
+    unusable["primary_phone_type"] = json!("2");
+    unusable["personal_email"] = json!("avery@");
+    assert_eq!(
+        contact("A0B1", &unusable),
+        json!({"employeeCode":"A0B1","phone":"555-010-0002","email":"work@example.invalid"})
+    );
 }
 
 #[test]
