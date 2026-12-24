@@ -23,8 +23,9 @@ use rusqlite::params;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-/// Marks a DSP's database as holding its people: set when it is made, and once theirs move
-/// into it.
+/// Marks a DSP's database as holding its people: `own`, set when it is made, or `moved`, on one
+/// whose people the platform's directory held before v0.0.29. A restore refuses a backup
+/// where an active or disabled DSP has none.
 pub(crate) const DIRECTORY: &str = "accounts.directory";
 const INSERT_DSP: &str = "INSERT INTO dsps(id,name,environment,status,timezone,permanent,created_at,\
     custom_id) VALUES (?,?,?,'provisioning',?,?,?,?)";
@@ -310,7 +311,7 @@ impl Store {
             409,
         )?;
         let result = (|| {
-            // Its directory begins with its default roles, and nobody else's to bring in.
+            // Its directory begins with its default roles.
             let people = self.initialize_dsp(id)?;
             super::roles::seed(&people, id)?;
             people.set(DIRECTORY, &json!("own"))?;

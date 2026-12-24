@@ -44,9 +44,8 @@ fn upgrade_dsps(store: &Store) -> Result<()> {
 }
 
 fn upgrade_directories(store: &Store) -> Result<()> {
-    // Move people once, then repair legacy memberships and retire permissions in each directory.
+    // Repair legacy memberships and retire permissions in each directory.
     for id in store.kept_dsps()? {
-        store.move_people(&id)?;
         let people = store.dsp(&id)?;
         roles::backfill_directory(&people, &id)?;
         retirement::roles(&people)?;

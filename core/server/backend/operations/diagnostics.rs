@@ -21,50 +21,6 @@ pub(super) fn table_exists(connection: &rusqlite::Connection, name: &str) -> Res
     )? > 0)
 }
 
-/// What starting this release moves into each DSP's own directory, read beside a running
-/// server without changing anything: per DSP, whether it already holds its people and what
-/// moving them copies.
-pub fn directories(config: &Config) -> Result<Value> {
-    let read_only = |path: &Path| -> Result<db::Db> {
-        ensure(path.is_file(), "platform_not_initialized", 404)?;
-        db::private_file(path, false)?;
-        Ok(db::Db(db::read_only(path)?))
-    };
-    let platform = read_only(&config.platform().join("accounts.sqlite"))?;
-    let mut dsps = Vec::new();
-    // Every column, as a release before short codes has no `code` yet.
-    for row in platform.all(
-        "SELECT * FROM dsps WHERE environment=? ORDER BY name",
-        [config.environment],
-    )? {
-        let id = s(&row, "id");
-        let database = config
-            .root
-            .join("dsps")
-            .join(id)
-            .join("data/dispatch.sqlite");
-        let held = match read_only(&database) {
-            Ok(dsp) if table_exists(&dsp.0, "settings")? => dsp
-                .setting(crate::tenancy::dsps::DIRECTORY, Value::Null)?
-                .as_str()
-                .map(str::to_owned),
-            _ => None,
-        };
-        dsps.push(json!({
-            "id": id,
-            "name": row["name"],
-            "code": row["code"],
-            "status": row["status"],
-            "directory": held,
-            "moves": if held.is_none() {
-                json!(crate::accounts::directories::people(&platform, id)?)
-            } else {
-                Value::Null
-            },
-        }));
-    }
-    Ok(json!({"environment": config.environment.as_str(), "dsps": dsps}))
-}
 /// Read-only CLI inspection is safe while the serving process owns the write lock.
 pub fn status(config: &Config) -> Result<Value> {
     let path = config.platform().join("accounts.sqlite");

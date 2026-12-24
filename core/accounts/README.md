@@ -23,11 +23,11 @@ match the platform's. The platform's directory keeps its owners' alone. So one a
 an account in several DSPs, each with its own password, and changing one never touches another.
 `Store::directory` opens the one an account lives in, and an `Auth`'s `scope` names its DSP.
 An invitation's token says nothing of its DSP, so the platform keeps which DSP each is for in
-`invitation_routes`. A DSP set up before its people were its own has them copied in once, at
-startup (`directories.rs`), where `dispatch-backend directories` reports, read-only, what that
-copies; the platform's copy stays where it was. A change written to a DSP's directory and the
-platform's, such as one and its audit event, runs in `Store::across`, so the two commit
-together.
+`invitation_routes`. It also still holds rows of the people of each DSP set up before v0.0.29,
+which nobody signs in with and which go as the DSP is deleted (`directories.rs`);
+[storage kept for a rollback](../../ops/rollback-storage.md) lists them, with the oldest backup
+a restore takes. A change written to a DSP's directory and the platform's, such as one and its
+audit event, runs in `Store::across`, so the two commit together.
 
 A session belongs to the address it was made at, as its cookie does, and is kept in that
 address's directory: a platform owner signs in at the admin's alone, where every DSP is theirs
