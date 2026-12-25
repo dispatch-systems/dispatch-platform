@@ -36,7 +36,8 @@ pub enum SessionLifetime {
 impl SessionLifetime {
     pub fn seconds(self) -> i64 {
         match self {
-            Self::Standard => 8 * 60 * 60,
+            // A whole working day, so nobody is signed out in the middle of one.
+            Self::Standard => 14 * 60 * 60,
             Self::Remembered => 14 * 24 * 60 * 60,
         }
     }
