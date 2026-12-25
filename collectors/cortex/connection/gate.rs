@@ -6,8 +6,9 @@
 //! A gate admits a few requests at once, in the order they came, so a reader with many to ask
 //! for leaves room for one with few. A request Cortex throttles (HTTP 429) starts a
 //! cooldown for every reader of the account and narrows what is admitted next, down to one
-//! at a time; reads that then meet no throttle widen it again, a step at a time. The gates
-//! live as long as the server, one for each company at each Cortex origin.
+//! at a time; reads that then meet no throttle widen it again, a step at a time. Each step also
+//! spaces the account's live reads further apart (`Gate::pace`). The gates live as long as the
+//! server, one for each company at each Cortex origin.
 use super::{CAPTCHA, captcha};
 use crate as cortex;
 use dispatch_core::{
@@ -39,14 +40,21 @@ use tokio::{
 /// Requests admitted at once: four, the widest Cortex was seen to answer without throttling
 /// since it began to, then fewer after each cooldown.
 const WIDTHS: [usize; 3] = [4, 2, 1];
+/// How far apart live reads are at least, at each of `WIDTHS`: as often as their DSP chose at the
+/// widest.
+const PACES: [Duration; WIDTHS.len()] = [
+    Duration::ZERO,
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+];
 /// How long a throttle that names no delay leaves the account alone.
 pub(crate) const PAUSE: Duration = Duration::from_secs(10);
 /// Reads in a row that meet no throttle before a narrowed gate widens a step.
 const CLEAN_READS: usize = 3;
 /// Times a turn's request is asked for at most, so one Cortex throttles with no delay ends.
 const ROUNDS: usize = 12;
-/// What a read spends waiting on throttling at most, well inside the shortest interval between
-/// live reads: a longer cooldown fails promptly and stays with the gate for a later attempt.
+/// What a read spends waiting on throttling at most: a longer cooldown fails it promptly and stays
+/// with the gate for a later attempt.
 const BUDGET: Duration = Duration::from_secs(120);
 /// A throttle's delay, bounded before it is added to an instant.
 const MAX_COOLDOWN: Duration = Duration::from_secs(24 * 60 * 60);
@@ -107,6 +115,13 @@ impl Gate {
     /// Whether it admits fewer at once than it starts at.
     pub(crate) fn narrowed(&self) -> bool {
         self.state().narrowed > 0
+    }
+    /// How far apart the account's live reads are to be for now: a cooldown yet to be waited out
+    /// spaces them as the narrower gate it leaves will.
+    pub(crate) fn pace(&self) -> Duration {
+        let state = self.state();
+        let narrowed = state.narrowed + usize::from(state.until.is_some());
+        PACES[narrowed.min(PACES.len() - 1)]
     }
     /// A place among the requests admitted, once those that came before have theirs and one is
     /// free at the width it has then.

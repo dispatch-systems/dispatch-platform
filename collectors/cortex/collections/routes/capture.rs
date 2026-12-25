@@ -1,13 +1,19 @@
 //! What is read of a day's routes on Cortex, each kept as Amazon sent it: its two lists, the
 //! itineraries page's and the newer routes page's, which a live read keeps alone, and every
 //! itinerary they name, which a collection keeps with them.
-use crate::discovery::{CollectionRequest, Discovery, Scope};
+use crate::{
+    connection::{application, gate},
+    discovery::{CollectionRequest, Discovery, Scope},
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use dispatch_core::{Error, Result, db::now, ensure, text_enum};
+use dispatch_core::{Error, Result, db::now, ensure, foundation::config::Config, text_enum};
 use flate2::{read::GzDecoder, write::GzEncoder};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::io::{Read, Write};
+use std::{
+    io::{Read, Write},
+    time::Duration,
+};
 
 pub const JOB_KIND: &str = "cortex.routes.collect";
 /// Itineraries a day may list, well above any station seen.
@@ -97,6 +103,15 @@ impl Request {
             dsp_name: self.dsp_name.clone(),
             dsp_abbreviation: self.dsp_abbreviation.clone(),
         }
+    }
+    /// How far apart live reads of its day are to be for now, in a server with `config`, as Cortex
+    /// throttles its account (`Gate::pace`): as near as asked until its provider is known.
+    pub fn pace(&self, config: &Config) -> Duration {
+        let (origin, _) = application(config.fixture_url.as_deref());
+        let provider = self.provider.as_deref();
+        provider.map_or(Duration::ZERO, |provider| {
+            gate::of(&origin, provider).pace()
+        })
     }
     /// What the driver resolves the scope from: the scope itself when known.
     pub fn scope_request(&self) -> CollectionRequest {
