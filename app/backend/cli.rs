@@ -1,5 +1,5 @@
 use dispatch_core::{
-    Changes, Error, Result, State,
+    Changes, Code, Error, Result, State,
     accounts::browser::{self, Access},
     backups::{
         self, Vault,
@@ -173,7 +173,7 @@ async fn stored(args: &[String]) -> Result<()> {
         (["list"], Some(store)) => restore::list(&Vault::new(store)?).await,
         (["restore", id], Some(store)) => match Lock::acquire(&config.root) {
             Ok(_lock) => restore::restore(&config, &Vault::new(store)?, id).await,
-            Err(error) if error.code == "stop_services_before_operation" => Err(Refusal(
+            Err(error) if error.is(Code::StopServicesBeforeOperation) => Err(Refusal(
                 "Stop the server first, then run this again.".into(),
             )),
             Err(error) => Err(error.into()),

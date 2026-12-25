@@ -82,7 +82,7 @@ For the machine:
    ```
 
 A refusal says what's in the way and what to do, and leaves everything as it was. If the bucket
-doesn't answer part way, run the same command again.
+doesn't answer part way, or the machine stops, run the same command again.
 
 To put back a DSP whose folder is still there, move `dsps/<id>` out of `dsps` first, and keep it.
 Pictures that came since the backup stay in the pictures' bucket for 30 days, though the restored

@@ -85,13 +85,16 @@ An operator restores a backup on the server while it's stopped, from the bucket 
 alone: `dispatch-backend backups list` says what the bucket holds, and `backups restore <id>` puts
 one back (`backend/restore.rs`; [the steps](../../ops/restoring-a-backup.md)). Dispatch's own data
 goes into a root that has none, a DSP into a platform where it has no folder. What's there already
-is never written over or deleted: the restore names what's in the way and stops.
+is never written over or deleted: the restore names what's in the way and stops, as it does where
+the platform's database or its key is missing.
 
 Everything is put together in `.restoring`, in the server's root: each file opened with the key and
 held to its size and hash, each database checked by SQLite and migrated as a server starting
-would. Only once all is there does it move into place, in one step. A backup a newer release took
-is refused. An entry of the listing that doesn't open is counted and passed over. Who was signed in
-is signed out, and work that was waiting is cancelled.
+would. Only once all is there does it move into place, in one step. A DSP's row comes right after
+its folder, and until it has the DSP is as one whose setup failed, which no server uses, so a restore
+cut short there is run again. A backup a newer release took is refused. An entry of the listing that
+doesn't open is counted and passed over. Who was signed in is signed out, and work that was waiting
+is cancelled.
 
 - **Dispatch's own data** comes back with its key. Its DSPs' folders aren't in it, so each waits as
   one whose setup failed until its own backup is restored. The backups the bucket holds that its
@@ -99,8 +102,9 @@ is signed out, and work that was waiting is cancelled.
   have. One whose description is missing or damaged is named and left out, and a bucket that
   doesn't answer stops the restore, to be run again.
 - **A DSP** comes back with its row, its features and what they keep platform-wide
-  (`deleting.restored`). On a platform with another key, its people's authenticator apps are sealed
-  again with that one. What only the platform's data kept of a DSP that was deleted, as its backup
+  (`deleting.restored`). What another DSP has taken since stays that DSP's: the restored one forgets
+  a Slack workspace, and a person's code stops the restore. On a platform with another key, its
+  people's authenticator apps are sealed again with that one. What only the platform's data kept of a DSP that was deleted, as its backup
   schedule and its log, doesn't come back with it; Slack has to be connected again; and its
   pictures, deleted with it, come back only from a backup that holds them, which the first rule's
   don't.

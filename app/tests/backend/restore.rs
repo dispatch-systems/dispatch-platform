@@ -16,7 +16,10 @@ use dispatch_core::{
 use dispatch_paycom::PROVIDER as PAYCOM;
 use rusqlite::params;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::Path, pin::pin, sync::Arc};
+use std::{
+    collections::BTreeMap, fs::Permissions, os::unix::fs::PermissionsExt, path::Path, pin::pin,
+    sync::Arc,
+};
 
 /// A server whose backups go to a stand-in bucket, and Northline Logistics on it: Paycom's login
 /// saved, and its member's authenticator app.
@@ -279,4 +282,76 @@ async fn a_restore_refuses_what_it_cant_put_back_whole_and_leaves_whats_there() 
     drop(db);
     refused(&other, &newer, "newer release").await;
     refused(&other, &changed, "isn't what was backed up").await;
+    // A platform without its key, which isn't given another.
+    std::fs::remove_file(other.root.join("data/platform/platform.key")).unwrap();
+    refused(&other, &changed, "platform.key").await;
+}
+
+#[tokio::test]
+async fn a_dsp_comes_back_under_its_row_whole_or_not_at_all() {
+    let server = Server::start().await;
+    let config = server.state.config.clone();
+    let dsps = config.root.join("dsps");
+    let north = server.north.clone();
+    server
+        .sql(move |db| {
+            let sql = "INSERT INTO slack_workspaces(team_id,name,status,scopes,bot_user_id,app_id,\
+                 connected_at) VALUES ('T0NORTH','Northline','connected','','U0BOT','A0APP','')";
+            db.dsp(&north).unwrap().exec(sql, []).unwrap()
+        })
+        .await;
+    let backup = server.taken(&server.north, &[]).await;
+    // Since then another DSP has its workspace and its people's codes, and work waits for it.
+    let north = server.north.clone();
+    server
+        .sql(move |db| {
+            let sql = "INSERT INTO slack_teams VALUES ('T0NORTH','dsp_other','')";
+            db.platform.exec(sql, []).unwrap();
+            let sql = "UPDATE driver_codes SET dsp_id='dsp_other' WHERE dsp_id=?";
+            db.platform.exec(sql, [&north]).unwrap();
+            db.insert_job(&north, None, "waiting", "paycom.collect", 1, &json!({}))
+                .unwrap()
+        })
+        .await;
+    std::fs::rename(dsps.join(&server.north), config.root.join("aside")).unwrap();
+    // The DSP's status and its job's.
+    let stands = async || {
+        let north = server.north.clone();
+        let dsp = "SELECT status FROM dsps WHERE id=?";
+        let job = "SELECT status FROM jobs WHERE dsp_id=? AND idempotency_key='waiting'";
+        server
+            .sql(move |db| {
+                [(&db.platform, dsp), (&db.jobs, job)].map(|(db, sql)| {
+                    let (status,): (String,) = db.one_as(sql, [&north]).unwrap().unwrap();
+                    status
+                })
+            })
+            .await
+    };
+
+    // A code is one person's alone, so it stops, with everything as it was.
+    let refusal = server.restored(&config, &backup).await.unwrap_err();
+    assert!(refusal.contains("driver code taken"), "{refusal}");
+    assert_eq!(stands().await, ["active", "queued"]);
+    assert!(!dsps.join(&server.north).exists());
+    // Cut short as its folder moves, by the disk, the DSP is one no server uses meanwhile.
+    let mode = |mode| std::fs::set_permissions(&dsps, Permissions::from_mode(mode)).unwrap();
+    mode(0o300);
+    server.restored(&config, &backup).await.unwrap_err();
+    mode(0o700);
+    assert_eq!(stands().await, ["failed", "queued"]);
+
+    server
+        .sql(|db| {
+            let sql = "DELETE FROM driver_codes WHERE dsp_id='dsp_other'";
+            db.platform.exec(sql, []).unwrap()
+        })
+        .await;
+    server.restored(&config, &backup).await.unwrap();
+    assert_eq!(stands().await, ["active", "cancelled"]);
+    // The workspace stays the other's, so the DSP forgets it.
+    let db = Store::open(config, server.state.key.clone()).unwrap();
+    let north = db.dsp(&server.north).unwrap();
+    let kept = north.count("SELECT count(*) FROM slack_workspaces", []);
+    assert_eq!(kept.unwrap(), 0);
 }

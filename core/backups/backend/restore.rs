@@ -4,7 +4,8 @@
 //! for the operator to move aside. Everything is put together in a folder beside (`STAGING`),
 //! each file opened and checked against the backup's description and each database checked and
 //! brought up to this release as a server starting would, and only then moved into place in one
-//! step, so a restore cut short leaves only that folder, which the next one clears.
+//! step, so a restore cut short leaves only that folder, which the next one clears. A DSP's row
+//! comes right after its folder: cut short between, no server uses either until it's run again.
 //!
 //! Who was signed in is signed out, as after any restore (`server::operations::restore`). A DSP
 //! comes back with its row, its features and its people as its backup has them; on a platform
@@ -17,7 +18,7 @@ use super::{
     seal, take,
 };
 use crate::{
-    Error, Result,
+    Code, Error, Result,
     accounts::reseal_authenticators,
     collection::registry::Provider,
     db::{self, Db, Kind, Store, migrations, n, s},
@@ -33,7 +34,6 @@ use futures_util::{StreamExt, TryStreamExt, stream};
 use rusqlite::{params_from_iter, types::Value as Sql};
 use serde_json::Value;
 use std::{
-    cell::Cell,
     collections::{BTreeMap, HashSet},
     fs::{self, File, OpenOptions},
     io::Write,
@@ -54,39 +54,45 @@ impl std::fmt::Display for Refusal {
         f.write_str(&self.0)
     }
 }
+/// What an operator can do something about, by its error's code.
+const TOLD: [(Code, &str); 5] = [
+    (
+        Code::ObjectStoreUnavailable,
+        "The bucket didn't answer or refused its token. Check the BACKUPS_R2_ settings and this \
+         machine's connection, then run this again.",
+    ),
+    (
+        Code::InvalidBackup,
+        "Part of the backup doesn't open or isn't what was backed up. Check that BACKUPS_KEY is \
+         the key it was taken with. If it is, restore another backup.",
+    ),
+    (
+        Code::BackupIncomplete,
+        "Part of the backup isn't in the bucket. Restore another backup.",
+    ),
+    (
+        Code::BackupNotFound,
+        "The bucket has no backup with that ID. `dispatch-backend backups list` shows those it \
+         has.",
+    ),
+    (
+        Code::PrivateStoragePermissionsRequired,
+        "The server's folder can be opened by others. Make it this user's alone, with `chmod 700` \
+         and its path, then run this again.",
+    ),
+];
 impl From<Error> for Refusal {
     fn from(error: Error) -> Self {
-        Self(match error.code.as_str() {
-            "object_store_unavailable" => {
-                "The bucket didn't answer or refused its token. Check the BACKUPS_R2_ settings and \
-                 this machine's connection, then run this again."
-                    .into()
-            }
-            "invalid_backup" => {
-                "Part of the backup doesn't open or isn't what was backed up. Check that \
-                 BACKUPS_KEY is the key it was taken with. If it is, restore another backup."
-                    .into()
-            }
-            "backup_incomplete" => {
-                "Part of the backup isn't in the bucket. Restore another backup.".into()
-            }
-            "backup_not_found" => {
-                "The bucket has no backup with that ID. `dispatch-backend backups list` shows those \
-                 it has."
-                    .into()
-            }
-            "private_storage_permissions_required" => {
-                "The server's folder can be opened by others. Make it this user's alone, with \
-                 `chmod 700` and its path, then run this again."
-                    .into()
-            }
-            code => {
-                let cause = std::error::Error::source(&error)
-                    .map(|cause| format!(" ({cause})"))
-                    .unwrap_or_default();
-                format!("It stopped at {}{cause}.", code.replace('_', " "))
-            }
-        })
+        if let Some((_, told)) = TOLD.iter().find(|(code, _)| error.is(*code)) {
+            return Self((*told).into());
+        }
+        let cause = std::error::Error::source(&error)
+            .map(|cause| format!(" ({cause})"))
+            .unwrap_or_default();
+        Self(format!(
+            "It stopped at {}{cause}.",
+            error.code.replace('_', " ")
+        ))
     }
 }
 fn refuse<T>(why: impl Into<String>) -> Restored<T> {
@@ -198,7 +204,7 @@ pub async fn restore(config: &Config, vault: &Vault, id: &str) -> Restored<()> {
 async fn source_of(config: &Config, vault: &Vault, id: &str) -> Result<String> {
     let unlisted = match listing::one(vault, id).await {
         Ok(listed) => return Ok(listed.dsp),
-        Err(error) if error.code == "backup_not_found" => error,
+        Err(error) if error.is(Code::BackupNotFound) => error,
         Err(error) => return Err(error),
     };
     let accounts = config.root.join(contents::PLATFORM_DATABASE);
@@ -302,9 +308,7 @@ impl Restoring<'_> {
         while let Some((listed, described)) = described.next().await {
             match described {
                 Ok(mut described) => whole.push((listed, described["files"].take())),
-                Err(error)
-                    if matches!(error.code.as_str(), "invalid_backup" | "backup_incomplete") =>
-                {
+                Err(error) if error.is_any(&[Code::InvalidBackup, Code::BackupIncomplete]) => {
                     broken.push(listed);
                 }
                 Err(error) => return Err(error),
@@ -315,10 +319,16 @@ impl Restoring<'_> {
 
     async fn dsp(&self, dsp: &str) -> Restored<()> {
         let config = self.config;
-        if !config.root.join(contents::PLATFORM_DATABASE).is_file() {
+        // Its key too: opening a platform without one makes it a new one.
+        let platform = Source::of(config, PLATFORM)?;
+        let missing = platform
+            .always()
+            .iter()
+            .find(|file| !config.root.join(file).is_file());
+        if let Some(missing) = missing {
             return refuse(format!(
-                "There's no platform in {} to restore a DSP into. Restore Dispatch's own data \
-                 first.",
+                "There's no platform in {} to restore a DSP into, as it has no {missing}. Restore \
+                 Dispatch's own data first.",
                 config.root.display()
             ));
         }
@@ -503,7 +513,16 @@ fn placed(
             .all("SELECT * FROM dsp_features WHERE dsp_id=?", [dsp])?;
         Ok::<_, Error>((row, features))
     })?;
-    let in_place = Cell::new(false);
+    // Its folder and its row can't come in one step. Until both are there the DSP is as one whose
+    // setup failed, which a server starting leaves alone: cut short, the restore is run again.
+    let had: Option<(String,)> = real
+        .platform
+        .one_as("SELECT status FROM dsps WHERE id=?", [dsp])?;
+    let set_status = |status: &str| {
+        real.platform
+            .exec("UPDATE dsps SET status=? WHERE id=?", [status, dsp])
+    };
+    set_status("failed")?;
     let brought = real.platform.transaction(|| {
         // Past what any page open on it has seen, so each reads it anew.
         let seen: Option<(i64,)> = real
@@ -519,7 +538,6 @@ fn placed(
         }
         db::private_dir(&config.root.join("dsps"))?;
         moved(staged, folder)?;
-        in_place.set(true);
         let owner = real.feature_owner(dsp)?;
         for restored in registry()
             .features
@@ -529,10 +547,16 @@ fn placed(
         {
             restored(&real, dsp)?;
         }
-        Ok(())
+        // Last, as its jobs are in a database of their own: what waited was for the DSP as it was.
+        real.cancel_dsp(dsp)
     });
-    if brought.is_err() && in_place.get() {
-        moved(folder, staged)?;
+    if brought.is_err() {
+        if folder.try_exists().map_err(Error::from)? {
+            moved(folder, staged)?;
+        }
+        if let Some((status,)) = had {
+            set_status(&status)?;
+        }
     }
     Ok(brought?)
 }

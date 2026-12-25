@@ -4,7 +4,7 @@
 //! says which there are. An entry is kept last as a backup is taken and let go of first as it
 //! expires, so each listed is whole.
 use super::{PLATFORM, Vault, blocking, seal, take};
-use crate::{Error, Result};
+use crate::{Code, Error, Result};
 use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -82,9 +82,9 @@ pub async fn all(vault: &Vault) -> Result<Listing> {
     while let Some(entry) = entries.next().await {
         match entry {
             Ok(listed) => backups.push(listed),
-            Err(error) if error.code == "invalid_backup" => unread += 1,
+            Err(error) if error.is(Code::InvalidBackup) => unread += 1,
             // Expired, and let go of by a running server since it was listed.
-            Err(error) if error.code == "backup_not_found" => {}
+            Err(error) if error.is(Code::BackupNotFound) => {}
             Err(error) => return Err(error),
         }
     }

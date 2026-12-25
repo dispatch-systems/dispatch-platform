@@ -3,6 +3,7 @@
 use dispatch_core::{
     Error, Result,
     db::{Db, Store},
+    ensure,
     foundation::crypto,
 };
 use rusqlite::params;
@@ -32,16 +33,20 @@ pub(crate) fn forget_dsp(store: &Store, dsp: &str) -> Result<()> {
     Ok(())
 }
 
-/// Lists the codes of a restored DSP's people again, so none is drawn for anyone else.
+/// Lists the codes of a restored DSP's people again, so none is drawn for anyone else. One drawn
+/// for another DSP's person since stops the restore, as a code never leads to two people.
 pub(crate) fn restored(store: &Store, dsp: &str) -> Result<()> {
     let people: Vec<(String, String)> = store
         .dsp(dsp)?
         .query_as("SELECT code,created_at FROM people", [])?;
     for (code, created_at) in people {
-        store.platform.exec(
-            "INSERT OR IGNORE INTO driver_codes(code,dsp_id,created_at) VALUES (?,?,?)",
+        let listed = store.platform.exec(
+            "INSERT INTO driver_codes(code,dsp_id,created_at) VALUES (?,?,?) \
+             ON CONFLICT(code) DO UPDATE SET created_at=excluded.created_at \
+             WHERE driver_codes.dsp_id=excluded.dsp_id",
             params![code, dsp, created_at],
         )?;
+        ensure(listed > 0, "driver_code_taken", 409)?;
     }
     Ok(())
 }
