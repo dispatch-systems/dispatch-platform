@@ -7,8 +7,8 @@ use super::{
     wire,
     work_phones::digits,
 };
-use dispatch_core::{Error, Result, ensure};
-use dispatch_cortex::routes::{Capture, ItineraryCapture, MAX_BODY};
+use dispatch_core::{Error, Result};
+use dispatch_cortex::routes::{Capture, ItineraryCapture};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -106,11 +106,6 @@ impl Shaper {
     /// what shaping reads of them (`wire`), without a tree; that reading lives only while this
     /// runs.
     pub fn shape(&self, captured: &ItineraryCapture) -> Result<PreparedItinerary> {
-        ensure(
-            captured.detail.bytes <= MAX_BODY,
-            "routes_source_too_large",
-            502,
-        )?;
         let invalid = || Error::new("routes_capture_invalid", 502);
         // Its text lives only while its rows are read from it.
         let response = wire::read(&captured.detail.text()?).map_err(|_| invalid())?;

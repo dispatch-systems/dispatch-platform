@@ -139,8 +139,8 @@ pub struct RouteUnknownStop {
     pub exit_longitude: Option<f64>,
 }
 /// One driver's itinerary in full: its stops with their tasks, its breaks, the places it
-/// dwelt that were not stops, and the tasks removed from it. Its stops and removed tasks are
-/// kept 90 days, and null after.
+/// dwelt that were not stops, and the tasks removed from it. Its stops and removed tasks are null
+/// on a day without its stored responses.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/routes/api/generated/"))]

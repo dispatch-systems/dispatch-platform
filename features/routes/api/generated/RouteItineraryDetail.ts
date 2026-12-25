@@ -8,7 +8,7 @@ import type { RouteUnknownStop } from "./RouteUnknownStop";
 
 /**
  * One driver's itinerary in full: its stops with their tasks, its breaks, the places it
- * dwelt that were not stops, and the tasks removed from it. Its stops and removed tasks are
- * kept 90 days, and null after.
+ * dwelt that were not stops, and the tasks removed from it. Its stops and removed tasks are null
+ * on a day without its stored responses.
  */
 export type RouteItineraryDetail = { publication: RoutePublication, itinerary: RouteItinerary, stops: Array<RouteStop> | null, breaks: Array<RouteBreak>, unknownStops: Array<RouteUnknownStop>, inactiveTasks: Array<RouteTask> | null, };

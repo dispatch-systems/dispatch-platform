@@ -69,8 +69,8 @@ pub(super) fn route_day(store: &Store, id: &str, day: &str) -> Result<Option<Rou
 }
 
 /// One driver's itinerary for a day: its breaks and unknown stops as the day's rows hold them, and
-/// its stops with their tasks and locations, and the tasks removed from it, as its response does,
-/// while the day has it.
+/// its stops with their tasks and locations, and the tasks removed from it, as its response does, on
+/// a day that has them.
 pub(super) fn route_itinerary(
     store: &Store,
     id: &str,
@@ -141,8 +141,8 @@ pub(super) fn route_itinerary(
     }))
 }
 
-/// An itinerary of a publication shaped from its response, or none once the day's are let go. Its
-/// stops and tasks take nothing from the day's lists, so those aren't read.
+/// An itinerary of a publication shaped from its response, or none on a day without them. Its stops
+/// and tasks take nothing from the day's lists, so those aren't read.
 fn stored(
     db: &Db,
     publication: &str,

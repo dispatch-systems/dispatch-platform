@@ -3,8 +3,8 @@ use crate::collections::routes::{
     protocol::{CaptureBudget, ITINERARY, owned_by},
 };
 use crate::routes::{
-    Capture, Collection, Compressed, Encoding, MAX_CAPTURE_BYTES, MAX_ITINERARIES, Mode, Request,
-    capture::add_capture_bytes, fixture,
+    Capture, Collection, Compressed, Encoding, MAX_BODY, MAX_CAPTURE_BYTES, MAX_ITINERARIES, Mode,
+    Request, capture::add_capture_bytes, fixture,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::json;
@@ -24,13 +24,18 @@ fn a_response_reads_as_its_text_however_it_is_compressed_and_only_whole() {
     let text = r#"{"itineraryDetails":{"stops":[]}}"#;
     for held in [Compressed::of_text(text).unwrap(), zstd(text)] {
         assert_eq!(held.text().unwrap(), text);
-        // One that isn't as long as it says isn't the response that was stored.
-        for bytes in [text.len() - 1, text.len() + 1] {
+        // One that isn't as long as it says isn't the response that was stored, and one longer
+        // than a response may be isn't read at all.
+        for (bytes, refused) in [
+            (text.len() - 1, "routes_capture_invalid"),
+            (text.len() + 1, "routes_capture_invalid"),
+            (MAX_BODY + 1, "routes_source_too_large"),
+        ] {
             let wrong = Compressed {
                 bytes,
                 ..held.clone()
             };
-            assert_eq!(wrong.text().unwrap_err().code, "routes_capture_invalid");
+            assert_eq!(wrong.text().unwrap_err().code, refused);
         }
         let spoiled = Compressed {
             body: vec![0],

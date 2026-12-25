@@ -1178,60 +1178,34 @@ async fn a_day_whose_responses_are_packed_as_zstd_reads_and_rebuilds_the_same() 
 }
 
 #[tokio::test]
-async fn a_days_responses_go_after_ninety_days_and_its_rows_stay() {
+async fn a_day_without_its_responses_reads_from_its_rows_and_is_left_as_it_is() {
     install();
     let (_root, db, id) = ready();
     let state = State::new(db.config.clone()).unwrap();
-    let actor = common::a_user(&db);
-    let today = today(&db, &id);
-    let day = |back: i64| (today - back.days()).to_string();
-    for back in [92, 91, 90] {
-        let capture = routes::fixture(&request(&day(back), Mode::Final)).unwrap();
-        publish(&state, &db, &id, &day(back), &day(back), &capture).await;
+    let (without, with) = ("2026-09-24", "2026-09-25");
+    for day in [without, with] {
+        let capture = routes::fixture(&request(day, Mode::Final)).unwrap();
+        publish(&state, &db, &id, day, day, &capture).await;
     }
-    // Older than them all, one whose job is still saving it.
-    let jobs = db.enqueue_routes(&id, None, "saving", Some(&day(93)), Mode::Final, 1);
-    let capture = routes::fixture(&request(&day(93), Mode::Final)).unwrap();
-    let staged = stage(&state, &db, &id, s(&jobs.unwrap()[0], "id"), capture).await;
-    staged.unwrap();
+    let view = |day: &str| (db.route_itinerary(&id, day, "itinerary-2").unwrap()).unwrap();
+    let whole = view(without);
+    // As the next release leaves a day once it's old.
+    let let_go = "DELETE FROM route_raw WHERE publication_id=?";
     let storage = db.routes_db(&id).unwrap();
-    let held = || {
-        [93, 92, 91, 90].map(|back| {
-            let of_day = "SELECT count(*) FROM route_raw r JOIN route_publications p \
-                ON p.id=r.publication_id WHERE p.day=?";
-            storage.count(of_day, [day(back)]).unwrap()
-        })
-    };
-    let view = |back: i64| {
-        let read = db.route_itinerary(&id, &day(back), "itinerary-2").unwrap();
-        read.unwrap()
-    };
-    let whole = view(91);
-    // Nothing goes while Routes is off.
-    db.set_feature(&id, "routes", false, &actor).unwrap();
-    db.expire_routes(&id).unwrap();
-    assert_eq!(held(), [4, 4, 4, 4]);
-    // On, a pass lets go of one day's, the oldest saved first, and never of one ninety days back,
-    // though the DSP keeps every day.
-    db.set_feature(&id, "routes", true, &actor).unwrap();
-    for left in [[4, 0, 4, 4], [4, 0, 0, 4], [4, 0, 0, 4]] {
-        assert_eq!(db.expire_routes(&id).unwrap(), 0);
-        assert_eq!(held(), left);
-    }
-    // The day reads as it did but for its stops and removed packages, which only they had.
-    let without = RouteItineraryDetail {
+    storage.exec(let_go, [&whole.publication.id]).unwrap();
+    // It reads as it did but for its stops and removed packages, which only they had.
+    let kept = RouteItineraryDetail {
         stops: None,
         inactive_tasks: None,
         ..whole
     };
-    assert_eq!(view(91), without);
-    assert_eq!(db.route_days(&id).unwrap().days.len(), 3);
-    assert!(view(90).stops.is_some());
-    // A rebuild leaves it as it is.
+    assert_eq!(view(without), kept);
+    assert!(view(with).stops.is_some());
+    // A rebuild of every day passes it over.
     let rebuilt = db.reprocess_routes(&id, None).unwrap().publications;
-    let rebuilt: Vec<_> = rebuilt.iter().map(|each| each.day.clone()).collect();
-    assert_eq!(rebuilt, [day(90)]);
-    assert_eq!(view(91), without);
+    let rebuilt: Vec<_> = rebuilt.iter().map(|each| each.day.as_str()).collect();
+    assert_eq!(rebuilt, [with]);
+    assert_eq!(view(without), kept);
 }
 
 #[test]

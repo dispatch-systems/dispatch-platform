@@ -142,8 +142,9 @@ pub struct Compressed {
     pub bytes: usize,
 }
 impl Compressed {
-    /// `text`, compressed here.
+    /// `text`, compressed here, no longer than a response may be (`MAX_BODY`).
     pub fn of_text(text: &str) -> Result<Self> {
+        ensure(text.len() <= MAX_BODY, "routes_source_too_large", 502)?;
         let mut encoder = GzEncoder::new(Vec::new(), flate2::Compression::default());
         encoder.write_all(text.as_bytes())?;
         Ok(Self {
@@ -152,9 +153,10 @@ impl Compressed {
             bytes: text.len(),
         })
     }
-    /// Its text, no longer than it says it is. One that does not decompress fails as any stored
-    /// response that does not (`operation_failed`).
+    /// Its text, as long as it says it is, and no longer than a response may be (`MAX_BODY`). One
+    /// that does not decompress fails as any stored response that does not (`operation_failed`).
     pub fn text(&self) -> Result<String> {
+        ensure(self.bytes <= MAX_BODY, "routes_source_too_large", 502)?;
         let (body, most) = (&*self.body, self.bytes as u64 + 1);
         let mut text = Vec::new();
         match self.encoding {

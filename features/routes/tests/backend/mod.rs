@@ -1,6 +1,7 @@
 use crate::backend::{
     RoutesStore,
     maintenance::sweep_routes_step,
+    responses,
     scope::{day_allowed, default_day},
     shaping::{Shaper, stamp},
     stage,
@@ -14,7 +15,7 @@ use dispatch_core::{
 };
 use dispatch_cortex::{
     discovery::CollectionRequest,
-    routes::{Capture, Collection, Compressed, ItineraryCapture, Mode, Request, fixture},
+    routes::{Capture, Collection, Compressed, ItineraryCapture, MAX_BODY, Mode, Request, fixture},
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -240,6 +241,16 @@ fn the_fixture_is_a_valid_day_whose_rows_add_up() {
     assert_eq!((day.stops_total, day.stops_completed), (2, 2));
     assert_eq!(tasks[0].tracking_id.as_deref(), Some("TBA000000000001"));
     assert!(day.first_stop_at.unwrap() <= day.last_stop_at.unwrap());
+}
+#[test]
+fn a_list_too_large_to_read_back_is_refused() {
+    let mut capture = fixture(&request(Mode::Final)).unwrap();
+    assert!(responses::lists(&capture.lists).is_ok());
+    // Within the day's limit, and over what a read takes of one response.
+    capture.lists.route_summaries = json!([" ".repeat(MAX_BODY)]);
+    assert!(capture.validate_response_budget().is_ok());
+    let error = responses::lists(&capture.lists).err().unwrap();
+    assert_eq!(error.code, "routes_source_too_large");
 }
 #[test]
 fn stamps_take_seconds_and_milliseconds() {

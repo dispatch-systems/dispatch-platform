@@ -1,29 +1,22 @@
-//! Routes' upkeep: retiring route data past each DSP's retention window, letting go of the
-//! responses of the days that have kept them long enough, deleting what no reader sees any more,
-//! telling of the days whose route data changed that nothing told of, and extracting the work
-//! phones of saved days kept before Routes kept them.
-use super::{
-    COLLECTION, RoutesStore, responses,
-    scope::{retention_start, routes_today},
-    storage::ROW_TABLES,
-};
+//! Routes' upkeep: retiring route data past each DSP's retention window, deleting what no
+//! reader sees any more, telling of the days whose route data changed that nothing told of, and
+//! extracting the work phones of saved days kept before Routes kept them.
+use super::{COLLECTION, RoutesStore, scope::retention_start, storage::ROW_TABLES};
 use dispatch_core::{
     Error, Result, State,
-    db::{Db, Store},
+    db::Store,
     foundation::observability,
     manifest::{Maintenance, Upkeep},
 };
 use dispatch_cortex::routes::JOB_KIND;
-use jiff::civil::Date;
 use rusqlite::params;
 use serde_json::json;
 use std::{sync::Arc, time::Duration};
 
-/// Retires route data past each DSP's retention window and lets go of a day's responses once
-/// they're old enough (`responses::expire`), hourly, and deletes what no reader sees any more in
-/// small steps, so the platform lock is never held for long; tells of each day noted changed and
-/// not told of yet (`changed`); and extracts a few saved days' work phones from their stored
-/// responses (`phone_backfill`).
+/// Retires route data past each DSP's retention window, hourly, and deletes what no
+/// reader sees any more in small steps, so the platform lock is never held for long; tells of
+/// each day noted changed and not told of yet (`changed`); and extracts a few saved days' work
+/// phones from their stored responses (`phone_backfill`).
 pub const MAINTENANCE: Maintenance = Maintenance {
     every: Duration::from_secs(60 * 60),
     run: clean,
@@ -90,26 +83,19 @@ fn clean(state: Arc<State>, expire: bool) -> Upkeep {
     })
 }
 
-/// Retires the days a DSP's retention window has passed, if it has one, and lets go of the
-/// responses of a day old enough (`responses::expire`). Neither while the routes feature is off,
-/// so switching it off never deletes. Answers how many days were retired.
+/// Retires the days a DSP's retention window has passed: they become inactive, and
+/// `sweep_routes` deletes them in small steps. Addresses and drivers last seen before
+/// the window go with them. Nothing is retired while the routes feature is off, so switching
+/// it off never deletes. Answers how many days were retired.
 pub(super) fn expire_routes(store: &Store, id: &str) -> Result<usize> {
     if !store.feature_enabled(id, COLLECTION)? {
         return Ok(0);
     }
-    let db = store.routes_db(id)?;
-    let retired = match retention_start(store, id)? {
-        Some(start) => retire(store, &db, id, start)?,
-        None => 0,
+    let Some(start) = retention_start(store, id)? else {
+        return Ok(0);
     };
-    responses::expire(&db, routes_today(store, id)?)?;
-    Ok(retired)
-}
-
-/// Retires the days before `start`: they become inactive, and `sweep_routes` deletes them in
-/// small steps. Addresses and drivers last seen before it go with them. Answers how many.
-fn retire(store: &Store, db: &Db, id: &str, start: Date) -> Result<usize> {
     let start = start.to_string();
+    let db = store.routes_db(id)?;
     let retired = db.transaction(|| {
         let retired = db.exec(
             "UPDATE route_publications SET active=0 WHERE active=1 AND day<?",
