@@ -1,4 +1,10 @@
-import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
+import {
+  test,
+  expect,
+  login,
+  openDsp,
+  signIn,
+} from '../../../../core/shell/tests/support/fixtures.js';
 import type { Page } from '@playwright/test';
 
 async function newUniform(page: Page) {
@@ -225,6 +231,9 @@ test('browser Back keeps the dirty writeup until one Save or Discard decision', 
   await expect(page.getByRole('heading', { name: 'Conduct', exact: true })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'New writeup', exact: true })).toHaveCount(0);
+  // Discarded, it isn't there as another is begun.
+  await page.getByRole('button', { name: 'New writeup' }).click();
+  await expect(page.getByRole('combobox', { name: 'Driver', exact: true })).toHaveValue('');
 });
 
 test('a long writeup still prints on one letter page, its sections shrunk to fit their lines', async ({
@@ -425,4 +434,81 @@ test('the drivers list opens by name and sorts by the column clicked, until the 
     'ascending',
   );
   await expect.poll(async () => ordered(await names(), byName)).toBe(true);
+});
+
+test('a new writeup is back after a reload or signing in again, and gone once saved or a day old', async ({
+  page,
+  dispatch,
+}) => {
+  await page.clock.install();
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  // A sign-out that didn't go through leaves them signed in, and what they write is kept all the same.
+  await page.route('**/api/auth/logout', (route) => route.abort(), { times: 1 });
+  await page.locator('.account-menu summary').click();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await page.getByRole('link', { name: 'Conduct', exact: true }).click();
+  const name = await uniform(page);
+  await complete(page);
+  const correction = 'Check the uniform with dispatch before starting the route.';
+  await text(page, '3. Corrective action', correction);
+  const coached = page.getByRole('checkbox', { name: 'Last coached' });
+  await coached.check();
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  // Reloaded, it's as it was, down to the date still to fill.
+  const filled = page.waitForResponse(/\/api\/dsp\/conduct\/context\?/);
+  await page.reload();
+  await filled;
+  await expect(coached).toBeChecked();
+  await save.click();
+  await expect(page.getByRole('alert')).toHaveText('Fill in the blanks marked in yellow.');
+  await page
+    .getByRole('textbox', { name: /Prior discussion or warnings: date/ })
+    .fill('11/01/2026');
+
+  const endSession = async () => {
+    const { csrf } = await (await page.request.get('/api/session')).json();
+    const ended = await page.request.post('/api/auth/logout', {
+      data: {},
+      headers: { origin: dispatch.env.DISPATCH_ORIGIN!, 'x-csrf-token': csrf },
+    });
+    expect(ended.status()).toBe(200);
+  };
+  // The session ends on the server, and the page learns of it as it saves.
+  await endSession();
+  await save.click();
+  await signIn(page);
+
+  const driver = page.getByRole('combobox', { name: 'Driver', exact: true });
+  await expect(driver).toHaveValue(name);
+  await expect(page.getByRole('textbox', { name: '3. Corrective action' })).toHaveValue(correction);
+  await expect(page.getByRole('textbox', { name: '1. Statement of the problem' })).toHaveValue(
+    /a safety vest/,
+  );
+  await save.click();
+  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+  await expect(page.locator('.conduct-paper')).toContainText('DA was last coached on 11/01/2026.');
+
+  await page.getByRole('button', { name: 'Conduct', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Search drivers' }).fill(name);
+  await page.getByRole('combobox', { name: 'Category', exact: true }).selectOption('uniform');
+  await expect(page.locator('tbody tr').filter({ hasText: name })).toHaveCount(1);
+  await page.getByRole('button', { name: 'New writeup' }).click();
+  await expect(driver).toHaveValue('');
+  await expect(page.getByRole('textbox', { name: '3. Corrective action' })).toHaveValue('');
+
+  // Left at Sign in, the tab keeps another for a day.
+  await text(page, '3. Corrective action', correction);
+  await endSession();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
+  const kept = () =>
+    page.evaluate(
+      () =>
+        Object.keys(sessionStorage).filter((key) => key.startsWith('dispatch-unfinished:')).length,
+    );
+  expect(await kept()).toBe(1);
+  await page.clock.fastForward('24:00:00');
+  await expect.poll(kept).toBe(0);
 });

@@ -24,7 +24,12 @@ export function useUnsavedEdits({
   const answered = useRef(false);
   const leave: Leave = (then) => {
     if (busy) return;
-    if (!edits.dirty || (asksOnce && answered.current)) return then();
+    if (!edits.dirty) return then();
+    if (asksOnce && answered.current) {
+      // Written on after the answer, as where signing out then failed, they go as they did then.
+      edits.discard?.();
+      return then();
+    }
     ask(() => {
       answered.current = true;
       then();
