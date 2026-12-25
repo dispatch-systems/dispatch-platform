@@ -13,6 +13,7 @@ use dispatch_core::{
     Changes, Result, State,
     collection::readers,
     db,
+    foundation::clock,
     manifest::settings::Section,
     settings::{self, Saved},
     testing,
@@ -80,10 +81,9 @@ impl Server {
         );
         let (root, store, dsp) = testing::bootstrapped();
         let owner = testing::platform_owner(&store);
-        let hour = i32::from(dispatch_core::foundation::clock::local(&TimeZone::UTC, now()).hour());
+        let hour = i32::from(clock::local(&TimeZone::UTC, now()).hour());
         // Etc/GMT-N is N hours ahead of UTC: here it's eleven, and some minutes.
-        let zone =
-            dispatch_core::foundation::clock::zone(&format!("Etc/GMT{:+}", hour - 11)).unwrap();
+        let zone = clock::zone(&format!("Etc/GMT{:+}", hour - 11)).unwrap();
         testing::set_dsp(
             &store,
             &dsp,
@@ -157,7 +157,7 @@ impl Server {
     fn at(&self, minutes: i64) -> (String, Instant) {
         let now = now();
         let minute = now - now.rem_euclid(60_000) + minutes * 60_000;
-        let local = dispatch_core::foundation::clock::local(&self.zone, minute);
+        let local = clock::local(&self.zone, minute);
         let when = Instant::now() + Duration::from_millis((minute - now) as u64);
         (local.strftime("%H:%M").to_string(), when)
     }
@@ -270,13 +270,17 @@ impl Server {
         let minutes = ((at - self.since).as_millis() - 1) / 60_000;
         self.since + Duration::from_secs(minutes as u64 * 60)
     }
-    /// The DSP's reads as the server records them, in order.
+    /// The day the DSP's clocks show at `at`, whatever day is pinned.
+    fn day(&self, at: i64) -> Date {
+        clock::local(&self.zone, at).date()
+    }
+    /// The DSP's reads of today as the server records them, in order.
     async fn records(&self) -> Vec<testing::LiveRead> {
         let dsp = self.dsp.clone();
-        self.state
-            .read(move |db| testing::live_reads(db, &dsp))
-            .await
-            .unwrap()
+        let reads = self.state.read(move |db| testing::live_reads(db, &dsp));
+        let mut reads = reads.await.unwrap();
+        reads.retain(|read| self.day(read.at) == self.day(now()));
+        reads
     }
 }
 /// How the first driver's route progresses on `driven`.
@@ -301,7 +305,7 @@ fn instant(at: i64) -> Instant {
 
 /// Pins today, where the DSP is, as the day the readers read now: the day Routes reckons in.
 fn pin(server: &Server) -> Date {
-    let today = dispatch_core::foundation::clock::local(&server.zone, now()).date();
+    let today = server.day(now());
     testing::pin_today(Some(today));
     today
 }
@@ -364,7 +368,7 @@ async fn a_dsps_live_route_data_through_its_days() {
     assert_eq!(server.live_day().await, Some(second_day.to_string()));
     // Started again inside its window, it reads on with the day as it was, emptying nothing.
     server.kept_before().await;
-    let first = instant(server.records().await[6].at);
+    let first = instant(server.records().await[0].at);
     until(first + MINUTE).await;
     server.stop_readers().await;
     // Half a minute off the grid, so its plans each minute from then fall between its slots.
@@ -372,12 +376,12 @@ async fn a_dsps_live_route_data_through_its_days() {
     server.run_readers();
     until(first + EVERY + MINUTE).await;
     let reads = server.records().await;
-    assert_eq!(reads.len(), 6 + 2, "{reads:?}");
-    assert_eq!(reads[7].outcome, "kept");
+    assert_eq!(reads.len(), 2, "{reads:?}");
+    assert_eq!(reads[1].outcome, "kept");
     assert_eq!(server.live().await.as_deref(), Some(BEFORE));
     // Its stop has nothing collected, as the DSP chose, and live route data holds the day still.
     until(close + 6 * MINUTE).await;
-    assert_eq!(server.records().await.len(), 6 + 6);
+    assert_eq!(server.records().await.len(), 6);
     assert!(server.queued().await.is_empty());
     assert_eq!(server.live().await.as_deref(), Some(BEFORE));
     assert_eq!(server.live_day().await, Some(second_day.to_string()));
@@ -388,11 +392,11 @@ async fn a_dsps_live_route_data_through_its_days() {
     pin(&server);
     until(open + MINUTE).await;
     let reads = server.records().await;
-    assert_eq!(reads.len(), 12 + 1);
-    until(instant(reads[12].at) + MINUTE).await;
+    assert_eq!(reads.len(), 1);
+    until(instant(reads[0].at) + MINUTE).await;
     server.switch(false).await;
     until(close + 6 * MINUTE).await;
-    assert_eq!(server.records().await.len(), 12 + 1);
+    assert_eq!(server.records().await.len(), 1);
 
     // Nor once its Cortex connection is disabled inside the window: a read due before the next
     // minute's plan is refused, reading nothing, and none follows.
@@ -402,18 +406,18 @@ async fn a_dsps_live_route_data_through_its_days() {
     server.switch(true).await;
     until(open + MINUTE).await;
     let reads = server.records().await;
-    assert_eq!(reads.len(), 13 + 1);
-    let slot = instant(reads[13].at) + EVERY;
+    assert_eq!(reads.len(), 1);
+    let slot = instant(reads[0].at) + EVERY;
     until(server.plan_before(slot) + Duration::from_millis(1)).await;
     server.connected(false).await;
     until(slot + SECOND).await;
     let refused = server.records().await;
-    assert_eq!(refused.len(), 14 + 1);
-    assert_eq!(refused[14].code.as_deref(), Some("connection_required"));
+    assert_eq!(refused.len(), 2);
+    assert_eq!(refused[1].code.as_deref(), Some("connection_required"));
     // Its stop waits as well, and has the day collected once the connection is back.
     server.save(json!({"save_to_history":true})).await;
     until(close + 6 * MINUTE).await;
-    assert_eq!(server.records().await.len(), 14 + 1);
+    assert_eq!(server.records().await.len(), 2);
     assert!(server.queued().await.is_empty());
     server.connected(true).await;
     until(close + 8 * MINUTE).await;
@@ -426,7 +430,7 @@ async fn a_dsps_live_route_data_through_its_days() {
     until(open - MINUTE).await;
     let fifth_day = pin(&server);
     until(open + MINUTE).await;
-    let first = instant(server.records().await[15].at);
+    let first = instant(server.records().await[0].at);
     until(first + 5 * EVERY + SECOND).await;
     server.full(true).await;
     // Its stop is due as its window closes.
@@ -436,6 +440,6 @@ async fn a_dsps_live_route_data_through_its_days() {
     server.full(false).await;
     until(close + 6 * MINUTE).await;
     assert_eq!(server.queued().await, [stopped]);
-    assert_eq!(server.records().await.len(), 15 + 6);
+    assert_eq!(server.records().await.len(), 6);
     testing::pin_today(None);
 }
