@@ -107,19 +107,27 @@ impl Session {
         self.browser_exited.store(true, Ordering::Release);
         self.leave_place();
     }
-    pub(super) fn hold_place(&self, place: Option<OwnedSemaphorePermit>) {
-        *self.place.lock().expect("browser place") = place;
+    /// Holds `place` for its browser. Once closed it holds none, whatever it still waited on: its
+    /// close already left the place it had.
+    pub(super) fn hold_place(&self, place: OwnedSemaphorePermit) {
+        let status = self.status.lock().expect("session status");
+        if *status != Status::Closed {
+            *self.place.lock().expect("browser place") = Some(place);
+        }
     }
     /// Has its browser, if it runs one, at work again, a person done with it, a place free or
     /// not.
     fn retake_place(&self, browsers: &Manager) {
-        let mut place = self.place.lock().expect("browser place");
-        if place.is_none() && !self.browserless() {
-            *place = browsers.place().ok();
+        let held = self.place.lock().expect("browser place").is_some();
+        if !held
+            && !self.browserless()
+            && let Ok(place) = browsers.place()
+        {
+            self.hold_place(place);
         }
     }
     fn leave_place(&self) {
-        self.hold_place(None);
+        self.place.lock().expect("browser place").take();
     }
     /// What its browser last used, while it has one.
     pub(super) fn resident(&self) -> Option<u64> {
@@ -260,10 +268,11 @@ impl Session {
             .await?;
         *self.last_used.lock().expect("browser idle clock") = std::time::Instant::now();
         if event == Event::Ready {
-            if self.interactive() {
+            let waited = self.interactive();
+            self.set_status(Status::Ready)?;
+            if waited {
                 self.retake_place(&state.browsers);
             }
-            self.set_status(Status::Ready)?;
             self.keep_session(&mut **worker, state, authority).await;
         }
         if event == Event::Challenge {

@@ -5,7 +5,7 @@
 //! reading with a saved session waits for the next place when it needs a page, until it closes,
 //! and one that lost its authority as a page was needed starts no browser. A job its owner
 //! verified collects again beside no more than the server collects at once. A session that closed
-//! stays closed, whatever its driver answers then.
+//! stays closed, whatever its driver answers then, and takes no browser's place again.
 use super::{session::Status, *};
 use crate::{
     collection::{jobs::JOBS_AT_ONCE, metrics::SavedSession, readers::turn::Turn},
@@ -13,7 +13,7 @@ use crate::{
 };
 use futures_util::FutureExt;
 use serde_json::{Value, json};
-use std::sync::atomic::AtomicBool;
+use std::{sync::atomic::AtomicBool, task::Poll};
 use tokio::sync::watch;
 
 const READER: &str = "probe.routes";
@@ -180,7 +180,7 @@ async fn a_browser_waiting_on_a_person_or_closed_leaves_its_place_to_another() {
     let (_root, store, dsp) = testing::bootstrapped();
     let state = State::new(store.config.clone()).unwrap();
     let session = registered(&state, &dsp, None, false);
-    session.hold_place(Some(state.browsers.place().unwrap()));
+    session.hold_place(state.browsers.place().unwrap());
     *session.worker.lock().await = Some(Box::new(AsksForACode));
     let whole = state.config.browser_capacity;
     assert_eq!(state.browsers.places(), whole - 1);
@@ -277,7 +277,7 @@ async fn a_verified_job_collects_again_once_there_is_room_for_it() {
     let _busy: Vec<_> = (1..state.config.browser_capacity)
         .map(|_| state.browsers.place().unwrap())
         .collect();
-    session.hold_place(Some(state.browsers.place().unwrap()));
+    session.hold_place(state.browsers.place().unwrap());
     session.set_status(Status::Ready).unwrap();
     let running = || {
         let running = "SELECT count(*) FROM jobs WHERE status='running'";
@@ -299,6 +299,35 @@ async fn a_verified_job_collects_again_once_there_is_room_for_it() {
     resumed.unwrap();
     assert_eq!(running(), JOBS_AT_ONCE as i64);
     assert_eq!(state.browsers.places(), 0);
+}
+
+#[tokio::test]
+async fn a_verified_job_that_closes_as_it_resumes_holds_no_browsers_place() {
+    testing::install(&[], &[]);
+    let (_root, store) = testing::store();
+    let state = State::new(store.config.clone()).unwrap();
+    let session = registered(&state, "dsp_verified", None, false);
+    session.set_status(Status::Challenge).unwrap();
+    job_run(&store, "job_verified");
+    let metrics = crate::collection::metrics::Recorder::new(&json!({}));
+    let mut verified = Box::pin(session.verified(&state, "job_verified", "worker", &metrics));
+    assert!(verified.as_mut().now_or_never().is_none());
+    session.set_status(Status::Ready).unwrap();
+    // As far as asking for its job to run again, once it found the session ready.
+    let last_used = || *session.last_used.lock().unwrap();
+    let before = last_used();
+    std::future::poll_fn(|cx| {
+        assert!(verified.as_mut().poll(cx).is_pending());
+        if last_used() == before {
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
+    })
+    .await;
+    session.close().await;
+    drop(verified.await);
+    assert_eq!(state.browsers.places(), state.config.browser_capacity);
 }
 
 /// A driver reading with a saved session whose collection needs a page.

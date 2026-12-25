@@ -389,7 +389,7 @@ impl State {
                 .lock()
                 .map_err(|_| Error::new("browser_unavailable", 503))?;
             admit(&sessions)?;
-            session.hold_place(Some(place));
+            session.hold_place(place);
             session.browserless.store(false, Ordering::Release);
         }
         attempt::preflight(&session.profile, session.provider.id(), retry)?;
