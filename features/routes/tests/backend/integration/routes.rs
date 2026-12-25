@@ -1193,7 +1193,11 @@ async fn a_day_without_its_responses_reads_from_its_rows_and_is_left_as_it_is() 
     let let_go = "DELETE FROM route_raw WHERE publication_id=?";
     let storage = db.routes_db(&id).unwrap();
     storage.exec(let_go, [&whole.publication.id]).unwrap();
-    // It reads as it did but for its stops and removed packages, which only they had.
+    // It's listed still, and reads as it did but for its stops and removed packages, which only
+    // they had.
+    let listed = db.route_days(&id).unwrap().days;
+    let listed: Vec<_> = listed.iter().map(|each| each.day.as_str()).collect();
+    assert_eq!(listed, [with, without]);
     let kept = RouteItineraryDetail {
         stops: None,
         inactive_tasks: None,
