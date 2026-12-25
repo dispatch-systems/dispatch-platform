@@ -11,10 +11,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** How often an open page drops what is kept no longer. */
 const SWEEP_MS = 60_000;
 
-/** The account signed in, or the last that was. */
+/** The account signed in, or the last that was, and when it came in here. */
 let account = '';
+let since = 0;
 /** Has what's kept from now on kept for the account `user`, as it signs in. */
-export const keepUnfinishedFor = (user: string) => void (account = user);
+export function keepUnfinishedFor(user: string) {
+  account = user;
+  since = Date.now();
+}
 /** What each key of the account's begins with; the browser keeps there when it last signed out. */
 const ofAccount = () => `${PREFIX}${account}:`;
 /** When the account that wrote what's at `key` last signed out in this browser. */
@@ -39,11 +43,14 @@ export function readUnfinished(key: string): string | undefined {
   dropUnfinished(key);
   return undefined;
 }
-/** Keeps `text` at `key`. Kept there already, its day still runs from when it was written. */
+/** Keeps `text` at `key`, unless its writer has signed out since they came in here: an editor
+ * still open in another tab keeps nothing more. Kept there already, its day still runs from when it
+ * was written. */
 export function keepUnfinished(key: string, text: string) {
   if (readUnfinished(key) === text) return;
   try {
-    sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), text }));
+    if (since > signedOutAt(key))
+      sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), text }));
   } catch {
     // Not kept in the tab, it's still in its editor.
   }

@@ -46,8 +46,11 @@ test('what’s unfinished is only its writer’s, until they sign out in any of 
   dropAccountUnfinished();
   openTab(tab);
   assert.equal(readUnfinished(note()), undefined);
-  // What they write once they're signed in again is kept.
+  // Its editor, still open there, keeps none of it again until they're signed in again.
   t.mock.timers.tick(1);
+  keepUnfinished(note(), 'Another since');
+  assert.equal(readUnfinished(note()), undefined);
+  keepUnfinishedFor('user_b');
   keepUnfinished(note(), 'Another since');
   assert.equal(readUnfinished(note()), 'Another since');
   keepUnfinishedFor('user_a');
@@ -60,7 +63,8 @@ test('what’s unfinished is only its writer’s, until they sign out in any of 
 test('what’s unfinished leaves the tab a day after it was written, however often it’s opened', (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-08T08:00:00Z') });
   const tab = openBrowser();
-  const key = unfinishedKey('user_a', 'dsp_a', 'note');
+  keepUnfinishedFor('user_a');
+  const key = unfinishedKey('person_a', 'dsp_a', 'note');
   keepUnfinished(key, 'Half written');
   t.mock.timers.tick(23 * HOUR);
   // Its editor, opened with it, keeps it as it was.
