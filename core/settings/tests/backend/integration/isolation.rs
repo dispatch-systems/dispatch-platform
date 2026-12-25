@@ -202,6 +202,10 @@ impl Server {
         let mut private = serde_json::Map::new();
         for (name, body) in [
             ("custom-n1-entry.js", "export const label = 'Owner probe';"),
+            (
+                "custom-n1-runtime.js",
+                "export const probe = 'owner probe';",
+            ),
             ("custom-n1-lazy.js", "export const page = 'owner page';"),
             ("custom-n1-style.css", ".owner-probe { color: red; }"),
             ("custom-n1-image.svg", "<svg>owner image</svg>"),
@@ -211,6 +215,7 @@ impl Server {
             if name == "custom-n1-entry.js" {
                 entry["feature"] = json!("n1_probe");
                 entry["styles"] = json!(["/assets/custom-n1-style.css"]);
+                entry["imports"] = json!(["/assets/custom-n1-runtime.js", "/assets/shared.js"]);
             }
             private.insert(format!("/assets/{name}"), entry);
         }
@@ -434,6 +439,31 @@ async fn custom_assets_require_the_owner_session_before_head_or_etag_handling() 
         json!([])
     );
     assert!(off_view.body["custom"]["permissions"][0]["under"].is_null());
+    let origin = format!("http://127.0.0.1:{}", server.port);
+    let request = |method, path: &str, who: &Who| {
+        server
+            .client
+            .request(method, format!("{origin}{path}"))
+            .header(
+                "host",
+                who.host
+                    .clone()
+                    .unwrap_or_else(|| format!("127.0.0.1:{}", server.port)),
+            )
+            .header("cookie", &who.cookie)
+    };
+    let page = |who| request(reqwest::Method::GET, "/", who).header("sec-fetch-dest", "document");
+    let names = |page: &str| {
+        ["custom-n1-entry.js", "custom-n1-runtime.js", "shared.js"].map(|file| {
+            page.contains(&format!(
+                r#"<link rel="modulepreload" href="/assets/{file}">"#
+            ))
+        })
+    };
+    // Its DSP has the feature off: the page names none of it, nor the shared code it needs.
+    let off = page(&owner).send().await.unwrap().text().await.unwrap();
+    assert!(off.contains("first-answers"));
+    assert_eq!(names(&off), [false; 3]);
     let own = north.clone();
     server
         .state
@@ -453,29 +483,13 @@ async fn custom_assets_require_the_owner_session_before_head_or_etag_handling() 
     assert_eq!(other_view.status, 200);
     assert!(!other_view.body.to_string().contains("n1_probe"));
     assert!(!other_view.body.to_string().contains("Owner probe"));
-    let origin = format!("http://127.0.0.1:{}", server.port);
-    let request = |method, path: &str, who: &Who| {
-        server
-            .client
-            .request(method, format!("{origin}{path}"))
-            .header(
-                "host",
-                who.host
-                    .clone()
-                    .unwrap_or_else(|| format!("127.0.0.1:{}", server.port)),
-            )
-            .header("cookie", &who.cookie)
-    };
     for (who, own_sources, foreign_sources) in [
         (&anonymous, false, false),
         (&owner, true, false),
         (&foreign, false, true),
         (&platform, true, true),
     ] {
-        let document = request(reqwest::Method::GET, "/", who)
-            .send()
-            .await
-            .unwrap();
+        let document = page(who).send().await.unwrap();
         assert_eq!(document.status(), 200);
         let csp = document.headers()["content-security-policy"]
             .to_str()
@@ -493,9 +507,12 @@ async fn custom_assets_require_the_owner_session_before_head_or_etag_handling() 
             csp.contains("https://foreign-media.example.test"),
             foreign_sources
         );
+        let at_own = std::ptr::eq(who, &owner);
+        assert_eq!(names(&document.text().await.unwrap()), [at_own; 3]);
     }
     for path in [
         "/assets/custom-n1-entry.js",
+        "/assets/custom-n1-runtime.js",
         "/assets/custom-n1-lazy.js",
         "/assets/custom-n1-style.css",
         "/assets/custom-n1-image.svg",
