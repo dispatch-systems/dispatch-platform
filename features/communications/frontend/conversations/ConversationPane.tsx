@@ -194,8 +194,9 @@ export function ConversationPane({
       code: null,
       photo: null,
     };
-  // Asked to show a teammate's reply, the thread goes to its latest.
+  // As the member sends, or asks to see a teammate's reply, the thread goes to its latest.
   const [latest, setLatest] = useState(0);
+  const toLatest = () => setLatest((shown) => shown + 1);
   const person = conversation?.with;
   const about: ReactNode = shown && party?.about(shown);
   // Their profile, while they're working, and what opened it, which focus goes back to as it
@@ -287,6 +288,7 @@ export function ConversationPane({
                 { sender: mine(), number: party.number(shown), after: messages.at(-1) },
               ),
             );
+            toLatest();
             try {
               sent(await line.texting.sendMessage(id, text, photos, gif), observed, going);
             } catch (cause) {
@@ -301,7 +303,7 @@ export function ConversationPane({
           replied={{
             check: replied.check,
             seen: replied.seen,
-            show: () => setLatest((shown) => shown + 1),
+            show: toLatest,
           }}
         />
       )}

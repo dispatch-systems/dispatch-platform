@@ -251,18 +251,12 @@ export function ThreadFrame({
   }, [items, window, restore, edges, wake]);
   useLayoutEffect(() => {
     if (!latest) return;
-    if (state.current.window) {
-      explicitLatest.current = true;
-      attempted.current = '';
-      state.current.window.readLatest();
-    } else {
-      const element = scroller.current;
-      if (element) {
-        element.scrollTop = element.scrollHeight;
-        capture();
-      }
-    }
-  }, [latest, capture]);
+    explicitLatest.current = true;
+    attempted.current = '';
+    state.current.window?.readLatest();
+    // At once, or as its latest is read while later ones are left to read.
+    restore();
+  }, [latest, restore]);
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;

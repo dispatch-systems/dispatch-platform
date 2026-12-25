@@ -163,8 +163,13 @@ export class ConversationReads {
   readNewer(id: string) {
     return this.read(id, undefined, this.entries.get(id)?.failed ?? 'newer');
   }
-  readLatest(id: string) {
-    return this.read(id, undefined, 'latest');
+  /** Reads the conversation's latest, unless it's held already and nothing changed it since. */
+  async readLatest(id: string) {
+    const entry = this.entries.get(id);
+    const opened = entry?.held.opened;
+    const held = opened?.window && !opened.provisional && !opened.window.range.hasAfter;
+    if (held && !entry?.current && !this.stale(id)) return;
+    await this.read(id, undefined, 'latest');
   }
 
   private disposed = false;

@@ -144,7 +144,8 @@ and every other number's in Recents.
   What's written and not sent is kept, each conversation's and each group's, while the
   page is open and in the browser's tab for each member at each DSP, so it's there again as it
   opens again, after a reload too (`frontend/conversations/drafts.ts`); the photos go as it
-  closes. Sent, a message shows at once as the conversation's last, reading Sending, until the
+  closes. Sent, a message shows at once as the conversation's last, which the thread goes to from
+  wherever it was, reading Sending, until the
   server's takes its place at the same height, brought by the answer, by an update before it, or,
   stamped before a last message whose phone's clock is ahead, by the next read, never beside it;
   one that fails goes back in the box (`frontend/conversations/going.ts`). What was written and photos

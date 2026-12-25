@@ -801,9 +801,8 @@ test('a text shows once from Send on, as Sending until the server has it, whethe
   await expect(stops).toHaveCount(1);
   await expect(stops).not.toHaveAttribute('data-message-id', /^going:/);
   expect(await top()).toBe(latest + 200);
-  await thread.evaluate((element) => element.scrollTo(0, element.scrollHeight));
 
-  // Refused.
+  // Refused, the thread at what was sent from further up.
   const refused = eventGate();
   await page.route(
     messages,
@@ -818,7 +817,7 @@ test('a text shows once from Send on, as Sending until the server has it, whethe
   await expect(boxed).toBeVisible();
   await box.fill('This door');
   await send.click();
-  await expect(conversation.getByText('This door')).toHaveCount(1);
+  await expect(conversation.getByText('This door')).toBeInViewport();
   await expect(conversation.getByRole('img', { name: 'door.png' })).toBeVisible();
   await expect(sending).toBeVisible();
   await expect(boxed).toHaveCount(0);

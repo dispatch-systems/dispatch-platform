@@ -574,6 +574,9 @@ test('ready active windows replace in both directions, retain independent latest
   // Retrying a sparse old row while reading a later window owns a receipt, never the range.
   const old = { ...all[10]!, direction: 'out' as const, status: 'waiting' as const };
   await reads.readLatest('tc_a');
+  const latestAt = asked.length;
+  await reads.readLatest('tc_a');
+  assert.equal(asked.length, latestAt, 'its latest, held already, is not read again');
   viewport = { ...viewport, anchor: 'm250', visible: ['m250'] };
   const observed = reads.version('tc_a');
   viewport = { ...viewport, blocked: true };
