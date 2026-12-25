@@ -88,6 +88,9 @@ enum Plays {
     OneListThrottled,
     /// The list's page hands out another session's cookie, and only it signs in from then on.
     RenewsTheSession,
+    /// The route summaries ask for a person, and the summaries for a cooldown longer than a
+    /// read waits.
+    AsksForAPerson,
 }
 
 /// Cortex for one session: its list page hands out a key, and every read must be signed
@@ -229,6 +232,19 @@ impl Stand {
                     .body(Body::empty())
                     .unwrap(),
                 _ => status(StatusCode::NOT_FOUND),
+            };
+        }
+        if let Some(list @ ("summaries" | "route-summaries")) =
+            path.strip_prefix("/operations/execution/api/")
+            && matches!(self.plays, Plays::AsksForAPerson)
+        {
+            return match list {
+                "route-summaries" => status(StatusCode::PRECONDITION_REQUIRED),
+                _ => Response::builder()
+                    .status(StatusCode::TOO_MANY_REQUESTS)
+                    .header(header::RETRY_AFTER, "180")
+                    .body(Body::empty())
+                    .unwrap(),
             };
         }
         if let Some(list @ ("summaries" | "route-summaries")) =
@@ -523,6 +539,8 @@ async fn a_day_not_read_whole_says_why() {
         (Plays::MalformedList, "cortex_content_incomplete", 1),
         (Plays::ItineraryDown, "provider_unavailable", 1),
         (Plays::WrongItinerary, "routes_scope_mismatch", 1),
+        // Whatever else it met: nothing more is asked of Cortex.
+        (Plays::AsksForAPerson, "captcha_required", 1),
     ];
     let outcomes = futures_util::future::join_all(cases.map(|(plays, _, _)| async move {
         let (stand, session) = stand_in(plays).await;
@@ -535,7 +553,7 @@ async fn a_day_not_read_whole_says_why() {
                 capture.validate(&request()).unwrap();
                 "read".to_owned()
             }
-            Err(Failure::Unavailable(error)) => error.code,
+            Err(Failure::Unavailable(error) | Failure::Stopped(error)) => error.code,
             Err(failure) => failure.label().to_owned(),
         };
         (plays, outcome, stand.pages.load(Ordering::SeqCst))

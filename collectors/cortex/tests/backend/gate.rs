@@ -66,3 +66,20 @@ async fn a_throttle_met_while_the_authority_is_asked_holds_the_request_back() {
         .await;
     assert_eq!(sent.unwrap().ok(), Some(Duration::from_secs(10)));
 }
+
+// Cortex asking for a person ends the whole read: whatever it asks for after is never sent.
+#[tokio::test]
+async fn nothing_is_sent_once_cortex_asks_for_a_person() {
+    let allowed: Box<Authority> = Box::new(|| Box::pin(async { Ok(()) }));
+    let turn = Turn::of("https://gate-person.test", "company-1", allowed);
+    let sent = AtomicBool::new(false);
+    let person = async || Err::<(), _>(Refusal::Unreadable(CAPTCHA).into());
+    let asked = turn.ask("/fixture", person).await;
+    assert_eq!(asked.err().unwrap().code, "captcha_required");
+    let after = turn.ask("/fixture", async || {
+        sent.store(true, Ordering::SeqCst);
+        Ok(())
+    });
+    assert_eq!(after.await.err().unwrap().code, STOPPED);
+    assert!(!sent.load(Ordering::SeqCst));
+}

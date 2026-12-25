@@ -472,3 +472,7 @@ fn evidence(result: Value, metrics: &Recorder) -> Result<Value> {
     }
     Ok(result)
 }
+
+#[cfg(test)]
+#[path = "../../../tests/backend/collections/meals/page.rs"]
+mod tests;

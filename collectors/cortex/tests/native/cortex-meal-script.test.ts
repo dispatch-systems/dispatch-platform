@@ -382,10 +382,16 @@ test('the hook keeps a response that arrives before its route is named, and only
 
 test('the hook leaves a failed request to the application and tells the collection', () => {
   const [candidate] = read(finished(), href()).candidates;
-  const page = hooked({ 'itinerary-1': { status: 401, body: 'signed out' } });
-  page.expect(candidate);
-  assert.deepEqual(page.request(), { status: 401, body: 'signed out' });
-  assert.deepEqual(page.take(), { unanswered: true });
+  for (const [status, told] of [
+    [401, { unanswered: true }],
+    // Cortex asks for a person, which ends the collection.
+    [428, { error: 'captcha_required', reason: 'captcha' }],
+  ] as const) {
+    const page = hooked({ 'itinerary-1': { status, body: 'refused' } });
+    page.expect(candidate);
+    assert.deepEqual(page.request(), { status, body: 'refused' });
+    assert.deepEqual(page.take(), told);
+  }
 });
 
 test('the hook reads and withholds a fetched itinerary the same way', async () => {
