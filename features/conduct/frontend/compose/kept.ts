@@ -7,14 +7,15 @@ import { emptyDraft, filledOf, type Draft, type Filled } from './draft.js';
 // A new writeup not saved yet, as the browser's tab keeps it: the text and the driver's code,
 // never their name.
 
-/** A writeup being written, and what each part of it was last filled with. */
-export type Writing = { draft: Draft; before: Filled };
+/** A writeup being written, what each part of it was last filled with, and the filling it took
+ * them from, as text: none before it has a person and a category. */
+export type Writing = { draft: Draft; before: Filled; filling: string };
 
 /** `writing` as it's kept: with no date while it's still the one it started with. */
-export const keptText = ({ draft, before }: Writing, start: Draft) =>
+export const keptText = ({ draft, ...filled }: Writing, start: Draft) =>
   JSON.stringify({
     draft: { ...draft, writtenOn: draft.writtenOn === start.writtenOn ? '' : draft.writtenOn },
-    before,
+    ...filled,
   });
 
 /** Whether `value` has every part `like` has, each a text. */
@@ -29,9 +30,13 @@ export function readKept(key: string, start: Draft): Writing | undefined {
   if (text === undefined) return undefined;
   const empty = emptyDraft('');
   try {
-    const { draft, before } = JSON.parse(text) as Record<keyof Writing, unknown>;
-    if (hasParts(draft, empty) && hasParts(before, filledOf(empty)))
-      return { draft: { ...draft, writtenOn: draft.writtenOn || start.writtenOn }, before };
+    const { draft, before, filling } = JSON.parse(text) as Record<keyof Writing, unknown>;
+    if (hasParts(draft, empty) && hasParts(before, filledOf(empty)) && typeof filling === 'string')
+      return {
+        draft: { ...draft, writtenOn: draft.writtenOn || start.writtenOn },
+        before,
+        filling,
+      };
   } catch {
     // Unreadable, it's dropped below.
   }

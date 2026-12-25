@@ -55,10 +55,15 @@ export function WriteupForm({
 }) {
   const [start] = useState(initial);
   const [state, setState] = useState<Writing>(
-    () => (keptAs && readKept(keptAs, start)) || { draft: start, before: filledOf(start) },
+    () =>
+      (keptAs && readKept(keptAs, start)) || {
+        draft: start,
+        before: filledOf(start),
+        filling: '',
+      },
   );
   const [revision] = useState(editing?.revision);
-  const { draft } = state;
+  const { draft, filling } = state;
   const [problem, setProblem] = useState('');
   const [showing, setShowing] = useState<'write' | 'preview'>('write');
   const fields = useRef<HTMLFieldSetElement>(null);
@@ -73,11 +78,8 @@ export function WriteupForm({
   const baselineReady = useRef(false);
   const suggestion = filled(category, context.data);
   const suggestionKey = JSON.stringify(suggestion);
-  const previousSuggestion = useRef('');
   useEffect(() => {
-    if (!suggestion || (editing && !baseline.data) || previousSuggestion.current === suggestionKey)
-      return;
-    previousSuggestion.current = suggestionKey;
+    if (!suggestion || (editing && !baseline.data) || filling === suggestionKey) return;
     const initializing = editing && !baselineReady.current;
     const base = initializing
       ? filled(
@@ -94,10 +96,10 @@ export function WriteupForm({
         current.draft.category === start.category &&
         current.draft.writtenOn === start.writtenOn
       )
-        return { ...current, before };
-      return refill(current.draft, before, suggestion);
+        return { ...current, before, filling: suggestionKey };
+      return { ...refill(current.draft, before, suggestion), filling: suggestionKey };
     });
-  }, [suggestion, suggestionKey, editing, start, baseline.data, overview.categories]);
+  }, [suggestion, suggestionKey, filling, editing, start, baseline.data, overview.categories]);
   const dirty = JSON.stringify(draft) !== JSON.stringify(start);
   const text = keptText(state, start);
   const drop = () => {
@@ -116,9 +118,10 @@ export function WriteupForm({
   // follows the category.
   const coach = (include: boolean) => {
     setProblem('');
-    setState(({ draft, before }) => {
+    setState(({ draft, before, ...rest }) => {
       const prior = withCoached(draft.prior, include);
       return {
+        ...rest,
         draft: { ...draft, prior },
         before: draft.prior === before.prior ? { ...before, prior } : before,
       };

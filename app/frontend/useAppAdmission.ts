@@ -28,8 +28,8 @@ import { leavePresence, usePresence } from '../../core/shell/frontend/runtime/pr
 import { heldView, openView, saveRole } from '../../core/shell/frontend/runtime/session.js';
 import {
   dropAccountUnfinished,
-  dropOldUnfinished,
   keepUnfinishedFor,
+  useUnfinishedSweep,
 } from '../../core/shell/frontend/runtime/unfinished.js';
 import { getSession } from '../../core/shell/frontend/runtime/endpoints.js';
 import { cancelPrefetches } from '../../core/shell/frontend/runtime/prefetch.js';
@@ -62,6 +62,7 @@ export function useAppAdmission(
     [platformCode, setPlatformCode] = useState<'loading' | 'failed'>(),
     [sessionError, setSessionError] = useState('');
   const { perform, fail } = useFeedback();
+  useUnfinishedSweep();
   const securityRequired = Boolean(session?.security.required && !session.security.verified);
   const showAuth =
     session === null ||
@@ -78,7 +79,6 @@ export function useAppAdmission(
       const request = ++sessionRequest.current;
       admission.current++;
       cancelPrefetches();
-      dropOldUnfinished();
       credentials(activeCsrf);
       clearCustomFeatures();
       clearPlatformFeatures();
