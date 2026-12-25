@@ -205,6 +205,17 @@ pub fn failed(platform: &Db, id: &str, error: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether the last two backups of `dsp` that ended both failed: one that fails is tried again
+/// within the hour, so the first alone may put itself right.
+pub fn failing(platform: &Db, dsp: &str) -> Result<bool> {
+    let last: Vec<(String,)> = platform.query_as(
+        "SELECT status FROM backups WHERE dsp_id=? AND status IN ('succeeded','failed') \
+         ORDER BY created_at DESC,id DESC LIMIT 2",
+        [dsp],
+    )?;
+    Ok(last.len() == 2 && last.iter().all(|(status,)| status == "failed"))
+}
+
 /// Fails each backup the last server was taking when it stopped, as any backup fails.
 pub fn interrupted(platform: &Db) -> Result<()> {
     let running: Vec<(String,)> =

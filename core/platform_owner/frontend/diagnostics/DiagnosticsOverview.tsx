@@ -66,7 +66,7 @@ export function DiagnosticsOverview({
 }) {
   const { browsers, mail } = health;
   const running = jobs.filter((job) => isUnderway(job.status));
-  const attention = issues(health, diagnostics, sources, troubles);
+  const attention = issues(health, sources, troubles);
   const columns: TableColumn<Source>[] = [
     {
       id: 'source',

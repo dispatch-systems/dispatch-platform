@@ -1,4 +1,4 @@
-import type { PlatformDiagnostics, PlatformHealth, PlatformTrouble } from '../../api/index.js';
+import type { PlatformHealth, PlatformTrouble } from '../../api/index.js';
 import { bytes } from '../../../shell/frontend/lib/format.js';
 import type { CollectionSource } from './collection-history.js';
 
@@ -12,13 +12,8 @@ interface Issue {
   open?: { tab: 'collections'; source: string; run?: string } | { tab: 'email' };
 }
 
-// About what a release's copy and a week of growth take, so there's time to act before the
-// disk is full.
-const lowStorageBytes = 15 * 1024 ** 3;
-
 export function issues(
   health: PlatformHealth,
-  diagnostics: PlatformDiagnostics,
   sources: CollectionSource[],
   troubles: PlatformTrouble[],
 ): Issue[] {
@@ -35,15 +30,6 @@ export function issues(
             ? 'available memory unknown'
             : `${bytes(memory.availableBytes, 'MiB')} free`
         }, ${bytes(memory.requiredBytes, 'MiB')} needed`,
-      ],
-    });
-  if (diagnostics.storageAvailableBytes < lowStorageBytes)
-    found.push({
-      id: 'storage',
-      title: 'Storage',
-      tone: 'warning',
-      details: [
-        `Only ${bytes(diagnostics.storageAvailableBytes, 'GiB', 1)} of storage is available`,
       ],
     });
   // Each DSP's at once, or the server's own. A collection's failure is said by its source below.

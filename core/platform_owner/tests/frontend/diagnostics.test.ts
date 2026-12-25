@@ -61,17 +61,16 @@ test('Diagnostics validates reads and fixture replies, including large byte coun
   }
 });
 
-test('a healthy platform needs no attention; memory, storage and failed mail each raise one issue', () => {
-  assert.deepEqual(issues(health(true, 0), diagnostics(15 * 1024 ** 3), [], []), []);
-  const found = issues(health(false, 2), diagnostics(14.5 * 1024 ** 3), [], []);
+test('a healthy platform needs no attention; memory and failed mail each raise one issue', () => {
+  assert.deepEqual(issues(health(true, 0), [], []), []);
+  const found = issues(health(false, 2), [], []);
   assert.deepEqual(
     found.map((issue) => issue.id),
-    ['browser-memory', 'storage', 'email'],
+    ['browser-memory', 'email'],
   );
   assert.match(found[0]!.details[0]!, /900 MiB free, 1536 MiB needed/);
-  assert.equal(found[1]!.details[0], 'Only 14.5 GiB of storage is available');
-  assert.deepEqual(found[2]!.open, { tab: 'email' });
-  assert.equal(found[2]!.details[0], '2 failed deliveries');
+  assert.deepEqual(found[1]!.open, { tab: 'email' });
+  assert.equal(found[1]!.details[0], '2 failed deliveries');
 });
 
 test('a collection that failed last opens its failure, not a run cancelled since', () => {
@@ -82,7 +81,7 @@ test('a collection that failed last opens its failure, not a run cancelled since
     runs: [run('cancelled'), run('failed')],
     outcome: run('failed'),
   } as CollectionSource;
-  const [issue] = issues(health(true, 0), diagnostics(15 * 1024 ** 3), [source], []);
+  const [issue] = issues(health(true, 0), [source], []);
   assert.equal(issue!.tone, 'failed');
   assert.deepEqual(issue!.open, { tab: 'collections', source: source.key, run: 'failed' });
 });
@@ -98,7 +97,6 @@ test('what is broken is one issue for each DSP, but a collection, which its runs
   });
   const found = issues(
     health(true, 0),
-    diagnostics(15 * 1024 ** 3),
     [],
     [
       trouble(null, 'Dispatch', '1 server error in the last hour'),
