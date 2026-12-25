@@ -31,7 +31,7 @@ const SecurityPrompt = lazy(() =>
 );
 import { Loading } from '../../core/shell/frontend/ui/Loading.js';
 import { Modal } from '../../core/shell/frontend/ui/Modal.js';
-import { PageBoundary } from '../../core/shell/frontend/ui/PageBoundary.js';
+import { PageBoundary } from '../../core/shell/frontend/runtime/PageBoundary.js';
 import { can } from '../../core/shell/frontend/runtime/permissions.js';
 import '../../core/shell/frontend/styles.css';
 import { Shell } from '../../core/shell/frontend/shell/Shell.js';

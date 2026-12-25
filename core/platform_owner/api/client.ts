@@ -45,6 +45,7 @@ export const removeBetaTester = (dspId: string, user: string) =>
 const demoRequests = '/api/platform/demo-requests';
 const newDemoRequests = `${demoRequests}/new`;
 const demoConversation = (id: string) => `${demoRequests}/${id}/messages`;
+/** Every request: one shown before and no longer among them was deleted. */
 export const useDemoRequests = (poll = 0) => useCachedData<DemoRequest[]>(demoRequests, poll);
 /** How many of them wait on the owner: still new, or answered since the owner last read them. */
 export const useNewDemoRequests = (poll = 0) => useCachedData<number>(newDemoRequests, poll);
@@ -60,10 +61,21 @@ export const countDemoRequests = (all: DemoRequest[]) =>
     newDemoRequests,
     all.filter((request) => request.status === 'new' || request.unread).length,
   );
-/** Shows every request as the server now holds them, on the page and in the sidebar's count. */
+const shownDemoRequests = () => dataCache.peek(demoRequests).data as DemoRequest[] | undefined;
+/** Shows `all` as every request, on the page and in the sidebar's count. */
 function showDemoRequests(all: DemoRequest[]) {
   dataCache.put(demoRequests, all);
   countDemoRequests(all);
+}
+/**
+ * Shows every request as the `answer` to a change holds them. One it's without, unless the change
+ * `deleted` it, may have come since the answer was made: it stays until they're next read.
+ */
+function showAnswer(answer: DemoRequest[], deleted?: string) {
+  const since = (shownDemoRequests() ?? []).filter(
+    ({ id }) => id !== deleted && !answer.some((request) => request.id === id),
+  );
+  showDemoRequests([...answer, ...since].sort((a, b) => b.heardAt.localeCompare(a.heardAt)));
 }
 // The change under way, if any: the next waits for it.
 let changing: Promise<void> = Promise.resolve();
@@ -77,22 +89,22 @@ function changeDemoRequests(change: () => Promise<void>) {
   changing = next;
   return next;
 }
-const postDemoRequests = (path: string, body: object) =>
+const postDemoRequests = (path: string, body: object, deleted?: string) =>
   changeDemoRequests(async () =>
-    showDemoRequests(await api<DemoRequest[]>(`${demoRequests}/${path}`, body)),
+    showAnswer(await api<DemoRequest[]>(`${demoRequests}/${path}`, body), deleted),
   );
 /** Says where the owner stands with a request. */
 export const setDemoRequestStatus = (id: string, status: DemoStatus) =>
   postDemoRequests(`${id}/status`, { status });
 /** Deletes a request, with everything it held. */
-export const deleteDemoRequest = (id: string) => postDemoRequests(`${id}/delete`, {});
+export const deleteDemoRequest = (id: string) => postDemoRequests(`${id}/delete`, {}, id);
 /**
  * Says the owner has read a request's conversation as far as the answer `through`, the last the
  * page showed them. The page shows it read at once; the server's answer puts that right where
  * another has come since.
  */
 export function readDemoRequest(id: string, through: string) {
-  const all = dataCache.peek(demoRequests).data as DemoRequest[] | undefined;
+  const all = shownDemoRequests();
   if (all)
     showDemoRequests(
       all.map((request) => (request.id === id ? { ...request, unread: false } : request)),
@@ -104,7 +116,7 @@ const replying = wordedApi({ demo_reply_too_long: 'This reply is too long.' });
 export const replyToDemoRequest = (id: string, text: string) =>
   changeDemoRequests(async () => {
     const replied = await replying<DemoReplied>(`${demoRequests}/${id}/reply`, { text });
-    showDemoRequests(replied.requests);
+    showAnswer(replied.requests);
     dataCache.put(demoConversation(id), replied.conversation);
   });
 export const usePlatformMail = (poll = 0) =>
