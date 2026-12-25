@@ -13,9 +13,10 @@ use dispatch_cortex::{
     routes::{self, Capture, Compressed, Encoding, Mode, Request},
 };
 use dispatch_routes::{RouteItineraryDetail, RoutesStore};
+use flate2::{Compression, write::GzEncoder};
 use jiff::ToSpan;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{io::Write, sync::Arc};
 
 /// Routes, and the Cortex collector whose routes it keeps.
 fn install() {
@@ -57,7 +58,7 @@ async fn stage(
     let leased = db.claim_job("worker", |dsp, _| dsp == id).unwrap();
     assert_eq!(leased.map(|leased| leased.id).as_deref(), Some(job));
     let collected = Collected {
-        data: serde_json::to_value(capture).unwrap(),
+        data: capture.carried().unwrap(),
         scope: None,
     };
     let keeper = registry().keeper(routes::JOB_KIND);
@@ -103,6 +104,16 @@ fn sweep(db: &Store, id: &str) -> usize {
 fn count(db: &Store, id: &str, sql: &str) -> i64 {
     db.routes_db(id).unwrap().count(sql, []).unwrap()
 }
+/// `text` as Amazon sends it.
+fn sent(text: &str) -> Compressed {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(text.as_bytes()).unwrap();
+    Compressed {
+        encoding: Encoding::Gzip,
+        body: encoder.finish().unwrap(),
+        bytes: text.len(),
+    }
+}
 /// The response of `publication` stored by `name`, as it is stored.
 fn response(storage: &Db, publication: &str, name: &str) -> Compressed {
     let stored = "SELECT encoding,raw_bytes,body FROM route_raw WHERE publication_id=? AND name=?";
@@ -130,7 +141,10 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
     install();
     let (_root, db, id) = ready();
     let state = State::new(db.config.clone()).unwrap();
-    let capture = routes::fixture(&request("2026-09-25", Mode::Final)).unwrap();
+    let mut capture = routes::fixture(&request("2026-09-25", Mode::Final)).unwrap();
+    // One response as Amazon sent it, beside one packed here.
+    let first = &mut capture.itineraries[0].detail;
+    *first = sent(&first.text().unwrap());
     let job = publish(&state, &db, &id, "first", "2026-09-25", &capture).await;
     let queued = db.job_row(&job, Some(&id)).unwrap();
     assert_eq!(queued.kind.as_str(), "cortex.routes.collect");
@@ -198,8 +212,7 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
     assert_eq!(day["removed"], 1);
     assert_eq!(day["stops_completed"], 2);
     assert!(day["departed_at"].as_i64().unwrap() > 0);
-    // Drivers are shared across days; the stored responses are what was sent, compressed as the
-    // release before reads them.
+    // Drivers are shared across days; the stored responses are what was sent, packed here.
     assert_eq!(count(&db, &id, "SELECT count(*) FROM drivers"), 2);
     let names = "SELECT name,encoding FROM route_raw WHERE publication_id=? ORDER BY name";
     assert_eq!(
@@ -212,7 +225,7 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
             "route_summaries",
             "summaries"
         ]
-        .map(|name| (name.to_owned(), Encoding::Gzip))
+        .map(|name| (name.to_owned(), Encoding::Zstd))
     );
     let text = |name: &str| response(&storage, pid, name).text().unwrap();
     let list: Value = serde_json::from_str(&text("summaries")).unwrap();
@@ -593,10 +606,7 @@ async fn a_failed_reprocess_restores_rows_and_staging_and_needs_only_inline_resp
         .unwrap();
 
     // Corrupt and missing legacy inline responses refuse before any rows or staging change.
-    let raw: (i64, Vec<u8>) = storage.0.query_row(
-        "SELECT raw_bytes,body FROM route_raw WHERE publication_id=? AND name='itinerary:itinerary-1'",
-        [s(&publication, "id")], |r| Ok((r.get(0)?, r.get(1)?)),
-    ).unwrap();
+    let raw = response(&storage, s(&publication, "id"), "itinerary:itinerary-1");
     storage.exec(
         "UPDATE route_raw SET body=x'00' WHERE publication_id=? AND name='itinerary:itinerary-1'",
         [s(&publication, "id")],
@@ -622,8 +632,13 @@ async fn a_failed_reprocess_restores_rows_and_staging_and_needs_only_inline_resp
     storage
         .exec(
             "INSERT INTO route_raw(publication_id,name,encoding,raw_bytes,body) \
-         VALUES (?,'itinerary:itinerary-1','gzip',?,?)",
-            rusqlite::params![s(&publication, "id"), raw.0, raw.1],
+         VALUES (?,'itinerary:itinerary-1',?,?,?)",
+            rusqlite::params![
+                s(&publication, "id"),
+                raw.encoding,
+                raw.bytes as i64,
+                raw.body
+            ],
         )
         .unwrap();
     assert_eq!(replay_storage_rows(&storage), before);
@@ -1137,7 +1152,7 @@ async fn a_retention_window_retires_older_days_only_while_routes_are_on() {
 }
 
 #[tokio::test]
-async fn a_day_whose_responses_are_packed_as_zstd_reads_and_rebuilds_the_same() {
+async fn a_day_whose_responses_are_as_amazon_sent_them_reads_and_rebuilds_the_same() {
     install();
     let (_root, db, id) = ready();
     let state = State::new(db.config.clone()).unwrap();
@@ -1151,7 +1166,7 @@ async fn a_day_whose_responses_are_packed_as_zstd_reads_and_rebuilds_the_same() 
         })
     };
     let read = views();
-    // As the next release stores them.
+    // As the release before stored them.
     let storage = db.routes_db(&id).unwrap();
     let publication = &read[0].publication.id;
     for name in [
@@ -1160,56 +1175,83 @@ async fn a_day_whose_responses_are_packed_as_zstd_reads_and_rebuilds_the_same() 
         "itinerary:itinerary-1",
         "itinerary:itinerary-2",
     ] {
-        let text = response(&storage, publication, name).text().unwrap();
-        let body = zstd::encode_all(text.as_bytes(), 9).unwrap();
+        let sent = sent(&response(&storage, publication, name).text().unwrap());
         storage
             .exec(
-                "UPDATE route_raw SET encoding='zstd',body=? WHERE publication_id=? AND name=?",
-                rusqlite::params![body, publication, name],
+                "UPDATE route_raw SET encoding=?,body=? WHERE publication_id=? AND name=?",
+                rusqlite::params![sent.encoding, sent.body, publication, name],
             )
             .unwrap();
     }
     assert_eq!(views(), read);
     db.reprocess_routes(&id, Some(day)).unwrap();
     assert_eq!(views(), read);
-    // Nothing packs one any other way.
-    let refused = storage.exec("UPDATE route_raw SET encoding='brotli'", []);
-    assert!(refused.is_err());
 }
 
 #[tokio::test]
-async fn a_day_without_its_responses_reads_from_its_rows_and_is_left_as_it_is() {
+async fn a_days_responses_go_after_ninety_days_and_its_rows_stay() {
     install();
     let (_root, db, id) = ready();
     let state = State::new(db.config.clone()).unwrap();
-    let (without, with) = ("2026-09-24", "2026-09-25");
-    for day in [without, with] {
-        let capture = routes::fixture(&request(day, Mode::Final)).unwrap();
-        publish(&state, &db, &id, day, day, &capture).await;
+    let actor = common::a_user(&db);
+    let today = today(&db, &id);
+    let day = |back: i64| (today - back.days()).to_string();
+    let capture = |back| routes::fixture(&request(&day(back), Mode::Final)).unwrap();
+    for back in [94, 92, 91, 90] {
+        publish(&state, &db, &id, &day(back), &day(back), &capture(back)).await;
     }
-    let view = |day: &str| (db.route_itinerary(&id, day, "itinerary-2").unwrap()).unwrap();
-    let whole = view(without);
-    // As the next release leaves a day once it's old.
-    let let_go = "DELETE FROM route_raw WHERE publication_id=?";
+    // The oldest's work phones were never extracted, and the next is still being saved.
     let storage = db.routes_db(&id).unwrap();
-    storage.exec(let_go, [&whole.publication.id]).unwrap();
-    // It's listed still, and reads as it did but for its stops and removed packages, which only
-    // they had.
-    let listed = db.route_days(&id).unwrap().days;
-    let listed: Vec<_> = listed.iter().map(|each| each.day.as_str()).collect();
-    assert_eq!(listed, [with, without]);
-    let kept = RouteItineraryDetail {
+    let unextracted = "UPDATE route_publications SET adapter_version=2 WHERE day=?";
+    storage.exec(unextracted, [day(94)]).unwrap();
+    let jobs = db.enqueue_routes(&id, None, "saving", Some(&day(93)), Mode::Final, 1);
+    let staged = stage(&state, &db, &id, s(&jobs.unwrap()[0], "id"), capture(93)).await;
+    staged.unwrap();
+    let held = || {
+        [94, 93, 92, 91, 90].map(|back| {
+            let of_day = "SELECT count(*) FROM route_raw r JOIN route_publications p \
+                ON p.id=r.publication_id WHERE p.day=?";
+            storage.count(of_day, [day(back)]).unwrap()
+        })
+    };
+    let view = |back: i64| {
+        let read = db.route_itinerary(&id, &day(back), "itinerary-2").unwrap();
+        read.unwrap()
+    };
+    let whole = view(91);
+    // Nothing goes while Routes is off.
+    db.set_feature(&id, "routes", false, &actor).unwrap();
+    db.expire_routes(&id).unwrap();
+    assert_eq!(held(), [4; 5]);
+    // On, a pass lets go of one day's, the oldest's first, its phones extracted or not, and never of
+    // one ninety days back, though the DSP keeps every day.
+    db.set_feature(&id, "routes", true, &actor).unwrap();
+    for left in [
+        [0, 4, 4, 4, 4],
+        [0, 4, 0, 4, 4],
+        [0, 4, 0, 0, 4],
+        [0, 4, 0, 0, 4],
+    ] {
+        assert_eq!(db.expire_routes(&id).unwrap(), 0);
+        assert_eq!(held(), left);
+    }
+    // The days are listed still, and read as they did but for their stops and removed packages,
+    // which only their responses had.
+    let without = RouteItineraryDetail {
         stops: None,
         inactive_tasks: None,
         ..whole
     };
-    assert_eq!(view(without), kept);
-    assert!(view(with).stops.is_some());
-    // A rebuild of every day passes it over.
+    assert_eq!(view(91), without);
+    assert!(view(90).stops.is_some());
+    let listed = db.route_days(&id).unwrap().days;
+    let listed: Vec<_> = listed.iter().map(|each| each.day.clone()).collect();
+    assert_eq!(listed, [90, 91, 92, 94].map(day));
+    // A rebuild of every day passes them over.
     let rebuilt = db.reprocess_routes(&id, None).unwrap().publications;
-    let rebuilt: Vec<_> = rebuilt.iter().map(|each| each.day.as_str()).collect();
-    assert_eq!(rebuilt, [with]);
-    assert_eq!(view(without), kept);
+    let rebuilt: Vec<_> = rebuilt.iter().map(|each| each.day.clone()).collect();
+    assert_eq!(rebuilt, [day(90)]);
+    assert_eq!(view(91), without);
 }
 
 #[test]
