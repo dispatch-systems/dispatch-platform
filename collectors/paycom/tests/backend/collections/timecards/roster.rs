@@ -54,7 +54,8 @@ fn a_roster_never_asked_for_is_noted_by_labels_alone() {
         standing(&search, &json!(0)),
         json!({"page":"timecardsearch","state":"pending","reason":"page_loading","asked":0})
     );
-    let elsewhere = seen("https://www.paycomonline.net/v4/cl/fixture");
+    let elsewhere =
+        seen("https://www.paycomonline.net/v4/cl/fixture?next=/v4/cl/web.php/timecardsearch/index");
     assert_eq!(
         standing(&elsewhere, &Value::Null),
         json!({"page":"other","state":"pending","reason":"page_loading","asked":null})

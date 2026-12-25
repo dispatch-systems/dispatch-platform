@@ -283,7 +283,7 @@ fn employee(code: &str, row: &Value) -> (Option<Value>, Vec<&'static str>) {
     });
     (employee, unexpected)
 }
-/// Paycom's pages between signing in and the roster, each by a part of its address.
+/// Paycom's pages between signing in and the roster, each by a part of its path.
 const PAGES: &[&str] = &[
     "cl-login",
     "security-question",
@@ -295,8 +295,11 @@ const PAGES: &[&str] = &[
 /// Where a page that never asked for its roster stood, and how often it asked at an address
 /// like the roster's: labels alone, since its address and its text can hold anything.
 fn standing(seen: &Value, asked: &Value) -> Value {
-    let url = s(&seen["snapshot"], "url");
-    let page = PAGES.iter().find(|page| url.contains(**page));
+    // Without the query, which can name the page it goes on to.
+    let path = s(&seen["snapshot"], "url").split(['?', '#']).next();
+    let page = PAGES
+        .iter()
+        .find(|page| path.is_some_and(|path| path.contains(**page)));
     json!({"page":page.unwrap_or(&"other"),"state":seen["state"],"reason":seen["reason"],
         "asked":asked.as_u64()})
 }
