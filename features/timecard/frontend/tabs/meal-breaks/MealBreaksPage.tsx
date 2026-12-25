@@ -134,8 +134,9 @@ export function MealBreaksPage({
     pageSize: 100,
     subRows: (line) => line.more,
   });
-  // Each day starts closed on its first page, whether someone chose it or midnight moved on to it.
-  const [pagedDay, setPagedDay] = useState(date);
+  // Each day starts closed on its first page, whether someone chose it or midnight moved on to it:
+  // the day is kept as long as the page number, as another tab opens.
+  const [pagedDay, setPagedDay] = useUpdateState('meal-day', date);
   if (date !== pagedDay) {
     setPagedDay(date);
     setPage(0);

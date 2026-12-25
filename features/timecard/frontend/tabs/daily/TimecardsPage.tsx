@@ -8,6 +8,7 @@ import {
   useDailyTimecards,
   useDailyPunches,
 } from '../../../api/client.js';
+import { useUpdateState } from '../../../../../core/shell/frontend/runtime/navigation-state.js';
 import { useTableState } from '../../../../../core/shell/frontend/runtime/useTableState.js';
 import {
   DataState,
@@ -52,8 +53,9 @@ export function TimecardsPage({
   const state = useTableState('timecard', { id: 'name', desc: false });
   const sort = state.sort!;
   const [selected, setSelected] = useState<Card>();
-  // Each day starts on its first page, whether someone chose it or midnight moved on to it.
-  const [pagedDay, setPagedDay] = useState(date);
+  // Each day starts on its first page, whether someone chose it or midnight moved on to it: the day
+  // is kept as long as the page number, as another tab opens.
+  const [pagedDay, setPagedDay] = useUpdateState('timecard-day', date);
   if (date !== pagedDay) {
     setPagedDay(date);
     state.setPage(0);
