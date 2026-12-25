@@ -7,6 +7,7 @@ import { useAction } from '../../../core/shell/frontend/runtime/useAction.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import { LeaveGuards, type Guards } from '../../../core/shell/frontend/runtime/leave.js';
 import { HostedTab, usePageTabs } from '../../../core/shell/frontend/runtime/PageTabs.js';
+import { unfinishedKey } from '../../../core/shell/frontend/runtime/unfinished.js';
 import { usePrintNotice } from './notice/usePrintNotice.js';
 import { type HistoryFilters, useWriteup } from '../api/client.js';
 import { useConductAddress, type ConductAddress } from './address.js';
@@ -23,7 +24,7 @@ import { WriteupsTab } from './writeups/WriteupsTab.js';
 function EditWriteup({
   id,
   ...form
-}: { id: string } & Omit<Parameters<typeof WriteupForm>[0], 'initial' | 'editing'>) {
+}: { id: string } & Omit<Parameters<typeof WriteupForm>[0], 'initial' | 'editing' | 'keptAs'>) {
   const read = useWriteup(id);
   return (
     <DataState data={read.data} error={read.error} retry={read.refresh}>
@@ -105,7 +106,7 @@ function Lists({
 }
 
 /** Conduct: its drivers and writeups, one driver, one writeup, or one being written. */
-export function ConductPage({ view }: { view: DspView }) {
+export function ConductPage({ userId, view }: { userId: string; view: DspView }) {
   const { overview, error, refresh, take, reload } = useConduct(view.dsp.timezone);
   const [guards] = useState<Guards>(() => new Set());
   const { address, open, back, filters } = useConductAddress(guards);
@@ -190,9 +191,10 @@ export function ConductPage({ view }: { view: DspView }) {
                 />
               ) : (
                 <WriteupForm
-                  key={view.token}
+                  key={address.person ?? ''}
                   overview={overview}
                   initial={emptyDraft(overview.today, address.person)}
+                  keptAs={unfinishedKey(userId, view.dsp.id, `conduct.new:${address.person ?? ''}`)}
                   supervisorName={supervisorName}
                   cancel={back}
                   saved={opened}

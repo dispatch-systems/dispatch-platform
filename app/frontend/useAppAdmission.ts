@@ -26,6 +26,10 @@ import { messageOf } from '../../core/shell/frontend/lib/errors.js';
 import { hasFeature } from '../../core/shell/frontend/runtime/features.js';
 import { leavePresence, usePresence } from '../../core/shell/frontend/runtime/presence.js';
 import { heldView, openView, saveRole } from '../../core/shell/frontend/runtime/session.js';
+import {
+  dropOldUnfinished,
+  dropUnfinishedOf,
+} from '../../core/shell/frontend/runtime/unfinished.js';
 import { getSession } from '../../core/shell/frontend/runtime/endpoints.js';
 import { cancelPrefetches } from '../../core/shell/frontend/runtime/prefetch.js';
 import { verified } from '../../core/shell/frontend/runtime/access-recovery.js';
@@ -73,6 +77,7 @@ export function useAppAdmission(
       const request = ++sessionRequest.current;
       admission.current++;
       cancelPrefetches();
+      dropOldUnfinished();
       credentials(activeCsrf);
       clearCustomFeatures();
       clearPlatformFeatures();
@@ -380,7 +385,12 @@ export function useAppAdmission(
   }, [session, dspId, fail, securityRequired, showAuth, reopen]);
   async function logout() {
     await leavePresence();
-    await api('/api/auth/logout', {});
+    try {
+      await api('/api/auth/logout', {});
+    } finally {
+      // Refused as the session had already ended, they have signed out all the same.
+      if (session) dropUnfinishedOf(session.user.id);
+    }
     admission.current++;
     sessionRequest.current++;
     cancelPrefetches();

@@ -33,7 +33,8 @@ export const feature: FrontendFeature = {
       feature: 'conduct',
       permission: ({ view }) => can(view, 'conduct.use'),
       preload: load,
-      render: ({ view }) => createElement(ConductPage, { key: view.token, view }),
+      render: ({ session, view }) =>
+        createElement(ConductPage, { key: view.token, userId: session.user.id, view }),
       prefetch: ({ view, warm }) => {
         if (can(view, 'conduct.use')) warm([conductUrl]);
       },

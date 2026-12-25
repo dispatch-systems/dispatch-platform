@@ -1,4 +1,10 @@
-import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
+import {
+  test,
+  expect,
+  login,
+  openDsp,
+  signIn,
+} from '../../../../core/shell/tests/support/fixtures.js';
 import type { Page } from '@playwright/test';
 
 async function newUniform(page: Page) {
@@ -425,4 +431,38 @@ test('the drivers list opens by name and sorts by the column clicked, until the 
     'ascending',
   );
   await expect.poll(async () => ordered(await names(), byName)).toBe(true);
+});
+
+test('a new writeup is back once its writer signs in again, and gone once saved', async ({
+  page,
+  dispatch,
+}) => {
+  const name = await newUniform(page);
+  await complete(page);
+  const correction = 'Check the uniform with dispatch before starting the route.';
+  await text(page, '3. Corrective action', correction);
+  // The session ends on the server, and the page learns of it as it saves.
+  const { csrf } = await (await page.request.get('/api/session')).json();
+  const ended = await page.request.post('/api/auth/logout', {
+    data: {},
+    headers: { origin: dispatch.env.DISPATCH_ORIGIN!, 'x-csrf-token': csrf },
+  });
+  expect(ended.status()).toBe(200);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await signIn(page);
+
+  const driver = page.getByRole('combobox', { name: 'Driver', exact: true });
+  await expect(driver).toHaveValue(name);
+  await expect(page.getByRole('textbox', { name: '3. Corrective action' })).toHaveValue(correction);
+  await expect(page.locator('.conduct-paper')).toContainText('a safety vest');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Conduct', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Search drivers' }).fill(name);
+  await page.getByRole('combobox', { name: 'Category', exact: true }).selectOption('uniform');
+  await expect(page.locator('tbody tr').filter({ hasText: name })).toHaveCount(1);
+  await page.getByRole('button', { name: 'New writeup' }).click();
+  await expect(driver).toHaveValue('');
+  await expect(page.getByRole('textbox', { name: '3. Corrective action' })).toHaveValue('');
 });

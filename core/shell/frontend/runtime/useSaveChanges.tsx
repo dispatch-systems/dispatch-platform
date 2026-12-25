@@ -12,6 +12,8 @@ export type Changes = {
   saveable: boolean;
   /** Saves them; whether leaving then goes on, as it doesn't where the save failed. */
   save: () => Promise<boolean>;
+  /** Drops what is kept of them outside the editor, as the member discards them. */
+  discard?: () => void;
 };
 
 /**
@@ -26,6 +28,7 @@ export function useSaveChanges({
   dirty,
   saveable,
   save,
+  discard,
   above,
 }: Changes & {
   /** Shown over any other dialog or sheet open, as it is when the page itself asks. */
@@ -41,7 +44,10 @@ export function useSaveChanges({
   const asking = going && (
     <SaveChangesDialog
       saveable={saveable}
-      discard={goOn}
+      discard={() => {
+        discard?.();
+        goOn();
+      }}
       save={async () => {
         const saved = await save();
         if (saved) goOn();

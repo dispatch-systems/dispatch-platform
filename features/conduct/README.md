@@ -130,6 +130,9 @@ with a photo of the paper signed, which someone who manages Conduct can replace 
 - `frontend/compose/`: the writeup form, searchable driver picker and directly editable
   template blanks, with full-text editing and client-side section limits, and a Last coached box
   that adds a line with the date to fill to the prior discussion, or takes it out; `draft.ts` fills it as a person and a category are
-  chosen, keeping whatever someone changed.
+  chosen, keeping whatever someone changed. A new writeup not saved yet stays in the browser's tab
+  (`kept.ts`, on the shell's `runtime/unfinished.ts`), its text and the driver's code, never their
+  name, until it's saved, discarded, its writer signs out or it's a day old: a reload, or signing
+  in again after the session ended by itself, opens the form with it.
 - `frontend/drivers/`, `frontend/writeups/`, `frontend/settings/`: each screen;
   `settings/StepDown.tsx` sets a category's step down.
