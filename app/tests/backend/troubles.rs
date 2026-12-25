@@ -1,12 +1,17 @@
 //! What's broken, as a look finds it at a DSP that collects from Paycom and Cortex, reads its
 //! routes live and has a phone: each thing listed while it's wrong and gone once it isn't, and
 //! emailed to the platform's owners once as the next look still finds it, what couldn't be looked
-//! at staying as it was. The server looks by itself.
+//! at staying as it was. The server's own storage and backup are told of too. It looks by itself.
 use dispatch_core::{
     Code, State,
+    backups::{PLATFORM, api::types::KeepUnit, history, schedule::Keep},
     collection::{jobs, registry::Provider, schedules::Scheduled},
     db::{self, Store, at},
-    foundation::{clock, crypto},
+    foundation::{
+        clock,
+        config::{BackupStore, ObjectStore},
+        crypto,
+    },
     platform_owner::troubles::look,
     testing,
 };
@@ -28,6 +33,8 @@ struct Platform {
     dsp: String,
     /// Noon where the DSP is.
     noon: i64,
+    /// The storage left, in bytes.
+    free: u64,
 }
 /// A DSP whose services are connected and have worked, with every feature on.
 fn platform() -> Platform {
@@ -50,12 +57,13 @@ fn platform() -> Platform {
         state,
         dsp,
         noon,
+        free: 15 << 30,
     }
 }
 impl Platform {
     /// What a look at `now` leaves listed.
     async fn listed(&self, now: i64) -> Vec<String> {
-        look(&self.state, now).await.unwrap();
+        look(&self.state, now, self.free).await.unwrap();
         self.open()
     }
     /// What the last look left listed, the server's own first.
@@ -152,6 +160,18 @@ fn timecards() -> Scheduled {
 /// Ends whatever run of Timecards is queued.
 fn ended(db: &Store) {
     testing::set_status_of_kind(db, timecards().collection.job_kind, "succeeded").unwrap();
+}
+/// Ends a backup of `of` asked for at `asked`, to `error` or as it succeeds.
+fn backed_up(db: &Store, of: &str, asked: i64, error: Option<&str>) {
+    let keep = Keep::For(30, KeepUnit::Day);
+    let id = history::ask(&db.platform, of, None, None, keep, &[]).unwrap();
+    let asked_at = "UPDATE backups SET created_at=? WHERE id=?";
+    db.platform.exec(asked_at, params![asked, id]).unwrap();
+    match error {
+        Some(error) => history::failed(&db.platform, &id, error),
+        None => history::succeeded(&db.platform, &id, &[], 0),
+    }
+    .unwrap();
 }
 /// Turns Timecards' schedule on or off, as a person does.
 fn switch(db: &Store, dsp: &str, enabled: bool) {
@@ -431,6 +451,53 @@ async fn each_thing_is_listed_while_it_is_broken() {
         happen(&on.db, &on.dsp);
         assert_eq!(on.listed(noon).await, words, "{what}");
     }
+}
+
+#[tokio::test]
+async fn storage_running_low_and_the_servers_own_backup_failing_are_told_of_once() {
+    let mut on = platform();
+    let noon = on.noon;
+    let failed = Some("object_store_unavailable");
+    backed_up(&on.db, PLATFORM, 1, failed);
+    backed_up(&on.db, PLATFORM, 2, failed);
+    assert!(on.listed(noon).await.is_empty(), "nowhere to keep backups");
+
+    let mut config = on.db.config.clone();
+    config.backups = Some(BackupStore {
+        objects: ObjectStore {
+            endpoint: "http://127.0.0.1:9".into(),
+            bucket: "backups".into(),
+            access_key_id: "id".into(),
+            secret_access_key: "secret".into(),
+            only: false,
+        },
+        key: [7; 32],
+    });
+    on.state = State::new(config).unwrap();
+    let backup = "The backup of its own data failed";
+    assert_eq!(on.listed(noon + MINUTE).await, [backup]);
+    backed_up(&on.db, PLATFORM, 3, None);
+    assert!(on.listed(noon + 2 * MINUTE).await.is_empty());
+    backed_up(&on.db, PLATFORM, 4, failed);
+    backed_up(&on.db, &on.dsp, 5, failed);
+    assert!(
+        on.listed(noon + 3 * MINUTE).await.is_empty(),
+        "it's tried again within the hour"
+    );
+    backed_up(&on.db, PLATFORM, 6, failed);
+    on.free = (29 << 30) / 2;
+    let storage = "Only 14.5 GiB of storage is available";
+    for minute in 4..=6 {
+        assert_eq!(on.listed(noon + minute * MINUTE).await, [backup, storage]);
+    }
+    let emails = on.emails();
+    assert_eq!(emails.len(), 1);
+    let text = emails[0]["text"].as_str().unwrap();
+    for words in [backup, storage] {
+        assert!(text.contains(&format!("Dispatch: {words}\n")), "{text}");
+    }
+    on.free = 15 << 30;
+    assert_eq!(on.listed(noon + 7 * MINUTE).await, [backup]);
 }
 
 #[tokio::test]

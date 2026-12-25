@@ -9,6 +9,7 @@ use crate::{
     foundation::observability,
     manifest::{self, Feature, registry},
     platform_owner::troubles,
+    server::operations::available_space,
 };
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
@@ -58,7 +59,11 @@ impl Maintenance {
         if self.began.elapsed() >= FIRST_LOOK && self.running.insert(LOOK) {
             let state = state.clone();
             self.tasks.spawn(async move {
-                if let Err(error) = troubles::look(&state, now()).await {
+                let looked = async {
+                    let free = available_space(&state.config.root)?;
+                    troubles::look(&state, now(), free).await
+                };
+                if let Err(error) = looked.await {
                     super::scheduler::failed("troubles_failed", &error);
                 }
                 LOOK

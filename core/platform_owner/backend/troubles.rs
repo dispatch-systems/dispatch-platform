@@ -1,13 +1,15 @@
-//! What's broken, for the platform owners alone: the server's own failed answers, and at each
-//! active DSP what core and its features find wrong now. Looked at once a minute and kept in the
+//! What's broken, for the platform owners alone: the server's own failed answers, storage running
+//! low and its own data's backup failing, and at each active DSP what core and its features find
+//! wrong now. Looked at once a minute and kept in the
 //! platform's database, which the DSPs page and Diagnostics read, and emailed to the owners once,
 //! as the next look still finds it. One that ends is kept 12 hours more: back sooner, it's listed
 //! again and not emailed again.
 use crate::{
     Changes, Error, Result, State,
     accounts::api::types::Dsp,
+    backups::history,
     collection::troubles::{self as collecting, COLLECTION},
-    db::{FromRow, Row, Store, at},
+    db::{FromRow, Row, Store, at, objects::PLATFORM},
     foundation::{clock, observability},
     manifest::{Trouble, registry},
     platform_owner::api::types::PlatformTrouble,
@@ -29,6 +31,10 @@ const KEPT_MS: i64 = 12 * 60 * 60 * 1000;
 const LINES_MOST: usize = 40;
 /// What the server's own is said of, where another names its DSP.
 const SERVER: &str = "Dispatch";
+const GIB: u64 = 1 << 30;
+/// The least storage left free: about what a release's copy and a week of growth take, so there's
+/// time to act before the disk is full.
+const STORAGE_LEAST: u64 = 15 * GIB;
 
 /// What a look found: of a DSP, by its ID, or of the server itself.
 type Found = (Option<String>, Vec<Trouble>);
@@ -117,10 +123,13 @@ impl Open {
     }
 }
 
-/// Looks at what's broken at `now`, a DSP at a time so other work goes between, keeps what
-/// changed since the last look and emails the owners what they haven't been told of.
-pub async fn look(state: &Arc<State>, now: i64) -> Result<()> {
-    let mut found: Vec<Found> = vec![(None, server(state.faults.recent(now)))];
+/// Looks at what's broken at `now`, with `free` bytes of storage left, a DSP at a time so other
+/// work goes between, keeps what changed since the last look and emails the owners what they
+/// haven't been told of.
+pub async fn look(state: &Arc<State>, now: i64, free: u64) -> Result<()> {
+    let faults = state.faults.recent(now);
+    let own = state.read(move |db| server(db, faults, free)).await?;
+    let mut found: Vec<Found> = vec![(None, own)];
     for dsp in state.read(|db| db.served_dsps()).await? {
         let id = dsp.id.clone();
         match state.read(move |db| broken(db, &dsp, now)).await {
@@ -148,17 +157,32 @@ pub async fn look(state: &Arc<State>, now: i64) -> Result<()> {
     Ok(())
 }
 
-/// The server's own: the requests it failed in the last hour.
-fn server(faults: usize) -> Vec<Trouble> {
-    let words = match faults {
-        0 => return vec![],
-        1 => "1 server error in the last hour".to_owned(),
-        _ => format!("{faults} server errors in the last hour"),
+/// The server's own: the requests it failed in the last hour, storage running low, and the backup
+/// of its own data failing.
+fn server(db: &Store, faults: usize, free: u64) -> Result<Vec<Trouble>> {
+    let mut found = Vec::new();
+    let mut add = |id: &str, words: String| {
+        found.push(Trouble {
+            id: id.into(),
+            words,
+        })
     };
-    vec![Trouble {
-        id: "server".into(),
-        words,
-    }]
+    match faults {
+        0 => {}
+        1 => add("server", "1 server error in the last hour".into()),
+        _ => add("server", format!("{faults} server errors in the last hour")),
+    }
+    if free < STORAGE_LEAST {
+        let left = free as f64 / GIB as f64;
+        add(
+            "storage",
+            format!("Only {left:.1} GiB of storage is available"),
+        );
+    }
+    if db.config.backups.is_some() && history::failing(&db.platform, PLATFORM)? {
+        add("backup", "The backup of its own data failed".into());
+    }
+    Ok(found)
 }
 /// What core finds broken at the DSP, then each of its features, by IDs of the DSP's own.
 fn broken(db: &Store, dsp: &Dsp, now: i64) -> Result<Vec<Trouble>> {
