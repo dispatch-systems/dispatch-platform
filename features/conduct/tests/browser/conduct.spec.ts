@@ -441,7 +441,15 @@ test('a new writeup is back after a reload or signing in again, and gone once sa
   dispatch,
 }) => {
   await page.clock.install();
-  const name = await newUniform(page);
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  // A sign-out that didn't go through leaves them signed in, and what they write is kept all the same.
+  await page.route('**/api/auth/logout', (route) => route.abort(), { times: 1 });
+  await page.locator('.account-menu summary').click();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await page.getByRole('link', { name: 'Conduct', exact: true }).click();
+  const name = await uniform(page);
   await complete(page);
   const correction = 'Check the uniform with dispatch before starting the route.';
   await text(page, '3. Corrective action', correction);

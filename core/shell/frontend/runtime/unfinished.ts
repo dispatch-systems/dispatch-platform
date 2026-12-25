@@ -48,9 +48,10 @@ export function readUnfinished(key: string): string | undefined {
  * was written. */
 export function keepUnfinished(key: string, text: string) {
   if (readUnfinished(key) === text) return;
+  // Before it's asked when they signed out, so another tab doing so meanwhile drops it too.
+  const at = Date.now();
   try {
-    if (since > signedOutAt(key))
-      sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), text }));
+    if (since > signedOutAt(key)) sessionStorage.setItem(key, JSON.stringify({ at, text }));
   } catch {
     // Not kept in the tab, it's still in its editor.
   }

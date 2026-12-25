@@ -389,10 +389,12 @@ export function useAppAdmission(
     await leavePresence();
     try {
       await api('/api/auth/logout', {});
-    } finally {
+    } catch (error) {
       // Refused as the session had already ended, they have signed out all the same.
-      dropAccountUnfinished();
+      if (error instanceof ApiError && error.status === 401) dropAccountUnfinished();
+      throw error;
     }
+    dropAccountUnfinished();
     admission.current++;
     sessionRequest.current++;
     cancelPrefetches();
