@@ -29,6 +29,9 @@ pub struct Workday {
 )]
 #[serde(rename_all = "camelCase")]
 pub struct TodaysRoutes {
+    /// The latest change to a conversation it's as new as, as the page's list counts them.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub revision: i64,
     /// The live day, YYYY-MM-DD; none once live route data holds no read of today.
     pub day: Option<String>,
     pub drivers: Vec<RouteDriver>,

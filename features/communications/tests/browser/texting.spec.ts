@@ -281,7 +281,7 @@ test('with its phone and no Slack, Communications opens on Recents, where its te
   );
 });
 
-test('left for Home and opened again, the page has its list and its conversation at once, reads the list and Today’s Routes once, shows a text that came meanwhile, and opens by itself who wrote last', async ({
+test('left for Home and opened again, the page has its list and its conversation at once, reads the list and Today’s Routes once, or Today’s Routes twice when the list is newer, shows a text that came meanwhile, and opens by itself who wrote last', async ({
   page,
   dispatch,
 }) => {
@@ -328,15 +328,19 @@ test('left for Home and opened again, the page has its list and its conversation
 
   await page.getByRole('link', { name: 'Home Page', exact: true }).click();
   await atHome(page);
-  await text('4255550141');
   answers = eventGate();
+  const routes = page.waitForResponse('**/api/dsp/communications/routes');
   await phone.click();
   await expect(stranger).toContainText('Which door?');
+  // Come once Today's Routes has answered and before the list does, a text is in the list alone:
+  // Today's Routes is read again.
+  await routes;
+  await text('4255550141');
   answers.release();
   await expect(
     page.getByRole('region', { name: '(425) 555-0141' }).locator('.thread'),
   ).toContainText('Are you there?');
-  expect(asked.list).toBe(3);
+  await expect.poll(() => asked).toEqual({ list: 3, routes: 4 });
 });
 
 test('a press as someone else’s text moves the list marks nobody done; a moment later, and right after one’s own Done, it does', async ({

@@ -7,9 +7,9 @@ import { routeGroups, routeRows, type TodaysRead } from './todays-routes.js';
 
 // Today's Routes as live route data holds it, read while it shows: at once, again every
 // `ROUTES_READ_MS` while the page is in view, as its live reads come every few minutes and say
-// nothing as they do, and again once an update changes a work conversation, or the list is read
-// afresh; and as the page comes back into view or the browser back online, a failed read tried
-// again, as the dashboard's reads are.
+// nothing as they do, and again once an update changes a work conversation, the list is read
+// afresh, or the list the page opens with turns out newer; and as the page comes back into view or
+// the browser back online, a failed read tried again, as the dashboard's reads are.
 
 /** How often Today's Routes is read again while it shows, for its drivers' progress. */
 const ROUTES_READ_MS = 60_000;
@@ -52,8 +52,15 @@ export function useTodaysRoutes(
     load,
   );
   const read = shown ? data : undefined;
-  // Grouped again only as Today's Routes or the list answers anew, not as the page draws again.
   const routes = read?.value;
+  // Asked for with the list as the page opens, it may miss a change the list has.
+  const compared = useRef(false);
+  useEffect(() => {
+    if (compared.current || !caughtUp || !routes || !inbox) return;
+    compared.current = true;
+    if (routes.revision < inbox.revision) setGeneration((n) => n + 1);
+  }, [caughtUp, routes, inbox]);
+  // Grouped again only as Today's Routes or the list answers anew, not as the page draws again.
   const groups = useMemo(
     () => (routes && inbox ? routeGroups(routeRows(routes, inbox.conversations)) : []),
     [routes, inbox],

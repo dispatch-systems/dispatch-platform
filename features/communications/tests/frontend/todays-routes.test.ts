@@ -49,6 +49,7 @@ const driver = (id: string, wave: number | null, conversation?: Conversation): R
 
 test('Today’s Routes lists its drivers by name, waiting or not, then the work phones nobody held, the latest written in first, each with its latest conversation', () => {
   const routes = {
+    revision: 1,
     day: '2026-10-26',
     // By name, as the server lists them.
     drivers: [
@@ -108,7 +109,7 @@ test('a driver’s work phone at the stop stands through the two hours after, th
   // Their conversation, read half an hour after the stop, then Today's Routes a minute on.
   const avery = work('avery', 500);
   const read = { value: { today: stopped, working: false }, at: 1_000 };
-  const over = { value: { day: null, drivers: [], phones: [] }, at: 61_000 };
+  const over = { value: { revision: 1, day: null, drivers: [], phones: [] }, at: 61_000 };
   assert.equal(todayOf(avery, read, over).today?.phone, '+12065550101');
   // As the two hours end, the conversation is read again, with none.
   const none = { value: { today: null, working: false }, at: 7_200_000 };
@@ -128,7 +129,7 @@ test('whom a conversation is with is working as the read that answered last has 
     with: { ...work('avery-own', 600).with, code: 'P1' },
   };
   const day = (drivers: RouteDriver[]) => ({
-    value: { day: '2026-11-05', drivers, phones: [] },
+    value: { revision: 1, day: '2026-11-05', drivers, phones: [] },
     at: 2_000,
   });
   // Read before they had a route; Today's Routes, since, has them on one.
@@ -167,7 +168,7 @@ test('whom a conversation is with is working as the read that answered last has 
   const both = todayOf(personal, read, split).today;
   assert.deepEqual([both?.route, both?.phone], ['CX1', '+12065550101']);
   // Today's Routes, since, lists no day: no one is working, their route as the read had it.
-  const over = { value: { day: null, drivers: [], phones: [] }, at: 2_000 };
+  const over = { value: { revision: 1, day: null, drivers: [], phones: [] }, at: 2_000 };
   assert.deepEqual(todayOf(personal, before, over), { ...before.value, working: false });
 });
 
@@ -196,6 +197,7 @@ test('Recents shows a driver’s route on each of their conversations Driver Mat
     };
   };
   const routes = {
+    revision: 1,
     day: '2026-11-05',
     drivers: [
       on('avery', 'P1', 'CX1', work('avery', 500)),

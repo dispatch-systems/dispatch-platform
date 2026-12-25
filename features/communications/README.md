@@ -227,10 +227,11 @@ next day's drivers fill it as its live reads start.
   phone they texted on.
 - **Fresh:** read when it or Recents shows, again every minute while the page is in view
   (`ROUTES_READ_MS`), as live reads say nothing as they come, at once when an update changes a
-  work conversation, and as the page comes back into view or the browser back online, a read that
-  failed tried again, as the dashboard's reads are. Until a read answers, loading, or offline or
-  paused, as the dashboard's pages say it, never No routes; a read that fails says why in Today's
-  Routes, the list or the board, and nowhere else. A driver's work conversation open shows only
+  work conversation or the list the page opens with turns out newer (`revision`), and as the page
+  comes back into view or the browser back online, a read that failed tried again, as the
+  dashboard's reads are. Until a read answers, loading, or offline or paused, as the dashboard's
+  pages say it, never No routes; a read that fails says why in Today's Routes, the list or the
+  board, and nowhere else. A driver's work conversation open shows only
   with one of the two (opening it shows Today's Routes, unless Recents shows; choosing another
   section closes it), so its route, van, stops and pace follow this read, as an update changes
   it only as their work phone does.
