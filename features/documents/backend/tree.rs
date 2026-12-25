@@ -180,7 +180,7 @@ impl Tree {
             .map(|row| row.id != root && inside(row))
             .collect();
         drop(places);
-        // The files the shortcuts inside stand for stay beside the tree, wherever they are.
+        // The files outside that shortcuts inside stand for stay beside the tree.
         let targets: HashSet<Arc<str>> = rows
             .iter()
             .zip(&kept)
@@ -196,19 +196,27 @@ impl Tree {
             }
             kept[place - 1]
         });
-        for row in &mut rows {
-            row.stands_for = row
-                .target
-                .as_ref()
-                .and_then(|target| linked.get(target))
-                .map(|file: &Row| Arc::new(file.clone()));
-        }
         rows.shrink_to_fit();
         let places: HashMap<Arc<str>, u32> = rows
             .iter()
             .enumerate()
             .map(|(place, row)| (Arc::clone(&row.id), place as u32))
             .collect();
+        // A shortcut stands for a file inside, or for one of those beside the tree.
+        let files: Vec<Option<Arc<Row>>> = rows
+            .iter()
+            .map(|row| {
+                let target = row.target.as_ref()?;
+                let file = match places.get(target) {
+                    Some(place) => &rows[*place as usize],
+                    None => linked.get(target)?,
+                };
+                Some(Arc::new(file.clone()))
+            })
+            .collect();
+        for (row, file) in rows.iter_mut().zip(files) {
+            row.stands_for = file;
+        }
         // Each row's folder: the main folder, after the rows, or a row.
         let folders: Vec<usize> = rows
             .iter()
@@ -362,31 +370,38 @@ impl Tree {
     }
     /// Brings the tree up to date with what changed in Drive. A file Dispatch changed itself
     /// keeps its change when the feed describes it from before. Answers whether a folder
-    /// came in from elsewhere in the account, whose files the tree doesn't know: then the
-    /// Drive is listed whole again.
+    /// came in from elsewhere in the account, whose files the tree doesn't know, or a shortcut
+    /// whose file it doesn't: then the Drive is listed whole again.
     pub fn follow(&mut self, changes: Vec<Changed>) -> bool {
         if changes.is_empty() {
             return false;
         }
-        let mut arrived = Vec::new();
+        let mut unsure = Vec::new();
         let mut gone = HashSet::new();
         for change in changes {
             match change {
-                Changed::Kept(item) => match self.places.get(item.id.as_str()) {
-                    Some(place) => {
-                        let row = &mut self.rows[*place as usize];
-                        if *row.modified <= *item.modified_time {
-                            *row = Row::from(*item);
+                Changed::Kept(item) => {
+                    let known = self.places.get(item.id.as_str());
+                    // A shortcut Dispatch confirmed is known before the feed names it, and
+                    // the file it stands for may still not be.
+                    if item.shortcut_details.is_some()
+                        || known.is_none() && item.mime_type == FOLDER
+                    {
+                        unsure.push(item.id.clone());
+                    }
+                    match known {
+                        Some(place) => {
+                            let row = &mut self.rows[*place as usize];
+                            if *row.modified <= *item.modified_time {
+                                *row = Row::from(*item);
+                            }
+                        }
+                        None => {
+                            self.linked.remove(item.id.as_str());
+                            self.rows.push(Row::from(*item));
                         }
                     }
-                    None => {
-                        if item.mime_type == FOLDER {
-                            arrived.push(item.id.clone());
-                        }
-                        self.linked.remove(item.id.as_str());
-                        self.rows.push(Row::from(*item));
-                    }
-                },
+                }
                 Changed::Gone(id) => {
                     gone.insert(id);
                 }
@@ -395,11 +410,12 @@ impl Tree {
         self.rows.retain(|row| !gone.contains(&*row.id));
         self.linked.retain(|id, _| !gone.contains(&**id));
         self.regrow();
-        // A folder that stays outside, such as another DSP's in the same account, brings
-        // nothing in.
-        arrived
+        // One that stays outside, such as another DSP's in the same account, brings nothing
+        // in.
+        unsure
             .iter()
-            .any(|id| self.places.contains_key(id.as_str()))
+            .filter_map(|id| self.get(id))
+            .any(|row| row.folder() || row.unavailable())
     }
     fn regrow(&mut self) {
         let mut rows = mem::take(&mut self.rows);

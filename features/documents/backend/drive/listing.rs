@@ -3,7 +3,7 @@ use super::{FIELDS, Item, Storage, fixture::described};
 use crate::backend::google::{Connected, DRIVE_HTTP as HTTP, FILES, FOLDER, Google};
 use dispatch_core::{Error, Result, ensure};
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// Enough pages for 50,000 files; a Drive that keeps answering past them is not listed whole.
 const PAGES: usize = 50;
@@ -164,12 +164,14 @@ impl Connected {
                 }
             }
         }
-        // The files the shortcuts inside stand for, wherever they are: one the account no longer
-        // reaches is left out, and its shortcut reads as unavailable.
+        // The files outside that shortcuts inside stand for: one the account no longer reaches
+        // is left out, and its shortcut reads as unavailable.
+        let listed: HashSet<&str> = items.iter().map(|item| item.id.as_str()).collect();
         let targets: BTreeSet<String> = items
             .iter()
             .filter_map(|item| item.shortcut_details.as_ref())
             .map(|shortcut| shortcut.target_id.clone())
+            .filter(|target| !listed.contains(target.as_str()))
             .collect();
         for target in targets {
             spend(&mut calls, &items)?;
