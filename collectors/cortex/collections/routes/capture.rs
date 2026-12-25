@@ -22,7 +22,7 @@ pub const MAX_BODY: usize = 32 * 1024 * 1024;
 pub const MAX_CAPTURE_BYTES: usize = 512 * 1024 * 1024;
 
 /// Adds one response to a day's total without allowing overflow or a partial capture.
-pub fn add_capture_bytes(total: usize, additional: usize) -> Result<usize> {
+pub(super) fn add_capture_bytes(total: usize, additional: usize) -> Result<usize> {
     let next = total
         .checked_add(additional)
         .filter(|next| *next <= MAX_CAPTURE_BYTES);

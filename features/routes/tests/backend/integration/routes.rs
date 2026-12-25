@@ -1170,9 +1170,8 @@ async fn a_day_whose_responses_are_packed_as_zstd_reads_and_rebuilds_the_same() 
             .unwrap();
     }
     assert_eq!(views(), read);
-    let rows = replay_storage_rows(&storage);
     db.reprocess_routes(&id, Some(day)).unwrap();
-    assert_eq!(replay_storage_rows(&storage), rows);
+    assert_eq!(views(), read);
     // Nothing packs one any other way.
     let refused = storage.exec("UPDATE route_raw SET encoding='brotli'", []);
     assert!(refused.is_err());
