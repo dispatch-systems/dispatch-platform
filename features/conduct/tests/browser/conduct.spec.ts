@@ -454,7 +454,9 @@ test('a new writeup is back once its writer signs in again, and gone once saved'
   const driver = page.getByRole('combobox', { name: 'Driver', exact: true });
   await expect(driver).toHaveValue(name);
   await expect(page.getByRole('textbox', { name: '3. Corrective action' })).toHaveValue(correction);
-  await expect(page.locator('.conduct-paper')).toContainText('a safety vest');
+  await expect(page.getByRole('textbox', { name: '1. Statement of the problem' })).toHaveValue(
+    /a safety vest/,
+  );
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
 
