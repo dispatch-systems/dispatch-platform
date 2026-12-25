@@ -11,14 +11,15 @@ use std::collections::HashMap;
 // Each query that reads, counts or runs a job takes `JobKind::known()`, so that none
 // reaches a job of a kind this release doesn't run.
 //
-// The newest jobs of all DSPs, and the newest of each DSP and kind that succeeded or failed,
-// so that a DSP's last outcome never drops out as others collect.
+// The newest jobs of all DSPs, and of each active DSP and kind the last that succeeded or
+// failed and the last that succeeded, so that neither drops out as others collect.
 const RECENT: &str = "SELECT * FROM jobs WHERE id IN ( \
         SELECT id FROM (SELECT id FROM jobs WHERE kind IN (SELECT value FROM json_each(?1)) \
             ORDER BY created_at DESC LIMIT 200) \
         UNION SELECT (SELECT id FROM jobs WHERE dsp_id=dsps.value AND kind=kinds.value \
-            AND status IN ('succeeded','failed') ORDER BY created_at DESC LIMIT 1) \
-            FROM json_each(?2) AS dsps, json_each(?1) AS kinds) \
+            AND status IN ('succeeded',outcomes.column1) ORDER BY created_at DESC LIMIT 1) \
+            FROM json_each(?2) AS dsps, json_each(?1) AS kinds, \
+                (VALUES ('failed'),('succeeded')) AS outcomes) \
     ORDER BY created_at DESC";
 const RECENT_OF_KIND: &str =
     "SELECT * FROM jobs WHERE dsp_id=? AND kind=? ORDER BY created_at DESC LIMIT 200";
@@ -58,13 +59,16 @@ impl Store {
         let metrics = self.metrics(&row.id)?;
         PublicJob::new(row, name, metrics)
     }
-    /// The recent jobs of a DSP, or of them all with each DSP's last outcome of each kind.
+    /// The recent jobs of a DSP, or of them all with each active DSP's last outcome and
+    /// last success of each kind.
     pub fn recent_jobs(&self, id: Option<&str>) -> Result<Vec<PublicJob>> {
         let known = JobKind::known()?;
         let rows: Vec<JobRow> = match id {
             Some(id) => self.jobs.query_as(RECENT_IN, [id, &known])?,
             None => {
-                let dsps: Vec<(String,)> = self.platform.query_as("SELECT id FROM dsps", [])?;
+                let dsps: Vec<(String,)> = self
+                    .platform
+                    .query_as("SELECT id FROM dsps WHERE status='active'", [])?;
                 let dsps: Vec<String> = dsps.into_iter().map(|(dsp,)| dsp).collect();
                 self.jobs
                     .query_as(RECENT, [known, serde_json::to_string(&dsps)?])?

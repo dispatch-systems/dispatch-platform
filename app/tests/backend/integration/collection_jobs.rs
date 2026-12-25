@@ -519,7 +519,7 @@ fn listed_jobs_respect_the_cap_scope_names_and_attempt_order() {
 }
 
 #[test]
-fn a_dsps_last_outcome_is_listed_however_many_of_other_dsps_came_since() {
+fn a_dsps_last_outcome_and_success_are_listed_however_many_of_other_dsps_came_since() {
     dispatch_backend::install();
     let (_root, db) = seeded();
     let dsps: Vec<(String,)> = db
@@ -544,8 +544,13 @@ fn a_dsps_last_outcome_is_listed_however_many_of_other_dsps_came_since() {
     let listed = db.recent_jobs(None).unwrap();
     // The busy DSP's own last outcome is among its 200, and isn't listed again.
     assert_eq!(listed.iter().filter(|j| j.dsp_id == *busy).count(), 200);
-    let quiet: Vec<_> = listed[200..].iter().map(|j| j.id.as_str()).collect();
-    assert_eq!(quiet, ["failed"]);
+    let older: Vec<_> = listed[200..].iter().map(|j| j.id.as_str()).collect();
+    assert_eq!(older, ["failed", "succeeded"]);
+    // Nothing newer comes for a disabled DSP, so its last failure would never go.
+    db.platform
+        .exec("UPDATE dsps SET status='suspended' WHERE id=?", [quiet])
+        .unwrap();
+    assert_eq!(db.recent_jobs(None).unwrap().len(), 200);
 }
 
 #[cfg(feature = "dvic")]
