@@ -1484,65 +1484,6 @@ fn production_rolls_back_to_the_release_it_ran_before_and_stays_until_another_is
     assert_eq!(artifact::verify(&u.active, None).unwrap(), f.new_manifest);
 }
 #[test]
-fn production_rolls_back_from_a_build_without_the_support_worker_to_one_with_it() {
-    let mut f = Fixture::new(Environment::Production);
-    let old = f.updater().active;
-    for name in crate::support::RESOURCES {
-        let path = old.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, "the worker's").unwrap();
-    }
-    let mark = |marker: Value| {
-        fs::write(
-            old.join("tooling/build-info.json"),
-            json!({"commit":f.old,"hostManagement":0,"supportWorker":marker}).to_string(),
-        )
-        .unwrap();
-        artifact::write_manifest(&old, "0.1.0")
-    };
-    for marker in [json!(0), json!(1), json!(3), json!(false), Value::Null] {
-        let refusal = mark(marker.clone()).unwrap_err().to_string();
-        assert_eq!(
-            refusal, "Unsupported support worker artifact version",
-            "{marker}"
-        );
-    }
-    f.old_manifest = mark(json!(2)).unwrap();
-
-    let u = f.updater();
-    let release = f.installed_new();
-    assert_eq!(artifact::verify(&u.active, None).unwrap(), f.new_manifest);
-    u.rollback().unwrap();
-    // As the service does before each start.
-    assert_eq!(u.verify().unwrap(), f.old_manifest);
-    // The next release, without the worker as well, installs over it.
-    let mut next = release;
-    next["id"] = json!(43);
-    f.system.reply(
-        &format!("https://api.github.com/repos/{REPOSITORY}/releases/latest"),
-        vec![next],
-    );
-    u.run_locked().unwrap();
-    assert_eq!(u.verify().unwrap(), f.new_manifest);
-
-    // The older build is accepted whole or not at all.
-    fs::write(u.previous.join("services/support-worker/other.py"), "").unwrap();
-    assert!(
-        artifact::write_manifest(&u.previous, "0.1.0")
-            .unwrap_err()
-            .to_string()
-            .contains("retired runtime files")
-    );
-    fs::remove_file(u.previous.join("services/support-worker/other.py")).unwrap();
-    fs::remove_file(u.previous.join("services/rust/dispatch-support-worker")).unwrap();
-    assert!(
-        artifact::write_manifest(&u.previous, "0.1.0")
-            .unwrap_err()
-            .to_string()
-            .contains("bundle is incomplete")
-    );
-}
-#[test]
 fn a_rollback_whose_older_release_fails_its_health_check_leaves_production_as_it_was() {
     let f = Fixture::new(Environment::Production);
     let u = f.updater();

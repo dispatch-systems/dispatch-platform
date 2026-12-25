@@ -2,7 +2,7 @@
 //! names it; in Production it stays the one it was made with. A profile saved by an older release
 //! still reads.
 use crate::{foundation::config::Environment, testing};
-use serde_json::{Value, json};
+use serde_json::json;
 
 fn random_id(id: &str) -> bool {
     id.len() == 8
@@ -41,27 +41,16 @@ fn production_never_changes_a_dsps_custom_id() {
 }
 
 #[test]
-fn a_profile_still_says_ai_support_is_hidden_as_its_read_and_saved() {
+fn a_profile_saved_with_a_field_since_retired_still_reads_and_saves() {
     testing::install(&[], &[]);
     let (_root, db) = testing::seeded();
     let owner = testing::platform_owner(&db);
     let dsp = db.new_dsp("Kept", "UTC", &owner, false).unwrap().id;
-    db.dsp(&dsp)
-        .unwrap()
-        .set(
-            "dsp.profile",
-            &json!({"abbreviation":"KEPT","aiSupportHidden":false}),
-        )
-        .unwrap();
-    let read = serde_json::to_value(db.profile(&dsp).unwrap()).unwrap();
-    assert_eq!(read["aiSupportHidden"], true);
+    // As v0.0.75 and older saved it.
+    let saved = json!({"abbreviation":"KEPT","stationCode":"","setupRequired":false,
+        "supportVisible":false,"aiSupportHidden":true});
+    db.dsp(&dsp).unwrap().set("dsp.profile", &saved).unwrap();
     db.set_profile(&dsp, json!({"stationCode":"TST1"})).unwrap();
-    assert_eq!(
-        db.dsp(&dsp)
-            .unwrap()
-            .setting("dsp.profile", Value::Null)
-            .unwrap(),
-        json!({"abbreviation":"KEPT","stationCode":"TST1","setupRequired":false,
-            "supportVisible":false,"aiSupportHidden":true})
-    );
+    let read = db.profile(&dsp).unwrap();
+    assert_eq!((&*read.abbreviation, &*read.station_code), ("KEPT", "TST1"));
 }

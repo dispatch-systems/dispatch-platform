@@ -61,16 +61,6 @@ pub const TABLES: Tables = &[
             "outbox",
             "invitation_routes",
             "account_links",
-            // AI Support's, kept for a rollback alone (`ops/rollback-storage.md`).
-            "support_tickets",
-            "support_messages",
-            "support_attachments",
-            "support_proposals",
-            "support_approvals",
-            "support_jobs",
-            "support_evidence",
-            "support_notifications",
-            "support_github_events",
         ],
     ),
     ("jobs", &["jobs", "job_metrics", "live_reads", "live_days"]),
@@ -281,6 +271,13 @@ const PLATFORM: &[Migration] = &[
         name: "troubles",
         apply: Sql(include_str!(
             "../../platform_owner/migrations/platform/0037_troubles.sql"
+        )),
+    },
+    Migration {
+        id: 38,
+        name: "ai_support_dropped",
+        apply: Sql(include_str!(
+            "../migrations/platform/0038_ai_support_dropped.sql"
         )),
     },
 ];

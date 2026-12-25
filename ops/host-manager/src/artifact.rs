@@ -161,7 +161,6 @@ pub fn manifest(root: &Path) -> Result<Manifest> {
 pub fn verify(root: &Path, commit: Option<&str>) -> Result<Manifest> {
     let manifest = manifest(root)?;
     let metadata: Value = serde_json::from_slice(&fs::read(root.join("tooling/build-info.json"))?)?;
-    let support_resources = crate::support::resources(&metadata)?;
     let mut files = BTreeMap::new();
     require(
         manifest.files.len() <= 50_000,
@@ -192,9 +191,7 @@ pub fn verify(root: &Path, commit: Option<&str>) -> Result<Manifest> {
             .into());
         }
         require(
-            entry.path.starts_with("dashboard/")
-                || REQUIRED[1..].contains(&entry.path.as_str())
-                || support_resources.contains(&entry.path.as_str()),
+            entry.path.starts_with("dashboard/") || REQUIRED[1..].contains(&entry.path.as_str()),
             "Rust-only artifact contains retired runtime files",
         )?;
     }
@@ -208,14 +205,6 @@ pub fn verify(root: &Path, commit: Option<&str>) -> Result<Manifest> {
         REQUIRED.iter().all(|name| files.contains_key(name)),
         "Artifact incomplete or contains extra files",
     )?;
-    if !support_resources.is_empty() {
-        require(
-            support_resources
-                .iter()
-                .all(|name| files.contains_key(name)),
-            "Support worker artifact bundle is incomplete",
-        )?;
-    }
     let source = metadata["commit"].as_str().unwrap_or("");
     require(hex(source, 40), "Invalid build commit")?;
     require(
