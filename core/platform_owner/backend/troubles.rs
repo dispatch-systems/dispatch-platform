@@ -98,13 +98,23 @@ impl FromRow for Open {
     }
 }
 impl Open {
-    /// When it began, where the DSP is: "Dec 25, 7:02 AM CST".
-    fn when(&self) -> Result<String> {
-        let zone = clock::zone(self.timezone.as_deref().unwrap_or("UTC"))?;
+    fn named(&self) -> String {
+        format!("{}: {}", self.name, self.words)
+    }
+    /// A line of the email: a DSP's says when it began, where the DSP is, as "Dec 25, 7:02 AM
+    /// CST". The server's own words say when themselves.
+    fn line(&self) -> Result<String> {
+        let named = self.named();
+        let Some(timezone) = &self.timezone else {
+            return Ok(named);
+        };
         let began = jiff::Timestamp::from_millisecond(self.began_at)
             .map_err(|_| Error::new("operation_failed", 500))?;
-        let began = jiff::ZonedDateTime::new(began, zone);
-        Ok(began.strftime("%b %-d, %-I:%M %p %Z").to_string())
+        let began = jiff::ZonedDateTime::new(began, clock::zone(timezone)?);
+        Ok(format!(
+            "{named} · {}",
+            began.strftime("%b %-d, %-I:%M %p %Z")
+        ))
     }
 }
 
@@ -284,15 +294,14 @@ impl Store {
         let Some(first) = unsent.first() else {
             return Ok(false);
         };
-        let named = |one: &Open| format!("{}: {}", one.name, one.words);
         let subject = match unsent.len() {
-            1 => named(first),
+            1 => first.named(),
             several => format!("{several} problems on Dispatch"),
         };
         let lines = unsent
             .iter()
             .take(LINES_MOST)
-            .map(|one| Ok(format!("{} · {}", named(one), one.when()?)))
+            .map(Open::line)
             .collect::<Result<Vec<_>>>()?;
         let config = &self.config;
         let paragraphs: Vec<&str> = lines.iter().map(String::as_str).collect();
@@ -302,7 +311,7 @@ impl Store {
                 origin: &config.origin,
                 dev: config.environment.is_preview(),
                 subject: &subject,
-                preheader: &named(first),
+                preheader: &first.named(),
                 heading: &subject,
                 paragraphs: &paragraphs,
                 action: Some(("Open Diagnostics", &url)),

@@ -358,7 +358,7 @@ async fn what_begins_together_is_one_email_and_what_comes_back_is_none() {
     );
     let text = emails[0]["text"].as_str().unwrap();
     for line in [
-        "Dispatch: 1 server error in the last hour · Oct 20, 5:00 PM UTC",
+        "Dispatch: 1 server error in the last hour\n",
         "Northline Logistics: DVIC failed · Oct 20, 12:00 PM CDT",
         "Northline Logistics: Paycom error · Oct 20, 12:00 PM CDT",
     ] {
