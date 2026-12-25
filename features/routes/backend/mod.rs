@@ -41,7 +41,7 @@ pub const DOMAIN: DataDomain = DataDomain::new("routes");
 /// as triples; 3 keeps each itinerary's work phone, which a publication of 2 has extracted from
 /// its stored responses (`work_phones`); 4 has rows for no stop, and no package but those left
 /// undelivered, which one of 3 is trimmed to (`maintenance`). A reprocess brings an older
-/// publication up to date.
+/// publication up to 3.
 pub const ADAPTER_VERSION: i64 = 4;
 /// How far back a schedule collects days it has no final publication of.
 pub const BACKFILL_DAYS: usize = 7;

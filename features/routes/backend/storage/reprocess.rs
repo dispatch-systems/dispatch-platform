@@ -6,7 +6,8 @@ use super::{
 use crate::{
     api::types::RouteReprocess,
     backend::{
-        ADAPTER_VERSION, changed,
+        changed,
+        maintenance::TRIMMED_SINCE,
         publishing::{Writes, planned_routes, share, stage_itinerary, write_routes},
         responses,
         shaping::prepare,
@@ -22,7 +23,8 @@ use rusqlite::params;
 /// Rebuilds every active publication's rows, or one day's, from the responses it stored: what a
 /// release that reads more of them needs, without collecting again. One without them is left as it
 /// is. An itinerary its responses show no work phone for keeps the one its rows rebuilt stored
-/// (`work_phones`). Each day rebuilt is noted, to tell of (`changed`).
+/// (`work_phones`). A day an earlier release saved is left for the upkeep to trim of the rows only that
+/// release read (`maintenance::trim_step`). Each day rebuilt is noted, to tell of (`changed`).
 pub(super) fn reprocess_routes(
     store: &Store,
     id: &str,
@@ -66,13 +68,13 @@ pub(super) fn reprocess_routes(
             share(&db, &publication, day)?;
             db.exec(
                 "UPDATE route_publications SET route_count=?,itinerary_count=?,stop_count=?,task_count=?,\
-                 adapter_version=? WHERE id=?",
+                 adapter_version=max(adapter_version,?) WHERE id=?",
                 params![
                     routes.len() as i64,
                     prepared.len() as i64,
                     prepared.iter().map(|i| i.stops.len()).sum::<usize>() as i64,
                     prepared.iter().map(|i| i.tasks.len()).sum::<usize>() as i64,
-                    ADAPTER_VERSION,
+                    TRIMMED_SINCE - 1,
                     publication
                 ],
             )?;

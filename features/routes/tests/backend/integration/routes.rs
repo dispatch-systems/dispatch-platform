@@ -163,6 +163,10 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
     let pid = s(&publication, "id");
     // Of the packages only those left undelivered have a row, with the tracking id, the driver and
     // the outcome: the rest, and the stops, are in the responses.
+    for table in ["stops", "package_days", "addresses", "staged_addresses"] {
+        let rows = count(&db, &id, &format!("SELECT count(*) FROM {table}"));
+        assert_eq!(rows, 0, "{table}");
+    }
     let tasks = storage
         .all(
             "SELECT task_id,tracking_id,task_state,transporter_id,latitude FROM tasks \
@@ -330,9 +334,11 @@ async fn a_reprocess_rebuilds_every_row_from_the_stored_responses() {
     for table in ["tasks", "breaks", "unknown_stops", "driver_days"] {
         storage.exec(&format!("DELETE FROM {table}"), []).unwrap();
     }
+    // With its stops and every package, as a day an earlier release saved is.
+    rows_of_a_release_before(&storage, &before.id);
     storage
         .exec(
-            "UPDATE route_publications SET stop_count=0,task_count=0",
+            "UPDATE route_publications SET stop_count=0,task_count=0,adapter_version=3",
             [],
         )
         .unwrap();
@@ -343,6 +349,12 @@ async fn a_reprocess_rebuilds_every_row_from_the_stored_responses() {
     // Rebuilt as a day is staged: a row for the one task left undelivered, and the others read from
     // their responses, as its stops are.
     assert_eq!(count(&db, &id, "SELECT count(*) FROM tasks"), 1);
+    // The rows a rebuild doesn't write again are the upkeep's to delete.
+    sweep(&db, &id);
+    for table in ["stops", "package_days"] {
+        let rows = count(&db, &id, &format!("SELECT count(*) FROM {table}"));
+        assert_eq!(rows, 0, "{table}");
+    }
     let read = |itinerary: &str| {
         let detail = db.route_itinerary(&id, "2026-09-25", itinerary).unwrap();
         (detail.unwrap().stops.iter().flatten())

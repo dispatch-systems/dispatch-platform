@@ -212,6 +212,13 @@ pub const FEATURE: Feature = Feature {
                     name: "removed",
                     apply: Code(backend::add_live_removed),
                 },
+                Migration {
+                    id: 5,
+                    name: "unread_addresses",
+                    apply: Sql(include_str!(
+                        "migrations/routelive/0005_unread_addresses.sql"
+                    )),
+                },
             ],
         },
     ],

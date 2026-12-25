@@ -127,7 +127,7 @@ fn retire(store: &Store, db: &Db, id: &str, start: Date) -> Result<usize> {
 
 /// The first adapter version whose publications have rows for no stop, and no package but those left
 /// undelivered. One of the version before is trimmed to it (`trim_step`).
-const TRIMMED_SINCE: i64 = 4;
+pub(super) const TRIMMED_SINCE: i64 = 4;
 /// What goes of one, by table and in SQL.
 const UNREAD: [(&str, &str); 3] = [
     ("package_days", "1"),

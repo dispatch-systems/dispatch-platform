@@ -500,6 +500,21 @@ async fn clearing_empties_live_route_data_and_gives_its_space_back() {
     assert_eq!(live_day(&db, &dsp), None);
 }
 
+#[tokio::test]
+async fn the_addresses_a_release_before_kept_of_the_live_day_are_emptied() {
+    let (_root, db, dsp, _state) = ready();
+    let live = db.routes_live_db(&dsp).unwrap();
+    let address = "INSERT INTO addresses(address_id,first_seen_day,last_seen_day) \
+        VALUES ('address-1','2026-09-25','2026-09-25')";
+    live.exec(address, []).unwrap();
+    live.0
+        .execute_batch(include_str!(
+            "../../../migrations/routelive/0005_unread_addresses.sql"
+        ))
+        .unwrap();
+    assert_eq!(live.count("SELECT count(*) FROM addresses", []).unwrap(), 0);
+}
+
 /// The collections of routes queued for the DSP, each by its key and how it reads its day.
 fn queued(db: &Store, dsp: &str) -> Vec<(String, String)> {
     let jobs = db.active_job_ids(dsp, routes::JOB_KIND).unwrap();

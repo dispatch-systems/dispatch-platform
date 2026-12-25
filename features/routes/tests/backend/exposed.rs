@@ -153,6 +153,43 @@ async fn driver_routes_reads_a_drivers_days_only_while_routes_is_on() {
     );
 }
 
+#[tokio::test]
+async fn the_removed_migration_counts_the_packages_taken_off_each_route_of_the_days_it_finds() {
+    testing::install(&[&dispatch_cortex::COLLECTOR], &[&crate::FEATURE]);
+    let (_root, db, dsp) = testing::bootstrapped();
+    db.set_profile(
+        &dsp,
+        json!({"stationCode":"TST1","abbreviation":"NLOG","setupRequired":false}),
+    )
+    .unwrap();
+    testing::ready_connection(&db, &dsp, dispatch_cortex::PROVIDER).unwrap();
+    let state = dispatch_core::State::new(db.config.clone()).unwrap();
+    let day = (routes_today(&db, &dsp).unwrap() - 1.days()).to_string();
+    publish(&state, &db, &dsp, &day, Mode::Final).await;
+    // As a release before it left the day: one route with a row for each package taken off it, and
+    // no count of them.
+    let routes = db.routes_db(&dsp).unwrap();
+    for task in ["task-21", "task-22"] {
+        routes
+            .exec(
+                "INSERT INTO tasks(publication_id,day,itinerary_id,stop_id,task_id,transporter_id,\
+                 events,active) SELECT publication_id,day,itinerary_id,'',?,transporter_id,'[]',0 \
+                 FROM driver_days WHERE itinerary_id='itinerary-2'",
+                [task],
+            )
+            .unwrap();
+    }
+    routes
+        .exec("ALTER TABLE driver_days DROP COLUMN removed", [])
+        .unwrap();
+    crate::backend::add_removed(&routes).unwrap();
+    let counted = "SELECT removed FROM driver_days ORDER BY itinerary_id";
+    assert_eq!(
+        routes.all(counted, []).unwrap(),
+        [json!({"removed":0}), json!({"removed":2})]
+    );
+}
+
 #[test]
 fn route_data_is_read_through_the_indexes_made_for_each_read() {
     testing::install(&[&dispatch_cortex::COLLECTOR], &[&crate::FEATURE]);
