@@ -48,6 +48,20 @@ pub(super) fn write(db: &Db, publication: &str, name: &str, response: &Compresse
     ])?;
     Ok(())
 }
+/// Leaves `publication`, a live day, two empty lists in place of what the release before kept of it.
+/// Gone back to, that release saves a live day from its lists as its reading stops. With none the
+/// stop would fail each minute, and no other day be read; from its own it would save the day as it
+/// was before this release read on. Empty ones it refuses for good (`routes_capture_invalid`), and
+/// the day stops.
+pub(super) fn leave_empty_lists(db: &Db, publication: &str) -> Result<()> {
+    db.exec(
+        "DELETE FROM route_raw WHERE publication_id=?",
+        [publication],
+    )?;
+    let empty = Compressed::of_text("{}")?;
+    write(db, publication, SUMMARIES, &empty)?;
+    write(db, publication, ROUTE_SUMMARIES, &empty)
+}
 /// The response of `publication` stored by `name`, or none, as on a day without its responses.
 pub(super) fn read(db: &Db, publication: &str, name: &str) -> Result<Option<Compressed>> {
     let row = db.one_as::<(Encoding, i64, Vec<u8>)>(

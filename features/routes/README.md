@@ -135,7 +135,8 @@ stops and packages, is live route data, in a database of its own, `routelive`.
   Reprocessing starts its shared staging afresh in the same transaction that rebuilds and
   shares the day; an omitted driver never replays an earlier staged value. Shared staging is
   deleted as it is shared. Raw responses are stored inline. Each has tables only the release before
-  writes, which this one only empties (`ops/rollback-storage.md`).
+  writes, which this one only empties, and live route data two empty lists that let it stop a day
+  (`ops/rollback-storage.md`).
   The holds on work phones that Routes kept before each day's work phones were its itineraries'
   (`work_phones` in both, `work_phones_shown` in live route data) are dropped by a migration of
   each.

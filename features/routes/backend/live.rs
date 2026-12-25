@@ -11,6 +11,7 @@ use super::{
     ADAPTER_VERSION, COLLECTION, DOMAIN, RoutesStore,
     exposed::driven,
     publishing::{DriverWrite, Writes, planned_routes, route_id, write_itinerary, write_routes},
+    responses,
     scope::{day_allowed, day_request, routes_today},
     shaping::{ItineraryRows, Shaper, list_text, text},
     staging::{Staged, blocking},
@@ -278,6 +279,7 @@ fn keep(store: &Store, dsp: &str, read: &mut Shaped) -> Result<Kept> {
         }
         changed += prune_itineraries(db, &publication, itineraries)?;
         counts.changed = changed as u64;
+        responses::leave_empty_lists(db, &publication)?;
         // Every itinerary listed, each once.
         ensure(
             db.count(
