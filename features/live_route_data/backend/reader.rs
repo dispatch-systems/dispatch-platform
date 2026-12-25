@@ -119,8 +119,9 @@ pub(crate) struct Ladder {
     fresh: bool,
     /// Reads still to open the browser without trying native first.
     browser_reads: u32,
-    /// Reads that opened the browser, whether it could sign in or not, since one last read both
-    /// lists with none.
+    /// Reads that opened the browser since one last read both lists with none, whether it signed
+    /// in, couldn't, or was held back from trying, as after a refused password: the next would
+    /// come to the same.
     opened: u32,
 }
 impl Ladder {
