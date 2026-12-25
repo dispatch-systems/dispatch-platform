@@ -153,17 +153,24 @@ test('a shot of a page or a widget that is not there says so, and names the page
       );
       return stdout.trim().split('\n')[0];
     };
-    // The sidebar as a DSP has it, a badge beside a name, and as the platform owner does.
-    const sidebar = `<nav class="app-pages"><a href="#dsp/dsp_2/paycom"><span>Timecard</span><b>3</b></a>
-      <a href="#audit"><span>Audit log</span></a></nav>`;
+    // A DSP's page, a badge beside its name, the platform owner's, and one that opens a sidebar.
+    const sidebar = `<nav class="app-pages">
+      <a href="#dsp/dsp_2/paycom"><span>Timecard</span><b>3</b></a>
+      <a href="#audit"><span>Audit log</span></a>
+      <button data-opens="settings"><span>Settings</span></button>
+    </nav>`;
     const pages =
-      "There is no such page to open: the sidebar's are paycom (Timecard), audit (Audit log).";
+      "There is no such page to open: the sidebar's are paycom (Timecard), audit (Audit log), settings (Settings).";
     for (const words of ['Page not found.', 'This page is not available for your role.'])
       assert.equal(await said(`${sidebar}<div role="alert">${words}</div>`), pages);
     assert.equal(await said(`${sidebar}<div role="alert">Paycom failed.</div>`), '');
     assert.equal(
       await said('<h1>Home</h1>', '--pages'),
       'Home has no such widget: it shows Home as it is.',
+    );
+    assert.equal(
+      await said('<h1>Currently under development</h1>', '--pages'),
+      'Home shows no widget in a window this narrow, or this account has none.',
     );
     assert.equal(await said('<h1>Late DAs</h1>', '--pages'), path.join(dir, 'page.png'));
   } finally {
