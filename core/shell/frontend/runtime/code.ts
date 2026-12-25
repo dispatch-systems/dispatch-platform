@@ -13,7 +13,7 @@ export function loads<M, A extends unknown[] = []>(read: (...given: A) => Promis
     // Marked as React marks what it has waited for: `use` answers at once from one marked so.
     asked.then(
       (value) => {
-        Object.assign(asked, { status: 'fulfilled', value });
+        void Object.assign(asked, { status: 'fulfilled', value });
         if (load.kept?.status !== 'fulfilled') load.kept = asked;
       },
       (reason: unknown) => void Object.assign(asked, { status: 'rejected', reason }),
