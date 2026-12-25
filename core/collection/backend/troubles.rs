@@ -46,6 +46,13 @@ impl Connected {
             .as_deref()
             .is_some_and(|code| Code::text_is_any(code, codes))
     }
+    /// Whether only a person can put it right: it needs its owner, or it refused what they
+    /// entered, after which it waits before another try.
+    fn refused(&self) -> bool {
+        self.failed_as(Code::NEEDS_OWNER)
+            || self.failed_as(Code::REJECTED_CREDENTIALS)
+            || self.error.as_deref() == Some("attempt_cooldown")
+    }
 }
 
 /// A feature's live reader, and how it stands for the DSP.
@@ -95,7 +102,6 @@ pub(crate) fn troubles(
         // Connecting again, or failing to, is the connection's to tell: what failed with it is
         // collected again once it works. What was listed before it signed in again stays.
         let works = connection.status == ConnectionStatus::Ready || made_up;
-        let tells = |trouble: &str| works || (!broken && listed.contains(trouble));
         for scheduled in Scheduled::all().filter(|s| s.provider() == provider) {
             let collection = scheduled.collection;
             let (kind, name, label) = (collection.job_kind, collection.schedule, collection.label);
@@ -103,7 +109,7 @@ pub(crate) fn troubles(
                 continue;
             }
             let trouble = format!("{COLLECTION}{name}");
-            if tells(&trouble)
+            if (works || (!broken && listed.contains(&trouble)))
                 && underway.iter().all(|(running,)| running != kind)
                 && db
                     .last_run(id, kind)?
@@ -111,16 +117,13 @@ pub(crate) fn troubles(
             {
                 add(trouble, format!("{label} failed"));
             }
-            let trouble = format!("schedule:{name}");
-            let schedule = if db.schedule_late(id, scheduled, now)? {
-                "didn't run"
-            } else if tells(&trouble) && db.schedule_left_off(id, scheduled)? {
-                "is off"
-            } else {
-                continue;
-            };
-            let whose = if label.ends_with('s') { "'" } else { "'s" };
-            add(trouble, format!("{label}{whose} schedule {schedule}"));
+            if db.schedule_late(id, scheduled, now)? {
+                let whose = if label.ends_with('s') { "'" } else { "'s" };
+                add(
+                    format!("schedule:{name}"),
+                    format!("{label}{whose} schedule didn't run"),
+                );
+            }
         }
     }
     for (feature, reader, standing) in live {
@@ -141,7 +144,7 @@ pub(crate) fn troubles(
 /// Whether a live reader makes up for `connection`'s failed sign-in: one that reads from it will
 /// try again, or has kept a read since. Never for one only a person can put right.
 fn read_live(db: &Store, dsp: &str, connection: &Connected, live: &[Live]) -> Result<bool> {
-    if connection.failed_as(Code::NEEDS_OWNER) || connection.failed_as(Code::REJECTED_CREDENTIALS) {
+    if connection.refused() {
         return Ok(false);
     }
     let since = millis(&connection.updated_at).unwrap_or(i64::MAX);

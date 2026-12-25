@@ -51,16 +51,16 @@ impl Store {
             [reader, dsp],
         )
     }
-    /// When the first of `reader`'s failed reads for the DSP since `open`, with none kept after it,
-    /// began: none when its newest read was kept.
-    pub(super) fn failing_since(&self, reader: &str, dsp: &str, open: i64) -> Result<Option<i64>> {
-        let since: Option<(Option<i64>,)> = self.jobs.one_as(
-            "SELECT min(at) FROM live_reads WHERE reader=?1 AND dsp_id=?2 AND at>=?3 \
+    /// For how long `reader`'s reads for the DSP have failed, of those since `since` with none kept
+    /// after them: from when the first began until the newest did.
+    pub(super) fn failed_for(&self, reader: &str, dsp: &str, since: i64) -> Result<i64> {
+        let failed: Option<(Option<i64>,)> = self.jobs.one_as(
+            "SELECT max(at)-min(at) FROM live_reads WHERE reader=?1 AND dsp_id=?2 AND at>=?3 \
              AND at>COALESCE((SELECT max(at) FROM live_reads \
              WHERE reader=?1 AND dsp_id=?2 AND at>=?3 AND outcome='kept'),0)",
-            params![reader, dsp, open],
+            params![reader, dsp, since],
         )?;
-        Ok(since.and_then(|(at,)| at))
+        Ok(failed.and_then(|(ms,)| ms).unwrap_or(0))
     }
     /// Whether `reader` kept a read for the DSP that began after `since`.
     pub(in crate::collection) fn kept_since(

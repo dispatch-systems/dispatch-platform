@@ -1,8 +1,8 @@
 //! What's broken, for the platform owners alone: the server's own failed answers, and at each
 //! active DSP what core and its features find wrong now. Looked at once a minute and kept in the
-//! platform's database, which the DSPs page and Diagnostics read, and emailed to the owners once
-//! as each thing begins. One that ends is kept 12 hours more: back sooner, it's listed again and
-//! not emailed again.
+//! platform's database, which the DSPs page and Diagnostics read, and emailed to the owners once,
+//! as the next look still finds it. One that ends is kept 12 hours more: back sooner, it's listed
+//! again and not emailed again.
 use crate::{
     Changes, Error, Result, State,
     accounts::api::types::Dsp,
@@ -21,12 +21,11 @@ use std::{
 };
 
 /// The kind of email the owners' notice is, as the mail log names it.
-const NOTICE: &str = "trouble";
+pub(crate) const NOTICE: &str = "trouble";
 /// How long one that ended is kept, and not emailed again if it comes back.
 const KEPT_MS: i64 = 12 * 60 * 60 * 1000;
-/// The most lines of an email, whose subject counts them all: one takes 1.6 KB at most, its DSP's
-/// name 100 characters escaped, so it always fits in what the mail Worker reads
-/// (`mail::MESSAGE_MOST_BYTES`).
+/// The most lines of an email: one takes 1.6 KB at most, its DSP's name 100 characters escaped, so
+/// it always fits in what the mail Worker reads (`mail::MESSAGE_MOST_BYTES`).
 const LINES_MOST: usize = 40;
 /// What the server's own is said of, where another names its DSP.
 const SERVER: &str = "Dispatch";
@@ -119,7 +118,7 @@ impl Open {
 }
 
 /// Looks at what's broken at `now`, a DSP at a time so other work goes between, keeps what
-/// changed since the last look and emails the owners what began.
+/// changed since the last look and emails the owners what they haven't been told of.
 pub async fn look(state: &Arc<State>, now: i64) -> Result<()> {
     let mut found: Vec<Found> = vec![(None, server(state.faults.recent(now)))];
     for dsp in state.read(|db| db.served_dsps()).await? {
@@ -136,7 +135,8 @@ pub async fn look(state: &Arc<State>, now: i64) -> Result<()> {
     }
     let (found, moved) = state
         .read(move |db| {
-            let moved = !db.trouble_changes(&found, now)?.is_empty() || db.troubles_unsent()?;
+            let moved = !db.trouble_changes(&found, now)?.is_empty()
+                || !db.unsent_troubles(now)?.is_empty();
             Ok((found, moved))
         })
         .await?;
@@ -237,12 +237,7 @@ impl Store {
         }
         Ok(changes)
     }
-    /// Whether one that began is still to be emailed, email being on.
-    fn troubles_unsent(&self) -> Result<bool> {
-        let unsent = "SELECT 1 FROM troubles WHERE ended_at IS NULL AND emailed_at IS NULL LIMIT 1";
-        Ok(self.config.mail_available() && self.platform.one(unsent, [])?.is_some())
-    }
-    /// Keeps what a look found, and emails the owners what began.
+    /// Keeps what a look found, and emails the owners what they haven't been told of.
     fn keep_troubles(&self, found: &[Found], now: i64) -> Result<()> {
         self.platform.transaction(|| {
             for change in self.trouble_changes(found, now)? {
@@ -269,13 +264,7 @@ impl Store {
                         .exec("DELETE FROM troubles WHERE id=?", [id])?,
                 };
             }
-            if self.troubles_unsent()? && self.email_troubles()? {
-                self.platform.exec(
-                    "UPDATE troubles SET emailed_at=? WHERE ended_at IS NULL AND emailed_at IS NULL",
-                    [now],
-                )?;
-            }
-            Ok(())
+            self.email_troubles(now)
         })
     }
     /// What's broken now, the server's own first, then each DSP's by its name.
@@ -286,23 +275,29 @@ impl Store {
             [],
         )
     }
-    /// Emails the owners everything that began and hasn't been emailed, in one notice: whether
-    /// it was queued.
-    fn email_troubles(&self) -> Result<bool> {
+    /// What's still to be emailed at `now`, email being on: only what an earlier look found too,
+    /// as what was just switched on, or put right, may take a moment to work.
+    fn unsent_troubles(&self, now: i64) -> Result<Vec<Open>> {
+        if !self.config.mail_available() {
+            return Ok(vec![]);
+        }
         let mut unsent = self.open_troubles()?;
-        unsent.retain(|one| one.emailed_at.is_none());
+        unsent.retain(|one| one.emailed_at.is_none() && one.began_at < now);
+        Ok(unsent)
+    }
+    /// Emails the owners what's still to be, in one notice of as many as it holds: the rest go in
+    /// the next look's.
+    fn email_troubles(&self, now: i64) -> Result<()> {
+        let mut unsent = self.unsent_troubles(now)?;
+        unsent.truncate(LINES_MOST);
         let Some(first) = unsent.first() else {
-            return Ok(false);
+            return Ok(());
         };
         let subject = match unsent.len() {
             1 => first.named(),
             several => format!("{several} problems on Dispatch"),
         };
-        let lines = unsent
-            .iter()
-            .take(LINES_MOST)
-            .map(Open::line)
-            .collect::<Result<Vec<_>>>()?;
+        let lines = unsent.iter().map(Open::line).collect::<Result<Vec<_>>>()?;
         let config = &self.config;
         let paragraphs: Vec<&str> = lines.iter().map(String::as_str).collect();
         let url = format!("{}/#jobs", config.origin);
@@ -319,7 +314,14 @@ impl Store {
                 footer: "You're getting this because you're a platform owner of Dispatch.",
             })
         });
-        Ok(!queued.is_empty())
+        if !queued.is_empty() {
+            let told: Vec<&str> = unsent.iter().map(|one| one.id.as_str()).collect();
+            self.platform.exec(
+                "UPDATE troubles SET emailed_at=? WHERE id IN (SELECT value FROM json_each(?))",
+                params![now, serde_json::to_string(&told)?],
+            )?;
+        }
+        Ok(())
     }
     /// What's broken now, for the platform owners' pages.
     pub(crate) fn platform_troubles(&self) -> Result<Vec<PlatformTrouble>> {
@@ -338,10 +340,8 @@ impl Store {
             })
             .collect())
     }
-    /// Lets go of what's kept of a DSP, as it's deleted.
-    pub(crate) fn forget_troubles(&self, dsp: &str) -> Result<()> {
-        self.platform
-            .exec("DELETE FROM troubles WHERE dsp_id=?", [dsp])?;
-        Ok(())
-    }
 }
+
+#[cfg(test)]
+#[path = "../tests/backend/troubles.rs"]
+mod tests;

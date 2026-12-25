@@ -75,18 +75,19 @@ this one deletes a request whole too. Its row stays, with when it was deleted, u
 One look a minute (`backend/troubles.rs`), a pass of the scheduler's upkeep, the first five
 minutes after the server starts, finds what is broken now and keeps it in the platform's
 database (`troubles`): the DSPs page lists each DSP's under its status, Diagnostics lists those
-that aren't a collection's under Needs attention, and the platform owners are emailed once as one
-begins, everything one look finds in one email. No one else is told or can read it
+that aren't a collection's under Needs attention, and the platform owners are emailed of each
+once, as the next look still finds it, 40 in an email at most. The email is tried until it goes,
+as what broke may be what mail goes by. No one else is told or can read it
 (`GET /api/platform/troubles`).
 
 - **The server's own:** the requests it answered with a 500 in the last hour, counted in memory
   (`core/server/backend/faults.rs`), never one refused as busy.
 - **A DSP's collecting** (`core/collection/backend/troubles.rs`), of a connection that has worked
   and is still on: its connection in error with nothing of its service queued or running; a
-  collection whose last run failed; a schedule's run more than 30 minutes late, or a schedule
-  still off since its service was disconnected; and a live reader that has kept nothing for 30
-  minutes. A failure still to be tried again isn't one, nor is a sign-in under way, nor a
-  schedule a person switched off. What failed along with its connection is the connection's alone.
+  collection whose last run failed; a schedule's run due more than 30 minutes ago that hasn't
+  started, queued or not; and a live reader whose reads have failed for 30 minutes. A failure
+  still to be tried again isn't one, nor is a sign-in under way, nor a schedule that's off. What
+  failed along with its connection is the connection's alone.
 - **A feature's own**, through its manifest's `troubles` slot, such as a dispatch phone offline.
 
 Only an active DSP's, with its feature on, count. One that ends is kept 12 hours more: back

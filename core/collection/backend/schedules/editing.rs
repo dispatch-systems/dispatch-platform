@@ -34,20 +34,10 @@ fn paused_key(provider: Provider) -> String {
     format!("schedules.paused.{}", provider.id())
 }
 /// The collections whose schedules disconnecting `provider` paused, by their own schedule names.
-pub(super) fn paused(db: &Db, provider: Provider) -> Result<Vec<String>> {
+fn paused(db: &Db, provider: Provider) -> Result<Vec<String>> {
     Ok(serde_json::from_value(
         db.setting(&paused_key(provider), json!([]))?,
     )?)
-}
-/// Forgets that disconnecting paused the collection's schedule, if it did.
-fn forget_paused(db: &Db, scheduled: Scheduled) -> Result<()> {
-    let mut paused = paused(db, scheduled.provider())?;
-    let before = paused.len();
-    paused.retain(|name| name != scheduled.collection.schedule);
-    if paused.len() < before {
-        db.set(&paused_key(scheduled.provider()), &json!(paused))?;
-    }
-    Ok(())
 }
 
 /// The rules of a request: what each collects by, and when.
@@ -170,7 +160,9 @@ impl Store {
             }
             // One left with no rules is gone: what is saved here next is another.
             if requested.is_empty() {
-                forget_paused(&db, scheduled)?;
+                let mut paused = paused(&db, scheduled.provider())?;
+                paused.retain(|name| name != scheduled.collection.schedule);
+                db.set(&paused_key(scheduled.provider()), &json!(paused))?;
             }
             let words = |rows: Vec<(ScheduleCollection, Rule)>| described(&rows, scheduled);
             let was = words(
@@ -213,8 +205,6 @@ impl Store {
                 };
                 db.exec(SWITCH, params![enabled, next, row.id])?;
             }
-            // Switched by a person, on or off is theirs from now on.
-            forget_paused(&db, scheduled)?;
             Ok(was != enabled)
         })
     }

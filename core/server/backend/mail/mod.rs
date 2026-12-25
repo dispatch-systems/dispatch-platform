@@ -5,7 +5,7 @@ use crate::{
     db::{self, FromRow, Row, Store, n},
     ensure,
     foundation::{config::Config, crypto},
-    platform_owner::api::types::MailHealth,
+    platform_owner::{api::types::MailHealth, troubles},
 };
 use rusqlite::params;
 use std::{
@@ -80,6 +80,7 @@ pub struct PendingMail {
     pub id: String,
     encrypted_message: String,
     attempts: i64,
+    kind: Option<String>,
 }
 impl FromRow for PendingMail {
     fn from_row(row: &Row<'_>) -> Result<Self> {
@@ -87,7 +88,15 @@ impl FromRow for PendingMail {
             id: row.get("id")?,
             encrypted_message: row.get("encrypted_message")?,
             attempts: row.get("attempts")?,
+            kind: row.get("kind")?,
         })
+    }
+}
+impl PendingMail {
+    /// Whether failing again it's given up on: at its fifth try, but for the owners' notice of
+    /// what's broken, tried every 16 minutes from then on, as what broke may be what mail goes by.
+    fn given_up(&self) -> bool {
+        self.attempts >= 4 && self.kind.as_deref() != Some(troubles::NOTICE)
     }
 }
 
@@ -103,7 +112,7 @@ pub fn due(db: &Store, most: usize) -> Result<Vec<PendingMail>> {
     discard_stale(db)?;
     db.platform.query_as(
         &format!(
-            "SELECT id,encrypted_message,attempts FROM outbox \
+            "SELECT id,encrypted_message,attempts,kind FROM outbox \
              WHERE status='pending' AND available_at<=? AND {SENDABLE} \
              ORDER BY CASE kind WHEN 'reset' THEN 0 ELSE 1 END,available_at LIMIT ?"
         ),
@@ -349,12 +358,8 @@ pub fn record_delivery(db: &Store, row: &PendingMail, error: Option<&str>) -> Re
             attempts=attempts+1,status=?,available_at=?,last_attempt_at=?,last_error=? WHERE \
             id=? AND status='pending'",
             params![
-                if row.attempts >= 4 {
-                    "failed"
-                } else {
-                    "pending"
-                },
-                db::now() + 60000 * 2_i64.pow(row.attempts.clamp(0, 8) as u32),
+                if row.given_up() { "failed" } else { "pending" },
+                db::now() + 60000 * 2_i64.pow(row.attempts.clamp(0, 4) as u32),
                 db::now(),
                 error,
                 row.id
@@ -372,7 +377,7 @@ pub fn record_delivery(db: &Store, row: &PendingMail, error: Option<&str>) -> Re
     // A reply to a request for a demo says in its conversation how sending it went.
     match error {
         None => db.demo_reply_delivered(&row.id, true),
-        Some(_) if row.attempts >= 4 => db.demo_reply_delivered(&row.id, false),
+        Some(_) if row.given_up() => db.demo_reply_delivered(&row.id, false),
         Some(_) => Ok(()),
     }
 }

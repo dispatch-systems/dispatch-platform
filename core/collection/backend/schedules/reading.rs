@@ -1,7 +1,7 @@
 //! Collectors page and activity-log projections of a DSP's schedules.
 use super::{
     Scheduled,
-    editing::paused,
+    dispatch::run_key,
     storage::{ScheduleRow, revision},
     timezone,
 };
@@ -34,6 +34,13 @@ const LAST_RUN: &str = "SELECT status,completed_at,error FROM jobs WHERE dsp_id=
 const LAST_COUNTS: &str = "SELECT m.metrics FROM jobs j JOIN job_metrics m ON m.job_id=j.id \
     WHERE j.dsp_id=? AND j.kind=? AND j.status='succeeded' \
     ORDER BY j.created_at DESC, m.attempt DESC LIMIT 1";
+/// A run of a collection's queued under a key between two and never started.
+const WAITING: &str = concat!(
+    "SELECT 1 FROM jobs INDEXED BY jobs_active WHERE dsp_id=? AND kind=? AND attempt=0 \
+     AND idempotency_key BETWEEN ? AND ? AND status IN ",
+    job_statuses!(active),
+    " LIMIT 1"
+);
 /// How long past due a run may start: one waits for its service's last to finish.
 const LATE_MS: i64 = 30 * 60 * 1000;
 
@@ -105,23 +112,23 @@ impl Store {
         }))
     }
     /// Whether a rule of the collection's, on, was due half an hour before `now` and its run
-    /// still hasn't been queued.
+    /// still hasn't started: it isn't queued, or waits in the queue.
     pub(crate) fn schedule_late(&self, id: &str, scheduled: Scheduled, now: i64) -> Result<bool> {
+        let kind = scheduled.collection.job_kind;
         let before = at(now - LATE_MS);
-        Ok(self
+        for row in self
             .rows_of(id, scheduled)?
             .iter()
-            .any(|row| row.enabled && row.next_run.as_ref().is_some_and(|due| *due < before)))
-    }
-    /// Whether the collection's schedule is still off since disconnecting its provider paused
-    /// it, rather than switched off by a person.
-    pub(crate) fn schedule_left_off(&self, id: &str, scheduled: Scheduled) -> Result<bool> {
-        let rows = self.rows_of(id, scheduled)?;
-        Ok(!rows.is_empty()
-            && rows.iter().all(|row| !row.enabled)
-            && paused(&*self.dsp(id)?, scheduled.provider())?
-                .iter()
-                .any(|name| name == scheduled.collection.schedule))
+            .filter(|row| row.enabled)
+        {
+            let (first, last) = (run_key(&row.id, &at(0)), run_key(&row.id, &before));
+            if row.next_run.as_ref().is_some_and(|due| *due < before)
+                || self.jobs.one(WAITING, [id, kind, &first, &last])?.is_some()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The collections whose schedules `c` sets, as the Collectors page shows them.

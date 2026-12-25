@@ -11,8 +11,8 @@ use crate::{
 /// Something broken.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trouble {
-    /// What it is, among its owner's at the DSP, the same for as long as it's broken: the owner is
-    /// emailed once for each.
+    /// What it is, among its owner's at the DSP, the same for as long as it's broken: the platform
+    /// owner is emailed once for each.
     pub id: String,
     /// How the platform owner reads it, on the pages and in the email, in a few plain words.
     pub words: String,

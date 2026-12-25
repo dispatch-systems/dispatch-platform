@@ -1,10 +1,11 @@
 //! What's broken, as a look finds it at a DSP that collects from Paycom and Cortex, reads its
 //! routes live and has a phone: each thing listed while it's wrong and gone once it isn't, and
-//! emailed to the platform's owners once as it begins.
+//! emailed to the platform's owners once as the next look still finds it. The server looks by
+//! itself.
 use dispatch_core::{
     Code, State,
-    collection::{registry::Provider, schedules::Scheduled},
-    db::{Store, at},
+    collection::{jobs, registry::Provider, schedules::Scheduled},
+    db::{self, Store, at},
     foundation::{clock, crypto},
     platform_owner::troubles::look,
     testing,
@@ -13,7 +14,7 @@ use dispatch_cortex as cortex;
 use dispatch_paycom as paycom;
 use rusqlite::params;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 const DVIC: &str = "cortex.dvic.collect";
 const WORKER: &str = "worker";
@@ -54,9 +55,13 @@ fn platform() -> Platform {
     }
 }
 impl Platform {
-    /// What a look at `now` leaves listed, the server's own first.
+    /// What a look at `now` leaves listed.
     async fn listed(&self, now: i64) -> Vec<String> {
         look(&self.state, now).await.unwrap();
+        self.open()
+    }
+    /// What the last look left listed, the server's own first.
+    fn open(&self) -> Vec<String> {
         let open: Vec<(String,)> = self
             .db
             .platform
@@ -118,6 +123,16 @@ fn read_live(db: &Store, dsp: &str, began: i64, kept: bool) {
             params![dsp, began, outcome, code],
         )
         .unwrap();
+}
+/// Queues the run of Timecards' schedule `rule` that was due at `due`.
+fn queued(db: &Store, dsp: &str, rule: &str, due: i64) {
+    testing::schedule_due_at(db, dsp, rule, &at(due)).unwrap();
+    db.schedule_due(dsp).unwrap();
+}
+/// Ends whatever run of Timecards is queued.
+fn ended(db: &Store) {
+    let timecards = Scheduled::named("paycom").unwrap().collection.job_kind;
+    testing::set_status_of_kind(db, timecards, "succeeded").unwrap();
 }
 /// Turns Timecards' schedule on or off, as a person does.
 fn switch(db: &Store, dsp: &str, enabled: bool) {
@@ -224,26 +239,42 @@ async fn each_thing_is_listed_while_it_is_broken() {
             &["Timecards' schedule didn't run"],
         ),
         (
-            "disconnecting left its schedule off",
-            Box::new(|db, dsp| {
-                db.pause_provider_schedules(dsp, paycom::PROVIDER).unwrap();
-            }),
-            &["Timecards' schedule is off"],
+            "a person turned its schedule off",
+            Box::new(|db, dsp| switch(db, dsp, false)),
+            &[],
         ),
         (
-            "a person turned it off",
+            "a run has waited 29 minutes in the queue",
             Box::new(|db, dsp| {
                 switch(db, dsp, true);
-                switch(db, dsp, false);
+                queued(db, dsp, &rule, noon - 29 * MINUTE);
             }),
             &[],
         ),
         (
-            "no sign-in worked, a run's or live reads', for 29 minutes",
+            "a run has waited 31 minutes in the queue",
             Box::new(|db, dsp| {
+                ended(db);
+                queued(db, dsp, &rule, noon - 31 * MINUTE);
+            }),
+            &["Timecards' schedule didn't run"],
+        ),
+        (
+            "it ran, and is to be tried again",
+            Box::new(|db, _| {
+                let ran = "UPDATE jobs SET attempt=1 WHERE status='queued'";
+                assert_eq!(db.jobs.exec(ran, []).unwrap(), 1);
+            }),
+            &[],
+        ),
+        (
+            "no sign-in worked, a run's or live reads', for 29 minutes, nor this morning",
+            Box::new(|db, dsp| {
+                ended(db);
                 collected(db, dsp, "five", Some("invalid_credentials"));
-                read_live(db, dsp, noon - 34 * MINUTE, true);
-                read_live(db, dsp, noon - 29 * MINUTE, false);
+                for ago in [180, 31, 2] {
+                    read_live(db, dsp, noon - ago * MINUTE, false);
+                }
                 stands(db, dsp, cortex::PROVIDER, "error", Some(unavailable));
                 db.collector(dsp, cortex::PROVIDER)
                     .unwrap()
@@ -256,13 +287,13 @@ async fn each_thing_is_listed_while_it_is_broken() {
             &["DVIC failed"],
         ),
         (
-            "none worked for 31 minutes",
-            Box::new(|db, dsp| read_live(db, dsp, noon - 31 * MINUTE, false)),
+            "none worked for half an hour",
+            Box::new(|db, dsp| read_live(db, dsp, noon - MINUTE, false)),
             &["Cortex error", "Live routes failing"],
         ),
         (
             "one is kept",
-            Box::new(|db, dsp| read_live(db, dsp, noon - MINUTE, true)),
+            Box::new(|db, dsp| read_live(db, dsp, noon - MINUTE / 2, true)),
             &["DVIC failed"],
         ),
         (
@@ -288,6 +319,14 @@ async fn each_thing_is_listed_while_it_is_broken() {
                     "error",
                     Some("invalid_credentials"),
                 );
+            }),
+            &["Cortex error"],
+        ),
+        (
+            "it waits for its next try",
+            Box::new(|db, dsp| {
+                let waits = Some("attempt_cooldown");
+                stands(db, dsp, cortex::PROVIDER, "error", waits);
             }),
             &["Cortex error"],
         ),
@@ -339,17 +378,23 @@ async fn each_thing_is_listed_while_it_is_broken() {
 async fn what_begins_together_is_one_email_and_what_comes_back_is_none() {
     let mut on = platform();
     let noon = on.noon;
+    // Put right by the next look, it's listed meanwhile and never emailed.
+    stands(&on.db, &on.dsp, cortex::PROVIDER, "error", None);
+    assert_eq!(on.listed(noon - 2 * MINUTE).await, ["Cortex error"]);
+    stands(&on.db, &on.dsp, cortex::PROVIDER, "ready", None);
+    assert!(on.listed(noon - MINUTE).await.is_empty());
+
     on.state.faults.note(noon);
     stands(&on.db, &on.dsp, paycom::PROVIDER, "error", None);
     collected(&on.db, &on.dsp, "one", Some("invalid_credentials"));
-    assert_eq!(
-        on.listed(noon).await,
-        [
-            "1 server error in the last hour",
-            "DVIC failed",
-            "Paycom error"
-        ]
-    );
+    let broken = [
+        "1 server error in the last hour",
+        "DVIC failed",
+        "Paycom error",
+    ];
+    assert_eq!(on.listed(noon).await, broken);
+    assert!(on.emails().is_empty(), "each is only just seen");
+    assert_eq!(on.listed(noon + MINUTE).await, broken);
     let emails = on.emails();
     assert_eq!(emails.len(), 1, "one for all three");
     assert_eq!(
@@ -368,21 +413,25 @@ async fn what_begins_together_is_one_email_and_what_comes_back_is_none() {
     // Looked at again by a server started since, and back eleven hours after it ended.
     on.state = State::new(on.db.config.clone()).unwrap();
     assert_eq!(
-        on.listed(noon + MINUTE).await,
+        on.listed(noon + 2 * MINUTE).await,
         ["DVIC failed", "Paycom error"]
     );
     stands(&on.db, &on.dsp, paycom::PROVIDER, "ready", None);
-    assert_eq!(on.listed(noon + 2 * MINUTE).await, ["DVIC failed"]);
+    assert_eq!(on.listed(noon + 3 * MINUTE).await, ["DVIC failed"]);
     stands(&on.db, &on.dsp, paycom::PROVIDER, "error", None);
-    let back = noon + 2 * MINUTE + 11 * HOUR;
-    assert_eq!(on.listed(back).await, ["DVIC failed", "Paycom error"]);
+    let back = noon + 3 * MINUTE + 11 * HOUR;
+    for now in [back, back + MINUTE] {
+        assert_eq!(on.listed(now).await, ["DVIC failed", "Paycom error"]);
+    }
     assert_eq!(on.emails().len(), 1, "each was told already");
 
     // Back once it was let go, it's news again.
     stands(&on.db, &on.dsp, paycom::PROVIDER, "ready", None);
-    on.listed(back + MINUTE).await;
+    on.listed(back + 2 * MINUTE).await;
     stands(&on.db, &on.dsp, paycom::PROVIDER, "error", None);
-    on.listed(back + MINUTE + 12 * HOUR).await;
+    let again = back + 2 * MINUTE + 12 * HOUR;
+    on.listed(again).await;
+    on.listed(again + MINUTE).await;
     let emails = on.emails();
     assert_eq!(emails.len(), 2);
     assert_eq!(
@@ -393,11 +442,32 @@ async fn what_begins_together_is_one_email_and_what_comes_back_is_none() {
     // An error that comes to need a person is news too.
     let locked = Code::AccountLocked.as_str();
     stands(&on.db, &on.dsp, paycom::PROVIDER, "error", Some(locked));
-    on.listed(back + 2 * MINUTE + 12 * HOUR).await;
+    on.listed(again + 2 * MINUTE).await;
+    on.listed(again + 3 * MINUTE).await;
     let emails = on.emails();
     assert_eq!(emails.len(), 3);
     assert_eq!(
         emails[2]["subject"],
         "[Dispatch Dev] Northline Logistics: Paycom needs verification"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_server_looks_by_itself_from_five_minutes_after_it_starts() {
+    let on = platform();
+    on.state.faults.note(db::now());
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let scheduler = tokio::spawn(jobs::start(on.state.clone(), stopped));
+    let started = tokio::time::Instant::now();
+    let looked = async {
+        while on.open().is_empty() {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    };
+    let minute = Duration::from_secs(60);
+    tokio::time::timeout(7 * minute, looked).await.unwrap();
+    assert!(started.elapsed() >= 5 * minute, "{:?}", started.elapsed());
+    assert_eq!(on.open(), ["1 server error in the last hour"]);
+    stop.send_replace(true);
+    scheduler.await.unwrap().unwrap();
 }

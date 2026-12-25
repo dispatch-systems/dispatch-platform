@@ -389,8 +389,8 @@ decides ([Texts](#texts)).
   as the page's updates see them change. The tab
   alerting the member of new messages notifies them too, once as each goes down, as they chose
   Notifications in Message display; one down already as the tab first looks notifies no one.
-  The platform owner is told of one of Dispatch Phone's own not seen for 30 minutes between 7 AM
-  and 9 PM where the DSP is (`backend/phone/offline.rs`).
+  The platform owner is told of one of Dispatch Phone's own not seen for 30 minutes of the day,
+  7 AM to 9 PM where the DSP is (`backend/phone/offline.rs`).
 - **Removed:** a phone removed keeps its texts; its key works no more, and its next call is
   refused as `phones_removed`. The texts Dispatch queued that still wait on it fail as it's
   removed, with `phones_removed` as their error, filed as they fail; those waiting on a phone

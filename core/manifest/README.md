@@ -287,7 +287,7 @@ pub fn offline(db: &Store, dsp: &Dsp, now: i64) -> Result<Vec<Trouble>> { … }
 ```
 
 Core asks it of each active DSP with the feature on, once a minute, and keeps what it answers:
-the owner is emailed as one begins, by its ID, and its words are what the email and the pages say.
+the owner is emailed of each once, by its ID, and its words are what the email and the pages say.
 A failure that is still to be tried again is no trouble yet. Connections, collections, schedules
 and live readers are core's to tell; a live reader only names what it reads (`label`).
 
@@ -308,6 +308,9 @@ impl LiveReader for Routes {
     type Read = Day;     // one whole read, from `read` to `kept`
     fn id(&self) -> &'static str {
         "fuel.prices" // `<feature>.<what>`, permanent: each read's record is kept under it
+    }
+    fn label(&self) -> &'static str {
+        "Fuel prices" // what it reads, as the platform owner is told it's failing
     }
     fn schedule(&self, db: &Store, dsp: &str) -> Result<Option<Schedule>> {
         let set: Set = settings::read(db, dsp, &COLLECTION)?; // its days, times and interval

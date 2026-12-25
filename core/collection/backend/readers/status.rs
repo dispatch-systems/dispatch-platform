@@ -10,7 +10,8 @@ use crate::{
     manifest::{Feature, Reads, registry},
 };
 
-/// How long a reader's reads fail, each tried again at its next slot, before it's failing.
+/// How long a reader's reads fail, from the first to the newest, before it's failing: one alone is
+/// still to be tried again.
 const FAILING_MS: i64 = 30 * 60 * 1000;
 
 /// How `reader` reads for `dsp` now: none while it reads nothing there, as while its feature is
@@ -48,7 +49,7 @@ pub(in crate::collection) enum Standing {
     /// It reads nothing now, as outside its window.
     Resting,
     Reading,
-    /// It reads, and has kept nothing for half an hour, each of its reads since failing.
+    /// It reads, and its reads have failed for half an hour.
     Failing,
 }
 
@@ -60,17 +61,21 @@ pub(in crate::collection) fn standing(
     reader: &dyn Reads,
     now: i64,
 ) -> Result<Standing> {
-    let day = plan(db, &dsp.id, &dsp.timezone, feature, reader)?.and_then(|plan| plan.open_at(now));
-    let Some(day) = day else {
+    let Some(plan) = plan(db, &dsp.id, &dsp.timezone, feature, reader)? else {
         return Ok(Standing::Resting);
     };
     let ended = db.last_ended(reader.id(), &dsp.id)?;
-    if ended.is_some_and(|last| day.date <= last) {
+    let open = plan.open_at(now);
+    let Some(day) = open.filter(|day| ended.is_none_or(|last| last < day.date)) else {
         return Ok(Standing::Resting);
-    }
-    let since = db.failing_since(reader.id(), &dsp.id, day.open)?;
-    Ok(match since {
-        Some(since) if now - since >= FAILING_MS => Standing::Failing,
-        _ => Standing::Reading,
+    };
+    // What failed longer ago says nothing of now: it may have rested since, as while its
+    // connection waited for a person.
+    let since = day.open.max(now - 2 * FAILING_MS.max(plan.every()));
+    let failed = db.failed_for(reader.id(), &dsp.id, since)?;
+    Ok(if failed >= FAILING_MS {
+        Standing::Failing
+    } else {
+        Standing::Reading
     })
 }

@@ -1,4 +1,4 @@
-//! A phone not heard from for half an hour is a trouble in the day where its DSP is, by its own
+//! A phone not heard from for half an hour of the day where its DSP is is a trouble, by its own
 //! name once there are several, and one a stand-in holds never is.
 use super::offline;
 use crate::backend::phone::{
@@ -26,8 +26,8 @@ fn a_phone_unheard_from_in_the_day_is_offline() {
 
     let first = paired(&db, &id, "first", "+15550100002");
     db.phones_seen(&id, &first.id, at(6, 0)).unwrap();
-    assert!(words(at(6, 59)).is_empty(), "the night");
-    assert_eq!(words(at(7, 0)), ["Dispatch Phone offline"]);
+    assert!(words(at(7, 29)).is_empty(), "off overnight");
+    assert_eq!(words(at(7, 30)), ["Dispatch Phone offline"]);
     assert_eq!(words(at(20, 59)), ["Dispatch Phone offline"]);
     assert!(words(at(21, 0)).is_empty(), "the night");
     db.phones_seen(&id, &first.id, at(11, 31)).unwrap();
