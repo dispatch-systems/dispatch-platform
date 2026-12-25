@@ -281,7 +281,7 @@ test('with its phone and no Slack, Communications opens on Recents, where its te
   );
 });
 
-test('left for Home and opened again, the page has its list and its conversation at once, reads neither the list nor Today’s Routes twice, and shows a text that came meanwhile', async ({
+test('left for Home and opened again, the page has its list and its conversation at once, reads neither the list nor Today’s Routes twice, shows a text that came meanwhile, and opens by itself who wrote last', async ({
   page,
   dispatch,
 }) => {
@@ -307,21 +307,33 @@ test('left for Home and opened again, the page has its list and its conversation
   await page.getByRole('link', { name: 'Home Page', exact: true }).click();
   await atHome(page);
   await text('4255550199', 'Which door?');
-  // What changed since waits until the test lets it go: what shows before is as it was left.
-  const updates = eventGate();
-  await page.route('**/api/dsp/communications/updates?*', async (route) => {
-    await updates.promise;
-    await route.continue();
-  });
+  // What's asked since waits until the test lets it go: what shows before is as it was left.
+  const answers = eventGate();
+  await page.route(
+    ({ pathname }) => /\/api\/dsp\/communications\/(updates|conversations\/)/.test(pathname),
+    async (route) => {
+      await answers.promise;
+      await route.continue();
+    },
+  );
   await phone.click();
   await stranger.getByRole('button').first().click();
   await expect(stranger).toContainText(words);
   await expect(thread).toContainText(words);
   await expect(thread).not.toContainText('Which door?');
-  updates.release();
+  answers.release();
   await expect(thread).toContainText('Which door?');
   await expect(stranger).toContainText('Which door?');
   expect(asked).toEqual({ list: 1, routes: 2 });
+
+  await page.getByRole('link', { name: 'Home Page', exact: true }).click();
+  await atHome(page);
+  await text('4255550141');
+  await phone.click();
+  await expect(
+    page.getByRole('region', { name: '(425) 555-0141' }).locator('.thread'),
+  ).toContainText('Are you there?');
+  expect(asked.list).toBe(1);
 });
 
 test('a press as someone else’s text moves the list marks nobody done; a moment later, and right after one’s own Done, it does', async ({

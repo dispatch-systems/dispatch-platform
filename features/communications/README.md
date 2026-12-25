@@ -155,8 +155,11 @@ and every other number's in Recents.
   addresses. The list and each conversation read, forty at most, are kept while Dispatch is open
   in the tab, for each member, DSP and line, in memory alone, until the session or the view of the
   DSP changes (`frontend/inbox/line-reads.ts`): the page opens at once as it was left, and asks
-  what changed since. A conversation opens again as it was read, and is read again as it opens
-  only once an update changed it, or one of whom it's with's others it shows, since; the one open, at once as one does. A row
+  what changed since, or reads the list afresh once the member changed something elsewhere that
+  its count goes by, as a name in Driver Match. Side by side, it opens the first listed by itself
+  once that's answered. A conversation opens again as it was read, and is read again as it opens
+  only once an update changed it, or one of whom it's with's others it shows, or the page was left,
+  since; the one open, at once as one does. A row
   pointed at or reached by the keyboard, and the first three waiting of those shown, are read
   before they're opened, two at a time at low priority, but not on a slow or metered connection
   (`frontend/conversations/reads.ts`).

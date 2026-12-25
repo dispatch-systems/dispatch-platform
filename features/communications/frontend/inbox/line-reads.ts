@@ -6,7 +6,8 @@ import { updated, type Changed } from './inbox.js';
 
 // What the page read of its line: the list as it is now, and the conversations read. Kept while
 // Dispatch is open in the tab, outside the page, so it opens as it was left and asks only what
-// changed since; in memory alone, and gone as the session or the view of the DSP changes.
+// changed since, or for the list afresh once a write on another page may have changed whom it
+// names; in memory alone, and gone as the session or the view of the DSP changes.
 
 export class LineReads {
   /** The list the page's own writes and each update change in turn. */
@@ -18,6 +19,12 @@ export class LineReads {
   changed: Changed = { at: 0, ids: 'all' };
   /** Whether the list is read afresh next, not only what changed since. */
   stale = true;
+  /** Whether the server has answered since the page opened, so the list is no longer only as the
+   * page was left. */
+  caughtUp = false;
+  /** The sidebar's count as the page was left: a write since that changes it, as a name edited in
+   * Driver Match does, may change the list too. */
+  private left?: number;
   readonly conversations: ConversationReads;
   private readonly watchers = new Set<() => void>();
   constructor(
@@ -34,6 +41,16 @@ export class LineReads {
       this.watchers.delete(watch);
     };
   };
+  /** The page opens. */
+  open() {
+    if (this.left !== this.waiting()) this.expire();
+  }
+  /** The page is left: its reads stop, and what they brought is kept. */
+  leave() {
+    this.caughtUp = false;
+    this.left = this.waiting();
+    this.conversations.leave();
+  }
   /** Has the list read afresh next. */
   expire() {
     this.stale = true;
@@ -43,7 +60,7 @@ export class LineReads {
     const before = this.inbox?.revision;
     this.stale = false;
     this.team = team;
-    this.show(read);
+    this.answered(read);
     // With nothing changed since, as when another workspace is chosen, the conversation open
     // needs no reading again.
     if (read.revision !== before) this.tell('all');
@@ -51,21 +68,35 @@ export class LineReads {
   /** What changed since the list `listed`, `update`, or that it's to be read afresh. */
   update(listed: Communications, update: CommunicationsUpdates) {
     if (update.reset) return this.expire();
-    this.show(updated(this.inbox ?? listed, update));
+    this.answered(updated(this.inbox ?? listed, update));
     const ids = [...update.conversations, ...update.groups].map((each) => each.id);
     if (ids.length) this.tell(ids);
   }
   /** Shows the list as `next`. */
   show(next: Communications) {
-    // The sidebar's count, and every page's banner of the phones down, read again as the page
-    // first reads how many wait and how the phones stand, and once either changes.
     if (
       this.inbox?.waiting !== next.waiting ||
       standing(this.inbox?.phones) !== standing(next.phones)
     )
-      dataCache.invalidate((key) => key === this.texting.waitingUrl);
+      this.countAgain();
     this.inbox = next;
     this.notify();
+  }
+  /** Shows the list as the server answered it, `next`. */
+  private answered(next: Communications) {
+    if (!this.caughtUp) this.countAgain();
+    this.caughtUp = true;
+    this.show(next);
+  }
+  /** Has the sidebar's count, and every page's banner of the phones down, read again: as the page
+   * first hears how many wait and how the phones stand, as they may have read otherwise since it
+   * was left, and once either changes. */
+  private countAgain() {
+    dataCache.invalidate((key) => key === this.texting.waitingUrl);
+  }
+  /** Which reading of the sidebar's count is the latest: another once a write changes it. */
+  private waiting() {
+    return dataCache.peek(this.texting.waitingUrl).generation;
   }
   /** Tells the conversations, before the page draws, so one opened as the page reads afresh is
    * read once. */

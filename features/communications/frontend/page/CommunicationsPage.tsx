@@ -91,8 +91,18 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
     [line, view.dsp.id, user, timeZone],
   );
   // Of the workspace chosen while a section of workspaces shows, as Slack is; else of every one.
-  const { inbox, team, changed, error, refresh, show, showGroup, readOlder, olderFailed } =
-    useInbox(lineReads, chosen, (read) => sectionNamed(sectionsOf(read).section).workspaces);
+  const {
+    inbox,
+    caughtUp,
+    team,
+    changed,
+    error,
+    refresh,
+    show,
+    showGroup,
+    readOlder,
+    olderFailed,
+  } = useInbox(lineReads, chosen, (read) => sectionNamed(sectionsOf(read).section).workspaces);
   // The conversations read, kept so each opens at once once read, and read before they're opened.
   const reads = lineReads.conversations;
   const warm = useCallback((id: string) => reads.warm(id), [reads]);
@@ -171,7 +181,10 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
   const first: Row | undefined = shows.first
     ? firstRoute && { kind: 'conversation', row: firstRoute }
     : firstShown;
-  useFirstOpened({ first, busy: Boolean(reading) || board, layout, select, openGroup });
+  // Opened by itself only from the list as it is now: as the page was left, its first may since be
+  // answered, or another have written.
+  const busy = Boolean(reading) || board || !caughtUp;
+  useFirstOpened({ first, busy, layout, select, openGroup });
   useWarmFirst(reads, shownRows, changed);
   // Once what's open is answered, Next waiting opens the one waiting longest of those shown.
   const waitingNext = nextWaiting(shownRows, open ?? group);

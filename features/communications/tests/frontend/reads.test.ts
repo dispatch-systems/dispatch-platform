@@ -9,6 +9,7 @@ import type {
   Sender,
 } from '../../api/index.js';
 import { credentials } from '../../../../core/shell/frontend/runtime/api.js';
+import { dataCache } from '../../../../core/shell/frontend/runtime/data-cache.js';
 import { dispatchTexting } from '../../api/client.js';
 import { begun, goingMessage, withGoing } from '../../frontend/conversations/going.js';
 import {
@@ -376,7 +377,7 @@ const overview = (revision: number): Communications => ({
   moreWork: false,
 });
 
-test('opened again, the page has what it read and follows the updates since; a read under way as it was left is asked again, its late answer ignored, and what was sent shows once answered', async () => {
+test('opened again, the page has what it read and follows the updates since; each conversation read again once as it opens, a late answer from before ignored, and what was sent shown once answered', async () => {
   const { asked, answer } = server();
   const opening = () => lineReadsOf(DISPATCH_PHONE, 'dsp_a', 'user_a', 'America/Los_Angeles');
   const page = opening();
@@ -403,16 +404,43 @@ test('opened again, the page has what it read and follows the updates since; a r
     ['m_sent'],
   );
   again.conversations.open('tc_a');
-  assert.deepEqual(asked, []);
   again.conversations.open('tc_b');
   assert.equal(again.conversations.held('tc_b').opened?.id, 'tc_b');
-  assert.deepEqual(asked, ['tc_b']);
+  assert.deepEqual(asked, ['tc_a', 'tc_b']);
   await answer();
+  again.conversations.open('tc_a');
   const close = again.conversations.watch('tc_a', () => undefined);
   again.update(again.inbox!, { ...listed(9, 'tc_a'), reset: false });
-  assert.deepEqual(asked, ['tc_b', 'tc_a']);
+  assert.deepEqual(asked, ['tc_a', 'tc_b', 'tc_a']);
   await answer();
   close();
+});
+
+test('opened again, the page has the sidebar’s count read again once, and reads its list afresh only after a write that changes the count', () => {
+  const page = lineReadsOf(DISPATCH_PHONE, 'dsp_b', 'user_a', 'America/Los_Angeles');
+  const { waitingUrl } = dispatchTexting;
+  dataCache.put(waitingUrl, 'read');
+  const count = () => dataCache.peek(waitingUrl).generation;
+  page.open();
+  page.read(overview(7));
+  page.leave();
+
+  page.open();
+  assert.equal(page.stale, false);
+  assert.equal(page.caughtUp, false);
+  const before = count();
+  page.update(page.inbox!, { ...listed(7), reset: false });
+  const again = count();
+  assert.notEqual(again, before);
+  assert.equal(page.caughtUp, true);
+  page.update(page.inbox!, { ...listed(7), reset: false });
+  assert.equal(count(), again);
+  page.leave();
+
+  dataCache.invalidate((key) => key === waitingUrl);
+  page.open();
+  assert.equal(page.stale, true);
+  assert.equal(page.inbox?.revision, 7);
 });
 
 test('what the page read is each member’s, DSP’s and line’s own, and gone once the session or the view of the DSP changes', (t) => {

@@ -25,7 +25,8 @@ const NO_TYPING = -1;
  * them, else read, then kept up to date by waiting on each change (`updates`), and read afresh when the
  * server says to, the page comes back into view, the browser comes back online or another
  * workspace is chosen. `changed` says which conversations and groups the latest update changed,
- * for the one open to read again.
+ * for the one open to read again; `caughtUp`, whether the list is as the server answered since the
+ * page opened, not only as `reads` kept it.
  */
 export function useInbox(
   reads: LineReads,
@@ -35,6 +36,7 @@ export function useInbox(
   const { texting } = useLine();
   const inbox = useSyncExternalStore(reads.watch, () => reads.inbox);
   const changed = useSyncExternalStore(reads.watch, () => reads.changed);
+  const caughtUp = useSyncExternalStore(reads.watch, () => reads.caughtUp);
   const team = inbox && ofWorkspace(inbox) ? shownWorkspace(chosen, inbox.workspaces) : undefined;
   const [error, setError] = useState('');
   const [generation, setGeneration] = useState(0);
@@ -45,8 +47,11 @@ export function useInbox(
   }, [reads]);
 
   useEffect(() => {
+    reads.open();
+    return () => reads.leave();
+  }, [reads]);
+  useEffect(() => {
     if (reads.team !== team) reads.expire();
-    let opening = true;
     const poll = longPoll(
       async (signal) => {
         const listed = reads.inbox;
@@ -57,13 +62,12 @@ export function useInbox(
         } else {
           const update = await texting.getUpdates(
             listed.revision,
-            opening ? NO_TYPING : listed.typing.version,
+            reads.caughtUp ? listed.typing.version : NO_TYPING,
             AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
           );
           if (signal.aborted) return;
           reads.update(listed, update);
         }
-        opening = false;
         setError('');
       },
       (cause) => {
@@ -85,7 +89,6 @@ export function useInbox(
       window.removeEventListener('online', resume);
     };
   }, [texting, reads, generation, team]);
-  useEffect(() => () => reads.conversations.leave(), [reads]);
 
   /** Shows a conversation as one of the page's own writes left it. */
   const show = useCallback(
@@ -128,5 +131,16 @@ export function useInbox(
     },
     [texting, reads, reading],
   );
-  return { inbox, team, changed, error, refresh, show, showGroup, readOlder, olderFailed };
+  return {
+    inbox,
+    caughtUp,
+    team,
+    changed,
+    error,
+    refresh,
+    show,
+    showGroup,
+    readOlder,
+    olderFailed,
+  };
 }

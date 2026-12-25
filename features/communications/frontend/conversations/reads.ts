@@ -8,11 +8,11 @@ import { newer, type Changed } from '../inbox/inbox.js';
 import { byTs, fresh, joined } from './messages.js';
 
 // The conversations the page has read, kept while Dispatch is open (`inbox/line-reads.ts`), so one
-// opened again shows at once, the page left meanwhile or not:
-// each as last read, read again only once an update changed it since, and as it opens, the one
-// open at once as it changes; and read before it's opened, as a row is pointed at or reached by
-// the keyboard, or as one of the first waiting, a few at a time and after what's opened. The
-// longest unopened go once there are too many.
+// opened again shows at once, the page left meanwhile or not: each as last read, read again as it
+// opens only once an update changed it or the page was left since, and the one open at once as it
+// changes; and read before it's opened, as a row is pointed at or reached by the keyboard, or as
+// one of the first waiting, a few at a time and after what's opened. The longest unopened go once
+// there are too many.
 
 /** A conversation as read, and when its latest read was asked and answered, by the page's own
  * clock; and the messages that read brought, as read (`lastRead`), never those of older pages read
@@ -218,8 +218,8 @@ export class ConversationReads {
     }
     for (const id of this.watchers.keys()) if (this.stale(id)) void this.read(id);
   }
-  /** Opens the conversation `id`: as held, at once, and read, unless no update changed it since
-   * it was. */
+  /** Opens the conversation `id`: as held, at once, and read, unless no update changed it, and the
+   * page wasn't left, since it was. */
   open(id: string) {
     const entry = this.touch(id);
     if (!this.stale(id)) return;
@@ -615,11 +615,14 @@ export class ConversationReads {
     return entry;
   }
   /** Stops the reads under way and those waiting as the page is left, and keeps the conversations
-   * they brought: one never read, or no longer there, is read anew. Late answers are ignored. */
+   * they brought, each to show at once and be read again as it's next opened: no update says a
+   * route, a van or a name changed. One never read, or no longer there, is read anew. Late answers
+   * are ignored. */
   leave() {
     this.warming.clear();
     for (const [id, entry] of this.entries) {
       this.stop(entry);
+      entry.asked = -1;
       if (!entry.held.opened) this.forget(id);
     }
   }

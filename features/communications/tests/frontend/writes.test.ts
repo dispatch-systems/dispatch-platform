@@ -4,7 +4,7 @@ import { lineTexting } from '../../api/client.js';
 import { DISPATCH_PHONE } from '../../frontend/line.js';
 import { lineSlots } from '../../frontend/lines.js';
 
-test('another feature’s line reads again its own reads as it writes: none for who is typing, how many wait alone for an answer, and no opinion on another’s', () => {
+test('another feature’s line reads again its own reads as it writes: none for who is typing, how many wait alone for an answer or a name changed in Driver Match, and no opinion on another’s', () => {
   const base = '/api/dsp/front-desk';
   const { write } = lineSlots({
     ...DISPATCH_PHONE,
@@ -28,6 +28,11 @@ test('another feature’s line reads again its own reads as it writes: none for 
     );
   for (const read of reads) assert.equal(write(`${base}/phones/P1/rename`, read), true, read);
   assert.equal(write(`${base}/phones/P1/rename`, '/api/dsp/timecards'), false);
+  // Whom those waiting are with, as Driver Match names them.
+  assert.deepEqual(
+    reads.map((read) => write('/api/dsp/driver-match/merge', read)),
+    [true, false, false],
+  );
   // Another owner's write is another's to say.
   assert.equal(write('/api/dsp/communications/conversations/C1/typing', reads[0]!), undefined);
   assert.equal(write('/api/dsp/timecards/sync', reads[0]!), undefined);

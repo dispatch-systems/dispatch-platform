@@ -4,9 +4,9 @@ import type { ConversationReads, ConversationViewport, WriteVersion } from './re
 
 /**
  * The open conversation and its messages, as the page's `reads` hold it: at once as last read, if
- * it was, and read when it opens unless no update changed it since, and again each time an update
- * changes it, or as asked again once a read failed (`retry`); older ones as they're asked for,
- * fifty at a time. `gone` once it's no longer there.
+ * it was, and read when it opens unless no update changed it, and the page wasn't left, since; and
+ * again each time an update changes it, or as asked again once a read failed (`retry`); older ones
+ * as they're asked for, fifty at a time. `gone` once it's no longer there.
  */
 export function useConversation(reads: ConversationReads, id: string) {
   const held = useSyncExternalStore(
