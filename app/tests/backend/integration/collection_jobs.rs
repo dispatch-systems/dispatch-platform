@@ -518,6 +518,36 @@ fn listed_jobs_respect_the_cap_scope_names_and_attempt_order() {
     }
 }
 
+#[test]
+fn a_dsps_last_outcome_is_listed_however_many_of_other_dsps_came_since() {
+    dispatch_backend::install();
+    let (_root, db) = seeded();
+    let dsps: Vec<(String,)> = db
+        .platform
+        .query_as("SELECT id FROM dsps ORDER BY id LIMIT 2", [])
+        .unwrap();
+    let [(quiet,), (busy,)] = &dsps[..] else {
+        panic!("two DSPs are seeded")
+    };
+    let kind = "paycom.collect";
+    for (index, status) in ["succeeded", "failed", "cancelled"].iter().enumerate() {
+        let at = db::at(db::now() + index as i64);
+        common::finished_jobs(&db, quiet, kind, &[(status.to_string(), at)]).unwrap();
+        db.jobs
+            .exec("UPDATE jobs SET status=?1 WHERE id=?1", [status])
+            .unwrap();
+    }
+    let newer: Vec<_> = (0..200)
+        .map(|index| (format!("busy-{index}"), db::at(db::now() + 1000 + index)))
+        .collect();
+    common::finished_jobs(&db, busy, kind, &newer).unwrap();
+    let listed = db.recent_jobs(None).unwrap();
+    // The busy DSP's own last outcome is among its 200, and isn't listed again.
+    assert_eq!(listed.iter().filter(|j| j.dsp_id == *busy).count(), 200);
+    let quiet: Vec<_> = listed[200..].iter().map(|j| j.id.as_str()).collect();
+    assert_eq!(quiet, ["failed"]);
+}
+
 #[cfg(feature = "dvic")]
 #[test]
 fn the_status_keeps_its_jobs_however_many_of_other_kinds_came_since() {

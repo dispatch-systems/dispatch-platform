@@ -11,7 +11,11 @@ import {
 } from '../../../shell/frontend/ui/index.js';
 import { bytes, deviceTimezone, duration, time } from '../../../shell/frontend/lib/format.js';
 import { issues } from './attention.js';
-import { isUnderway, providerName, type CollectionSource as Source } from './collection-history.js';
+import {
+  collectionName,
+  isUnderway,
+  type CollectionSource as Source,
+} from './collection-history.js';
 import { memory } from './RunDetail.js';
 
 function Tile({
@@ -69,7 +73,7 @@ export function DiagnosticsOverview({
       cell: ({ newest }) => (
         <>
           <strong>{newest.dspName}</strong>
-          <small>{providerName(newest.kind)}</small>
+          <small>{collectionName(newest.kind)}</small>
         </>
       ),
     },
@@ -165,7 +169,7 @@ export function DiagnosticsOverview({
                 <div>
                   <strong>{job.dspName}</strong>
                   <small>
-                    {providerName(job.kind)} · attempt {job.attempt} of {job.maxAttempts}
+                    {collectionName(job.kind)} · attempt {job.attempt} of {job.maxAttempts}
                   </small>
                 </div>
                 <div>

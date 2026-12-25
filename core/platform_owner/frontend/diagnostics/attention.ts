@@ -12,8 +12,9 @@ interface Issue {
   open?: { tab: 'collections'; source: string; run?: string } | { tab: 'email' };
 }
 
-// Below this much free disk a collection's publication can fail.
-const lowStorageBytes = 1024 ** 3;
+// About what a release's copy and a week of growth take, so there's time to act before the
+// disk is full.
+const lowStorageBytes = 15 * 1024 ** 3;
 
 export function issues(
   health: PlatformHealth,
@@ -40,7 +41,9 @@ export function issues(
       id: 'storage',
       title: 'Storage',
       tone: 'warning',
-      details: [`Only ${bytes(diagnostics.storageAvailableBytes, 'MiB')} of storage is available`],
+      details: [
+        `Only ${bytes(diagnostics.storageAvailableBytes, 'GiB', 1)} of storage is available`,
+      ],
     });
   for (const source of sources)
     if (source.warnings.length)

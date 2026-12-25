@@ -61,13 +61,14 @@ test('Diagnostics validates reads and fixture replies, including large byte coun
 });
 
 test('a healthy platform needs no attention; memory, storage and failed mail each raise one issue', () => {
-  assert.deepEqual(issues(health(true, 0), diagnostics(5 * 1024 ** 3), []), []);
-  const found = issues(health(false, 2), diagnostics(200 * 1024 ** 2), []);
+  assert.deepEqual(issues(health(true, 0), diagnostics(15 * 1024 ** 3), []), []);
+  const found = issues(health(false, 2), diagnostics(14.5 * 1024 ** 3), []);
   assert.deepEqual(
     found.map((issue) => issue.id),
     ['browser-memory', 'storage', 'email'],
   );
   assert.match(found[0]!.details[0]!, /900 MiB free, 1536 MiB needed/);
+  assert.equal(found[1]!.details[0], 'Only 14.5 GiB of storage is available');
   assert.deepEqual(found[2]!.open, { tab: 'email' });
   assert.equal(found[2]!.details[0], '2 failed deliveries');
 });
