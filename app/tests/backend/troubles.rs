@@ -378,10 +378,10 @@ async fn each_thing_is_listed_while_it_is_broken() {
 async fn what_begins_together_is_one_email_and_what_comes_back_is_none() {
     let mut on = platform();
     let noon = on.noon;
-    // Put right by the next look, it's listed meanwhile and never emailed.
-    stands(&on.db, &on.dsp, cortex::PROVIDER, "error", None);
-    assert_eq!(on.listed(noon - 2 * MINUTE).await, ["Cortex error"]);
-    stands(&on.db, &on.dsp, cortex::PROVIDER, "ready", None);
+    // Put right by the next look, it's listed meanwhile and not emailed.
+    stands(&on.db, &on.dsp, paycom::PROVIDER, "error", None);
+    assert_eq!(on.listed(noon - 2 * MINUTE).await, ["Paycom error"]);
+    stands(&on.db, &on.dsp, paycom::PROVIDER, "ready", None);
     assert!(on.listed(noon - MINUTE).await.is_empty());
 
     on.state.faults.note(noon);
