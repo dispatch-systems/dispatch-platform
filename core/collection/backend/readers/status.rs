@@ -70,22 +70,23 @@ pub(in crate::collection) fn standing(
     let Some(day) = open.filter(|day| ended.is_none_or(|last| last < day.date)) else {
         return Ok(Standing::Resting);
     };
+    let apart = plan.schedule.apart().as_millis() as i64;
     let failed = db.failed_reads(reader.id(), &dsp.id, day.open)?;
-    Ok(if failing(&failed, plan.every(), now) {
+    Ok(if failing(&failed, apart, now) {
         Standing::Failing
     } else {
         Standing::Reading
     })
 }
 
-/// Whether reads `every` so many milliseconds have failed for half an hour at `now`, `failed` being
-/// when each began, the newest first. One that began longer before the next than that and half an
-/// hour more says nothing of now: the reader rested in between, as while its connection waited for
-/// a person.
-fn failing(failed: &[i64], every: i64, now: i64) -> bool {
+/// Whether reads `apart` milliseconds from each other have failed for half an hour at `now`,
+/// `failed` being when each began, the newest first. One that began longer before the next than
+/// that and half an hour more says nothing of now: the reader rested in between, as while its
+/// connection waited for a person.
+fn failing(failed: &[i64], apart: i64, now: i64) -> bool {
     let mut next = now;
     for at in failed {
-        if next - at > every + FAILING_MS {
+        if next - at > apart + FAILING_MS {
             return false;
         }
         if failed[0] - at >= FAILING_MS {

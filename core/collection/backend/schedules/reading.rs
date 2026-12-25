@@ -37,7 +37,7 @@ const LAST_COUNTS: &str = "SELECT m.metrics FROM jobs j JOIN job_metrics m ON m.
 /// A collection's part of a run, queued under a key between two as long as the run's, with none of
 /// it started.
 const WAITING: &str = concat!(
-    "SELECT 1 FROM jobs INDEXED BY jobs_active WHERE dsp_id=?1 AND kind=?2 AND attempt=0 \
+    "SELECT 1 FROM jobs INDEXED BY jobs_active WHERE dsp_id=?1 AND kind=?2 \
      AND idempotency_key BETWEEN ?3 AND ?4 AND status IN ",
     job_statuses!(active),
     " AND NOT EXISTS (SELECT 1 FROM jobs part WHERE part.dsp_id=?1 AND part.kind=?2 \
