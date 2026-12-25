@@ -1,0 +1,340 @@
+//! What's broken, as a look finds it at a DSP that collects from Paycom and Cortex, reads its
+//! routes live and has a phone: each thing listed while it's wrong and gone once it isn't, and
+//! emailed to the platform's owners once as it begins.
+use dispatch_core::{
+    Code, State,
+    collection::{registry::Provider, schedules::Scheduled},
+    db::{Store, at},
+    foundation::{clock, crypto},
+    platform_owner::troubles::look,
+    testing,
+};
+use dispatch_cortex as cortex;
+use dispatch_paycom as paycom;
+use rusqlite::params;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+const DVIC: &str = "cortex.dvic.collect";
+const WORKER: &str = "worker";
+const MINUTE: i64 = 60_000;
+const HOUR: i64 = 60 * MINUTE;
+
+struct Platform {
+    _root: tempfile::TempDir,
+    db: Store,
+    state: Arc<State>,
+    dsp: String,
+    /// Noon where the DSP is.
+    noon: i64,
+}
+/// A DSP whose services are connected and have worked, with every feature on.
+fn platform() -> Platform {
+    crate::install();
+    let (root, db, dsp) = testing::bootstrapped();
+    testing::set_dsp(&db, &dsp, "Northline Logistics", "America/Chicago").unwrap();
+    db.enable_all_features(&dsp).unwrap();
+    let owner = testing::platform_owner(&db);
+    db.set_feature(&dsp, "live_route_data", true, &owner)
+        .unwrap();
+    db.set_profile(&dsp, json!({"stationCode":"DEMO1"}))
+        .unwrap();
+    for provider in [paycom::PROVIDER, cortex::PROVIDER] {
+        stands(&db, &dsp, provider, "ready", None);
+    }
+    let noon = clock::date("2026-10-20").unwrap().at(12, 0, 0, 0);
+    let noon = clock::instant(&clock::zone("America/Chicago").unwrap(), noon).unwrap();
+    let state = State::new(db.config.clone()).unwrap();
+    Platform {
+        _root: root,
+        db,
+        state,
+        dsp,
+        noon,
+    }
+}
+impl Platform {
+    /// What a look at `now` leaves listed, the server's own first.
+    async fn listed(&self, now: i64) -> Vec<String> {
+        look(&self.state, now).await.unwrap();
+        let open: Vec<(String,)> = self
+            .db
+            .platform
+            .query_as(
+                "SELECT words FROM troubles WHERE ended_at IS NULL \
+                 ORDER BY dsp_id IS NOT NULL,id",
+                [],
+            )
+            .unwrap();
+        open.into_iter().map(|(words,)| words).collect()
+    }
+    /// The notices queued to the owner, oldest first.
+    fn emails(&self) -> Vec<Value> {
+        let queued: Vec<(String, String)> = self
+            .db
+            .platform
+            .query_as(
+                "SELECT id,encrypted_message FROM outbox WHERE kind='trouble' ORDER BY rowid",
+                [],
+            )
+            .unwrap();
+        queued
+            .iter()
+            .map(|(id, message)| crypto::decrypt(&self.db.key, id, message).unwrap())
+            .collect()
+    }
+}
+/// Leaves the DSP's connection to `provider`, verified before, as `status` with `error`.
+fn stands(db: &Store, dsp: &str, provider: Provider, status: &str, error: Option<&str>) {
+    db.collector(dsp, provider)
+        .unwrap()
+        .exec(
+            "UPDATE connections SET enabled=1,verified_at=?,status=?,error=? WHERE provider=?",
+            params![at(0), status, error, provider.id()],
+        )
+        .unwrap();
+}
+/// Queues a DVIC collection and runs it once, to `error` or as it succeeds.
+fn collected(db: &Store, dsp: &str, key: &str, error: Option<&str>) {
+    db.insert_job(dsp, None, key, DVIC, 1, &json!({})).unwrap();
+    run(db, error);
+}
+/// Runs the queued DVIC collection once more.
+fn run(db: &Store, error: Option<&str>) {
+    let job = db.claim_job(WORKER, |_, _| true).unwrap().unwrap();
+    db.finish(&job.id, WORKER, error).unwrap();
+}
+/// Records a live read of the DSP's routes that began at `began`, kept or failed.
+fn read_live(db: &Store, dsp: &str, began: i64, kept: bool) {
+    let (outcome, code) = match kept {
+        true => ("kept", None),
+        false => ("failed", Some("provider_none")),
+    };
+    db.jobs
+        .exec(
+            "INSERT INTO live_reads(reader,dsp_id,day,at,ms,outcome,code) \
+             VALUES ('live_route_data.routes',?,'2026-10-20',?,1000,?,?)",
+            params![dsp, began, outcome, code],
+        )
+        .unwrap();
+}
+/// Turns Timecards' schedule on or off, as a person does.
+fn switch(db: &Store, dsp: &str, enabled: bool) {
+    let timecards = Scheduled::named("paycom").unwrap();
+    let revision = db
+        .scheduled_collection(dsp, timecards, false)
+        .unwrap()
+        .revision;
+    let value = json!({"enabled":enabled,"revision":revision});
+    db.switch_rules(dsp, timecards, &value).unwrap();
+}
+
+/// One thing after another happens at a DSP, each on what the last left.
+#[tokio::test]
+async fn each_thing_is_listed_while_it_is_broken() {
+    let on = platform();
+    let noon = on.noon;
+    let rule =
+        json!([{"collects":"paycom","kind":"times","days":[0,1,2,3,4,5,6],"times":["06:00"]}]);
+    let saved = testing::schedule(&on.db, &on.dsp, "paycom", rule).unwrap();
+    let rule = saved.rules[0].id.clone().unwrap();
+    let unavailable = Code::retryable().next().unwrap().as_str();
+    let locked = Code::AccountLocked.as_str();
+    /// What happens, how, and what's listed then.
+    type Step<'a> = (&'a str, Box<dyn Fn(&Store, &str) + 'a>, &'a [&'a str]);
+    let steps: Vec<Step> = vec![
+        ("all works", Box::new(|_, _| ()), &[]),
+        (
+            "a run failed and is tried again",
+            Box::new(|db, dsp| collected(db, dsp, "one", Some(unavailable))),
+            &[],
+        ),
+        (
+            "its last try failed",
+            Box::new(|db, _| {
+                db.jobs
+                    .exec("UPDATE jobs SET attempt=max_attempts-1,available_at=0", [])
+                    .unwrap();
+                run(db, Some(unavailable));
+            }),
+            &["DVIC failed"],
+        ),
+        (
+            "the next worked",
+            Box::new(|db, dsp| collected(db, dsp, "two", None)),
+            &[],
+        ),
+        (
+            "a sign-in failed, and a run with it",
+            Box::new(|db, dsp| {
+                collected(db, dsp, "three", Some("invalid_credentials"));
+                stands(
+                    db,
+                    dsp,
+                    cortex::PROVIDER,
+                    "error",
+                    Some("invalid_credentials"),
+                );
+            }),
+            &["Cortex error"],
+        ),
+        (
+            "it's signing in again",
+            Box::new(|db, dsp| {
+                db.insert_job(dsp, None, "four", DVIC, 1, &json!({}))
+                    .unwrap();
+            }),
+            &[],
+        ),
+        (
+            "it needs a person",
+            Box::new(|db, dsp| {
+                testing::set_status_of_kind(db, DVIC, "succeeded").unwrap();
+                stands(db, dsp, cortex::PROVIDER, "error", Some(locked));
+            }),
+            &["Cortex needs verification"],
+        ),
+        (
+            "a person is verifying it",
+            Box::new(|db, dsp| stands(db, dsp, cortex::PROVIDER, "needs_verification", None)),
+            &[],
+        ),
+        (
+            "a run is 29 minutes late",
+            Box::new(|db, dsp| {
+                stands(db, dsp, cortex::PROVIDER, "ready", None);
+                testing::schedule_due_at(db, dsp, &rule, &at(noon - 29 * MINUTE)).unwrap();
+            }),
+            &[],
+        ),
+        (
+            "a run is 31 minutes late",
+            Box::new(|db, dsp| {
+                testing::schedule_due_at(db, dsp, &rule, &at(noon - 31 * MINUTE)).unwrap();
+            }),
+            &["Timecards' schedule didn't run"],
+        ),
+        (
+            "disconnecting left its schedule off",
+            Box::new(|db, dsp| {
+                db.pause_provider_schedules(dsp, paycom::PROVIDER).unwrap();
+            }),
+            &["Timecards' schedule is off"],
+        ),
+        (
+            "a person turned it off",
+            Box::new(|db, dsp| {
+                switch(db, dsp, true);
+                switch(db, dsp, false);
+            }),
+            &[],
+        ),
+        (
+            "live reads failed for 29 minutes",
+            Box::new(|db, dsp| {
+                read_live(db, dsp, noon - 34 * MINUTE, true);
+                read_live(db, dsp, noon - 29 * MINUTE, false);
+            }),
+            &[],
+        ),
+        (
+            "live reads failed for 31 minutes",
+            Box::new(|db, dsp| read_live(db, dsp, noon - 31 * MINUTE, false)),
+            &["Live routes failing"],
+        ),
+        (
+            "one is kept",
+            Box::new(|db, dsp| read_live(db, dsp, noon - MINUTE, true)),
+            &[],
+        ),
+        (
+            "its phone is offline",
+            Box::new(|db, dsp| {
+                db.dsp(dsp)
+                    .unwrap()
+                    .exec(
+                        "INSERT INTO phones_devices(id,name,number,model,app_version,key_sha256,\
+                         paired_at,paired_by,last_seen_at) \
+                         VALUES ('phone','Dispatch','+15550100001','Pixel','1.0.0','key',0,'',?)",
+                        [noon - 31 * MINUTE],
+                    )
+                    .unwrap();
+            }),
+            &["Dispatch Phone offline"],
+        ),
+        (
+            "the DSP is disabled",
+            Box::new(|db, dsp| testing::set_dsp_status(db, dsp, "suspended").unwrap()),
+            &[],
+        ),
+        (
+            "the server failed two requests this hour",
+            Box::new(|_, _| {
+                for ago in [61, 59, 1] {
+                    on.state.faults.note(noon - ago * MINUTE);
+                }
+            }),
+            &["2 server errors in the last hour"],
+        ),
+    ];
+    for (what, happen, words) in steps {
+        happen(&on.db, &on.dsp);
+        assert_eq!(on.listed(noon).await, words, "{what}");
+    }
+}
+
+#[tokio::test]
+async fn what_begins_together_is_one_email_and_what_comes_back_is_none() {
+    let mut on = platform();
+    let noon = on.noon;
+    on.state.faults.note(noon);
+    stands(&on.db, &on.dsp, paycom::PROVIDER, "error", None);
+    collected(&on.db, &on.dsp, "one", Some("invalid_credentials"));
+    assert_eq!(
+        on.listed(noon).await,
+        [
+            "1 server error in the last hour",
+            "DVIC failed",
+            "Paycom error"
+        ]
+    );
+    let emails = on.emails();
+    assert_eq!(emails.len(), 1, "one for all three");
+    assert_eq!(
+        emails[0]["subject"],
+        "[Dispatch Dev] 3 problems on Dispatch"
+    );
+    let text = emails[0]["text"].as_str().unwrap();
+    for line in [
+        "Dispatch: 1 server error in the last hour · Oct 20, 5:00 PM UTC",
+        "Northline Logistics: DVIC failed · Oct 20, 12:00 PM CDT",
+        "Northline Logistics: Paycom error · Oct 20, 12:00 PM CDT",
+    ] {
+        assert!(text.contains(line), "{line} in {text}");
+    }
+
+    // Looked at again by a server started since, and back eleven hours after it ended.
+    on.state = State::new(on.db.config.clone()).unwrap();
+    assert_eq!(
+        on.listed(noon + MINUTE).await,
+        ["DVIC failed", "Paycom error"]
+    );
+    stands(&on.db, &on.dsp, paycom::PROVIDER, "ready", None);
+    assert_eq!(on.listed(noon + 2 * MINUTE).await, ["DVIC failed"]);
+    stands(&on.db, &on.dsp, paycom::PROVIDER, "error", None);
+    let back = noon + 2 * MINUTE + 11 * HOUR;
+    assert_eq!(on.listed(back).await, ["DVIC failed", "Paycom error"]);
+    assert_eq!(on.emails().len(), 1, "each was told already");
+
+    // Back once it was let go, it's news again.
+    stands(&on.db, &on.dsp, paycom::PROVIDER, "ready", None);
+    on.listed(back + MINUTE).await;
+    stands(&on.db, &on.dsp, paycom::PROVIDER, "error", None);
+    on.listed(back + MINUTE + 12 * HOUR).await;
+    let emails = on.emails();
+    assert_eq!(emails.len(), 2);
+    assert_eq!(
+        emails[1]["subject"],
+        "[Dispatch Dev] Northline Logistics: Paycom error"
+    );
+}

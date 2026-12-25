@@ -8,14 +8,24 @@ use crate::{
     db::now,
     foundation::observability,
     manifest::{self, Feature, registry},
+    platform_owner::troubles,
 };
 use std::{collections::HashSet, sync::Arc, time::Duration};
+
+/// Core's own tasks, before those declared.
+const CLEANUP: usize = 0;
+const LOOK: usize = 1;
+const DECLARED: usize = 2;
+/// How long after the server started it first looks at what's broken: what a restart interrupted
+/// has had its second try by then.
+const FIRST_LOOK: Duration = Duration::from_secs(5 * 60);
 
 pub(super) struct Maintenance {
     pub tasks: tokio::task::JoinSet<usize>,
     running: HashSet<usize>,
     last: Vec<i64>,
     audit_pruned: i64,
+    began: tokio::time::Instant,
     /// Whether the first pass has ended.
     settled: bool,
 }
@@ -26,11 +36,12 @@ impl Maintenance {
             running: HashSet::new(),
             last: vec![0; declared().count()],
             audit_pruned: 0,
+            began: tokio::time::Instant::now(),
             settled: false,
         }
     }
     pub fn start(&mut self, state: &Arc<State>) {
-        if self.running.insert(0) {
+        if self.running.insert(CLEANUP) {
             let prune = now() - self.audit_pruned >= 24 * 60 * 60 * 1000;
             if prune {
                 self.audit_pruned = now();
@@ -41,11 +52,20 @@ impl Maintenance {
                 if let Err(error) = cleanup(&state, prune).await {
                     super::scheduler::failed("checkpoint_cleanup_failed", &error);
                 }
-                0
+                CLEANUP
+            });
+        }
+        if self.began.elapsed() >= FIRST_LOOK && self.running.insert(LOOK) {
+            let state = state.clone();
+            self.tasks.spawn(async move {
+                if let Err(error) = troubles::look(&state, now()).await {
+                    super::scheduler::failed("troubles_failed", &error);
+                }
+                LOOK
             });
         }
         for (index, task) in declared().enumerate() {
-            let id = index + 1;
+            let id = DECLARED + index;
             if !self.running.insert(id) {
                 continue;
             }

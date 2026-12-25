@@ -17,6 +17,7 @@ mod status;
 mod task;
 pub(super) mod turn;
 
+pub(super) use status::failing;
 pub use status::reading;
 pub use turn::{aside, together};
 

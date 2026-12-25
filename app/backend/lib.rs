@@ -135,6 +135,15 @@ mod snapshot;
 #[path = "../tests/backend/tables.rs"]
 mod tables;
 #[cfg(test)]
+#[cfg(all(
+    feature = "communications",
+    feature = "dvic",
+    feature = "live_route_data",
+    feature = "timecard"
+))]
+#[path = "../tests/backend/troubles.rs"]
+mod troubles;
+#[cfg(test)]
 #[cfg(all(feature = "timecard", feature = "routes"))]
 #[path = "../tests/backend/upgrade_check.rs"]
 mod upgrade_check;

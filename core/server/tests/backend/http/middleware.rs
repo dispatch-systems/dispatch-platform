@@ -113,6 +113,8 @@ fn request_events_name_only_the_final_refusing_gate() {
             drop(client);
             let _ = stop.send(());
             serving.await.unwrap().unwrap();
+            let failed = state.faults.recent(crate::db::now());
+            assert_eq!(failed, 1, "a refusal isn't a server error");
             collected.unwrap()
         })
     });

@@ -379,6 +379,8 @@ pub const FEATURE: Feature = Feature {
         backend::copies::MAINTENANCE,
         backend::copies::CACHE,
     ],
+    // Dispatch Phone's phones no one heard from for half an hour of the day.
+    troubles: Some(backend::phone::offline::offline),
     // A development DSP's stand-in phone, and the texts it received.
     demo: Some(backend::phone::demo::demo),
     // Pairing, renaming and removing its phones, under Connections.

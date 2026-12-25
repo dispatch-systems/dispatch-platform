@@ -13,6 +13,7 @@ pub mod rules;
 pub mod schedules;
 pub mod settings;
 pub(crate) mod summary;
+pub(crate) mod troubles;
 
 /// Hands the pages a collection or a live read freed back to the host. Each parses tens of
 /// megabytes on blocking threads, whose allocator arenas keep them resident otherwise: a day

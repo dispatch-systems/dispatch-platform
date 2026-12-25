@@ -71,9 +71,19 @@ fn begun(state: &State, request: &Request) -> Result<RequestContext> {
     })
 }
 
-/// Logs a request once it's answered.
-fn log(trace: &RequestTrace, method: &Method, started: Instant, response: &Response) {
+/// Logs a request once it's answered, counting one the server failed: a 503 only says to try
+/// again.
+fn log(
+    state: &State,
+    trace: &RequestTrace,
+    method: &Method,
+    started: Instant,
+    response: &Response,
+) {
     let status = response.status().as_u16();
+    if status == 500 {
+        state.faults.note(crate::db::now());
+    }
     let level = match status {
         500.. => "error",
         400.. => "warn",
@@ -129,7 +139,7 @@ pub(super) async fn within(
     let response = observability::REQUEST_TRACE
         .scope(trace.clone(), route.serve(state.clone(), request))
         .await;
-    log(&trace, &method, started, &response);
+    log(state, &trace, &method, started, &response);
     Ok(response)
 }
 
@@ -181,7 +191,7 @@ pub async fn pipeline(
     if agent {
         agent_challenge(&state, &mut response);
     }
-    log(&trace, &method, started, &response);
+    log(&state, &trace, &method, started, &response);
     // Nothing shows the dashboard's pages in a frame but its own, and of those only a
     // feature's frame.
     let framed = response

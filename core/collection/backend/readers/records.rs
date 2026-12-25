@@ -51,6 +51,17 @@ impl Store {
             [reader, dsp],
         )
     }
+    /// When the first of `reader`'s failed reads for the DSP since `open`, with none kept after it,
+    /// began: none when its newest read was kept.
+    pub(super) fn failing_since(&self, reader: &str, dsp: &str, open: i64) -> Result<Option<i64>> {
+        let since: Option<(Option<i64>,)> = self.jobs.one_as(
+            "SELECT min(at) FROM live_reads WHERE reader=?1 AND dsp_id=?2 AND at>=?3 \
+             AND at>COALESCE((SELECT max(at) FROM live_reads \
+             WHERE reader=?1 AND dsp_id=?2 AND at>=?3 AND outcome='kept'),0)",
+            params![reader, dsp, open],
+        )?;
+        Ok(since.and_then(|(at,)| at))
+    }
     pub(super) fn record_read(&self, read: &Read) -> Result<()> {
         let (outcome, code, counts) = match &read.outcome {
             Ok(counts) => {

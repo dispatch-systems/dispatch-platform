@@ -7,8 +7,11 @@ use crate::{
     accounts::api::types::Dsp,
     collection::api::types::{LiveError, LiveRead, LiveReading},
     db::{self, Store},
-    manifest::registry,
+    manifest::{Feature, Reads, registry},
 };
+
+/// How long a reader's reads fail, each tried again at its next slot, before it's failing.
+const FAILING_MS: i64 = 30 * 60 * 1000;
 
 /// How `reader` reads for `dsp` now: none while it reads nothing there, as while its feature is
 /// off or its schedule isn't set. Refused for a reader no feature declares (`not_found`).
@@ -37,4 +40,25 @@ pub fn reading(db: &Store, dsp: &Dsp, reader: &str) -> Result<Option<LiveReading
                 code,
             }),
     }))
+}
+
+/// Whether `reader` is reading for `dsp` at `now` and has kept nothing for half an hour, each of
+/// its reads since the first of them failing.
+pub(in crate::collection) fn failing(
+    db: &Store,
+    dsp: &Dsp,
+    feature: &Feature,
+    reader: &dyn Reads,
+    now: i64,
+) -> Result<bool> {
+    let day = plan(db, &dsp.id, &dsp.timezone, feature, reader)?.and_then(|plan| plan.open_at(now));
+    let Some(day) = day else {
+        return Ok(false);
+    };
+    let ended = db.last_ended(reader.id(), &dsp.id)?;
+    if ended.is_some_and(|last| day.date <= last) {
+        return Ok(false);
+    }
+    let since = db.failing_since(reader.id(), &dsp.id, day.open)?;
+    Ok(since.is_some_and(|since| now - since >= FAILING_MS))
 }

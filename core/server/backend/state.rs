@@ -5,7 +5,7 @@ use crate::{
     db,
     foundation::{config, observability},
     manifest,
-    server::{admission, cache, http, live, mail, presence, startup},
+    server::{admission, cache, faults, http, live, mail, presence, startup},
 };
 use std::sync::{Arc, Mutex, RwLock};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -112,6 +112,8 @@ pub struct State {
     /// Every feature's own live channels.
     pub topics: live::Topics,
     pub presence: presence::Presence,
+    /// The requests the server failed in the last hour.
+    pub faults: faults::Faults,
     /// Set as the server stops, for what runs beside its requests and what they wait for.
     pub stopping: tokio::sync::watch::Sender<bool>,
     /// What the agents' piece keeps in memory for as long as the server runs, in its own
@@ -167,6 +169,7 @@ impl State {
             updates: live::Updates::new()?,
             topics: live::Topics::default(),
             presence: presence::Presence::default(),
+            faults: faults::Faults::default(),
             stopping: tokio::sync::watch::Sender::new(false),
             agents,
             objects,

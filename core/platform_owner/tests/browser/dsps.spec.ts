@@ -54,6 +54,34 @@ test('signing out from the prompt to confirm it’s you closes it for whoever si
   await expect(confirm).toHaveCount(0);
 });
 
+test('a DSP’s row says what’s broken there, on a phone too', async ({
+  page,
+  dispatch,
+}) => {
+  dispatch.database('data/platform/accounts.sqlite', (db) =>
+    db.exec(`
+      INSERT INTO troubles(id,dsp_id,words,began_at)
+        SELECT id||':'||words,id,words,0 FROM dsps
+        JOIN (SELECT 'Paycom needs verification' words UNION SELECT 'DVIC failed')
+        WHERE name='Northline Logistics';
+    `),
+  );
+  await login(page);
+  const table = page.getByRole('region', { name: 'DSPs', exact: true });
+  const row = (name: string) =>
+    table.getByRole('row', { name }).or(table.getByRole('listitem').filter({ hasText: name }));
+  for (const [width, height] of [
+    [1920, 1080],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    const northline = row('Northline Logistics');
+    await expect(northline.getByText('Paycom needs verification', { exact: true })).toBeVisible();
+    await expect(northline.getByText('DVIC failed', { exact: true })).toBeVisible();
+    await expect(row('Summit Delivery').getByText('DVIC failed')).toHaveCount(0);
+  }
+});
+
 test('the table shows a count’s DSPs, opens one across the page, another from beside its name, and Back returns to them all', async ({
   page,
 }) => {

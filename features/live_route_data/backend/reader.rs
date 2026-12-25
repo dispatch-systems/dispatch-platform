@@ -261,6 +261,9 @@ impl LiveReader for Routes {
     fn id(&self) -> &'static str {
         ID
     }
+    fn label(&self) -> &'static str {
+        "Live routes"
+    }
     /// Its settings' schedule, while Routes keeps the DSP's route data at a station and its
     /// Cortex connection may be read with: none else.
     fn schedule(&self, db: &Store, dsp: &str) -> Result<Option<Schedule>> {

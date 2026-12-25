@@ -1,5 +1,6 @@
 import { RefreshCw } from 'lucide-react';
 import type { DspSummary } from '../../../accounts/api/index.js';
+import type { PlatformTrouble } from '../../api/index.js';
 import { featureCatalog } from '../../../shell/frontend/runtime/features.js';
 import { calendarDay, deviceTimezone, time } from '../../../shell/frontend/lib/format.js';
 import {
@@ -26,15 +27,17 @@ const setupIncomplete = (dsp: DspSummary) =>
   dsp.profile.setupRequired && <small className="dsp-setup">Setup incomplete</small>;
 
 // Every DSP, a row each, across the page: its name opens it. On a phone, a row is its name, owner
-// and state, and whether its setup is unfinished, and opens it.
+// and state, whether its setup is unfinished and what's broken there, and opens it.
 export function DspTable({
   dsps,
+  troubles,
   query,
   setQuery,
   onSelect,
   refresh,
 }: {
   dsps: DspSummary[];
+  troubles: PlatformTrouble[];
   query: string;
   setQuery: (value: string) => void;
   onSelect: (dsp: DspSummary) => void;
@@ -43,6 +46,14 @@ export function DspTable({
   const zone = deviceTimezone();
   // A phone's width, where a row is each DSP's name, owner and state alone.
   const phone = useNarrow();
+  const broken = (dsp: DspSummary) =>
+    troubles
+      .filter((trouble) => trouble.dspId === dsp.id)
+      .map((trouble) => (
+        <small className="dsp-setup" key={trouble.id}>
+          {trouble.words}
+        </small>
+      ));
   const columns: TableColumn<DspSummary>[] = [
     {
       id: 'dsp',
@@ -69,6 +80,7 @@ export function DspTable({
         <span className="dsp-cell-lines">
           {status(dsp)}
           {setupIncomplete(dsp)}
+          {broken(dsp)}
         </span>
       ),
     },
@@ -140,6 +152,7 @@ export function DspTable({
                   <strong>{dsp.name}</strong>
                   <small>{ownerText(dsp)}</small>
                   {setupIncomplete(dsp)}
+                  {broken(dsp)}
                 </span>
                 {status(dsp)}
               </button>

@@ -5,7 +5,7 @@ import type { DspSummary } from '../../../accounts/api/index.js';
 import { useUpdateState } from '../../../shell/frontend/runtime/navigation-state.js';
 import { api } from '../../../shell/frontend/runtime/api.js';
 import { useAction } from '../../../shell/frontend/runtime/useAction.js';
-import { usePlatformDsps } from '../../api/client.js';
+import { usePlatformDsps, usePlatformTroubles } from '../../api/client.js';
 import {
   hashQuery,
   navigate,
@@ -36,6 +36,7 @@ const requests: Record<Exclude<DspAction, 'view' | 'code' | 'delete'>, [string, 
 
 export function DspsPage() {
   const { data, error, refresh } = usePlatformDsps(10000);
+  const troubles = usePlatformTroubles(30000);
   const [query, setQuery] = useUpdateState('dsp-query', ''),
     // Which DSPs the table shows: all of them, or those in one state.
     [showing, setShowing] = useUpdateState<DspState | 'all'>('dsp-state', 'all'),
@@ -158,10 +159,14 @@ export function DspsPage() {
           ) : (
             <DspTable
               dsps={visible.filter((dsp) => showing === 'all' || dspState(dsp) === showing)}
+              troubles={troubles.data ?? []}
               query={query}
               setQuery={setQuery}
               onSelect={select}
-              refresh={refresh}
+              refresh={() => {
+                refresh();
+                troubles.refresh();
+              }}
             />
           )
         }

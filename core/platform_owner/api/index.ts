@@ -1,5 +1,6 @@
 // The platform owner's API: health, Diagnostics, mail, feature switches and the audit log.
 export type { PlatformHealth } from './generated/PlatformHealth';
+export type { PlatformTrouble } from './generated/PlatformTrouble';
 export type { PlatformDiagnostics } from './generated/PlatformDiagnostics';
 export type { DiagnosticsRuntime } from './generated/DiagnosticsRuntime';
 export type { DiagnosticsDsp } from './generated/DiagnosticsDsp';

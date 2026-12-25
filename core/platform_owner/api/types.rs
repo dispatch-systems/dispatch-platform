@@ -219,6 +219,23 @@ pub struct PlatformHealth {
     pub mail: MailHealth,
 }
 
+/// Something broken now, at a DSP or on the server itself.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts", ts(export_to = "core/platform_owner/api/generated/"))]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformTrouble {
+    pub id: String,
+    /// The DSP it's at: none for the server's own.
+    pub dsp_id: Option<String>,
+    /// The DSP's name, or Dispatch's.
+    pub name: String,
+    pub words: String,
+    /// Whether it's a collection whose last run failed.
+    pub collection: bool,
+    pub began_at: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "core/platform_owner/api/generated/"))]

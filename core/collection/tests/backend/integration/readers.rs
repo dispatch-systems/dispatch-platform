@@ -249,6 +249,9 @@ impl LiveReader for Reader {
     fn id(&self) -> &'static str {
         "probe.routes"
     }
+    fn label(&self) -> &'static str {
+        "Probe"
+    }
     fn schedule(&self, db: &Store, dsp: &str) -> Result<Option<Schedule>> {
         let times: Times = settings::read(db, dsp, &WINDOW)?;
         let every = Duration::from_secs(times.every * 60);

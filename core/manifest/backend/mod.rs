@@ -29,6 +29,7 @@ pub(crate) mod retirement;
 pub mod settings;
 pub mod storage;
 pub mod switches;
+pub mod troubles;
 pub mod upkeep;
 
 pub use agents::Agents;
@@ -50,6 +51,7 @@ pub use settings::{
 };
 pub use storage::Tables;
 pub use switches::{Sub, Switch, custom, mandatory, optional, sub, tab};
+pub use troubles::{Trouble, Troubles};
 pub use upkeep::{Maintenance, Upkeep};
 
 use crate::{
@@ -225,6 +227,8 @@ pub struct Feature {
     pub maintenance: &'static [Maintenance],
     /// Upkeep run separately for each active DSP with this feature enabled.
     pub dsp_maintenance: &'static [DspMaintenance],
+    /// What of its own is broken at a DSP now, for the platform owner.
+    pub troubles: Option<Troubles>,
     /// How its actions read in the activity log.
     pub audit: Audit,
     /// Fills a new DSP with demo data: the development seed's DSPs and Diagnostics' test
@@ -286,6 +290,7 @@ pub const fn feature(name: &'static str) -> Feature {
         cached: &[],
         maintenance: &[],
         dsp_maintenance: &[],
+        troubles: None,
         audit: Audit::NONE,
         demo: None,
         commands: None,
