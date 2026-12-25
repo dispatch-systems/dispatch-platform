@@ -1,7 +1,8 @@
 //! Routes' upkeep: retiring route data past each DSP's retention window, letting go of the
 //! responses of the days that have kept them long enough, deleting what no reader sees any more,
-//! telling of the days whose route data changed that nothing told of, and extracting the work
-//! phones of saved days kept before Routes kept them.
+//! the rows only a release before kept of a day among it, telling of the days whose route data
+//! changed that nothing told of, and extracting the work phones of saved days kept before Routes
+//! kept them.
 use super::{
     COLLECTION, RoutesStore, responses,
     scope::{retention_start, routes_today},
@@ -107,7 +108,7 @@ pub(super) fn expire_routes(store: &Store, id: &str) -> Result<usize> {
 }
 
 /// Retires the days before `start`: they become inactive, and `sweep_routes` deletes them in
-/// small steps. Addresses and drivers last seen before it go with them. Answers how many.
+/// small steps. Drivers last seen before it go with them. Answers how many.
 fn retire(store: &Store, db: &Db, id: &str, start: Date) -> Result<usize> {
     let start = start.to_string();
     let retired = db.transaction(|| {
@@ -115,7 +116,6 @@ fn retire(store: &Store, db: &Db, id: &str, start: Date) -> Result<usize> {
             "UPDATE route_publications SET active=0 WHERE active=1 AND day<?",
             [&start],
         )?;
-        db.exec("DELETE FROM addresses WHERE last_seen_day<?", [&start])?;
         db.exec("DELETE FROM drivers WHERE last_seen_day<?", [&start])?;
         Ok(retired)
     })?;
@@ -125,16 +125,69 @@ fn retire(store: &Store, db: &Db, id: &str, start: Date) -> Result<usize> {
     Ok(retired)
 }
 
-/// Reuse the chosen publication during a scheduler batch. Every step checks its
-/// activity and job again, because another transition can run between deletions. A
-/// publication a job is still staging is kept.
+/// The first adapter version whose publications have rows for no stop, and no package but those left
+/// undelivered. One of the version before is trimmed to it (`trim_step`).
+const TRIMMED_SINCE: i64 = 4;
+/// What goes of one, by table and in SQL.
+const UNREAD: [(&str, &str); 3] = [
+    ("package_days", "1"),
+    ("stops", "1"),
+    (
+        "tasks",
+        "NOT (active=1 AND task_type IS 'DROP_OFF' AND task_state IS NOT 'DELIVERED')",
+    ),
+];
+
+/// Deletes a few of `publication`'s rows of `table` that are `unwanted`, in SQL: whether it had any.
+fn delete_some(db: &Db, table: &str, publication: &str, unwanted: &str) -> Result<bool> {
+    const BATCH: i64 = 2000;
+    let deleted = db.exec(
+        &format!(
+            "DELETE FROM {table} WHERE rowid IN \
+             (SELECT rowid FROM {table} WHERE publication_id=? AND {unwanted} LIMIT ?)"
+        ),
+        params![publication, BATCH],
+    )?;
+    Ok(deleted > 0)
+}
+
+/// Deletes a few of the rows a release before kept of a publication and nothing reads any more
+/// (`UNREAD`), or marks it trimmed once it has none. Answers whether there was one to trim.
+fn trim_step(db: &Db) -> Result<bool> {
+    let untrimmed = db.one_as::<(String,)>(
+        "SELECT id FROM route_publications WHERE adapter_version=? LIMIT 1",
+        [TRIMMED_SINCE - 1],
+    )?;
+    let Some((publication,)) = untrimmed else {
+        return Ok(false);
+    };
+    db.transaction(|| {
+        for (table, unread) in UNREAD {
+            if delete_some(db, table, &publication, unread)? {
+                return Ok(true);
+            }
+        }
+        db.exec(
+            "UPDATE route_publications SET adapter_version=? WHERE id=?",
+            params![TRIMMED_SINCE, publication],
+        )?;
+        Ok(true)
+    })
+}
+
+/// One small step of deleting what no reader sees, answering whether more may remain: of a
+/// publication to trim (`trim_step`), or else of an inactive one, `selected` from step to step of a
+/// scheduler batch. Every step checks its activity and job again, because another transition can
+/// run between deletions. A publication a job is still staging is kept.
 pub(crate) fn sweep_routes_step(
     store: &Store,
     id: &str,
     selected: &mut Option<String>,
 ) -> Result<bool> {
-    const BATCH: i64 = 2000;
     let db = store.routes_db(id)?;
+    if trim_step(&db)? {
+        return Ok(true);
+    }
     let running = store.active_job_ids(id, JOB_KIND)?;
     let retained = match selected.as_deref() {
         Some(publication) => db
@@ -163,14 +216,7 @@ pub(crate) fn sweep_routes_step(
     *selected = Some(publication.clone());
     let remaining = db.transaction(|| {
         for table in ROW_TABLES.iter().chain(&["route_raw"]) {
-            let removed = db.exec(
-                &format!(
-                    "DELETE FROM {table} WHERE rowid IN \
-                     (SELECT rowid FROM {table} WHERE publication_id=? LIMIT ?)"
-                ),
-                params![publication, BATCH],
-            )?;
-            if removed > 0 {
+            if delete_some(&db, table, &publication, "1")? {
                 return Ok(true);
             }
         }

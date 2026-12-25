@@ -180,6 +180,11 @@ pub const FEATURE: Feature = Feature {
                     name: "zstd_responses",
                     apply: Code(backend::add_zstd),
                 },
+                Migration {
+                    id: 16,
+                    name: "unread_rows",
+                    apply: Sql(include_str!("migrations/routedata/0016_unread_rows.sql")),
+                },
             ],
         },
         Migrations {

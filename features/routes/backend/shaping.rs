@@ -33,7 +33,7 @@ pub struct PreparedItinerary {
     pub(super) rows: ItineraryRows,
     pub(super) stops: Vec<StopRow>,
     pub(super) tasks: Vec<TaskRow>,
-    /// Tasks Amazon removed from the route, kept for the record.
+    /// Tasks Amazon removed from the route, which only its own view shows.
     pub(super) inactive: Vec<TaskRow>,
     pub(super) unknown_stops: Vec<UnknownStopRow>,
     pub(super) addresses: Vec<Value>,

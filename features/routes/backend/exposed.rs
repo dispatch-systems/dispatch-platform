@@ -37,15 +37,12 @@ macro_rules! by_driver {
     };
 }
 /// The drivers' itineraries over a range, with their day summaries: those of the IDs given, or
-/// every driver's. The packages removed from a day the release before saved aren't in its summary:
-/// they are counted in `tasks_removed`, which holds only those, so `active=0` stays as it has it:
-/// any other term reads every task of the days.
+/// every driver's.
 const ROUTES: [&str; 2] = by_driver!(
     "SELECT d.publication_id,d.itinerary_id,d.day,d.transporter_id,i.route_code,\
     i.execution_status,i.progress_status,i.vin,i.wave_start_at,i.planned_departure_at,d.departed_at,\
     d.first_stop_at,d.last_stop_at,d.session_end_at,d.stops_total,d.stops_completed,d.delivered,\
-    d.not_delivered,d.breaks_secs,d.overtime_secs,coalesce(d.removed,(SELECT count(*) FROM tasks t \
-    WHERE t.publication_id=d.publication_id AND t.itinerary_id=d.itinerary_id AND t.active=0)) removed \
+    d.not_delivered,d.removed,d.breaks_secs,d.overtime_secs \
     FROM driver_days d JOIN route_publications p ON p.id=d.publication_id AND p.active=1 AND p.station=?1 \
     JOIN itineraries i ON i.publication_id=d.publication_id AND i.itinerary_id=d.itinerary_id \
     WHERE d.day BETWEEN ?2 AND ?3",
@@ -67,8 +64,8 @@ const ASSIGNED: [&str; 2] = by_driver!(
     "ORDER BY r.day,r.route_code"
 );
 /// The drivers' drop-offs over a range that weren't delivered, as the day summaries count them:
-/// those of the IDs given, or every driver's. A driver's are found in `tasks_undelivered`, which
-/// holds only those, so the terms stay as it has them: any others read every task of the days.
+/// those of the IDs given, or every driver's. Every task with a row is one. A driver's are found in
+/// `tasks_undelivered`, so the terms stay as it has them.
 const UNDELIVERED: [&str; 2] = by_driver!(
     "SELECT t.publication_id,t.itinerary_id,t.tracking_id,t.task_state,\
     t.state_context,t.executed_at FROM tasks t \

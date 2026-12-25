@@ -231,7 +231,8 @@
       [12, "days_untold", "a6a4e6203e9c7879"],
       [13, "old_days", "code"],
       [14, "removed", "code"],
-      [15, "zstd_responses", "code"]
+      [15, "zstd_responses", "code"],
+      [16, "unread_rows", "a1eaa28bf556ff92"]
     ]
   },
   {

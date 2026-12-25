@@ -113,8 +113,7 @@ pub(super) fn routes_jobs(store: &Store, id: &str, mode: Mode) -> Result<Vec<(St
 
 /// Starts a day's inactive publication for `job`, read as `mode`: the publication row, its `lists`
 /// as they are `stored` (`responses::lists`), compressed before this database turn, and the planned
-/// routes. `itineraries` is how many the day has. It's marked `tasks_pruned` for the release before,
-/// which reads a day without the mark from its rows (`ops/rollback-storage.md`).
+/// routes. `itineraries` is how many the day has.
 pub(in crate::backend) fn stage_prepared_routes_start(
     store: &Store,
     id: &str,
@@ -138,8 +137,8 @@ pub(in crate::backend) fn stage_prepared_routes_start(
         )?;
         db.0.prepare_cached(
             "INSERT INTO route_publications(id,job_id,day,station,service_area_id,provider,timezone,mode,\
-             started_at,collected_at,active,route_count,itinerary_count,stop_count,task_count,adapter_version,\
-             tasks_pruned) VALUES (?,?,?,?,?,?,?,?,?,?,0,?,?,0,0,?,1)",
+             started_at,collected_at,active,route_count,itinerary_count,stop_count,task_count,adapter_version) \
+             VALUES (?,?,?,?,?,?,?,?,?,?,0,?,?,0,0,?)",
         )?
         .execute(params![
             publication,

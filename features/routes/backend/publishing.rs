@@ -6,8 +6,7 @@
 //! What only an itinerary's own view shows has no row: its stops, their addresses, and the packages
 //! its driver delivered or picked up are read from its response (`reads::route_itinerary`), which
 //! holds them compressed. The packages left undelivered are rows, which what other features read
-//! of a day's drivers is made of; so are those taken off a route, for the release before to count
-//! (`ops/rollback-storage.md`).
+//! of a day's drivers is made of; those taken off a route are only counted (`driver_days`).
 use super::{
     shaping::{ItineraryRows, PreparedItinerary, flag, integer, list_text, stamp, text},
     staging::Staged,
@@ -159,7 +158,6 @@ const TASK_COLUMNS: &[&str] = &[
     "customer_return",
     "address_type",
     "events",
-    "active",
 ];
 const DAY_COLUMNS: &[&str] = &[
     "publication_id",
@@ -495,9 +493,9 @@ pub(super) fn write_itinerary(
     Ok(written)
 }
 /// One shaped itinerary staged under `publication`, inside the caller's transaction: its own rows,
-/// those of its unknown stops and of the packages left undelivered or taken off its route, and what
-/// it sends of its driver, whose row the days share, staged until `share`. Its compressed response
-/// is stored beside them by staging, and kept by a reprocess.
+/// those of its unknown stops and of the packages left undelivered, and what it sends of its
+/// driver, whose row the days share, staged until `share`. Its compressed response is stored beside
+/// them by staging, and kept by a reprocess.
 pub(super) fn stage_itinerary(
     db: &Db,
     publication: &str,
@@ -509,13 +507,10 @@ pub(super) fn stage_itinerary(
     if let Some(driver) = DriverWrite::itinerary(rows) {
         driver.stage(db, publication)?;
     }
-    // Keyed by itinerary: the same package taken off one driver's route and undelivered on
-    // another's is a row under each.
+    // Keyed by itinerary: the same package undelivered on two drivers' routes is a row under each.
     let mut write_task =
         db.0.prepare_cached(&added("INSERT", "tasks", TASK_COLUMNS))?;
-    let undelivered = itinerary.tasks.iter().filter(|task| task.undelivered());
-    let removed = itinerary.inactive.iter().map(|task| (task, 0));
-    for (task, active) in undelivered.map(|task| (task, 1)).chain(removed) {
+    for task in itinerary.tasks.iter().filter(|task| task.undelivered()) {
         write_task.execute(params![
             publication,
             day,
@@ -546,8 +541,7 @@ pub(super) fn stage_itinerary(
             task.high_value,
             task.customer_return,
             task.address_type,
-            task.events.to_string(),
-            active
+            task.events.to_string()
         ])?;
     }
     let mut write_unknown =
