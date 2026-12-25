@@ -1,7 +1,7 @@
 //! What's broken, as a look finds it at a DSP that collects from Paycom and Cortex, reads its
 //! routes live and has a phone: each thing listed while it's wrong and gone once it isn't, and
-//! emailed to the platform's owners once as the next look still finds it. The server looks by
-//! itself.
+//! emailed to the platform's owners once as the next look still finds it, what couldn't be looked
+//! at staying as it was. The server looks by itself.
 use dispatch_core::{
     Code, State,
     collection::{jobs, registry::Provider, schedules::Scheduled},
@@ -35,9 +35,7 @@ fn platform() -> Platform {
     let (root, db, dsp) = testing::bootstrapped();
     testing::set_dsp(&db, &dsp, "Northline Logistics", "America/Chicago").unwrap();
     db.enable_all_features(&dsp).unwrap();
-    let owner = testing::platform_owner(&db);
-    db.set_feature(&dsp, "live_route_data", true, &owner)
-        .unwrap();
+    feature(&db, &dsp, "live_route_data", true);
     db.set_profile(&dsp, json!({"stationCode":"DEMO1"}))
         .unwrap();
     for provider in [paycom::PROVIDER, cortex::PROVIDER] {
@@ -100,6 +98,18 @@ fn stands(db: &Store, dsp: &str, provider: Provider, status: &str, error: Option
         )
         .unwrap();
 }
+/// Leaves the DSP's connection to `provider` not verified since its credentials were saved.
+fn unverified(db: &Store, dsp: &str, provider: Provider) {
+    db.collector(dsp, provider)
+        .unwrap()
+        .exec("UPDATE connections SET verified_at=NULL", [])
+        .unwrap();
+}
+/// Switches one of the DSP's features on or off, as the platform owner does.
+fn feature(db: &Store, dsp: &str, name: &str, enabled: bool) {
+    let owner = testing::platform_owner(db);
+    db.set_feature(dsp, name, enabled, &owner).unwrap();
+}
 /// Queues a DVIC collection and runs it once, to `error` or as it succeeds.
 fn collected(db: &Store, dsp: &str, key: &str, error: Option<&str>) {
     db.insert_job(dsp, None, key, DVIC, 1, &json!({})).unwrap();
@@ -161,8 +171,20 @@ async fn each_thing_is_listed_while_it_is_broken() {
     let steps: Vec<Step> = vec![
         ("all works", Box::new(|_, _| ()), &[]),
         (
+            "Paycom refuses the first password it's given",
+            Box::new(|db, dsp| {
+                let refused = Some("invalid_credentials");
+                stands(db, dsp, paycom::PROVIDER, "error", refused);
+                unverified(db, dsp, paycom::PROVIDER);
+            }),
+            &[],
+        ),
+        (
             "a run failed and is tried again",
-            Box::new(|db, dsp| collected(db, dsp, "one", Some(unavailable))),
+            Box::new(|db, dsp| {
+                stands(db, dsp, paycom::PROVIDER, "ready", None);
+                collected(db, dsp, "one", Some(unavailable));
+            }),
             &[],
         ),
         (
@@ -181,15 +203,17 @@ async fn each_thing_is_listed_while_it_is_broken() {
             &["DVIC failed"],
         ),
         (
-            "the next worked",
+            "it's collected again",
             Box::new(|db, dsp| {
                 stands(db, dsp, cortex::PROVIDER, "ready", None);
-                collected(db, dsp, "two", None);
+                db.insert_job(dsp, None, "two", DVIC, 1, &json!({}))
+                    .unwrap();
             }),
             &[],
         ),
+        ("that worked", Box::new(|db, _| run(db, None)), &[]),
         (
-            "a sign-in failed, and a run with it",
+            "its new password is refused, and a run failed with it",
             Box::new(|db, dsp| {
                 collected(db, dsp, "three", Some("invalid_credentials"));
                 stands(
@@ -199,6 +223,7 @@ async fn each_thing_is_listed_while_it_is_broken() {
                     "error",
                     Some("invalid_credentials"),
                 );
+                unverified(db, dsp, cortex::PROVIDER);
             }),
             &["Cortex error"],
         ),
@@ -239,8 +264,16 @@ async fn each_thing_is_listed_while_it_is_broken() {
             &["Timecards' schedule didn't run"],
         ),
         (
+            "Timecard is switched off",
+            Box::new(|db, dsp| feature(db, dsp, "timecard", false)),
+            &[],
+        ),
+        (
             "a person turned its schedule off",
-            Box::new(|db, dsp| switch(db, dsp, false)),
+            Box::new(|db, dsp| {
+                feature(db, dsp, "timecard", true);
+                switch(db, dsp, false);
+            }),
             &[],
         ),
         (
@@ -268,11 +301,25 @@ async fn each_thing_is_listed_while_it_is_broken() {
             &[],
         ),
         (
-            "no sign-in worked, a run's or live reads', for 29 minutes, nor this morning",
+            "part of a run has waited 32 minutes, since another ran",
+            Box::new(|db, dsp| {
+                ended(db);
+                let due = noon - 32 * MINUTE;
+                queued(db, dsp, &rule, due);
+                let part = format!("schedule:{rule}:{}:part", at(due));
+                db.insert_job(dsp, None, &part, DVIC, 1, &json!({}))
+                    .unwrap();
+                let ran = "UPDATE jobs SET attempt=1,status='succeeded' WHERE idempotency_key=?";
+                assert_eq!(db.jobs.exec(ran, [part]).unwrap(), 1);
+            }),
+            &[],
+        ),
+        (
+            "no sign-in worked, a run's or live reads', for 28 minutes, nor this morning",
             Box::new(|db, dsp| {
                 ended(db);
                 collected(db, dsp, "five", Some("invalid_credentials"));
-                for ago in [180, 31, 2] {
+                for ago in [180, 30, 2] {
                     read_live(db, dsp, noon - ago * MINUTE, false);
                 }
                 stands(db, dsp, cortex::PROVIDER, "error", Some(unavailable));
@@ -333,8 +380,7 @@ async fn each_thing_is_listed_while_it_is_broken() {
         (
             "Cortex is switched off",
             Box::new(|db, dsp| {
-                let owner = testing::platform_owner(db);
-                db.set_feature(dsp, "cortex", false, &owner).unwrap();
+                feature(db, dsp, "cortex", false);
             }),
             &[],
         ),
@@ -354,8 +400,16 @@ async fn each_thing_is_listed_while_it_is_broken() {
             &["Dispatch Phone offline"],
         ),
         (
+            "Dispatch Phone is switched off",
+            Box::new(|db, dsp| feature(db, dsp, "communications", false)),
+            &[],
+        ),
+        (
             "the DSP is disabled",
-            Box::new(|db, dsp| testing::set_dsp_status(db, dsp, "suspended").unwrap()),
+            Box::new(|db, dsp| {
+                feature(db, dsp, "communications", true);
+                testing::set_dsp_status(db, dsp, "suspended").unwrap();
+            }),
             &[],
         ),
         (
@@ -410,16 +464,22 @@ async fn what_begins_together_is_one_email_and_what_comes_back_is_none() {
         assert!(text.contains(line), "{line} in {text}");
     }
 
+    on.state.faults.note(noon + MINUTE);
+    assert_eq!(
+        on.listed(noon + 2 * MINUTE).await[0],
+        "2 server errors in the last hour"
+    );
+
     // Looked at again by a server started since, and back eleven hours after it ended.
     on.state = State::new(on.db.config.clone()).unwrap();
     assert_eq!(
-        on.listed(noon + 2 * MINUTE).await,
+        on.listed(noon + 3 * MINUTE).await,
         ["DVIC failed", "Paycom error"]
     );
     stands(&on.db, &on.dsp, paycom::PROVIDER, "ready", None);
-    assert_eq!(on.listed(noon + 3 * MINUTE).await, ["DVIC failed"]);
+    assert_eq!(on.listed(noon + 4 * MINUTE).await, ["DVIC failed"]);
     stands(&on.db, &on.dsp, paycom::PROVIDER, "error", None);
-    let back = noon + 3 * MINUTE + 11 * HOUR;
+    let back = noon + 4 * MINUTE + 11 * HOUR;
     for now in [back, back + MINUTE] {
         assert_eq!(on.listed(now).await, ["DVIC failed", "Paycom error"]);
     }
@@ -452,22 +512,54 @@ async fn what_begins_together_is_one_email_and_what_comes_back_is_none() {
     );
 }
 
+#[tokio::test]
+async fn a_dsp_that_cannot_be_read_keeps_its_list_and_is_told_of_once_it_can() {
+    let on = platform();
+    let noon = on.noon;
+    on.state.faults.note(noon);
+    // Its connection reads as none this release knows at the second look.
+    for (look, status) in ["error", "unreadable", "error"].into_iter().enumerate() {
+        stands(&on.db, &on.dsp, paycom::PROVIDER, status, None);
+        assert_eq!(
+            on.listed(noon + look as i64 * MINUTE).await,
+            ["1 server error in the last hour", "Paycom error"],
+            "{status}"
+        );
+    }
+    let emails = on.emails();
+    let subjects: Vec<_> = emails.iter().map(|mail| &mail["subject"]).collect();
+    assert_eq!(
+        subjects,
+        [
+            "[Dispatch Dev] Dispatch: 1 server error in the last hour",
+            "[Dispatch Dev] Northline Logistics: Paycom error",
+        ]
+    );
+}
+
 #[tokio::test(start_paused = true)]
-async fn the_server_looks_by_itself_from_five_minutes_after_it_starts() {
+#[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]
+async fn the_server_looks_by_itself_each_minute_from_five_after_it_starts() {
     let on = platform();
     on.state.faults.note(db::now());
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let scheduler = tokio::spawn(jobs::start(on.state.clone(), stopped));
     let started = tokio::time::Instant::now();
-    let looked = async {
+    let second = Duration::from_secs(1);
+    // The first look lists it, and the next emails it.
+    let told = async {
         while on.open().is_empty() {
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            tokio::time::sleep(second).await;
         }
+        let listed = started.elapsed();
+        while on.emails().is_empty() {
+            tokio::time::sleep(second).await;
+        }
+        listed
     };
-    let minute = Duration::from_secs(60);
-    tokio::time::timeout(7 * minute, looked).await.unwrap();
-    assert!(started.elapsed() >= 5 * minute, "{:?}", started.elapsed());
-    assert_eq!(on.open(), ["1 server error in the last hour"]);
+    let minute = 60 * second;
+    let listed = tokio::time::timeout(8 * minute, told).await.unwrap();
+    assert!(listed >= 5 * minute, "{listed:?}");
     stop.send_replace(true);
     scheduler.await.unwrap().unwrap();
 }

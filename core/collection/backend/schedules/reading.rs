@@ -34,12 +34,15 @@ const LAST_RUN: &str = "SELECT status,completed_at,error FROM jobs WHERE dsp_id=
 const LAST_COUNTS: &str = "SELECT m.metrics FROM jobs j JOIN job_metrics m ON m.job_id=j.id \
     WHERE j.dsp_id=? AND j.kind=? AND j.status='succeeded' \
     ORDER BY j.created_at DESC, m.attempt DESC LIMIT 1";
-/// A run of a collection's queued under a key between two and never started.
+/// A run of a collection's that no part of has started, queued under a key between two as long as
+/// its own.
 const WAITING: &str = concat!(
-    "SELECT 1 FROM jobs INDEXED BY jobs_active WHERE dsp_id=? AND kind=? AND attempt=0 \
-     AND idempotency_key BETWEEN ? AND ? AND status IN ",
+    "SELECT 1 FROM jobs INDEXED BY jobs_active WHERE dsp_id=?1 AND kind=?2 AND attempt=0 \
+     AND idempotency_key BETWEEN ?3 AND ?4 AND status IN ",
     job_statuses!(active),
-    " LIMIT 1"
+    " AND NOT EXISTS (SELECT 1 FROM jobs part WHERE part.dsp_id=?1 AND part.attempt>0 \
+     AND part.idempotency_key BETWEEN substr(jobs.idempotency_key,1,length(?3)) \
+     AND substr(jobs.idempotency_key,1,length(?3))||'~') LIMIT 1"
 );
 /// How long past due a run may start: one waits for its service's last to finish.
 const LATE_MS: i64 = 30 * 60 * 1000;

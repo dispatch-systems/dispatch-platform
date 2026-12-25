@@ -180,4 +180,11 @@ fn mail_that_keeps_failing_is_given_up_on_but_a_notice_of_whats_broken_is_not() 
     assert_eq!((notice.status.as_str(), notice.attempts), ("pending", 6));
     let next = db::millis(notice.next_attempt_at.as_ref().unwrap()).unwrap();
     assert!((16..=17).contains(&((next - failed) / 60_000)));
+    // Eight days on, the other is let go.
+    let week_old = "UPDATE outbox SET available_at=0,created_at=created_at-?";
+    let eight_days = 8 * 24 * 60 * 60 * 1000_i64;
+    db.platform.exec(week_old, [eight_days]).unwrap();
+    assert_eq!(fails(), 1);
+    let left: Vec<String> = mail::log(&db).unwrap().into_iter().map(|m| m.id).collect();
+    assert_eq!(left, ["trouble"]);
 }

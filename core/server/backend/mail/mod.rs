@@ -143,16 +143,21 @@ pub fn sendable(db: &Store, id: &str) -> Result<bool> {
         .is_some())
 }
 
-/// Never send an expired, revoked or already consumed grant. Bound retained content. A
-/// notice about a connected app goes only to someone who is still an active platform owner,
-/// and what a feature writes a member only while the member's account is active. What a
-/// message is for lives in the directory of the DSP it names, or the platform's. What
-/// development captured of what's discarded goes with it (`forget_captured`).
+/// Never send an expired, revoked or already consumed grant. Bound retained content, but for the
+/// owners' notice of what's broken, which waits until it goes. A notice about a connected app goes
+/// only to someone who is still an active platform owner, and what a feature writes a member only
+/// while the member's account is active. What a message is for lives in the directory of the DSP
+/// it names, or the platform's. What development captured of what's discarded goes with it
+/// (`forget_captured`).
 pub fn discard_stale(db: &Store) -> Result<()> {
     db.platform.exec(
         "DELETE FROM outbox WHERE (status<>'pending' AND created_at<?1) OR \
-         (status IN ('pending','failed') AND created_at<?2)",
-        params![db::now() - 30 * 86400000, db::now() - 7 * 86400000],
+         (status IN ('pending','failed') AND created_at<?2 AND kind IS NOT ?3)",
+        params![
+            db::now() - 30 * 86400000,
+            db::now() - 7 * 86400000,
+            troubles::NOTICE
+        ],
     )?;
     let waiting = db.platform.all(
         "SELECT o.id,o.kind,o.invitation_hash,o.user_id,COALESCE(o.dsp_id,r.dsp_id) dsp_id \

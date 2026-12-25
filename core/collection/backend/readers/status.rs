@@ -11,8 +11,9 @@ use crate::{
 };
 
 /// How long a reader's reads fail, from the first to the newest, before it's failing: one alone is
-/// still to be tried again.
-const FAILING_MS: i64 = 30 * 60 * 1000;
+/// still to be tried again. A minute short of half an hour, as two that far apart begin a moment
+/// more or less than that apart.
+const FAILING_MS: i64 = 29 * 60 * 1000;
 
 /// How `reader` reads for `dsp` now: none while it reads nothing there, as while its feature is
 /// off or its schedule isn't set. Refused for a reader no feature declares (`not_found`).
@@ -69,13 +70,32 @@ pub(in crate::collection) fn standing(
     let Some(day) = open.filter(|day| ended.is_none_or(|last| last < day.date)) else {
         return Ok(Standing::Resting);
     };
-    // What failed longer ago says nothing of now: it may have rested since, as while its
-    // connection waited for a person.
-    let since = day.open.max(now - 2 * FAILING_MS.max(plan.every()));
-    let failed = db.failed_for(reader.id(), &dsp.id, since)?;
-    Ok(if failed >= FAILING_MS {
+    let failed = db.failed_reads(reader.id(), &dsp.id, day.open)?;
+    Ok(if failing(&failed, plan.every(), now) {
         Standing::Failing
     } else {
         Standing::Reading
     })
 }
+
+/// Whether reads `every` so many milliseconds have failed for half an hour at `now`, `failed` being
+/// when each began, the newest first. One that began longer before the next than that and half an
+/// hour more says nothing of now: the reader rested in between, as while its connection waited for
+/// a person.
+fn failing(failed: &[i64], every: i64, now: i64) -> bool {
+    let mut next = now;
+    for at in failed {
+        if next - at > every + FAILING_MS {
+            return false;
+        }
+        if failed[0] - at >= FAILING_MS {
+            return true;
+        }
+        next = *at;
+    }
+    false
+}
+
+#[cfg(test)]
+#[path = "../../tests/backend/readers/status.rs"]
+mod tests;

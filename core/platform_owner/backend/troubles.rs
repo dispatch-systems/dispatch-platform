@@ -136,7 +136,7 @@ pub async fn look(state: &Arc<State>, now: i64) -> Result<()> {
     let (found, moved) = state
         .read(move |db| {
             let moved = !db.trouble_changes(&found, now)?.is_empty()
-                || !db.unsent_troubles(now)?.is_empty();
+                || !db.unsent_troubles(&found, now)?.is_empty();
             Ok((found, moved))
         })
         .await?;
@@ -264,7 +264,7 @@ impl Store {
                         .exec("DELETE FROM troubles WHERE id=?", [id])?,
                 };
             }
-            self.email_troubles(now)
+            self.email_troubles(found, now)
         })
     }
     /// What's broken now, the server's own first, then each DSP's by its name.
@@ -275,20 +275,27 @@ impl Store {
             [],
         )
     }
-    /// What's still to be emailed at `now`, email being on: only what an earlier look found too,
-    /// as what was just switched on, or put right, may take a moment to work.
-    fn unsent_troubles(&self, now: i64) -> Result<Vec<Open>> {
+    /// What of `found` is still to be emailed at `now`, email being on: only what an earlier look
+    /// found too, as what was just switched on, or put right, may take a moment to work.
+    fn unsent_troubles(&self, found: &[Found], now: i64) -> Result<Vec<Open>> {
         if !self.config.mail_available() {
             return Ok(vec![]);
         }
+        let found: HashSet<&str> = found
+            .iter()
+            .flat_map(|(_, troubles)| troubles)
+            .map(|trouble| trouble.id.as_str())
+            .collect();
         let mut unsent = self.open_troubles()?;
-        unsent.retain(|one| one.emailed_at.is_none() && one.began_at < now);
+        unsent.retain(|one| {
+            one.emailed_at.is_none() && one.began_at < now && found.contains(one.id.as_str())
+        });
         Ok(unsent)
     }
     /// Emails the owners what's still to be, in one notice of as many as it holds: the rest go in
     /// the next look's.
-    fn email_troubles(&self, now: i64) -> Result<()> {
-        let mut unsent = self.unsent_troubles(now)?;
+    fn email_troubles(&self, found: &[Found], now: i64) -> Result<()> {
+        let mut unsent = self.unsent_troubles(found, now)?;
         unsent.truncate(LINES_MOST);
         let Some(first) = unsent.first() else {
             return Ok(());

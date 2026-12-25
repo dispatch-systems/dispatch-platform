@@ -30,24 +30,35 @@ test('only the platform owner reads what is broken at a DSP, its own members inc
       INSERT INTO troubles(id,dsp_id,words,began_at,ended_at) VALUES
         ('${north.id}:connection:paycom','${north.id}','Paycom error',0,NULL),
         ('${north.id}:connection:cortex','${north.id}','Cortex error',0,1),
+        ('${north.id}:collection:dvic','${north.id}','DVIC failed',0,NULL),
         ('server',NULL,'2 server errors in the last hour',0,NULL);
     `),
   );
-  const began = { beganAt: '1970-01-01T00:00:00.000Z', collection: false };
+  const beganAt = '1970-01-01T00:00:00.000Z';
   assert.deepEqual(await owner.read('/api/platform/troubles'), [
     {
       id: 'server',
       dspId: null,
       name: 'Dispatch',
       words: '2 server errors in the last hour',
-      ...began,
+      beganAt,
+      collection: false,
+    },
+    {
+      id: `${north.id}:collection:dvic`,
+      dspId: north.id,
+      name: north.name,
+      words: 'DVIC failed',
+      beganAt,
+      collection: true,
     },
     {
       id: `${north.id}:connection:paycom`,
       dspId: north.id,
       name: north.name,
       words: 'Paycom error',
-      ...began,
+      beganAt,
+      collection: false,
     },
   ]);
   assert.equal((await member.get('/api/platform/troubles')).status, 403);

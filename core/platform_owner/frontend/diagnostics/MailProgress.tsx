@@ -44,7 +44,7 @@ export function MailProgress({ message }: { message: MailMessage }) {
     ) : message.attempts ? (
       <Step
         state="retrying"
-        label={`Retrying · attempt ${message.attempts + 1} of 5`}
+        label={`Retrying · attempt ${message.attempts + 1}${message.attempts < 5 ? ' of 5' : ''}`}
         detail={`Next ${at(message.nextAttemptAt)}`}
       />
     ) : (
