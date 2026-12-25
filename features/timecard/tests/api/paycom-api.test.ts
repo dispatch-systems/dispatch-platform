@@ -117,6 +117,7 @@ test("a DSP connected through Paycom's API is checked function by function, then
 
   const run = async (requestId: string) => {
     api.answered.length = 0;
+    api.punchesAsked.length = 0;
     const queued = await owner.post('/api/dsp/jobs', { requestId });
     assert.equal(queued.status, 202, queued.body);
     let finished: {
@@ -159,7 +160,9 @@ test("a DSP connected through Paycom's API is checked function by function, then
     ['A003', 'Dispatcher', true],
   ];
   assert.deepEqual(await employees(), roster);
-  const { rows } = (await owner.get(`/api/dsp/timecards?date=${today}`)).value;
+  const { rows, collectedAt } = (await owner.get(`/api/dsp/timecards?date=${today}`)).value;
+  // A punch made once the first was read may be missing, so it's collected as of before that.
+  assert(Date.parse(collectedAt) <= api.punchesAsked[0]!);
   const card = (code: string) =>
     rows.find((row: { employeeCode: string }) => row.employeeCode === code);
   assert.equal(card('A001').hours, 8.5);

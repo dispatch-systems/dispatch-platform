@@ -33,6 +33,8 @@ export interface PaycomApi {
   throttled: number;
   /** The path and query of every request it answered with rows. */
   answered: string[];
+  /** When it was asked for someone's punches, each time, in epoch ms. */
+  punchesAsked: number[];
   close(): Promise<void>;
 }
 
@@ -47,7 +49,8 @@ export async function paycomApi(client: {
 }): Promise<PaycomApi> {
   const off = new Set<string>();
   const answered: string[] = [];
-  const api = { off, answered, throttled: 0, rounds: false };
+  const punchesAsked: number[] = [];
+  const api = { off, answered, punchesAsked, throttled: 0, rounds: false };
   const signed = `Basic ${Buffer.from(`${client.sid}:${client.token}`).toString('base64')}`;
   const server = http.createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://fixture.dispatch.invalid');
@@ -116,6 +119,7 @@ export async function paycomApi(client: {
         data: { position, primary_phone: phone, primary_phone_type: '2', personal_email: email },
       });
     }
+    punchesAsked.push(Date.now());
     const from = Number(url.searchParams.get('startdate'));
     const to = Number(url.searchParams.get('enddate'));
     // Whatever the client's own time zone, it writes its office's offset after the clock.
