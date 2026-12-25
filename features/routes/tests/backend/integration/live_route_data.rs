@@ -640,7 +640,7 @@ async fn a_stop_cut_off_once_its_read_was_the_days_empties_live_route_data_as_it
     let (_root, db, dsp, state) = ready();
     let today = today(&db, &dsp);
     let mut day = Day::new(&today.to_string());
-    keep_live(&state, &dsp, day.read(0)).await.unwrap();
+    keep_live(&state, &dsp, day.lists(0)).await.unwrap();
     collect_live_day(&state, &dsp, today).await.unwrap();
     // Live route data's own commit fails, once historical route data has the day.
     let live = db.routes_live_db(&dsp).unwrap();
