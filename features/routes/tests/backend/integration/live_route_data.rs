@@ -742,11 +742,17 @@ async fn a_stopped_day_is_collected_as_it_would_be_then_and_only_while_the_dsp_k
     station("TST1");
     let asked = (format!("live:{yesterday}"), "final".to_owned());
     assert_eq!(queued(&db, &dsp), [asked]);
-    // Published, it leaves live route data the day it holds since.
+    // Published, it leaves live route data the day it holds since, as does that day's collection
+    // someone asks for by the key its stop would.
     let mut read = Day::new(&yesterday.to_string()).read(0);
     read.mode = Mode::Final;
     run(&state, &dsp, read).await.unwrap();
-    assert_eq!(live_day(&db, &dsp), Some(today.to_string()));
+    let (key, day) = (format!("live:{today}"), today.to_string());
+    let asker = Some(owner.as_str().into());
+    db.enqueue_routes(&dsp, asker, &key, Some(&day), Mode::Snapshot, 1)
+        .unwrap();
+    run(&state, &dsp, Day::new(&day).read(1)).await.unwrap();
+    assert_eq!(live_day(&db, &dsp), Some(day));
 
     // A day its window has passed is left, and nothing is queued with Cortex disconnected or
     // Routes off.

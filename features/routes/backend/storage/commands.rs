@@ -225,7 +225,7 @@ pub(super) fn stage_routes_itineraries(
 pub(super) fn publish_routes(store: &Store, id: &str, job: &str, staged: &Staged) -> Result<bool> {
     let (routes, live) = (&*store.routes_db(id)?, &*store.routes_live_db(id)?);
     let day = &staged.day;
-    let stopped = store.job_row(job, Some(id))?.idempotency_key == live::stopped_key(day);
+    let stopped = live::stopped(&store.job_row(job, Some(id))?, day);
     live.transaction(|| {
         let phones = live::phones(live, staged)?;
         let ended = stopped && live::end(live, day)?;
