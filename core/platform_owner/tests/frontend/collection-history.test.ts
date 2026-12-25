@@ -117,16 +117,12 @@ test('speed comparisons account for workload and exclude resumed or retried runs
 });
 test('failed jobs do not advance freshness; missing metrics stay unknown and retries sum across attempts', () => {
   const success = job(1),
-    failed = job(2, { status: 'failed', error: 'provider_timeout' }, { outcome: 'failed' }),
-    refused = job(3, { status: 'failed', error: 'invalid_credentials' }, { outcome: 'failed' });
-  const history = collectionHistory([success, failed, refused])[0]!;
+    failed = job(2, { status: 'failed', error: 'invalid_credentials' }, { outcome: 'failed' }),
+    cancelled = job(3, { status: 'cancelled' }, { outcome: 'cancelled' });
+  const history = collectionHistory([success, failed, cancelled])[0]!;
   assert.equal(history.latest!.job.id, success.id);
-  assert.deepEqual(history.warnings, [
-    '2 failed collections since the last success: Paycom refused the sign-in',
-  ]);
-  assert.deepEqual(collectionHistory([failed])[0]!.warnings, [
-    '1 failed collection; no success recorded: Paycom took too long to respond',
-  ]);
+  assert.deepEqual(history.warnings, ['Last collection failed: Paycom refused the sign-in']);
+  assert.deepEqual(collectionHistory([failed, job(4)])[0]!.warnings, []);
   assert.equal(runHistory(job(3, { metrics: [] })).collectionMs, null);
   assert.equal(runHistory(job(3, { metrics: [] })).peakBytes, null);
   const retried = job(4, { attempt: 2 });

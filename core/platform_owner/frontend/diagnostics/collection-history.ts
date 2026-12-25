@@ -116,17 +116,11 @@ export function collectionHistory(jobs: Job[]) {
         warnings.push(
           `Latest full run used ${Math.round((latest.peakBytes / peak - 1) * 100)}% more peak browser memory than the previous five full runs.`,
         );
-      const failed = runs.filter(
-        (r) =>
-          r.job.status === 'failed' &&
-          (!latest || Date.parse(r.job.completedAt!) > Date.parse(latest.job.completedAt!)),
-      );
-      if (failed.length) {
-        const { error, kind } = failed[0]!.job;
+      const outcome = runs.find((r) => r.job.status !== 'cancelled')?.job;
+      if (outcome?.status === 'failed') {
+        const { error, kind } = outcome;
         const reason = error ? `: ${failureText(error, providerName(kind))}` : '';
-        warnings.push(
-          `${failed.length} failed collection${failed.length === 1 ? '' : 's'}${latest ? ' since the last success' : '; no success recorded'}${reason}`,
-        );
+        warnings.push(`Last collection failed${reason}`);
       }
       const durations = successes
         .filter((r) => r.comparable && r.collectionMs !== null)
