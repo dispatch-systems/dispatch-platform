@@ -71,7 +71,7 @@ export function Shell({
     document.title = `${label} · Dispatch`;
   }, [label]);
   useEffect(() => (filled ? keepToEnd() : undefined), [filled]);
-  const { drawer, mobile, setMobile, close } = useDrawer(page, dspId);
+  const { drawer, mobile, setMobile, close } = useDrawer();
   // The button that opens the drawer: in the bar, or in the heading of a page that takes the
   // bar's place, which holds it while it's drawn.
   const [holders, setHolders] = useState<ReadonlySet<object>>(() => new Set());

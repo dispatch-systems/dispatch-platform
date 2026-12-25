@@ -148,24 +148,42 @@ test('member lands in own DSP, cannot see privileged navigation, mobile drawer w
   await login(page, 'member@dispatch.test');
   await atHome(page);
   await expect(page.getByRole('region', { name: 'DSP viewing mode' })).toHaveCount(0);
+  // Timecard's code is held until the drawer is opened again.
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/assets/*.js', async (route) => {
+    await released;
+    await route.fallback();
+  });
+  const menu = page.getByRole('button', { name: 'Open navigation' });
+  const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true });
   // The drawer opens wherever the menu button replaces the sidebar: up to 980px wide.
   for (const width of [900, 390]) {
     await page.setViewportSize({ width, height: 844 });
-    await page.getByRole('button', { name: 'Open navigation' }).click();
-    await expect(page.getByRole('dialog', { name: 'Navigation', exact: true })).toBeVisible();
+    await menu.click();
+    await expect(drawer).toBeVisible();
     for (const name of ['DSPs', 'Diagnostics', 'Agents', 'Audit log', 'Team & Roles'])
       await expect(page.getByRole('link', { name, exact: true })).toHaveCount(0);
     await page.getByRole('link', { name: 'Timecard', exact: true }).click();
+    await expect(drawer).toHaveCount(0);
   }
+  // Opened again before the page it was closed for is there, it stays as that one comes.
+  await menu.click();
+  release();
+  await expect(page).toHaveTitle('Timecard · Dispatch');
+  await expect(drawer).toBeVisible();
+  await page.keyboard.press('Escape');
   await page.getByRole('tab', { name: 'Employees', exact: true }).click();
   await expect(page.getByLabel('Search employees')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
   // Widening the window past the drawer's width closes it, and the page works again.
-  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await menu.click();
   await page.setViewportSize({ width: 1280, height: 844 });
-  await expect(page.getByRole('dialog', { name: 'Navigation', exact: true })).toHaveCount(0);
+  await expect(drawer).toHaveCount(0);
   await page.getByLabel('Search employees').click();
 });
 
