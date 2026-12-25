@@ -98,12 +98,22 @@ impl Store {
             )?
             .is_some())
     }
-    /// A DSP's latest job of a kind that collects `date`, or that names no date at all.
-    pub fn latest_job_for_date(&self, id: &str, kind: &str, date: &str) -> Result<Option<JobRow>> {
+    /// A DSP's latest job of a kind that collects `date`, or that names no date at all: only one
+    /// that ran from the first instant of `undated` up to its second, when given.
+    pub fn latest_job_for_date(
+        &self,
+        id: &str,
+        kind: &str,
+        date: &str,
+        undated: Option<(String, String)>,
+    ) -> Result<Option<JobRow>> {
+        let (from, until) = undated.unzip();
         self.jobs.one_as(
-            "SELECT * FROM jobs WHERE dsp_id=? AND kind=? \
-            AND (json_extract(request,'$.date')=? OR request='{}') ORDER BY created_at DESC LIMIT 1",
-            params![id, kind, date],
+            "SELECT * FROM jobs WHERE dsp_id=?1 AND kind=?2 \
+            AND (json_extract(request,'$.date')=?3 OR (request='{}' AND (?4 IS NULL OR \
+            (COALESCE(started_at,created_at)>=?4 AND COALESCE(started_at,created_at)<?5)))) \
+            ORDER BY created_at DESC LIMIT 1",
+            params![id, kind, date, from, until],
         )
     }
     /// A DSP's latest job of a kind whose request holds each of these fields' values.

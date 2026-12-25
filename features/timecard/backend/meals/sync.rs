@@ -1,17 +1,22 @@
 //! Queue both sources together; a missing connection/scope cannot start half a sync.
-use crate::api::status::{DailySyncSource, DailySyncStatus};
+use crate::{
+    api::status::{DailySyncSource, DailySyncStatus},
+    backend::punches,
+};
 use dispatch_core::{
-    Result,
+    Error, Result,
     accounts::Asker,
     collection::registry::Provider,
-    db::{Store, s},
+    db::{Store, at, s},
     ensure,
+    foundation::clock,
 };
 use dispatch_cortex::{
     self as cortex,
     discovery::{Discovery, Scope},
 };
 use dispatch_paycom::{self as paycom, timecards::collection_date};
+use jiff::{ToSpan, civil::Date};
 use serde_json::{Value, json};
 
 // Reuse the selected day's proven scopes. For an uncollected day, use the
@@ -80,10 +85,34 @@ pub(super) fn require_connections(store: &Store, id: &str) -> Result<()> {
         409,
     )
 }
+/// From when until when the DSP's clocks show the pay period `date` falls in, which is when a
+/// Paycom job that names no date collects it; none before a collection says when periods begin.
+fn paycom_period(store: &Store, id: &str, date: &str) -> Result<Option<(String, String)>> {
+    let Some(period) = punches::timecards::period_holding(store, id, date)? else {
+        return Ok(None);
+    };
+    let zone = clock::zone(&store.find_dsp(id)?.timezone)?;
+    let midnight = |day: Date| {
+        zone.to_timestamp(day.at(0, 0, 0, 0))
+            .map(|start| at(start.as_millisecond()))
+            .map_err(|_| Error::new("invalid_date", 400))
+    };
+    let start = period.start()?;
+    Ok(Some((
+        midnight(start)?,
+        midnight(start + paycom::timecards::PERIOD_DAYS.days())?,
+    )))
+}
 fn sync_source(store: &Store, id: &str, date: &str, provider: Provider) -> Result<DailySyncSource> {
     let kind = provider.job_kind();
     let active = store.active_job_of(id, kind)?;
-    let mut latest = store.latest_job_for_date(id, kind, date)?;
+    // A scheduled Paycom job names no date: it collects the pay period it runs in.
+    let undated = if provider == paycom::PROVIDER {
+        paycom_period(store, id, date)?
+    } else {
+        None
+    };
+    let mut latest = store.latest_job_for_date(id, kind, date, undated)?;
     if let Some(row) = &latest
         && provider == cortex::PROVIDER
         && let Some((prefix, _)) = row.idempotency_key.rsplit_once(":flex:")
