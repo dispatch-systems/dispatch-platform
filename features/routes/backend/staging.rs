@@ -1,9 +1,5 @@
 //! Staging a checked capture a few itineraries at a time, with ownership rechecked at each write.
-use super::{
-    RoutesStore,
-    shaping::{Shaper, prepare_lists},
-    storage::stage_prepared_routes_start,
-};
+use super::{RoutesStore, responses, shaping::Shaper, storage::stage_prepared_routes_start};
 use dispatch_core::{Error, Result, db::Store, foundation::observability};
 use dispatch_cortex::routes::{Capture, Collection, ItineraryCapture, Request};
 use serde::{Deserialize, Serialize};
@@ -67,10 +63,10 @@ pub(super) async fn stage_capture(
     mine: impl Fn(&Store) -> Result<()> + Clone + Send + 'static,
 ) -> Result<Staged> {
     let blocking = blocking("routes.stage_failed");
-    let (capture, responses) = tokio::task::spawn_blocking(move || {
+    let (capture, stored) = tokio::task::spawn_blocking(move || {
         capture.validate(&request)?;
-        let responses = prepare_lists(&capture.lists)?;
-        Ok::<_, Error>((capture, responses))
+        let stored = responses::lists(&capture.lists)?;
+        Ok::<_, Error>((capture, stored))
     })
     .await
     .map_err(blocking)??;
@@ -86,15 +82,14 @@ pub(super) async fn stage_capture(
     let staged = state
         .run_unpublished(dsp, move |db| {
             check(db)?;
-            stage_prepared_routes_start(db, &d, &k, mode, &lists, count, &responses)
+            stage_prepared_routes_start(db, &d, &k, mode, &lists, count, &stored)
         })
         .await?;
     let shape = |batch: Vec<ItineraryCapture>| {
         let shaper = shaper.clone();
         tokio::task::spawn_blocking(move || {
-            batch
-                .iter()
-                .map(|captured| shaper.shape(captured))
+            (batch.into_iter())
+                .map(|captured| Ok((shaper.shape(&captured)?, captured.detail)))
                 .collect::<Result<Vec<_>>>()
         })
     };
@@ -120,7 +115,7 @@ fn batches(itineraries: Vec<ItineraryCapture>) -> Vec<Vec<ItineraryCapture>> {
     let mut batches: Vec<Vec<ItineraryCapture>> = Vec::new();
     let mut bytes = 0;
     for itinerary in itineraries {
-        let size = itinerary.detail.bytes();
+        let size = itinerary.detail.bytes;
         match batches.last_mut() {
             Some(batch) if batch.len() < BATCH_ITINERARIES && bytes + size <= BATCH_BYTES => {
                 bytes += size;

@@ -51,12 +51,15 @@ async fn a_pass_tries_at_most_its_batch_of_days_counting_those_it_cant_read() {
         phone: phone.into(),
         shared: false,
     };
-    assert_eq!(
-        phones(1),
-        DayPhones::Read(vec![
-            phone("driver-1", "2065550190"),
-            phone("driver-2", "2065550191"),
-        ])
-    );
+    let read = DayPhones::Read(vec![
+        phone("driver-1", "2065550190"),
+        phone("driver-2", "2065550191"),
+    ]);
+    assert_eq!(phones(1), read);
     assert_eq!(phones(oldest), DayPhones::Unextracted);
+    // A day without its responses any more isn't tried, so the next pass comes to the oldest.
+    let let_go = "DELETE FROM route_raw WHERE body=x'00'";
+    db.routes_db(&dsp).unwrap().exec(let_go, []).unwrap();
+    extract(&state, &dsp).await.unwrap();
+    assert_eq!(phones(oldest), read);
 }

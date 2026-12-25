@@ -10,7 +10,7 @@ use dispatch_core::{
 };
 use dispatch_cortex::{
     self as cortex,
-    routes::{self, Capture, Collection, Detail, ItineraryCapture, Lists, Mode, Request},
+    routes::{self, Capture, Collection, Compressed, ItineraryCapture, Lists, Mode, Request},
 };
 use dispatch_routes::{LiveKept, RoutesStore, clear_live, collect_live_day};
 use dispatch_routes_contract::{DayPhones, DriverPhone};
@@ -129,7 +129,7 @@ impl Day {
             mode: Mode::Snapshot,
             itineraries: itineraries
                 .map(|(id, transporter_id)| ItineraryCapture {
-                    detail: Detail::of_text(&self.details[&id].to_string()).unwrap(),
+                    detail: Compressed::of_text(&self.details[&id].to_string()).unwrap(),
                     id,
                     transporter_id,
                 })

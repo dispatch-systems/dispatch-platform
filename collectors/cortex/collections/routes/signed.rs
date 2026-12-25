@@ -8,7 +8,7 @@
 //! with the browser's session, a few at a time; the application is handed more reads only
 //! as downloads finish, so no signature waits long to be used. A read that fails is signed
 //! and downloaded once more; whatever is still unread is left to the application's moves.
-use super::capture::{Detail, ItineraryCapture, MAX_BODY};
+use super::capture::{Compressed, ItineraryCapture, MAX_BODY};
 use super::collect::ReadContext;
 use super::native::{Failure, Throttle};
 use super::page::patterns;
@@ -367,7 +367,7 @@ where
         self.read.itineraries[index] = Some(ItineraryCapture {
             id: id.clone(),
             transporter_id: transporter.clone(),
-            detail: Detail::of_text(&text)?,
+            detail: Compressed::of_text(&text)?,
         });
         self.metrics.page_finish(index + 1, None);
         self.metrics.direct();

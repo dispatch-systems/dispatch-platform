@@ -57,7 +57,7 @@ fn an_itinerary_read_straight_from_its_response_shapes_as_from_its_tree() {
     let odd = ItineraryCapture {
         id: "it-9".into(),
         transporter_id: "driver-1".into(),
-        detail: dispatch_cortex::routes::Detail::of_text(odd).unwrap(),
+        detail: dispatch_cortex::routes::Compressed::of_text(odd).unwrap(),
     };
     for captured in capture.itineraries.iter().chain([&odd]) {
         let typed = shaper.shape(captured).unwrap();
@@ -82,8 +82,6 @@ fn an_itinerary_read_straight_from_its_response_shapes_as_from_its_tree() {
             inactive,
             unknown_stops: unknown_stop_rows(detail),
             addresses: tree["addresses"].as_array().cloned().unwrap_or_default(),
-            raw_bytes: captured.detail.bytes(),
-            raw: typed.raw.clone(),
         };
         assert!(!from_tree.tasks.is_empty() && !from_tree.stops.is_empty());
         assert_eq!(
@@ -100,7 +98,7 @@ fn an_itinerary_read_straight_from_its_response_shapes_as_from_its_tree() {
     assert_eq!((removed, read.rows.day.removed), (vec!["t9"], 1));
     // A detail that isn't an object is no itinerary.
     let refused = shaper.shape(&ItineraryCapture {
-        detail: dispatch_cortex::routes::Detail::of_text(
+        detail: dispatch_cortex::routes::Compressed::of_text(
             &json!({"itineraryDetails":[]}).to_string(),
         )
         .unwrap(),

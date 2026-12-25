@@ -13,9 +13,10 @@
 //! a database this release has migrated, so never drop, rename or rewrite what
 //! it reads. Anything else takes two releases: the first stops using it and ships,
 //! and only the next, whose rollback target no longer needs it, removes it. The one
-//! rewrite allowed is widening a `CHECK` list by rebuilding the table under the same
-//! name with the same columns, as `jobs/0002_scorecard_kind.sql` does: the previous
-//! release reads it unchanged, and the release that rebuilds never writes the new
+//! rewrite allowed is widening a `CHECK` list, by rebuilding the table under the same
+//! name with the same columns, as `jobs/0002_scorecard_kind.sql` does, or in place
+//! where it holds more than a start has time to copy (`widen_check`): the previous
+//! release reads it unchanged, and the release that widens never writes the new
 //! values. Never edit or renumber a migration that has shipped; append a new one.
 //!
 //! A database may record ids this binary does not know. That is a rollback: the
@@ -188,6 +189,25 @@ pub fn add_column(db: &Db, table: &str, column: &str, definition: &str) -> Resul
             "ALTER TABLE {table} ADD COLUMN {column} {definition}"
         ))?;
     }
+    Ok(())
+}
+
+/// Widens a `CHECK` list in place: `from`, as `table`'s definition has it, becomes `to`, and its
+/// rows, each within the wider list, stay where they are. SQLite documents it for a constraint
+/// (<https://sqlite.org/lang_altertable.html#otheralter>), and changes a named one the same way.
+pub fn widen_check(db: &Db, table: &str, from: &str, to: &str) -> Result<()> {
+    let version: i64 =
+        db.0.query_row("PRAGMA schema_version", [], |row| row.get(0))?;
+    db.0.execute_batch("PRAGMA writable_schema=ON")?;
+    let widened = db.0.execute(
+        "UPDATE sqlite_schema SET sql=replace(sql,?2,?3) \
+         WHERE type='table' AND name=?1 AND instr(sql,?2)>0",
+        [table, from, to],
+    );
+    // Whatever came of it, the definitions can't be written any more, and are read afresh.
+    db.0.execute_batch("PRAGMA writable_schema=RESET")?;
+    crate::ensure(widened? == 1, "migration_failed", 503)?;
+    db.0.execute_batch(&format!("PRAGMA schema_version={}", version + 1))?;
     Ok(())
 }
 

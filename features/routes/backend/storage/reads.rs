@@ -1,21 +1,22 @@
 //! Dashboard queries with their row-to-API adapters.
-use super::{RoutesStore, stored_itinerary};
+use super::RoutesStore;
 use crate::{
     api::types::{
         RouteAddress, RouteBreak, RouteDayView, RouteDays, RouteItinerary, RouteItineraryDetail,
         RoutePublication, RouteStop, RouteTask, RouteUnknownStop,
     },
     backend::{
+        responses,
         rows::TaskRow,
         scope::{default_day, routes_today},
         shaping::{PreparedItinerary, Shaper, number, text},
     },
 };
 use dispatch_core::{
-    Error, Result,
+    Result,
     db::{Db, Store, s},
 };
-use dispatch_cortex::routes::Mode;
+use dispatch_cortex::routes::{ItineraryCapture, Mode};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -68,8 +69,8 @@ pub(super) fn route_day(store: &Store, id: &str, day: &str) -> Result<Option<Rou
 }
 
 /// One driver's itinerary for a day: its breaks and unknown stops as the day's rows hold them, and
-/// its stops with their tasks and locations, and the tasks removed from it, as its stored response
-/// does.
+/// its stops with their tasks and locations, and the tasks removed from it, as its response does,
+/// while the day has it.
 pub(super) fn route_itinerary(
     store: &Store,
     id: &str,
@@ -97,7 +98,7 @@ pub(super) fn route_itinerary(
     else {
         return Ok(None);
     };
-    let read = stored(&db, &publication_id, itinerary_id)?;
+    let read = stored(&db, &publication_id, &itinerary)?;
     let breaks = db
         .all(
             "SELECT * FROM breaks WHERE publication_id=? AND itinerary_id=? ORDER BY planned,ordinal",
@@ -133,25 +134,30 @@ pub(super) fn route_itinerary(
     Ok(Some(RouteItineraryDetail {
         publication: publication(&row),
         itinerary,
-        stops: stops_from(&read),
+        stops: read.as_ref().map(stops_from),
         breaks,
         unknown_stops,
-        inactive_tasks: in_order(&read.inactive)
-            .map(|task| task_from(task, false))
-            .collect(),
+        inactive_tasks: read.as_ref().map(removed_from),
     }))
 }
 
-/// An itinerary of a publication shaped from its stored response, through the day's lists: no other
-/// driver's is read.
-fn stored(db: &Db, publication: &str, itinerary: &str) -> Result<PreparedItinerary> {
-    let row = db
-        .one("SELECT * FROM route_publications WHERE id=?", [publication])?
-        .ok_or_else(|| Error::new("not_found", 404))?;
-    let capture = stored_itinerary(db, &row, itinerary)?;
-    let captured =
-        (capture.itineraries.first()).ok_or_else(|| Error::new("routes_capture_invalid", 502))?;
-    Shaper::new(&capture.lists.summaries).shape(captured)
+/// An itinerary of a publication shaped from its response, or none once the day's are let go. Its
+/// stops and tasks take nothing from the day's lists, so those aren't read.
+fn stored(
+    db: &Db,
+    publication: &str,
+    itinerary: &RouteItinerary,
+) -> Result<Option<PreparedItinerary>> {
+    let name = responses::itinerary_name(&itinerary.itinerary_id);
+    let Some(detail) = responses::read(db, publication, &name)? else {
+        return Ok(None);
+    };
+    let captured = ItineraryCapture {
+        id: itinerary.itinerary_id.clone(),
+        transporter_id: itinerary.transporter_id.clone(),
+        detail,
+    };
+    Shaper::new(&Value::Null).shape(&captured).map(Some)
 }
 /// `tasks` in the order they were executed, those without a time first.
 fn in_order(tasks: &[TaskRow]) -> impl Iterator<Item = &TaskRow> {
@@ -183,6 +189,12 @@ fn stops_from(read: &PreparedItinerary) -> Vec<RouteStop> {
             tasks: tasks.remove(stop.id.as_str()).unwrap_or_default(),
         })
         .collect()
+}
+
+/// The tasks removed from an itinerary's route.
+fn removed_from(read: &PreparedItinerary) -> Vec<RouteTask> {
+    let removed = in_order(&read.inactive);
+    removed.map(|task| task_from(task, false)).collect()
 }
 
 /// The itinerary and day-summary columns a `RouteItinerary` is read from.

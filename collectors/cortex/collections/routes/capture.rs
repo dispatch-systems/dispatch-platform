@@ -119,52 +119,53 @@ impl Request {
 pub struct ItineraryCapture {
     pub id: String,
     pub transporter_id: String,
-    pub detail: Detail,
+    pub detail: Compressed,
 }
-/// An itinerary's response, kept gzip-compressed, as Amazon sent it or as it is stored: a
-/// day's are tens of megabytes as text and a few compressed, so each is text only while
-/// something reads it. Outside this process it is its JSON text; a job carries it to its
-/// keeper compressed (`Capture::carried`), and it reads from either.
+text_enum! {
+    /// How a response is compressed.
+    pub enum Encoding {
+        /// As Amazon sends one.
+        Gzip => "gzip",
+        /// Smaller, for one stored.
+        Zstd => "zstd",
+    }
+}
+/// A response's JSON text, kept compressed, as Amazon sent it or as it is stored: a day's are
+/// tens of megabytes as text and a few compressed, so each is text only while something reads
+/// it. Outside this process it is its text; a job carries it to its keeper compressed
+/// (`Capture::carried`), and it reads from either.
 #[derive(Clone, Debug)]
-pub struct Detail {
-    gzip: Vec<u8>,
+pub struct Compressed {
+    pub encoding: Encoding,
+    pub body: Vec<u8>,
     /// How long its text is.
-    bytes: usize,
+    pub bytes: usize,
 }
-impl Detail {
+impl Compressed {
     /// `text`, compressed here.
     pub fn of_text(text: &str) -> Result<Self> {
         let mut encoder = GzEncoder::new(Vec::new(), flate2::Compression::default());
         encoder.write_all(text.as_bytes())?;
         Ok(Self {
-            gzip: encoder.finish()?,
+            encoding: Encoding::Gzip,
+            body: encoder.finish()?,
             bytes: text.len(),
         })
     }
-    /// A response already compressed, whose text is `bytes` long.
-    pub fn of_gzip(gzip: Vec<u8>, bytes: usize) -> Self {
-        Self { gzip, bytes }
-    }
-    /// How long its text is.
-    pub fn bytes(&self) -> usize {
-        self.bytes
-    }
-    /// It compressed, as it is stored.
-    pub fn gzip(&self) -> &[u8] {
-        &self.gzip
-    }
-    /// Its JSON text, no longer than it says it is. One that does not inflate fails as any
-    /// stored response that does not (`operation_failed`).
+    /// Its text, no longer than it says it is. One that does not decompress fails as any stored
+    /// response that does not (`operation_failed`).
     pub fn text(&self) -> Result<String> {
+        let (body, most) = (&*self.body, self.bytes as u64 + 1);
         let mut text = Vec::new();
-        GzDecoder::new(&*self.gzip)
-            .take(self.bytes as u64 + 1)
-            .read_to_end(&mut text)?;
+        match self.encoding {
+            Encoding::Gzip => GzDecoder::new(body).take(most).read_to_end(&mut text)?,
+            Encoding::Zstd => (zstd::Decoder::new(body)?.take(most)).read_to_end(&mut text)?,
+        };
         ensure(text.len() == self.bytes, "routes_capture_invalid", 502)?;
         String::from_utf8(text).map_err(|_| Error::new("routes_capture_invalid", 502))
     }
 }
-impl Serialize for Detail {
+impl Serialize for Compressed {
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
@@ -173,7 +174,7 @@ impl Serialize for Detail {
         serializer.serialize_str(&text)
     }
 }
-impl<'de> Deserialize<'de> for Detail {
+impl<'de> Deserialize<'de> for Compressed {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> std::result::Result<Self, D::Error> {
@@ -185,10 +186,11 @@ impl<'de> Deserialize<'de> for Detail {
         }
         match Read::deserialize(deserializer)? {
             Read::Text(text) => Self::of_text(&text).map_err(serde::de::Error::custom),
-            Read::Carried(Carried { gzip, bytes }) => STANDARD
-                .decode(gzip)
-                .map(|gzip| Self::of_gzip(gzip, bytes))
-                .map_err(serde::de::Error::custom),
+            Read::Carried(carried) => Ok(Self {
+                encoding: carried.encoding,
+                body: (STANDARD.decode(carried.body)).map_err(serde::de::Error::custom)?,
+                bytes: carried.bytes,
+            }),
         }
     }
 }
@@ -197,7 +199,8 @@ impl<'de> Deserialize<'de> for Detail {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Carried {
-    gzip: String,
+    encoding: Encoding,
+    body: String,
     bytes: usize,
 }
 /// A day's two lists: the itineraries page's, which names every itinerary with its driver and
@@ -279,14 +282,16 @@ impl Capture {
             .itineraries
             .iter()
             .map(|itinerary| {
+                let detail = &itinerary.detail;
                 serde_json::to_value(Carried {
-                    gzip: STANDARD.encode(itinerary.detail.gzip()),
-                    bytes: itinerary.detail.bytes(),
+                    encoding: detail.encoding,
+                    body: STANDARD.encode(&detail.body),
+                    bytes: detail.bytes,
                 })
             })
             .collect::<std::result::Result<_, _>>()?;
         // Everything else as it serializes, each response left out for the one above.
-        let none = Detail::of_text("")?;
+        let none = Compressed::of_text("")?;
         let listed = Self {
             itineraries: self
                 .itineraries
@@ -382,7 +387,7 @@ impl Capture {
         let mut total = add_capture_bytes(0, serde_json::to_vec(&lists.summaries)?.len())?;
         total = add_capture_bytes(total, serde_json::to_vec(&lists.route_summaries)?.len())?;
         for itinerary in &self.itineraries {
-            total = add_capture_bytes(total, itinerary.detail.bytes())?;
+            total = add_capture_bytes(total, itinerary.detail.bytes)?;
         }
         Ok(())
     }
@@ -550,7 +555,7 @@ pub(super) fn fixture_in(request: &Request, scope: &Scope) -> Result<Capture> {
             ItineraryCapture {
                 id: id.clone(),
                 transporter_id: (*transporter).into(),
-                detail: Detail::of_text(
+                detail: Compressed::of_text(
                     &json!({"itineraryDetails":{"itineraryId":id,"transporterId":transporter,"transporterName":"Fixture Driver",
                     "serviceAreaId":scope.service_area_id,"companyId":scope.provider,"localDate":[2026,9,25],"routeCode":route,
                     "executionStatus":"COMPLETE","progressStatus":"ON_TIME","itineraryStartTime":midnight + 10 * 60_000,

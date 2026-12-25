@@ -139,7 +139,8 @@ pub struct RouteUnknownStop {
     pub exit_longitude: Option<f64>,
 }
 /// One driver's itinerary in full: its stops with their tasks, its breaks, the places it
-/// dwelt that were not stops, and the tasks removed from it.
+/// dwelt that were not stops, and the tasks removed from it. Its stops and removed tasks are
+/// kept 90 days, and null after.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "features/routes/api/generated/"))]
@@ -147,10 +148,10 @@ pub struct RouteUnknownStop {
 pub struct RouteItineraryDetail {
     pub publication: RoutePublication,
     pub itinerary: RouteItinerary,
-    pub stops: Vec<RouteStop>,
+    pub stops: Option<Vec<RouteStop>>,
     pub breaks: Vec<RouteBreak>,
     pub unknown_stops: Vec<RouteUnknownStop>,
-    pub inactive_tasks: Vec<RouteTask>,
+    pub inactive_tasks: Option<Vec<RouteTask>>,
 }
 /// What a reprocess rebuilt: each publication with its counts as they now stand.
 #[derive(Clone, Debug, PartialEq, Serialize)]

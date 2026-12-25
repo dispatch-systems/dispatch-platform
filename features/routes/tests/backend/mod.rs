@@ -2,7 +2,7 @@ use crate::backend::{
     RoutesStore,
     maintenance::sweep_routes_step,
     scope::{day_allowed, default_day},
-    shaping::{Shaper, gunzip, gzip, prepare_lists, stamp},
+    shaping::{Shaper, stamp},
     stage,
 };
 use crate::testing;
@@ -12,13 +12,9 @@ use dispatch_core::{
     foundation::config::Environment,
     server::startup,
 };
-use dispatch_cortex::routes::{
-    Capture, Collection, Detail, ItineraryCapture, MAX_BODY, MAX_CAPTURE_BYTES, Mode, Request,
-    add_capture_bytes,
-};
 use dispatch_cortex::{
     discovery::CollectionRequest,
-    routes::{MAX_ITINERARIES, fixture},
+    routes::{Capture, Collection, Compressed, ItineraryCapture, Mode, Request, fixture},
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -172,7 +168,7 @@ pub(super) fn later(read: &mut Capture, driver: &str, phone: &str) {
     read.itineraries.push(ItineraryCapture {
         id,
         transporter_id: driver.into(),
-        detail: Detail::of_text(&response.to_string()).unwrap(),
+        detail: Compressed::of_text(&response.to_string()).unwrap(),
     });
 }
 pub(super) fn request(mode: Mode) -> Request {
@@ -244,30 +240,6 @@ fn the_fixture_is_a_valid_day_whose_rows_add_up() {
     assert_eq!((day.stops_total, day.stops_completed), (2, 2));
     assert_eq!(tasks[0].tracking_id.as_deref(), Some("TBA000000000001"));
     assert!(day.first_stop_at.unwrap() <= day.last_stop_at.unwrap());
-    let inflated = gunzip(&gzip(b"{\"a\":1}").unwrap()).unwrap();
-    assert_eq!(inflated, b"{\"a\":1}");
-}
-#[test]
-fn aggregate_response_bytes_stop_at_the_daily_limit() {
-    let chunk = MAX_CAPTURE_BYTES / MAX_ITINERARIES;
-    let mut total = 0;
-    for _ in 0..MAX_ITINERARIES {
-        total = add_capture_bytes(total, chunk).unwrap();
-    }
-    total = add_capture_bytes(total, MAX_CAPTURE_BYTES - total).unwrap();
-    assert_eq!(total, MAX_CAPTURE_BYTES);
-    let error = add_capture_bytes(total, 1).unwrap_err();
-    assert_eq!(error.code, "routes_source_too_large");
-}
-#[test]
-fn a_list_too_large_to_read_back_is_refused() {
-    let mut capture = fixture(&request(Mode::Final)).unwrap();
-    assert!(prepare_lists(&capture.lists).is_ok());
-    // Within the day's limit, and over what a read inflates of one response.
-    capture.lists.route_summaries = json!([" ".repeat(MAX_BODY)]);
-    assert!(capture.validate_response_budget().is_ok());
-    let error = prepare_lists(&capture.lists).err().unwrap();
-    assert_eq!(error.code, "routes_source_too_large");
 }
 #[test]
 fn stamps_take_seconds_and_milliseconds() {

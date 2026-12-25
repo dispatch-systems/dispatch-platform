@@ -1,8 +1,7 @@
-//! Writing a captured day into the database: its route list, each itinerary's rows as `rows`
-//! flattens them, and every response whole, compressed; then making it the day's read. A day
-//! being staged has its rows added under a publication of its own. Live route data's one day is
-//! kept in place, read by read, and holds of each itinerary only its own rows, as its lists give
-//! them.
+//! Writing a captured day into the database: its route list and each itinerary's rows as `rows`
+//! flattens them, beside its responses (`responses`); then making it the day's read. A day being
+//! staged has its rows added under a publication of its own. Live route data's one day is kept in
+//! place, read by read, and holds of each itinerary only its own rows, as its lists give them.
 //!
 //! What only an itinerary's own view shows has no row: its stops, their addresses, and the packages
 //! its driver delivered or picked up are read from its response (`reads::route_itinerary`), which
@@ -430,21 +429,6 @@ impl DriverWrite {
     }
 }
 
-/// A stored response, compressed, inside the caller's transaction.
-pub(super) fn write_raw(
-    db: &Db,
-    publication: &str,
-    name: &str,
-    raw_bytes: usize,
-    body: &[u8],
-) -> Result<()> {
-    db.0.prepare_cached(
-        "INSERT INTO route_raw(publication_id,name,encoding,raw_bytes,body) \
-         VALUES (?,?,'gzip',?,?)",
-    )?
-    .execute(params![publication, name, raw_bytes as i64, body])?;
-    Ok(())
-}
 /// One itinerary's own rows under `publication`, inside the caller's transaction: what it sends of
 /// its driver is written apart (`DriverWrite`). Answers the rows written.
 pub(super) fn write_itinerary(

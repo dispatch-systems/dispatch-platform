@@ -13,7 +13,7 @@
 //! browser it opened (`Browser`), the same way.
 use super::{
     Authority, Method, NATIVE, Navigation, Wanted,
-    capture::{Capture, Detail, ItineraryCapture, Lists, Request, itineraries_listed},
+    capture::{Capture, Compressed, ItineraryCapture, Lists, Request, itineraries_listed},
     native::{Failure, Native},
     page::{MOVE_FAILED, patterns},
     protocol::{CaptureBudget, ITINERARY, SUMMARIES, owned_by, parsed},
@@ -385,7 +385,7 @@ where
                 ItineraryCapture {
                     id: id.clone(),
                     transporter_id: transporter.clone(),
-                    detail: Detail::of_text(&detail)?,
+                    detail: Compressed::of_text(&detail)?,
                 },
             ));
         }

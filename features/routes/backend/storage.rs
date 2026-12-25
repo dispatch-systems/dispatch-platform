@@ -1,30 +1,25 @@
-//! Routes storage registration, migrations and capture restoration, with one DSP store facade.
+//! Routes storage registration and migrations, with one DSP store facade.
 mod commands;
 mod reads;
 mod reprocess;
 
 pub(super) use commands::stage_prepared_routes_start;
 
-use super::{
-    maintenance,
-    shaping::{PreparedItinerary, gunzip},
-    staging::Staged,
-};
+use super::{maintenance, shaping::PreparedItinerary, staging::Staged};
 use crate::api::types::{RouteDayView, RouteDays, RouteItineraryDetail, RouteReprocess};
 use dispatch_core::{
-    Error, Result,
+    Result,
     accounts::Asker,
     collection::registry::AddedStorage,
-    db::{Db, DspLease, Kind, Store, migrations::add_column, s},
+    db::{
+        Db, DspLease, Kind, Store,
+        migrations::{add_column, widen_check},
+    },
     ensure,
 };
 use dispatch_cortex::{
     self as cortex,
-    discovery::Scope,
-    routes::{
-        Capture, Collection, Detail, ItineraryCapture, Lists, MAX_CAPTURE_BYTES, Mode,
-        add_capture_bytes, listed,
-    },
+    routes::{Compressed, Mode},
 };
 use serde_json::{Value, json};
 
@@ -87,6 +82,16 @@ pub(crate) fn add_removed(db: &Db) -> Result<()> {
     add_column(db, "driver_days", "removed", "INTEGER")?;
     db.0.execute_batch(include_str!("../migrations/routedata/0014_removed.sql"))?;
     Ok(())
+}
+/// Migration 15: a day's responses may be stored as zstd packs them too, which the next release
+/// does and this one only reads. Their table is most of the database: widened in place.
+pub(crate) fn add_zstd(db: &Db) -> Result<()> {
+    widen_check(
+        db,
+        "route_raw",
+        "CHECK(encoding='gzip')",
+        "CHECK(encoding IN ('gzip','zstd'))",
+    )
 }
 /// Live route data's migration 2: each itinerary keeps its work phone, as in historical route
 /// data; a day's one read needs no index to find it by.
@@ -163,7 +168,7 @@ pub trait RoutesStore {
         &self,
         id: &str,
         staged: &Staged,
-        itineraries: &[PreparedItinerary],
+        itineraries: &[(PreparedItinerary, Compressed)],
     ) -> Result<()>;
     fn publish_routes(&self, id: &str, job: &str, staged: &Staged) -> Result<bool>;
     fn expire_routes(&self, id: &str) -> Result<usize>;
@@ -209,7 +214,7 @@ impl RoutesStore for Store {
         &self,
         id: &str,
         staged: &Staged,
-        itineraries: &[PreparedItinerary],
+        itineraries: &[(PreparedItinerary, Compressed)],
     ) -> Result<()> {
         commands::stage_routes_itineraries(self, id, staged, itineraries)
     }
@@ -239,82 +244,4 @@ impl RoutesStore for Store {
     ) -> Result<Option<RouteItineraryDetail>> {
         reads::route_itinerary(self, id, day, itinerary_id)
     }
-}
-
-/// A publication's capture as it was collected, from its stored responses.
-pub(super) fn stored_capture(db: &Db, row: &Value) -> Result<Capture> {
-    stored(db, row, None)
-}
-/// A publication's capture holding of its itineraries only `itinerary`, when the day lists it:
-/// its lists and that one response, for a read of one driver's day that needs no other's.
-pub(super) fn stored_itinerary(db: &Db, row: &Value, itinerary: &str) -> Result<Capture> {
-    stored(db, row, Some(itinerary))
-}
-fn stored(db: &Db, row: &Value, only: Option<&str>) -> Result<Capture> {
-    let publication = s(row, "id");
-    let declared: i64 = db.0.query_row(
-        "SELECT COALESCE(SUM(raw_bytes),0) FROM route_raw WHERE publication_id=?",
-        [publication],
-        |row| row.get(0),
-    )?;
-    ensure(
-        (0..=MAX_CAPTURE_BYTES as i64).contains(&declared),
-        "routes_source_too_large",
-        502,
-    )?;
-    let mut bytes = 0;
-    let mut blob = |name: &str| -> Result<String> {
-        let body: Vec<u8> = db.0.query_row(
-            "SELECT body FROM route_raw WHERE publication_id=? AND name=?",
-            [publication, name],
-            |r| r.get(0),
-        )?;
-        let text = String::from_utf8(gunzip(&body)?)
-            .map_err(|_| Error::new("routes_capture_invalid", 502))?;
-        bytes = add_capture_bytes(bytes, text.len())?;
-        Ok(text)
-    };
-    let scope = Scope {
-        date: s(row, "day").into(),
-        station: s(row, "station").into(),
-        service_area_id: s(row, "service_area_id").into(),
-        provider: s(row, "provider").into(),
-        timezone: s(row, "timezone").into(),
-    };
-    let summaries: Value = serde_json::from_str(&blob("summaries")?)?;
-    let route_summaries: Value = serde_json::from_str(&blob("route_summaries")?)?;
-    // Each itinerary stays compressed as it is stored: it is text only as it is read.
-    let itineraries = listed(&summaries, &scope)
-        .into_iter()
-        .filter(|(id, _)| only.is_none_or(|only| only == id))
-        .map(|(id, transporter_id)| {
-            let (body, raw): (Vec<u8>, i64) = db.0.query_row(
-                "SELECT body,raw_bytes FROM route_raw WHERE publication_id=? AND name=?",
-                [publication, format!("itinerary:{id}").as_str()],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?;
-            let raw =
-                usize::try_from(raw).map_err(|_| Error::new("routes_capture_invalid", 502))?;
-            bytes = add_capture_bytes(bytes, raw)?;
-            Ok(ItineraryCapture {
-                detail: Detail::of_gzip(body, raw),
-                id,
-                transporter_id,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let ms = |key: &str| dispatch_core::db::millis(s(row, key)).unwrap_or(0);
-    Ok(Capture {
-        version: 1,
-        collection: Collection::Routes,
-        mode: Mode::parse(s(row, "mode")).unwrap_or_default(),
-        lists: Lists {
-            scope,
-            started_at: ms("started_at"),
-            finished_at: ms("collected_at"),
-            summaries,
-            route_summaries,
-        },
-        itineraries,
-    })
 }

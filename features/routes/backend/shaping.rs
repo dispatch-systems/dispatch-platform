@@ -1,4 +1,4 @@
-//! Capture shaping, prepared itinerary models, JSON field conversions and bounded compression.
+//! Capture shaping, prepared itinerary models and JSON field conversions.
 use super::{
     rows::{
         BreakRow, DayRow, StopRow, TaskRow, UnknownStopRow, break_rows, departed, flatten,
@@ -8,36 +8,9 @@ use super::{
     work_phones::digits,
 };
 use dispatch_core::{Error, Result, ensure};
-use dispatch_cortex::routes::{Capture, ItineraryCapture, Lists, MAX_BODY};
+use dispatch_cortex::routes::{Capture, ItineraryCapture, MAX_BODY};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use std::io::Write;
-
-/// One list response compressed before its database write.
-pub(super) struct PreparedResponse {
-    pub name: &'static str,
-    pub bytes: usize,
-    pub body: Vec<u8>,
-}
-/// A day's two lists, compressed as they are stored. One larger than a read inflates
-/// (`gunzip`) is refused here: a day's itineraries are read through both.
-pub(super) fn prepare_lists(lists: &Lists) -> Result<Vec<PreparedResponse>> {
-    [
-        ("summaries", &lists.summaries),
-        ("route_summaries", &lists.route_summaries),
-    ]
-    .into_iter()
-    .map(|(name, list)| {
-        let bytes = serde_json::to_vec(list)?;
-        ensure(bytes.len() <= MAX_BODY, "routes_source_too_large", 502)?;
-        Ok(PreparedResponse {
-            name,
-            bytes: bytes.len(),
-            body: gzip(&bytes)?,
-        })
-    })
-    .collect()
-}
 
 /// One itinerary's own rows, and its driver's record: what the day's list gives of it alone,
 /// which is all live route data keeps, or with its response.
@@ -51,8 +24,8 @@ pub struct ItineraryRows {
     pub(super) day: DayRow,
     pub(super) person: Value,
 }
-/// One itinerary of a day to store, shaped and compressed ahead of its insert: its own rows, and
-/// what only its response has.
+/// One itinerary of a day to store, shaped ahead of its insert: its own rows, and what only its
+/// response has.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreparedItinerary {
@@ -64,10 +37,6 @@ pub struct PreparedItinerary {
     pub(super) inactive: Vec<TaskRow>,
     pub(super) unknown_stops: Vec<UnknownStopRow>,
     pub(super) addresses: Vec<Value>,
-    pub(super) raw_bytes: usize,
-    /// The detail gzip-compressed.
-    #[serde(skip)]
-    pub(super) raw: Vec<u8>,
 }
 /// An identifier a row can carry: printable text of a bounded length. Amazon's task and
 /// stop ids mix letters, digits and punctuation.
@@ -112,22 +81,6 @@ pub(super) fn flag(value: &Value) -> Option<i64> {
         _ => None,
     }
 }
-pub(super) fn gzip(bytes: &[u8]) -> Result<Vec<u8>> {
-    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    encoder.write_all(bytes)?;
-    Ok(encoder.finish()?)
-}
-/// A stored response, inflated.
-pub fn gunzip(bytes: &[u8]) -> Result<Vec<u8>> {
-    use std::io::Read;
-    let mut out = Vec::new();
-    flate2::read::GzDecoder::new(bytes)
-        .take(MAX_BODY as u64 + 1)
-        .read_to_end(&mut out)?;
-    ensure(out.len() <= MAX_BODY, "routes_source_too_large", 502)?;
-    Ok(out)
-}
-
 /// What shaping an itinerary needs from the day's list: each itinerary's summary and
 /// the drivers it names.
 pub struct Shaper {
@@ -149,12 +102,12 @@ impl Shaper {
                 .unwrap_or_default(),
         }
     }
-    /// One itinerary's rows and its compressed response. Its stops and tasks, most of it, are
-    /// read straight into what shaping reads of them (`wire`), without a tree; that reading
-    /// lives only while this runs.
+    /// One itinerary's rows. Its stops and tasks, most of its response, are read straight into
+    /// what shaping reads of them (`wire`), without a tree; that reading lives only while this
+    /// runs.
     pub fn shape(&self, captured: &ItineraryCapture) -> Result<PreparedItinerary> {
         ensure(
-            captured.detail.bytes() <= MAX_BODY,
+            captured.detail.bytes <= MAX_BODY,
             "routes_source_too_large",
             502,
         )?;
@@ -182,8 +135,6 @@ impl Shaper {
             inactive,
             unknown_stops: unknown_stop_rows(&detail),
             addresses: response.addresses.as_array().cloned().unwrap_or_default(),
-            raw_bytes: captured.detail.bytes(),
-            raw: captured.detail.gzip().to_vec(),
         })
     }
     /// One itinerary's own rows as the day's list alone gives them.

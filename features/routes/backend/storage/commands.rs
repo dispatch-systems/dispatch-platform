@@ -2,9 +2,10 @@
 use super::RoutesStore;
 use crate::backend::{
     ADAPTER_VERSION, BACKFILL_DAYS, MAX_DAYS_PER_REQUEST, MAX_JOBS_PER_RUN, changed, live,
-    publishing::{Writes, planned_routes, publish_day, stage_itinerary, write_raw, write_routes},
+    publishing::{Writes, planned_routes, publish_day, stage_itinerary, write_routes},
+    responses,
     scope::{day_allowed, default_day, retention_start, routes_request, routes_today},
-    shaping::{PreparedItinerary, PreparedResponse},
+    shaping::PreparedItinerary,
     staging::Staged,
 };
 use dispatch_core::{
@@ -15,7 +16,7 @@ use dispatch_core::{
 };
 use dispatch_cortex::{
     self as cortex,
-    routes::{Collection, Lists, Mode},
+    routes::{Collection, Compressed, Lists, Mode},
 };
 use jiff::ToSpan;
 use rusqlite::params;
@@ -110,10 +111,10 @@ pub(super) fn routes_jobs(store: &Store, id: &str, mode: Mode) -> Result<Vec<(St
     Ok(jobs)
 }
 
-/// Starts a day's inactive publication for `job`, read as `mode`: the publication row, its `lists`'
-/// `responses`, prepared before its database turn, and the planned routes. `itineraries` is how
-/// many the day has. It's marked `tasks_pruned` for the release before, which reads a day without
-/// the mark from its rows (`ops/rollback-storage.md`).
+/// Starts a day's inactive publication for `job`, read as `mode`: the publication row, its `lists`
+/// as they are `stored` (`responses::lists`), compressed before this database turn, and the planned
+/// routes. `itineraries` is how many the day has. It's marked `tasks_pruned` for the release before,
+/// which reads a day without the mark from its rows (`ops/rollback-storage.md`).
 pub(in crate::backend) fn stage_prepared_routes_start(
     store: &Store,
     id: &str,
@@ -121,7 +122,7 @@ pub(in crate::backend) fn stage_prepared_routes_start(
     mode: Mode,
     lists: &Lists,
     itineraries: usize,
-    responses: &[PreparedResponse],
+    stored: &[(&str, Compressed)],
 ) -> Result<Staged> {
     let db = store.routes_db(id)?;
     let publication = dispatch_core::foundation::crypto::id("routes")?;
@@ -156,8 +157,8 @@ pub(in crate::backend) fn stage_prepared_routes_start(
             ADAPTER_VERSION
         ])?;
         write_routes(&db, Writes::Staged, &publication, day, routes)?;
-        for response in responses {
-            write_raw(&db, &publication, response.name, response.bytes, &response.body)?;
+        for (name, list) in stored {
+            responses::write(&db, &publication, name, list)?;
         }
         Ok(())
     })?;
@@ -172,12 +173,13 @@ pub(in crate::backend) fn stage_prepared_routes_start(
     })
 }
 
-/// Adds shaped itineraries to a staged publication, in order, in one short transaction.
+/// Adds shaped itineraries to a staged publication, each with its response, in order, in one short
+/// transaction.
 pub(super) fn stage_routes_itineraries(
     store: &Store,
     id: &str,
     staged: &Staged,
-    itineraries: &[PreparedItinerary],
+    itineraries: &[(PreparedItinerary, Compressed)],
 ) -> Result<()> {
     let db = store.routes_db(id)?;
     db.transaction(|| {
@@ -191,15 +193,10 @@ pub(super) fn stage_routes_itineraries(
             502,
         )?;
         let (mut stops, mut tasks) = (0, 0);
-        for itinerary in itineraries {
+        for (itinerary, response) in itineraries {
             stage_itinerary(&db, &staged.publication, &staged.day, itinerary)?;
-            write_raw(
-                &db,
-                &staged.publication,
-                &format!("itinerary:{}", itinerary.rows.id),
-                itinerary.raw_bytes,
-                &itinerary.raw,
-            )?;
+            let name = responses::itinerary_name(&itinerary.rows.id);
+            responses::write(&db, &staged.publication, &name, response)?;
             stops += itinerary.stops.len();
             tasks += itinerary.tasks.len();
         }
