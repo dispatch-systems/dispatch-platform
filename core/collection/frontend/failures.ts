@@ -11,6 +11,7 @@ const failures: Record<string, (provider: string) => string> = {
   security_answers_rejected: (p) => `${p} refused the security answers`,
   account_locked: (p) => `${p} locked the account`,
   manual_verification_required: (p) => `${p} needs verification — sign-in was challenged`,
+  captcha_required: (p) => `${p} asked for a captcha — solve it there first`,
   invalid_verification_code: () => "That code didn't work",
   verification_expired: () => 'Verification expired before it was completed',
   provider_unavailable: (p) => `${p} is unavailable right now`,
