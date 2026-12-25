@@ -5,7 +5,6 @@ GET /api/dsp/routes/days Dsp("routes.view") Read
 GET /api/dsp/routes/days/{day} Dsp("routes.view") Read
 GET /api/dsp/routes/days/{day}/itineraries/{id} Dsp("routes.view") Read
 GET /api/dsp/routes/jobs Dsp("routes.view") Read
-GET /api/dsp/routes/packages/{tracking} Dsp("routes.view") Read
 POST /api/dsp/routes/collect Dsp("routes.collect") Bookkeeping
 POST /api/dsp/routes/jobs/{id}/cancel Dsp("routes.collect") Async
 POST /api/platform/dsps/{id}/routes/reprocess PlatformOwner Write
