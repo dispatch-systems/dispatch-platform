@@ -130,6 +130,17 @@ impl Store {
         )?;
         Ok(())
     }
+    /// Ends a sign-in nobody finished under `revision`, where the connection still waits on it:
+    /// one left to its owner meanwhile goes on saying so.
+    pub fn expire_sign_in(&self, id: &str, provider: Provider, revision: i64) -> Result<()> {
+        self.collector(id, provider)?.exec(
+            "UPDATE connections SET status='error',error='verification_expired',updated_at=? \
+             WHERE provider=? AND revision=? AND enabled=1 \
+             AND status IN ('signing_in','needs_verification')",
+            params![iso(), provider.id(), revision],
+        )?;
+        Ok(())
+    }
     /// Marks a connection ready on fixture credentials, verified now, as a development
     /// seed's DSP shows it.
     pub fn connect_demo(&self, id: &str, provider: Provider, label: &str) -> Result<()> {

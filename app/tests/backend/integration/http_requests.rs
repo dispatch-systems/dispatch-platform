@@ -341,6 +341,38 @@ async fn a_connection_left_to_its_owner_is_ready_once_they_sign_in() {
     }
 }
 
+/// A sign-in nobody finished ends as one that expired, and not where the connection was left to
+/// its owner meanwhile.
+#[tokio::test]
+async fn a_sign_in_nobody_finished_expires_unless_its_connection_was_left_to_its_owner() {
+    use dispatch_cortex as cortex;
+    let server = Server::start().await;
+    let dsp = server.dsp("Northline Logistics").await;
+    let owner = server.member("owner@dispatch.test").await;
+    for (left, ends) in [(false, "verification_expired"), (true, "captcha_required")] {
+        let credentials =
+            json!({"username":"fixture@example.test","password":"require-verification"});
+        let save = Call::post("/api/dsp/connections/cortex", credentials).who(&owner);
+        let saved = server.send(save).await.body;
+        assert_eq!(saved["status"], "needs_verification", "{saved}");
+        let browsers = &server.state.browsers;
+        let revision = browsers.get_for(&dsp, cortex::PROVIDER).unwrap().revision;
+        if left {
+            server
+                .state
+                .left_to_owner(&dsp, cortex::PROVIDER, revision)
+                .await;
+        }
+        let at = dsp.clone();
+        let expired = server.state.write(Changes::Nothing, move |db| {
+            db.expire_sign_in(&at, cortex::PROVIDER, revision)
+        });
+        expired.await.unwrap();
+        let shown = Call::get("/api/dsp/connections/cortex").who(&owner);
+        assert_eq!(server.send(shown).await.body["error"], ends);
+    }
+}
+
 #[cfg(all(feature = "timecard", feature = "team"))]
 #[tokio::test]
 async fn unmatched_paths_and_methods_answer_as_they_always_have() {

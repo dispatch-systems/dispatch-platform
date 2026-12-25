@@ -416,19 +416,7 @@ impl State {
                 let _ = self
                     .write(
                         Changes::Domain(session.dsp.clone(), DataDomain::TENANT),
-                        move |db| {
-                            // Left to its owner meanwhile, it goes on saying so.
-                            if db.readable_revision(&id, provider)? != Some(revision) {
-                                return Ok(());
-                            }
-                            db.connection_state(
-                                &id,
-                                provider,
-                                revision,
-                                "error",
-                                Some("verification_expired"),
-                            )
-                        },
+                        move |db| db.expire_sign_in(&id, provider, revision),
                     )
                     .await;
             }

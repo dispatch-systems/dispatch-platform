@@ -5,11 +5,12 @@
 //! reading with a saved session waits for the next place when it needs a page, until it closes,
 //! and one that lost its authority as a page was needed starts no browser. A job its owner
 //! verified collects again beside no more than the server collects at once. A session that closed
-//! stays closed, whatever its driver answers then, and takes no browser's place again. A connection
-//! left to its owner as a sign-in was under way stays theirs, however that ends.
+//! stays closed, whatever its driver answers then, and takes no browser's place again.
 use super::{session::Status, *};
 use crate::{
+    accounts::{SessionLifetime, SignIn},
     collection::{jobs::JOBS_AT_ONCE, metrics::SavedSession, readers::turn::Turn},
+    foundation::config::Site,
     testing,
 };
 use futures_util::FutureExt;
@@ -18,6 +19,8 @@ use std::{sync::atomic::AtomicBool, task::Poll};
 use tokio::sync::watch;
 
 const READER: &str = "probe.routes";
+/// Named as the feature every DSP has here, so its owner may sign it in there.
+pub(super) const PROVIDER: Provider = Provider::new("stand_in");
 
 /// A reader's browser for `dsp`, registered as `Reading::browser` registers one.
 fn opened(state: &State, dsp: &str) -> Arc<Session> {
@@ -31,12 +34,11 @@ pub(super) fn registered(
     reader: Option<&'static str>,
     browserless: bool,
 ) -> Arc<Session> {
-    let provider = Provider::new("probe_site");
     let (cancel, _) = watch::channel(false);
     let session = Arc::new(Session {
         id: format!("run_{dsp}"),
         dsp: dsp.into(),
-        provider,
+        provider: PROVIDER,
         revision: 1,
         timezone: "America/Chicago".into(),
         run: state
@@ -62,11 +64,26 @@ pub(super) fn registered(
         credential_lease: Mutex::new(Some(tempfile::tempfile().unwrap())),
     });
     let mut sessions = state.browsers.sessions.lock().unwrap();
-    sessions.insert(provider.key(dsp), session.clone());
+    sessions.insert(PROVIDER.key(dsp), session.clone());
     session
 }
 fn leased(session: &Session) -> bool {
     session.credential_lease.lock().unwrap().is_some()
+}
+/// The owner of the DSP `testing::bootstrapped` makes, signed in.
+async fn owner(state: &Arc<State>, dsp: &str) -> ProviderAuthority {
+    let sign_in = SignIn {
+        email: "owner@example.test".into(),
+        password: "test-password-long".into(),
+        ..Default::default()
+    };
+    let signed = state.login(sign_in, SessionLifetime::Standard, Site::Admin);
+    let (session, dsp) = (signed.await.unwrap().session, dsp.to_owned());
+    let context = state.read(move |db| {
+        let owner = db.authenticate(&session, &Site::Admin)?;
+        db.context(&owner, &dsp, "connections.manage")
+    });
+    ProviderAuthority::Member(Box::new(context.await.unwrap()))
 }
 
 #[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]
@@ -185,12 +202,9 @@ async fn a_browser_waiting_on_a_person_or_closed_leaves_its_place_to_another() {
     *session.worker.lock().await = Some(Box::new(AsksForACode));
     let whole = state.config.browser_capacity;
     assert_eq!(state.browsers.places(), whole - 1);
-    let member = ProviderAuthority::Reader {
-        reader: READER,
-        feature: "stand_in",
-    };
+    let owner = owner(&state, &dsp).await;
     let ask = async |command: Command| {
-        let asked = session.request_guarded(command, 5, &state, &member);
+        let asked = session.request_guarded(command, 5, &state, &owner);
         asked.await.unwrap()
     };
     ask(Command::Start {
@@ -234,15 +248,12 @@ async fn an_answer_that_comes_as_its_session_closes_leaves_it_closed() {
     let state = State::new(store.config.clone()).unwrap();
     let session = registered(&state, &dsp, None, true);
     *session.worker.lock().await = Some(Box::new(ClosesAsItAnswers(Arc::downgrade(&session))));
-    let reader = ProviderAuthority::Reader {
-        reader: READER,
-        feature: "stand_in",
-    };
+    let owner = owner(&state, &dsp).await;
     let start = Command::Start {
         credentials: Value::Null,
         owner_retry: false,
     };
-    let answered = session.request_guarded(start, 5, &state, &reader).await;
+    let answered = session.request_guarded(start, 5, &state, &owner).await;
     let refused = answered.err().map(|error| error.code);
     assert_eq!(refused.as_deref(), Some("verification_expired"));
     assert!(session.closed());
@@ -329,33 +340,6 @@ async fn a_verified_job_that_closes_as_it_resumes_holds_no_browsers_place() {
     session.close().await;
     drop(verified.await);
     assert_eq!(state.browsers.places(), state.config.browser_capacity);
-}
-
-#[tokio::test]
-async fn a_sign_in_under_way_lifts_nothing_from_a_connection_left_to_its_owner() {
-    testing::install(&[], &[]);
-    let (_root, store, dsp) = testing::bootstrapped();
-    let state = State::new(store.config.clone()).unwrap();
-    let session = registered(&state, &dsp, None, true);
-    testing::ready_connection(&store, &dsp, session.provider).unwrap();
-    // A live read is asked for a person meanwhile.
-    state.left_to_owner(&dsp, session.provider, 1).await;
-    let connection = || json!(store.connection_for(&dsp, session.provider).unwrap());
-    let left = connection();
-    assert_eq!(left["error"], "captcha_required");
-    // The sign-in ends well.
-    let job = ProviderAuthority::Reader {
-        reader: READER,
-        feature: "stand_in",
-    };
-    let ended = state.browser_result(&session, &Ok(Event::Ready), &job);
-    assert_eq!(ended.await.unwrap_err().code, "captcha_required");
-    assert_eq!(connection(), left);
-    // It never ends, and is swept away.
-    session.close().await;
-    state.expire_browsers().await;
-    assert_eq!(state.browsers.active(), 0);
-    assert_eq!(connection(), left);
 }
 
 /// A driver reading with a saved session whose collection needs a page.
