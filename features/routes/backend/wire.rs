@@ -6,7 +6,7 @@
 use super::rows::{StopFields, TaskFields};
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value, json};
-use std::{borrow::Cow, collections::BTreeSet, fmt};
+use std::{borrow::Cow, fmt};
 
 /// An itinerary's response, as shaping reads it.
 pub(super) fn read(text: &str) -> serde_json::Result<Itinerary> {
@@ -248,37 +248,17 @@ fn rest_of_detail<'de, A: MapAccess<'de>>(
     Ok(())
 }
 wire!(
-    /// What shaping reads of a stop: its fields, its tasks, and the flags set on it.
+    /// What shaping reads of a stop, with its tasks.
     Stop {
         "stopId" => stop_id: Scalar,
         "sequenceNumber" => sequence_number: Scalar,
         "addressId" => address_id: Scalar,
         "itineraryStopType" => itinerary_stop_type: Scalar,
-        "routeCode" => route_code: Scalar,
         "plannedStartTime" => planned_start_time: Scalar,
         "plannedEndTime" => planned_end_time: Scalar,
-        "expectedStartTime" => expected_start_time: Scalar,
-        "actualStartTime" => actual_start_time: Scalar,
         "tasks" => tasks: List<Task>,
     }
-    else flag_of_stop => { flags: BTreeSet<String>, }
 );
-/// A stop's flag, named for one or by `is`, kept while it's set: one set again later as
-/// unset is unset, as the tree holds it.
-fn flag_of_stop<'de, A: MapAccess<'de>>(
-    stop: &mut Stop,
-    key: Cow<'de, str>,
-    map: &mut A,
-) -> Result<(), A::Error> {
-    if !(key.ends_with("Flag") || key.starts_with("is")) {
-        map.next_value::<IgnoredAny>()?;
-    } else if map.next_value::<Value>()? == Value::Bool(true) {
-        stop.flags.insert(key.into_owned());
-    } else {
-        stop.flags.remove(key.as_ref());
-    }
-    Ok(())
-}
 wire!(
     /// What shaping reads of a task.
     Task {
@@ -341,20 +321,14 @@ impl StopFields for Stop {
             "sequenceNumber" => &self.sequence_number,
             "addressId" => &self.address_id,
             "itineraryStopType" => &self.itinerary_stop_type,
-            "routeCode" => &self.route_code,
             "plannedStartTime" => &self.planned_start_time,
             "plannedEndTime" => &self.planned_end_time,
-            "expectedStartTime" => &self.expected_start_time,
-            "actualStartTime" => &self.actual_start_time,
             _ => unread(key),
         };
         &field.0
     }
     fn tasks(&self) -> impl Iterator<Item = &Task> {
         self.tasks.0.iter()
-    }
-    fn flags(&self) -> Value {
-        json!(self.flags)
     }
 }
 impl TaskFields for Task {

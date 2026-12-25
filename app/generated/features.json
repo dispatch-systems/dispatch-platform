@@ -1133,6 +1133,10 @@
         {
           "id": 13,
           "name": "old_days"
+        },
+        {
+          "id": 14,
+          "name": "removed"
         }
       ],
       "routelive": [
@@ -1147,6 +1151,10 @@
         {
           "id": 3,
           "name": "drop_work_phones"
+        },
+        {
+          "id": 4,
+          "name": "removed"
         }
       ]
     },
@@ -1191,7 +1199,6 @@
         "GET /api/dsp/routes/days",
         "GET /api/dsp/routes/days/{day}",
         "GET /api/dsp/routes/days/{day}/itineraries/{id}",
-        "GET /api/dsp/routes/packages/{tracking}",
         "POST /api/dsp/routes/collect",
         "GET /api/dsp/routes/jobs",
         "POST /api/dsp/routes/jobs/{id}/cancel",

@@ -10,9 +10,7 @@ use super::{
     shaping::{PreparedItinerary, gunzip},
     staging::Staged,
 };
-use crate::api::types::{
-    RouteDayView, RouteDays, RouteItineraryDetail, RoutePackage, RouteReprocess,
-};
+use crate::api::types::{RouteDayView, RouteDays, RouteItineraryDetail, RouteReprocess};
 use dispatch_core::{
     Error, Result,
     accounts::Asker,
@@ -83,23 +81,46 @@ pub(crate) fn add_old_days(db: &Db) -> Result<()> {
     db.0.execute_batch(include_str!("../migrations/routedata/0013_old_days.sql"))?;
     Ok(())
 }
+/// Migration 14: each driver's day keeps how many packages were taken off its route, counted here
+/// from the rows of the days saved. With it, the views and an index no read uses dropped.
+pub(crate) fn add_removed(db: &Db) -> Result<()> {
+    add_column(db, "driver_days", "removed", "INTEGER")?;
+    db.0.execute_batch(include_str!("../migrations/routedata/0014_removed.sql"))?;
+    Ok(())
+}
 /// Live route data's migration 2: each itinerary keeps its work phone, as in historical route
 /// data; a day's one read needs no index to find it by.
 pub(crate) fn add_live_work_phone(db: &Db) -> Result<()> {
     add_column(db, "itineraries", "work_phone", "TEXT")
 }
+/// Live route data's migration 4: each driver's day has historical route data's `removed`.
+pub(crate) fn add_live_removed(db: &Db) -> Result<()> {
+    add_column(db, "driver_days", "removed", "INTEGER")
+}
 /// The tables route data reads: missing once initialized, they fail closed, rather than
 /// recreating lost data.
-const READ_TABLES: [&str; 9] = [
+const READ_TABLES: [&str; 7] = [
     "route_publications",
     "routes",
     "itineraries",
-    "stops",
     "tasks",
-    "addresses",
     "drivers",
     "driver_days",
     "route_raw",
+];
+/// The tables of a publication's rows, all but its responses (`route_raw`). A release before wrote
+/// `stops`, `package_days` and `staged_addresses`, whose rows go as their day is swept or rebuilt.
+pub(super) const ROW_TABLES: [&str; 10] = [
+    "package_days",
+    "tasks",
+    "stops",
+    "breaks",
+    "unknown_stops",
+    "staged_addresses",
+    "staged_drivers",
+    "driver_days",
+    "itineraries",
+    "routes",
 ];
 fn verify(db: &Db) -> Result<()> {
     ensure(
@@ -158,7 +179,6 @@ pub trait RoutesStore {
         day: &str,
         itinerary_id: &str,
     ) -> Result<Option<RouteItineraryDetail>>;
-    fn route_package(&self, id: &str, tracking: &str) -> Result<RoutePackage>;
 }
 impl RoutesStore for Store {
     fn routes_db(&self, id: &str) -> Result<DspLease<'_>> {
@@ -217,9 +237,6 @@ impl RoutesStore for Store {
         itinerary_id: &str,
     ) -> Result<Option<RouteItineraryDetail>> {
         reads::route_itinerary(self, id, day, itinerary_id)
-    }
-    fn route_package(&self, id: &str, tracking: &str) -> Result<RoutePackage> {
-        reads::route_package(self, id, tracking)
     }
 }
 

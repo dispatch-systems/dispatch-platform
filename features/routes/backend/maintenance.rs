@@ -1,7 +1,7 @@
 //! Routes' upkeep: retiring route data past each DSP's retention window, deleting what no
 //! reader sees any more, telling of the days whose route data changed that nothing told of, and
 //! extracting the work phones of saved days kept before Routes kept them.
-use super::{COLLECTION, RoutesStore, scope::retention_start};
+use super::{COLLECTION, RoutesStore, scope::retention_start, storage::ROW_TABLES};
 use dispatch_core::{
     Error, Result, State,
     db::Store,
@@ -148,19 +148,7 @@ pub(crate) fn sweep_routes_step(
     };
     *selected = Some(publication.clone());
     let remaining = db.transaction(|| {
-        for table in [
-            "package_days",
-            "tasks",
-            "stops",
-            "route_raw",
-            "breaks",
-            "unknown_stops",
-            "staged_addresses",
-            "staged_drivers",
-            "driver_days",
-            "itineraries",
-            "routes",
-        ] {
+        for table in ROW_TABLES.iter().chain(&["route_raw"]) {
             let removed = db.exec(
                 &format!(
                     "DELETE FROM {table} WHERE rowid IN \

@@ -26,7 +26,6 @@ pub fn routes() -> Vec<Route> {
             VIEW,
             itinerary,
         ),
-        read("/api/dsp/routes/packages/{tracking}", VIEW, package),
         // Queuing a collection writes only its job and its log entry, which no cached read
         // uses: the caches stay as they are.
         write("/api/dsp/routes/collect", COLLECT, collect).bookkeeping(),
@@ -81,12 +80,6 @@ fn itinerary(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
         .route_itinerary(c.dsp_id(), day, id)?
         .ok_or_else(|| Error::new("not_found", 404))?;
     Reply::of(&view)
-}
-
-fn package(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
-    let tracking = input.param("tracking");
-    ensure(token(tracking, 64), "invalid_input", 400)?;
-    Reply::of(&db.route_package(c.dsp_id(), tracking)?)
 }
 
 fn days(db: &Store, c: &Member, _: &Input) -> Result<Reply> {

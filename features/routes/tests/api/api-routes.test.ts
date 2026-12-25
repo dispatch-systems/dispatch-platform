@@ -82,7 +82,7 @@ test('a day of routes is collected on request, stored in normalized rows and lis
   assert.equal(day.itineraries[0].delivered, 2);
   assert.equal(day.itineraries[1].notDelivered, 1);
   assert.equal((await owner.get('/api/dsp/routes/days/2026-09-24')).status, 404);
-  // One itinerary in full, and a package's history.
+  // One itinerary in full.
   const detail = (await owner.get('/api/dsp/routes/days/2026-09-25/itineraries/itinerary-2')).value;
   assert.equal(detail.itinerary.driverName, 'Second Driver');
   assert.equal(detail.stops.length, 2);
@@ -101,12 +101,6 @@ test('a day of routes is collected on request, stored in normalized rows and lis
     (await owner.get('/api/dsp/routes/days/2026-09-25/itineraries/missing')).status,
     404,
   );
-  const pkg = (await owner.get('/api/dsp/routes/packages/TBA000000000002')).value;
-  assert.equal(pkg.trackingId, 'TBA000000000002');
-  assert.equal(pkg.events.length, 4);
-  assert.ok(pkg.events.every((e: any) => e.day === '2026-09-25'));
-  assert.ok(pkg.events.some((e: any) => e.address?.city === 'Fixture'));
-  assert.equal((await owner.get('/api/dsp/routes/packages/not%20valid')).status, 400);
   // The platform owner rebuilds the rows from the stored responses.
   const reprocessed = await owner.post(`/api/platform/dsps/${dsp.id}/routes/reprocess`, {
     day: '2026-09-25',
@@ -126,29 +120,17 @@ test('a day of routes is collected on request, stored in normalized rows and lis
       .prepare('SELECT provider,source FROM storage_identity')
       .all()
       .map((r) => ({ ...r })),
-    // A delivered task has no row: its package is named for the itinerary instead.
+    // Of the packages on a route, only those left undelivered have a row.
     tasks: db
       .prepare(
         "SELECT tracking_id,task_state FROM tasks WHERE itinerary_id='itinerary-2' AND task_type='DROP_OFF' AND active=1 ORDER BY task_id",
       )
       .all()
       .map((r) => ({ ...r })),
-    named: db
-      .prepare(
-        "SELECT tracking_id FROM package_days WHERE itinerary_id='itinerary-2' ORDER BY tracking_id",
-      )
-      .all()
-      .map((r) => ({ ...r })),
-    addresses: db.prepare('SELECT count(*) n FROM addresses').get() as { n: number },
     raw: db.prepare('SELECT count(*) n FROM route_raw').get() as { n: number },
   }));
   assert.deepEqual(stored.identity, [{ provider: 'cortex', source: 'routedata-v1' }]);
   assert.deepEqual(stored.tasks, [{ tracking_id: 'TBA000000000002', task_state: 'UNDELIVERABLE' }]);
-  assert.deepEqual(stored.named, [
-    { tracking_id: 'TBA000000000001' },
-    { tracking_id: 'TBA000000000002' },
-  ]);
-  assert.equal(stored.addresses.n, 2);
   assert.equal(stored.raw.n, 4);
   // Several days queue one job each.
   const range = await owner.post('/api/dsp/routes/collect', {

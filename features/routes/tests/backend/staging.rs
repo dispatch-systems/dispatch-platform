@@ -35,8 +35,8 @@ async fn a_day_staged_in_batches_is_staged_whole_and_stops_once_its_work_is_not_
         )
     };
 
-    // Every itinerary is staged with its response, and the publication counts every stop its
-    // rows hold and every task its drivers' days count: a delivered task has no row.
+    // Every itinerary is staged with its response, and the publication counts every stop and task
+    // its drivers' days do.
     let whole = stage_capture(
         &state,
         &dsp,
@@ -57,7 +57,7 @@ async fn a_day_staged_in_batches_is_staged_whole_and_stops_once_its_work_is_not_
         ),
         (
             listed,
-            count("SELECT count(*) FROM stops WHERE publication_id=?"),
+            count("SELECT sum(stops_total) FROM driver_days WHERE publication_id=?"),
             count("SELECT sum(tasks_total) FROM driver_days WHERE publication_id=?"),
         )
     );

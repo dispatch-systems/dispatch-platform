@@ -5,8 +5,7 @@ mod backend;
 /// What its API answers with, which the app writes to TypeScript.
 pub use api::types::{
     RouteAddress, RouteBreak, RouteDayView, RouteDays, RouteItinerary, RouteItineraryDetail,
-    RoutePackage, RoutePackageEvent, RoutePublication, RouteReprocess, RouteStop, RouteTask,
-    RouteUnknownStop,
+    RoutePublication, RouteReprocess, RouteStop, RouteTask, RouteUnknownStop,
 };
 /// What the app uses: its storage and its database, and how it shapes a day's capture, which
 /// the app's Cortex route probe measures.
@@ -172,6 +171,11 @@ pub const FEATURE: Feature = Feature {
                     name: "old_days",
                     apply: Code(backend::add_old_days),
                 },
+                Migration {
+                    id: 14,
+                    name: "removed",
+                    apply: Code(backend::add_removed),
+                },
             ],
         },
         Migrations {
@@ -193,6 +197,11 @@ pub const FEATURE: Feature = Feature {
                     apply: Sql(include_str!(
                         "migrations/routelive/0003_drop_work_phones.sql"
                     )),
+                },
+                Migration {
+                    id: 4,
+                    name: "removed",
+                    apply: Code(backend::add_live_removed),
                 },
             ],
         },
@@ -239,8 +248,6 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         RouteDays,
         RouteItinerary,
         RouteItineraryDetail,
-        RoutePackage,
-        RoutePackageEvent,
         RoutePublication,
         RouteReprocess,
         RouteStop,

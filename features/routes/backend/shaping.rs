@@ -168,8 +168,12 @@ impl Shaper {
             &detail["stopProgress"],
             &captured.transporter_id,
         );
-        let inactive = inactive_rows(read.inactive.0.iter());
+        let inactive = inactive_rows(read.inactive.0.iter(), &tasks);
         drop((read.stops, read.inactive));
+        let day = DayRow {
+            removed: inactive.len() as i64,
+            ..day
+        };
         let (id, driver) = (&captured.id, &captured.transporter_id);
         Ok(PreparedItinerary {
             rows: self.rows(id, driver, &detail, &response.transporters, day),

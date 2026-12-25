@@ -72,15 +72,15 @@ async fn retained_sweep_selection_rechecks_running_jobs_and_publication_activity
     let remaining = || {
         db.routes_db(dsp)
             .unwrap()
-            .count("SELECT count(*) FROM stops", [])
+            .count("SELECT count(*) FROM breaks", [])
             .unwrap()
     };
-    let stops = remaining();
-    assert!(stops > 0);
+    let held = remaining();
+    assert!(held > 0);
     // An intervening job transition must protect even the retained candidate.
     testing::set_job_status(&db, job, "queued").unwrap();
     assert!(!sweep_routes_step(&db, dsp, &mut selected).unwrap());
-    assert_eq!(remaining(), stops);
+    assert_eq!(remaining(), held);
     assert!(selected.is_none());
     testing::set_job_status(&db, job, "failed").unwrap();
     selected = Some(staged.publication.clone());
@@ -92,7 +92,7 @@ async fn retained_sweep_selection_rechecks_running_jobs_and_publication_activity
         )
         .unwrap();
     assert!(!sweep_routes_step(&db, dsp, &mut selected).unwrap());
-    assert_eq!(remaining(), stops);
+    assert_eq!(remaining(), held);
     assert!(selected.is_none());
     db.routes_db(dsp)
         .unwrap()
@@ -240,9 +240,9 @@ fn the_fixture_is_a_valid_day_whose_rows_add_up() {
     let (stops, tasks, day) = (&shaped.stops, &shaped.tasks, &shaped.rows.day);
     assert_eq!((stops.len(), tasks.len()), (2, 4));
     assert_eq!((day.delivered, day.picked_up, day.not_delivered), (1, 2, 1));
+    assert_eq!((shaped.inactive.len(), day.removed), (1, 1));
     assert_eq!((day.stops_total, day.stops_completed), (2, 2));
     assert_eq!(tasks[0].tracking_id.as_deref(), Some("TBA000000000001"));
-    assert_eq!(stops[0].flags, json!(["dispatchStopFlag"]));
     assert!(day.first_stop_at.unwrap() <= day.last_stop_at.unwrap());
     let inflated = gunzip(&gzip(b"{\"a\":1}").unwrap()).unwrap();
     assert_eq!(inflated, b"{\"a\":1}");

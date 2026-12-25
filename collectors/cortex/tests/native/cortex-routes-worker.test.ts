@@ -59,6 +59,14 @@ test(
         ['Second Driver', 1, 1],
       ],
     );
+    // Each itinerary reads as its own response sent it: its driver's package, picked up and
+    // delivered.
+    const packages = async (itinerary: string) => {
+      const read = await owner.get(`/api/dsp/routes/days/${day}/itineraries/${itinerary}`);
+      return read.value.stops.flatMap((s: any) => s.tasks.map((task: any) => task.trackingId));
+    };
+    assert.deepEqual(await packages('itinerary-1'), ['TBA000000000001', 'TBA000000000001']);
+    assert.deepEqual(await packages('itinerary-2'), ['TBA000000000002', 'TBA000000000002']);
     // Every data request was signed for its own address, for this day and area. Lists
     // were the pages' own as discovery and the list loaded them; the first itinerary was
     // downloaded once, with nothing of the page's but the signature; the second
@@ -94,26 +102,14 @@ test(
       pages.filter((p) => p === '/operations/execution/dv/routes').length <= 1,
       JSON.stringify(pages),
     );
-    const stored = f.database(`dsps/${dsp.id}/data/routedata/routedata.sqlite`, (db) => ({
-      publication: db
+    const published = f.database(`dsps/${dsp.id}/data/routedata/routedata.sqlite`, (db) =>
+      db
         .prepare('SELECT job_id,provider,service_area_id,active FROM route_publications')
         .all()
         .map((r) => ({ ...r })),
-      // A delivered task has no row: its package is named for its driver's itinerary.
-      delivered: db
-        .prepare(
-          'SELECT p.tracking_id,d.delivered,d.transporter_id FROM package_days p JOIN driver_days d ' +
-            'ON d.publication_id=p.publication_id AND d.itinerary_id=p.itinerary_id ORDER BY d.transporter_id',
-        )
-        .all()
-        .map((r) => ({ ...r })),
-    }));
-    assert.deepEqual(stored.publication, [
+    );
+    assert.deepEqual(published, [
       { job_id: job.id, provider: company, service_area_id: area, active: 1 },
-    ]);
-    assert.deepEqual(stored.delivered, [
-      { tracking_id: 'TBA000000000001', delivered: 1, transporter_id: 'driver-1' },
-      { tracking_id: 'TBA000000000002', delivered: 1, transporter_id: 'driver-2' },
     ]);
 
     // A day read with the page's key that fails the collection's checks is read as before, in a

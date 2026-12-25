@@ -112,7 +112,8 @@ pub(super) fn routes_jobs(store: &Store, id: &str, mode: Mode) -> Result<Vec<(St
 
 /// Starts a day's inactive publication for `job`, read as `mode`: the publication row, its `lists`'
 /// `responses`, prepared before its database turn, and the planned routes. `itineraries` is how
-/// many the day has.
+/// many the day has. It's marked `tasks_pruned` for the release before, which reads a day without
+/// the mark from its rows (`ops/rollback-storage.md`).
 pub(in crate::backend) fn stage_prepared_routes_start(
     store: &Store,
     id: &str,

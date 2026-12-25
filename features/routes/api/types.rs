@@ -152,29 +152,6 @@ pub struct RouteItineraryDetail {
     pub unknown_stops: Vec<RouteUnknownStop>,
     pub inactive_tasks: Vec<RouteTask>,
 }
-/// One thing that happened to a package: on which day, by whom, where.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(export_to = "features/routes/api/generated/"))]
-#[serde(rename_all = "camelCase")]
-pub struct RoutePackageEvent {
-    pub day: String,
-    pub transporter_id: String,
-    pub driver_name: Option<String>,
-    pub route_code: Option<String>,
-    pub itinerary_id: String,
-    pub task: RouteTask,
-    pub address: Option<RouteAddress>,
-}
-/// A package's history across the days stored, newest first.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts", ts(export_to = "features/routes/api/generated/"))]
-#[serde(rename_all = "camelCase")]
-pub struct RoutePackage {
-    pub tracking_id: String,
-    pub events: Vec<RoutePackageEvent>,
-}
 /// What a reprocess rebuilt: each publication with its counts as they now stand.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

@@ -228,7 +228,8 @@
       [10, "itinerary_work_phone", "code"],
       [11, "drop_work_phones", "cd651d6b1c0ee073"],
       [12, "days_untold", "a6a4e6203e9c7879"],
-      [13, "old_days", "code"]
+      [13, "old_days", "code"],
+      [14, "removed", "code"]
     ]
   },
   {
@@ -238,7 +239,8 @@
     "migrations": [
       [1, "baseline", "22c1a8563eb030a9"],
       [2, "itinerary_work_phone", "code"],
-      [3, "drop_work_phones", "168806212d75a8dc"]
+      [3, "drop_work_phones", "168806212d75a8dc"],
+      [4, "removed", "code"]
     ]
   },
   {

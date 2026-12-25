@@ -1,20 +1,22 @@
-//! Dashboard and package queries with their row-to-API adapters.
+//! Dashboard queries with their row-to-API adapters.
 use super::{RoutesStore, stored_itinerary};
-use crate::backend::shaping::Shaper;
 use crate::{
     api::types::{
         RouteAddress, RouteBreak, RouteDayView, RouteDays, RouteItinerary, RouteItineraryDetail,
-        RoutePackage, RoutePackageEvent, RoutePublication, RouteStop, RouteTask, RouteUnknownStop,
+        RoutePublication, RouteStop, RouteTask, RouteUnknownStop,
     },
-    backend::scope::{default_day, routes_today},
+    backend::{
+        rows::TaskRow,
+        scope::{default_day, routes_today},
+        shaping::{PreparedItinerary, Shaper, number, text},
+    },
 };
 use dispatch_core::{
-    Result,
+    Error, Result,
     db::{Db, Store, s},
 };
 use dispatch_cortex::routes::Mode;
-use rusqlite::params;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::HashMap;
 
 /// Every day with a publication at the DSP's station, newest first.
@@ -65,8 +67,9 @@ pub(super) fn route_day(store: &Store, id: &str, day: &str) -> Result<Option<Rou
     }))
 }
 
-/// One driver's itinerary for a day: its stops with their tasks and locations, its
-/// breaks, its unknown stops and the tasks removed from it.
+/// One driver's itinerary for a day: its breaks and unknown stops as the day's rows hold them, and
+/// its stops with their tasks and locations, and the tasks removed from it, as its stored response
+/// does.
 pub(super) fn route_itinerary(
     store: &Store,
     id: &str,
@@ -94,54 +97,7 @@ pub(super) fn route_itinerary(
     else {
         return Ok(None);
     };
-    // A day stored without its delivered and picked-up task rows has every task in its
-    // itinerary's stored response. One an earlier release stored with every row reads them.
-    let pruned = db.count(
-        "SELECT tasks_pruned FROM route_publications WHERE id=?",
-        [&publication_id],
-    )? == 1;
-    let tasks = if pruned {
-        stored_tasks(&db, &publication_id, itinerary_id)?
-    } else {
-        db.all(
-            "SELECT t.*,a.address1,a.city,a.state,a.postal_code,a.latitude address_latitude,a.longitude address_longitude \
-             FROM tasks t LEFT JOIN addresses a ON a.address_id=t.address_id \
-             WHERE t.publication_id=? AND t.itinerary_id=? ORDER BY t.executed_at,t.task_id",
-            [&publication_id, itinerary_id],
-        )?
-    };
-    // Preserve the query's task ordering while indexing each active task once.
-    let mut by_stop: HashMap<&str, Vec<&Value>> = HashMap::new();
-    for task in &tasks {
-        if task["active"] != 0
-            && let Some(stop) = task["stop_id"].as_str()
-        {
-            by_stop.entry(stop).or_default().push(task);
-        }
-    }
-    let stops = db
-        .all(
-            "SELECT s.*,a.address1,a.city,a.state,a.postal_code,a.latitude,a.longitude \
-             FROM stops s LEFT JOIN addresses a ON a.address_id=s.address_id \
-             WHERE s.publication_id=? AND s.itinerary_id=? ORDER BY s.sequence,s.stop_id",
-            [&publication_id, itinerary_id],
-        )?
-        .iter()
-        .map(|stop| RouteStop {
-            stop_id: s(stop, "stop_id").into(),
-            sequence: stop["sequence"].as_i64(),
-            stop_type: stop["stop_type"].as_str().map(str::to_owned),
-            planned_start_at: stop["planned_start_at"].as_i64(),
-            planned_end_at: stop["planned_end_at"].as_i64(),
-            address: address_from(stop, "latitude", "longitude"),
-            tasks: by_stop
-                .remove(s(stop, "stop_id"))
-                .unwrap_or_default()
-                .into_iter()
-                .map(task_from)
-                .collect(),
-        })
-        .collect();
+    let read = stored(&db, &publication_id, itinerary_id)?;
     let breaks = db
         .all(
             "SELECT * FROM breaks WHERE publication_id=? AND itinerary_id=? ORDER BY planned,ordinal",
@@ -177,93 +133,56 @@ pub(super) fn route_itinerary(
     Ok(Some(RouteItineraryDetail {
         publication: publication(&row),
         itinerary,
-        stops,
+        stops: stops_from(&read),
         breaks,
         unknown_stops,
-        inactive_tasks: tasks
-            .iter()
-            .filter(|t| t["active"] == 0)
-            .map(task_from)
+        inactive_tasks: in_order(&read.inactive)
+            .map(|task| task_from(task, false))
             .collect(),
     }))
 }
 
-/// Everything that happened to a package across the days stored, newest first.
-pub(super) fn route_package(store: &Store, id: &str, tracking: &str) -> Result<RoutePackage> {
-    let db = store.routes_db(id)?;
-    let mut rows = db.all(
-        "SELECT t.*,i.driver_name,i.route_code,a.address1,a.city,a.state,a.postal_code,\
-         a.latitude address_latitude,a.longitude address_longitude \
-         FROM tasks t JOIN route_publications p ON p.id=t.publication_id AND p.active=1 \
-         LEFT JOIN itineraries i ON i.publication_id=t.publication_id AND i.itinerary_id=t.itinerary_id \
-         LEFT JOIN addresses a ON a.address_id=t.address_id \
-         WHERE t.tracking_id=? ORDER BY t.day DESC,t.executed_at,t.task_id LIMIT ?",
-        params![tracking, MOST_EVENTS],
-    )?;
-    // On a day stored without its delivered and picked-up task rows, the rows it has are
-    // read above, and the rest of the package is in the responses of the itineraries that
-    // day's lookup names for it: each task once, whichever way it was read.
-    let old = db.all(
-        "SELECT d.publication_id,d.itinerary_id,p.day,i.driver_name,i.route_code FROM package_days d \
-         JOIN route_publications p ON p.id=d.publication_id AND p.active=1 AND p.tasks_pruned=1 \
-         LEFT JOIN itineraries i ON i.publication_id=d.publication_id AND i.itinerary_id=d.itinerary_id \
-         WHERE d.tracking_id=? ORDER BY p.day DESC",
-        [tracking],
-    )?;
-    let task_of = |task: &Value| {
-        (
-            s(task, "publication_id").to_owned(),
-            s(task, "itinerary_id").to_owned(),
-            s(task, "task_id").to_owned(),
-        )
-    };
-    let mut read: std::collections::HashSet<_> = rows.iter().map(task_of).collect();
-    // Newest day first, until the answer's five hundred events are found, and then to the
-    // end of the day that found them: within a day events are ordered by when they happened,
-    // across its itineraries, so the last of the answer may be on any of them.
-    let mut found = 0;
-    let mut last_day = None;
-    for held in &old {
-        let day = s(held, "day");
-        if found >= MOST_EVENTS && last_day != Some(day) {
-            break;
-        }
-        last_day = Some(day);
-        for mut task in stored_tasks(&db, s(held, "publication_id"), s(held, "itinerary_id"))? {
-            if task["tracking_id"] == tracking && read.insert(task_of(&task)) {
-                task["driver_name"] = held["driver_name"].clone();
-                task["route_code"] = held["route_code"].clone();
-                rows.push(task);
-                found += 1;
-            }
-        }
+/// An itinerary of a publication shaped from its stored response, through the day's lists: no other
+/// driver's is read.
+fn stored(db: &Db, publication: &str, itinerary: &str) -> Result<PreparedItinerary> {
+    let row = db
+        .one("SELECT * FROM route_publications WHERE id=?", [publication])?
+        .ok_or_else(|| Error::new("not_found", 404))?;
+    let capture = stored_itinerary(db, &row, itinerary)?;
+    let captured =
+        (capture.itineraries.first()).ok_or_else(|| Error::new("routes_capture_invalid", 502))?;
+    Shaper::new(&capture.lists.summaries).shape(captured)
+}
+/// `tasks` in the order they were executed, those without a time first.
+fn in_order(tasks: &[TaskRow]) -> impl Iterator<Item = &TaskRow> {
+    let mut tasks: Vec<_> = tasks.iter().collect();
+    tasks.sort_by_key(|task| (task.executed_at, &task.id));
+    tasks.into_iter()
+}
+/// An itinerary's stops in their sequence, each with its active tasks and where it is.
+fn stops_from(read: &PreparedItinerary) -> Vec<RouteStop> {
+    let mut tasks: HashMap<&str, Vec<RouteTask>> = HashMap::new();
+    for task in in_order(&read.tasks) {
+        let of_stop = tasks.entry(&task.stop_id).or_default();
+        of_stop.push(task_from(task, true));
     }
-    if !old.is_empty() {
-        // As the rows are ordered: newest day first, then by when it happened.
-        rows.sort_by(|a, b| {
-            (s(b, "day").cmp(s(a, "day"))).then_with(|| {
-                (a["executed_at"].as_i64(), s(a, "task_id"))
-                    .cmp(&(b["executed_at"].as_i64(), s(b, "task_id")))
-            })
-        });
-        rows.truncate(MOST_EVENTS as usize);
-    }
-    let events = rows
-        .iter()
-        .map(|t| RoutePackageEvent {
-            day: s(t, "day").into(),
-            transporter_id: s(t, "transporter_id").into(),
-            driver_name: t["driver_name"].as_str().map(str::to_owned),
-            route_code: t["route_code"].as_str().map(str::to_owned),
-            itinerary_id: s(t, "itinerary_id").into(),
-            task: task_from(t),
-            address: address_from(t, "address_latitude", "address_longitude"),
-        })
+    let addresses: HashMap<_, _> = (read.addresses.iter())
+        .filter_map(|address| Some((text(&address["addressId"])?, address)))
         .collect();
-    Ok(RoutePackage {
-        tracking_id: tracking.into(),
-        events,
-    })
+    let mut stops: Vec<_> = read.stops.iter().collect();
+    stops.sort_by_key(|stop| (stop.sequence, &stop.id));
+    (stops.into_iter())
+        .map(|stop| RouteStop {
+            stop_id: stop.id.clone(),
+            sequence: stop.sequence,
+            stop_type: stop.stop_type.clone(),
+            planned_start_at: stop.planned_start_at,
+            planned_end_at: stop.planned_end_at,
+            address: (stop.address_id.as_ref())
+                .map(|id| address_from(id, addresses.get(id).copied().unwrap_or(&Value::Null))),
+            tasks: tasks.remove(stop.id.as_str()).unwrap_or_default(),
+        })
+        .collect()
 }
 
 /// The itinerary and day-summary columns a `RouteItinerary` is read from.
@@ -272,63 +191,6 @@ const ITINERARY_SELECT: &str = "SELECT i.itinerary_id,i.transporter_id,i.driver_
     d.departed_at,d.first_stop_at,d.last_stop_at,d.session_end_at,d.stops_total,d.stops_completed,d.tasks_total,\
     d.delivered,d.picked_up,d.not_delivered,d.breaks_secs,d.overtime_secs \
     FROM itineraries i JOIN driver_days d ON d.publication_id=i.publication_id AND d.itinerary_id=i.itinerary_id";
-/// The events a package's history answers with at most, newest first.
-const MOST_EVENTS: i64 = 500;
-/// An itinerary's tasks as rows would have them, read from its stored response: for a day
-/// stored without its delivered and picked-up task rows. Each as a row of `tasks` joined to
-/// its address, in the rows' order, with the itinerary's day and driver; a task both on the
-/// route and removed from it is the one on the route, as rows keep it. None for an itinerary
-/// the day holds no response of.
-fn stored_tasks(db: &Db, publication_id: &str, itinerary_id: &str) -> Result<Vec<Value>> {
-    let Some(publication) = db.one(
-        "SELECT * FROM route_publications WHERE id=?",
-        [publication_id],
-    )?
-    else {
-        return Ok(Vec::new());
-    };
-    // Its lists and this one response: no other driver's is read.
-    let capture = stored_itinerary(db, &publication, itinerary_id)?;
-    let Some(captured) = capture.itineraries.first() else {
-        return Ok(Vec::new());
-    };
-    let shaped = Shaper::new(&capture.lists.summaries).shape(captured)?;
-    let mut seen = std::collections::HashSet::new();
-    let mut tasks = Vec::with_capacity(shaped.tasks.len() + shaped.inactive.len());
-    let rows = (shaped.tasks.iter().map(|task| (task, 1)))
-        .chain(shaped.inactive.iter().map(|task| (task, 0)));
-    for (task, active) in rows {
-        if !seen.insert(task.id.as_str()) {
-            continue;
-        }
-        let mut row = serde_json::to_value(task)?;
-        row["task_id"] = json!(task.id);
-        row["active"] = json!(active);
-        row["day"] = publication["day"].clone();
-        row["publication_id"] = json!(publication_id);
-        row["itinerary_id"] = json!(itinerary_id);
-        row["transporter_id"] = json!(shaped.rows.transporter_id);
-        if let Some(address) = &task.address_id
-            && let Some(kept) = db.one(
-                "SELECT address1,city,state,postal_code,latitude address_latitude,\
-                 longitude address_longitude FROM addresses WHERE address_id=?",
-                [address],
-            )?
-        {
-            for (field, value) in kept.as_object().into_iter().flatten() {
-                row[field] = value.clone();
-            }
-        }
-        tasks.push(row);
-    }
-    // As `ORDER BY executed_at,task_id` has them: those without a time first.
-    tasks.sort_by(|a, b| {
-        (a["executed_at"].as_i64(), s(a, "task_id"))
-            .cmp(&(b["executed_at"].as_i64(), s(b, "task_id")))
-    });
-    Ok(tasks)
-}
-
 fn itinerary_from(r: &Value) -> RouteItinerary {
     RouteItinerary {
         itinerary_id: s(r, "itinerary_id").into(),
@@ -351,37 +213,36 @@ fn itinerary_from(r: &Value) -> RouteItinerary {
         overtime_secs: r["overtime_secs"].as_i64(),
     }
 }
-fn task_from(t: &Value) -> RouteTask {
+fn task_from(task: &TaskRow, active: bool) -> RouteTask {
     RouteTask {
-        task_id: s(t, "task_id").into(),
-        tracking_id: t["tracking_id"].as_str().map(str::to_owned),
-        order_id: t["order_id"].as_str().map(str::to_owned),
-        task_type: t["task_type"].as_str().map(str::to_owned),
-        task_state: t["task_state"].as_str().map(str::to_owned),
-        state_context: t["state_context"].as_str().map(str::to_owned),
-        execution_status: t["execution_status"].as_str().map(str::to_owned),
-        executed_at: t["executed_at"].as_i64(),
-        window_start_at: t["window_start_at"].as_i64(),
-        window_end_at: t["window_end_at"].as_i64(),
-        latitude: t["latitude"].as_f64(),
-        longitude: t["longitude"].as_f64(),
-        address_id: t["address_id"].as_str().map(str::to_owned),
-        address_type: t["address_type"].as_str().map(str::to_owned),
-        active: t["active"] != 0,
+        task_id: task.id.clone(),
+        tracking_id: task.tracking_id.clone(),
+        order_id: task.order_id.clone(),
+        task_type: task.task_type.clone(),
+        task_state: task.task_state.clone(),
+        state_context: task.state_context.clone(),
+        execution_status: task.execution_status.clone(),
+        executed_at: task.executed_at,
+        window_start_at: task.window_start_at,
+        window_end_at: task.window_end_at,
+        latitude: task.latitude,
+        longitude: task.longitude,
+        address_id: task.address_id.clone(),
+        address_type: task.address_type.clone(),
+        active,
     }
 }
-/// The address joined onto a row, when the row has one.
-fn address_from(row: &Value, latitude: &str, longitude: &str) -> Option<RouteAddress> {
-    let address_id = row["address_id"].as_str()?;
-    Some(RouteAddress {
-        address_id: address_id.into(),
-        address1: row["address1"].as_str().map(str::to_owned),
-        city: row["city"].as_str().map(str::to_owned),
-        state: row["state"].as_str().map(str::to_owned),
-        postal_code: row["postal_code"].as_str().map(str::to_owned),
-        latitude: row[latitude].as_f64(),
-        longitude: row[longitude].as_f64(),
-    })
+/// The address `id` names, as its itinerary's response sends it: null when it sends none.
+fn address_from(id: &str, address: &Value) -> RouteAddress {
+    RouteAddress {
+        address_id: id.to_owned(),
+        address1: text(&address["address1"]),
+        city: text(&address["city"]),
+        state: text(&address["state"]),
+        postal_code: text(&address["postalCode"]),
+        latitude: number(&address["geocode"]["latitude"]),
+        longitude: number(&address["geocode"]["longitude"]),
+    }
 }
 
 /// The columns a `RoutePublication` is read from.

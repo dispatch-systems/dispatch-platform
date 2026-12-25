@@ -153,6 +153,49 @@ async fn driver_routes_reads_a_drivers_days_only_while_routes_is_on() {
     );
 }
 
+#[tokio::test]
+async fn packages_taken_off_a_route_are_counted_on_a_day_a_release_before_saved() {
+    testing::install(&[&dispatch_cortex::COLLECTOR], &[&crate::FEATURE]);
+    let (_root, db, dsp) = testing::bootstrapped();
+    db.set_profile(
+        &dsp,
+        json!({"stationCode":"TST1","abbreviation":"NLOG","setupRequired":false}),
+    )
+    .unwrap();
+    testing::ready_connection(&db, &dsp, dispatch_cortex::PROVIDER).unwrap();
+    let state = dispatch_core::State::new(db.config.clone()).unwrap();
+    let day = (routes_today(&db, &dsp).unwrap() - 1.days()).to_string();
+    publish(&state, &db, &dsp, &day, Mode::Final).await;
+    let routes = db.routes_db(&dsp).unwrap();
+    routes
+        .exec(
+            "DELETE FROM tasks WHERE active=0 AND itinerary_id='itinerary-1'",
+            [],
+        )
+        .unwrap();
+
+    // The migration counts those of the days it finds.
+    routes
+        .exec("ALTER TABLE driver_days DROP COLUMN removed", [])
+        .unwrap();
+    crate::backend::add_removed(&routes).unwrap();
+    let counted = "SELECT removed FROM driver_days ORDER BY itinerary_id";
+    assert_eq!(
+        routes.all(counted, []).unwrap(),
+        [json!({"removed":0}), json!({"removed":1})]
+    );
+    // A day saved after it, once rolled back, says none itself: its rows are counted.
+    routes
+        .exec("UPDATE driver_days SET removed=NULL", [])
+        .unwrap();
+    let offered = dispatch_routes_contract::for_dsp(&db, &dsp)
+        .unwrap()
+        .expect("Routes is on");
+    let read = offered.day(&db, &dsp, &day).unwrap().routes;
+    let removed: Vec<_> = read.iter().map(|route| route.removed).collect();
+    assert_eq!(removed, [0, 1]);
+}
+
 #[test]
 fn route_data_is_read_through_the_indexes_made_for_each_read() {
     testing::install(&[&dispatch_cortex::COLLECTOR], &[&crate::FEATURE]);
@@ -346,22 +389,29 @@ async fn live_route_data_reads_today_with_its_assigned_routes_and_phones_only_wh
         }])
     );
     // Both dispatched: the package the second couldn't deliver is counted alone, and one a release
-    // before kept as taken off the first's route isn't.
+    // before kept as taken off the first's route isn't, though it counts until the day's next read.
+    let removed = || {
+        let routes = offered.day(&db, &dsp).unwrap().routes;
+        routes.iter().map(|route| route.removed).collect::<Vec<_>>()
+    };
     db.routes_live_db(&dsp)
         .unwrap()
-        .exec(
+        .0
+        .execute_batch(
             "INSERT INTO tasks(publication_id,day,itinerary_id,stop_id,task_id,transporter_id,\
              events,active) SELECT publication_id,day,itinerary_id,'stop-9','task-9',\
-             transporter_id,'[]',0 FROM itineraries",
-            [],
+             transporter_id,'[]',0 FROM itineraries; \
+             UPDATE driver_days SET removed=NULL;",
         )
         .unwrap();
+    assert_eq!(removed(), [1, 0]);
     crate::keep_live(&state, &dsp, dispatched, revision)
         .await
         .unwrap();
+    assert_eq!(removed(), [0, 0]);
     let both = offered.day(&db, &dsp).unwrap().routes;
-    let counts = both.iter().map(|r| (r.not_delivered, r.removed));
-    assert_eq!(counts.collect::<Vec<_>>(), [(0, 0), (1, 0)]);
+    let counts: Vec<_> = both.iter().map(|route| route.not_delivered).collect();
+    assert_eq!(counts, [0, 1]);
     assert!(both.iter().all(|route| route.undelivered.is_empty()));
     // Live route data is no historical route data.
     let historical = dispatch_routes_contract::for_dsp(&db, &dsp)
