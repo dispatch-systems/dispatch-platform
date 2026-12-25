@@ -7,7 +7,7 @@ import type { PhoneRow } from '../../../api/index.js';
 
 // Renaming one of the DSP's phones, as Dispatch or Station 2. A name changed and not saved is
 // never just closed: Escape, the backdrop, the close button and Cancel ask "Save changes?" with
-// only Save and Discard, as the role sheet does. Closing the browser tab drops it silently.
+// only Save and Discard, as the role sheet does.
 
 export function RenameDialog({
   phones,

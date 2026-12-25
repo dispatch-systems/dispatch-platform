@@ -6,6 +6,7 @@ import type {
   Message,
 } from '../../api/index.js';
 import {
+  asksToClose,
   test,
   expect,
   demo,
@@ -119,9 +120,11 @@ test('with its phone and no Slack, Communications opens on Recents, where its te
   await saveContact.click();
   await newContact.click();
   await name.fill('Jamie Ortiz');
+  expect(await asksToClose(page)).toBe(true);
   await page.keyboard.press('Escape');
   await asking.getByRole('button', { name: 'Discard changes' }).click();
   await expect(name).toHaveCount(0);
+  expect(await asksToClose(page)).toBe(false);
   await expect(stranger).toBeVisible();
   await saveContact.click();
   await newContact.click();

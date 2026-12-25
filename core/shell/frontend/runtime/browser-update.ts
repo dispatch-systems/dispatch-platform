@@ -11,6 +11,24 @@ export function beginBrowserWrite() {
   };
 }
 
+let unsaved = 0;
+/**
+ * Keeps the page while an editor has unsaved changes: no update reloads it, and the browser asks
+ * before its tab closes or reloads.
+ */
+export function useKeepUnsaved(dirty: boolean) {
+  useEffect(() => {
+    if (!dirty) return;
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    unsaved++;
+    window.addEventListener('beforeunload', ask);
+    return () => {
+      unsaved--;
+      window.removeEventListener('beforeunload', ask);
+    };
+  }, [dirty]);
+}
+
 export function useBrowserUpdate(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
@@ -30,6 +48,7 @@ export function useBrowserUpdate(enabled: boolean) {
     const blocked = () =>
       document.hidden ||
       writes > 0 ||
+      unsaved > 0 ||
       Boolean(
         document.querySelector(
           'form, [role="dialog"], [aria-busy="true"], [contenteditable="true"]',

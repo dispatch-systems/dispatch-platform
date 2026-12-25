@@ -154,6 +154,9 @@ export async function fromPage(page: Page, path: string) {
     return { status: response.status, value: await response.json().catch(() => null) };
   }, path);
 }
+/** Whether the browser would ask before the tab closes or reloads, as for unsaved changes. */
+export const asksToClose = (page: Page) =>
+  page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
 /** The link an email sends its reader to. */
 export const linkIn = (text: string) =>
   /(https?:\/\/\S+#invite\?token=[A-Za-z0-9_-]{43})/.exec(text)![1]!;

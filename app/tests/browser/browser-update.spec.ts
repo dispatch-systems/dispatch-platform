@@ -1,4 +1,4 @@
-import { test, expect } from '../../../core/shell/tests/support/fixtures.js';
+import { asksToClose, test, expect, openDsp } from '../../../core/shell/tests/support/fixtures.js';
 import {
   clockVisible,
   loginWithClock,
@@ -9,7 +9,8 @@ import { expectDate, setDate } from '../../../features/timecard/tests/support/pa
 
 test.use({ dispatchOptions: { env: { DISPATCH_FIXTURE_TODAY: '2026-09-15' } } });
 
-// An automatic update reloads the page in place: a test of Timecard's state across core's reload.
+// An automatic update reloads the page in place: tests of Timecard's state across core's reload,
+// and of a Conduct writeup that holds it back.
 
 test('reload preserves DSP, meal tab, selected date and search on mobile', async ({
   page,
@@ -73,4 +74,39 @@ test('reload preserves DSP, meal tab, selected date and search on mobile', async
       return page.evaluate(() => window.scrollY);
     })
     .toBe(scroll);
+});
+
+test('a half-written writeup holds the update back until it is discarded', async ({ page }) => {
+  let ready = false;
+  let loads = 0;
+  page.on('load', () => loads++);
+  await page.route('**/api/browser-update', (route) =>
+    route.fulfill({ json: { build: 'd'.repeat(64), ready } satisfies BrowserUpdate }),
+  );
+  await loginWithClock(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Conduct', exact: true }).click();
+  await page.getByRole('button', { name: 'New writeup' }).click();
+  const plan = page.getByRole('textbox', { name: '3. Corrective action', exact: true });
+  await plan.fill('Check the van before leaving.');
+  expect(await asksToClose(page)).toBe(true);
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  const before = loads;
+  ready = true;
+  await runAnswered(page, 35000);
+  expect(loads).toBe(before);
+  await expect(plan).toHaveValue('Check the van before leaving.');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: 'Save changes?' })
+    .getByRole('button', { name: 'Discard changes', exact: true })
+    .click();
+  await clockVisible(page, page.getByRole('heading', { name: 'Conduct', exact: true }));
+  expect(await asksToClose(page)).toBe(false);
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(1000);
+      return loads;
+    })
+    .toBe(before + 1);
 });

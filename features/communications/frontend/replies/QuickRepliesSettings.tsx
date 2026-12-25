@@ -15,7 +15,7 @@ import './quick-replies-settings.css';
 // empty ones left out. Edits begin at the list as it was read: once another session has saved it
 // since, a save of them is refused and the list is read again. Edits not saved are never just
 // lost as the page moves on: it asks "Save changes?" with only Save and Discard, as the role sheet
-// does, and stays where a save fails. Closing the browser tab drops them silently.
+// does, and stays where a save fails.
 
 /** The most a DSP keeps, and the most characters each holds, as the server allows. */
 const MOST_REPLIES = 30;
