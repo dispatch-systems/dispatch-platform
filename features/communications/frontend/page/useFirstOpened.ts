@@ -6,7 +6,7 @@ import type { Layout } from './useLayout.js';
 /**
  * Side by side, something is always open: `first`, the first listed with a conversation, until
  * another is chosen, and as the page widens to show both; but nothing while the page is `busy`
- * with something open, or with the board.
+ * with something open, with the board, or catching up with what changed since it was left.
  */
 export function useFirstOpened({
   first,

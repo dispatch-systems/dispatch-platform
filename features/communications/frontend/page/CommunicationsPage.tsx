@@ -18,7 +18,6 @@ import { rowTarget } from '../todays-routes/todays-routes.js';
 import { draftsOf } from '../conversations/drafts.js';
 import { memberTarget } from '../slack/members.js';
 import { ConversationPane } from '../conversations/ConversationPane.js';
-import { useConversationReads } from '../conversations/useConversation.js';
 import { CopyChatLink } from '../slack/CopyChatLink.js';
 import { GroupDraft } from '../slack/groups/GroupDraft.js';
 import { GroupPane } from '../slack/groups/GroupPane.js';
@@ -29,6 +28,7 @@ import { VIEWS, type RoutesShown } from './section-views.js';
 import { Sections } from './Sections.js';
 import { ConnectSlack, UpdateSlack } from '../slack/Setup.js';
 import { beforeToday } from '../inbox/headings.js';
+import { lineReadsOf } from '../inbox/line-reads.js';
 import { useInbox } from '../inbox/useInbox.js';
 import type { OpenPane } from '../shared/open-pane.js';
 import { useDone } from '../shared/useDone.js';
@@ -46,8 +46,8 @@ import { useTodaysRoutes } from '../todays-routes/useTodaysRoutes.js';
 import { DISPATCH_PHONE, keptAt, Line, own, useLine, type TextingLine } from '../line.js';
 import { ViewToggle, type RoutesView } from '../todays-routes/ViewToggle.js';
 
-// Composes inbox and conversation reads, page-lived text drafts, and the selected pane, of a line:
-// Dispatch Phone's own, or another feature's, on its own page.
+// Composes inbox and conversation reads and text drafts, kept outside the page, and the selected
+// pane, of a line: Dispatch Phone's own, or another feature's, on its own page.
 
 export function CommunicationsPage({
   view,
@@ -86,20 +86,39 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
   const [chosen, choose] = useRemembered('workspace', remembered, user);
   const [chosenView, chooseView] = useRemembered('routes-view', remembered, user);
   const { sectionsOf, chooseSection } = useSections(view.dsp.id, remembered, user);
+  const lineReads = useMemo(
+    () => lineReadsOf(line, view.dsp.id, user, timeZone),
+    [line, view.dsp.id, user, timeZone],
+  );
   // Of the workspace chosen while a section of workspaces shows, as Slack is; else of every one.
-  const { inbox, team, changed, error, refresh, show, showGroup, readOlder, olderFailed } =
-    useInbox(chosen, (read) => sectionNamed(sectionsOf(read).section).workspaces);
+  const {
+    inbox,
+    caughtUp,
+    team,
+    changed,
+    error,
+    refresh,
+    show,
+    showGroup,
+    readOlder,
+    olderFailed,
+  } = useInbox(
+    lineReads,
+    chosen,
+    (read, caughtUp) => sectionNamed(sectionsOf(read, caughtUp).section).workspaces,
+  );
   // The conversations read, kept so each opens at once once read, and read before they're opened.
-  const reads = useConversationReads(view.dsp.id, changed, timeZone);
+  const reads = lineReads.conversations;
   const warm = useCallback((id: string) => reads.warm(id), [reads]);
   const texting = Boolean(inbox?.texting);
   const hasPhone = Boolean(inbox?.phones.length);
-  const { sections, section } = sectionsOf(inbox);
+  const { sections, section } = sectionsOf(inbox, caughtUp);
   const model = sectionNamed(section);
   const shows = VIEWS[section];
   // Read while Today's Routes or Recents, which lists its conversations, shows.
   const todays = useTodaysRoutes(
     sections.includes('routes') && lists(section, 'routes'),
+    caughtUp,
     changed,
     inbox,
   );
@@ -135,6 +154,7 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
   } = useOpenedPane({
     phone: layout === 'phone',
     inbox,
+    caughtUp,
     section,
     sections,
     choose,
@@ -167,7 +187,10 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
   const first: Row | undefined = shows.first
     ? firstRoute && { kind: 'conversation', row: firstRoute }
     : firstShown;
-  useFirstOpened({ first, busy: Boolean(reading) || board, layout, select, openGroup });
+  // Opened by itself only from the list as it is now: as the page was left, its first may since be
+  // answered, or another have written.
+  const busy = Boolean(reading) || board || !caughtUp;
+  useFirstOpened({ first, busy, layout, select, openGroup });
   useWarmFirst(reads, shownRows, changed);
   // Once what's open is answered, Next waiting opens the one waiting longest of those shown.
   const waitingNext = nextWaiting(shownRows, open ?? group);

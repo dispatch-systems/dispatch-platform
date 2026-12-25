@@ -81,6 +81,10 @@ async fn todays_routes_lists_the_live_days_drivers_with_their_route_phone_and_te
 
     let shown = listed(&state, &dsp).await;
     assert_eq!(shown.day.as_deref(), Some(today.as_str()));
+    // As new as the last text, as the page's list counts it.
+    let of = dsp.clone();
+    let latest = state.read(move |db| db.communications_revision(&of, None));
+    assert_eq!(shown.revision, latest.await.unwrap());
     let drivers: Vec<_> = shown
         .drivers
         .iter()

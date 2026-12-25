@@ -27,6 +27,10 @@ import {
 // Routes' among its own, the latest written in first, down to where the first of the two to stop
 // stops; Today's Routes lists its own by its own read (`todays-routes/todays-routes.ts`).
 
+/** What changed in the latest update: the conversations and groups, or every one after reading
+ * afresh. */
+export type Changed = { at: number; ids: readonly string[] | 'all' };
+
 /** A row of the list: a conversation, or a group. */
 type Listed = Pick<Conversation, 'id' | 'state' | 'waitingSince'> & { lastAt: number | null };
 
@@ -168,7 +172,8 @@ export function updated(inbox: Communications, update: CommunicationsUpdates): C
   return nothing ? inbox : { ...inbox, ...now, ...merged(inbox, conversations, groups) };
 }
 /** The list with the older answered conversations and groups of `section` read after its last:
- * one that pages. */
+ * one that pages. One it has already stays as it is, as an update brought it since they were asked
+ * for, written in or waiting now. */
 export function withOlder(
   inbox: Communications,
   older: Conversations,
@@ -176,10 +181,13 @@ export function withOlder(
 ): Communications {
   const { more } = sectionNamed(section);
   if (!more) return inbox;
+  const had = new Set([...inbox.conversations, ...inbox.groups].map((row) => row.id));
+  const conversations = older.conversations.filter((row) => !had.has(row.id));
+  const groups = older.groups.filter((row) => !had.has(row.id));
   return {
     ...inbox,
     [more]: older.more,
-    ...merged({ ...inbox, [more]: false }, older.conversations, older.groups),
+    ...merged({ ...inbox, [more]: false }, conversations, groups),
   };
 }
 /** `written`, as one of the page's own writes answered it, unless `kept` was written in since, as
