@@ -205,6 +205,10 @@ async fn answer(State(bucket): State<Bucket>, request: Request) -> Response {
     if let Some(held) = held {
         held.arrived.notify_one();
         let _ = held.going.acquire().await;
+        // Gone down while it was held.
+        if bucket.down.load(Ordering::SeqCst) {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
     }
     match method {
         Method::PUT => {

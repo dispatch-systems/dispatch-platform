@@ -13,7 +13,7 @@ use super::{
     FILES, PLATFORM, Vault, blocking,
     contents::{self, Source},
     history,
-    listing::{self, Listed},
+    listing::{self, Listed, Listing},
     seal, take,
 };
 use crate::{
@@ -96,8 +96,9 @@ fn refuse<T>(why: impl Into<String>) -> Restored<T> {
 /// Prints every backup the bucket holds, Dispatch's own first, then each DSP's by its name, the
 /// newest first.
 pub async fn list(vault: &Vault) -> Restored<()> {
+    let Listing { backups, unread } = listing::all(vault).await?;
     let mut by_name: BTreeMap<(bool, String, String), Vec<Listed>> = BTreeMap::new();
-    for listed in listing::all(vault).await? {
+    for listed in backups {
         let key = (
             listed.dsp != PLATFORM,
             listed.name.clone(),
@@ -114,7 +115,55 @@ pub async fn list(vault: &Vault) -> Restored<()> {
             println!("  {}  {}", listed.backup, about(&listed));
         }
     }
+    say_unread(unread);
     Ok(())
+}
+
+/// Prints how many of the listing's entries don't open, when any don't.
+fn say_unread(unread: usize) {
+    if unread > 0 {
+        println!(
+            "Not listed: {unread} whose entries are damaged or were sealed with another \
+             BACKUPS_KEY."
+        );
+    }
+}
+
+/// Prints each DSP to restore once Dispatch's own data is, with the newest of the `backups` it has:
+/// of the platform's `dsps`, by ID and name, those it `served`, and those whose setup had failed
+/// that have one; then those added since it was backed up. A DSP it has no row of, but `known`
+/// backups, had been deleted by then.
+fn say_next(dsps: &[(String, String, bool)], backups: &[Listed], known: &HashSet<String>) {
+    let past: HashSet<&str> = backups
+        .iter()
+        .filter(|listed| known.contains(&listed.backup))
+        .map(|listed| listed.dsp.as_str())
+        .chain(dsps.iter().map(|(dsp, ..)| dsp.as_str()))
+        .chain([PLATFORM])
+        .collect();
+    // The newest first, so each by its first.
+    let mut newest: BTreeMap<&str, &Listed> = BTreeMap::new();
+    for listed in backups {
+        newest.entry(&listed.dsp).or_insert(listed);
+    }
+    let of_dsp =
+        |name: &str, listed: &Listed| format!("  {}  {name}, {}", listed.backup, about(listed));
+    let mut lines = Vec::new();
+    for (dsp, name, served) in dsps {
+        match newest.get(dsp.as_str()) {
+            Some(listed) => lines.push(of_dsp(name, listed)),
+            None if *served => lines.push(format!("  {name} has no backup.")),
+            None => {}
+        }
+    }
+    let added = newest.iter().filter(|(dsp, _)| !past.contains(*dsp));
+    lines.extend(added.map(|(_, listed)| of_dsp(&listed.name, listed)));
+    if !lines.is_empty() {
+        println!("Restore each DSP next, from its newest backup:");
+    }
+    for line in lines {
+        println!("{line}");
+    }
 }
 
 /// Restores the backup `id` on the server `config` is of, whose lock the caller holds.
@@ -186,23 +235,16 @@ impl Restoring<'_> {
         self.fetched(PLATFORM, &source, &self.staging.root).await?;
 
         // What the bucket was sent after this backup copied the platform's history.
-        let backups = listing::all(self.vault).await?;
+        let Listing {
+            mut backups,
+            unread,
+        } = listing::all(self.vault).await?;
         let known = history::taken(&Db(db::read_only(
             self.staging.root.join(contents::PLATFORM_DATABASE),
         )?))?;
-        let unknown = backups.iter().filter(|b| !known.contains(&b.backup));
-        let adopted: Vec<(Listed, Value)> = stream::iter(unknown)
-            .map(async |listed| {
-                // One that can't be read is left as the platform has it: not known.
-                let described = take::description(self.vault, &listed.dsp, &listed.backup).await;
-                Some((listed.clone(), described.ok()?["files"].take()))
-            })
-            .buffer_unordered(listing::AT_ONCE)
-            .filter_map(async |adopted| adopted)
-            .collect()
-            .await;
+        let (adopted, broken) = self.unknown(&backups, &known).await?;
         let (staging, root) = (self.staging.clone(), config.root.clone());
-        let dsps: Vec<(String, String)> = blocking(move || {
+        let dsps: Vec<(String, String, bool)> = blocking(move || {
             end_access(&rusqlite::Connection::open(
                 staging.root.join(contents::PLATFORM_DATABASE),
             )?)?;
@@ -212,7 +254,7 @@ impl Restoring<'_> {
                 history::adopt(&store.platform, listed, files)?;
             }
             let dsps = store.platform.query_as(
-                "SELECT id,name FROM dsps WHERE status IN ('active','suspended') ORDER BY name",
+                "SELECT id,name,status IN ('active','suspended') FROM dsps ORDER BY name",
                 [],
             )?;
             // None has its folder yet, which a server starting needs of these: each is as one
@@ -227,16 +269,48 @@ impl Restoring<'_> {
         })
         .await?;
         println!("Restored.");
-        if !dsps.is_empty() {
-            println!("Restore each DSP next, from its newest backup:");
+        say_unread(unread);
+        for listed in &broken {
+            println!(
+                "Part of {}, {} of {}, is missing or damaged: it can't be restored.",
+                listed.backup,
+                local(listed.taken_at),
+                listed.name
+            );
         }
-        for (dsp, name) in dsps {
-            match backups.iter().find(|listed| listed.dsp == dsp) {
-                Some(listed) => println!("  {}  {name}, {}", listed.backup, about(listed)),
-                None => println!("  {name} has no backup."),
+        backups.retain(|listed| broken.iter().all(|gone| gone.backup != listed.backup));
+        say_next(&dsps, &backups, &known);
+        Ok(())
+    }
+
+    /// The backups of `listed` the platform's history doesn't know, each with the files it holds;
+    /// and those whose description is missing or damaged, which can't be restored either. Any other
+    /// failure stops the restore, as the files of one left out would go with an older backup's.
+    async fn unknown(
+        &self,
+        listed: &[Listed],
+        known: &HashSet<String>,
+    ) -> Result<(Vec<(Listed, Value)>, Vec<Listed>)> {
+        let unknown = listed.iter().filter(|b| !known.contains(&b.backup));
+        let mut described = stream::iter(unknown)
+            .map(async |listed| {
+                let described = take::description(self.vault, &listed.dsp, &listed.backup).await;
+                (listed.clone(), described)
+            })
+            .buffer_unordered(listing::AT_ONCE);
+        let (mut whole, mut broken) = (Vec::new(), Vec::new());
+        while let Some((listed, described)) = described.next().await {
+            match described {
+                Ok(mut described) => whole.push((listed, described["files"].take())),
+                Err(error)
+                    if matches!(error.code.as_str(), "invalid_backup" | "backup_incomplete") =>
+                {
+                    broken.push(listed);
+                }
+                Err(error) => return Err(error),
             }
         }
-        Ok(())
+        Ok((whole, broken))
     }
 
     async fn dsp(&self, dsp: &str) -> Restored<()> {

@@ -38,7 +38,7 @@ use std::{
     path::{Path, PathBuf},
     pin::Pin,
     sync::Arc,
-    time::{Duration, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -52,6 +52,10 @@ const CHUNK: usize = 64 * 1024;
 /// How long upkeep waits between listings of what a DSP keeps in the object store, which are paid
 /// for by the page.
 const LISTED_MS: i64 = 24 * 60 * 60 * 1000;
+/// How long upkeep leaves the object store as it is once a DSP is restored from a backup, which
+/// names none of the bytes kept since it was taken: time to find that another backup, or the
+/// folder it took the place of, is the one to go on with.
+const RESTORED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// The folder of a store's cached copies, in its folder of the DSP's cache.
 const COPIES: &str = "files";
 /// What begins the name of each folder marking the bytes in the DSP's data an object store has,
@@ -61,7 +65,7 @@ const COPIES: &str = "files";
 /// backup are copied again.
 const COPIED: &str = "copied-";
 /// What marks, by when it last changed, when upkeep last listed what a store of the DSP keeps in
-/// the object store, in its folder of the DSP's cache.
+/// the object store, in its folder of the DSP's cache: ahead of now while they're held (`hold`).
 const LISTED: &str = "listed";
 
 /// A store's folder of bytes in each DSP's data, `data/<owner>/files/`, and which bytes its files
@@ -475,6 +479,11 @@ impl Folder {
         }
         failed
     }
+    /// Holds off `release` for the DSP for `RESTORED`, as it's restored from a backup.
+    pub fn hold(&self, db: &Store, dsp: &str) -> Result<()> {
+        let listed = std::fs::File::create(self.in_cache(db, dsp)?.join(LISTED))?;
+        Ok(listed.set_modified(SystemTime::now() + RESTORED)?)
+    }
     /// Lets go of the DSP's bytes in the object store no file keeps, each on its own, at most once
     /// a day (`LISTED_MS`), as listing them is paid for by the page: why any couldn't be listed or
     /// go, to be tried again the next hour. Nothing without an object store. Bytes a file keeps
@@ -683,7 +692,7 @@ async fn named(folder: &Path) -> Result<Vec<String>> {
     Ok(named)
 }
 /// `at`, epoch milliseconds.
-fn millis(at: std::time::SystemTime) -> i64 {
+fn millis(at: SystemTime) -> i64 {
     at.duration_since(UNIX_EPOCH)
         .map_or(0, |at| at.as_millis() as i64)
 }

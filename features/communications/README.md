@@ -1190,7 +1190,8 @@ server, at a DSP's own address, by a phone's key, the phones' own:
   cached copies and previews too, and of previews left being made an hour, as a restart leaves.
   And hourly, with an object store, in each DSP with any line on, for each store of bytes
   (`copies`): letting go of what the object store keeps that no file does, once a day, as listing
-  it is paid for by the page; then copying what waits in the DSP's data to it, a hundred at a
+  it is paid for by the page, and not for 30 days once the DSP is restored from a backup, which
+  doesn't name what came since; then copying what waits in the DSP's data to it, a hundred at a
   time, keeping the cache within its limit after each hundred, and, once `R2_ONLY` is set, making
   each the cached copy. And hourly, in a task of its own, so copying never holds it up: keeping
   the cache within its limit. Each on its own: one that fails, logged as

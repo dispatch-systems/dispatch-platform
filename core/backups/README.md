@@ -90,14 +90,19 @@ is never written over or deleted: the restore names what's in the way and stops.
 Everything is put together in `.restoring`, in the server's root: each file opened with the key and
 held to its size and hash, each database checked by SQLite and migrated as a server starting
 would. Only once all is there does it move into place, in one step. A backup a newer release took
-is refused. Who was signed in is signed out, and work that was waiting is cancelled.
+is refused. An entry of the listing that doesn't open is counted and passed over. Who was signed in is signed out, and work that was waiting is cancelled.
 
 - **Dispatch's own data** comes back with its key. Its DSPs' folders aren't in it, so each waits as
   one whose setup failed until its own backup is restored. The backups the bucket holds that its
-  history doesn't know yet, taken since it was copied, are added to it, to expire as they would have.
+  history doesn't know yet, taken since it was copied, are added to it, to expire as they would have; one that can't be read
+  whole is named and left out, and a bucket that doesn't answer stops the restore, to be run again.
 - **A DSP** comes back with its row, its features and what they keep platform-wide
   (`deleting.restored`). On a platform with another key, its people's authenticator apps are sealed
   again with that one. What only the platform's data kept of a DSP that was deleted, as its backup
-  schedule and its log, doesn't come back with it.
+  schedule and its log, doesn't come back with it; Slack has to be connected again; and its
+  pictures, deleted with it, come back only from a backup that holds them, which the first rule's
+  don't.
+- **Its pictures in the object store** that came since the backup are kept for 30 days, though it
+  names none of them, so the folder it took the place of can still be put back.
 - A database the backup left out starts empty, and pictures kept in the object store come back to
   the server's disk, from where upkeep copies them there again.

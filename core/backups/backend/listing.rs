@@ -4,8 +4,8 @@
 //! says which there are. An entry is kept last as a backup is taken and let go of first as it
 //! expires, so each listed is whole.
 use super::{PLATFORM, Vault, blocking, seal, take};
-use crate::Result;
-use futures_util::{StreamExt, TryStreamExt, stream};
+use crate::{Error, Result};
+use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
@@ -29,6 +29,14 @@ pub struct Listed {
     /// How long it's kept and by which rule, as its row has it (`history::kept`): what a restored
     /// platform goes on keeping it by.
     pub kept: Value,
+}
+
+/// Every backup the bucket lists.
+pub struct Listing {
+    /// The newest first.
+    pub backups: Vec<Listed>,
+    /// How many more entries don't open: damaged, or sealed with another key.
+    pub unread: usize,
 }
 
 /// What the entry `object` is sealed for: that entry alone.
@@ -63,20 +71,30 @@ pub async fn one(vault: &Vault, id: &str) -> Result<Listed> {
     entry(vault, &vault.manifest(id)).await
 }
 
-/// Every backup listed, the newest first.
-pub async fn all(vault: &Vault) -> Result<Vec<Listed>> {
+/// Every backup listed. An entry that doesn't open is counted, as it says nothing of the rest, but
+/// where none opens it's the key that's wrong: `invalid_backup`.
+pub async fn all(vault: &Vault) -> Result<Listing> {
     let objects = vault.objects.listed(PLATFORM, LISTING).await?;
-    let mut listed: Vec<Listed> = stream::iter(objects)
+    let mut entries = stream::iter(objects)
         .map(|object| async move { entry(vault, &object).await })
-        .buffer_unordered(AT_ONCE)
-        .try_collect()
-        .await?;
-    listed.sort_by(|a, b| (b.taken_at, &b.backup).cmp(&(a.taken_at, &a.backup)));
-    Ok(listed)
+        .buffer_unordered(AT_ONCE);
+    let (mut backups, mut unread) = (Vec::new(), 0);
+    while let Some(entry) = entries.next().await {
+        match entry {
+            Ok(listed) => backups.push(listed),
+            Err(error) if error.code == "invalid_backup" => unread += 1,
+            // Expired, and let go of by a running server since it was listed.
+            Err(error) if error.code == "backup_not_found" => {}
+            Err(error) => return Err(error),
+        }
+    }
+    crate::ensure(!backups.is_empty() || unread == 0, "invalid_backup", 400)?;
+    backups.sort_by(|a, b| (b.taken_at, &b.backup).cmp(&(a.taken_at, &a.backup)));
+    Ok(Listing { backups, unread })
 }
 
 async fn entry(vault: &Vault, object: &str) -> Result<Listed> {
     let missing = "backup_not_found";
     let entry = take::opened(vault, PLATFORM, LISTING, object, &binding(object), missing).await?;
-    Ok(serde_json::from_value(entry)?)
+    serde_json::from_value(entry).map_err(|_| Error::new("invalid_backup", 400))
 }

@@ -14,6 +14,7 @@ use super::{
 };
 use dispatch_core::{
     Error, Result, State,
+    db::Store,
     foundation::{config::Config, observability},
     manifest::{Maintenance, Upkeep},
 };
@@ -93,6 +94,11 @@ async fn copied(state: &Arc<State>, dsp: &str, most: u64) {
             bounded(state, most).await;
         }
     }
+}
+/// Keeps what the object store has of a DSP restored from a backup, for a while, whether or not its
+/// files are in it (`Folder::hold`).
+pub fn restored(db: &Store, dsp: &str) -> Result<()> {
+    FOLDERS.iter().try_for_each(|folder| folder.hold(db, dsp))
 }
 /// Keeps the server's cached copies within `most` bytes.
 async fn bounded(state: &Arc<State>, most: u64) {

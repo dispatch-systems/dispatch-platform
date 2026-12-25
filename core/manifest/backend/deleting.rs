@@ -30,7 +30,9 @@ pub struct Deleting {
     pub forgotten: Option<fn(&State, &str)>,
     /// Puts back, from the DSP's folder, what `forget` lets go of that the DSP can't do without,
     /// as a deleted DSP is restored from a backup, in the transaction that brings its rows back.
-    /// What another DSP has taken since stays that DSP's.
+    /// What another DSP has taken since stays that DSP's. Any DSP restored from one goes through
+    /// it, so a feature also makes sure here that nothing the backup is too old to know of is let
+    /// go of at once.
     pub restored: Option<fn(&Store, &str) -> Result<()>>,
 }
 impl Deleting {

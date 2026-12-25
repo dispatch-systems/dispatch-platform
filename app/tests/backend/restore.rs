@@ -1,6 +1,6 @@
 //! Restoring backups from the bucket and the key alone: Dispatch's own data into a root that has
-//! none, then a DSP into it, or into another platform with a key of its own; and what a restore
-//! refuses, leaving what's there as it was.
+//! none, whatever else of the bucket is damaged, then a DSP into it, or into another platform with
+//! a key of its own; and what a restore refuses, leaving what's there as it was.
 use dispatch_core::{
     Changes, State,
     accounts::{SessionLifetime, SignIn},
@@ -168,6 +168,23 @@ async fn a_new_server_gets_the_platform_and_a_dsp_back_from_the_bucket() {
 
     let root = tempfile::tempdir().unwrap();
     let config = server.elsewhere(&root);
+    // An entry of the listing that doesn't open keeps nothing else from being restored.
+    let listing = format!("platform/backup_listing/{}", "0".repeat(64));
+    server.bucket.put(&listing, b"damaged");
+    // The bucket failing as it's asked for the DSP's backup, which the platform doesn't know, stops
+    // the restore before anything is in place, to be run again.
+    let keys = server.bucket.keys();
+    let described = format!("dsps/{}/backup_manifests/", server.north);
+    let described = keys.iter().find(|key| key.starts_with(&described)).unwrap();
+    let held = server.bucket.hold(described);
+    let (stopped, ()) = tokio::join!(server.restored(&config, &platform), async {
+        held.arrived().await;
+        server.bucket.down(true);
+        held.go();
+    });
+    assert!(stopped.unwrap_err().contains("run this again"));
+    assert!(!config.root.join("data").exists());
+    server.bucket.down(false);
     server.restored(&config, &platform).await.unwrap();
     // It starts before its DSPs are back.
     drop(State::new(config.clone()).unwrap());
