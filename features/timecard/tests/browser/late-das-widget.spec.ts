@@ -6,8 +6,12 @@ import {
   login,
   openDsp,
 } from '../../../../core/shell/tests/support/fixtures.js';
+import type { MealComparisonPage } from '../../api/index.js';
 
-test('Late DAs on Home follows the DSP’s late rule as it changes, and opens Meal Breaks on today’s late DAs', async ({
+// The server's day and the page's clock, in the DSP's Chicago: Tuesday at noon.
+test.use({ dispatchOptions: { env: { DISPATCH_FIXTURE_TODAY: '2026-09-15' } } });
+
+test('Late DAs on Home says none late only once Paycom shows it, follows the DSP’s late rule as it changes, and opens Meal Breaks on today’s late DAs', async ({
   page,
   dispatch,
 }) => {
@@ -16,6 +20,14 @@ test('Late DAs on Home follows the DSP’s late rule as it changes, and opens Me
     (item: { name: string }) => item.name === 'Northline Logistics',
   );
   await owner.select(dsp.id);
+  await page.clock.setFixedTime(new Date('2026-09-15T17:00:00Z'));
+  // Paycom last read the night before, with Flex already in for today.
+  let paycomCollectedAt = '2026-09-15T04:31:00Z';
+  await page.route('**/api/dsp/paycom/meal-breaks/page?*', async (route) => {
+    const response = await route.fetch();
+    const day = (await response.json()) as MealComparisonPage;
+    await route.fulfill({ json: { ...day, paycomCollectedAt } satisfies MealComparisonPage });
+  });
   await login(page);
   await openDsp(page, dsp.name);
   await atHome(page);
@@ -23,9 +35,18 @@ test('Late DAs on Home follows the DSP’s late rule as it changes, and opens Me
   await page.getByRole('dialog').getByRole('button', { name: 'Late DAs', exact: true }).click();
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   const widget = page.getByRole('article', { name: 'Late DAs' });
-  // Today's demo DAs all punched in at 8:00, before the 10:01 they'd be late at.
-  await expect(widget).toContainText('0 late');
-  await expect(widget).toContainText('At or after 10:01 AM');
+  await expect(widget).toContainText('No Paycom punches yet');
+  // Today's demo DAs all punched in at 8:00, before the 10:01 they'd be late at: known only of a
+  // reading after it.
+  const none = widget.locator('.widget-zero');
+  paycomCollectedAt = '2026-09-15T13:31:00Z';
+  await page.reload();
+  await expect(none).toHaveText('0 latePaycom 8:31 AM');
+  await expect(none.locator('svg')).toHaveCount(0);
+  paycomCollectedAt = '2026-09-15T16:02:00Z';
+  await page.reload();
+  await expect(none).toHaveText('0 latePaycom 11:02 AM');
+  await expect(none.locator('svg')).toHaveCount(1);
   // The DSP moves its rule to 8:00: each of them is late now, here as on Meal Breaks.
   const { sections } = (await owner.get('/api/dsp/settings')).value;
   const rule = sections.find((section: { id: string }) => section.id === 'timecard.late_das');
@@ -35,7 +56,7 @@ test('Late DAs on Home follows the DSP’s late rule as it changes, and opens Me
   });
   expect(saved.status).toBe(200);
   await page.reload();
-  const foot = widget.getByText(/^\d+ late · at or after 8:00 AM$/);
+  const foot = widget.getByText(/^\d+ late · Paycom 11:02 AM$/);
   await expect(foot).toBeVisible();
   const late = (await foot.textContent())!.split(' ')[0];
   await expect(widget.getByRole('listitem').first()).toContainText('8:00 AM');

@@ -18,7 +18,7 @@ import {
 import { useMealComparison, usePaycomSettings } from '../../api/client.js';
 import { mealPageUrl } from '../../api/urls.js';
 import type { MealEmployee } from '../../api/index.js';
-import { clockLabel, displayMeal, parseClock, personName } from '../meal-breaks.js';
+import { cortexClock, displayMeal, parseClock, personName } from '../meal-breaks.js';
 
 /** How long after the last minute on time an IN DAY punch came: +14m, +1h 5m, +2h. */
 function lateBy(minutes: number) {
@@ -31,7 +31,8 @@ function lateBy(minutes: number) {
  * Today's late DAs, as Meal Breaks' Late DAs lists them by the DSP's own rule, latest in first, at
  * any size from one cell to four by four: the count in one column, with their names under it from
  * two rows; each one's IN DAY time from two columns, their department from three by two, and how
- * late from four. It opens Meal Breaks on today with Late DAs.
+ * late from four. From two columns by two it says when Paycom was read, and none late has its
+ * check only once that was after the late time. It opens Meal Breaks on today with Late DAs.
  */
 export function LateDasWidget({ columns, rows, view }: WidgetProps) {
   // A run that ends, wherever it started, shows here at once, as it does on Timecard.
@@ -42,6 +43,9 @@ export function LateDasWidget({ columns, rows, view }: WidgetProps) {
   const late = read.data?.date === today ? read.data : undefined;
   const failed = settings.error || read.error;
   const rule = settings.data?.late.time;
+  // When Paycom was read today: the pay period's newest reading may be an earlier day's.
+  const reading = cortexClock(late?.paycomCollectedAt ?? null, today, view.dsp.timezone);
+  const paycom = reading?.day === 0 ? reading : null;
   const { narrow, tall, detail, wide } = widgetFit({ columns, rows });
   const lateRows = late?.rows ?? [];
   return (
@@ -56,10 +60,14 @@ export function LateDasWidget({ columns, rows, view }: WidgetProps) {
     >
       {failed ? (
         <WidgetNote>{failed}</WidgetNote>
-      ) : !late || !settings.data || !rule ? null : !late.counts.all ? (
-        <WidgetNote>No Paycom punches yet</WidgetNote>
-      ) : !lateRows.length ? (
-        <WidgetZero label="late">{!narrow && tall && `At or after ${clockLabel(rule)}`}</WidgetZero>
+      ) : !late || !settings.data || !rule ? null : !lateRows.length ? (
+        !paycom || !late.counts.all ? (
+          <WidgetNote>No Paycom punches yet</WidgetNote>
+        ) : (
+          <WidgetZero label="late" early={paycom.minute < (parseClock(rule) ?? 0)}>
+            {!narrow && tall && `Paycom ${paycom.label}`}
+          </WidgetZero>
+        )
       ) : (
         <>
           {narrow && <WidgetCount count={lateRows.length} label="late" />}
@@ -80,7 +88,7 @@ export function LateDasWidget({ columns, rows, view }: WidgetProps) {
           )}
           {!narrow && tall && (
             <WidgetFooter>
-              {lateRows.length} late · at or after {clockLabel(rule)}
+              {lateRows.length} late{paycom && ` · Paycom ${paycom.label}`}
             </WidgetFooter>
           )}
         </>

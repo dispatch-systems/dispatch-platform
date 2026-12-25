@@ -1,5 +1,7 @@
 use super::{
-    Checkpoint, EmployeeTimecardPeriod, PERIOD_DAYS, projection,
+    Checkpoint, EmployeeTimecardPeriod, PERIOD_DAYS,
+    checkpoint::Resume,
+    projection,
     roster::{Roster, with_known_employees},
     workforce::workforce,
 };
@@ -13,12 +15,13 @@ use dispatch_core::{
         },
         metrics::Recorder,
     },
-    db::s,
+    db::{self, s},
     ensure,
 };
 use jiff::civil::Date;
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     future::Future,
     sync::atomic::{AtomicBool, AtomicUsize},
     time::Duration,
@@ -99,6 +102,7 @@ impl Driver {
         run.progress(20, format!("Reading timecard for {}", s(employee, "code")))
             .await?;
         self.new_page().await?;
+        let since = db::now();
         let records = read_timecard(
             &mut self.page,
             &Card {
@@ -114,6 +118,7 @@ impl Driver {
         Ok(workforce(
             &self.origin,
             &period,
+            since,
             vec![employee.clone()],
             records,
         ))
@@ -155,12 +160,18 @@ impl Driver {
                 with_known_employees(employees, known, &period)?
             }
         };
-        let resume = if let Some(checkpoint) = checkpoint {
-            Some(checkpoint.prepare(&period, &employees, timezone).await?)
-        } else {
-            None
+        let Resume {
+            token,
+            mut pages,
+            since,
+        } = match checkpoint {
+            Some(checkpoint) => checkpoint.prepare(&period, &employees, timezone).await?,
+            None => Resume {
+                token: String::new(),
+                pages: BTreeMap::new(),
+                since: db::now(),
+            },
         };
-        let (token, mut pages) = resume.map(|r| (r.token, r.pages)).unwrap_or_default();
         metrics.resumed(pages.len());
         let mut todo = employees
             .iter()
@@ -242,7 +253,13 @@ impl Driver {
             "roster_not_complete",
             409,
         )?;
-        Ok(workforce(&self.origin, &period, employees, timecards))
+        Ok(workforce(
+            &self.origin,
+            &period,
+            since,
+            employees,
+            timecards,
+        ))
     }
 }
 

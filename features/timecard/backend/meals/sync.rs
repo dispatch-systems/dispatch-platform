@@ -1,17 +1,25 @@
 //! Queue both sources together; a missing connection/scope cannot start half a sync.
-use crate::api::status::{DailySyncSource, DailySyncStatus};
+use crate::{
+    api::status::{DailySyncSource, DailySyncStatus},
+    backend::punches,
+};
 use dispatch_core::{
-    Result,
+    Error, Result,
     accounts::Asker,
-    collection::registry::Provider,
-    db::{Store, s},
+    collection::{api::jobs::JobRow, registry::Provider},
+    db::{Store, at, s},
     ensure,
+    foundation::clock,
 };
 use dispatch_cortex::{
     self as cortex,
     discovery::{Discovery, Scope},
 };
-use dispatch_paycom::{self as paycom, timecards::collection_date};
+use dispatch_paycom::{
+    self as paycom,
+    timecards::{EmployeeTimecardPeriod, PERIOD_DAYS, collection_date},
+};
+use jiff::{ToSpan, civil::Date};
 use serde_json::{Value, json};
 
 // Reuse the selected day's proven scopes. For an uncollected day, use the
@@ -80,10 +88,34 @@ pub(super) fn require_connections(store: &Store, id: &str) -> Result<()> {
         409,
     )
 }
+/// The first instant of a pay period by the DSP's clocks, and the first after it.
+fn instants(store: &Store, id: &str, period: &EmployeeTimecardPeriod) -> Result<(String, String)> {
+    let zone = clock::zone(&store.find_dsp(id)?.timezone)?;
+    let midnight = |day: Date| {
+        zone.to_timestamp(day.at(0, 0, 0, 0))
+            .map(|start| at(start.as_millisecond()))
+            .map_err(|_| Error::new("invalid_date", 400))
+    };
+    let start = period.start()?;
+    Ok((midnight(start)?, midnight(start + PERIOD_DAYS.days())?))
+}
+/// The latest job that collected `date`. A Paycom job reads a whole pay period, whichever day it
+/// names, and the one it runs in when it names none; until a collection says when periods begin,
+/// one that names none counts for any day.
+fn latest_job(store: &Store, id: &str, date: &str, provider: Provider) -> Result<Option<JobRow>> {
+    let kind = provider.job_kind();
+    if provider == paycom::PROVIDER
+        && let Some(period) = punches::timecards::period_holding(store, id, date)?
+    {
+        let (from, until) = instants(store, id, &period)?;
+        return store.latest_job_for_days(id, kind, (&period.from, &period.to), (&from, &until));
+    }
+    store.latest_job_for_date(id, kind, date)
+}
 fn sync_source(store: &Store, id: &str, date: &str, provider: Provider) -> Result<DailySyncSource> {
     let kind = provider.job_kind();
     let active = store.active_job_of(id, kind)?;
-    let mut latest = store.latest_job_for_date(id, kind, date)?;
+    let mut latest = latest_job(store, id, date, provider)?;
     if let Some(row) = &latest
         && provider == cortex::PROVIDER
         && let Some((prefix, _)) = row.idempotency_key.rsplit_once(":flex:")

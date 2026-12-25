@@ -29,10 +29,12 @@ pub(crate) async fn kept_employees(run: &Run<'_>, question: Value) -> Result<Vec
 }
 
 /// The employees and cards read for `period`, a provider's period, each employee with the link
-/// to their timecard at `site`.
+/// to their timecard at `site`. They count as collected at `since`, before the first was read: a
+/// punch made after it may be missing.
 pub(super) fn workforce(
     site: &str,
     period: &Value,
+    since: i64,
     employees: Vec<Value>,
     timecards: Vec<Value>,
 ) -> Value {
@@ -44,5 +46,5 @@ pub(super) fn workforce(
         })
         .collect::<Vec<_>>();
     json!({"employees":employees,"timecards":timecards,"sources":sources,
-        "from":s(period, "start"),"to":s(period, "end"),"collectedAt":db::iso()})
+        "from":s(period, "start"),"to":s(period, "end"),"collectedAt":db::at(since)})
 }
