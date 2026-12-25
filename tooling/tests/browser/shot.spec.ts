@@ -28,15 +28,18 @@ function read(file: string) {
 test('a shot clicks each control it names in turn, then saves the window a pixel to a pixel', async () => {
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dispatch-shot-test-'));
   try {
-    // The page is white; the dialog its button opens covers it in red, and in blue once saved.
+    // The page is white, and green while its menu is open; the dialog its button opens covers it
+    // in red, and in blue once saved.
     const page = path.join(dir, 'page.html');
     fs.writeFileSync(
       page,
       `<style>body { background: rgb(255, 255, 255); }
+        body:has(details[open]) { background: rgb(0, 255, 0); }
         dialog::backdrop { background: rgb(255, 0, 0); }
         dialog.saved::backdrop { background: rgb(0, 0, 255); }</style>
       <button onclick="document.querySelector('dialog').showModal()">Write up</button>
       <button>Close week</button><button>Close day</button>
+      <details><summary aria-label="Account menu">PO</summary>Sign out</details>
       <dialog><button onclick="this.parentElement.classList.add('saved')">Save</button></dialog>`,
     );
     const storage = path.join(dir, 'storage.json');
@@ -64,6 +67,10 @@ test('a shot clicks each control it names in turn, then saves the window a pixel
     assert.deepEqual(await shot('saved.png', ['Write up', 'Save']), {
       size: '1920x1080',
       first: [0, 0, 255],
+    });
+    assert.deepEqual(await shot('menu.png', ['Account menu']), {
+      size: '1920x1080',
+      first: [0, 255, 0],
     });
     for (const [click, said] of [
       ['Delete', 'Nothing to click is named "Delete".'],

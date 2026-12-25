@@ -59,8 +59,10 @@ const CLICKABLE = [
 /** The one control shown that `name` names: by its whole accessible name, else by a part of it. */
 async function control(page: Page, name: string): Promise<Locator> {
   for (const exact of [true, false]) {
+    // What opens a menu is its `<summary>`, which has no role.
+    const menu = page.locator('summary').and(page.getByLabel(name, { exact }));
     const named = CLICKABLE.map((role) => page.getByRole(role, { name, exact }))
-      .reduce((all, each) => all.or(each))
+      .reduce((all, each) => all.or(each), menu)
       .filter({ visible: true });
     const count = await named.count();
     if (count === 1) return named;
