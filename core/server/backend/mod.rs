@@ -4,6 +4,7 @@ pub mod admission;
 #[path = "../api/mod.rs"]
 pub mod api;
 pub mod cache;
+pub mod faults;
 pub mod http;
 pub mod live;
 pub mod mail;

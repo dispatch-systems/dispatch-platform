@@ -7,8 +7,13 @@ use crate::{
     accounts::api::types::Dsp,
     collection::api::types::{LiveError, LiveRead, LiveReading},
     db::{self, Store},
-    manifest::registry,
+    manifest::{Feature, Reads, registry},
 };
+
+/// How long a reader's reads fail, from the first to the newest, before it's failing: one alone is
+/// still to be tried again. A minute short of half an hour, as two that far apart begin a moment
+/// more or less than that apart.
+const FAILING_MS: i64 = 29 * 60 * 1000;
 
 /// How `reader` reads for `dsp` now: none while it reads nothing there, as while its feature is
 /// off or its schedule isn't set. Refused for a reader no feature declares (`not_found`).
@@ -38,3 +43,60 @@ pub fn reading(db: &Store, dsp: &Dsp, reader: &str) -> Result<Option<LiveReading
             }),
     }))
 }
+
+/// How a reader stands for a DSP: whether it reads now, and gets anywhere.
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::collection) enum Standing {
+    /// It reads nothing now, as outside its window.
+    Resting,
+    Reading,
+    /// It reads, and its reads have failed for half an hour.
+    Failing,
+}
+
+/// How `reader` stands for `dsp` at `now`.
+pub(in crate::collection) fn standing(
+    db: &Store,
+    dsp: &Dsp,
+    feature: &Feature,
+    reader: &dyn Reads,
+    now: i64,
+) -> Result<Standing> {
+    let Some(plan) = plan(db, &dsp.id, &dsp.timezone, feature, reader)? else {
+        return Ok(Standing::Resting);
+    };
+    let ended = db.last_ended(reader.id(), &dsp.id)?;
+    let open = plan.open_at(now);
+    let Some(day) = open.filter(|day| ended.is_none_or(|last| last < day.date)) else {
+        return Ok(Standing::Resting);
+    };
+    let apart = plan.schedule.apart().as_millis() as i64;
+    let failed = db.failed_reads(reader.id(), &dsp.id, day.open)?;
+    Ok(if failing(&failed, apart, now) {
+        Standing::Failing
+    } else {
+        Standing::Reading
+    })
+}
+
+/// Whether reads `apart` milliseconds from each other have failed for half an hour at `now`,
+/// `failed` being when each began, the newest first. One that began longer before the next than
+/// that and half an hour more says nothing of now: the reader rested in between, as while its
+/// connection waited for a person.
+fn failing(failed: &[i64], apart: i64, now: i64) -> bool {
+    let mut next = now;
+    for at in failed {
+        if next - at > apart + FAILING_MS {
+            return false;
+        }
+        if failed[0] - at >= FAILING_MS {
+            return true;
+        }
+        next = *at;
+    }
+    false
+}
+
+#[cfg(test)]
+#[path = "../../tests/backend/readers/status.rs"]
+mod tests;

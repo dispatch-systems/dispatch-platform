@@ -374,7 +374,7 @@ async fn a_deleted_dsps_captured_mail_goes_and_none_is_after_nor_outlives_its_me
             )
             .unwrap();
         let row = db.platform.one_as::<mail::PendingMail>(
-            "SELECT id,encrypted_message,attempts FROM outbox WHERE id=?",
+            "SELECT id,encrypted_message,attempts,kind FROM outbox WHERE id=?",
             [id],
         );
         picked.push(row.unwrap().unwrap());

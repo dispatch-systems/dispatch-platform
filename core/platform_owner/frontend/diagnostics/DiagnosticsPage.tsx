@@ -4,7 +4,12 @@ import {
   parseHash,
   replaceHashQuery,
 } from '../../../shell/frontend/runtime/navigation.js';
-import { usePlatformDiagnostics, usePlatformJobs, usePlatformHealth } from '../../api/client.js';
+import {
+  usePlatformDiagnostics,
+  usePlatformJobs,
+  usePlatformHealth,
+  usePlatformTroubles,
+} from '../../api/client.js';
 import { DataState, ErrorBox, Header, Tabs } from '../../../shell/frontend/ui/index.js';
 import { collectionHistory } from './collection-history.js';
 import { DiagnosticsCollections } from './DiagnosticsCollections.js';
@@ -30,6 +35,7 @@ export function DiagnosticsPage() {
     ['overview', 'test-dsps'].includes(place.tab) ? 15000 : 0,
   );
   const jobs = usePlatformJobs(['overview', 'collections'].includes(place.tab) ? 5000 : -1);
+  const troubles = usePlatformTroubles(place.tab === 'overview' ? 30000 : 0);
   const sources = useMemo(() => collectionHistory(jobs.data ?? []), [jobs.data]);
   // A link to another tab changes only the address's query, which does not remount the page.
   useEffect(() => {
@@ -47,12 +53,17 @@ export function DiagnosticsPage() {
   const attention = sources.filter((source) => source.warnings.length).length;
   const mailFailed = health.data?.mail.failed ?? 0;
   const overview =
-    health.data && diagnostics.data && jobs.data
-      ? { health: health.data, diagnostics: diagnostics.data, jobs: jobs.data }
+    health.data && diagnostics.data && jobs.data && troubles.data
+      ? {
+          health: health.data,
+          diagnostics: diagnostics.data,
+          jobs: jobs.data,
+          troubles: troubles.data,
+        }
       : undefined;
   const error =
     place.tab === 'overview'
-      ? diagnostics.error || health.error || jobs.error
+      ? diagnostics.error || health.error || jobs.error || troubles.error
       : place.tab === 'email'
         ? health.error
         : place.tab === 'collections'
@@ -62,6 +73,7 @@ export function DiagnosticsPage() {
     health.refresh();
     diagnostics.refresh();
     jobs.refresh();
+    troubles.refresh();
   };
   const count = (text: string, value: number) => (
     <>
@@ -87,7 +99,7 @@ export function DiagnosticsPage() {
       {place.tab === 'overview' && (
         <DataState
           data={overview}
-          failed={Boolean(health.error || diagnostics.error || jobs.error)}
+          failed={Boolean(health.error || diagnostics.error || jobs.error || troubles.error)}
           retry={retry}
         >
           {(data) => (
@@ -96,6 +108,7 @@ export function DiagnosticsPage() {
               diagnostics={data.diagnostics}
               jobs={data.jobs}
               sources={sources}
+              troubles={data.troubles}
               openSource={(source, run) => go('collections', source, run)}
               openEmail={() => go('email')}
             />

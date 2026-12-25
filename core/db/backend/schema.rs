@@ -49,6 +49,7 @@ pub const TABLES: Tables = &[
             "demo_requests",
             "demo_messages",
             "demo_notices",
+            "troubles",
             "backup_schedules",
             "backup_rules",
             "backups",
@@ -273,6 +274,13 @@ const PLATFORM: &[Migration] = &[
         name: "account_links",
         apply: Sql(include_str!(
             "../../accounts/migrations/platform/0036_account_links.sql"
+        )),
+    },
+    Migration {
+        id: 37,
+        name: "troubles",
+        apply: Sql(include_str!(
+            "../../platform_owner/migrations/platform/0037_troubles.sql"
         )),
     },
 ];

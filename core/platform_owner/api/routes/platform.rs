@@ -82,6 +82,7 @@ pub fn routes() -> Vec<Route> {
             remove_beta_tester,
         ),
         read("/api/platform/health", PlatformOwner, health),
+        read("/api/platform/troubles", PlatformOwner, troubles),
         read("/api/platform/mail", PlatformOwner, mail_log),
         write("/api/platform/mail/{id}/retry", PlatformOwner, retry_mail),
         write(
@@ -375,6 +376,11 @@ fn health(db: &Store, owner: &User, _: &Input) -> Result<Reply> {
         },
         mail: mail::health(db, state)?,
     })
+}
+
+/// What's broken now, as the last look found it.
+fn troubles(db: &Store, _: &User, _: &Input) -> Result<Reply> {
+    Reply::of(&db.platform_troubles()?)
 }
 
 fn diagnostics(db: &Store, owner: &User, _: &Input) -> Result<Reply> {

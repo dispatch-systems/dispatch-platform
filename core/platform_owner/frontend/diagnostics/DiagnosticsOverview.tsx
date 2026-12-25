@@ -1,7 +1,7 @@
 import { AlertTriangle, ChevronRight, CircleX, Cpu, Globe, HardDrive, Mail } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { Job } from '../../../collection/api/index.js';
-import type { PlatformDiagnostics, PlatformHealth } from '../../api/index.js';
+import type { PlatformDiagnostics, PlatformHealth, PlatformTrouble } from '../../api/index.js';
 import {
   Badge,
   DataTable,
@@ -51,6 +51,7 @@ export function DiagnosticsOverview({
   diagnostics,
   jobs,
   sources,
+  troubles,
   openSource,
   openEmail,
 }: {
@@ -58,13 +59,14 @@ export function DiagnosticsOverview({
   diagnostics: PlatformDiagnostics;
   jobs: Job[];
   sources: Source[];
+  troubles: PlatformTrouble[];
   /** Opens a source in Collections, with one of its runs expanded when named. */
   openSource: (key: string, run?: string) => void;
   openEmail: () => void;
 }) {
   const { browsers, mail } = health;
   const running = jobs.filter((job) => isUnderway(job.status));
-  const attention = issues(health, diagnostics, sources);
+  const attention = issues(health, diagnostics, sources, troubles);
   const columns: TableColumn<Source>[] = [
     {
       id: 'source',

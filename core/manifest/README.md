@@ -54,6 +54,7 @@ Every field of `Feature`, as `feature.rs` fills it.
 | `cached`                   | `caching`         | What evicts the reads it caches, and any other owner's read its data feeds.                                                                                                                |
 | `maintenance`              | `upkeep`          | Platform-wide upkeep, each task at its own interval; unavailable to custom features.                                                                                                       |
 | `dsp_maintenance`          | `dsp_maintenance` | Upkeep run separately for each active DSP with the feature enabled, restricted to its owner for a custom feature.                                                                          |
+| `troubles`                 | `troubles`        | What of its own is broken at a DSP now, each by an ID and a few plain words, which the platform owner alone sees and is emailed.                                                           |
 | `audit`                    | `audit`           | How its actions read in the activity log: the areas they are listed under, the kinds of record they name, and today's names.                                                               |
 | `demo`                     | `commands`        | What fills a new DSP with its demo data, for the development seed and Diagnostics' test DSPs.                                                                                              |
 | `commands`                 | `commands`        | Its operator commands of the binary, every one whose name begins with its prefix.                                                                                                          |
@@ -275,6 +276,21 @@ its own failures and uses `state.run_serving(dsp, domain, ...)` for writes, chec
 again in that turn after awaiting outside work. Startup refuses a custom feature declaring
 platform-wide `maintenance`.
 
+### Troubles
+
+What of a feature's own is broken at a DSP, for the platform owner alone (`troubles.rs`):
+
+```rust
+troubles: Some(backend::phone::offline::offline),
+
+pub fn offline(db: &Store, dsp: &Dsp, now: i64) -> Result<Vec<Trouble>> { … }
+```
+
+Core asks it of each active DSP with the feature on, once a minute, and keeps what it answers:
+the owner is emailed of each once, by its ID, and its words are what the email and the pages say.
+A failure that is still to be tried again is no trouble yet. Connections, collections, schedules
+and live readers are core's to tell; a live reader only names what it reads (`label`).
+
 ### Live readers
 
 What a feature reads from a provider for each DSP through its day, every half a minute at most, on
@@ -293,6 +309,9 @@ impl LiveReader for Routes {
     type Read = Day;     // one whole read, from `read` to `kept`
     fn id(&self) -> &'static str {
         "fuel.prices" // `<feature>.<what>`, permanent: each read's record is kept under it
+    }
+    fn label(&self) -> &'static str {
+        "Fuel prices" // what it reads, as the platform owner is told it's failing
     }
     fn schedule(&self, db: &Store, dsp: &str) -> Result<Option<Schedule>> {
         let set: Set = settings::read(db, dsp, &COLLECTION)?; // its days, times and interval

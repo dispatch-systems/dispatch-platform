@@ -62,7 +62,7 @@ export const feature: FrontendFeature = {
       preload: loadDsps,
       render: () => createElement(DspsPage),
       prefetch: ({ session, warm }) => {
-        if (session?.user.platformOwner) warm(['/api/platform/dsps']);
+        if (session?.user.platformOwner) warm(['/api/platform/dsps', '/api/platform/troubles']);
       },
     },
     {

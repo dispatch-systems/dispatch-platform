@@ -62,8 +62,8 @@ test('Diagnostics validates reads and fixture replies, including large byte coun
 });
 
 test('a healthy platform needs no attention; memory, storage and failed mail each raise one issue', () => {
-  assert.deepEqual(issues(health(true, 0), diagnostics(15 * 1024 ** 3), []), []);
-  const found = issues(health(false, 2), diagnostics(14.5 * 1024 ** 3), []);
+  assert.deepEqual(issues(health(true, 0), diagnostics(15 * 1024 ** 3), [], []), []);
+  const found = issues(health(false, 2), diagnostics(14.5 * 1024 ** 3), [], []);
   assert.deepEqual(
     found.map((issue) => issue.id),
     ['browser-memory', 'storage', 'email'],
@@ -82,9 +82,38 @@ test('a collection that failed last opens its failure, not a run cancelled since
     runs: [run('cancelled'), run('failed')],
     outcome: run('failed'),
   } as CollectionSource;
-  const [issue] = issues(health(true, 0), diagnostics(15 * 1024 ** 3), [source]);
+  const [issue] = issues(health(true, 0), diagnostics(15 * 1024 ** 3), [source], []);
   assert.equal(issue!.tone, 'failed');
   assert.deepEqual(issue!.open, { tab: 'collections', source: source.key, run: 'failed' });
+});
+
+test('what is broken is one issue for each DSP, but a collection, which its runs say', () => {
+  const trouble = (dspId: string | null, name: string, words: string, collection = false) => ({
+    id: `${dspId}:${words}`,
+    dspId,
+    name,
+    words,
+    collection,
+    beganAt: '2026-09-20T00:00:00Z',
+  });
+  const found = issues(
+    health(true, 0),
+    diagnostics(15 * 1024 ** 3),
+    [],
+    [
+      trouble(null, 'Dispatch', '1 server error in the last hour'),
+      trouble('one', 'Northline Logistics', 'DVIC failed', true),
+      trouble('one', 'Northline Logistics', 'Paycom error'),
+      trouble('one', 'Northline Logistics', 'Live routes failing'),
+    ],
+  );
+  assert.deepEqual(
+    found.map(({ title, details, tone }) => [title, details, tone]),
+    [
+      ['Dispatch', ['1 server error in the last hour'], 'failed'],
+      ['Northline Logistics', ['Paycom error', 'Live routes failing'], 'failed'],
+    ],
+  );
 });
 
 test('an email is undelivered, waiting on the person, or done', () => {

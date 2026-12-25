@@ -2,7 +2,10 @@
 //! for a DSP that isn't active waiting until it is.
 use common::{audits, seeded};
 use dispatch_core::testing as common;
-use dispatch_core::{db::now, server::mail};
+use dispatch_core::{
+    db::{self, now},
+    server::mail,
+};
 use rusqlite::params;
 
 #[test]
@@ -138,4 +141,50 @@ fn a_dsps_mail_waits_unsent_while_it_isnt_active() {
     status("active");
     assert_eq!(due(), ["mail_member"]);
     assert!(mail::sendable(&db, "mail_member").unwrap());
+}
+
+#[test]
+fn mail_that_keeps_failing_is_given_up_on_but_a_notice_of_whats_broken_is_not() {
+    common::install(&[], &[]);
+    let (_root, db) = seeded();
+    let owner = common::platform_owner(&db);
+    for kind in ["security", "trouble"] {
+        db.platform
+            .exec(
+                "INSERT INTO outbox(id,encrypted_message,available_at,created_at,kind,user_id) \
+                 VALUES (?1,'',0,?2,?1,?3)",
+                params![kind, now(), owner],
+            )
+            .unwrap();
+    }
+    // Each try of either comes due and fails, as with the server's connection gone.
+    let fails = || {
+        let tried = mail::due(&db, 5).unwrap();
+        for row in &tried {
+            mail::record_delivery(&db, row, Some("email_connection_failed")).unwrap();
+        }
+        tried.len()
+    };
+    let come_due = "UPDATE outbox SET available_at=0";
+    for _ in 0..5 {
+        db.platform.exec(come_due, []).unwrap();
+        assert_eq!(fails(), 2);
+    }
+    let failed = now();
+    db.platform.exec(come_due, []).unwrap();
+    assert_eq!(fails(), 1, "the notice alone");
+    let log = mail::log(&db).unwrap();
+    let left = |id: &str| log.iter().find(|m| m.id == id).unwrap();
+    assert_eq!(left("security").status, "failed");
+    let notice = left("trouble");
+    assert_eq!((notice.status.as_str(), notice.attempts), ("pending", 6));
+    let next = db::millis(notice.next_attempt_at.as_ref().unwrap()).unwrap();
+    assert!((16..=17).contains(&((next - failed) / 60_000)));
+    // Eight days on, the other is let go.
+    let week_old = "UPDATE outbox SET available_at=0,created_at=created_at-?";
+    let eight_days = 8 * 24 * 60 * 60 * 1000_i64;
+    db.platform.exec(week_old, [eight_days]).unwrap();
+    assert_eq!(fails(), 1);
+    let left: Vec<String> = mail::log(&db).unwrap().into_iter().map(|m| m.id).collect();
+    assert_eq!(left, ["trouble"]);
 }

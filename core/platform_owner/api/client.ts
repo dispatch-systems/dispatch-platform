@@ -14,6 +14,7 @@ import type {
   MailMessage,
   PlatformDiagnostics,
   PlatformHealth,
+  PlatformTrouble,
   Visibility,
 } from './index.js';
 import type { DspSummary } from '../../accounts/api/index.js';
@@ -25,6 +26,9 @@ import type { Job } from '../../collection/api/index.js';
 
 export const usePlatformDsps = (poll = 0) =>
   useCachedData<DspSummary[]>('/api/platform/dsps', poll);
+/** What's broken now at every DSP, and of the server itself. */
+export const usePlatformTroubles = (poll = 0) =>
+  useCachedData<PlatformTrouble[]>('/api/platform/troubles', poll);
 const dspFeatures = (dspId: string) => `/api/platform/dsps/${dspId}/features`;
 export const useDspFeatures = (dspId: string) =>
   useCachedData<DspFeatureReport>(dspFeatures(dspId));

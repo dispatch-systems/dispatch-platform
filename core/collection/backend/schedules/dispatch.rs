@@ -31,6 +31,12 @@ const ACTIVE_JOB: &str = concat!(
     " LIMIT 1"
 );
 
+/// What the run of the rule `rule` that was due at `due` is queued under, before what each of its
+/// requests adds.
+pub(super) fn run_key(rule: &str, due: &str) -> String {
+    format!("schedule:{rule}:{due}:")
+}
+
 impl Store {
     /// Queues now what one run of a schedule collecting by `value`'s `collects` queues, for
     /// `actor`, once for its `requestId`.
@@ -105,7 +111,7 @@ impl Store {
     /// finish before another recurring batch of its enters the queue.
     fn due_requests(&self, id: &str, row: &ScheduleRow) -> Result<Vec<(String, Provider, Value)>> {
         let pending = row.next_run.as_deref().unwrap_or("");
-        let key = format!("schedule:{}:{}:", row.id, pending);
+        let key = run_key(&row.id, pending);
         if self
             .jobs
             .one(

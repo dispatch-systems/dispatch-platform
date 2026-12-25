@@ -145,6 +145,7 @@ button.dsp-name small {
 .dsp-rows button.dsp-name {
   width: 100%;
   min-height: 60px;
+  padding-block: 10px;
 }
 .dsp-rows button.dsp-name .dsp-name-copy {
   flex: 1;

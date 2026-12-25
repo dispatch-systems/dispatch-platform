@@ -31,4 +31,6 @@ export const kindLabel = (message: MailMessage) =>
       ? 'Password reset'
       : message.kind === 'security'
         ? 'Security notice'
-        : ((message.kind && mailKindLabel(message.kind)) ?? 'Email');
+        : message.kind === 'trouble'
+          ? 'Problem notice'
+          : ((message.kind && mailKindLabel(message.kind)) ?? 'Email');

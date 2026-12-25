@@ -7,6 +7,7 @@ pub(crate) mod files;
 pub(crate) mod live;
 pub(crate) mod model;
 pub(crate) mod numbers;
+pub(crate) mod offline;
 pub(crate) mod outbox;
 pub(crate) mod pairing;
 pub(crate) mod storage;

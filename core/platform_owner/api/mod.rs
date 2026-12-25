@@ -32,6 +32,7 @@ pub fn typescript(cfg: &ts_rs::Config) -> crate::Typescript {
         types::MailHealth,
         types::PlatformDiagnostics,
         types::PlatformHealth,
+        types::PlatformTrouble,
         types::TransportHealth,
         types::Visibility,
     )

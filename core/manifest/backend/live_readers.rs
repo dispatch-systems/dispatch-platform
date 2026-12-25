@@ -28,6 +28,8 @@ pub trait LiveReader: Sync + 'static {
     type Read: Send + Sync + 'static;
     /// Its id, `<feature>.<what>`: permanent, as each read's record is kept under it.
     fn id(&self) -> &'static str;
+    /// What it reads, as the platform owner is told it's failing: "Live routes".
+    fn label(&self) -> &'static str;
     /// The DSP's schedule, read from the feature's own settings: none while it reads nothing
     /// there. Asked again each minute, and at once when it wakes the readers
     /// (`State::readers_wake`), so it may space its reads for a while, as while its provider
@@ -125,6 +127,7 @@ impl Schedule {
 /// and a manifest lists its readers as these.
 pub trait Reads: Sync {
     fn id(&self) -> &'static str;
+    fn label(&self) -> &'static str;
     fn schedule(&self, db: &Store, dsp: &str) -> Result<Option<Schedule>>;
     /// A DSP's memory, as a day's reading starts.
     fn held(&self) -> Box<dyn Any + Send>;
@@ -148,6 +151,9 @@ pub trait Reads: Sync {
 impl<T: LiveReader> Reads for T {
     fn id(&self) -> &'static str {
         LiveReader::id(self)
+    }
+    fn label(&self) -> &'static str {
+        LiveReader::label(self)
     }
     fn schedule(&self, db: &Store, dsp: &str) -> Result<Option<Schedule>> {
         LiveReader::schedule(self, db, dsp)

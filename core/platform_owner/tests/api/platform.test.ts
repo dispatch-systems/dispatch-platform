@@ -18,6 +18,54 @@ test('only the platform owner reads the platform: its DSPs, health and diagnosti
   assert.equal(diagnostics.value.runtime.workerMemoryBytes, 0);
 });
 
+test('only the platform owner reads what is broken at a DSP, its own members included', async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const owner = await f.client();
+  const member = await f.client(demo.member);
+  const north = member.session.dsps[0];
+  await member.select(north.id);
+  f.database('data/platform/accounts.sqlite', (db) =>
+    db.exec(`
+      INSERT INTO troubles(id,dsp_id,words,began_at,ended_at) VALUES
+        ('${north.id}:connection:paycom','${north.id}','Paycom error',0,NULL),
+        ('${north.id}:connection:cortex','${north.id}','Cortex error',0,1),
+        ('${north.id}:collection:dvic','${north.id}','DVIC failed',0,NULL),
+        ('server',NULL,'2 server errors in the last hour',0,NULL);
+    `),
+  );
+  const beganAt = '1970-01-01T00:00:00.000Z';
+  assert.deepEqual(await owner.read('/api/platform/troubles'), [
+    {
+      id: 'server',
+      dspId: null,
+      name: 'Dispatch',
+      words: '2 server errors in the last hour',
+      beganAt,
+      collection: false,
+    },
+    {
+      id: `${north.id}:collection:dvic`,
+      dspId: north.id,
+      name: north.name,
+      words: 'DVIC failed',
+      beganAt,
+      collection: true,
+    },
+    {
+      id: `${north.id}:connection:paycom`,
+      dspId: north.id,
+      name: north.name,
+      words: 'Paycom error',
+      beganAt,
+      collection: false,
+    },
+  ]);
+  assert.equal((await member.get('/api/platform/troubles')).status, 403);
+  for (const path of ['/api/session', '/api/dsp/connections'])
+    assert.doesNotMatch((await member.get(path)).body, /Paycom error|server errors/);
+});
+
 test('a disabled DSP signs its people out and lets none in, until enabling it turns it back on as it was', async (t) => {
   const f = await fixture();
   t.after(f.close);
@@ -91,6 +139,7 @@ test('deleting a disabled DSP leaves nothing of it, frees its code and unpairs i
         INSERT INTO memberships(id,user_id,dsp_id,role) VALUES ('mem_${n}','usr_${n}','${dsp}','member');
         INSERT INTO sessions(hash,user_id,user_version,expires_at,created_at)
           VALUES ('s${n}','usr_${n}',1,9000000000000,0);
+        INSERT INTO troubles(id,dsp_id,words,began_at) VALUES ('t${n}','${dsp}','DVIC failed',0);
       `),
     );
   }
@@ -109,6 +158,7 @@ test('deleting a disabled DSP leaves nothing of it, frees its code and unpairs i
           'driver_codes',
           'outbox',
           'agent_activity',
+          'troubles',
         ].map((table) =>
           count(`SELECT count(*) FROM ${table} WHERE ${table === 'dsps' ? 'id' : 'dsp_id'}=?`),
         ),
@@ -133,7 +183,7 @@ test('deleting a disabled DSP leaves nothing of it, frees its code and unpairs i
   // Nothing of its folder is left among the DSPs'.
   const folders = fs.readdirSync(path.join(f.root, 'dsps'));
   assert(!folders.some((name) => name.includes(north.id)), String(folders));
-  assert.deepEqual(held(north.id), Array(11).fill(0));
+  assert.deepEqual(held(north.id), Array(12).fill(0));
   const [legacy, deletions, deleted] = platform((db) => [
     db.prepare("SELECT count(*) n FROM users WHERE id='usr_0'").get()!.n,
     db.prepare('SELECT count(*) n FROM dsp_deletions').get()!.n,

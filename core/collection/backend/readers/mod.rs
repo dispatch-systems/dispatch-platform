@@ -18,6 +18,7 @@ mod task;
 pub(super) mod turn;
 
 pub use status::reading;
+pub(super) use status::{Standing, standing};
 pub use turn::{aside, together};
 
 use crate::{

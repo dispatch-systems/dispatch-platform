@@ -78,7 +78,7 @@ impl Scheduled {
             .find(|offered| offered.as_str() == collection)
             .ok_or_else(|| Error::new("invalid_input", 400))
     }
-    fn provider(self) -> Provider {
+    pub(crate) fn provider(self) -> Provider {
         Provider::new(self.collector.id())
     }
 }

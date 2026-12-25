@@ -51,6 +51,31 @@ impl Store {
             [reader, dsp],
         )
     }
+    /// When each read of `reader`'s for the DSP since `open` that failed began, the newest first:
+    /// none from before the last it kept.
+    pub(super) fn failed_reads(&self, reader: &str, dsp: &str, open: i64) -> Result<Vec<i64>> {
+        let failed: Vec<(i64,)> = self.jobs.query_as(
+            "SELECT at FROM live_reads WHERE reader=?1 AND dsp_id=?2 AND at>=?3 \
+             AND at>COALESCE((SELECT max(at) FROM live_reads \
+             WHERE reader=?1 AND dsp_id=?2 AND at>=?3 AND outcome='kept'),0) ORDER BY at DESC",
+            params![reader, dsp, open],
+        )?;
+        Ok(failed.into_iter().map(|(at,)| at).collect())
+    }
+    /// Whether `reader` kept a read for the DSP that began after `since`.
+    pub(in crate::collection) fn kept_since(
+        &self,
+        reader: &str,
+        dsp: &str,
+        since: i64,
+    ) -> Result<bool> {
+        let kept: Option<(i64,)> = self.jobs.one_as(
+            "SELECT 1 FROM live_reads WHERE reader=? AND dsp_id=? AND at>? AND outcome='kept' \
+             LIMIT 1",
+            params![reader, dsp, since],
+        )?;
+        Ok(kept.is_some())
+    }
     pub(super) fn record_read(&self, read: &Read) -> Result<()> {
         let (outcome, code, counts) = match &read.outcome {
             Ok(counts) => {
