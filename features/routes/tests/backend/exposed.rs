@@ -388,30 +388,30 @@ async fn live_route_data_reads_today_with_its_assigned_routes_and_phones_only_wh
             shared: false,
         }])
     );
-    // Both dispatched: the package the second couldn't deliver is counted alone, and one a release
-    // before kept as taken off the first's route isn't, though it counts until the day's next read.
-    let removed = || {
-        let routes = offered.day(&db, &dsp).unwrap().routes;
-        routes.iter().map(|route| route.removed).collect::<Vec<_>>()
-    };
-    db.routes_live_db(&dsp)
-        .unwrap()
-        .0
+    // None is counted as taken off a route, though a release before kept rows of those.
+    let live = db.routes_live_db(&dsp).unwrap();
+    live.0
         .execute_batch(
             "INSERT INTO tasks(publication_id,day,itinerary_id,stop_id,task_id,transporter_id,\
              events,active) SELECT publication_id,day,itinerary_id,'stop-9','task-9',\
              transporter_id,'[]',0 FROM itineraries; \
-             UPDATE driver_days SET removed=NULL;",
+             ALTER TABLE driver_days DROP COLUMN removed;",
         )
         .unwrap();
-    assert_eq!(removed(), [1, 0]);
+    crate::backend::add_live_removed(&live).unwrap();
+    drop(live);
+    let counts = || {
+        let routes = offered.day(&db, &dsp).unwrap().routes.into_iter();
+        let of = |route: RouteDay| (route.not_delivered, route.removed);
+        routes.map(of).collect::<Vec<_>>()
+    };
+    assert_eq!(counts(), [(0, 0), (0, 0)]);
+    // Both dispatched: the package the second couldn't deliver is counted alone.
     crate::keep_live(&state, &dsp, dispatched, revision)
         .await
         .unwrap();
-    assert_eq!(removed(), [0, 0]);
+    assert_eq!(counts(), [(0, 0), (1, 0)]);
     let both = offered.day(&db, &dsp).unwrap().routes;
-    let counts: Vec<_> = both.iter().map(|route| route.not_delivered).collect();
-    assert_eq!(counts, [0, 1]);
     assert!(both.iter().all(|route| route.undelivered.is_empty()));
     // Live route data is no historical route data.
     let historical = dispatch_routes_contract::for_dsp(&db, &dsp)

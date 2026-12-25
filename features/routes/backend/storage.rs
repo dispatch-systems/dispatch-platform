@@ -82,7 +82,7 @@ pub(crate) fn add_old_days(db: &Db) -> Result<()> {
     Ok(())
 }
 /// Migration 14: each driver's day keeps how many packages were taken off its route, counted here
-/// from the rows of the days saved. With it, the views and an index no read uses dropped.
+/// from the rows of the days saved.
 pub(crate) fn add_removed(db: &Db) -> Result<()> {
     add_column(db, "driver_days", "removed", "INTEGER")?;
     db.0.execute_batch(include_str!("../migrations/routedata/0014_removed.sql"))?;
@@ -93,9 +93,10 @@ pub(crate) fn add_removed(db: &Db) -> Result<()> {
 pub(crate) fn add_live_work_phone(db: &Db) -> Result<()> {
     add_column(db, "itineraries", "work_phone", "TEXT")
 }
-/// Live route data's migration 4: each driver's day has historical route data's `removed`.
+/// Live route data's migration 4: each driver's day has historical route data's `removed`, none
+/// here, whichever release writes it.
 pub(crate) fn add_live_removed(db: &Db) -> Result<()> {
-    add_column(db, "driver_days", "removed", "INTEGER")
+    add_column(db, "driver_days", "removed", "INTEGER NOT NULL DEFAULT 0")
 }
 /// The tables route data reads: missing once initialized, they fail closed, rather than
 /// recreating lost data.
