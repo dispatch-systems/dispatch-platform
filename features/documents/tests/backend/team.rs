@@ -512,6 +512,26 @@ async fn an_account_linked_by_a_member_who_is_back_outlasts_the_sync_that_took_t
     assert_eq!(shared_with(&account, &folder), team);
 }
 
+// A member Google refused who is given Use Documents back while a sync shares with another is
+// asked about again within the minute, as anyone new is.
+#[tokio::test]
+async fn a_member_google_refused_who_is_back_is_still_to_share_with() {
+    let (_root, state, dsp) = platform();
+    let account = own_account();
+    crate::backend::support::connect_as(&state, &dsp, &account).await;
+    let avery = join(&state, &dsp, "Avery", "avery@example.net").await;
+    let folder = folder(&state, &dsp).await;
+    sync(&state, &dsp).await.unwrap();
+    join(&state, &dsp, "Blake", "blake@example.test").await;
+    leaves_documents(&state, &dsp, &avery).await;
+    let returns = returning(&state, &dsp, &avery).await;
+    on_sharing(&account, &folder, false, returns);
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shared_with(&account, &folder), ["blake@example.test"]);
+    let at = dsp.clone();
+    assert!(state.read(move |db| stale(db, &at)).await.unwrap());
+}
+
 // A member who uses the Documents account itself has the folder as its owner, which Google takes
 // from no one: they leave Documents as anyone does.
 #[tokio::test]
