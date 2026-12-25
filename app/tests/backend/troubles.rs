@@ -139,20 +139,25 @@ fn queued(db: &Store, dsp: &str, rule: &str, due: i64) {
     testing::schedule_due_at(db, dsp, rule, &at(due)).unwrap();
     db.schedule_due(dsp).unwrap();
 }
+/// Adds a part of `kind` that ran to the run of `rule` that was due at `due`.
+fn part_ran(db: &Store, dsp: &str, rule: &str, due: i64, kind: &str) {
+    let key = format!("schedule:{rule}:{}:part", at(due));
+    db.insert_job(dsp, None, &key, kind, 1, &json!({})).unwrap();
+    let ran = "UPDATE jobs SET attempt=1,status='succeeded' WHERE idempotency_key=?";
+    assert_eq!(db.jobs.exec(ran, [key]).unwrap(), 1);
+}
+fn timecards() -> Scheduled {
+    Scheduled::named("paycom").unwrap()
+}
 /// Ends whatever run of Timecards is queued.
 fn ended(db: &Store) {
-    let timecards = Scheduled::named("paycom").unwrap().collection.job_kind;
-    testing::set_status_of_kind(db, timecards, "succeeded").unwrap();
+    testing::set_status_of_kind(db, timecards().collection.job_kind, "succeeded").unwrap();
 }
 /// Turns Timecards' schedule on or off, as a person does.
 fn switch(db: &Store, dsp: &str, enabled: bool) {
-    let timecards = Scheduled::named("paycom").unwrap();
-    let revision = db
-        .scheduled_collection(dsp, timecards, false)
-        .unwrap()
-        .revision;
-    let value = json!({"enabled":enabled,"revision":revision});
-    db.switch_rules(dsp, timecards, &value).unwrap();
+    let schedule = db.scheduled_collection(dsp, timecards(), false).unwrap();
+    let value = json!({"enabled":enabled,"revision":schedule.revision});
+    db.switch_rules(dsp, timecards(), &value).unwrap();
 }
 
 /// One thing after another happens at a DSP, each on what the last left.
@@ -285,10 +290,12 @@ async fn each_thing_is_listed_while_it_is_broken() {
             &[],
         ),
         (
-            "a run has waited 31 minutes in the queue",
+            "a run has waited 31 minutes in the queue, but for its part of Cortex's",
             Box::new(|db, dsp| {
                 ended(db);
-                queued(db, dsp, &rule, noon - 31 * MINUTE);
+                let due = noon - 31 * MINUTE;
+                queued(db, dsp, &rule, due);
+                part_ran(db, dsp, &rule, due, DVIC);
             }),
             &["Timecards' schedule didn't run"],
         ),
@@ -301,16 +308,12 @@ async fn each_thing_is_listed_while_it_is_broken() {
             &[],
         ),
         (
-            "part of a run has waited 32 minutes, since another ran",
+            "a run has waited 32 minutes, but for another part of its own",
             Box::new(|db, dsp| {
                 ended(db);
                 let due = noon - 32 * MINUTE;
                 queued(db, dsp, &rule, due);
-                let part = format!("schedule:{rule}:{}:part", at(due));
-                db.insert_job(dsp, None, &part, DVIC, 1, &json!({}))
-                    .unwrap();
-                let ran = "UPDATE jobs SET attempt=1,status='succeeded' WHERE idempotency_key=?";
-                assert_eq!(db.jobs.exec(ran, [part]).unwrap(), 1);
+                part_ran(db, dsp, &rule, due, timecards().collection.job_kind);
             }),
             &[],
         ),
