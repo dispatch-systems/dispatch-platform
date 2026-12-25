@@ -59,11 +59,8 @@ impl Maintenance {
         if self.began.elapsed() >= FIRST_LOOK && self.running.insert(LOOK) {
             let state = state.clone();
             self.tasks.spawn(async move {
-                let looked = async {
-                    let free = available_space(&state.config.root)?;
-                    troubles::look(&state, now(), free).await
-                };
-                if let Err(error) = looked.await {
+                let free = available_space(&state.config.root);
+                if let Err(error) = troubles::look(&state, now(), free).await {
                     super::scheduler::failed("troubles_failed", &error);
                 }
                 LOOK

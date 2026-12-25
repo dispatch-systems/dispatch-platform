@@ -3,7 +3,7 @@
 //! emailed to the platform's owners once as the next look still finds it, what couldn't be looked
 //! at staying as it was. The server's own storage and backup are told of too. It looks by itself.
 use dispatch_core::{
-    Code, State,
+    Code, Error, State,
     backups::{PLATFORM, api::types::KeepUnit, history, schedule::Keep},
     collection::{jobs, registry::Provider, schedules::Scheduled},
     db::{self, Store, at},
@@ -33,8 +33,8 @@ struct Platform {
     dsp: String,
     /// Noon where the DSP is.
     noon: i64,
-    /// The storage left, in bytes.
-    free: u64,
+    /// The storage left, in bytes, where it can be read.
+    free: Option<u64>,
 }
 /// A DSP whose services are connected and have worked, with every feature on.
 fn platform() -> Platform {
@@ -57,13 +57,14 @@ fn platform() -> Platform {
         state,
         dsp,
         noon,
-        free: 15 << 30,
+        free: Some(15 << 30),
     }
 }
 impl Platform {
     /// What a look at `now` leaves listed.
     async fn listed(&self, now: i64) -> Vec<String> {
-        look(&self.state, now, self.free).await.unwrap();
+        let free = self.free.ok_or_else(|| Error::new("operation_failed", 500));
+        look(&self.state, now, free).await.unwrap();
         self.open()
     }
     /// What the last look left listed, the server's own first.
@@ -485,7 +486,7 @@ async fn storage_running_low_and_the_servers_own_backup_failing_are_told_of_once
         "it's tried again within the hour"
     );
     backed_up(&on.db, PLATFORM, 6, failed);
-    on.free = (29 << 30) / 2;
+    on.free = Some((29 << 30) / 2);
     let storage = "Only 14.5 GiB of storage is available";
     for minute in 4..=6 {
         assert_eq!(on.listed(noon + minute * MINUTE).await, [backup, storage]);
@@ -496,8 +497,17 @@ async fn storage_running_low_and_the_servers_own_backup_failing_are_told_of_once
     for words in [backup, storage] {
         assert!(text.contains(&format!("Dispatch: {words}\n")), "{text}");
     }
-    on.free = 15 << 30;
-    assert_eq!(on.listed(noon + 7 * MINUTE).await, [backup]);
+    // A DSP's is told of while the server's own can't be read, and that stays as it was.
+    on.free = None;
+    stands(&on.db, &on.dsp, paycom::PROVIDER, "error", None);
+    for minute in 7..=8 {
+        let listed = on.listed(noon + minute * MINUTE).await;
+        assert_eq!(listed, [backup, storage, "Paycom error"]);
+    }
+    assert_eq!(on.emails().len(), 2);
+    stands(&on.db, &on.dsp, paycom::PROVIDER, "ready", None);
+    on.free = Some(15 << 30);
+    assert_eq!(on.listed(noon + 9 * MINUTE).await, [backup]);
 }
 
 #[tokio::test]

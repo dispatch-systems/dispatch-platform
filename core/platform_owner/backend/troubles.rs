@@ -126,19 +126,24 @@ impl Open {
 /// Looks at what's broken at `now`, with `free` bytes of storage left, a DSP at a time so other
 /// work goes between, keeps what changed since the last look and emails the owners what they
 /// haven't been told of.
-pub async fn look(state: &Arc<State>, now: i64, free: u64) -> Result<()> {
+pub async fn look(state: &Arc<State>, now: i64, free: Result<u64>) -> Result<()> {
     let faults = state.faults.recent(now);
-    let own = state.read(move |db| server(db, faults, free)).await?;
-    let mut found: Vec<Found> = vec![(None, own)];
+    let own = state.read(move |db| server(db, faults, free?)).await;
+    let mut looked = vec![(None, own)];
     for dsp in state.read(|db| db.served_dsps()).await? {
         let id = dsp.id.clone();
-        match state.read(move |db| broken(db, &dsp, now)).await {
-            Ok(troubles) => found.push((Some(id), troubles)),
+        let troubles = state.read(move |db| broken(db, &dsp, now)).await;
+        looked.push((Some(id), troubles));
+    }
+    let mut found: Vec<Found> = Vec::new();
+    for (of, troubles) in looked {
+        match troubles {
+            Ok(troubles) => found.push((of, troubles)),
             // What's kept of it stays as it was at the last look.
             Err(error) => observability::event(
                 "error",
                 "troubles.unread",
-                json!({"dspId":id,"error":error.code}),
+                json!({"dspId":of,"error":error.code}),
             ),
         }
     }
@@ -213,7 +218,7 @@ impl Store {
         )?;
         Ok(listed.into_iter().map(|(id,)| id).collect())
     }
-    /// What `found` changes of what's kept: nothing of a DSP that couldn't be looked at, and all
+    /// What `found` changes of what's kept: nothing of one that couldn't be looked at, and all
     /// of one no longer active ends.
     fn trouble_changes(&self, found: &[Found], now: i64) -> Result<Vec<Change>> {
         let served: HashSet<String> = self.served_ids()?.into_iter().collect();
