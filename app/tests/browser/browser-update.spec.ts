@@ -1,9 +1,4 @@
-import {
-  asksToClose,
-  test,
-  expect,
-  openDsp,
-} from '../../../core/shell/tests/support/fixtures.js';
+import { asksToClose, test, expect, openDsp } from '../../../core/shell/tests/support/fixtures.js';
 import {
   clockVisible,
   loginWithClock,
