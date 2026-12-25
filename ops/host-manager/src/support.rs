@@ -1,5 +1,6 @@
 //! The AI Support worker's files, which the release before this one still ships: Production keeps
-//! that release to roll back to, so its build must still verify. No build made since has them.
+//! that release to roll back to, so its build must still verify. No build made since has them, and this goes with the worker's
+//! tables, one release later (`ops/rollback-storage.md`).
 use crate::Result;
 use serde_json::Value;
 
