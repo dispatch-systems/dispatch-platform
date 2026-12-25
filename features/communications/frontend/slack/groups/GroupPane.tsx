@@ -11,7 +11,7 @@ import type { OpenPane } from '../../shared/open-pane.js';
 import { PaneHead } from '../../shared/PaneHead.js';
 import { ThreadPending } from '../../shared/ThreadFrame.js';
 import { useGroup } from './useGroup.js';
-import type { Changed } from '../../inbox/line-reads.js';
+import type { Changed } from '../../inbox/inbox.js';
 import { useDone } from '../../shared/useDone.js';
 import { usePanel } from '../../shared/usePanel.js';
 

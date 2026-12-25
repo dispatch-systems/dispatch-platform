@@ -1,8 +1,7 @@
 import { useEffect } from 'react';
 import { cacheLimits } from '../../../../core/shell/frontend/runtime/data-cache.js';
 import type { ConversationReads } from '../conversations/reads.js';
-import type { Row } from '../inbox/inbox.js';
-import type { Changed } from '../inbox/line-reads.js';
+import type { Changed, Row } from '../inbox/inbox.js';
 
 /** How many of the first waiting are read before they're opened. */
 const WARMED = 3;

@@ -2,15 +2,11 @@ import type { Communications, CommunicationsUpdates, DispatchPhone } from '../..
 import { dataCache } from '../../../../core/shell/frontend/runtime/data-cache.js';
 import { ConversationReads } from '../conversations/reads.js';
 import { keptAt, type TextingLine } from '../line.js';
-import { updated } from './inbox.js';
+import { updated, type Changed } from './inbox.js';
 
 // What the page read of its line: the list as it is now, and the conversations read. Kept while
 // Dispatch is open in the tab, outside the page, so it opens as it was left and asks only what
 // changed since; in memory alone, and gone as the session or the view of the DSP changes.
-
-/** What changed in the latest update: the conversations and groups, or every one after reading
- * afresh. */
-export type Changed = { at: number; ids: readonly string[] | 'all' };
 
 export class LineReads {
   /** The list the page's own writes and each update change in turn. */

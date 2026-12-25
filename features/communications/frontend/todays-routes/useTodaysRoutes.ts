@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Communications } from '../../api/index.js';
 import { getTodaysRoutes, todaysRoutesUrl } from '../../api/client.js';
 import { useData } from '../../../../core/shell/frontend/runtime/data-reads.js';
-import type { Changed } from '../inbox/line-reads.js';
+import type { Changed } from '../inbox/inbox.js';
 import { routeGroups, routeRows, type TodaysRead } from './todays-routes.js';
 
 // Today's Routes as live route data holds it, read while it shows: at once, again every

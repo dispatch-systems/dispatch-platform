@@ -27,6 +27,10 @@ import {
 // Routes' among its own, the latest written in first, down to where the first of the two to stop
 // stops; Today's Routes lists its own by its own read (`todays-routes/todays-routes.ts`).
 
+/** What changed in the latest update: the conversations and groups, or every one after reading
+ * afresh. */
+export type Changed = { at: number; ids: readonly string[] | 'all' };
+
 /** A row of the list: a conversation, or a group. */
 type Listed = Pick<Conversation, 'id' | 'state' | 'waitingSince'> & { lastAt: number | null };
 

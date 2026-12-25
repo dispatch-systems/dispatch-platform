@@ -4,8 +4,7 @@ import type { ConversationWindowRequest, LineTexting } from '../../api/client.js
 import { ApiError } from '../../../../core/shell/frontend/runtime/api.js';
 import { canPrefetch } from '../../../../core/shell/frontend/runtime/prefetch.js';
 import { messageOf } from '../../../../core/shell/frontend/lib/errors.js';
-import type { Changed } from '../inbox/line-reads.js';
-import { newer } from '../inbox/inbox.js';
+import { newer, type Changed } from '../inbox/inbox.js';
 import { byTs, fresh, joined } from './messages.js';
 
 // The conversations the page has read, kept while Dispatch is open (`inbox/line-reads.ts`), so one
