@@ -7,14 +7,17 @@ use crate::routes::{
     Request, capture::add_capture_bytes, fixture,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use flate2::{Compression, write::GzEncoder};
 use serde_json::json;
-use std::sync::Arc;
+use std::{io::Write, sync::Arc};
 
-/// `text` as zstd packs it.
-fn zstd(text: &str) -> Compressed {
+/// `text` as Amazon sends it.
+fn sent(text: &str) -> Compressed {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    encoder.write_all(text.as_bytes()).unwrap();
     Compressed {
-        encoding: Encoding::Zstd,
-        body: zstd::encode_all(text.as_bytes(), 3).unwrap(),
+        encoding: Encoding::Gzip,
+        body: encoder.finish().unwrap(),
         bytes: text.len(),
     }
 }
@@ -22,8 +25,13 @@ fn zstd(text: &str) -> Compressed {
 #[test]
 fn a_response_reads_as_its_text_however_it_is_compressed_and_only_whole() {
     let text = r#"{"itineraryDetails":{"stops":[]}}"#;
-    for held in [Compressed::of_text(text).unwrap(), zstd(text)] {
+    for held in [Compressed::of_text(text).unwrap(), sent(text)] {
         assert_eq!(held.text().unwrap(), text);
+        let packed = held.clone().packed().unwrap();
+        assert_eq!(
+            (packed.encoding, &*packed.text().unwrap()),
+            (Encoding::Zstd, text)
+        );
         // One that isn't as long as it says isn't the response that was stored, and one longer
         // than a response may be isn't read at all.
         for (bytes, refused) in [
@@ -59,9 +67,9 @@ fn a_job_carries_a_capture_compressed_and_it_reads_as_it_was() {
         provider: None,
     };
     let mut capture = fixture(&request).unwrap();
-    // One response compressed as nothing here compresses one.
+    // One response as Amazon sent it, beside one packed here.
     let first = &mut capture.itineraries[0].detail;
-    *first = zstd(&first.text().unwrap());
+    *first = sent(&first.text().unwrap());
     let texts = |capture: &Capture| -> Vec<String> {
         let text = |itinerary: &crate::routes::ItineraryCapture| itinerary.detail.text().unwrap();
         capture.itineraries.iter().map(text).collect()

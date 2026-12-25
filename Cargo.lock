@@ -1297,6 +1297,7 @@ dependencies = [
  "dispatch-core",
  "dispatch-cortex",
  "dispatch-routes-contract",
+ "flate2",
  "jiff 1.1.1",
  "rusqlite",
  "serde",
@@ -1304,7 +1305,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "ts-rs",
- "zstd",
 ]
 
 [[package]]

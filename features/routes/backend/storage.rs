@@ -83,8 +83,8 @@ pub(crate) fn add_removed(db: &Db) -> Result<()> {
     db.0.execute_batch(include_str!("../migrations/routedata/0014_removed.sql"))?;
     Ok(())
 }
-/// Migration 15: a day's responses may be stored as zstd packs them too, which the next release
-/// does and this one only reads. Their table is most of the database: widened in place.
+/// Migration 15: a day's responses may be stored as zstd packs them too, which the release after it
+/// does. Their table is most of the database: widened in place.
 pub(crate) fn add_zstd(db: &Db) -> Result<()> {
     widen_check(
         db,

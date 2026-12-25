@@ -1,8 +1,8 @@
 //! A day's responses from Amazon, stored whole and compressed beside its rows (`route_raw`): its
 //! two lists, and each itinerary's own. One itinerary's view, a rebuild of the day's rows, and the
-//! work phones of a day saved before Routes kept them are read from them. A day may be without
-//! them, all together: the next release lets go of those of a day more than 90 days old, whose rows
-//! stay.
+//! work phones of a day saved before Routes kept them are read from them. A day's are let go
+//! together, `KEPT_DAYS` after it, while its rows stay as long as the DSP keeps the day.
+use super::work_phones::PHONES_SINCE;
 use dispatch_core::{
     Error, Result,
     db::{Db, millis, s},
@@ -11,9 +11,12 @@ use dispatch_cortex::{
     discovery::Scope,
     routes::{Capture, Collection, Compressed, Encoding, ItineraryCapture, Lists, Mode, listed},
 };
+use jiff::{ToSpan, civil::Date};
 use rusqlite::params;
 use serde_json::Value;
 
+/// How many days a day's responses are kept.
+const KEPT_DAYS: i64 = 90;
 /// That a row of `route_publications` still has its responses, in SQL.
 pub(super) const HELD: &str =
     "EXISTS (SELECT 1 FROM route_raw WHERE publication_id=route_publications.id)";
@@ -48,21 +51,7 @@ pub(super) fn write(db: &Db, publication: &str, name: &str, response: &Compresse
     ])?;
     Ok(())
 }
-/// Leaves `publication`, a live day, two empty lists in place of what the release before kept of it.
-/// Gone back to, that release saves a live day from its lists as its reading stops. With none the
-/// stop would fail each minute, and no other day be read; from its own it would save the day as it
-/// was before this release read on. Empty ones it refuses for good (`routes_capture_invalid`), and
-/// the day stops.
-pub(super) fn leave_empty_lists(db: &Db, publication: &str) -> Result<()> {
-    db.exec(
-        "DELETE FROM route_raw WHERE publication_id=?",
-        [publication],
-    )?;
-    let empty = Compressed::of_text("{}")?;
-    write(db, publication, SUMMARIES, &empty)?;
-    write(db, publication, ROUTE_SUMMARIES, &empty)
-}
-/// The response of `publication` stored by `name`, or none, as on a day without its responses.
+/// The response of `publication` stored by `name`, or none, as once the day's are let go.
 pub(super) fn read(db: &Db, publication: &str, name: &str) -> Result<Option<Compressed>> {
     let row = db.one_as::<(Encoding, i64, Vec<u8>)>(
         "SELECT encoding,raw_bytes,body FROM route_raw WHERE publication_id=? AND name=?",
@@ -119,4 +108,17 @@ pub(super) fn capture(db: &Db, publication: &str) -> Result<Capture> {
         },
         itineraries,
     })
+}
+/// Lets go of the responses of the oldest day that has them, once it's more than `KEPT_DAYS`
+/// before `today`: one day's at a time, as they are some megabytes. A day whose work phones are
+/// still to be extracted from them keeps them until they are (`phone_backfill`).
+pub(super) fn expire(db: &Db, today: Date) -> Result<()> {
+    db.exec(
+        &format!(
+            "DELETE FROM route_raw WHERE publication_id=(SELECT id FROM route_publications \
+             WHERE active=1 AND day<? AND adapter_version>=? AND {HELD} ORDER BY day LIMIT 1)"
+        ),
+        params![(today - KEPT_DAYS.days()).to_string(), PHONES_SINCE],
+    )?;
+    Ok(())
 }

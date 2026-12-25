@@ -113,8 +113,8 @@ stops and packages, is live route data, in a database of its own, `routelive`.
   log as `routes.reprocessed`, with the day.
 - **Stops and packages:** an itinerary's stops, each with its address and its tasks in the order
   they were done, and the tasks taken off its route are read from its stored response
-  (`reads::stored`), whichever release stored the day. They are null on a day without its
-  responses, which a reprocess passes over, as the next release leaves one more than 90 days old.
+  (`reads::stored`), whichever release stored the day. They are null on a day whose responses are
+  gone, once it's more than 90 days old, which a reprocess passes over.
   Its driver's day counts them (`driver_days`), those taken off too since migration 14, which
   counted them for the days there were. The only tasks with rows are the packages left
   undelivered, which `driver_routes` reads by driver, and those taken off a route, for the release
@@ -126,22 +126,23 @@ stops and packages, is live route data, in a database of its own, `routelive`.
   read as its lists give it, its routes, itineraries, breaks and each driver's day, in tables as
   historical route data's with only the indexes a day's reads need; and the drivers it names, those
   only assigned too. Historical route data, in `routedata`: each day's read with its route list,
-  itineraries, drivers' days, undelivered and removed tasks, breaks and unknown stops, and every
-  response, compressed with gzip as Amazon sends it, or with zstd as the next release stores it
-  (`backend/responses.rs`, migration 15); the drivers the days share, as the last read to become
+  itineraries, drivers' days, undelivered and removed tasks, breaks and unknown stops, and for 90
+  days every response, compressed with zstd, or with gzip as Amazon sent it on a day the release
+  before saved (`backend/responses.rs`); the drivers the days share, as the last read to become
   its day's read sent them (each read's are staged with it until then); and the days changed not
   told of yet (`route_days_untold`, each note by an ID `route_days_noted` never gives again,
   migration 12).
   Reprocessing starts its shared staging afresh in the same transaction that rebuilds and
   shares the day; an omitted driver never replays an earlier staged value. Shared staging is
   deleted as it is shared. Raw responses are stored inline. Each has tables only the release before
-  writes, which this one only empties, and live route data two empty lists that let it stop a day
-  (`ops/rollback-storage.md`).
+  writes, which this one only empties (`ops/rollback-storage.md`).
   The holds on work phones that Routes kept before each day's work phones were its itineraries'
   (`work_phones` in both, `work_phones_shown` in live route data) are dropped by a migration of
   each.
 - **Retention:** from 30 to 3,650 days, or every day. Hourly, data past the window is retired,
-  and then deleted in small steps, so the lock is never held long.
+  and then deleted in small steps, so the lock is never held long. Whatever the window, a day's
+  responses go 90 days after it, one day's an hour from the oldest (`responses::expire`), once its
+  work phones are extracted, and its rows stay.
 - **Settings:** `routes.retention`, "Route data", on the shared Data page
   (`?tab=data`), behind `routes.manage` (`backend/settings.rs`). Its one field, `days`, is a
   number from 30 to 3,650 with presets, or none for every day, the default. A window that passes

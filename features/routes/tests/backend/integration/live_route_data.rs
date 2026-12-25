@@ -10,9 +10,7 @@ use dispatch_core::{
 };
 use dispatch_cortex::{
     self as cortex,
-    routes::{
-        self, Capture, Collection, Compressed, Encoding, ItineraryCapture, Lists, Mode, Request,
-    },
+    routes::{self, Capture, Collection, Compressed, ItineraryCapture, Lists, Mode, Request},
 };
 use dispatch_routes::{LiveKept, RoutesStore, clear_live, collect_live_day};
 use dispatch_routes_contract::{DayPhones, DriverPhone};
@@ -474,38 +472,6 @@ fn kept_before(live: &Db) {
         [],
     )
     .unwrap();
-}
-
-// Gone back to, that release saves a live day from its lists as its reading stops: with none the day
-// never stops, and its own are of a read before the day's last.
-#[tokio::test]
-async fn a_live_day_holds_empty_lists_in_place_of_what_the_release_before_kept() {
-    let (_root, db, dsp, state) = ready();
-    let day = Day::new(&today(&db, &dsp).to_string());
-    let live = db.routes_live_db(&dsp).unwrap();
-    let empty = Compressed::of_text("{}").unwrap().body;
-    for after in [1, 2] {
-        keep_live(&state, &dsp, day.lists(after)).await.unwrap();
-        let held = "SELECT name,encoding,body FROM route_raw ORDER BY name";
-        assert_eq!(
-            live.query_as::<(String, Encoding, Vec<u8>)>(held, [])
-                .unwrap(),
-            ["route_summaries", "summaries"].map(|name| (
-                name.to_owned(),
-                Encoding::Gzip,
-                empty.clone()
-            ))
-        );
-        // As a read of that release's leaves the day: its lists, and each route's own response.
-        live.0
-            .execute_batch(
-                "UPDATE route_raw SET body=zeroblob(9);
-                 INSERT INTO route_raw(publication_id,name,encoding,raw_bytes,body)
-                 SELECT publication_id,'itinerary:itinerary-1',encoding,raw_bytes,body
-                 FROM route_raw WHERE name='summaries';",
-            )
-            .unwrap();
-    }
 }
 
 #[tokio::test]

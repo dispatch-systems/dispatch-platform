@@ -4,10 +4,10 @@
 use crate::discovery::{CollectionRequest, Discovery, Scope};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dispatch_core::{Error, Result, db::now, ensure, text_enum};
-use flate2::{read::GzDecoder, write::GzEncoder};
+use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::io::{Read, Write};
+use std::io::Read;
 
 pub const JOB_KIND: &str = "cortex.routes.collect";
 /// Itineraries a day may list, well above any station seen.
@@ -20,6 +20,9 @@ pub const MAX_BODY: usize = 32 * 1024 * 1024;
 /// Uncompressed provider responses retained for one day. A day of 83 itineraries held 125 MB;
 /// this bounds their combined parse, compression and storage amplification.
 pub const MAX_CAPTURE_BYTES: usize = 512 * 1024 * 1024;
+/// How hard zstd works at a response: a day's are 4.9 MB for 8.15 as Amazon sends them, for about
+/// a second's work.
+const ZSTD_LEVEL: i32 = 9;
 
 /// Adds one response to a day's total without allowing overflow or a partial capture.
 pub(super) fn add_capture_bytes(total: usize, additional: usize) -> Result<usize> {
@@ -126,13 +129,13 @@ text_enum! {
     pub enum Encoding {
         /// As Amazon sends one.
         Gzip => "gzip",
-        /// Smaller, for one stored.
+        /// As one is packed here, smaller.
         Zstd => "zstd",
     }
 }
-/// A response's JSON text, kept compressed, as Amazon sent it or as it is stored: a day's are
-/// tens of megabytes as text and a few compressed, so each is text only while something reads
-/// it. Outside this process it is its text; a job carries it to its keeper compressed
+/// A response's JSON text, kept compressed, as Amazon sent it or as it is stored (`packed`): a
+/// day's are tens of megabytes as text and a few compressed, so each is text only while something
+/// reads it. Outside this process it is its text; a job carries it to its keeper compressed
 /// (`Capture::carried`), and it reads from either.
 #[derive(Clone, Debug)]
 pub struct Compressed {
@@ -142,16 +145,21 @@ pub struct Compressed {
     pub bytes: usize,
 }
 impl Compressed {
-    /// `text`, compressed here, no longer than a response may be (`MAX_BODY`).
+    /// `text`, packed here, no longer than a response may be (`MAX_BODY`).
     pub fn of_text(text: &str) -> Result<Self> {
         ensure(text.len() <= MAX_BODY, "routes_source_too_large", 502)?;
-        let mut encoder = GzEncoder::new(Vec::new(), flate2::Compression::default());
-        encoder.write_all(text.as_bytes())?;
         Ok(Self {
-            encoding: Encoding::Gzip,
-            body: encoder.finish()?,
+            encoding: Encoding::Zstd,
+            body: zstd::bulk::compress(text.as_bytes(), ZSTD_LEVEL)?,
             bytes: text.len(),
         })
+    }
+    /// It as it is stored: one kept as Amazon sent it, packed here.
+    pub fn packed(self) -> Result<Self> {
+        match self.encoding {
+            Encoding::Gzip => Self::of_text(&self.text()?),
+            Encoding::Zstd => Ok(self),
+        }
     }
     /// Its text, as long as it says it is, and no longer than a response may be (`MAX_BODY`). One
     /// that does not decompress fails as any stored response that does not (`operation_failed`).
