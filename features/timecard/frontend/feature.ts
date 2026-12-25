@@ -1,5 +1,6 @@
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
 import { AlarmClock, CalendarDays } from 'lucide-react';
+import { component, loads } from '../../../core/shell/frontend/runtime/code.js';
 import type { DspView } from '../../../core/accounts/api/index.js';
 import { begins, path } from '../../../core/shell/frontend/runtime/data-policy.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
@@ -25,13 +26,14 @@ declare module '../../../core/shell/frontend/runtime/slots.js' {
 }
 
 let pageReady: ((view: DspView) => boolean) | undefined;
-const load = (access?: Access) =>
+const load = loads((access?: Access) =>
   import('./index.js').then(async (module) => {
     pageReady = module.isTimecardPageReady;
     if (access?.view) await module.preloadTimecardPage(access.view);
     return module;
-  });
-const PaycomPage = lazy(() => load().then((module) => ({ default: module.PaycomPage })));
+  }),
+);
+const PaycomPage = component(load, (module) => module.PaycomPage);
 
 export const feature: FrontendFeature = {
   name: 'timecard',

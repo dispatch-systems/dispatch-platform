@@ -1,4 +1,5 @@
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
+import { component, loads } from '../../shell/frontend/runtime/code.js';
 import { collectorsRead } from '../api/urls.js';
 import { begins } from '../../shell/frontend/runtime/data-policy.js';
 import { connectionFeatures } from '../../shell/frontend/runtime/features.js';
@@ -12,18 +13,17 @@ import {
 import { dspPieces } from './dspPieces.js';
 
 // The section loads with every collector's card and every card features add, so it opens whole.
-const load = () =>
+const load = loads(() =>
   Promise.all([
     import('./index.js'),
     ...connectionCards().map((card) => card.load()),
     ...connectionPieces('dsp').map((piece) => piece.load()),
     ...connectionPieces('personal').map((piece) => piece.load()),
-  ]).then(([module]) => module);
-const ConnectionsTab = lazy(() => load().then((module) => ({ default: module.ConnectionsTab })));
-const loadCollectors = () => import('./collectors/index.js');
-const CollectorsTab = lazy(() =>
-  loadCollectors().then((module) => ({ default: module.CollectorsTab })),
+  ]).then(([module]) => module),
 );
+const ConnectionsTab = component(load, (module) => module.ConnectionsTab);
+const loadCollectors = loads(() => import('./collectors/index.js'));
+const CollectorsTab = component(loadCollectors, (module) => module.CollectorsTab);
 
 export const feature: FrontendFeature = {
   name: 'collection',

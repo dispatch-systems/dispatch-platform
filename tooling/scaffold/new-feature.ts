@@ -584,7 +584,7 @@ function featureValues(root: string, argv: string[], adding = false) {
     sidebarLazies: sidebarNames
       .map(
         ({ pascal: each }) =>
-          `const ${each}Page = lazy(() => loadPage().then((module) => ({ default: module.${each}Page })));`,
+          `const ${each}Page = component(loadPage, (module) => module.${each}Page);`,
       )
       .join('\n'),
     // The first shows its summary, warmed as it opens, as a page of its own does.

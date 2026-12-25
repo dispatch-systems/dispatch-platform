@@ -1,5 +1,6 @@
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
 import { FileWarning } from 'lucide-react';
+import { component, loads } from '../../../core/shell/frontend/runtime/code.js';
 import { offered } from '../../../core/shell/frontend/runtime/exposes.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import type { FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
@@ -13,12 +14,10 @@ declare module '../../../core/shell/frontend/runtime/slots.js' {
   }
 }
 
-const load = () => import('./index.js');
-const ConductPage = lazy(() => load().then((module) => ({ default: module.ConductPage })));
-const CategoriesSection = lazy(() =>
-  load().then((module) => ({ default: module.CategoriesSection })),
-);
-const BackupSection = lazy(() => load().then((module) => ({ default: module.BackupSection })));
+const load = loads(() => import('./index.js'));
+const ConductPage = component(load, (module) => module.ConductPage);
+const CategoriesSection = component(load, (module) => module.CategoriesSection);
+const BackupSection = component(load, (module) => module.BackupSection);
 
 export const feature: FrontendFeature = {
   name: 'conduct',

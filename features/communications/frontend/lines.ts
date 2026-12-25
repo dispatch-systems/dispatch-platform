@@ -1,4 +1,5 @@
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
+import { component, loads } from '../../../core/shell/frontend/runtime/code.js';
 import { begins } from '../../../core/shell/frontend/runtime/data-policy.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import type {
@@ -19,12 +20,10 @@ import { lineWrites } from './writes.js';
 
 export type { TextingLine };
 
-const loadPage = () => import('./index.js');
-const LinePage = lazy(() => loadPage().then((module) => ({ default: module.CommunicationsPage })));
-const loadDisplay = () => import('./display/DisplaySettings.js');
-const DisplaySettings = lazy(() =>
-  loadDisplay().then((module) => ({ default: module.DisplaySettings })),
-);
+const loadPage = loads(() => import('./index.js'));
+const LinePage = component(loadPage, (module) => module.CommunicationsPage);
+const loadDisplay = loads(() => import('./display/DisplaySettings.js'));
+const DisplaySettings = component(loadDisplay, (module) => module.DisplaySettings);
 
 /** The slots `line` fills: its page's, beside the id, label, icon and switch its feature gives it;
  * and its own others'. */

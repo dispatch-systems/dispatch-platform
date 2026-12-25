@@ -1,9 +1,11 @@
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
 import { Building2, FlaskConical, ScrollText, Settings, UserPlus } from 'lucide-react';
+import { component, loads } from '../../shell/frontend/runtime/code.js';
 import { platformOwner } from '../../shell/frontend/runtime/permissions.js';
 import {
   auditWording,
   loadPlatformSlots,
+  platformManifests,
   type FrontendFeature,
 } from '../../shell/frontend/runtime/slots.js';
 import { preloadTab } from './settings/tabs.js';
@@ -18,35 +20,34 @@ declare module '../../shell/frontend/runtime/slots.js' {
   }
 }
 
-// The DSPs page opens with what every owner puts in its slots, such as how its events read.
-const loadDsps = () =>
-  Promise.all([import('./dsps/index.js'), loadPlatformSlots()]).then(([module]) => module);
+const loadDsps = loads(() => import('./dsps/index.js'));
 // Diagnostics words each collection's runs as an owner does.
-const loadDiagnostics = () =>
-  Promise.all([import('./diagnostics/index.js'), loadPlatformSlots()]).then(([module]) => module);
+const loadDiagnostics = loads(
+  () =>
+    Promise.all([import('./diagnostics/index.js'), loadPlatformSlots()]).then(([module]) => module),
+  platformManifests,
+);
 // The audit log is handed every owner's wording.
-const loadAudit = () =>
-  loadPlatformSlots()
-    .then(() => import('./audit/index.js'))
-    .then((module) => {
-      module.installWording(auditWording());
-      return module;
-    });
+const loadAudit = loads(
+  () =>
+    loadPlatformSlots()
+      .then(() => import('./audit/index.js'))
+      .then((module) => {
+        module.installWording(auditWording());
+        return module;
+      }),
+  platformManifests,
+);
 // The page and the tab it opens on load together, so the page opens whole.
-const loadSettings = () =>
-  Promise.all([import('./settings/index.js'), preloadTab()]).then(([module]) => module);
-const loadClients = () => import('./clients/index.js');
-const NewClientsPage = lazy(() =>
-  loadClients().then((module) => ({ default: module.NewClientsPage })),
+const loadSettings = loads(() =>
+  Promise.all([import('./settings/index.js'), preloadTab()]).then(([module]) => module),
 );
-const DspsPage = lazy(() => loadDsps().then((module) => ({ default: module.DspsPage })));
-const DiagnosticsPage = lazy(() =>
-  loadDiagnostics().then((module) => ({ default: module.DiagnosticsPage })),
-);
-const AuditPage = lazy(() => loadAudit().then((module) => ({ default: module.AuditPage })));
-const SettingsPage = lazy(() =>
-  loadSettings().then((module) => ({ default: module.SettingsPage })),
-);
+const loadClients = loads(() => import('./clients/index.js'));
+const NewClientsPage = component(loadClients, (module) => module.NewClientsPage);
+const DspsPage = component(loadDsps, (module) => module.DspsPage);
+const DiagnosticsPage = component(loadDiagnostics, (module) => module.DiagnosticsPage);
+const AuditPage = component(loadAudit, (module) => module.AuditPage);
+const SettingsPage = component(loadSettings, (module) => module.SettingsPage);
 
 export const feature: FrontendFeature = {
   name: 'platform_owner',

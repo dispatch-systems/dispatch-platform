@@ -1,5 +1,6 @@
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
 import { Zap } from 'lucide-react';
+import { component, loads } from '../../../core/shell/frontend/runtime/code.js';
 import { begins } from '../../../core/shell/frontend/runtime/data-policy.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import type { FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
@@ -13,10 +14,8 @@ declare module '../../../core/shell/frontend/runtime/slots.js' {
   }
 }
 
-const loadPage = () => import('./index.js');
-const AutomationsPage = lazy(() =>
-  loadPage().then((module) => ({ default: module.AutomationsPage })),
-);
+const loadPage = loads(() => import('./index.js'));
+const AutomationsPage = component(loadPage, (module) => module.AutomationsPage);
 
 export const feature: FrontendFeature = {
   name: 'automations',

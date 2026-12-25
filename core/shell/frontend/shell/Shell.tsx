@@ -1,5 +1,6 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { component, loads } from '../runtime/code.js';
 import type { DspView, SessionView } from '../../../accounts/api/index.js';
 import { Brand } from '../runtime/Brand.js';
 import { AppMenu, MenuButton } from '../ui/MenuButton.js';
@@ -14,15 +15,12 @@ import { useDrawer } from './useDrawer.js';
 import { useSidebarList } from './useSidebarList.js';
 import { Watchers } from './Watchers.js';
 // Loaded as the member asks to arrange the sidebar, with what dragging needs.
-const loadEdit = () => import('./SidebarEdit.js');
-const SidebarEdit = lazy(() => loadEdit().then((module) => ({ default: module.SidebarEdit })));
+const loadEdit = loads(() => import('./SidebarEdit.js'));
+const SidebarEdit = component(loadEdit, (module) => module.SidebarEdit);
 // Only a platform owner viewing a DSP sees them, so they load then.
-const DspViewBanner = lazy(() =>
-  import('./DspViewBanner.js').then((module) => ({ default: module.DspViewBanner })),
-);
-const DspViewPanel = lazy(() =>
-  import('./DspViewBanner.js').then((module) => ({ default: module.DspViewPanel })),
-);
+const loadDspView = loads(() => import('./DspViewBanner.js'));
+const DspViewBanner = component(loadDspView, (module) => module.DspViewBanner);
+const DspViewPanel = component(loadDspView, (module) => module.DspViewPanel);
 
 export function Shell({
   session,
@@ -70,7 +68,7 @@ export function Shell({
     document.title = `${label} · Dispatch`;
   }, [label]);
   useEffect(() => (filled ? keepToEnd() : undefined), [filled]);
-  const { drawer, mobile, setMobile, close } = useDrawer(page, dspId);
+  const { drawer, mobile, setMobile, close } = useDrawer();
   // The button that opens the drawer: in the bar, or in the heading of a page that takes the
   // bar's place, which holds it while it's drawn.
   const [holders, setHolders] = useState<ReadonlySet<object>>(() => new Set());
