@@ -4,7 +4,8 @@
 //! on the DSP's grid through its window; its stop has the day collected into historical route data
 //! when the DSP chose so, which empties live route data, and leaves it as it was otherwise,
 //! and the day reads no more, though its stop moves later; a restart inside the window empties
-//! nothing; and switched off, or with its Cortex connection disabled, it reads no more.
+//! nothing; and switched off, or with its Cortex connection disabled, it reads no more, its stop
+//! waiting too until the connection is back.
 //! Each day is the day Routes reckons too, pinned as the test moves to it. What Routes keeps is
 //! read as other features read it, through its contracts.
 //! A program of its own, as its registry holds the parts it names, and a program holds one.
@@ -395,7 +396,7 @@ async fn a_dsps_live_route_data_through_its_days() {
     // minute's plan is refused, reading nothing, and none follows.
     let (open, close) = (open + DAY, close + DAY);
     until(open - MINUTE).await;
-    pin(&server);
+    let fourth_day = pin(&server);
     server.switch(true).await;
     until(open + MINUTE).await;
     let reads = server.records().await;
@@ -407,13 +408,18 @@ async fn a_dsps_live_route_data_through_its_days() {
     let refused = server.records().await;
     assert_eq!(refused.len(), 14 + 1);
     assert_eq!(refused[14].code.as_deref(), Some("connection_required"));
+    // Its stop waits as well, and has the day collected once the connection is back.
+    server.save(json!({"save_to_history":true})).await;
     until(close + 6 * MINUTE).await;
     assert_eq!(server.records().await.len(), 14 + 1);
-
-    // Collected again, a day whose stop finds the DSP's queue full stops once there's room, a minute
-    // on.
+    assert!(server.queued().await.is_empty());
     server.connected(true).await;
-    server.save(json!({"save_to_history":true})).await;
+    until(close + 8 * MINUTE).await;
+    assert_eq!(server.queued().await, [format!("live:{fourth_day}")]);
+    server.collected().await;
+    assert_eq!(server.history(fourth_day).await.as_deref(), Some(READ));
+
+    // A day whose stop finds the DSP's queue full stops once there's room, a minute on.
     let (open, close) = (open + DAY, close + DAY);
     until(open - MINUTE).await;
     let fifth_day = pin(&server);
