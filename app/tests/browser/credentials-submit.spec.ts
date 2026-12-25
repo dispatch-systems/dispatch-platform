@@ -27,7 +27,7 @@ test('credentials close before login finishes, errors stay on the card, and CAPT
       connection = { ...connection, status: 'error', error: 'provider_unavailable' };
       await route.fulfill({
         status: 503,
-        json: { error: 'provider_unavailable', message: 'Paycom is temporarily unavailable.' },
+        json: { error: 'provider_unavailable', message: 'provider unavailable' },
       });
     } else {
       connection = {
@@ -98,7 +98,9 @@ test('credentials close before login finishes, errors stay on the card, and CAPT
       await expect(card.getByRole('alert')).toHaveCount(0);
       finishRequest();
       if (attempt === 1) {
-        await expect(card.getByRole('alert')).toHaveText('Paycom is temporarily unavailable.');
+        // Said once, on the card: the top of the page doesn't say it too.
+        await expect(page.getByRole('alert')).toHaveText('Paycom is unavailable right now');
+        await expect(card.getByRole('alert')).toBeVisible();
         await expect(credentials).toHaveCount(0);
         await expect(card.getByRole('button', { name: 'Update credentials' })).toBeEnabled();
       }
@@ -153,6 +155,20 @@ test("connecting through Paycom's API is led step by step, and the card says whi
   await expect(checks.filter({ hasText: 'Employee Directory' }).getByLabel('Passed')).toBeVisible();
   // The card says why, and the top of the page doesn't say it again.
   await expect(page.getByRole('alert')).toHaveCount(0);
+  // One the checks don't list still shows, on the card.
+  await page.route('**/api/dsp/connections/paycom/check', (route) =>
+    route.fulfill({
+      status: 409,
+      json: { error: 'connection_busy', message: 'connection busy' },
+    }),
+  );
+  await card.getByRole('button', { name: 'Check again' }).click();
+  await expect(page.getByRole('alert')).toHaveText(
+    'The browser is busy. Please try again in a moment.',
+  );
+  await expect(card.getByRole('alert')).toBeVisible();
+  await expect(checks.filter({ hasText: 'Punch History' }).getByLabel('Failed')).toBeVisible();
+  await page.unroute('**/api/dsp/connections/paycom/check');
   // Setup steps opens on the step that puts it right, and says which function; checking
   // again from there closes it, and the card stands as Paycom still answers.
   await card.getByRole('button', { name: 'Setup steps' }).click();

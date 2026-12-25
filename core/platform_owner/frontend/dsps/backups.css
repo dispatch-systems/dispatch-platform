@@ -336,7 +336,7 @@
   padding: 12px 24px;
   border-top: 1px solid var(--border);
 }
-.backups-actions .error {
+.backups-actions .error-box {
   margin-right: auto;
 }
 

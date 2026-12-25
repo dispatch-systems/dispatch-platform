@@ -88,7 +88,7 @@ test('Live Route Data shows its last read, its next and its last error on its pa
   });
   expect(saved.status, saved.body).toBe(200);
   await connectCortex(owner);
-  // Its reads today: one that failed with a code the platform words, then one kept.
+  // Its reads today: one that failed, then one kept.
   const now = Date.now();
   dispatch.database('data/preview/jobs.sqlite', (db) => {
     db.exec('PRAGMA busy_timeout=5000');
@@ -96,7 +96,7 @@ test('Live Route Data shows its last read, its next and its last error on its pa
       `INSERT INTO live_reads(reader,dsp_id,day,at,ms,outcome,code,counts)
        VALUES ('live_route_data.routes',?,date('now'),?,0,?,?,?)`,
     );
-    read.run(north.id, now - 10 * 60_000, 'failed', 'connection_busy', null);
+    read.run(north.id, now - 10 * 60_000, 'failed', 'cortex_throttled', null);
     read.run(north.id, now - 5 * 60_000, 'kept', null, '{}');
   });
 
@@ -118,7 +118,5 @@ test('Live Route Data shows its last read, its next and its last error on its pa
       .getByRole('definition');
   await expect(stat('Last read').getByLabel('Kept', { exact: true })).toBeVisible();
   await expect(stat('Next read')).toContainText('8:00 AM');
-  await expect(stat('Last error')).toContainText(
-    'The browser is busy. Please try again in a moment.',
-  );
+  await expect(stat('Last error')).toContainText("Cortex is limiting how often it's read");
 });

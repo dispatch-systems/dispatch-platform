@@ -400,7 +400,11 @@ test('a sync started here is over once the list it ended in moves on without it'
   // Newer runs push it out of the list, the newest of them failed.
   await page.route('**/api/dsp/dvic/status', async (route) => {
     const status = (await (await route.fetch()).json()) as DvicStatus;
-    const newest = { id: 'newest', status: 'failed', error: 'Timed out' } as const;
+    const newest = {
+      id: 'newest',
+      status: 'failed',
+      error: 'primary_credentials_rejected',
+    } as const;
     const jobs = [{ ...status.jobs[0]!, ...newest }];
     await route.fulfill({ json: { ...status, jobs } satisfies DvicStatus });
   });
@@ -409,7 +413,9 @@ test('a sync started here is over once the list it ended in moves on without it'
     week: '2026-W39',
   });
   expect(elsewhere.status, elsewhere.body).toBe(202);
-  await expect(page.getByText('Last sync failed: Timed out')).toBeVisible({ timeout: 20000 });
+  await expect(page.getByText('Last sync failed: Cortex refused the sign-in')).toBeVisible({
+    timeout: 20000,
+  });
   await expect(page.getByRole('button', { name: 'Sync now', exact: true })).toBeEnabled();
 });
 
