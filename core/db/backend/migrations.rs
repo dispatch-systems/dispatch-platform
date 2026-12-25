@@ -192,21 +192,30 @@ pub fn add_column(db: &Db, table: &str, column: &str, definition: &str) -> Resul
     Ok(())
 }
 
-/// Widens a `CHECK` list in place: `from`, as `table`'s definition has it, becomes `to`, and its
-/// rows, each within the wider list, stay where they are. SQLite documents it for a constraint
-/// (<https://sqlite.org/lang_altertable.html#otheralter>), and changes a named one the same way.
+/// Widens a `CHECK` list in place, unless `table` has the wider one already: `from` in its
+/// definition becomes `to`, and its rows, each within the wider list, stay where they are. SQLite
+/// documents it for a constraint (<https://sqlite.org/lang_altertable.html#otheralter>), and
+/// changes a named one the same way.
 pub fn widen_check(db: &Db, table: &str, from: &str, to: &str) -> Result<()> {
+    let defined: String = db.0.query_row(
+        "SELECT sql FROM sqlite_schema WHERE type='table' AND name=?",
+        [table],
+        |row| row.get(0),
+    )?;
+    if defined.contains(to) {
+        return Ok(());
+    }
+    crate::ensure(defined.contains(from), "migration_failed", 503)?;
     let version: i64 =
         db.0.query_row("PRAGMA schema_version", [], |row| row.get(0))?;
     db.0.execute_batch("PRAGMA writable_schema=ON")?;
     let widened = db.0.execute(
-        "UPDATE sqlite_schema SET sql=replace(sql,?2,?3) \
-         WHERE type='table' AND name=?1 AND instr(sql,?2)>0",
-        [table, from, to],
+        "UPDATE sqlite_schema SET sql=? WHERE type='table' AND name=?",
+        [&*defined.replace(from, to), table],
     );
     // Whatever came of it, the definitions can't be written any more, and are read afresh.
     db.0.execute_batch("PRAGMA writable_schema=RESET")?;
-    crate::ensure(widened? == 1, "migration_failed", 503)?;
+    widened?;
     db.0.execute_batch(&format!("PRAGMA schema_version={}", version + 1))?;
     Ok(())
 }

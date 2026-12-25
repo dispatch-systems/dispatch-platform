@@ -1190,9 +1190,14 @@ async fn a_days_responses_go_after_ninety_days_and_its_rows_stay() {
         let capture = routes::fixture(&request(&day(back), Mode::Final)).unwrap();
         publish(&state, &db, &id, &day(back), &day(back), &capture).await;
     }
+    // Older than them all, one whose job is still saving it.
+    let jobs = db.enqueue_routes(&id, None, "saving", Some(&day(93)), Mode::Final, 1);
+    let capture = routes::fixture(&request(&day(93), Mode::Final)).unwrap();
+    let staged = stage(&state, &db, &id, s(&jobs.unwrap()[0], "id"), capture).await;
+    staged.unwrap();
     let storage = db.routes_db(&id).unwrap();
     let held = || {
-        [92, 91, 90].map(|back| {
+        [93, 92, 91, 90].map(|back| {
             let of_day = "SELECT count(*) FROM route_raw r JOIN route_publications p \
                 ON p.id=r.publication_id WHERE p.day=?";
             storage.count(of_day, [day(back)]).unwrap()
@@ -1206,11 +1211,11 @@ async fn a_days_responses_go_after_ninety_days_and_its_rows_stay() {
     // Nothing goes while Routes is off.
     db.set_feature(&id, "routes", false, &actor).unwrap();
     db.expire_routes(&id).unwrap();
-    assert_eq!(held(), [4, 4, 4]);
-    // On, a pass lets go of one day's, the oldest first, and never of one ninety days back,
+    assert_eq!(held(), [4, 4, 4, 4]);
+    // On, a pass lets go of one day's, the oldest saved first, and never of one ninety days back,
     // though the DSP keeps every day.
     db.set_feature(&id, "routes", true, &actor).unwrap();
-    for left in [[0, 4, 4], [0, 0, 4], [0, 0, 4]] {
+    for left in [[4, 0, 4, 4], [4, 0, 0, 4], [4, 0, 0, 4]] {
         assert_eq!(db.expire_routes(&id).unwrap(), 0);
         assert_eq!(held(), left);
     }

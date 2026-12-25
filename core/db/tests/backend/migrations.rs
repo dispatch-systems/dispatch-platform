@@ -319,10 +319,13 @@ fn a_check_list_is_widened_with_its_rows_where_they_are_or_not_at_all() {
     assert!(db.exec(definition, []).is_err());
 
     // Widened, the rows are the same ones on the same pages, and it holds at once for a
-    // connection already open.
-    db.transaction(widen).unwrap();
+    // connection already open. Asked again, as of a database that had it from the start, it stays.
     let wide = narrow.1.replace("how='a'", "how IN ('a','b')");
-    assert_eq!((table(&db), rows(&db)), ((narrow.0, wide), before));
+    for _ in 0..2 {
+        db.transaction(widen).unwrap();
+        assert_eq!(table(&db), (narrow.0, wide.clone()));
+    }
+    assert_eq!(rows(&db), before);
     assert!(takes(&other, "b") && !takes(&other, "c"));
     assert!(!takes(&db, "c"));
     let check = db.all("PRAGMA integrity_check", []).unwrap();

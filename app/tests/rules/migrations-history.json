@@ -451,6 +451,11 @@
       "id": 14,
       "name": "removed",
       "sha256": "b312aa709d8c29fe797c5adb6d21b42887042bae183c0de9c17b69ae4ddc5f3d"
+    },
+    {
+      "id": 15,
+      "name": "zstd_responses",
+      "sha256": "e8c945b81fca9080721d7fcb39f77f26b9ddcf57c80ada73015a6b3647fa5821"
     }
   ],
   "scorecard": [
