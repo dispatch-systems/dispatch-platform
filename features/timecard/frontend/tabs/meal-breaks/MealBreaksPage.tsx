@@ -156,11 +156,7 @@ export function MealBreaksPage({
             </span>
           )}
         </div>
-        <PaycomDateControls
-          date={date}
-          today={today}
-          onChange={onDateChange}
-        />
+        <PaycomDateControls date={date} today={today} onChange={onDateChange} />
         <button
           className="icon-button"
           aria-label="Export meal breaks"
