@@ -9,6 +9,10 @@ import type { RouteDriver } from "./RouteDriver";
  */
 export type TodaysRoutes = {
 /**
+ * The latest change to a conversation it's as new as, as the page's list counts them.
+ */
+revision: number,
+/**
  * The live day, YYYY-MM-DD; none once live route data holds no read of today.
  */
 day: string | null, drivers: Array<RouteDriver>, phones: Array<Conversation>, };

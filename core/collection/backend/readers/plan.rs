@@ -36,17 +36,6 @@ pub enum Step {
 }
 
 impl Plan {
-    /// Milliseconds between reads.
-    pub fn every(&self) -> i64 {
-        self.schedule.every().as_millis() as i64
-    }
-    /// How long a read waits for its turn at most, and then runs at most: its interval, and
-    /// `LONGEST_WAIT` at most, so a read that hangs holds its DSP and its turn no longer than
-    /// that, however seldom it reads.
-    pub fn timeout(&self) -> std::time::Duration {
-        self.schedule.every().min(super::LONGEST_WAIT)
-    }
-
     /// `date`'s window, whether or not it opens that day, as a day started stops at its own
     /// close: from its start that day until its stop, the next day's when the stop is no later
     /// than the start.
@@ -82,13 +71,16 @@ impl Plan {
             .expect("a window opens on a day of each week")
     }
 
-    /// The first of `day`'s slots after `after`: its first at its open, then one every
-    /// interval. Some may be past the window's close.
+    /// The first of `day`'s slots to read at after `after`: its first at its open, then one every
+    /// interval, those too near the one `after` is in for reads spaced further apart passed over.
+    /// Some may be past the window's close.
     pub fn slot_after(&self, day: &Day, after: i64) -> i64 {
         if after < day.open {
             return day.open;
         }
-        day.open + ((after - day.open) / self.every() + 1) * self.every()
+        let every = self.schedule.every().as_millis() as i64;
+        let apart = self.schedule.apart().as_millis() as i64;
+        day.open + (after - day.open) / every * every + apart
     }
 
     /// What a task does next at `now`, its last read having ended at `after` (`i64::MIN`: none,

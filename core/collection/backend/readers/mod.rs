@@ -7,9 +7,9 @@
 //! reads (`reading`).
 //!
 //! The server plans every DSP's reading as it starts, each minute, and at once when a write
-//! switches a feature, saves settings or leaves a connection to its owner
-//! (`State::readers_wake`). A task busy too long without moving on is stopped, letting go of its
-//! turn to read, and started again on its own, with its memory made anew, while its DSP still
+//! switches a feature, saves settings or leaves a connection to its owner, or a reader spaces its
+//! reads (`State::readers_wake`). A task busy too long without moving on is stopped, letting go of
+//! its turn to read, and started again on its own, with its memory made anew, while its DSP still
 //! reads.
 mod plan;
 mod records;
@@ -50,17 +50,18 @@ use tokio::{
 
 /// How many reads run at once across the server, every reader's for every DSP, and the stops
 /// that end their days: what bounds the memory reading takes, and the provider's load,
-/// however many DSPs read or stop together. A read waits its turn for as long as its interval
-/// at most, and `LONGEST_WAIT`; a stop waits for as long as it takes. A read that only waits, as
-/// on a throttle, lets its turn go meanwhile (`aside`).
+/// however many DSPs read or stop together. A read waits its turn for `TIMEOUT` at most; a stop
+/// waits for as long as it takes. A read that only waits, as on a throttle, lets its turn go
+/// meanwhile (`aside`).
 pub const READS_AT_ONCE: usize = 8;
-/// How long a read waits for its turn at most, and then runs at most, though its interval is
-/// longer (`Plan::timeout`).
-const LONGEST_WAIT: Duration = Duration::from_secs(5 * 60);
-/// How many of its timeouts a DSP's task may be busy without moving on, in a read, a hook or
-/// its turn to read, before it's stopped and started again. Each moves on within one timeout
+/// How long a read waits for its turn at most, and then runs at most, however often its DSP
+/// reads: one that hangs holds its DSP and its turn no longer than that, and one that signs in
+/// first has the time it needs.
+const TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// How long a DSP's task may be busy without moving on, in a read, a hook or its turn to read,
+/// before it's stopped and started again, in milliseconds. Each moves on within one `TIMEOUT`
 /// when it works, and a read whose browser waited for a place within two.
-const STALLED_AFTER: i64 = 3;
+const STALLED_AFTER_MS: i64 = 3 * TIMEOUT.as_millis() as i64;
 /// A task's progress while it waits for a time, as its next slot, or for its turn to stop a
 /// day, which is no stall.
 const WAITING: i64 = i64::MAX;
@@ -147,9 +148,6 @@ pub fn move_clock(at: i64) {
 /// A DSP's reading under way.
 struct Running {
     plans: watch::Sender<Option<Plan>>,
-    /// Milliseconds its reads may wait and run, by its latest plan: what its stalls are counted
-    /// in.
-    timeout: i64,
     /// Since when its task has been busy, or `WAITING`.
     progress: Arc<AtomicI64>,
     task: AbortHandle,
@@ -236,9 +234,6 @@ async fn supervise(state: Arc<State>, mut stop: watch::Receiver<bool>) -> Result
             match running.get_mut(&key) {
                 Some(running) => {
                     let stops = plan.is_none() && running.plans.borrow().is_some();
-                    if let Some(plan) = &plan {
-                        running.timeout = timeout(plan);
-                    }
                     running.plans.send_if_modified(|current| {
                         let changed = *current != plan;
                         *current = plan;
@@ -304,10 +299,6 @@ fn plan(
     let timezone = crate::foundation::clock::zone(timezone)?;
     Ok(schedule.map(|schedule| Plan { schedule, timezone }))
 }
-/// How long `plan`'s reads may wait and run, in milliseconds.
-fn timeout(plan: &Plan) -> i64 {
-    plan.timeout().as_millis() as i64
-}
 
 fn spawn(
     tasks: &mut JoinSet<()>,
@@ -318,7 +309,6 @@ fn spawn(
     reads: &Arc<Semaphore>,
     plan: Plan,
 ) -> Running {
-    let timeout = timeout(&plan);
     let (plans, receiver) = watch::channel(Some(plan));
     let progress = Arc::new(AtomicI64::new(now()));
     let task = task::Task {
@@ -332,15 +322,14 @@ fn spawn(
     let task = tasks.spawn(State::patiently(task::run(task, receiver)));
     Running {
         plans,
-        timeout,
         progress,
         task,
     }
 }
 
-/// Stops each task that has been busy for `STALLED_AFTER` of its timeouts, which lets go of
-/// its turn to read, and starts it again, with its memory made anew, while its DSP still reads:
-/// that DSP alone.
+/// Stops each task that has been busy for longer than `STALLED_AFTER_MS`, which lets go of its
+/// turn to read, and starts it again, with its memory made anew, while its DSP still reads: that
+/// DSP alone.
 fn watchdog(
     running: &mut HashMap<Key, Running>,
     keys: &mut HashMap<Id, Key>,
@@ -352,7 +341,7 @@ fn watchdog(
     let now = now();
     for (key, stalled) in running.iter_mut() {
         let (feature, reader) = readers[key.0];
-        if now - stalled.progress.load(Ordering::Acquire) <= STALLED_AFTER * stalled.timeout {
+        if now - stalled.progress.load(Ordering::Acquire) <= STALLED_AFTER_MS {
             continue;
         }
         observability::event(

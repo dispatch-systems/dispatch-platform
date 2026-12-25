@@ -19,6 +19,7 @@ dispatch-cortex = { path = "../../collectors/cortex" }
 dispatch-routes = { path = "../routes" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+tokio = { workspace = true }
 
 [dev-dependencies]
 dispatch-core = { path = "../../core", features = ["testing"] }

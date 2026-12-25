@@ -6,8 +6,8 @@ use jiff::civil::Date;
 use rusqlite::params;
 use serde_json::{Map, Value};
 
-/// How long a DSP's reads and days are kept: two weeks.
-const KEPT_FOR_MS: i64 = 14 * 24 * 60 * 60 * 1000;
+/// How long a DSP's reads and days are kept: three days, as a day may have thousands of reads.
+const KEPT_FOR_MS: i64 = 3 * 24 * 60 * 60 * 1000;
 
 /// One read, as its record keeps it.
 pub(super) struct Read<'a> {
@@ -171,7 +171,7 @@ impl Store {
             .exec("DELETE FROM live_days WHERE dsp_id=?", [dsp])?;
         Ok(())
     }
-    /// Lets the DSP's reads from before the last two weeks go, and the days that stopped
+    /// Lets the DSP's reads from before the last three days go, and the days that stopped
     /// before then, whether any read was kept since or none.
     pub(super) fn prune_reads(&self, reader: &str, dsp: &str, at: i64) -> Result<()> {
         let before = at - KEPT_FOR_MS;

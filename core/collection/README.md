@@ -28,13 +28,15 @@ once when a write switches a feature, saves a DSP's settings or leaves its conne
 owner; one light task for each DSP whose reader's feature is on and whose schedule is set waits
 for each slot of its grid, every interval from its window's start on each day the window opens,
 reads, hands a whole read to its reader to keep, and stops each day it started as its window
-closes, though that day is no longer one it opens on.
-At most `READS_AT_ONCE` reads run at once across the server, and the stops that end their
+closes, though that day is no longer one it opens on. A schedule spaced for a while
+(`Schedule::spaced`), as while a reader's provider throttles it, is followed within a minute, or at
+once when the reader wakes the readers: each read is then as many slots on from the last as that
+takes. At most `READS_AT_ONCE` reads run at once across the server, and the stops that end their
 days: a stop waits its turn for as long as that takes. A read waits for its turn, and then runs,
-for its interval at most, and five minutes at most however seldom it reads (`Plan::timeout`): a
-read that can't start within that misses its slot (`live_reads_busy`), one that runs longer is
-cut off (`live_read_timeout`), and one whose turn comes no earlier than its window's close, or
-once its plan has changed, doesn't start and leaves no record. A read lets its turn go while
+for five minutes at most (`TIMEOUT`), however often its DSP reads: a read that can't start within
+that misses its slot (`live_reads_busy`), one that runs longer is cut off (`live_read_timeout`),
+and one whose turn comes no earlier than its window's close, or once its plan has changed,
+doesn't start and leaves no record. A read lets its turn go while
 all it does is wait (`readers::aside`), as one its provider throttles does. One that must start
 a browser with every browser's place taken waits for the next so too, its time to run standing
 still, and fails without one, and its turn again, by when it had to start
@@ -56,7 +58,7 @@ began, how long it took, and whether it was kept, with what it counted, or why n
 code, `live_read_stopped` for one dropped as its reader stopped; and `live_days`, the days each
 reader started and stopped for each DSP, and when each one's stop began, which a restart goes on
 from. A DSP's records from
-before the last two weeks go as each of its days' reading starts. Its log has `live.started`
+before the last three days go as each of its days' reading starts. Its log has `live.started`
 and `live.stopped` for each day, and `live.read_failed` with a failed read's code, never what
 it read.
 

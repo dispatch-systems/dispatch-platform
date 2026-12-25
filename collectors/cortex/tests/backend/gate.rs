@@ -89,6 +89,27 @@ fn a_cooldown_narrows_the_gate_once_as_it_is_let_go() {
     }
 }
 
+// Live reads go further apart from the throttle that starts a cooldown on, and nearer again as the
+// gate widens.
+#[test]
+fn each_step_the_gate_narrows_spaces_the_accounts_live_reads_further_apart() {
+    let gate = Gate::default();
+    let pace = || gate.pace().as_secs();
+    assert_eq!(pace(), 0);
+    for apart in [60, 120, 120] {
+        gate.throttled(Duration::ZERO);
+        assert_eq!(pace(), apart);
+        gate.cooled(gate.cooldown().unwrap());
+        assert_eq!(pace(), apart);
+    }
+    for apart in [60, 0] {
+        for _ in 0..CLEAN_READS {
+            gate.read_clean();
+        }
+        assert_eq!(pace(), apart);
+    }
+}
+
 // A throttle another request meets while a read's authority is asked, the last thing it waits
 // on, holds the read's request back: it is sent once the account has cooled, not into the
 // cooldown.

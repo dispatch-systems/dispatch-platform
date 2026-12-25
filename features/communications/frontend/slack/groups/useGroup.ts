@@ -3,7 +3,7 @@ import type { ComposeLimits, Group, GroupEntry, GroupMessages } from '../../../a
 import { getGroup } from '../../../api/client.js';
 import { ApiError } from '../../../../../core/shell/frontend/runtime/api.js';
 import { messageOf } from '../../../../../core/shell/frontend/lib/errors.js';
-import type { Changed } from '../../inbox/useInbox.js';
+import type { Changed } from '../../inbox/inbox.js';
 
 /** Entries in the order written: by when, then by ID, as the server pages them. */
 const written = (a: GroupEntry, b: GroupEntry) =>

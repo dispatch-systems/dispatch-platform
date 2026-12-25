@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type {
+  Communications,
   Conversation,
   ConversationMessages,
   ConversationWindow,
   Message,
   Sender,
 } from '../../api/index.js';
+import { credentials } from '../../../../core/shell/frontend/runtime/api.js';
+import { dataCache } from '../../../../core/shell/frontend/runtime/data-cache.js';
 import { dispatchTexting } from '../../api/client.js';
 import { begun, goingMessage, withGoing } from '../../frontend/conversations/going.js';
 import {
@@ -14,6 +17,8 @@ import {
   type ConversationViewport,
   type Held,
 } from '../../frontend/conversations/reads.js';
+import { lineReadsOf } from '../../frontend/inbox/line-reads.js';
+import { DISPATCH_PHONE } from '../../frontend/line.js';
 
 /** A conversation by text, `id`, as its read answers it: `tc_c`'s with whom it's with's work
  * conversation, `tc_w`, beside it. */
@@ -57,6 +62,16 @@ const read = (id: string): ConversationMessages => ({
   workdays: [],
   limits: { text: 1600, photos: 10, largest: 1, kinds: [] },
 });
+
+/** The member who sends. */
+const sender: Sender = {
+  userId: 'user_sam',
+  phoneId: null,
+  automationId: null,
+  name: 'Sam Lee',
+  code: null,
+  photo: null,
+};
 
 /** Existing fixtures exercise the legacy capability path. Preserve their transport gates and
  * assertions while answering the new opt-in capability read with the same actual snapshot. */
@@ -319,7 +334,7 @@ test('closing deep history bounds the cache and opening it can read every older 
       'waiting',
     );
   closeAgain();
-  reads.dispose();
+  reads.leave();
 });
 
 test('leaving the page aborts its reads and ignores a transport that still answers afterward', async () => {
@@ -336,11 +351,141 @@ test('leaving the page aborts its reads and ignores a transport that still answe
   const reads = new ConversationReads(dispatchTexting, 'America/Los_Angeles');
   reads.open('tc_a');
   assert.equal(waiting.length, 1);
-  reads.dispose();
+  reads.leave();
   assert.equal(waiting[0]!.signal.aborted, true);
   waiting[0]!.answer();
   await new Promise((settled) => setImmediate(settled));
   assert.equal(reads.held('tc_a').opened, undefined);
+});
+
+/** The list as read or updated at `revision`, the conversations `changed` since. */
+const listed = (revision: number, ...changed: string[]) => ({
+  revision,
+  waiting: 0,
+  conversations: changed.map((id) => read(id).conversation),
+  groups: [],
+  typing: { version: 0, writing: [] },
+  workspaces: [],
+  texting: true,
+  routes: false,
+  phones: [],
+});
+const overview = (revision: number): Communications => ({
+  ...listed(revision),
+  more: false,
+  moreTexts: false,
+  moreWork: false,
+});
+
+test('opened again, the page has what it read and follows the updates since; each conversation read again once as it opens, a late answer from before ignored, and what was sent shown once answered', async () => {
+  const { asked, answer } = server();
+  const opening = () => lineReadsOf(DISPATCH_PHONE, 'dsp_a', 'user_a', 'America/Los_Angeles');
+  const page = opening();
+  page.read(overview(7));
+  const { conversations } = page;
+  conversations.open('tc_a');
+  conversations.open('tc_b');
+  await answer();
+  // Read again as it's left.
+  page.update(page.inbox!, { ...listed(8, 'tc_b'), reset: false });
+  conversations.open('tc_b');
+  const before = conversations.version('tc_a');
+  conversations.leave();
+  await answer();
+  // Sent as the page was open, answered since.
+  const sent = goingMessage({ text: 'On my way', photos: [] }, { sender, number: '+14255550199' });
+  conversations.show(read('tc_a').conversation, { ...sent, id: 'm_sent' }, before);
+  asked.length = 0;
+
+  const again = opening();
+  assert.equal(again.inbox?.revision, 8);
+  assert.deepEqual(
+    again.conversations.held('tc_a').opened?.messages.map((message) => message.id),
+    ['m_sent'],
+  );
+  again.conversations.open('tc_a');
+  again.conversations.open('tc_b');
+  assert.equal(again.conversations.held('tc_b').opened?.id, 'tc_b');
+  assert.deepEqual(asked, ['tc_a', 'tc_b']);
+  await answer();
+  again.conversations.open('tc_a');
+  const close = again.conversations.watch('tc_a', () => undefined);
+  again.update(again.inbox!, { ...listed(9, 'tc_a'), reset: false });
+  assert.deepEqual(asked, ['tc_a', 'tc_b', 'tc_a']);
+  await answer();
+  close();
+});
+
+test('opened again, the page has its list as it was left until it’s read, which has the sidebar’s count read again once', () => {
+  const page = lineReadsOf(DISPATCH_PHONE, 'dsp_b', 'user_a', 'America/Los_Angeles');
+  const { waitingUrl } = dispatchTexting;
+  dataCache.put(waitingUrl, 'read');
+  const count = () => dataCache.peek(waitingUrl).generation;
+  page.read(overview(7));
+  page.leave();
+
+  const before = count();
+  assert.equal(page.inbox?.revision, 7);
+  assert.equal(page.caughtUp, false);
+  page.read(overview(7));
+  const again = count();
+  assert.notEqual(again, before);
+  assert.equal(page.caughtUp, true);
+  page.read(overview(7));
+  page.update(page.inbox!, { ...listed(7), reset: false });
+  assert.equal(count(), again);
+});
+
+test('older rows are added only to the list they were asked for, not once it’s read afresh or the page is left', async () => {
+  const older = {
+    conversations: [{ ...read('tc_old').conversation, lastAt: 1 }],
+    groups: [],
+    more: false,
+  };
+  const waiting: (() => void)[] = [];
+  globalThis.fetch = (() =>
+    new Promise<Response>((answered) =>
+      waiting.push(() => answered(new Response(JSON.stringify(older)))),
+    )) as typeof fetch;
+  const page = lineReadsOf(DISPATCH_PHONE, 'dsp_c', 'user_a', 'America/Los_Angeles');
+  const rows = () => page.inbox!.conversations.map((row) => row.id);
+  const asked = () => page.readOlder('messaging', { id: 'tc_a', lastAt: 2 });
+  const answered = async (reading: Promise<void>) => {
+    waiting.shift()!();
+    await reading;
+    return rows();
+  };
+  page.read(overview(7));
+  const first = asked();
+  page.read(overview(8));
+  assert.deepEqual(await answered(first), []);
+  const second = asked();
+  page.leave();
+  assert.deepEqual(await answered(second), []);
+  const third = asked();
+  page.read(overview(9));
+  assert.deepEqual(await answered(third), []);
+  assert.deepEqual(await answered(asked()), ['tc_old']);
+});
+
+test('what the page read is each member’s, DSP’s and line’s own, and gone once the session or the view of the DSP changes', (t) => {
+  t.after(() => credentials(''));
+  const opening = (user = 'user_a', dsp = 'dsp_a', line = DISPATCH_PHONE) =>
+    lineReadsOf(line, dsp, user, 'America/Los_Angeles');
+  const reading = () => {
+    opening().read(overview(7));
+    assert.equal(opening().inbox?.revision, 7);
+  };
+  credentials('first', 'dsp_a.owner.signed');
+  reading();
+  assert.equal(opening('user_b').inbox, undefined);
+  assert.equal(opening('user_a', 'dsp_b').inbox, undefined);
+  assert.equal(opening('user_a', 'dsp_a', { ...DISPATCH_PHONE, id: 'other' }).inbox, undefined);
+  credentials('first', 'dsp_a.member.signed');
+  assert.equal(opening().inbox, undefined);
+  reading();
+  credentials('');
+  assert.equal(opening().inbox, undefined);
 });
 
 test('server statuses win over delayed send snapshots on latest and older reads, while absent sends stay protected', async () => {
@@ -418,7 +563,7 @@ test('server statuses win over delayed send snapshots on latest and older reads,
       assert.equal(shown?.status, status ?? 'waiting');
       assert.equal(shown?.error, status === 'failed' ? 'No service' : null);
       close();
-      reads.dispose();
+      reads.leave();
     }
   }
 });
@@ -607,14 +752,6 @@ test('ready active windows replace in both directions, retain independent latest
   assert.equal(opened.messages.at(-1)!.id, 'm399');
   assert.equal(reads.held('tc_a').olderFailed, false);
   // What was sent from further up is none of the member's own that only now show.
-  const sender: Sender = {
-    userId: 'user_sam',
-    phoneId: null,
-    automationId: null,
-    name: 'Sam Lee',
-    code: null,
-    photo: null,
-  };
   const own: Message = { ...all[300]!, direction: 'out', sender };
   const sent = begun(
     goingMessage({ text: own.text, photos: [] }, { sender, number: own.number }),
@@ -685,7 +822,7 @@ test('ready active windows replace in both directions, retain independent latest
   assert.equal(reads.held('tc_a').opened!.provisional, undefined);
   assert.equal(reads.held('tc_a').opened!.window!.messages[0]!.id, 'm250');
   again();
-  reads.dispose();
+  reads.leave();
 });
 
 test('a ready replacement is fenced by current interactions and navigation, and delayed receipts cannot regress authoritative status or moved', async () => {
@@ -746,7 +883,7 @@ test('a ready replacement is fenced by current interactions and navigation, and 
   answer!(new Response(JSON.stringify(boundedWindow([{ ...row, text: 'late' }], 0, [row]))));
   await new Promise((settled) => setImmediate(settled));
   assert.equal(reads.held('tc_a').opened!.messages[0]!.text, 'Hi');
-  reads.dispose();
+  reads.leave();
 });
 
 test('origin capability transitions preserve the current legacy viewport and re-probe on owned updates', async () => {
@@ -824,7 +961,7 @@ test('origin capability transitions preserve the current legacy viewport and re-
   assert.equal(reads.held('tc_a').opened!.window, undefined);
   assert.equal(reads.held('tc_a').olderFailed, false);
   stop();
-  reads.dispose();
+  reads.leave();
 });
 
 /** Requests are deliberately allowed to answer after abort, to exercise publication ownership. */
@@ -928,7 +1065,7 @@ test('superseding legacy older ownership releases busy before and after readines
     await another;
     assert.equal(reads.held('tc_a').opened!.messages[0]!.id, 'm150');
     close();
-    reads.dispose();
+    reads.leave();
   }
 });
 
@@ -981,7 +1118,7 @@ test('a legacy page completed after refresh dispatch survives fallback publicati
   assert.ok(current.workdays.some((day) => day.day === '2024-06-01'));
   assert.equal(current.lastRead.length, 49);
   close();
-  reads.dispose();
+  reads.leave();
 });
 
 test('acknowledged retries replace cached failures while interaction defers reads, and only returned later rows outrank a delayed receipt', async () => {
@@ -1037,7 +1174,7 @@ test('acknowledged retries replace cached failures while interaction defers read
     reads.show(read('tc_a').conversation, { ...failed, status, error: null }, observed);
     assert.equal(reads.held('tc_a').opened!.messages.at(-1)!.error, authoritative.error);
     close();
-    reads.dispose();
+    reads.leave();
   }
   // An unrelated legacy refresh retains an old failed row; retaining it isn't a new observation.
   const all = history();
@@ -1061,7 +1198,7 @@ test('acknowledged retries replace cached failures while interaction defers read
     'waiting',
   );
   close();
-  reads.dispose();
+  reads.leave();
 });
 
 test('legacy400 conversion retains first-visible250 and its suffix, and fallback follows a viewport moved during its extra awaits', async () => {
@@ -1131,7 +1268,7 @@ test('legacy400 conversion retains first-visible250 and its suffix, and fallback
   );
   assert.equal(reads.held('tc_a').opened!.lastRead[0]!.id, 'm350');
   close();
-  reads.dispose();
+  reads.leave();
 });
 
 test('a snapshot issued before Retry began cannot replay its failed row over the acknowledgement', async () => {
@@ -1169,5 +1306,5 @@ test('a snapshot issued before Retry began cannot replay its failed row over the
   authoritative.answer(boundedWindow(all.slice(250), 250, all));
   await delivered;
   close();
-  reads.dispose();
+  reads.leave();
 });

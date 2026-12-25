@@ -17,21 +17,15 @@ fn reads_what_settings_saves_and_refuses_no_day_or_a_window_past_midnight() {
         let collection = collection(&store, &dsp).unwrap();
         (collection.schedule().unwrap(), collection.save_to_history)
     };
-    let schedule = |days: &[Weekday], start, stop, minutes: u64| {
-        Schedule::new(
-            Days::of(days),
-            start,
-            stop,
-            Duration::from_secs(minutes * 60),
-        )
-        .unwrap()
+    let schedule = |days: &[Weekday], start, stop, seconds: u64| {
+        Schedule::new(Days::of(days), start, stop, Duration::from_secs(seconds)).unwrap()
     };
-    // Its defaults, until the DSP saves one: every day from eight until nine, every five
-    // minutes, each day saved.
+    // Its defaults, until the DSP saves one: every day from eight until nine, every minute, each
+    // day saved.
     let every_day = [
         Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday,
     ];
-    let defaults = (schedule(&every_day, "08:00", "21:00", 5), true);
+    let defaults = (schedule(&every_day, "08:00", "21:00", 60), true);
     assert_eq!(read(), defaults);
     let owner = testing::a_user(&store);
     // No day, or a stop no later than its start, as given or against the start kept, is
@@ -60,12 +54,12 @@ fn reads_what_settings_saves_and_refuses_no_day_or_a_window_past_midnight() {
         "days": ["sat", "mon"],
         "start": "05:30",
         "stop": "23:59",
-        "every": "60",
+        "every": "0.5",
         "save_to_history": false,
     });
     settings::save(&store, &dsp, &owner, &COLLECTION, &values, 0, false).unwrap();
     assert_eq!(
         read(),
-        (schedule(&[Monday, Saturday], "05:30", "23:59", 60), false)
+        (schedule(&[Monday, Saturday], "05:30", "23:59", 30), false)
     );
 }
