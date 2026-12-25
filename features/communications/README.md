@@ -345,7 +345,7 @@ decides ([Texts](#texts)).
   not finished, how many texts wait to go once ten or more do (12 texts waiting to go), and how
   many pictures it received that its texting app hasn't downloaded; Rename and Remove in its menu; a name changed and
   not saved asks "Save changes?", with only Save and Discard, before the dialog closes; closing
-  the browser tab drops it silently. Its routes are refused (`not_found`) while
+  the tab has the browser ask. Its routes are refused (`not_found`) while
   Dispatch Phone is off or out of the member's sight, though managing all the DSP's connections
   still lets a member in; another line's card's, likewise, while that line's own feature is, never
   by Dispatch Phone's. With
