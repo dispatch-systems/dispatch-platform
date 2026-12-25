@@ -1,8 +1,9 @@
 // What's written in each conversation's box, a group's, and a message to a group, and not sent
-// yet: kept while Dispatch is open, outside the box, so it's there again as it opens again, after another was
-// open, Back or a notification followed; and in the browser's tab for each member at each DSP, so
-// a reload brings it back too. Only the text: photos go with the box. Taken out as it's sent, so the
-// box opened again while it goes can't send it twice, and put back should it fail.
+// yet: kept while Dispatch is open, outside the box, so it's there again as it opens again, after
+// another was open, Back or a notification followed; and in the browser's tab for each member at
+// each DSP, so a reload brings it back too. Only the text: photos go with the box. Taken out as
+// it's sent, so the box opened again while it goes can't send it twice, and put back should it
+// fail.
 
 const key = (dsp: string, user: string, draft: string) =>
   `dispatch-communications-draft:${dsp}:${user}:${draft}`;

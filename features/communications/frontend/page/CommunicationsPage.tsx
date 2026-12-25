@@ -114,6 +114,7 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
   // Read while Today's Routes or Recents, which lists its conversations, shows.
   const todays = useTodaysRoutes(
     sections.includes('routes') && lists(section, 'routes'),
+    caughtUp,
     changed,
     inbox,
   );

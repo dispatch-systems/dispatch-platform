@@ -16,21 +16,26 @@ const ROUTES_READ_MS = 60_000;
 
 /** Today's Routes while `shown`, as it last answered and when, and in its groups; why the latest
  * read failed, if it did; and reading it again. */
-export function useTodaysRoutes(shown: boolean, changed: Changed, inbox?: Communications) {
+export function useTodaysRoutes(
+  shown: boolean,
+  caughtUp: boolean,
+  changed: Changed,
+  inbox?: Communications,
+) {
   // An update changing a work conversation, or a fresh read of the list, reads it again: not one
-  // from before it was shown, which its first read follows.
+  // from before it was shown, nor the page's first as it opens, with which it's read.
   const [generation, setGeneration] = useState(0);
   const seen = useRef<number>(undefined);
   useEffect(() => {
     const before = seen.current;
-    seen.current = shown ? changed.at : undefined;
+    seen.current = shown && caughtUp ? changed.at : undefined;
     if (before === undefined || before === changed.at) return;
     const { ids } = changed;
     const work =
       ids === 'all' ||
       ids.some((id) => inbox?.conversations.some((each) => each.id === id && each.kind === 'work'));
     if (work) setGeneration((n) => n + 1);
-  }, [shown, changed, inbox]);
+  }, [shown, caughtUp, changed, inbox]);
   const load = useCallback(
     async (signal: AbortSignal): Promise<TodaysRead> => ({
       value: await getTodaysRoutes(signal),

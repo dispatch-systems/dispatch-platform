@@ -416,31 +416,56 @@ test('opened again, the page has what it read and follows the updates since; eac
   close();
 });
 
-test('opened again, the page has the sidebar’s count read again once, and reads its list afresh only after a write that changes the count', () => {
+test('opened again, the page has its list as it was left until it’s read, which has the sidebar’s count read again once', () => {
   const page = lineReadsOf(DISPATCH_PHONE, 'dsp_b', 'user_a', 'America/Los_Angeles');
   const { waitingUrl } = dispatchTexting;
   dataCache.put(waitingUrl, 'read');
   const count = () => dataCache.peek(waitingUrl).generation;
-  page.open();
   page.read(overview(7));
   page.leave();
 
-  page.open();
-  assert.equal(page.stale, false);
-  assert.equal(page.caughtUp, false);
   const before = count();
-  page.update(page.inbox!, { ...listed(7), reset: false });
+  assert.equal(page.inbox?.revision, 7);
+  assert.equal(page.caughtUp, false);
+  page.read(overview(7));
   const again = count();
   assert.notEqual(again, before);
   assert.equal(page.caughtUp, true);
+  page.read(overview(7));
   page.update(page.inbox!, { ...listed(7), reset: false });
   assert.equal(count(), again);
-  page.leave();
+});
 
-  dataCache.invalidate((key) => key === waitingUrl);
-  page.open();
-  assert.equal(page.stale, true);
-  assert.equal(page.inbox?.revision, 7);
+test('older rows are added only to the list they were asked for, not once it’s read afresh or the page is left', async () => {
+  const older = {
+    conversations: [{ ...read('tc_old').conversation, lastAt: 1 }],
+    groups: [],
+    more: false,
+  };
+  const waiting: (() => void)[] = [];
+  globalThis.fetch = (() =>
+    new Promise<Response>((answered) =>
+      waiting.push(() => answered(new Response(JSON.stringify(older)))),
+    )) as typeof fetch;
+  const page = lineReadsOf(DISPATCH_PHONE, 'dsp_c', 'user_a', 'America/Los_Angeles');
+  const rows = () => page.inbox!.conversations.map((row) => row.id);
+  const asked = () => page.readOlder('messaging', { id: 'tc_a', lastAt: 2 });
+  const answered = async (reading: Promise<void>) => {
+    waiting.shift()!();
+    await reading;
+    return rows();
+  };
+  page.read(overview(7));
+  const first = asked();
+  page.read(overview(8));
+  assert.deepEqual(await answered(first), []);
+  const second = asked();
+  page.leave();
+  assert.deepEqual(await answered(second), []);
+  const third = asked();
+  page.read(overview(9));
+  assert.deepEqual(await answered(third), []);
+  assert.deepEqual(await answered(asked()), ['tc_old']);
 });
 
 test('what the page read is each member’s, DSP’s and line’s own, and gone once the session or the view of the DSP changes', (t) => {

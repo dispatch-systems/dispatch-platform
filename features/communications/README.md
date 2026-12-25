@@ -154,10 +154,9 @@ and every other number's in Recents.
   show by Driver Match's person for each (`/api/dsp/people/{code}/photo`), never Slack's own
   addresses. The list and each conversation read, forty at most, are kept while Dispatch is open
   in the tab, for each member, DSP and line, in memory alone, until the session or the view of the
-  DSP changes (`frontend/inbox/line-reads.ts`): the page opens at once as it was left, and asks
-  what changed since, or reads the list afresh once the member changed something elsewhere that
-  its count goes by, as a name in Driver Match. Side by side, it opens the first listed by itself
-  once that's answered. A conversation opens again as it was read, and is read again as it opens
+  DSP changes (`frontend/inbox/line-reads.ts`): the page opens at once as it was left, while the
+  list is read afresh. Side by side, it opens the first listed by itself once that's answered. A
+  conversation opens again as it was read, and is read again as it opens
   only once an update changed it, or one of whom it's with's others it shows, or the page was left,
   since; the one open, at once as one does. A row
   pointed at or reached by the keyboard, and the first three waiting of those shown, are read
@@ -805,8 +804,8 @@ still, since when it did, and what the driver writes back makes it wait as any t
 ## Live
 
 The page waits on `updates`, a long poll as the dashboard's other live pages use (a `Topic`),
-which answers at once as the page opens on a list it kept, then once a change it hasn't seen is
-kept, or who is writing changes, or twenty seconds pass: each conversation changed, as it is now, how many wait, and the workspaces as they are, so
+which answers once a change it hasn't seen is kept, or who is writing changes, or twenty seconds
+pass: each conversation changed, as it is now, how many wait, and the workspaces as they are, so
 the page follows one connected, updated, switched off or disconnected, and writes only where
 Dispatch Phone works. A conversation changes with any
 of its messages, as one edited or a file kept, so a page with it open reads it again. Who at the DSP is writing in

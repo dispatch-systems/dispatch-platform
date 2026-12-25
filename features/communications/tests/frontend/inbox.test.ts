@@ -195,12 +195,18 @@ test('each section’s list keeps the server’s order as it changes, with the p
   // conversation written in before it goes until its texts are read.
   assert.deepEqual(ids(next, 'messaging'), ['w0', 'n0']);
   assert.equal(readsNext(next, 'messaging'), 'messaging');
-  // Read in turn, older ones come after the last, each once, groups among them.
+  // Read in turn, older ones come after the last, each once, groups among them; one that came in
+  // since they were asked for, waiting now, stays as it came.
   const older = withOlder(
     next,
     {
-      conversations: [conversation('d', 500), conversation('f', 100), conversation('h', 50)],
-      groups: [group('g0', 300)],
+      conversations: [
+        conversation('d', 500),
+        conversation('e', 200),
+        conversation('f', 100),
+        conversation('h', 50),
+      ],
+      groups: [group('g0', 300), group('g2', 70)],
       more: false,
     },
     'slack',

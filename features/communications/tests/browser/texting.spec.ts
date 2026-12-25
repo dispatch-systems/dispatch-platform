@@ -281,7 +281,7 @@ test('with its phone and no Slack, Communications opens on Recents, where its te
   );
 });
 
-test('left for Home and opened again, the page has its list and its conversation at once, reads neither the list nor Today’s Routes twice, shows a text that came meanwhile, and opens by itself who wrote last', async ({
+test('left for Home and opened again, the page has its list and its conversation at once, reads the list and Today’s Routes once, shows a text that came meanwhile, and opens by itself who wrote last', async ({
   page,
   dispatch,
 }) => {
@@ -310,7 +310,7 @@ test('left for Home and opened again, the page has its list and its conversation
   // What's asked since waits until the test lets it go: what shows before is as it was left.
   let answers = eventGate();
   await page.route(
-    ({ pathname }) => /\/api\/dsp\/communications\/(updates|conversations\/)/.test(pathname),
+    ({ pathname }) => /\/api\/dsp\/communications($|\/updates|\/conversations\/)/.test(pathname),
     async (route) => {
       await answers.promise;
       await route.continue();
@@ -324,7 +324,7 @@ test('left for Home and opened again, the page has its list and its conversation
   answers.release();
   await expect(thread).toContainText('Which door?');
   await expect(stranger).toContainText('Which door?');
-  expect(asked).toEqual({ list: 1, routes: 2 });
+  expect(asked).toEqual({ list: 2, routes: 2 });
 
   await page.getByRole('link', { name: 'Home Page', exact: true }).click();
   await atHome(page);
@@ -336,7 +336,7 @@ test('left for Home and opened again, the page has its list and its conversation
   await expect(
     page.getByRole('region', { name: '(425) 555-0141' }).locator('.thread'),
   ).toContainText('Are you there?');
-  expect(asked.list).toBe(1);
+  expect(asked.list).toBe(3);
 });
 
 test('a press as someone else’s text moves the list marks nobody done; a moment later, and right after one’s own Done, it does', async ({
