@@ -1200,15 +1200,10 @@ async fn a_days_responses_go_after_ninety_days_and_its_rows_stay() {
     for back in [94, 92, 91, 90] {
         publish(&state, &db, &id, &day(back), &day(back), &capture(back)).await;
     }
-    // The oldest's work phones are still to be extracted, and the next is still being saved.
+    // The oldest's work phones were never extracted, and the next is still being saved.
     let storage = db.routes_db(&id).unwrap();
-    let adapter = |back: i64, version: i64| {
-        let set = "UPDATE route_publications SET adapter_version=?2 WHERE day=?1";
-        storage
-            .exec(set, rusqlite::params![day(back), version])
-            .unwrap();
-    };
-    adapter(94, 2);
+    let unextracted = "UPDATE route_publications SET adapter_version=2 WHERE day=?";
+    storage.exec(unextracted, [day(94)]).unwrap();
     let jobs = db.enqueue_routes(&id, None, "saving", Some(&day(93)), Mode::Final, 1);
     let staged = stage(&state, &db, &id, s(&jobs.unwrap()[0], "id"), capture(93)).await;
     staged.unwrap();
@@ -1228,16 +1223,18 @@ async fn a_days_responses_go_after_ninety_days_and_its_rows_stay() {
     db.set_feature(&id, "routes", false, &actor).unwrap();
     db.expire_routes(&id).unwrap();
     assert_eq!(held(), [4; 5]);
-    // On, a pass lets go of one day's, the oldest's first, and never of one ninety days back,
-    // though the DSP keeps every day.
+    // On, a pass lets go of one day's, the oldest's first, its phones extracted or not, and never of
+    // one ninety days back, though the DSP keeps every day.
     db.set_feature(&id, "routes", true, &actor).unwrap();
-    for left in [[4, 4, 0, 4, 4], [4, 4, 0, 0, 4], [4, 4, 0, 0, 4]] {
+    for left in [
+        [0, 4, 4, 4, 4],
+        [0, 4, 0, 4, 4],
+        [0, 4, 0, 0, 4],
+        [0, 4, 0, 0, 4],
+    ] {
         assert_eq!(db.expire_routes(&id).unwrap(), 0);
         assert_eq!(held(), left);
     }
-    adapter(94, 3);
-    db.expire_routes(&id).unwrap();
-    assert_eq!(held(), [0, 4, 0, 0, 4]);
     // The days are listed still, and read as they did but for their stops and removed packages,
     // which only their responses had.
     let without = RouteItineraryDetail {

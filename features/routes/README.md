@@ -141,8 +141,8 @@ stops and packages, is live route data, in a database of its own, `routelive`.
   each.
 - **Retention:** from 30 to 3,650 days, or every day. Hourly, data past the window is retired,
   and then deleted in small steps, so the lock is never held long. Whatever the window, a day's
-  responses go 90 days after it, one day's an hour from the oldest (`responses::expire`), once its
-  work phones are extracted, and its rows stay.
+  responses go 90 days after it, one day's an hour from the oldest (`responses::expire`), and its
+  rows stay.
 - **Settings:** `routes.retention`, "Route data", on the shared Data page
   (`?tab=data`), behind `routes.manage` (`backend/settings.rs`). Its one field, `days`, is a
   number from 30 to 3,650 with presets, or none for every day, the default. A window that passes

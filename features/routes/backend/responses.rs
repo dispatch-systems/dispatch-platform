@@ -2,7 +2,6 @@
 //! two lists, and each itinerary's own. One itinerary's view, a rebuild of the day's rows, and the
 //! work phones of a day saved before Routes kept them are read from them. A day's are let go
 //! together, `KEPT_DAYS` after it, while its rows stay as long as the DSP keeps the day.
-use super::work_phones::PHONES_SINCE;
 use dispatch_core::{
     Error, Result,
     db::{Db, millis, s},
@@ -110,15 +109,15 @@ pub(super) fn capture(db: &Db, publication: &str) -> Result<Capture> {
     })
 }
 /// Lets go of the responses of the oldest day that has them, once it's more than `KEPT_DAYS`
-/// before `today`: one day's at a time, as they are some megabytes. A day whose work phones are
-/// still to be extracted from them keeps them until they are (`phone_backfill`).
+/// before `today`: one day's at a time, as they are some megabytes. Work phones not extracted from
+/// them by then never can be (`phone_backfill`).
 pub(super) fn expire(db: &Db, today: Date) -> Result<()> {
     db.exec(
         &format!(
             "DELETE FROM route_raw WHERE publication_id=(SELECT id FROM route_publications \
-             WHERE active=1 AND day<? AND adapter_version>=? AND {HELD} ORDER BY day LIMIT 1)"
+             WHERE active=1 AND day<? AND {HELD} ORDER BY day LIMIT 1)"
         ),
-        params![(today - KEPT_DAYS.days()).to_string(), PHONES_SINCE],
+        [(today - KEPT_DAYS.days()).to_string()],
     )?;
     Ok(())
 }
