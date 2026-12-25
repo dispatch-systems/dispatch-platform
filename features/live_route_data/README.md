@@ -51,8 +51,9 @@ the next day's first read empties it. It reads within the server through core's 
     in, and the session the reader held goes.
   - A reader fresh from a browser that fails its first read leaves the next reads to the browser:
     five reads open it, that one among them, before native is tried again.
-  - From the second read in a row that opens the browser, whatever for, the DSP's reads come five
-    minutes apart at least, until one goes natively; in fixture mode, where none runs, they don't.
+  - From the second read in a row that opens the browser, whatever for and whether or not it can
+    sign in, the DSP's reads come five minutes apart at least, until one goes natively; in fixture
+    mode, where none runs, they don't.
   - It never opens a browser someone else has open for the DSP, such as a member's signing in or
     verifying: the read fails (`connection_busy`) and the next tries again.
   - The native reader serves only the connection revision it was taken under: once the DSP's

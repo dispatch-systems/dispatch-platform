@@ -119,7 +119,8 @@ pub(crate) struct Ladder {
     fresh: bool,
     /// Reads still to open the browser without trying native first.
     browser_reads: u32,
-    /// Reads that opened the browser since one last read both lists with none.
+    /// Reads that opened the browser, whether it could sign in or not, since one last read both
+    /// lists with none.
     opened: u32,
 }
 impl Ladder {
@@ -429,8 +430,13 @@ async fn browse(
     fallback: Option<&'static str>,
     check: &routes::Authority,
 ) -> Result<Read> {
-    let open = reading.browser(cortex::PROVIDER).await?;
-    held.ladder.opened += 1;
+    let open = reading.browser(cortex::PROVIDER).await;
+    // One open elsewhere, or with no room for it, didn't open for this read.
+    let busy = |error: &Error| error.is(Code::ConnectionBusy) || error.is_any(Code::ADMISSION_BUSY);
+    if !open.as_ref().is_err_and(busy) {
+        held.ladder.opened += 1;
+    }
+    let open = open?;
     let read = async {
         let mut browser = Browser::new(open.browser().await, &reading.state.config)?;
         let scope = browser.scope(request).await?;

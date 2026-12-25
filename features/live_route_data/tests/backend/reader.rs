@@ -399,9 +399,16 @@ async fn reads_that_keep_opening_the_browser_are_spaced_until_one_goes_natively(
         assert_eq!(read.err().unwrap().code, "connection_busy");
     }
     elsewhere.close().await;
-    // The server plans the reads after the second at once.
-    for (spaced, planned) in [(30, false), (300, true), (300, false)] {
-        assert!(READER.read(&reading, &mut held).await.unwrap().browser);
+    // The first can't sign in. The server plans the reads after the second at once.
+    for (password, signs_in, spaced, planned) in [
+        ("require-verification", false, 30, false),
+        ("fixture-password", true, 300, true),
+        ("fixture-password", true, 300, false),
+    ] {
+        let credentials = json!({"username":"fixture@example.test","password":password});
+        testing::connect(&store, &dsp, cortex::PROVIDER, &credentials).unwrap();
+        let read = READER.read(&reading, &mut held).await;
+        assert_eq!(read.is_ok_and(|read| read.browser), signs_in);
         assert_eq!(apart(&store, &dsp), spaced);
         assert_eq!(woken(&state).await, planned);
     }
