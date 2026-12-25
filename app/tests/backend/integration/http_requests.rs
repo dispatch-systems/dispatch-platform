@@ -6,6 +6,7 @@
 use crate::support::{Answer, Call, SCRIPT, Server, Who};
 use dispatch_core::{
     Changes,
+    collection::browser::http::FIXTURE,
     db::{self, Store, s},
     foundation::crypto,
     manifest::people,
@@ -179,10 +180,50 @@ async fn revoked_connection_manager_cannot_persist_a_pending_provider_result() {
         })
         .await
         .unwrap();
+    // As it stood before the check: nothing of what the provider answered.
     assert_eq!(
-        status, "signing_in",
+        status, "not_connected",
         "revoked provider result was persisted"
     );
+}
+
+/// A check cut off as it signs in, as by its page closing, leaves its connection saying what it
+/// did before, down to the checks it lists.
+#[tokio::test]
+async fn a_check_cut_off_leaves_its_connection_as_it_was() {
+    let path = "/api/dsp/connections/paycom";
+    let server = Server::start().await;
+    let owner = server.member("owner@dispatch.test").await;
+    let credentials = json!({"sid":"fixture","token":"punch-history-off"});
+    let saved = server.send(Call::post(path, credentials).who(&owner)).await;
+    assert_eq!(saved.error(), "paycom_api_function_off");
+    // The Paycom it's checked with next takes the request and never answers.
+    let paycom = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{FIXTURE}:{}", paycom.local_addr().unwrap().port());
+    let server = server
+        .restart_with(|config| config.fixture_url = Some(address))
+        .await;
+    let shown = async || server.send(Call::get(path).who(&owner)).await.body;
+    let before = shown().await;
+    let check = format!("{path}/check");
+    let mut checking = Box::pin(server.send(Call::post(&check, json!({})).who(&owner)));
+    loop {
+        tokio::select! {
+            answer = &mut checking => panic!("answered: {}", answer.body),
+            now = shown() => if now["status"] == "signing_in" { break },
+        }
+    }
+    drop(checking);
+    let left = async {
+        loop {
+            let now = shown().await;
+            if now["status"] != "signing_in" {
+                break now;
+            }
+        }
+    };
+    let left = tokio::time::timeout(std::time::Duration::from_secs(20), left).await;
+    assert_eq!(left.expect("still signing in"), before);
 }
 
 /// A live reader never takes over a browser someone else opened for the DSP: a member's, idle
@@ -355,7 +396,7 @@ impl Owned {
 
 /// A connection whose provider asked for a person is ready again once its owner signs in, in the
 /// browser still open for it or in one of their own. It never says that it's signing in meanwhile:
-/// a check cut off, as by its page closing, would leave it saying so.
+/// until it's ready, nothing else goes on with it.
 #[tokio::test]
 async fn a_connection_left_to_its_owner_is_ready_once_they_sign_in() {
     let connection = Owned::start().await;

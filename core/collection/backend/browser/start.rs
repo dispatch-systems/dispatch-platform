@@ -129,7 +129,7 @@ impl State {
         let session = Arc::new(Session::new(&prepared, place, lease, authority.reader()));
         self.browsers.register(&session)?;
         // Registered, it closes unless the start ends with it ready to use: a start dropped
-        // partway, as a read cut off or switched off, leaves nothing behind.
+        // partway, as a read cut off or a page that closed, leaves nothing behind.
         let mut starting = Closing::new(self, session.clone());
         let started = self
             .begin_session(&session, prepared, &authority, retry)
@@ -235,12 +235,14 @@ impl State {
             _ => None,
         };
         let mut worker = session.worker.lock().await;
-        ensure(!session.closed(), "verification_expired", 409)?;
         let (dsp, provider, revision) = (session.dsp.clone(), session.provider, session.revision);
         let launch_authority = authority.clone();
+        let (begun, lease) = (session.clone(), session.lease());
         self.write(
             Changes::Domain(dsp.clone(), crate::server::cache::DataDomain::TENANT),
             move |db| {
+                // Asked in this turn, so one cut off as it waited for it begins nothing after.
+                ensure(!begun.closed(), "verification_expired", 409)?;
                 launch_authority.check(db, &dsp, provider)?;
                 let tenant = db.find_dsp(&dsp)?;
                 ensure(tenant.status == DspStatus::Active, "dsp_unavailable", 409)?;
@@ -249,11 +251,9 @@ impl State {
                     .ok_or_else(|| Error::new("connection_required", 409))?;
                 let current = connection.enabled && connection.revision == revision;
                 ensure(current, "connection_changed", 409)?;
-                db.connection_state(&dsp, provider, revision, "signing_in", None)?;
-                match &asking {
-                    Some(checks) => db.connection_checks(&dsp, provider, revision, checks),
-                    None => Ok(()),
-                }
+                let said = db.sign_in_begins(&dsp, provider, revision, asking.as_deref())?;
+                *begun.said.lock().expect("connection said") = Some((said, lease));
+                Ok(())
             },
         )
         .await?;
@@ -473,12 +473,16 @@ impl State {
             Err(_) => None,
         }
         .filter(|checks| !checks.is_empty());
-        let authority = authority.clone();
+        let (authority, ended) = (authority.clone(), session.clone());
         self.write(
             Changes::Domain(dsp.clone(), crate::server::cache::DataDomain::TENANT),
             move |db| {
                 authority.check(db, &dsp, provider)?;
+                // Closed meanwhile, it has no browser left for a person to finish it in.
+                let waits = status == "needs_verification";
+                ensure(!waits || !ended.closed(), "verification_expired", 409)?;
                 db.connection_state(&dsp, provider, revision, status, error.as_deref())?;
+                ended.said.lock().expect("connection said").take();
                 match &checks {
                     Some(checks) => db.connection_checks(&dsp, provider, revision, checks),
                     None => Ok(()),
