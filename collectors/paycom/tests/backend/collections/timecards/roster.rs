@@ -40,6 +40,27 @@ fn rejects_partial_rosters_and_selects_timezone_date_period() -> Result<()> {
     assert!(codes(&json!(["AA01", "aa01"]), "request_codes").is_err());
     Ok(())
 }
+// The page's address can carry its session, and its text names people.
+#[test]
+fn a_roster_never_asked_for_is_noted_by_labels_alone() {
+    let seen = |url: &str| {
+        json!({"state":"pending","reason":"page_loading",
+            "snapshot":{"url":url,"title":"Fixture Manager","text":"Fixture Driver"}})
+    };
+    let search = seen(
+        "https://www.paycomonline.net/v4/cl/web.php/timecardsearch/index?session_nonce=fixture",
+    );
+    assert_eq!(
+        standing(&search, &json!(0)),
+        json!({"page":"timecardsearch","state":"pending","reason":"page_loading","asked":0})
+    );
+    let elsewhere =
+        seen("https://www.paycomonline.net/v4/cl/fixture?next=/v4/cl/web.php/timecardsearch/index");
+    assert_eq!(
+        standing(&elsewhere, &Value::Null),
+        json!({"page":"other","state":"pending","reason":"page_loading","asked":null})
+    );
+}
 fn row(code: &str) -> Value {
     json!({"employeeCode":code,"fullName":format!("Fixture {code}"),"eestatus":"A",
         "allocation":{"selections":[

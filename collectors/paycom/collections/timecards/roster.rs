@@ -283,6 +283,26 @@ fn employee(code: &str, row: &Value) -> (Option<Value>, Vec<&'static str>) {
     });
     (employee, unexpected)
 }
+/// Paycom's pages between signing in and the roster, each by a part of its path.
+const PAGES: &[&str] = &[
+    "cl-login",
+    "security-question",
+    "two-factor",
+    "client-landing",
+    "cl-menu",
+    "timecardsearch",
+];
+/// Where a page that never asked for its roster stood, and how often it asked at an address
+/// like the roster's: labels alone, since its address and its text can hold anything.
+fn standing(seen: &Value, asked: &Value) -> Value {
+    // Without the query, which can name the page it goes on to.
+    let path = s(&seen["snapshot"], "url").split(['?', '#']).next();
+    let page = PAGES
+        .iter()
+        .find(|page| path.is_some_and(|path| path.contains(**page)));
+    json!({"page":page.unwrap_or(&"other"),"state":seen["state"],"reason":seen["reason"],
+        "asked":asked.as_u64()})
+}
 /// The roster request the search page made, sent again with the selected period.
 async fn read_roster(
     http: &Http,
@@ -326,6 +346,27 @@ impl Driver {
             .await?;
         Ok(raw)
     }
+    /// Logs where the page stands once it hasn't asked for the roster in time.
+    async fn note_unasked(&self, api: &str) {
+        let seen = self
+            .script(json!({"action":"observe","phase":"observation"}))
+            .await;
+        let asked = self
+            .page
+            .evaluate(&format!(
+                "performance.getEntriesByType('resource').filter(e=>e.name.startsWith({})).length",
+                json!(api)
+            ))
+            .await;
+        dispatch_core::foundation::observability::event(
+            "warn",
+            "paycom.roster_unasked",
+            match seen {
+                Ok(seen) => standing(&seen, &asked.unwrap_or_default()),
+                Err(error) => json!({"page":"unread","error":error.code}),
+            },
+        );
+    }
     /// The roster for the selected period, read the way the search page reads it,
     /// with a session for plain HTTP when `http` allows one and it works.
     pub(crate) async fn roster(
@@ -350,7 +391,10 @@ impl Driver {
         self.navigate(SEARCH).await?;
         let deadline = Instant::now() + Duration::from_secs(60);
         let observed = loop {
-            ensure(Instant::now() < deadline, "provider_timeout", 504)?;
+            if Instant::now() >= deadline {
+                self.note_unasked(&api).await;
+                return Err(Error::new("provider_timeout", 504));
+            }
             let event = self.browser.event(&self.page.id).await?;
             if event.is_null() {
                 continue;
