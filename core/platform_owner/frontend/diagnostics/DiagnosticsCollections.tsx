@@ -133,9 +133,11 @@ export function DiagnosticsCollections({
               <strong>{newest.dspName}</strong>
               <small>
                 {collectionName(newest.kind)} ·{' '}
-                {isUnderway(newest.status)
-                  ? `${newest.progress}%`
-                  : time(newest.completedAt, deviceTimezone(), '—')}
+                <span>
+                  {isUnderway(newest.status)
+                    ? `${newest.progress}%`
+                    : time(newest.completedAt, deviceTimezone(), '—')}
+                </span>
               </small>
             </span>
             {warnings.length > 0 && (
