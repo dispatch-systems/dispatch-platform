@@ -106,5 +106,5 @@ take and let go of backups and pictures in the same buckets.
 ## Rehearsing
 
 Rehearse a restore up to step 6, and never start the server: with the live one's settings and the
-DSPs' saved logins, it would delete the live server's newer pictures and backups from their buckets,
-send its email and texts, and sign in to its DSPs' accounts.
+DSPs' saved logins, it would let go of the live server's backups and pictures in their buckets,
+send its email and Slack messages, and sign in to its DSPs' accounts.
