@@ -24,8 +24,8 @@ use dispatch_cortex::{
     self as cortex,
     discovery::Scope,
     routes::{
-        Capture, Collection, Detail, ItineraryCapture, MAX_CAPTURE_BYTES, Mode, add_capture_bytes,
-        listed,
+        Capture, Collection, Detail, ItineraryCapture, Lists, MAX_CAPTURE_BYTES, Mode,
+        add_capture_bytes, listed,
     },
 };
 use serde_json::{Value, json};
@@ -40,8 +40,8 @@ pub static STORAGE: AddedStorage = AddedStorage {
     source: "routedata-v1",
     verify,
 };
-/// Live route data, beside historical route data: today alone, in the tables historical route
-/// data keeps its days in.
+/// Live route data, beside historical route data: today alone, as its lists give it, in tables as
+/// historical route data's.
 pub const LIVE_DATABASE: Kind = Kind::new("routelive", 1).cache(8192);
 pub static LIVE_STORAGE: AddedStorage = AddedStorage {
     id: "routelive",
@@ -290,11 +290,13 @@ fn stored(db: &Db, row: &Value, only: Option<&str>) -> Result<Capture> {
         version: 1,
         collection: Collection::Routes,
         mode: Mode::parse(s(row, "mode")).unwrap_or_default(),
-        scope,
-        started_at: ms("started_at"),
-        finished_at: ms("collected_at"),
-        summaries,
-        route_summaries,
+        lists: Lists {
+            scope,
+            started_at: ms("started_at"),
+            finished_at: ms("collected_at"),
+            summaries,
+            route_summaries,
+        },
         itineraries,
     })
 }

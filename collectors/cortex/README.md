@@ -41,8 +41,8 @@ the reports and photos S3 then serves. A performance, DVIC or photo request Cort
 is asked again on its own once the account has cooled, each at most twelve times, its read
 waiting on throttling for at most two minutes, a cooldown its requests wait out together
 counted once; a longer one fails the read promptly (`cortex_throttled`).
-Each throttled round narrows what the gate admits next, from four at a time to two, then one,
-also when the throttled read ended on a long cooldown or was cancelled; three reads in a row
+Each cooldown narrows what the gate admits next, from four at a time to two, then one, as the
+read that waited it out, or the next to ask once it has passed, lets it go; three reads in a row
 that meet no throttle widen it a step. A
 read asks for at most twelve rounds and waits on throttling for at most two minutes, a cooldown
 both lists wait out together counted once; a longer
@@ -56,23 +56,19 @@ Cortex may ask for a person before it answers (HTTP 428), with a puzzle its own 
 Nothing here solves it or gets around it: whatever meets it, a session's check, a collection or a
 live read, fails at once (`captcha_required`) with nothing asked again or another way, whatever
 else it met, and core leaves the connection to its owner, who passes it on Cortex itself.
-A reader asked for a snapshot of the day it read last asks only for routes something may be
-happening on: one the list shows finished, its driver's session ended, or not begun, and says
-the same of as at its last read, clock and the order of its fields aside, keeps the itinerary read
-then, and one read in six asks for them all; its counts say how many it reused (`reused`) and how
-many a read of them all found changed, compared the same way, though the list said the same
-(`unseen`).
-`routes::Native` reads a day so for anything holding a session, outside a job too, and says why
-it could not: no key on the page, the key refused, the session ended, Cortex unavailable, or a
-day read whole that failed the collection's checks (`routes_native_invalid`).
+`routes::Native` reads so for anything holding a session, outside a job too: a day whole, some of
+its itineraries, or its two lists alone (`read_lists`), which say how far along each route is. It
+says why it could not: no key on the page, the key refused, the session ended, Cortex unavailable,
+or what was read whole failed the collection's checks (`routes_native_invalid`).
 Otherwise the day is signed by the application's own API action, stopped before it leaves the
 browser and downloaded four at a time with its session, and whatever does not download is read
 as moves. A job's metrics name what read the day (`method`) and, when native reading fell back,
-why (`fallback`): one of those reasons. A feature reads a day outside a job the same way through
+why (`fallback`): one of those reasons. A feature reads a day's two lists outside a job through
 `routes::Browser`, made from the DSP's Cortex browser as `Reading::browser` opened it: the day's
-scope, then the day, with a native reader to keep and read the next with no browser: the one
-that read the day natively, with its key, or after another way one carrying the browser's
-session as the read left it, as signing in again or the application may renew it. A scope kept
+scope; a native reader carrying the browser's session (`reader`), to read them with and to keep
+for the next read, with no browser; and, where that can't, the lists as a job reads them with a page
+(`read`), `reader` then carrying the session as that left it, as signing in again or the
+application may renew it. A scope kept
 for another request is refused, whichever of its day, station, timezone, service area or provider
 differs, as is every driver's for a request that names none. In fixture mode no browser runs,
 and each day it reads is the fixture's, as a job's is. Reports download

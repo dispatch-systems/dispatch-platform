@@ -2,7 +2,7 @@
 use super::RoutesStore;
 use crate::backend::{
     ADAPTER_VERSION, BACKFILL_DAYS, MAX_DAYS_PER_REQUEST, MAX_JOBS_PER_RUN, changed, live,
-    publishing::{Writes, publish_day, write_itinerary, write_raw, write_routes, write_shared},
+    publishing::{Writes, planned_routes, publish_day, stage_itinerary, write_raw, write_routes},
     scope::{day_allowed, default_day, retention_start, routes_request, routes_today},
     shaping::{PreparedItinerary, PreparedResponse},
     staging::Staged,
@@ -15,7 +15,7 @@ use dispatch_core::{
 };
 use dispatch_cortex::{
     self as cortex,
-    routes::{Capture, Collection, Mode},
+    routes::{Collection, Lists, Mode},
 };
 use jiff::ToSpan;
 use rusqlite::params;
@@ -110,26 +110,22 @@ pub(super) fn routes_jobs(store: &Store, id: &str, mode: Mode) -> Result<Vec<(St
     Ok(jobs)
 }
 
-/// Starts a day's inactive publication for `job`: the publication row, both lists'
-/// responses, prepared before its database turn, and the planned routes.
-/// `lists` is the validated capture with its itineraries taken out; `itineraries`
-/// is how many it had.
+/// Starts a day's inactive publication for `job`, read as `mode`: the publication row, its `lists`'
+/// `responses`, prepared before its database turn, and the planned routes. `itineraries` is how
+/// many the day has.
 pub(in crate::backend) fn stage_prepared_routes_start(
     store: &Store,
     id: &str,
     job: &str,
-    lists: &Capture,
+    mode: Mode,
+    lists: &Lists,
     itineraries: usize,
     responses: &[PreparedResponse],
 ) -> Result<Staged> {
-    let capture = lists;
     let db = store.routes_db(id)?;
     let publication = dispatch_core::foundation::crypto::id("routes")?;
-    let routes = capture.route_summaries["rmsRouteSummaries"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let day = capture.scope.date.as_str();
+    let (scope, routes) = (&lists.scope, planned_routes(lists));
+    let day = scope.date.as_str();
     db.transaction(|| {
         // The job's ID is freed for this attempt. A day an attempt before it left staged is handed
         // to `sweep_routes`, which deletes it in small steps; one it made the day's read, as when
@@ -147,20 +143,20 @@ pub(in crate::backend) fn stage_prepared_routes_start(
             publication,
             job,
             day,
-            capture.scope.station,
-            capture.scope.service_area_id,
-            capture.scope.provider,
-            capture.scope.timezone,
-            capture.mode.as_str(),
-            at(capture.started_at),
-            at(capture.finished_at),
+            scope.station,
+            scope.service_area_id,
+            scope.provider,
+            scope.timezone,
+            mode.as_str(),
+            at(lists.started_at),
+            at(lists.finished_at),
             routes.len() as i64,
             itineraries as i64,
             ADAPTER_VERSION
         ])?;
         write_routes(&db, Writes::Staged, &publication, day, routes)?;
         for response in responses {
-            write_raw(&db, Writes::Staged, &publication, response.name, response.bytes, &response.body)?;
+            write_raw(&db, &publication, response.name, response.bytes, &response.body)?;
         }
         Ok(())
     })?;
@@ -168,9 +164,9 @@ pub(in crate::backend) fn stage_prepared_routes_start(
         collection: Collection::Routes,
         publication,
         day: day.into(),
-        station: capture.scope.station.clone(),
-        service_area_id: capture.scope.service_area_id.clone(),
-        provider: capture.scope.provider.clone(),
+        station: scope.station.clone(),
+        service_area_id: scope.service_area_id.clone(),
+        provider: scope.provider.clone(),
         itineraries,
     })
 }
@@ -195,13 +191,11 @@ pub(super) fn stage_routes_itineraries(
         )?;
         let (mut stops, mut tasks) = (0, 0);
         for itinerary in itineraries {
-            write_itinerary(&db, Writes::Staged, &staged.publication, &staged.day, itinerary)?;
-            write_shared(&db, Writes::Staged, &staged.publication, &staged.day, itinerary)?;
+            stage_itinerary(&db, &staged.publication, &staged.day, itinerary)?;
             write_raw(
                 &db,
-                Writes::Staged,
                 &staged.publication,
-                &format!("itinerary:{}", itinerary.id),
+                &format!("itinerary:{}", itinerary.rows.id),
                 itinerary.raw_bytes,
                 &itinerary.raw,
             )?;

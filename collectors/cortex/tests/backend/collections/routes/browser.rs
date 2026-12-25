@@ -23,7 +23,7 @@ fn request(known: bool) -> Request {
 }
 
 #[tokio::test]
-async fn fixture_mode_reads_a_whole_day_in_the_scope_it_resolves() {
+async fn fixture_mode_reads_a_days_lists_in_the_scope_it_resolves() {
     let config = config(true, None);
     for (known, area, provider) in [
         (true, "area-1", "company-1"),
@@ -36,15 +36,15 @@ async fn fixture_mode_reads_a_whole_day_in_the_scope_it_resolves() {
             (scope.service_area_id.as_str(), scope.provider.as_str()),
             (area, provider)
         );
-        let day = browser
+        let (lists, method) = browser
             .read(&request, &scope, &|| Box::pin(async { Ok(()) }))
             .await
             .unwrap();
-        day.capture.validate(&request).unwrap();
-        assert_eq!(day.capture.scope, scope);
-        assert_eq!(day.capture.itineraries.len(), 2);
-        // Nothing read it but the fixture, and there is no session to read the next with.
-        assert!(day.method.is_none() && day.fallback.is_none() && day.native.is_none());
+        lists.validate(&request).unwrap();
+        assert_eq!(lists.scope, scope);
+        assert_eq!(crate::routes::listed(&lists.summaries, &scope).len(), 2);
+        // Nothing read them but the fixture, and there is no session to read the next with.
+        assert!(method.is_none() && browser.reader().await.unwrap().is_none());
     }
 }
 
@@ -63,9 +63,8 @@ async fn a_scope_kept_for_another_request_is_refused() {
             .await
             .unwrap();
         change(&mut kept);
-        let read = Browser::new(None, &config)
-            .unwrap()
-            .read(&request, &kept, &|| Box::pin(async { Ok(()) }));
+        let mut browser = Browser::new(None, &config).unwrap();
+        let read = browser.read(&request, &kept, &|| Box::pin(async { Ok(()) }));
         read.await.err().map(|error| error.code)
     };
     let changes: [(bool, Change); 7] = [

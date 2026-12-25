@@ -244,7 +244,7 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
         )
         .unwrap();
     let inflated: Value = serde_json::from_slice(&dispatch_routes::gunzip(&body).unwrap()).unwrap();
-    assert_eq!(inflated, capture.summaries);
+    assert_eq!(inflated, capture.lists.summaries);
     // The views read the publication and its drivers.
     let days = db.route_days(&id).unwrap();
     assert_eq!(days.station, "TST1");
@@ -359,8 +359,8 @@ async fn a_packages_history_is_its_newest_five_hundred_events() {
         let day = (newest - back.days()).to_string();
         let mut capture = routes::fixture(&request(&day, Mode::Final)).unwrap();
         if back == 0 {
-            let first = capture.summaries["itinerarySummaries"][0].clone();
-            capture.summaries["itinerarySummaries"] = json!([first]);
+            let first = capture.lists.summaries["itinerarySummaries"][0].clone();
+            capture.lists.summaries["itinerarySummaries"] = json!([first]);
             capture.itineraries.truncate(1);
         }
         publish(&state, &db, &id, &format!("day-{back}"), &day, &capture).await;
@@ -501,7 +501,7 @@ async fn a_reprocess_rebuilds_shared_staging_without_replaying_omitted_keys() {
     let day = "2026-09-24";
     let mut capture = routes::fixture(&request(day, Mode::Final)).unwrap();
     capture.itineraries.truncate(1);
-    capture.summaries["itinerarySummaries"]
+    capture.lists.summaries["itinerarySummaries"]
         .as_array_mut()
         .unwrap()
         .truncate(1);
@@ -524,7 +524,7 @@ async fn a_reprocess_rebuilds_shared_staging_without_replaying_omitted_keys() {
 
     // A later day's actual publication supplies the identities the omitted keys must keep.
     let mut later = routes::fixture(&request("2026-09-25", Mode::Final)).unwrap();
-    later.summaries["transporters"][1]["firstName"] = json!("Current");
+    later.lists.summaries["transporters"][1]["firstName"] = json!("Current");
     for itinerary in &mut later.itineraries {
         let mut detail: Value = serde_json::from_str(&itinerary.detail.text().unwrap()).unwrap();
         detail["addresses"][1]["address1"] = json!("Current street");
@@ -870,7 +870,7 @@ async fn a_package_moved_between_drivers_is_read_under_each() {
 /// `capture` naming its first driver and first address anew, as a later read might.
 fn renamed(capture: &Capture, name: &str, street: &str) -> Capture {
     let mut renamed = capture.clone();
-    renamed.summaries["transporters"][0]["firstName"] = json!(name);
+    renamed.lists.summaries["transporters"][0]["firstName"] = json!(name);
     for itinerary in &mut renamed.itineraries {
         let mut detail: Value = serde_json::from_str(&itinerary.detail.text().unwrap()).unwrap();
         detail["addresses"][0]["address1"] = json!(street);
@@ -887,22 +887,22 @@ async fn a_later_read_of_a_day_replaces_an_earlier_one_in_either_order_and_keeps
     let first = publish(&state, &db, &id, "first", "2026-09-25", &capture).await;
     let mut again = renamed(&capture, "Newer", "1 Newer St");
     again.itineraries.truncate(1);
-    again.summaries["itinerarySummaries"]
+    again.lists.summaries["itinerarySummaries"]
         .as_array_mut()
         .unwrap()
         .truncate(1);
-    again.started_at += 1000;
-    again.finished_at += 2000;
+    again.lists.started_at += 1000;
+    again.lists.finished_at += 2000;
     let second = publish(&state, &db, &id, "second", "2026-09-25", &again).await;
     assert_ne!(first, second);
     // A read collected before the day's own changes nothing, though it arrives after it: not
     // the day, nor the drivers and addresses the days share. Nor does one collected later
     // that never becomes the day's read, its job ended before publishing.
     let mut earlier = renamed(&capture, "Older", "1 Older St");
-    earlier.finished_at += 1000;
+    earlier.lists.finished_at += 1000;
     publish(&state, &db, &id, "earlier", "2026-09-25", &earlier).await;
     let mut unfinished = renamed(&capture, "Unfinished", "1 Unfinished St");
-    unfinished.finished_at += 3000;
+    unfinished.lists.finished_at += 3000;
     let jobs = db
         .enqueue_routes(&id, None, "unfinished", Some("2026-09-25"), Mode::Final, 1)
         .unwrap();
@@ -1457,12 +1457,12 @@ async fn a_stored_day_goes_through_storage_at_full_size() {
             .unwrap();
         String::from_utf8(dispatch_routes::gunzip(&body).unwrap()).unwrap()
     };
-    capture.summaries = serde_json::from_str(&blob("summaries")).unwrap();
-    capture.route_summaries = serde_json::from_str(&blob("route_summaries")).unwrap();
-    capture.scope.service_area_id = s(&publication, "service_area_id").into();
-    capture.scope.provider = s(&publication, "provider").into();
-    capture.scope.timezone = s(&publication, "timezone").into();
-    capture.itineraries = routes::listed(&capture.summaries, &capture.scope)
+    capture.lists.summaries = serde_json::from_str(&blob("summaries")).unwrap();
+    capture.lists.route_summaries = serde_json::from_str(&blob("route_summaries")).unwrap();
+    capture.lists.scope.service_area_id = s(&publication, "service_area_id").into();
+    capture.lists.scope.provider = s(&publication, "provider").into();
+    capture.lists.scope.timezone = s(&publication, "timezone").into();
+    capture.itineraries = routes::listed(&capture.lists.summaries, &capture.lists.scope)
         .into_iter()
         .map(|(itinerary, transporter)| routes::ItineraryCapture {
             detail: dispatch_cortex::routes::Detail::of_text(&blob(&format!(

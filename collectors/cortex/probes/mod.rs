@@ -243,11 +243,11 @@ pub async fn measure_route_method<R: serde::Serialize>(
             .collect();
         read.sort();
         let read: Vec<String> = read.into_iter().map(|(_, d)| d).collect();
-        let mut list = capture.summaries.clone();
+        let mut list = capture.lists.summaries.clone();
         if let Some(object) = list.as_object_mut() {
             object.remove("backendTime");
         }
-        let mut routes = capture.route_summaries.clone();
+        let mut routes = capture.lists.route_summaries.clone();
         if let Some(object) = routes.as_object_mut() {
             object.remove("backendTime");
         }
@@ -301,8 +301,8 @@ pub async fn measure_route_method<R: serde::Serialize>(
                     "breaks": prepared_rows.iter().map(|i| i["breaks"].as_array().map_or(0, Vec::len)).sum::<usize>(),
                     "unknownStops": prepared_rows.iter().map(|i| i["unknownStops"].as_array().map_or(0, Vec::len)).sum::<usize>(),
                     "addresses": prepared_rows.iter().map(|i| i["addresses"].as_array().map_or(0, Vec::len)).sum::<usize>(),
-                    "routes": capture.route_summaries["rmsRouteSummaries"].as_array().map_or(0, Vec::len),
-                    "listed": capture.summaries["itinerarySummaries"].as_array().map_or(0, Vec::len),
+                    "routes": capture.lists.route_summaries["rmsRouteSummaries"].as_array().map_or(0, Vec::len),
+                    "listed": capture.lists.summaries["itinerarySummaries"].as_array().map_or(0, Vec::len),
                 },
                 "readDigest": digest(&read.join(",")),
                 "rowsDigest": digest(&rows.join(",")),

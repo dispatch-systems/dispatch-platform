@@ -9,24 +9,23 @@
 //! the list would change it, and the application fetches just that itinerary. An
 //! itinerary the application does not answer for is read by loading its own page instead.
 //!
-//! A job reads a day in its driver's tab; a feature reading outside a job, in the browser it
-//! opened (`Browser`), the same way.
+//! A job reads a day in its driver's tab; a feature reading a day's lists outside a job, in the
+//! browser it opened (`Browser`), the same way.
 use super::{
-    Authority, Day, Method, NATIVE, Navigation,
-    capture::{Capture, Collection, Detail, ItineraryCapture, Request},
-    native::{Failure, Native, checked},
+    Authority, Method, NATIVE, Navigation, Wanted,
+    capture::{Capture, Detail, ItineraryCapture, Lists, Request, itineraries_listed},
+    native::{Failure, Native},
     page::{MOVE_FAILED, patterns},
-    protocol::{CaptureBudget, ITINERARY, SUMMARIES, itineraries_listed, owned_by, parsed},
+    protocol::{CaptureBudget, ITINERARY, SUMMARIES, owned_by, parsed},
 };
-use crate as cortex;
 use crate::{
-    connection::{Driver, Tab, browser_required, gate},
+    connection::{Driver, Tab, gate},
     discovery::Scope,
 };
 use dispatch_core::{
     Error, Result,
     collection::{
-        browser::{Run, http::SignedIn, page::Page},
+        browser::{Run, page::Page},
         metrics::Recorder,
     },
     db::now,
@@ -55,88 +54,13 @@ impl Tab<'_> {
         request.validate()?;
         self.resolve_scope(&request.scope_request(), metrics).await
     }
-    /// The day `request` names, in `scope`, as `method` reads it: natively when it says so, and
-    /// in the application's page otherwise or when that fails.
-    pub(super) async fn read_routes<F, Fut>(
-        &mut self,
-        request: &Request,
-        scope: &Scope,
-        started_at: i64,
-        method: &Method,
-        context: &ReadContext<'_>,
-        progress: F,
-    ) -> Result<Day>
-    where
-        F: Fn(i64, String) -> Fut,
-        Fut: Future<Output = Result<()>>,
-    {
-        request.validate()?;
-        ensure(
-            (1..=4).contains(&method.tabs) && (1..=16).contains(&method.downloads),
-            "routes_capture_invalid",
-            502,
-        )?;
-        // The day's, as discovery checks what it finds: one its caller kept too.
-        request.scope_request().validate_scope(scope)?;
-        progress(10, "Reading the route list".into()).await?;
-        let mut fallback = None;
-        if method.navigation == Navigation::Native {
-            match self.natively(request, scope, context, &progress).await? {
-                Ok(day) => return Ok(day),
-                Err(label) => fallback = Some(label),
-            }
-        }
-        let read = self.read_in_page(scope, method, context, &progress).await?;
-        progress(95, "Validating routes".into()).await?;
-        let method = Some(read.method);
-        Ok(Day {
-            capture: read.assemble(request, scope, started_at).await?,
-            method,
-            fallback,
-            native: None,
-        })
-    }
-    /// The day read with the browser's session and no page, or why it was not. The browser
-    /// closes once the day is read whole and checked: nothing needs it after.
-    async fn natively<F, Fut>(
-        &self,
-        request: &Request,
-        scope: &Scope,
-        context: &ReadContext<'_>,
-        progress: &F,
-    ) -> Result<std::result::Result<Day, &'static str>>
-    where
-        F: Fn(i64, String) -> Fut,
-        Fut: Future<Output = Result<()>>,
-    {
-        let metrics = context.metrics;
-        let session = SignedIn::of(self.browser, self.origin, &cortex::HOSTS).await?;
-        let reader = Native::new(&session)?;
-        Ok(
-            match read_natively(reader, request, scope, progress, context.check).await? {
-                Ok((reader, capture)) => {
-                    self.browser.close().await;
-                    metrics.method(NATIVE);
-                    Ok(Day {
-                        capture,
-                        method: Some(NATIVE),
-                        fallback: None,
-                        native: Some(reader),
-                    })
-                }
-                Err(label) => {
-                    metrics.detail(label);
-                    metrics.fallback(label);
-                    Err(label)
-                }
-            },
-        )
-    }
-    /// Everything the day in `scope` is made of, read in the application's page: the list as
-    /// the page loads it, the rest as the application signs it, and by moves what that misses.
-    async fn read_in_page<F, Fut>(
+    /// The lists of the day in `scope`, and of its itineraries those `wanted` picks from them,
+    /// read in the application's page: the list as the page loads it, the rest as the
+    /// application signs it, and by moves what that misses.
+    pub(super) async fn read_in_page<F, Fut>(
         &mut self,
         scope: &Scope,
+        wanted: &Wanted<'_>,
         method: &Method,
         context: &ReadContext<'_>,
         progress: &F,
@@ -146,6 +70,7 @@ impl Tab<'_> {
         Fut: Future<Output = Result<()>>,
     {
         let metrics = context.metrics;
+        let started_at = now();
         self.ensure_page().await?;
         let summaries_body = self
             .capture_page(
@@ -156,9 +81,10 @@ impl Tab<'_> {
                 metrics,
             )
             .await?;
-        let bytes = CaptureBudget::new(summaries_body.len())?;
-        let summaries = parsed(&summaries_body)?;
-        let listed = itineraries_listed(&summaries, scope)?;
+        let bytes = CaptureBudget::default();
+        bytes.add(summaries_body.len())?;
+        let summaries = parsed(&summaries_body, "itinerarySummaries")?;
+        let listed = wanted(&summaries)?;
         progress(15, format!("Reading {} itineraries", listed.len())).await?;
         let read = self
             .read_signed(scope, &listed, method.downloads, &bytes, context, progress)
@@ -192,14 +118,9 @@ impl Tab<'_> {
             None => {
                 let body = self.route_summaries(scope, metrics).await?;
                 bytes.add(body.len())?;
-                parsed(&body)?
+                parsed(&body, "rmsRouteSummaries")?
             }
         };
-        ensure(
-            route_summaries["rmsRouteSummaries"].is_array(),
-            "cortex_content_incomplete",
-            502,
-        )?;
         let itineraries = itineraries
             .into_iter()
             .map(|c| c.ok_or_else(|| Error::new("routes_capture_invalid", 502)))
@@ -212,68 +133,55 @@ impl Tab<'_> {
         };
         metrics.method(method);
         Ok(PageRead {
-            summaries,
-            route_summaries,
+            lists: Lists::of(scope, started_at, summaries, route_summaries),
             itineraries,
             method,
         })
     }
 }
 
-/// A day as the application's page gave it, before it is a capture.
-struct PageRead {
-    summaries: Value,
-    route_summaries: Value,
+/// What the application's page gave of a day, not yet checked.
+pub(super) struct PageRead {
+    pub lists: Lists,
     itineraries: Vec<ItineraryCapture>,
     /// What read it, as a job's metrics name it.
-    method: &'static str,
-}
-impl PageRead {
-    /// The day's capture, checked against `request`.
-    async fn assemble(self, request: &Request, scope: &Scope, started_at: i64) -> Result<Capture> {
-        Capture {
-            version: 1,
-            collection: Collection::Routes,
-            mode: request.mode,
-            scope: scope.clone(),
-            started_at,
-            finished_at: now().max(started_at),
-            summaries: self.summaries,
-            route_summaries: self.route_summaries,
-            itineraries: self.itineraries,
-        }
-        .checked(request)
-        .await
-    }
+    pub method: &'static str,
 }
 
 /// The day `request` names, in `scope`, read natively by `reader` and checked as every
-/// capture is: the day, with its reader, to keep and read the next with; or why
-/// it is not kept: what `Failure::label` calls it. A reader that failed is let go, as reading
-/// another way may change the browser's session.
+/// capture is; none, saying why in the job's metrics (`Failure::label`), when it must be read
+/// another way.
 pub(super) async fn read_natively<F, Fut>(
     mut reader: Native,
     request: &Request,
     scope: &Scope,
+    context: &ReadContext<'_>,
     progress: &F,
-    check: &Authority,
-) -> Result<std::result::Result<(Native, Capture), &'static str>>
+) -> Result<Option<Capture>>
 where
     F: Fn(i64, String) -> Fut,
     Fut: Future<Output = Result<()>>,
 {
-    let read = match reader.read(scope, request.mode, check).await {
+    let metrics = context.metrics;
+    let read = match reader.read(scope, request.mode, context.check).await {
         Ok(capture) => {
             progress(95, "Validating routes".into()).await?;
-            checked(capture, request).await
+            capture.checked(request).await.map_err(|_| Failure::Invalid)
         }
         Err(failure) => Err(failure),
     };
-    Ok(match read {
-        Ok(capture) => Ok((reader, capture)),
-        Err(Failure::Throttled(error) | Failure::Stopped(error)) => return Err(error),
-        Err(failure) => Err(failure.label()),
-    })
+    match read {
+        Ok(capture) => {
+            metrics.method(NATIVE);
+            Ok(Some(capture))
+        }
+        Err(Failure::Throttled(error) | Failure::Stopped(error)) => Err(error),
+        Err(failure) => {
+            metrics.detail(failure.label());
+            metrics.fallback(failure.label());
+            Ok(None)
+        }
+    }
 }
 
 impl Driver {
@@ -312,7 +220,8 @@ impl Driver {
         )
         .await
     }
-    /// The day `request` names, its scope found and the day read as `method` reads it.
+    /// The day `request` names, its scope found and the day read as `method` reads it: natively
+    /// when it says so, and in the application's page otherwise or when that fails.
     pub(crate) async fn collect_routes_with<F, Fut>(
         &mut self,
         request: &Request,
@@ -325,41 +234,37 @@ impl Driver {
         F: Fn(i64, String) -> Fut,
         Fut: Future<Output = Result<()>>,
     {
-        let started_at = now();
+        ensure(
+            (1..=4).contains(&method.tabs) && (1..=16).contains(&method.downloads),
+            "routes_capture_invalid",
+            502,
+        )?;
         progress(5, "Finding the station".into()).await?;
         request.validate()?;
         let scope = self
             .resolve_scope(&request.scope_request(), metrics)
             .await?;
-        if self.browser().is_err() {
-            // The session a sign-in saved: a day it can't read is read again in the browser the
-            // job then starts.
-            progress(10, "Reading the route list".into()).await?;
+        let context = ReadContext { metrics, check };
+        progress(10, "Reading the route list".into()).await?;
+        if method.navigation == Navigation::Native {
             let reader = self.native().await?;
-            return match read_natively(reader, request, &scope, &progress, check).await? {
-                Ok((_, capture)) => {
-                    metrics.method(NATIVE);
-                    Ok(capture)
-                }
-                Err(label) => {
-                    metrics.detail(label);
-                    metrics.fallback(label);
-                    Err(browser_required())
-                }
-            };
+            if let Some(day) = read_natively(reader, request, &scope, &context, &progress).await? {
+                // Nothing needs its browser after.
+                self.close_browser().await;
+                return Ok(day);
+            }
         }
-        let day = self
+        let every = |summaries: &Value| itineraries_listed(summaries, &scope);
+        // A job that read with the session a sign-in saved has no page: its day is read again in
+        // the browser it then starts (`browser_required`).
+        let read = self
             .tab()?
-            .read_routes(
-                request,
-                &scope,
-                started_at,
-                method,
-                &ReadContext { metrics, check },
-                progress,
-            )
+            .read_in_page(&scope, &every, method, &context, &progress)
             .await?;
-        Ok(day.capture)
+        progress(95, "Validating routes".into()).await?;
+        Capture::of(request.mode, read.lists, read.itineraries)
+            .checked(request)
+            .await
     }
 }
 

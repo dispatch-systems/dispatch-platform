@@ -92,7 +92,7 @@ pub(super) async fn extract(state: &Arc<State>, dsp: &str) -> Result<()> {
 /// takes it: only the drivers each response names are read of it.
 fn phones_kept(routes: &Db, publication: &Value) -> Result<Vec<(String, Option<String>)>> {
     let capture = stored_capture(routes, publication)?;
-    let shaper = Shaper::new(&capture);
+    let shaper = Shaper::new(&capture.lists.summaries);
     let invalid = |_| Error::new("routes_capture_invalid", 502);
     (capture.itineraries.iter())
         .map(|itinerary| {

@@ -8,7 +8,7 @@ use crate::{
     api::types::RouteReprocess,
     backend::{
         ADAPTER_VERSION, changed,
-        publishing::{Writes, share, write_itinerary, write_routes, write_shared},
+        publishing::{Writes, planned_routes, share, stage_itinerary, write_routes},
         shaping::prepare,
         work_phones,
     },
@@ -43,13 +43,10 @@ pub(super) fn reprocess_routes(
     for row in &publications {
         let publication = s(row, "id").to_owned();
         let capture = stored_capture(&db, row)?;
-        let mut prepared = prepare(&capture)?;
-        let routes = capture.route_summaries["rmsRouteSummaries"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+        let prepared = prepare(&capture)?;
+        let routes = planned_routes(&capture.lists);
         db.transaction(|| {
-            work_phones::Stored::of(&db, &publication)?.keep_in(&mut prepared);
+            let phones = work_phones::Stored::of(&db, &publication)?;
             // Rebuild shared staging from this capture too: keys omitted by the current
             // shaper must not replay an earlier staged identity over a later day's. Keep
             // this reset and the final share inside the same day transaction.
@@ -73,9 +70,9 @@ pub(super) fn reprocess_routes(
             let day = s(row, "day");
             write_routes(&db, Writes::Staged, &publication, day, routes)?;
             for itinerary in &prepared {
-                write_itinerary(&db, Writes::Staged, &publication, day, itinerary)?;
-                write_shared(&db, Writes::Staged, &publication, day, itinerary)?;
+                stage_itinerary(&db, &publication, day, itinerary)?;
             }
+            phones.keep_staged(&db, &publication)?;
             share(&db, &publication, day)?;
             db.exec(
                 "UPDATE route_publications SET route_count=?,itinerary_count=?,stop_count=?,task_count=?,\

@@ -56,6 +56,39 @@ async fn a_request_given_up_while_it_waits_holds_up_none_after_it() {
     second.await;
 }
 
+// Readers that wait out one cooldown narrow the gate a step together, and reads that end whole
+// widen it again only once no cooldown is left to wait out.
+#[test]
+fn a_cooldown_narrows_the_gate_once_as_it_is_let_go() {
+    let gate = Gate::default();
+    let throttled = |requests: usize| {
+        for _ in 0..requests {
+            gate.throttled(Duration::ZERO);
+        }
+        gate.cooldown().unwrap()
+    };
+    let cooldown = throttled(3);
+    assert_eq!(gate.width(), 4);
+    gate.cooled(cooldown);
+    gate.cooled(cooldown);
+    assert_eq!((gate.width(), gate.cooldown()), (2, None));
+    let cooldown = throttled(1);
+    for _ in 0..CLEAN_READS {
+        gate.read_clean();
+    }
+    gate.cooled(cooldown);
+    assert_eq!(gate.width(), 1);
+    // As narrow as it goes.
+    gate.cooled(throttled(1));
+    assert_eq!(gate.width(), 1);
+    for width in [2, 4, 4] {
+        for _ in 0..CLEAN_READS {
+            gate.read_clean();
+        }
+        assert_eq!(gate.width(), width);
+    }
+}
+
 // A throttle another request meets while a read's authority is asked, the last thing it waits
 // on, holds the read's request back: it is sent once the account has cooled, not into the
 // cooldown.

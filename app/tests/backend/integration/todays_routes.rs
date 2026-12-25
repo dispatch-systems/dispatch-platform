@@ -117,7 +117,7 @@ async fn a_live_reads_work_phones_file_a_drivers_texts_under_them_until_live_rou
             let revision = db
                 .connection_revision(&at, cortex::PROVIDER)?
                 .expect("Cortex is connected");
-            Ok((cortex::routes::fixture(&request)?, revision))
+            Ok((cortex::routes::fixture(&request)?.lists, revision))
         })
         .await
         .unwrap();

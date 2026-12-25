@@ -169,8 +169,8 @@ where
             }
             // A throttle cools the account for every reader of it: once what was asked
             // has drained, nothing is asked before it has passed, and then fewer at once.
-            if waiting.is_empty() && budget.wait(&gate).await? {
-                gate.narrow();
+            if waiting.is_empty() {
+                budget.wait(&gate).await?;
             }
             while gate.cooldown().is_none()
                 && waiting.len() < self.method.in_flight.min(gate.width())

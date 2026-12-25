@@ -100,8 +100,8 @@ fn read(day: &str, mode: Mode) -> Capture {
 fn phoneless(day: &str, mode: Mode) -> Capture {
     let mut read = read(day, mode);
     for drivers in [
-        &mut read.summaries["transporters"],
-        &mut read.route_summaries["transporters"],
+        &mut read.lists.summaries["transporters"],
+        &mut read.lists.route_summaries["transporters"],
     ] {
         for driver in drivers.as_array_mut().unwrap() {
             driver.as_object_mut().unwrap().remove("workPhoneNumber");
@@ -115,21 +115,21 @@ fn phoneless(day: &str, mode: Mode) -> Capture {
     }
     read
 }
-/// Keeps `read` as a live reader does, under the DSP's Cortex connection as it stands.
-async fn keep_live(state: &Arc<State>, dsp: &str, read: Capture) -> dispatch_routes::LiveKept {
-    let d = dsp.to_owned();
+/// Keeps `read`'s lists as a live reader does, under the DSP's Cortex connection as it stands.
+async fn keep_live(state: &Arc<State>, dsp: &str, read: &Capture) -> dispatch_routes::LiveKept {
+    let (d, lists) = (dsp.to_owned(), read.lists.clone());
     let revision = state
         .read(move |db| db.connection_revision(&d, cortex::PROVIDER))
         .await
         .unwrap()
         .expect("Cortex is connected");
-    dispatch_routes::keep_live(state, dsp, read, revision)
+    dispatch_routes::keep_live(state, dsp, lists, revision)
         .await
         .unwrap()
 }
 /// Collects `capture` under `key` as the standard collection does.
 async fn collect(state: &Arc<State>, db: &Store, dsp: &str, key: &str, capture: Capture) {
-    let (day, mode) = (&capture.scope.date, capture.mode);
+    let (day, mode) = (&capture.lists.scope.date, capture.mode);
     db.enqueue_routes(dsp, None, key, Some(day), mode, 1)
         .unwrap();
     let data = serde_json::to_value(capture).unwrap();
@@ -137,7 +137,7 @@ async fn collect(state: &Arc<State>, db: &Store, dsp: &str, key: &str, capture: 
 }
 /// Collects `capture`, today's read, as a live day's stop has it collected.
 async fn stop(state: &Arc<State>, dsp: &str, capture: Capture) {
-    let day = dispatch_core::foundation::clock::date(&capture.scope.date).unwrap();
+    let day = dispatch_core::foundation::clock::date(&capture.lists.scope.date).unwrap();
     dispatch_routes::collect_live_day(state, dsp, day)
         .await
         .unwrap();
@@ -175,33 +175,32 @@ async fn a_live_day_is_heard_of_once_a_read_changed_it_and_as_its_emptied() {
     let (_root, db, dsp, state) = ready();
     let today = day(0);
     let first = read(&today, Mode::Snapshot);
-    keep_live(&state, &dsp, first.clone()).await;
+    keep_live(&state, &dsp, &first).await;
     assert_eq!(heard(&dsp), [today.as_str()], "a first read");
-    // Read again as it was, or before, it changed nothing; nor did one whose list Cortex answered
-    // later, which stores that response again but changes nothing the day's readers read.
-    keep_live(&state, &dsp, first.clone()).await;
-    let mut unchanged = first.clone();
-    unchanged.finished_at += 1;
-    assert_eq!(keep_live(&state, &dsp, unchanged.clone()).await.changed, 0);
-    unchanged.finished_at += 1;
-    unchanged.summaries["backendTime"] = json!(unchanged.finished_at);
-    assert_eq!(keep_live(&state, &dsp, unchanged.clone()).await.changed, 1);
-    assert_eq!(heard(&dsp), Vec::<String>::new(), "reads changing nothing");
-    let mut moved = unchanged;
-    moved.finished_at += 1;
-    moved.summaries["transporters"][0]["workPhoneNumber"] = json!("5550100003");
-    keep_live(&state, &dsp, moved).await;
+    // Read again as it was, or before, it changed nothing; and a route further along is kept, not
+    // told of.
+    keep_live(&state, &dsp, &first).await;
+    let mut moved = first.clone();
+    moved.lists.finished_at += 1;
+    assert_eq!(keep_live(&state, &dsp, &moved).await.changed, 0);
+    moved.lists.finished_at += 1;
+    moved.lists.summaries["itinerarySummaries"][0]["stopProgress"]["completed"] = json!(1);
+    assert_eq!(keep_live(&state, &dsp, &moved).await.changed, 1);
+    assert_eq!(heard(&dsp), Vec::<String>::new(), "the same drivers");
+    moved.lists.finished_at += 1;
+    moved.lists.summaries["transporters"][0]["workPhoneNumber"] = json!("5550100003");
+    keep_live(&state, &dsp, &moved).await;
     assert_eq!(heard(&dsp), [today.as_str()], "a read moving a phone");
 
     // Emptied; then read, collected as it stops, which empties it too, though the day has a read
     // collected later; then emptied holding none.
     dispatch_routes::clear_live(&state, &dsp).await.unwrap();
     let mut later = first.clone();
-    later.finished_at += 1;
+    later.lists.finished_at += 1;
     collect(&state, &db, &dsp, "later", later).await;
     upkeep(&state).await;
     assert_eq!(heard(&dsp), vec![today.clone(); 2], "emptied, collected");
-    keep_live(&state, &dsp, first.clone()).await;
+    keep_live(&state, &dsp, &first).await;
     stop(&state, &dsp, first).await;
     upkeep(&state).await;
     assert_eq!(heard(&dsp), vec![today.clone(); 2], "read, stopped");
@@ -210,17 +209,26 @@ async fn a_live_day_is_heard_of_once_a_read_changed_it_and_as_its_emptied() {
 
     // Kept as a release before kept itineraries' phones left it, its drivers showing none: the next
     // read writes no row, yet its readers read its phones, none, from then on.
-    let phoneless = phoneless(&today, Mode::Snapshot);
-    keep_live(&state, &dsp, phoneless.clone()).await;
+    let mut phoneless = phoneless(&today, Mode::Snapshot);
+    keep_live(&state, &dsp, &phoneless).await;
     let shaped = "UPDATE route_publications SET adapter_version=2";
     db.routes_live_db(&dsp).unwrap().exec(shaped, []).unwrap();
     assert_eq!(live_phones(&db, &dsp), DayPhones::Unextracted);
     heard(&dsp);
-    let mut later = phoneless;
-    later.finished_at += 1;
-    assert_eq!(keep_live(&state, &dsp, later).await.changed, 0);
+    phoneless.lists.finished_at += 1;
+    assert_eq!(keep_live(&state, &dsp, &phoneless).await.changed, 0);
     assert_eq!(live_phones(&db, &dsp), DayPhones::Read(Vec::new()));
     assert_eq!(heard(&dsp), [today.as_str()], "its phones read");
+    // One of them taken off their route is told of, with no phone to say so.
+    phoneless.lists.finished_at += 1;
+    for list in [
+        &mut phoneless.lists.summaries["itinerarySummaries"],
+        &mut phoneless.lists.route_summaries["rmsRouteSummaries"],
+    ] {
+        list.as_array_mut().unwrap().pop();
+    }
+    keep_live(&state, &dsp, &phoneless).await;
+    assert_eq!(heard(&dsp), [today.as_str()], "a driver off their route");
 }
 
 #[tokio::test]
@@ -229,8 +237,8 @@ async fn a_live_day_emptied_once_its_over_is_heard_of_as_the_day_it_held_then_as
     // Read in the west, so that once the DSP moves east, the day live route data holds is over.
     let west = moved(&db, &dsp, WEST);
     let mut first = read(&west, Mode::Snapshot);
-    first.scope.timezone = WEST.into();
-    keep_live(&state, &dsp, first).await;
+    first.lists.scope.timezone = WEST.into();
+    keep_live(&state, &dsp, &first).await;
     // Emptied once it's over where the DSP is, as the next day's first read empties it: of the day
     // it held. Emptied again, holding none: of today there.
     let east = moved(&db, &dsp, EAST);
@@ -274,8 +282,8 @@ async fn a_collected_or_reprocessed_day_is_heard_of_once_its_collection_succeeds
 
     // A read collected before the day's own changes nothing, told of nothing.
     let mut earlier = read(&day(1), Mode::Final);
-    (earlier.started_at, earlier.finished_at) =
-        (earlier.started_at - 60_000, earlier.finished_at - 60_000);
+    earlier.lists.started_at -= 60_000;
+    earlier.lists.finished_at -= 60_000;
     collect(&state, &db, &dsp, "earlier", earlier).await;
     upkeep(&state).await;
     assert_eq!(heard(&dsp), Vec::<String>::new());
@@ -339,14 +347,14 @@ async fn a_live_itinerary_showing_no_phone_keeps_the_one_stored_until_another_dr
     let (_root, db, dsp, state) = ready();
     let today = day(0);
     let (first, second, third) = ("2065550190", "2065550191", "2065550192");
-    keep_live(&state, &dsp, read(&today, Mode::Snapshot)).await;
+    keep_live(&state, &dsp, &read(&today, Mode::Snapshot)).await;
     let mut blank = phoneless(&today, Mode::Snapshot);
     heard(&dsp);
 
     // Read again, the drivers' records showing no phone, as once Cortex ends their sessions: each
     // itinerary keeps the one stored, which changes nothing the day's readers read.
-    blank.finished_at += 1;
-    keep_live(&state, &dsp, blank.clone()).await;
+    blank.lists.finished_at += 1;
+    keep_live(&state, &dsp, &blank).await;
     let kept = vec![
         latest("driver-1", first, false),
         latest("driver-2", second, false),
@@ -356,9 +364,9 @@ async fn a_live_itinerary_showing_no_phone_keeps_the_one_stored_until_another_dr
 
     // The second's record showing another phone, it replaces the one kept; and the day collected
     // so, the first's is kept there too, as live route data kept it.
-    blank.finished_at += 1;
-    blank.summaries["transporters"][1]["workPhoneNumber"] = json!(third);
-    keep_live(&state, &dsp, blank.clone()).await;
+    blank.lists.finished_at += 1;
+    blank.lists.summaries["transporters"][1]["workPhoneNumber"] = json!(third);
+    keep_live(&state, &dsp, &blank).await;
     let moved = vec![
         latest("driver-1", first, false),
         latest("driver-2", third, false),
@@ -370,19 +378,21 @@ async fn a_live_itinerary_showing_no_phone_keeps_the_one_stored_until_another_dr
 
     // Handed over: the first's record still blank, the second's showing their phone, which is the
     // second's alone.
-    blank.finished_at += 1;
-    blank.summaries["transporters"][1]["workPhoneNumber"] = json!(first);
-    keep_live(&state, &dsp, blank.clone()).await;
+    blank.lists.finished_at += 1;
+    blank.lists.summaries["transporters"][1]["workPhoneNumber"] = json!(first);
+    keep_live(&state, &dsp, &blank).await;
     let handed = vec![latest("driver-2", first, false)];
     assert_eq!(live_phones(&db, &dsp), DayPhones::Read(handed.clone()));
     assert_eq!(heard(&dsp), [today.as_str()], "a phone handed over");
 
     // Both records blank, then the day collected so over the read collected before, which had the
     // first on that phone: it's the second's alone there too, as live route data has it.
-    blank.finished_at += 1;
-    let record = blank.summaries["transporters"][1].as_object_mut().unwrap();
+    blank.lists.finished_at += 1;
+    let record = blank.lists.summaries["transporters"][1]
+        .as_object_mut()
+        .unwrap();
     record.remove("workPhoneNumber");
-    keep_live(&state, &dsp, blank.clone()).await;
+    keep_live(&state, &dsp, &blank).await;
     assert_eq!(live_phones(&db, &dsp), DayPhones::Read(handed.clone()));
     collect(&state, &db, &dsp, "handed", blank).await;
     assert_eq!(day_phones(&db, &dsp, &today), DayPhones::Read(handed));
@@ -398,9 +408,9 @@ async fn a_stopped_day_gives_no_phone_back_to_the_driver_live_route_data_took_it
     collect(&state, &db, &dsp, "before", read(&today, Mode::Snapshot)).await;
     let mut blank = phoneless(&today, Mode::Snapshot);
     for phone in [Some(first), Some(third), None] {
-        blank.finished_at += 1;
-        blank.summaries["transporters"][1]["workPhoneNumber"] = json!(phone);
-        keep_live(&state, &dsp, blank.clone()).await;
+        blank.lists.finished_at += 1;
+        blank.lists.summaries["transporters"][1]["workPhoneNumber"] = json!(phone);
+        keep_live(&state, &dsp, &blank).await;
     }
     let moved_on = vec![latest("driver-2", third, false)];
     assert_eq!(live_phones(&db, &dsp), DayPhones::Read(moved_on.clone()));
@@ -417,14 +427,14 @@ async fn a_collected_day_keeps_the_phones_live_route_data_has_of_the_same_day_an
     let mut blank = phoneless(&today, Mode::Snapshot);
     // Read live after every collection here, so its phones would be kept before any of theirs.
     let mut first = read(&today, Mode::Snapshot);
-    first.finished_at += 60_000;
-    keep_live(&state, &dsp, first).await;
+    first.lists.finished_at += 60_000;
+    keep_live(&state, &dsp, &first).await;
     let live = db.routes_live_db(&dsp).unwrap();
     for column in ["day", "station", "service_area_id", "provider"] {
         let set = format!("UPDATE route_publications SET {column}=?");
         let own = live.one(&format!("SELECT {column} own FROM route_publications"), []);
         live.exec(&set, ["other"]).unwrap();
-        blank.finished_at += 1;
+        blank.lists.finished_at += 1;
         collect(&state, &db, &dsp, column, blank.clone()).await;
         assert_eq!(
             day_phones(&db, &dsp, &today),
@@ -433,7 +443,7 @@ async fn a_collected_day_keeps_the_phones_live_route_data_has_of_the_same_day_an
         );
         live.exec(&set, [s(&own.unwrap().unwrap(), "own")]).unwrap();
     }
-    blank.finished_at += 1;
+    blank.lists.finished_at += 1;
     collect(&state, &db, &dsp, "own", blank).await;
     let own = vec![
         latest("driver-1", "2065550190", false),
@@ -453,7 +463,7 @@ async fn a_saved_day_read_again_showing_no_phone_keeps_its_reads_but_never_the_d
     // Collected again, its drivers' records showing no phone: each itinerary keeps the one the read
     // it replaced stored; and rebuilt from those responses, keeps it still.
     let mut again = phoneless(&day(2), Mode::Final);
-    again.finished_at += 1;
+    again.lists.finished_at += 1;
     collect(&state, &db, &dsp, "again", again).await;
     assert_eq!(day_phones(&db, &dsp, &day(2)), own);
     db.reprocess_routes(&dsp, Some(&day(2))).unwrap();

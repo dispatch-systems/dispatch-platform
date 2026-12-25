@@ -1,21 +1,20 @@
-//! Live route data: today's routes as the last whole live read left them, kept in place read by
-//! read in a database of its own beside historical route data (`routelive`); emptied as a new day
-//! starts, or as the collection its reading's stop queued brings the day to historical route data.
-//! A feature reading routes live keeps its reads here.
+//! Live route data: today's routes as the last live read left them, kept in place read by read in a
+//! database of its own beside historical route data (`routelive`); emptied as a new day starts, or
+//! as the collection its reading's stop queued brings the day to historical route data. A feature
+//! reading routes live keeps its reads here. A read is the day's two lists alone, which say how far
+//! along each route is: each route's stops and packages come with the day's collection.
 mod people_impact;
 
 use people_impact::people_impact;
 
 use super::{
     ADAPTER_VERSION, COLLECTION, DOMAIN, RoutesStore,
-    publishing::{
-        Changes, DriverWrite, Writes, gone, route_id, shared, shared_row, write_itinerary,
-        write_raw, write_routes, write_shared,
-    },
+    exposed::driven,
+    publishing::{DriverWrite, Writes, planned_routes, route_id, write_itinerary, write_routes},
     scope::{day_allowed, day_request, routes_today},
-    shaping::{PreparedItinerary, PreparedResponse, Shaper, list_text, prepare_lists, text},
+    shaping::{ItineraryRows, Shaper, list_text, text},
     staging::{Staged, blocking},
-    work_phones::{PHONES_SINCE, Stored},
+    work_phones::{Stored, of_day},
 };
 use dispatch_core::{
     Code, Error, Result, State,
@@ -31,13 +30,14 @@ use dispatch_core::{
 };
 use dispatch_cortex::{
     self as cortex,
-    routes::{Capture, Mode, Request},
+    discovery::Scope,
+    routes::{Lists, Mode, Request, listed},
 };
-use dispatch_routes_contract::RouteDataChanged;
+use dispatch_routes_contract::{DayPhones, RouteDataChanged};
 use jiff::civil::Date;
 use rusqlite::params;
 use serde_json::Value;
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 /// What keeping a live read counted, for its record: the itineraries it listed, and the rows it
 /// wrote or deleted.
@@ -54,125 +54,37 @@ impl LiveKept {
 }
 
 /// What keeping a live read did, told of once it's committed.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Kept {
     /// What it counted, for its record.
     counts: LiveKept,
     /// Whether it named a driver live route data didn't.
     named: bool,
-    /// Whether it changed what the day's readers read: the day's own rows, its routes and
-    /// itineraries with what they hold, or the day itself, one live route data didn't hold, or held
-    /// as shaped before itineraries kept their phones, whose phones they read from then on, though
-    /// it shows none. Not the drivers and addresses the days share, which no reader of the day reads,
-    /// as a driver's phone gone from their record while their itinerary keeps it; nor the responses
-    /// kept whole beside them, which a read changes each time Cortex answers its list
-    /// (`backendTime`).
+    /// Whether it changed what's told of the day (`told`).
     data_changed: bool,
 }
 
-/// A whole live read, checked and shaped, ready to keep: its lists with their responses
-/// compressed as they're stored, and each itinerary's rows.
+/// A live read, checked and shaped, ready to keep: its lists, and each itinerary they name as its
+/// own rows.
 struct Shaped {
-    lists: Capture,
-    responses: Vec<PreparedResponse>,
-    itineraries: Vec<PreparedItinerary>,
+    lists: Lists,
+    itineraries: Vec<ItineraryRows>,
 }
 impl Shaped {
-    /// `capture` checked whole against `request`, in the scope its days are read in, then shaped.
-    fn new(mut capture: Capture, request: &Request) -> Result<Self> {
-        capture.validate(request)?;
-        // A list without its itineraries names none only by mistake.
-        ensure(
-            capture.summaries["itinerarySummaries"].is_array(),
-            "routes_capture_invalid",
-            502,
-        )?;
+    /// `lists` checked against `request`, in the scope its days are read in, then shaped.
+    fn new(lists: Lists, request: &Request) -> Result<Self> {
+        lists.validate(request)?;
         request
             .scope_request()
-            .validate_scope(&capture.scope)
+            .validate_scope(&lists.scope)
             .map_err(|_| Error::new("routes_scope_mismatch", 502))?;
-        let shaper = Shaper::new(&capture);
-        // Each itinerary's response goes as its rows are made, so only one is held twice.
-        let itineraries = std::mem::take(&mut capture.itineraries)
-            .into_iter()
-            .map(|captured| shaper.shape(&captured))
-            .collect::<Result<Vec<_>>>()?;
-        Ok(Self {
-            responses: prepare_lists(&capture)?,
-            lists: capture,
-            itineraries,
-        })
+        let shaper = Shaper::new(&lists.summaries);
+        let itineraries = listed(&lists.summaries, &lists.scope)
+            .iter()
+            .map(|(id, transporter)| shaper.listed(id, transporter))
+            .collect();
+        Ok(Self { lists, itineraries })
     }
-}
-
-/// How many of a read's itineraries are compared in one turn. A write waits for the turn to end,
-/// so it's kept to a few milliseconds.
-const COMPARED_ITINERARIES: usize = 4;
-
-/// The read live route data held as another's rows were compared with it, and which of those rows
-/// it didn't hold.
-struct Compared {
-    publication: String,
-    collected_at: String,
-    changes: Changes,
-}
-impl Compared {
-    /// What was found, if `held` is still the read it was found against.
-    fn against(&self, held: &Value) -> Option<&Changes> {
-        (self.publication == s(held, "id") && self.collected_at == s(held, "collected_at"))
-            .then_some(&self.changes)
-    }
-}
-
-/// Compares a shaped read with the one live route data holds of its day, a few itineraries at a
-/// time beside every reader, ahead of keeping it. None if it holds none of that day, whose rows
-/// are all new. `on` is asked before each few, as what's compared is the DSP's.
-async fn compare(
-    state: &Arc<State>,
-    dsp: &str,
-    mut shaped: Shaped,
-    on: impl Fn(&Store) -> Result<()> + Clone + Send + 'static,
-) -> Result<(Shaped, Option<Compared>)> {
-    let (d, check, day) = (dsp.to_owned(), on.clone(), shaped.lists.scope.date.clone());
-    let held = state
-        .read(move |db| {
-            check(db)?;
-            held_publication(&*db.routes_live_db(&d)?)
-        })
-        .await?;
-    let Some(held) = held.filter(|held| s(held, "day") == day) else {
-        return Ok((shaped, None));
-    };
-    let mut compared = Compared {
-        publication: s(&held, "id").to_owned(),
-        collected_at: s(&held, "collected_at").to_owned(),
-        changes: Changes::default(),
-    };
-    for from in (0..shaped.itineraries.len()).step_by(COMPARED_ITINERARIES) {
-        let (d, check) = (dsp.to_owned(), on.clone());
-        (shaped, compared) = state
-            .read(move |db| {
-                check(db)?;
-                let live = &*db.routes_live_db(&d)?;
-                let (day, publication) = (&shaped.lists.scope.date, &compared.publication);
-                live.transaction(|| {
-                    let few = shaped
-                        .itineraries
-                        .iter()
-                        .skip(from)
-                        .take(COMPARED_ITINERARIES);
-                    for itinerary in few {
-                        compared
-                            .changes
-                            .compare(live, publication, day, itinerary)?;
-                    }
-                    Ok(())
-                })?;
-                Ok((shaped, compared))
-            })
-            .await?;
-    }
-    Ok((shaped, Some(compared)))
 }
 
 /// What a live read asks Cortex for: a snapshot of today where the DSP is, at its station, as a
@@ -183,21 +95,21 @@ pub fn live_request(store: &Store, dsp: &str) -> Result<Request> {
     day_request(store, dsp, &today, Mode::Snapshot)
 }
 
-/// Keeps `capture`, a whole read of today where the DSP is, as live route data's day: checked
-/// whole against what a snapshot of that day at the DSP's station asks, in the scope its days are
-/// read in, compared with the read held beside its readers, then kept in place in one transaction,
-/// so a reader sees the last read or this one whole. A row new to it is inserted, one that changed
-/// is updated, one it no longer holds is deleted and one unchanged is left unwritten; an itinerary
-/// it shows no work phone for keeps the one the day's last read stored for it, unless it shows that
-/// phone on another driver's itinerary (`work_phones`); and the drivers its route list assigns are
-/// named. A day other than the one live route data holds, or another scope, starts it afresh. A read
-/// collected no later than the one it holds changes nothing. It tells Driver Match of a driver live
-/// route data didn't name (`people.changed`), then every feature that hears it of the day's route
-/// data changed, when it changed what the day's readers read (`routes.data_changed`).
+/// Keeps `lists`, a read of today where the DSP is, as live route data's day: checked against what a
+/// snapshot of that day at the DSP's station asks, in the scope its days are read in, then kept in
+/// place in one transaction, so a reader sees the last read or this one whole. A row new to it is
+/// inserted, one that changed is updated, one it no longer holds is deleted and one unchanged is
+/// left unwritten; an itinerary it shows no work phone for keeps the one the day's last read stored
+/// for it, unless it shows that phone on another driver's itinerary (`work_phones`); and the drivers
+/// its route list assigns are named. A day other than the one live route data holds, or another
+/// scope, starts it afresh. A read collected no later than the one it holds changes nothing. It
+/// tells Driver Match of a driver live route data didn't name (`people.changed`), then every feature
+/// that hears it of the day's route data changed (`routes.data_changed`), when it changed who drives
+/// or on which work phone: how far along each route is isn't told, as nearly every read changes it.
 ///
 /// It refuses, changing nothing, a day other than today where the DSP is
-/// (`routes_day_not_available`); a DSP without a station (`routes_station_required`); a read that
-/// isn't whole, or a list naming no itinerary once the day has had one, which is a lost read
+/// (`routes_day_not_available`); a DSP without a station (`routes_station_required`); lists that
+/// aren't the day's or that name no itinerary once the day has had one, which is a lost read
 /// (`routes_capture_invalid`, `routes_scope_mismatch`, `routes_source_too_large`); a read taken
 /// under another `revision` of the DSP's Cortex connection than it has as the read is written,
 /// as once its credentials were replaced or it was disabled (`connection_changed`); and keeping
@@ -205,12 +117,12 @@ pub fn live_request(store: &Store, dsp: &str) -> Result<Request> {
 pub async fn keep_live(
     state: &Arc<State>,
     dsp: &str,
-    capture: Capture,
+    lists: Lists,
     revision: i64,
 ) -> Result<LiveKept> {
     let d = dsp.to_owned();
     let on = move |db: &Store| ensure(db.feature_enabled(&d, COLLECTION)?, "routes_off", 409);
-    let read_day = capture.scope.date.clone();
+    let read_day = lists.scope.date.clone();
     // Like a job's work, a read has no one to try it again.
     State::patiently(async {
         let (d, day, check) = (dsp.to_owned(), read_day.clone(), on.clone());
@@ -221,10 +133,9 @@ pub async fn keep_live(
             })
             .await?;
         // Checked and shaped on a blocking thread, without the platform lock.
-        let shaped = tokio::task::spawn_blocking(move || Shaped::new(capture, &request))
+        let shaped = tokio::task::spawn_blocking(move || Shaped::new(lists, &request))
             .await
             .map_err(blocking("routes.keep_failed"))??;
-        let (shaped, compared) = compare(state, dsp, shaped, on.clone()).await?;
         let kept = state
             .run_scoped_prepared(
                 dsp,
@@ -242,7 +153,7 @@ pub async fn keep_live(
                     let impact = people_impact(db, dsp, &shaped).unwrap_or(PeopleImpact::MayChange);
                     Ok((shaped, impact))
                 },
-                move |db, dsp, mut shaped| keep(db, dsp, &mut shaped, compared.as_ref()),
+                move |db, dsp, mut shaped| keep(db, dsp, &mut shaped),
             )
             .await?;
         if kept.named {
@@ -273,38 +184,42 @@ fn scope_of(held: &Value) -> [&str; 4] {
     ["day", "station", "service_area_id", "provider"].map(|column| s(held, column))
 }
 
+/// What's told of the day `scope` names once a read changes it (`routes.data_changed`), as live
+/// route data holds it: each driver's latest work phone, and every driver on a route.
+fn told(db: &Db, scope: &Scope) -> Result<(DayPhones, BTreeSet<String>)> {
+    let (station, day) = (&scope.station, &scope.date);
+    let routes = driven(db, station, None, day, day, true)?.routes;
+    let drivers = routes.into_iter().map(|route| route.driver_id);
+    Ok((of_day(db, station, day)?, drivers.collect()))
+}
+
 /// Keeps a shaped read in the DSP's live route data in place, in one transaction, answering what
 /// it did: each of its itineraries that shows no work phone keeps the one the day's last read
-/// stored for it (`Stored`). Of its stops, tasks and addresses it writes those `compared` found
-/// changed, or asks each once live route data holds another read than they were compared with.
-/// Refuses a read of a day that isn't today as it's written, however long reading and shaping it
-/// took.
-fn keep(store: &Store, dsp: &str, read: &mut Shaped, compared: Option<&Compared>) -> Result<Kept> {
+/// stored for it (`Stored`). Refuses a read of a day that isn't today as it's written, however long
+/// reading and shaping it took.
+fn keep(store: &Store, dsp: &str, read: &mut Shaped) -> Result<Kept> {
     let (lists, scope) = (&read.lists, &read.lists.scope);
     let day = scope.date.as_str();
     day_allowed(Mode::Snapshot, day, routes_today(store, dsp)?)?;
     let db = &*store.routes_live_db(dsp)?;
-    let listed: Vec<String> = read.itineraries.iter().map(|i| i.id.clone()).collect();
+    let mut counts = LiveKept {
+        listed: read.itineraries.len() as u64,
+        changed: 0,
+    };
     db.transaction(|| {
+        let before = told(db, scope)?;
         let held = held_publication(db)?;
         let read_in = [day, &scope.station, &scope.service_area_id, &scope.provider];
-        let same = held.as_ref().filter(|held| scope_of(held) == read_in);
-        let writes = Writes::InPlace(same.zip(compared).and_then(|(row, c)| c.against(row)));
-        let (publication, anew) = match same {
+        let publication = match held.as_ref().filter(|held| scope_of(held) == read_in) {
             Some(row) => {
                 if s(row, "collected_at") >= at(lists.finished_at).as_str() {
-                    let counts = LiveKept {
-                        listed: listed.len() as u64,
-                        ..LiveKept::default()
-                    };
                     return Ok(Kept {
                         counts,
-                        named: false,
-                        data_changed: false,
+                        ..Kept::default()
                     });
                 }
                 ensure(
-                    !listed.is_empty()
+                    !read.itineraries.is_empty()
                         || db.count(
                             "SELECT count(*) FROM itineraries WHERE publication_id=?",
                             [s(row, "id")],
@@ -312,10 +227,7 @@ fn keep(store: &Store, dsp: &str, read: &mut Shaped, compared: Option<&Compared>
                     "routes_capture_invalid",
                     502,
                 )?;
-                let unextracted = row["adapter_version"]
-                    .as_i64()
-                    .is_none_or(|version| version < PHONES_SINCE);
-                (s(row, "id").to_owned(), unextracted)
+                s(row, "id").to_owned()
             }
             None => {
                 // Starting afresh clears the live store even when only inactive rows remain:
@@ -339,65 +251,39 @@ fn keep(store: &Store, dsp: &str, read: &mut Shaped, compared: Option<&Compared>
                         scope.service_area_id,
                         scope.provider,
                         scope.timezone,
-                        lists.mode.as_str(),
+                        Mode::Snapshot.as_str(),
                         at(lists.started_at),
                         at(lists.finished_at),
                         ADAPTER_VERSION
                     ],
                 )?;
-                (publication, true)
+                publication
             }
         };
         Stored::of(db, &publication)?.keep_in(&mut read.itineraries);
+        let itineraries = &read.itineraries;
         let drivers = db.count("SELECT count(*) FROM drivers", [])?;
-        let routes = lists.route_summaries["rmsRouteSummaries"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        // The rows the day's readers read, counted apart from the rows the days share and the
-        // responses kept whole beside them.
-        let mut read_rows = write_routes(db, writes, &publication, day, routes)?
+        let routes = planned_routes(lists);
+        let mut changed = write_routes(db, Writes::InPlace, &publication, day, routes)?
             + prune_routes(db, &publication, routes)?;
-        let mut shared = write_assigned(
-            db,
-            day,
-            &scope.provider,
-            &lists.route_summaries,
-            &read.itineraries,
-        )?;
-        let mut raw = 0;
-        for response in &read.responses {
-            raw += write_raw(
-                db,
-                writes,
-                &publication,
-                response.name,
-                response.bytes,
-                &response.body,
-            )?;
+        for driver in assigned_drivers(&scope.provider, &lists.route_summaries, itineraries) {
+            changed += driver.keep(db, day)?;
         }
-        for itinerary in &read.itineraries {
-            let name = format!("itinerary:{}", itinerary.id);
-            read_rows += write_itinerary(db, writes, &publication, day, itinerary)?;
-            shared += write_shared(db, writes, &publication, day, itinerary)?;
-            raw += write_raw(
-                db,
-                writes,
-                &publication,
-                &name,
-                itinerary.raw_bytes,
-                &itinerary.raw,
-            )?;
-            read_rows += prune_itinerary(db, writes, &publication, itinerary)?;
+        for itinerary in itineraries {
+            changed += write_itinerary(db, Writes::InPlace, &publication, day, itinerary)?
+                + prune_breaks(db, &publication, itinerary)?;
+            if let Some(driver) = DriverWrite::itinerary(itinerary) {
+                changed += driver.keep(db, day)?;
+            }
         }
-        // An itinerary no longer listed goes with its response.
-        read_rows += prune_itineraries(db, &publication, &listed)?;
+        changed += prune_itineraries(db, &publication, itineraries)?;
+        counts.changed = changed as u64;
         // Every itinerary listed, each once.
         ensure(
             db.count(
                 "SELECT count(*) FROM itineraries WHERE publication_id=?",
                 [&publication],
-            )? == listed.len() as i64,
+            )? == itineraries.len() as i64,
             "routes_capture_invalid",
             502,
         )?;
@@ -409,22 +295,18 @@ fn keep(store: &Store, dsp: &str, read: &mut Shaped, compared: Option<&Compared>
                 at(lists.started_at),
                 at(lists.finished_at),
                 routes.len() as i64,
-                listed.len() as i64,
-                read.itineraries.iter().map(|i| i.stops.len()).sum::<usize>() as i64,
-                read.itineraries.iter().map(|i| i.tasks.len()).sum::<usize>() as i64,
+                itineraries.len() as i64,
+                itineraries.iter().map(|i| i.day.stops_total).sum::<i64>(),
+                itineraries.iter().map(|i| i.day.tasks_total).sum::<i64>(),
                 // Every row is this read's now, shaped as it was.
                 ADAPTER_VERSION,
                 publication
             ],
         )?;
-        let counts = LiveKept {
-            listed: listed.len() as u64,
-            changed: (read_rows + shared + raw) as u64,
-        };
         Ok(Kept {
             counts,
             named: db.count("SELECT count(*) FROM drivers", [])? > drivers,
-            data_changed: anew || read_rows > 0,
+            data_changed: told(db, scope)? != before,
         })
     })
 }
@@ -441,39 +323,21 @@ fn prune_routes(db: &Db, publication: &str, routes: &[Value]) -> Result<usize> {
 /// itinerary.
 const ASSIGNED_COLUMNS: &[&str] = &["first_name", "last_name", "initials", "person_type"];
 /// The drivers the provider's routes on the day's route list assign who have none of
-/// `itineraries`, the read's, written over the rows of the drivers live route data names where
-/// they changed, inside the caller's transaction: a driver assigned to a route is known before
-/// their itinerary is read, which names them from then on. Their work phone is left as it was:
-/// before a driver signs in, the list shows the last phone they had. Answers the rows written.
-fn write_assigned(
-    db: &Db,
-    day: &str,
-    provider: &str,
-    route_summaries: &Value,
-    itineraries: &[PreparedItinerary],
-) -> Result<usize> {
-    let mut upsert =
-        db.0.prepare_cached(&shared("drivers", "transporter_id", ASSIGNED_COLUMNS))?;
-    let mut written = 0;
-    for driver in assigned_drivers(provider, route_summaries, itineraries) {
-        written += upsert.execute(shared_row(Writes::InPlace(None), "", day, driver.sent()))?;
-    }
-    Ok(written)
-}
-
-/// In the same order as the route-list writer, including duplicate transporter records.
-/// The set avoids scanning every itinerary for every assigned driver.
+/// `itineraries`, the read's, in the order it names them, one named twice included: a driver
+/// assigned to a route is known before their itinerary is read, which names them from then on. Their
+/// work phone isn't sent: before a driver signs in, the list shows the last phone they had.
 fn assigned_drivers(
     provider: &str,
     route_summaries: &Value,
-    itineraries: &[PreparedItinerary],
+    itineraries: &[ItineraryRows],
 ) -> Vec<DriverWrite> {
-    let present: std::collections::BTreeSet<&str> = itineraries
+    // A set, so no itinerary is looked through for every driver assigned.
+    let present: BTreeSet<&str> = itineraries
         .iter()
         .map(|i| i.transporter_id.as_str())
         .collect();
     let routes = route_summaries["rmsRouteSummaries"].as_array();
-    let assigned: std::collections::BTreeSet<String> = routes
+    let assigned: BTreeSet<String> = routes
         .into_iter()
         .flatten()
         .filter(|route| text(&route["companyId"]).as_deref() == Some(provider))
@@ -493,6 +357,7 @@ fn assigned_drivers(
         drivers.push(DriverWrite::new(
             id,
             person,
+            ASSIGNED_COLUMNS,
             vec![
                 text(&person["initials"]).into(),
                 list_text(&person["personType"]).into(),
@@ -501,50 +366,24 @@ fn assigned_drivers(
     }
     drivers
 }
-/// Deletes what live route data's day holds of an itinerary that its read no longer does: stops
-/// and tasks gone from it, unless none was found ahead of it, and breaks and unknown stops past
-/// their count. Answers the rows deleted.
-fn prune_itinerary(
-    db: &Db,
-    writes: Writes,
-    publication: &str,
-    itinerary: &PreparedItinerary,
-) -> Result<usize> {
-    let id = &itinerary.id;
-    let mut deleted = 0;
-    let changed = writes.changes().and_then(|changes| changes.of(id));
-    if changed.is_none_or(|changed| changed.gone) {
-        for gone in gone(itinerary)? {
-            let held = params![publication, id, gone.kept];
-            deleted += db.exec(&format!("DELETE {}", gone.from), held)?;
-        }
-    }
+/// Deletes the breaks live route data's day holds of an itinerary past those its read shows. Answers
+/// the rows deleted.
+fn prune_breaks(db: &Db, publication: &str, itinerary: &ItineraryRows) -> Result<usize> {
     let planned = itinerary.breaks.iter().filter(|b| b.planned).count();
     let taken = itinerary.breaks.len() - planned;
-    deleted += db.exec(
+    db.exec(
         "DELETE FROM breaks WHERE publication_id=?1 AND itinerary_id=?2 \
          AND ordinal>=CASE planned WHEN 1 THEN ?4 ELSE ?3 END",
-        params![publication, id, taken as i64, planned as i64],
-    )?;
-    deleted += db.exec(
-        "DELETE FROM unknown_stops WHERE publication_id=?1 AND itinerary_id=?2 AND ordinal>=?3",
-        params![publication, id, itinerary.unknown_stops.len() as i64],
-    )?;
-    Ok(deleted)
+        params![publication, itinerary.id, taken as i64, planned as i64],
+    )
 }
-/// Deletes the itineraries live route data's day holds that its read no longer lists, with every
-/// row and response of theirs. Answers the rows deleted.
-fn prune_itineraries(db: &Db, publication: &str, listed: &[String]) -> Result<usize> {
-    let listed = serde_json::to_string(listed)?;
+/// Deletes the itineraries live route data's day holds that its read no longer lists, with their
+/// breaks. Answers the rows deleted.
+fn prune_itineraries(db: &Db, publication: &str, itineraries: &[ItineraryRows]) -> Result<usize> {
+    let listed: Vec<&str> = itineraries.iter().map(|i| i.id.as_str()).collect();
+    let listed = serde_json::to_string(&listed)?;
     let mut deleted = 0;
-    for table in [
-        "itineraries",
-        "stops",
-        "tasks",
-        "driver_days",
-        "breaks",
-        "unknown_stops",
-    ] {
+    for table in ["itineraries", "driver_days", "breaks"] {
         deleted += db.exec(
             &format!(
                 "DELETE FROM {table} WHERE publication_id=?1 \
@@ -553,14 +392,10 @@ fn prune_itineraries(db: &Db, publication: &str, listed: &[String]) -> Result<us
             params![publication, listed],
         )?;
     }
-    deleted += db.exec(
-        "DELETE FROM route_raw WHERE publication_id=?1 AND name LIKE 'itinerary:%' \
-         AND substr(name,11) NOT IN (SELECT value FROM json_each(?2))",
-        params![publication, listed],
-    )?;
     Ok(deleted)
 }
-/// Empties live route data, inside the caller's transaction: every read, driver and address.
+/// Empties live route data, inside the caller's transaction: every read and driver, and what a
+/// release before kept of each route's own response.
 fn empty(db: &Db) -> Result<()> {
     for table in [
         "tasks",

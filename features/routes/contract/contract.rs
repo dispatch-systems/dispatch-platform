@@ -74,7 +74,9 @@ pub struct CollectedDay {
 }
 
 /// One itinerary a driver drove on a day, or, in live route data, a route they're assigned to and
-/// haven't started: its plan, with nothing departed or done. Times are epoch milliseconds.
+/// haven't started: its plan, with nothing departed or done. Live route data knows only what
+/// Cortex's lists of the day say of an itinerary, so a few fields hold less there, as each says.
+/// Times are epoch milliseconds.
 #[derive(Clone, Debug)]
 pub struct RouteDay {
     /// Its day, YYYY-MM-DD in the DSP's own time.
@@ -92,20 +94,24 @@ pub struct RouteDay {
     pub wave_start_at: Option<i64>,
     pub planned_departure_at: Option<i64>,
     pub departed_at: Option<i64>,
+    /// None in live route data.
     pub first_delivery_at: Option<i64>,
+    /// In live route data, when the last stop finished was, delivered or not.
     pub last_delivery_at: Option<i64>,
     pub session_end_at: Option<i64>,
     pub stops: i64,
     pub stops_completed: i64,
-    /// The packages to drop off that were delivered, and that weren't.
+    /// The packages to drop off that were delivered, and that weren't: in live route data, without
+    /// those that couldn't be picked up, as once cancelled.
     pub delivered: i64,
     pub not_delivered: i64,
-    /// The packages taken off the route, as when another driver rescued them.
+    /// The packages taken off the route, as when another driver rescued them: none in live route
+    /// data.
     pub removed: i64,
     pub breaks_secs: Option<i64>,
     pub overtime_secs: Option<i64>,
-    /// Every package to drop off that wasn't delivered, in the order they were attempted; none in
-    /// live route data, which counts them alone.
+    /// Every package to drop off that wasn't delivered, in the order they were attempted: none in
+    /// live route data, which only counts them.
     pub undelivered: Vec<Undelivered>,
 }
 
@@ -186,8 +192,9 @@ pub struct DriverPhone {
     pub shared: bool,
 }
 
-/// A day's route data changed, once it's kept: a live read changed what its readers read, rather
-/// than only the responses it keeps whole; live route data was emptied of it, or emptied holding
+/// A day's route data changed, once it's kept: a live read put a driver on a route or took one off,
+/// or changed a driver's latest work phone, though not one that changed only how far along the
+/// routes are, as nearly every read does; live route data was emptied of it, or emptied holding
 /// none, of today; a read of it became the day's in historical route data, collected or
 /// reprocessed; or its itineraries' work phones were extracted from its stored responses. Published
 /// after `people.changed` when a live read names drivers anew. A collected or reprocessed day is

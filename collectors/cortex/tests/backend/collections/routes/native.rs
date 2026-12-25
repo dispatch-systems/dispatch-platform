@@ -1,7 +1,10 @@
 use super::*;
-use crate::collections::routes::{Method, collect::read_natively};
+use crate::collections::routes::{
+    Method,
+    collect::{ReadContext, read_natively},
+};
 use crate::connection::{Driver, gate::tests::listen};
-use crate::routes::{Request, fixture};
+use crate::routes::{Collection, fixture};
 use axum::{
     Router,
     body::Body,
@@ -78,9 +81,6 @@ enum Plays {
     ThrottledTwice,
     /// That itinerary asks once for a cooldown longer than a read waits, then answers.
     ThrottledLong,
-    /// The list shows the first route finished, its driver's session ended, and gives the
-    /// fields of every route in another order each time.
-    Settled,
     /// Each list asks once for a cooldown over half of what a read waits, then answers.
     ListsThrottled,
     /// The route summaries ask for a cooldown each time; the summaries, answering a moment
@@ -185,7 +185,6 @@ impl Stand {
         }
     }
     fn read(&self, path: &str, query: &str, request: &Asked) -> Response<Body> {
-        let mut level = flate2::Compression::fast();
         let first = self.reads.fetch_add(1, Ordering::SeqCst) == 0;
         if matches!(self.plays, Plays::SignsOut)
             || matches!(self.plays, Plays::RedirectsOnce) && first
@@ -266,15 +265,12 @@ impl Stand {
         let body = match path.strip_prefix("/operations/execution/api/") {
             Some("summaries") if asks(&day) => match self.plays {
                 Plays::MalformedList => "[]".into(),
-                Plays::Settled if self.ask("summaries").is_multiple_of(2) => {
-                    turned(&self.day.summaries)
-                }
-                _ => self.day.summaries.to_string(),
+                _ => self.day.lists.summaries.to_string(),
             },
             Some("route-summaries")
                 if asks(&[day.as_slice(), &[("statsFromSummaries", "true")]].concat()) =>
             {
-                self.day.route_summaries.to_string()
+                self.day.lists.route_summaries.to_string()
             }
             Some(route) => {
                 let Some(id) = route.strip_prefix("itineraries/") else {
@@ -346,30 +342,12 @@ impl Stand {
                         detail["itineraryDetails"]["stops"] = json!("none");
                         detail.to_string()
                     }
-                    // The finished route's itinerary comes written and compressed another way
-                    // the second time it is asked for, its clock moved on, and changed from the
-                    // third.
-                    Plays::Settled if index == 0 && times == 2 => {
-                        level = flate2::Compression::best();
-                        let mut detail: Value =
-                            serde_json::from_str(&self.day.itineraries[0].detail.text().unwrap())
-                                .unwrap();
-                        detail["itineraryDetails"]["timeRemainingSecs"] = json!(-300);
-                        turned(&detail)
-                    }
-                    Plays::Settled if index == 0 && times > 2 => {
-                        let mut detail: Value =
-                            serde_json::from_str(&self.day.itineraries[0].detail.text().unwrap())
-                                .unwrap();
-                        detail["itineraryDetails"]["progressStatus"] = json!("BEHIND");
-                        detail.to_string()
-                    }
                     _ => self.day.itineraries[index].detail.text().unwrap(),
                 }
             }
             None => return status(StatusCode::NOT_FOUND),
         };
-        let mut gzipped = flate2::write::GzEncoder::new(Vec::new(), level);
+        let mut gzipped = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         gzipped.write_all(body.as_bytes()).unwrap();
         Response::builder()
             .header(header::CONTENT_TYPE, "application/json;charset=UTF-8")
@@ -386,22 +364,6 @@ impl Stand {
     }
     fn asked(&self, id: &str) -> usize {
         self.asked.lock().unwrap().get(id).copied().unwrap_or(0)
-    }
-}
-/// `value` as text, each object's fields in the opposite order.
-fn turned(value: &Value) -> String {
-    match value {
-        Value::Object(fields) => {
-            let fields = (fields.iter().rev())
-                .map(|(name, value)| format!("{}:{}", json!(name), turned(value)))
-                .collect::<Vec<_>>();
-            format!("{{{}}}", fields.join(","))
-        }
-        Value::Array(items) => {
-            let items = items.iter().map(turned).collect::<Vec<_>>();
-            format!("[{}]", items.join(","))
-        }
-        value => value.to_string(),
     }
 }
 fn status(code: StatusCode) -> Response<Body> {
@@ -469,13 +431,9 @@ async fn answer(State(stand): State<Arc<Stand>>, request: Asked) -> Response<Bod
 /// A stand-in playing `plays`, and the session a browser signed in to it with.
 async fn stand_in(plays: Plays) -> (Arc<Stand>, SignedIn) {
     let (listener, origin) = listen().await;
-    let mut day = fixture(&request()).unwrap();
-    if matches!(plays, Plays::Settled) {
-        day.summaries["itinerarySummaries"][0]["driverSessionEnded"] = json!(true);
-    }
     let stand = Arc::new(Stand {
         plays,
-        day,
+        day: fixture(&request()).unwrap(),
         keys: Mutex::default(),
         pages: AtomicUsize::new(0),
         reads: AtomicUsize::new(0),
@@ -506,11 +464,14 @@ async fn stand_in(plays: Plays) -> (Arc<Stand>, SignedIn) {
 async fn a_day_is_read_whole_with_the_key_its_list_page_carries() {
     let (stand, session) = stand_in(Plays::FlakyItinerary).await;
     let mut native = Native::new(&session).unwrap();
-    let scope = stand.day.scope.clone();
+    let scope = stand.day.lists.scope.clone();
     let capture = native.read(&scope, Mode::Final, &authorized).await.unwrap();
     capture.validate(&request()).unwrap();
-    assert_eq!(capture.summaries, stand.day.summaries);
-    assert_eq!(capture.route_summaries, stand.day.route_summaries);
+    assert_eq!(capture.lists.summaries, stand.day.lists.summaries);
+    assert_eq!(
+        capture.lists.route_summaries,
+        stand.day.lists.route_summaries
+    );
     let read = |capture: &Capture| {
         capture
             .itineraries
@@ -559,7 +520,7 @@ async fn a_day_not_read_whole_says_why() {
         let (stand, session) = stand_in(plays).await;
         let outcome = match Native::new(&session)
             .unwrap()
-            .read(&stand.day.scope, Mode::Final, &authorized)
+            .read(&stand.day.lists.scope, Mode::Final, &authorized)
             .await
         {
             Ok(capture) => {
@@ -589,7 +550,7 @@ async fn once_one_list_asks_for_a_person_the_other_is_not_asked_again() {
     let (stand, session) = stand_in(Plays::AsksForAPerson(StatusCode::SERVICE_UNAVAILABLE)).await;
     let mut native = Native::new(&session).unwrap();
     let read = native
-        .read(&stand.day.scope, Mode::Final, &authorized)
+        .read(&stand.day.lists.scope, Mode::Final, &authorized)
         .await;
     let Err(Failure::Stopped(error)) = read else {
         panic!("the read went on")
@@ -601,37 +562,73 @@ async fn once_one_list_asks_for_a_person_the_other_is_not_asked_again() {
     );
 }
 
+#[tokio::test]
+async fn a_days_lists_are_read_alone_and_checked_against_what_was_asked() {
+    let (stand, session) = stand_in(Plays::FlakyItinerary).await;
+    let scope = stand.day.lists.scope.clone();
+    let mut native = Native::new(&session).unwrap();
+    let mut read = async |request: Request| native.read_lists(&scope, &request, &authorized).await;
+    let lists = read(request()).await.unwrap();
+    assert_eq!(lists.scope, scope);
+    assert_eq!(lists.summaries, stand.day.lists.summaries);
+    assert_eq!(lists.route_summaries, stand.day.lists.route_summaries);
+    // Lists of another station's day are not the day's.
+    let another = Request {
+        station: "TST2".into(),
+        ..request()
+    };
+    assert!(matches!(read(another).await, Err(Failure::Invalid)));
+    // The two reads asked for the page's key once, each list twice and no itinerary.
+    assert_eq!(stand.pages.load(Ordering::SeqCst), 1);
+    assert_eq!(stand.reads.load(Ordering::SeqCst), 4);
+    assert_eq!(
+        (stand.asked("itinerary-1"), stand.asked("itinerary-2")),
+        (0, 0)
+    );
+}
+
 async fn unprompted(_: i64, _: String) -> Result<()> {
     Ok(())
 }
+/// What a job that reads `stand`'s day natively has of it, and what its metrics say: how it
+/// was read, and why it must be read another way.
+async fn job_reads(
+    (stand, session): &(Arc<Stand>, SignedIn),
+) -> (Result<Option<Capture>>, Option<String>, Option<String>) {
+    let metrics = Recorder::new(&json!({}));
+    let read = read_natively(
+        Native::new(session).unwrap(),
+        &request(),
+        &stand.day.lists.scope,
+        &ReadContext {
+            metrics: &metrics,
+            check: &authorized,
+        },
+        &unprompted,
+    )
+    .await;
+    let metrics = metrics.snapshot();
+    (read, metrics.method, metrics.fallback)
+}
 
 #[tokio::test]
-async fn a_day_read_natively_is_kept_once_checked_and_its_reader_reads_the_next() {
-    let read = |plays| async move {
-        let (stand, session) = stand_in(plays).await;
-        let scope = stand.day.scope.clone();
-        let reader = Native::new(&session).unwrap();
-        let read = read_natively(reader, &request(), &scope, &unprompted, &authorized)
-            .await
-            .unwrap();
-        (stand, read)
-    };
-    // A whole day is kept, and the reader that read it reads the next with the key it found.
-    let (stand, day) = read(Plays::FlakyItinerary).await;
-    let (mut reader, day) = day.unwrap();
-    day.validate(&request()).unwrap();
-    reader
-        .read(&stand.day.scope, Mode::Final, &authorized)
-        .await
-        .unwrap();
-    assert_eq!(stand.pages.load(Ordering::SeqCst), 1);
-    // Otherwise it says why: as the reader names it, or a day read whole that fails the checks.
+async fn a_day_a_job_reads_natively_is_kept_once_checked() {
+    let (day, method, fallback) = job_reads(&stand_in(Plays::FlakyItinerary).await).await;
+    day.unwrap().unwrap().validate(&request()).unwrap();
+    assert_eq!((method.as_deref(), fallback), (Some("routes_native"), None));
+    // Otherwise its metrics say why: as the reader names it, or a day read whole that fails the
+    // checks.
     for (plays, why) in [
         (Plays::NoKey, "routes_native_no_key"),
         (Plays::UncheckedItinerary, "routes_native_invalid"),
     ] {
-        let (_, day) = read(plays).await;
-        assert_eq!(day.err(), Some(why), "{plays:?}");
+        let (day, method, fallback) = job_reads(&stand_in(plays).await).await;
+        assert!(day.unwrap().is_none(), "{plays:?}");
+        assert_eq!(
+            (method, fallback.as_deref()),
+            (None, Some(why)),
+            "{plays:?}"
+        );
     }
 }
 
@@ -668,7 +665,7 @@ async fn a_throttled_itinerary_is_retried_without_reading_successful_ones_again(
     let (stand, session) = stand_in(Plays::ThrottledOnce).await;
     let mut reader = Native::new(&session).unwrap();
     let capture = reader
-        .read(&stand.day.scope, Mode::Final, &authorized)
+        .read(&stand.day.lists.scope, Mode::Final, &authorized)
         .await
         .unwrap();
     capture.validate(&request()).unwrap();
@@ -684,7 +681,7 @@ async fn a_cooldown_both_lists_meet_at_once_is_waited_out_once() {
     let mut reader = Native::new(&session).unwrap();
     // The two waits together are over what a read waits, the one cooldown well within it.
     let capture = reader
-        .read(&stand.day.scope, Mode::Final, &authorized)
+        .read(&stand.day.lists.scope, Mode::Final, &authorized)
         .await
         .unwrap();
     capture.validate(&request()).unwrap();
@@ -702,15 +699,9 @@ async fn a_cooldown_both_lists_meet_at_once_is_waited_out_once() {
 #[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]
 #[tokio::test(start_paused = true)]
 async fn a_list_failing_beside_a_throttled_one_does_not_request_a_browser_fallback() {
-    let (stand, session) = stand_in(Plays::OneListThrottled).await;
-    let result = read_natively(
-        Native::new(&session).unwrap(),
-        &request(),
-        &stand.day.scope,
-        &unprompted,
-        &authorized,
-    )
-    .await;
+    let site = stand_in(Plays::OneListThrottled).await;
+    let (result, _, _) = job_reads(&site).await;
+    let (stand, _) = site;
     assert_eq!(
         result.err().map(|error| error.code).as_deref(),
         Some("cortex_throttled")
@@ -727,15 +718,9 @@ async fn a_list_failing_beside_a_throttled_one_does_not_request_a_browser_fallba
 
 #[tokio::test]
 async fn persistent_throttling_does_not_request_a_browser_fallback() {
-    let (stand, session) = stand_in(Plays::Throttled).await;
-    let result = read_natively(
-        Native::new(&session).unwrap(),
-        &request(),
-        &stand.day.scope,
-        &unprompted,
-        &authorized,
-    )
-    .await;
+    let site = stand_in(Plays::Throttled).await;
+    let (result, _, _) = job_reads(&site).await;
+    let (stand, _) = site;
     assert_eq!(
         result.err().map(|error| error.code).as_deref(),
         Some("cortex_throttled")
@@ -751,7 +736,7 @@ async fn persistent_throttling_does_not_request_a_browser_fallback() {
 async fn a_day_throttled_round_after_round_is_read_whole_fewer_at_a_time_until_reads_run_clean() {
     let (stand, session) = stand_in(Plays::ThrottledTwice).await;
     let mut reader = Native::new(&session).unwrap();
-    let scope = stand.day.scope.clone();
+    let scope = stand.day.lists.scope.clone();
     let capture = reader.read(&scope, Mode::Final, &authorized).await.unwrap();
     capture.validate(&request()).unwrap();
     // What was read is kept through each round; only the throttled itinerary is asked again.
@@ -772,18 +757,43 @@ async fn a_day_throttled_round_after_round_is_read_whole_fewer_at_a_time_until_r
     assert_eq!(reader.counts(), [("downloads", 2)]);
 }
 
+// A live read asks for the lists alone, with no round of itineraries after them.
+#[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]
+#[tokio::test(start_paused = true)]
+async fn a_throttle_the_lists_alone_meet_narrows_the_gate_until_reads_run_clean() {
+    let (stand, session) = stand_in(Plays::ListsThrottled).await;
+    let mut reader = Native::new(&session).unwrap();
+    let mut counts = Vec::new();
+    for _ in 0..4 {
+        reader
+            .read_lists(&stand.day.lists.scope, &request(), &authorized)
+            .await
+            .unwrap();
+        counts.push(reader.counts());
+    }
+    assert_eq!(
+        counts,
+        [
+            vec![("throttled", 2), ("downloads", 2)],
+            vec![("downloads", 2)],
+            vec![("downloads", 2)],
+            vec![]
+        ]
+    );
+}
+
 #[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]
 #[tokio::test(start_paused = true)]
 async fn a_read_ended_by_a_long_cooldown_narrows_the_read_after_it() {
     let (stand, session) = stand_in(Plays::ThrottledLong).await;
     let mut reader = Native::new(&session).unwrap();
     let ended = reader
-        .read(&stand.day.scope, Mode::Final, &authorized)
+        .read(&stand.day.lists.scope, Mode::Final, &authorized)
         .await;
     assert!(matches!(ended, Err(Failure::Throttled(_))));
     tokio::time::advance(Duration::from_secs(180)).await;
     reader
-        .read(&stand.day.scope, Mode::Final, &authorized)
+        .read(&stand.day.lists.scope, Mode::Final, &authorized)
         .await
         .unwrap();
     assert_eq!(reader.counts(), [("downloads", 2)]);
@@ -802,7 +812,9 @@ async fn authority_is_rechecked_after_cooldown_before_another_provider_request()
             Box::pin(async move { dispatch_core::ensure(current, "connection_changed", 409) })
         }
     };
-    let result = native.read(&stand.day.scope, Mode::Final, &check).await;
+    let result = native
+        .read(&stand.day.lists.scope, Mode::Final, &check)
+        .await;
     assert!(
         matches!(result, Err(Failure::Stopped(error)) if error.is(dispatch_core::Code::ConnectionChanged))
     );
@@ -814,7 +826,7 @@ async fn authority_is_rechecked_after_cooldown_before_another_provider_request()
 #[tokio::test]
 async fn a_request_that_waited_at_the_gate_asks_its_authority_again_before_it_is_sent() {
     let (stand, session) = stand_in(Plays::FlakyItinerary).await;
-    let scope = stand.day.scope.clone();
+    let scope = stand.day.lists.scope.clone();
     // Another reader of the account holds every place its gate has.
     let gate = crate::connection::gate::of(&session.origin, &scope.provider);
     let mut held = Vec::new();
@@ -849,63 +861,6 @@ async fn a_request_that_waited_at_the_gate_asks_its_authority_again_before_it_is
 }
 
 #[tokio::test]
-async fn a_snapshot_asks_again_only_for_routes_something_may_be_happening_on() {
-    let (stand, session) = stand_in(Plays::Settled).await;
-    let scope = stand.day.scope.clone();
-    let mut reader = Native::new(&session).unwrap();
-    let asked = || (stand.asked("itinerary-1"), stand.asked("itinerary-2"));
-    // Its first read of the day asks for every itinerary.
-    let first = reader
-        .read(&scope, Mode::Snapshot, &authorized)
-        .await
-        .unwrap();
-    assert_eq!(asked(), (1, 1));
-    assert!(reader.counts().is_empty());
-    // The next keeps the finished route's, which the list says the same of, and is whole.
-    let next = reader
-        .read(&scope, Mode::Snapshot, &authorized)
-        .await
-        .unwrap();
-    assert_eq!(asked(), (1, 2));
-    assert_eq!(reader.counts(), [("reused", 1)]);
-    assert_eq!(next.itineraries.len(), 2);
-    let text = |capture: &Capture| capture.itineraries[0].detail.text().unwrap();
-    assert_eq!(text(&next), text(&first));
-    // One read in six asks for them all again, and found nothing the list had not shown.
-    for _ in 0..4 {
-        reader
-            .read(&scope, Mode::Snapshot, &authorized)
-            .await
-            .unwrap();
-    }
-    assert_eq!(asked(), (1, 6));
-    reader
-        .read(&scope, Mode::Snapshot, &authorized)
-        .await
-        .unwrap();
-    assert_eq!(asked(), (2, 7));
-    // Cortex wrote the finished route's another way that time, which is no change.
-    assert!(reader.counts().is_empty());
-    // The next such read finds it changed though the list said the same, and counts it.
-    for _ in 0..5 {
-        reader
-            .read(&scope, Mode::Snapshot, &authorized)
-            .await
-            .unwrap();
-    }
-    assert_eq!(asked(), (2, 12));
-    reader
-        .read(&scope, Mode::Snapshot, &authorized)
-        .await
-        .unwrap();
-    assert_eq!(asked(), (3, 13));
-    assert_eq!(reader.counts(), [("unseen", 1)]);
-    // A completed day's read reuses nothing.
-    reader.read(&scope, Mode::Final, &authorized).await.unwrap();
-    assert_eq!(asked(), (4, 14));
-}
-
-#[tokio::test]
 async fn a_read_of_some_itineraries_asks_its_authority_again_before_each_request() {
     // The read's authority goes once Cortex has answered with the list's page, the list, or
     // the first itinerary: nothing more is asked of it after any. The account's gate admits
@@ -918,11 +873,11 @@ async fn a_read_of_some_itineraries_asks_its_authority_again_before_each_request
         (|stand| stand.asked("itinerary-1") > 0, 1, 2, 1),
     ];
     for (index, (gone, pages, reads, first)) in cases.into_iter().enumerate() {
-        let (stand, session) = stand_in(Plays::Settled).await;
-        let gate = crate::connection::gate::of(&session.origin, &stand.day.scope.provider);
+        let (stand, session) = stand_in(Plays::FlakyItinerary).await;
+        let gate = crate::connection::gate::of(&session.origin, &stand.day.lists.scope.provider);
         for _ in 0..2 {
             gate.throttled(Duration::ZERO);
-            gate.narrow();
+            gate.cooled(gate.cooldown().unwrap());
         }
         let check = {
             let stand = stand.clone();
@@ -931,10 +886,11 @@ async fn a_read_of_some_itineraries_asks_its_authority_again_before_each_request
                 Box::pin(async move { dispatch_core::ensure(current, "connection_changed", 409) })
             }
         };
-        let every = |summaries: &Value| Ok(crate::routes::listed(summaries, &stand.day.scope));
+        let every =
+            |summaries: &Value| Ok(crate::routes::listed(summaries, &stand.day.lists.scope));
         let read = Native::new(&session)
             .unwrap()
-            .read_some(&stand.day.scope, &check, &every)
+            .read_some(&stand.day.lists.scope, &check, &every)
             .await;
         assert!(matches!(read, Err(Failure::Stopped(_))), "{index}");
         assert_eq!(stand.pages.load(Ordering::SeqCst), pages, "{index}");

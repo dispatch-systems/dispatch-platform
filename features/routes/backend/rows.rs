@@ -4,7 +4,13 @@ use super::shaping::{flag, identifier, integer, json_list, list_text, number, op
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// The itinerary row's columns from the list's summary and the detail.
+/// When a driver left the station, as an itinerary's detail says or else the list's summary.
+pub(super) fn departed(summary: &Value, detail: &Value) -> Option<i64> {
+    let left = |read: &Value| stamp(&read["transporterTimeAttributes"]["actualDepartureTime"]);
+    left(detail).or_else(|| left(summary))
+}
+/// The itinerary row's columns from the list's summary and the detail, null when only the list
+/// was read.
 pub(super) fn flatten(
     summary: &Value,
     detail: &Value,
@@ -36,12 +42,7 @@ pub(super) fn flatten(
             "planned_departure_at",
             opt(stamp(either("plannedDepartureTime"))),
         ),
-        (
-            "departed_at",
-            opt(stamp(
-                &detail["transporterTimeAttributes"]["actualDepartureTime"],
-            )),
-        ),
+        ("departed_at", opt(departed(summary, detail))),
         ("started_at", opt(stamp(either("itineraryStartTime")))),
         ("wave_start_at", opt(stamp(either("waveStartTime")))),
         ("session_end_at", opt(stamp(either("sessionEndTime")))),
@@ -88,14 +89,8 @@ pub(super) fn flatten(
         ("rescue_actions", json_list(either("rescueActions"))),
         ("sequence_edits", json_list(either("sequenceEdits"))),
         ("pause_events", json_list(either("routePauseEvents"))),
-        (
-            "summary",
-            json!(if summary.is_null() {
-                "{}".to_owned()
-            } else {
-                summary.to_string()
-            }),
-        ),
+        // Nothing reads it, and the column takes no null.
+        ("summary", json!("{}")),
     ]
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -155,6 +150,25 @@ pub(super) struct DayRow {
     pub(super) delivered: i64,
     pub(super) picked_up: i64,
     pub(super) not_delivered: i64,
+}
+impl DayRow {
+    /// As the list's summary alone counts it, for a day read by its lists: its tasks are its
+    /// packages, without those that couldn't be picked up, and its last stop is the last its driver
+    /// finished. The list says nothing of the packages picked up, nor of the first stop.
+    pub(super) fn listed(summary: &Value) -> Self {
+        let count = |value: &Value| integer(value).unwrap_or(0);
+        let packages = count(&summary["totalPackages"]);
+        let delivered = count(&summary["packageSummary"]["DELIVERED"]);
+        Self {
+            last_stop_at: stamp(&summary["lastStopExecutionTime"]),
+            stops_total: count(&summary["stopProgress"]["total"]),
+            stops_completed: count(&summary["stopProgress"]["completed"]),
+            tasks_total: packages,
+            delivered,
+            not_delivered: (packages - delivered).max(0),
+            ..Self::default()
+        }
+    }
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct BreakRow {

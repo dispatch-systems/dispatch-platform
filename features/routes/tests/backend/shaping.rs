@@ -49,7 +49,7 @@ impl TaskFields for Value {
 #[test]
 fn an_itinerary_read_straight_from_its_response_shapes_as_from_its_tree() {
     let capture = fixture(&request(Mode::Snapshot)).unwrap();
-    let shaper = Shaper::new(&capture);
+    let shaper = Shaper::new(&capture.lists.summaries);
     // Fields missing, repeated, of another kind than expected, or not objects at all, as text:
     // a tree built here would keep one of each repeated field before either reading saw it.
     let odd = r#"{"itineraryDetails":{"itineraryId":"it-9","transporterId":"driver-1","routeCode":"CX9",
@@ -79,24 +79,17 @@ fn an_itinerary_read_straight_from_its_response_shapes_as_from_its_tree() {
             &detail["stopProgress"],
             &captured.transporter_id,
         );
-        let read = Read {
-            detail,
-            transporters: &tree["transporters"],
-            addresses: &tree["addresses"],
+        let (id, driver) = (&captured.id, &captured.transporter_id);
+        let from_tree = PreparedItinerary {
+            rows: shaper.rows(id, driver, detail, &tree["transporters"], day),
             stops,
             tasks,
-            day,
             inactive: inactive_rows(detail["inactiveTasks"].as_array().into_iter().flatten()),
+            unknown_stops: unknown_stop_rows(detail),
+            addresses: tree["addresses"].as_array().cloned().unwrap_or_default(),
+            raw_bytes: captured.detail.bytes(),
+            raw: typed.raw.clone(),
         };
-        let from_tree = shaper
-            .shape_read(
-                &captured.id,
-                &captured.transporter_id,
-                read,
-                captured.detail.bytes(),
-                typed.raw.clone(),
-            )
-            .unwrap();
         assert!(!from_tree.tasks.is_empty() && !from_tree.stops.is_empty());
         assert_eq!(
             serde_json::to_string(&typed).unwrap(),
@@ -117,4 +110,51 @@ fn an_itinerary_read_straight_from_its_response_shapes_as_from_its_tree() {
         ..odd
     });
     assert_eq!(refused.unwrap_err().code, "routes_capture_invalid");
+}
+
+#[test]
+fn an_itinerary_read_by_its_days_list_alone_has_the_rows_its_response_gives_it() {
+    let capture = fixture(&request(Mode::Snapshot)).unwrap();
+    let shaper = Shaper::new(&capture.lists.summaries);
+    for captured in &capture.itineraries {
+        let listed = shaper.listed(&captured.id, &captured.transporter_id);
+        let mut whole = shaper.shape(captured).unwrap().rows;
+        // Only its response says whom it rescued, when it first delivered and what it picked up.
+        // The list's last stop is one that delivered nothing too, and its tasks are its packages,
+        // each a pick-up and a delivery in the response.
+        let rescues = whole
+            .columns
+            .iter_mut()
+            .find(|(c, _)| c == "rescue_actions");
+        let rescues = std::mem::take(&mut rescues.unwrap().1);
+        let day = &mut whole.day;
+        assert!(!rescues.is_null() && day.first_stop_at.is_some() && day.picked_up == 2);
+        assert!(day.last_stop_at <= listed.day.last_stop_at);
+        *day = DayRow {
+            first_stop_at: None,
+            last_stop_at: listed.day.last_stop_at,
+            tasks_total: day.tasks_total - day.picked_up,
+            picked_up: 0,
+            ..day.clone()
+        };
+        assert_eq!(
+            serde_json::to_string(&listed).unwrap(),
+            serde_json::to_string(&whole).unwrap()
+        );
+    }
+
+    // More delivered than it lists leaves none undelivered. Before it departs, its start stands in,
+    // and a list saying nothing of its stops counts none.
+    let mut summaries = capture.lists.summaries.clone();
+    let summary = summaries["itinerarySummaries"][0].as_object_mut().unwrap();
+    summary.insert("totalPackages".into(), json!(1));
+    summary.remove("transporterTimeAttributes");
+    summary.remove("stopProgress");
+    let started = stamp(&summary["itineraryStartTime"]);
+    let day = Shaper::new(&summaries)
+        .listed("itinerary-1", "driver-1")
+        .day;
+    assert_eq!((day.delivered, day.not_delivered), (2, 0));
+    assert_eq!((day.stops_total, day.stops_completed), (0, 0));
+    assert!(started.is_some() && day.departed_at == started);
 }

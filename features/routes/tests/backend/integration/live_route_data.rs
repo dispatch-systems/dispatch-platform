@@ -1,7 +1,7 @@
-//! Live route data: today's whole reads kept in place, read by read, which must read as each read
-//! collected into historical route data does, each driver's latest work phone too; what a read
-//! that isn't whole changes, which is nothing; the day collected as its reading stops, which
-//! empties live route data; and Driver Match told of the drivers it names. Made-up days only.
+//! Live route data: today's two lists kept in place, read by read, which hold what the last alone
+//! gives; what a read that isn't whole changes, which is nothing; the day collected as its reading
+//! stops, which empties live route data; and Driver Match told of the drivers it names. Made-up days
+//! only.
 use dispatch_core::{
     State,
     db::{Db, Store, s},
@@ -10,13 +10,12 @@ use dispatch_core::{
 };
 use dispatch_cortex::{
     self as cortex,
-    routes::{self, Capture, Mode, Request},
+    routes::{self, Capture, Collection, Detail, ItineraryCapture, Lists, Mode, Request},
 };
 use dispatch_routes::{LiveKept, RoutesStore, clear_live, collect_live_day};
 use dispatch_routes_contract::{DayPhones, DriverPhone};
 use jiff::ToSpan;
-use rusqlite::types::Value as SqlValue;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -61,18 +60,14 @@ fn ready() -> (tempfile::TempDir, Store, String, Arc<State>) {
     let state = State::new(db.config.clone()).unwrap();
     (root, db, dsp, state)
 }
-/// Keeps `read` as a live reader does, under the DSP's Cortex connection as it stands.
-async fn keep_live(
-    state: &Arc<State>,
-    dsp: &str,
-    read: Capture,
-) -> dispatch_core::Result<LiveKept> {
+/// Keeps `lists` as a live reader does, under the DSP's Cortex connection as it stands.
+async fn keep_live(state: &Arc<State>, dsp: &str, lists: Lists) -> dispatch_core::Result<LiveKept> {
     let d = dsp.to_owned();
     let revision = state
         .read(move |db| db.connection_revision(&d, cortex::PROVIDER))
         .await?
         .expect("Cortex is connected");
-    dispatch_routes::keep_live(state, dsp, read, revision).await
+    dispatch_routes::keep_live(state, dsp, lists, revision).await
 }
 /// Today where the DSP is.
 fn today(db: &Store, dsp: &str) -> jiff::civil::Date {
@@ -83,11 +78,9 @@ fn today(db: &Store, dsp: &str) -> jiff::civil::Date {
 /// A made-up day of two drivers, each on a work phone of their own, which a test changes read by
 /// read the ways a day changes.
 struct Day {
-    summaries: Value,
-    route_summaries: Value,
+    lists: Lists,
     /// Each itinerary's response, by its id.
     details: BTreeMap<String, Value>,
-    lists: Capture,
 }
 impl Day {
     fn new(day: &str) -> Self {
@@ -95,21 +88,14 @@ impl Day {
             "station":"TST1","timezone":"UTC","dspName":"Test Owner","dspAbbreviation":"NLOG"}))
         .unwrap()
         .unwrap();
-        let mut lists = routes::fixture(&request).unwrap();
-        let details = std::mem::take(&mut lists.itineraries)
-            .into_iter()
-            .map(|i| {
-                (
-                    i.id,
-                    serde_json::from_str(&i.detail.text().unwrap()).unwrap(),
-                )
-            })
-            .collect();
+        let read = routes::fixture(&request).unwrap();
+        let details = read.itineraries.into_iter().map(|itinerary| {
+            let response = itinerary.detail.text().unwrap();
+            (itinerary.id, serde_json::from_str(&response).unwrap())
+        });
         let mut day = Self {
-            summaries: lists.summaries.clone(),
-            route_summaries: lists.route_summaries.clone(),
-            details,
-            lists,
+            details: details.collect(),
+            lists: read.lists,
         };
         for (n, phone) in [P1, P2].into_iter().enumerate() {
             day.phone(n, phone);
@@ -118,150 +104,71 @@ impl Day {
     }
     /// The `n`th driver's work phone, as every list and their itinerary show it.
     fn phone(&mut self, n: usize, phone: &str) {
-        self.summaries["transporters"][n]["workPhoneNumber"] = json!(phone);
-        self.route_summaries["transporters"][n]["workPhoneNumber"] = json!(phone);
+        self.lists.summaries["transporters"][n]["workPhoneNumber"] = json!(phone);
+        self.lists.route_summaries["transporters"][n]["workPhoneNumber"] = json!(phone);
         let itinerary = format!("itinerary-{}", n + 1);
         self.details.get_mut(&itinerary).unwrap()["transporters"][0]["workPhoneNumber"] =
             json!(phone);
     }
-    /// The `id` itinerary's detail.
-    fn detail(&mut self, id: &str) -> &mut Value {
-        &mut self.details.get_mut(id).unwrap()["itineraryDetails"]
-    }
-    /// The day as a whole read finished `after` milliseconds past the first started: its lists,
-    /// and every itinerary its list names.
-    fn read(&self, after: i64) -> Capture {
-        let mut capture = Capture {
-            summaries: self.summaries.clone(),
-            route_summaries: self.route_summaries.clone(),
-            started_at: self.lists.started_at + after,
-            finished_at: self.lists.started_at + after,
+    /// Its lists as a read finished `after` milliseconds past the first started.
+    fn lists(&self, after: i64) -> Lists {
+        let at = self.lists.started_at + after;
+        Lists {
+            started_at: at,
+            finished_at: at,
             ..self.lists.clone()
-        };
-        capture.itineraries = routes::listed(&capture.summaries, &capture.scope)
-            .into_iter()
-            .map(|(id, transporter_id)| routes::ItineraryCapture {
-                detail: dispatch_cortex::routes::Detail::of_text(&self.details[&id].to_string())
-                    .unwrap(),
-                id,
-                transporter_id,
-            })
-            .collect();
-        capture
+        }
+    }
+    /// The day as that read collects it: its lists, and every itinerary they name.
+    fn read(&self, after: i64) -> Capture {
+        let lists = self.lists(after);
+        let itineraries = routes::listed(&lists.summaries, &lists.scope).into_iter();
+        Capture {
+            version: 1,
+            collection: Collection::Routes,
+            mode: Mode::Snapshot,
+            itineraries: itineraries
+                .map(|(id, transporter_id)| ItineraryCapture {
+                    detail: Detail::of_text(&self.details[&id].to_string()).unwrap(),
+                    id,
+                    transporter_id,
+                })
+                .collect(),
+            lists,
+        }
     }
 }
 
-/// The tables both route data keep, as Routes declares them.
-fn shared_tables() -> Vec<&'static str> {
-    let tables = |storage: &str| {
-        let mut tables = dispatch_routes::FEATURE.tables.iter();
-        tables.find(|(of, _)| *of == storage).unwrap().1
+/// Live route data's tables, as Routes declares them.
+fn live_tables() -> &'static [&'static str] {
+    let mut tables = dispatch_routes::FEATURE.tables.iter();
+    tables.find(|(of, _)| *of == "routelive").unwrap().1
+}
+/// The rows `live` holds, by table, without the IDs its read is given: that read's, and every
+/// address and driver.
+fn held(live: &Db) -> BTreeMap<&'static str, Vec<Value>> {
+    let rows = |table: &str| {
+        let sql = match table {
+            "route_publications" => format!("SELECT * FROM {table} WHERE active=1"),
+            "addresses" | "drivers" => format!("SELECT * FROM {table}"),
+            _ => format!(
+                "SELECT t.* FROM {table} t JOIN route_publications p \
+                 ON p.id=t.publication_id AND p.active=1"
+            ),
+        };
+        let mut rows = live.all(&sql, []).unwrap();
+        for row in &mut rows {
+            for id in ["id", "job_id", "publication_id"] {
+                row.as_object_mut().unwrap().remove(id);
+            }
+        }
+        rows.sort_by_cached_key(Value::to_string);
+        rows
     };
-    let live = tables("routelive");
-    tables("routedata")
+    live_tables()
         .iter()
-        .copied()
-        .filter(|table| live.contains(table))
+        .map(|table| (*table, rows(table)))
         .collect()
-}
-/// A table's rows as its readers read them, without the ids each publication is given: the
-/// active publication's, or every row of one the days share; responses inflated.
-fn rows(db: &Db, table: &str) -> Vec<Map<String, Value>> {
-    let columns = db
-        .all(
-            &format!("SELECT name FROM pragma_table_info('{table}')"),
-            [],
-        )
-        .unwrap();
-    let has = |column: &str| columns.iter().any(|c| s(c, "name") == column);
-    let sql = if table == "route_publications" {
-        "SELECT * FROM route_publications WHERE active=1 ORDER BY day".to_owned()
-    } else if has("publication_id") {
-        format!(
-            "SELECT t.* FROM {table} t JOIN route_publications p ON p.id=t.publication_id \
-             AND p.active=1 ORDER BY 2,3,4"
-        )
-    } else {
-        format!("SELECT * FROM {table} ORDER BY 1,2,3")
-    };
-    let mut rows = Vec::new();
-    for row in db.all(&sql, []).unwrap() {
-        let Value::Object(mut row) = row else {
-            unreachable!("a row is an object")
-        };
-        row.remove("publication_id");
-        if table == "route_publications" {
-            row.remove("id");
-            // Only historical route data's is a job's, and stores a day without some task rows,
-            // marked so.
-            row.remove("job_id");
-            row.remove("tasks_pruned");
-        }
-        if table == "route_raw" {
-            let body: Vec<u8> =
-                db.0.query_row(
-                    "SELECT r.body FROM route_raw r JOIN route_publications p \
-                     ON p.id=r.publication_id AND p.active=1 WHERE r.name=?",
-                    [s(&Value::Object(row.clone()), "name")],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            row.insert(
-                "body".into(),
-                json!(String::from_utf8(dispatch_routes::gunzip(&body).unwrap()).unwrap()),
-            );
-        }
-        rows.push(row);
-    }
-    rows
-}
-/// The rows the live day retains, by table.
-fn held(db: &Db) -> Vec<Vec<Map<String, Value>>> {
-    shared_tables()
-        .into_iter()
-        .map(|table| rows(db, table))
-        .collect()
-}
-
-/// How live route data reads otherwise than historical route data, table by table, once the same
-/// read is the day's in both: none. Historical route data names the drivers whose
-/// itineraries it holds; live route data also those only assigned to a route yet. And a collected
-/// day has no row for a task its driver delivered or picked up, which live route data has.
-fn differences(db: &Store, dsp: &str) -> Vec<String> {
-    while db.sweep_routes(dsp).unwrap() {}
-    let (live, historical) = (db.routes_live_db(dsp).unwrap(), db.routes_db(dsp).unwrap());
-    let mut found = Vec::new();
-    for table in shared_tables() {
-        let (mut kept, saved) = (rows(&live, table), rows(&historical, table));
-        if table == "drivers" {
-            let assigned: Vec<Value> = live
-                .all(
-                    "SELECT DISTINCT a.value id FROM routes r, json_each(r.transporter_ids) a \
-                     WHERE a.value NOT IN (SELECT transporter_id FROM itineraries)",
-                    [],
-                )
-                .unwrap();
-            let saved_ids: Vec<&Value> = saved.iter().map(|row| &row["transporter_id"]).collect();
-            kept.retain(|row| {
-                saved_ids.contains(&&row["transporter_id"])
-                    || !assigned.iter().any(|a| a["id"] == row["transporter_id"])
-            });
-        }
-        if table == "tasks" {
-            kept.retain(|row| {
-                row["active"] == 0
-                    || (row["task_type"] != "PICK_UP" && row["task_state"] != "DELIVERED")
-            });
-        }
-        if kept != saved {
-            found.push(format!(
-                "{table}: {} kept, {} saved",
-                kept.len(),
-                saved.len()
-            ));
-        }
-    }
-    found
 }
 /// Runs the DSP's next queued collection as its executor does, bringing it `read`.
 async fn run(state: &Arc<State>, dsp: &str, read: Capture) -> dispatch_core::Result<String> {
@@ -274,15 +181,12 @@ async fn collect(
     dsp: &str,
     read: Capture,
 ) -> dispatch_core::Result<String> {
-    let (key, day) = (format!("read-{}", read.finished_at), &read.scope.date);
+    let (key, day) = (
+        format!("read-{}", read.lists.finished_at),
+        &read.lists.scope.date,
+    );
     db.enqueue_routes(dsp, None, &key, Some(day), read.mode, 1)?;
     run(state, dsp, read).await
-}
-/// Keeps `read` live, then collects it into historical route data.
-async fn keep_and_collect(state: &Arc<State>, db: &Store, dsp: &str, read: Capture) -> LiveKept {
-    let kept = keep_live(state, dsp, read.clone()).await.unwrap();
-    collect(state, db, dsp, read).await.unwrap();
-    kept
 }
 /// The day live route data holds, as other features read it.
 fn live_day(db: &Store, dsp: &str) -> Option<String> {
@@ -312,8 +216,8 @@ fn latest(driver: &str, phone: &str) -> DriverPhone {
     }
 }
 
-/// An unfinished live publication's metadata and itinerary, without its raw responses or any
-/// shared names. Fixture setup only: the current product still writes one live read in place.
+/// An unfinished live publication's metadata and itinerary, without any shared names. Fixture
+/// setup only: the current product still writes one live read in place.
 fn inactive_live_read(live: &Db) {
     live.transaction(|| {
         live.exec(
@@ -341,8 +245,8 @@ fn inactive_live_read(live: &Db) {
 async fn inactive_live_rows_do_not_make_a_planned_read_look_lost() {
     let (_root, db, dsp, state) = ready();
     let mut day = Day::new(&today(&db, &dsp).to_string());
-    day.summaries["itinerarySummaries"] = json!([]);
-    keep_live(&state, &dsp, day.read(0)).await.unwrap();
+    day.lists.summaries["itinerarySummaries"] = json!([]);
+    keep_live(&state, &dsp, day.lists(0)).await.unwrap();
     let live = db.routes_live_db(&dsp).unwrap();
     let publication = live
         .one("SELECT id FROM route_publications WHERE active=1", [])
@@ -350,7 +254,7 @@ async fn inactive_live_rows_do_not_make_a_planned_read_look_lost() {
         .unwrap();
     inactive_live_read(&live);
     for after in [1, 2] {
-        let kept = keep_live(&state, &dsp, day.read(after)).await.unwrap();
+        let kept = keep_live(&state, &dsp, day.lists(after)).await.unwrap();
         assert_eq!((kept.listed, kept.changed), (0, 0));
     }
     assert_eq!(
@@ -369,15 +273,11 @@ async fn inactive_live_rows_do_not_make_a_planned_read_look_lost() {
     assert!(!historical.ever_work_phone(&db, &dsp, P3).unwrap());
 
     // A driver seen only on an earlier route assignment is still someone in this live day.
-    day.route_summaries["rmsRouteSummaries"]
-        .as_array_mut()
-        .unwrap()
-        .pop();
-    day.route_summaries["transporters"]
-        .as_array_mut()
-        .unwrap()
-        .pop();
-    keep_live(&state, &dsp, day.read(3)).await.unwrap();
+    for list in ["rmsRouteSummaries", "transporters"] {
+        let assigned = &mut day.lists.route_summaries[list];
+        assigned.as_array_mut().unwrap().pop();
+    }
+    keep_live(&state, &dsp, day.lists(3)).await.unwrap();
     let people = dispatch_routes::FEATURE
         .people
         .iter()
@@ -402,7 +302,7 @@ async fn inactive_live_rows_do_not_make_a_planned_read_look_lost() {
     // Starting again without a current publication uses the existing full live reset.
     live.exec("UPDATE route_publications SET active=0 WHERE active=1", [])
         .unwrap();
-    keep_live(&state, &dsp, day.read(4)).await.unwrap();
+    keep_live(&state, &dsp, day.lists(4)).await.unwrap();
     assert_eq!(
         live.count("SELECT count(*) FROM route_publications", [])
             .unwrap(),
@@ -417,7 +317,7 @@ async fn inactive_live_rows_do_not_make_a_planned_read_look_lost() {
 async fn ambiguous_live_publications_are_refused_before_a_read_is_written() {
     let (_root, db, dsp, state) = ready();
     let day = Day::new(&today(&db, &dsp).to_string());
-    keep_live(&state, &dsp, day.read(0)).await.unwrap();
+    keep_live(&state, &dsp, day.lists(0)).await.unwrap();
     let live = db.routes_live_db(&dsp).unwrap();
     inactive_live_read(&live);
     live.exec(
@@ -427,79 +327,76 @@ async fn ambiguous_live_publications_are_refused_before_a_read_is_written() {
     )
     .unwrap();
     let before = held(&live);
-    let refused = keep_live(&state, &dsp, day.read(1)).await.unwrap_err();
+    let refused = keep_live(&state, &dsp, day.lists(1)).await.unwrap_err();
     assert_eq!(refused.code, "routes_capture_invalid");
     assert_eq!(held(&live), before);
 }
 
 #[tokio::test]
-async fn a_live_day_kept_in_place_reads_as_each_read_collected_whole() {
+async fn a_live_day_kept_in_place_holds_what_its_last_read_alone_gives() {
     let (_root, db, dsp, state) = ready();
-    let today = today(&db, &dsp);
-    let mut day = Day::new(&today.to_string());
-    let listed = day.summaries["itinerarySummaries"].clone();
+    let mut day = Day::new(&today(&db, &dsp).to_string());
+    let listed = day.lists.summaries["itinerarySummaries"].clone();
+    let live = db.routes_live_db(&dsp).unwrap();
+    // Another DSP's, emptied before each read, holds that read alone.
+    let (_other_root, other_db, other, other_state) = ready();
+    let alone = other_db.routes_live_db(&other).unwrap();
+    let mut reads = Vec::new();
 
     // Routes planned and drivers assigned, nobody dispatched yet: whole, its drivers named.
-    day.summaries["itinerarySummaries"] = json!([]);
-    let planned = keep_and_collect(&state, &db, &dsp, day.read(0)).await;
-    assert_eq!(planned.listed, 0);
-    assert_eq!(differences(&db, &dsp), Vec::<String>::new(), "planned");
-    let live = db.routes_live_db(&dsp).unwrap();
-    assert_eq!(live.count("SELECT count(*) FROM drivers", []).unwrap(), 2);
-
+    day.lists.summaries["itinerarySummaries"] = json!([]);
+    reads.push(("planned", 0, day.lists(0)));
     // Dispatched: each on a phone of their own.
-    day.summaries["itinerarySummaries"] = listed.clone();
-    let dispatched = keep_and_collect(&state, &db, &dsp, day.read(1)).await;
-    assert_eq!(dispatched.listed, 2);
-    assert_eq!(differences(&db, &dsp), Vec::<String>::new(), "dispatched");
-
-    // One itinerary gone from the list; a task gone and another changed, an unknown stop gone.
-    day.summaries["itinerarySummaries"] = json!([listed[0]]);
-    let first = day.detail("itinerary-1");
-    first["stops"][1]["tasks"].as_array_mut().unwrap().pop();
-    first["stops"][1]["tasks"][0]["taskState"] = json!("UNDELIVERABLE");
-    first["unknownStops"] = json!([]);
-    let narrowed = keep_and_collect(&state, &db, &dsp, day.read(2)).await;
-    assert_eq!(narrowed.listed, 1);
-    assert_eq!(differences(&db, &dsp), Vec::<String>::new(), "narrowed");
-
-    // Both back, the first without its breaks or its first stop; the second route off the list,
-    // an address moved, the first driver's record on another phone.
-    day.summaries["itinerarySummaries"] = listed.clone();
-    day.summaries["itinerarySummaries"][0]["breaks"] = json!([]);
-    day.detail("itinerary-1")["stops"]
-        .as_array_mut()
-        .unwrap()
-        .remove(0);
-    (day.route_summaries["rmsRouteSummaries"]
-        .as_array_mut()
-        .unwrap())
-    .pop();
-    for detail in day.details.values_mut() {
-        detail["addresses"][0]["address1"] = json!("9 Moved St");
-    }
+    day.lists.summaries["itinerarySummaries"] = listed.clone();
+    reads.push(("dispatched", 2, day.lists(1)));
+    // One itinerary gone from the list, and the other further along.
+    day.lists.summaries["itinerarySummaries"] = json!([listed[0]]);
+    let first = &mut day.lists.summaries["itinerarySummaries"][0];
+    first["stopProgress"] = json!({"completed":1,"total":3});
+    first["packageSummary"] = json!({"DELIVERED":1,"REMAINING":4,"UNDELIVERABLE":0});
+    first["totalPackages"] = json!(5);
+    first["breaks"][0]["state"] = json!("ON");
+    reads.push(("narrowed", 1, day.lists(2)));
+    // Both back, the first without its breaks, on another phone; the second's route off the list.
+    day.lists.summaries["itinerarySummaries"] = listed;
+    let first = &mut day.lists.summaries["itinerarySummaries"][0];
+    first["breaks"] = json!([]);
+    first["plannedBreaks"] = json!([]);
+    let routes = &mut day.lists.route_summaries["rmsRouteSummaries"];
+    routes.as_array_mut().unwrap().pop();
     day.phone(0, P3);
-    keep_and_collect(&state, &db, &dsp, day.read(3)).await;
-    assert_eq!(differences(&db, &dsp), Vec::<String>::new(), "changed");
+    reads.push(("changed", 2, day.lists(3)));
 
-    // Read again unchanged, nothing is written: each driver's latest phone of the day, live and as
-    // collected, and none of another day.
-    let again = keep_and_collect(&state, &db, &dsp, day.read(4)).await;
+    for (what, itineraries, read) in reads {
+        let kept = keep_live(&state, &dsp, read.clone()).await.unwrap();
+        assert_eq!(kept.listed, itineraries, "{what}");
+        clear_live(&other_state, &other).await.unwrap();
+        keep_live(&other_state, &other, read).await.unwrap();
+        let (mut kept, mut alone) = (held(&live), held(&alone));
+        // A driver off the list keeps what a read before sent of them.
+        kept.remove("drivers");
+        alone.remove("drivers");
+        assert_eq!(kept, alone, "{what}");
+    }
+    assert_eq!(held(&live), held(&alone), "both drivers listed again");
+
+    // Read again unchanged, nothing is written.
+    let before = held(&live);
+    let again = keep_live(&state, &dsp, day.lists(4)).await.unwrap();
     assert_eq!((again.listed, again.changed), (2, 0));
-    assert_eq!(differences(&db, &dsp), Vec::<String>::new(), "unchanged");
+    assert_eq!(held(&live)["itineraries"], before["itineraries"]);
+    // Each driver's latest phone is the one its last read shows.
     let phones = DayPhones::Read(vec![latest("driver-1", P3), latest("driver-2", P2)]);
     assert_eq!(live_phones(&db, &dsp), phones);
-    assert_eq!(saved_phones(&db, &dsp, &today.to_string()), phones);
-    let yesterday = (today - 1.days()).to_string();
-    assert_eq!(saved_phones(&db, &dsp, &yesterday), DayPhones::Uncollected);
 }
 
 #[tokio::test]
 async fn a_day_stored_with_every_task_row_reads_as_one_stored_without() {
     let (_root, db, dsp, state) = ready();
     let today = today(&db, &dsp).to_string();
-    keep_and_collect(&state, &db, &dsp, Day::new(&today).read(0)).await;
-    let read = || {
+    let read = Day::new(&today).read(0);
+    collect(&state, &db, &dsp, read.clone()).await.unwrap();
+    let views = || {
         (
             db.route_itinerary(&dsp, &today, "itinerary-1").unwrap(),
             db.route_itinerary(&dsp, &today, "itinerary-2").unwrap(),
@@ -508,45 +405,54 @@ async fn a_day_stored_with_every_task_row_reads_as_one_stored_without() {
             db.route_package(&dsp, "TBA000000000009").unwrap(),
         )
     };
-    let without = read();
+    let without = views();
     assert_eq!(without.2.events.len(), 4);
 
-    // The day as a release before stored it: a row for every task, which live route data has
-    // of it, unmarked and naming no package.
-    let (live, saved) = (
-        db.routes_live_db(&dsp).unwrap(),
-        db.routes_db(&dsp).unwrap(),
-    );
+    // The day as a release before stored it: a row for every task, unmarked and naming no package.
+    let saved = db.routes_db(&dsp).unwrap();
     let publication = saved
         .one("SELECT id FROM route_publications WHERE active=1", [])
         .unwrap()
         .unwrap();
-    let mut whole = live.0.prepare("SELECT * FROM tasks").unwrap();
-    let columns: Vec<String> = whole.column_names().map(Into::into).collect();
-    let publication_at = columns.iter().position(|c| c == "publication_id");
-    let insert = format!(
-        "INSERT OR IGNORE INTO tasks ({}) VALUES ({})",
-        columns.join(","),
-        vec!["?"; columns.len()].join(",")
-    );
-    let mut tasks = whole.query([]).unwrap();
-    let mut added = 0;
-    while let Some(task) = tasks.next().unwrap() {
-        let mut task: Vec<SqlValue> = (0..columns.len())
-            .map(|column| task.get(column).unwrap())
-            .collect();
-        task[publication_at.unwrap()] = SqlValue::Text(s(&publication, "id").into());
-        added += saved
-            .0
-            .execute(&insert, rusqlite::params_from_iter(task))
-            .unwrap();
+    let mut tasks = Vec::new();
+    for itinerary in dispatch_routes::prepare(&read).unwrap() {
+        let itinerary = serde_json::to_value(itinerary).unwrap();
+        // One on the route has its row before one removed from it.
+        for (list, active) in [("tasks", 1), ("inactive", 0)] {
+            for task in itinerary[list].as_array().unwrap() {
+                let mut row = task.clone();
+                row["publication_id"] = publication["id"].clone();
+                row["day"] = json!(today);
+                row["itinerary_id"] = itinerary["id"].clone();
+                row["transporter_id"] = itinerary["transporterId"].clone();
+                row["task_id"] = task["id"].clone();
+                row["active"] = json!(active);
+                tasks.push(row);
+            }
+        }
     }
+    let columns: Vec<String> = saved
+        .all("SELECT name FROM pragma_table_info('tasks')", [])
+        .unwrap()
+        .iter()
+        .map(|column| s(column, "name").to_owned())
+        .collect();
+    let values: Vec<String> = columns
+        .iter()
+        .map(|column| format!("json_extract(value,'$.{column}')"))
+        .collect();
+    let insert = format!(
+        "INSERT OR IGNORE INTO tasks({}) SELECT {} FROM json_each(?)",
+        columns.join(","),
+        values.join(",")
+    );
+    let added = saved.exec(&insert, [json!(tasks).to_string()]).unwrap();
     assert_eq!(added, 7);
     saved.exec("DELETE FROM package_days", []).unwrap();
     saved
         .exec("UPDATE route_publications SET tasks_pruned=0", [])
         .unwrap();
-    assert_eq!(read(), without);
+    assert_eq!(views(), without);
 }
 
 #[tokio::test]
@@ -555,44 +461,39 @@ async fn a_read_that_isnt_whole_or_isnt_of_today_changes_nothing() {
     let today = today(&db, &dsp);
     let day = Day::new(&today.to_string());
     // Before the day's first itinerary, a list naming none is whole; one without its list of
-    // itineraries is not.
-    let mut planned = day.read(0);
-    planned.summaries["itinerarySummaries"] = json!([]);
-    planned.itineraries.clear();
-    keep_live(&state, &dsp, planned.clone()).await.unwrap();
-    let mut unlisted = day.read(1);
-    unlisted.summaries = json!({"transporters": planned.summaries["transporters"]});
-    unlisted.itineraries.clear();
-    let refused = keep_live(&state, &dsp, unlisted).await.unwrap_err();
-    assert_eq!(refused.code, "routes_capture_invalid");
-    keep_live(&state, &dsp, day.read(1)).await.unwrap();
+    // itineraries, or of routes, is not.
+    let named_none = |after| {
+        let mut read = day.lists(after);
+        read.summaries["itinerarySummaries"] = json!([]);
+        read
+    };
+    keep_live(&state, &dsp, named_none(0)).await.unwrap();
+    let mut unlisted = [day.lists(1), day.lists(1)];
+    let [itineraries, routes] = &mut unlisted;
+    itineraries.summaries["itinerarySummaries"] = json!(null);
+    routes.route_summaries["rmsRouteSummaries"] = json!(null);
+    for read in unlisted {
+        let refused = keep_live(&state, &dsp, read).await.unwrap_err();
+        assert_eq!(refused.code, "routes_capture_invalid");
+    }
+    keep_live(&state, &dsp, day.lists(1)).await.unwrap();
     let live = db.routes_live_db(&dsp).unwrap();
     let before = held(&live);
 
-    let mut missing = day.read(2);
-    missing.itineraries.pop();
-    let mut lost = day.read(2);
-    lost.summaries["itinerarySummaries"] = json!([]);
-    lost.itineraries.clear();
-    let yesterday = Day::new(&(today - 1.days()).to_string()).read(2);
-    let mut finished = day.read(2);
-    finished.mode = Mode::Final;
+    let yesterday = Day::new(&(today - 1.days()).to_string()).lists(2);
+    let mut elsewhere = day.lists(2);
+    elsewhere.scope.station = "TST2".into();
     // East of the DSP's UTC, where its day has always begun, so only the scope refuses it.
-    let mut zoned = day.read(2);
+    let mut zoned = day.lists(2);
     zoned.scope.timezone = "Asia/Tokyo".into();
     for (read, code, why) in [
         (
-            missing,
-            "routes_capture_invalid",
-            "an itinerary listed missing",
-        ),
-        (
-            lost,
+            named_none(2),
             "routes_capture_invalid",
             "a list naming none once dispatched",
         ),
         (yesterday, "routes_day_not_available", "another day"),
-        (finished, "routes_scope_mismatch", "a final read"),
+        (elsewhere, "routes_scope_mismatch", "another station"),
         (
             zoned,
             "routes_scope_mismatch",
@@ -609,17 +510,17 @@ async fn a_read_that_isnt_whole_or_isnt_of_today_changes_nothing() {
         .unwrap()
         .unwrap();
     common::change_connection(&db, &dsp, cortex::PROVIDER).unwrap();
-    let stale = dispatch_routes::keep_live(&state, &dsp, day.read(3), revision);
+    let stale = dispatch_routes::keep_live(&state, &dsp, day.lists(3), revision);
     assert_eq!(stale.await.unwrap_err().code, "connection_changed");
     assert_eq!(held(&live), before);
     // One collected no later than the read kept is no read of today since.
-    let earlier = keep_live(&state, &dsp, day.read(0)).await.unwrap();
+    let earlier = keep_live(&state, &dsp, day.lists(0)).await.unwrap();
     assert_eq!(earlier.changed, 0);
     assert_eq!(held(&live), before);
 
     let owner = common::a_user(&db);
     db.set_feature(&dsp, "routes", false, &owner).unwrap();
-    let refused = keep_live(&state, &dsp, day.read(3)).await.unwrap_err();
+    let refused = keep_live(&state, &dsp, day.lists(3)).await.unwrap_err();
     assert_eq!(refused.code, "routes_off");
     assert_eq!(
         clear_live(&state, &dsp).await.unwrap_err().code,
@@ -628,11 +529,22 @@ async fn a_read_that_isnt_whole_or_isnt_of_today_changes_nothing() {
     assert_eq!(held(&live), before);
 }
 
+/// Leaves `live` a route's own response, as a release before this one kept every route's.
+fn kept_before(live: &Db) {
+    live.exec(
+        "INSERT INTO route_raw(publication_id,name,encoding,raw_bytes,body) \
+         SELECT id,'itinerary:itinerary-1','gzip',1,zeroblob(65536) FROM route_publications",
+        [],
+    )
+    .unwrap();
+}
+
 #[tokio::test]
 async fn clearing_empties_live_route_data_and_gives_its_space_back() {
     let (_root, db, dsp, state) = ready();
     let day = Day::new(&today(&db, &dsp).to_string());
-    keep_live(&state, &dsp, day.read(1)).await.unwrap();
+    keep_live(&state, &dsp, day.lists(1)).await.unwrap();
+    kept_before(&db.routes_live_db(&dsp).unwrap());
     let pages = |db: &Store| {
         let live = db.routes_live_db(&dsp).unwrap();
         live.count("SELECT page_count FROM pragma_page_count()", [])
@@ -642,7 +554,7 @@ async fn clearing_empties_live_route_data_and_gives_its_space_back() {
     let full = pages(&db);
     clear_live(&state, &dsp).await.unwrap();
     let live = db.routes_live_db(&dsp).unwrap();
-    for table in shared_tables() {
+    for table in live_tables() {
         let held = live
             .count(&format!("SELECT count(*) FROM {table}"), [])
             .unwrap();
@@ -680,7 +592,8 @@ async fn a_stopped_day_is_collected_once_and_leaves_live_route_data_as_its_read_
             .all("SELECT job_id FROM route_publications WHERE active=1", [])
             .unwrap()
     };
-    keep_live(&state, &dsp, day.read(1)).await.unwrap();
+    keep_live(&state, &dsp, day.lists(1)).await.unwrap();
+    kept_before(&db.routes_live_db(&dsp).unwrap());
     // The day's collection by its schedule leaves live route data as it is.
     let scheduled = collect(&state, &db, &dsp, day.read(3)).await.unwrap();
     assert_eq!(live_day(&db, &dsp), Some(today.to_string()));
@@ -713,7 +626,7 @@ async fn a_stopped_day_is_collected_once_and_leaves_live_route_data_as_its_read_
     run(&state, &dsp, day.read(2)).await.unwrap();
     assert_eq!(reads(), [json!({"job_id": scheduled})]);
     assert_eq!(live_day(&db, &dsp), None);
-    assert!(held(&live).iter().all(Vec::is_empty));
+    assert!(held(&live).values().all(Vec::is_empty));
     drop(live);
     assert!(free() > 0);
     collect_live_day(&state, &dsp, today).await.unwrap();
@@ -727,7 +640,7 @@ async fn a_stop_cut_off_once_its_read_was_the_days_empties_live_route_data_as_it
     let (_root, db, dsp, state) = ready();
     let today = today(&db, &dsp);
     let mut day = Day::new(&today.to_string());
-    keep_live(&state, &dsp, day.read(0)).await.unwrap();
+    keep_live(&state, &dsp, day.lists(0)).await.unwrap();
     collect_live_day(&state, &dsp, today).await.unwrap();
     // Live route data's own commit fails, once historical route data has the day.
     let live = db.routes_live_db(&dsp).unwrap();
@@ -755,7 +668,7 @@ async fn a_stopped_day_is_collected_as_it_would_be_then_and_only_while_the_dsp_k
     let owner = common::a_user(&db);
     let today = today(&db, &dsp);
     let yesterday = today - 1.days();
-    keep_live(&state, &dsp, Day::new(&today.to_string()).read(0))
+    keep_live(&state, &dsp, Day::new(&today.to_string()).lists(0))
         .await
         .unwrap();
 
@@ -795,13 +708,13 @@ async fn a_read_naming_no_itinerary_is_refused_for_a_day_that_has_one() {
     let day = Day::new(&today.to_string());
     let lost = |after| {
         let mut read = day.read(after);
-        read.summaries["itinerarySummaries"] = json!([]);
+        read.lists.summaries["itinerarySummaries"] = json!([]);
         read.itineraries.clear();
         read
     };
     let own = DayPhones::Read(vec![latest("driver-1", P1), latest("driver-2", P2)]);
     // Live route data has some, which its stop's collection leaves there.
-    keep_live(&state, &dsp, day.read(0)).await.unwrap();
+    keep_live(&state, &dsp, day.lists(0)).await.unwrap();
     collect_live_day(&state, &dsp, today).await.unwrap();
     let refused = run(&state, &dsp, lost(1)).await.unwrap_err();
     assert_eq!(refused.code, "routes_capture_invalid");
@@ -823,14 +736,15 @@ async fn a_read_naming_no_itinerary_is_refused_for_a_day_that_has_one() {
 async fn driver_match_hears_of_each_driver_live_route_data_names_first() {
     let (_root, db, dsp, state) = ready();
     let mut day = Day::new(&today(&db, &dsp).to_string());
-    let listed = day.summaries["itinerarySummaries"].clone();
-    day.summaries["itinerarySummaries"] = json!([listed[0]]);
-    day.route_summaries["transporters"] = json!([day.route_summaries["transporters"][0]]);
-    keep_live(&state, &dsp, day.read(1)).await.unwrap();
+    let lists = &mut day.lists;
+    let listed = lists.summaries["itinerarySummaries"].clone();
+    lists.summaries["itinerarySummaries"] = json!([listed[0]]);
+    lists.route_summaries["transporters"] = json!([lists.route_summaries["transporters"][0]]);
+    keep_live(&state, &dsp, day.lists(1)).await.unwrap();
     assert_eq!(changed(&dsp), 1);
-    keep_live(&state, &dsp, day.read(2)).await.unwrap();
+    keep_live(&state, &dsp, day.lists(2)).await.unwrap();
     assert_eq!(changed(&dsp), 1);
-    day.summaries["itinerarySummaries"] = listed;
-    keep_live(&state, &dsp, day.read(3)).await.unwrap();
+    day.lists.summaries["itinerarySummaries"] = listed;
+    keep_live(&state, &dsp, day.lists(3)).await.unwrap();
     assert_eq!(changed(&dsp), 2);
 }

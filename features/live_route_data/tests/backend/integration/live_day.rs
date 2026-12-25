@@ -1,6 +1,6 @@
 //! A DSP's live route data through its days as the server reads it, on time the test moves, with
-//! Cortex in fixture mode: each read is the fixture's whole day, read in the DSP's browser, and
-//! never Amazon. Each day's first read empties live route data of the day before; reads are kept
+//! Cortex in fixture mode: each read is the fixture's lists of the day, read in the DSP's browser,
+//! and never Amazon. Each day's first read empties live route data of the day before; reads are kept
 //! on the DSP's grid through its window; its stop has the day collected into historical route data
 //! when the DSP chose so, which empties live route data, and leaves it as it was otherwise,
 //! and the day reads no more, though its stop moves later; a restart inside the window empties
@@ -161,7 +161,7 @@ impl Server {
         let when = Instant::now() + Duration::from_millis((minute - now) as u64);
         (local.strftime("%H:%M").to_string(), when)
     }
-    /// Keeps a whole read of today in live route data, as a reader before this one left it: its
+    /// Keeps a read of today in live route data, as a reader before this one left it: its
     /// routes `BEFORE`, collected two hours from now, so no read before then changes it.
     async fn kept_before(&self) {
         let dsp = self.dsp.clone();
@@ -173,13 +173,14 @@ impl Server {
             })
             .await
             .unwrap();
-        let mut read = cortex::routes::fixture(&request).unwrap();
-        for summary in read.summaries["itinerarySummaries"].as_array_mut().unwrap() {
+        let mut lists = cortex::routes::fixture(&request).unwrap().lists;
+        let listed = lists.summaries["itinerarySummaries"].as_array_mut();
+        for summary in listed.unwrap() {
             summary["progressStatus"] = json!(BEFORE);
         }
-        read.started_at += 2 * 60 * 60 * 1000;
-        read.finished_at = read.started_at;
-        dispatch_routes::keep_live(&self.state, &self.dsp, read, revision.unwrap())
+        lists.started_at += 2 * 60 * 60 * 1000;
+        lists.finished_at = lists.started_at;
+        dispatch_routes::keep_live(&self.state, &self.dsp, lists, revision.unwrap())
             .await
             .unwrap();
     }
@@ -320,8 +321,8 @@ async fn a_dsps_live_route_data_through_its_days() {
     until(open + MINUTE).await;
     assert_eq!(server.live().await.as_deref(), Some(READ));
     assert_eq!(server.live_day().await, Some(first_day.to_string()));
-    // Every read through the window is kept on the DSP's grid: each the fixture's whole day,
-    // read in the DSP's browser.
+    // Every read through the window is kept on the DSP's grid: each the fixture's lists of the
+    // day, read in the DSP's browser.
     until(close + 6 * MINUTE).await;
     let reads = server.records().await;
     assert_eq!(reads.len(), 6, "{reads:?}");

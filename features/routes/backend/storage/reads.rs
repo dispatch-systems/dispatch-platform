@@ -292,7 +292,7 @@ fn stored_tasks(db: &Db, publication_id: &str, itinerary_id: &str) -> Result<Vec
     let Some(captured) = capture.itineraries.first() else {
         return Ok(Vec::new());
     };
-    let shaped = Shaper::new(&capture).shape(captured)?;
+    let shaped = Shaper::new(&capture.lists.summaries).shape(captured)?;
     let mut seen = std::collections::HashSet::new();
     let mut tasks = Vec::with_capacity(shaped.tasks.len() + shaped.inactive.len());
     let rows = (shaped.tasks.iter().map(|task| (task, 1)))
@@ -307,7 +307,7 @@ fn stored_tasks(db: &Db, publication_id: &str, itinerary_id: &str) -> Result<Vec
         row["day"] = publication["day"].clone();
         row["publication_id"] = json!(publication_id);
         row["itinerary_id"] = json!(itinerary_id);
-        row["transporter_id"] = json!(shaped.transporter_id);
+        row["transporter_id"] = json!(shaped.rows.transporter_id);
         if let Some(address) = &task.address_id
             && let Some(kept) = db.one(
                 "SELECT address1,city,state,postal_code,latitude address_latitude,\

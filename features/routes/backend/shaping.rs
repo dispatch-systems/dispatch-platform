@@ -1,14 +1,14 @@
 //! Capture shaping, prepared itinerary models, JSON field conversions and bounded compression.
 use super::{
     rows::{
-        BreakRow, DayRow, StopRow, TaskRow, UnknownStopRow, break_rows, flatten, inactive_rows,
-        stop_rows, unknown_stop_rows,
+        BreakRow, DayRow, StopRow, TaskRow, UnknownStopRow, break_rows, departed, flatten,
+        inactive_rows, stop_rows, unknown_stop_rows,
     },
     wire,
     work_phones::digits,
 };
 use dispatch_core::{Error, Result, ensure};
-use dispatch_cortex::routes::{Capture, ItineraryCapture, MAX_BODY};
+use dispatch_cortex::routes::{Capture, ItineraryCapture, Lists, MAX_BODY};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::io::Write;
@@ -21,10 +21,10 @@ pub(super) struct PreparedResponse {
 }
 /// A day's two lists, compressed as they are stored. One larger than a read inflates
 /// (`gunzip`) is refused here: a day's itineraries are read through both.
-pub(super) fn prepare_lists(capture: &Capture) -> Result<Vec<PreparedResponse>> {
+pub(super) fn prepare_lists(lists: &Lists) -> Result<Vec<PreparedResponse>> {
     [
-        ("summaries", &capture.summaries),
-        ("route_summaries", &capture.route_summaries),
+        ("summaries", &lists.summaries),
+        ("route_summaries", &lists.route_summaries),
     ]
     .into_iter()
     .map(|(name, list)| {
@@ -39,22 +39,31 @@ pub(super) fn prepare_lists(capture: &Capture) -> Result<Vec<PreparedResponse>> 
     .collect()
 }
 
-/// One itinerary's rows, shaped and compressed ahead of its insert.
+/// One itinerary's own rows, and its driver's record: what the day's list gives of it alone,
+/// which is all live route data keeps, or with its response.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PreparedItinerary {
+pub struct ItineraryRows {
     pub(super) id: String,
     pub(super) transporter_id: String,
     pub(super) columns: Vec<(String, Value)>,
+    pub(super) breaks: Vec<BreakRow>,
+    pub(super) day: DayRow,
+    pub(super) person: Value,
+}
+/// One itinerary of a day to store, shaped and compressed ahead of its insert: its own rows, and
+/// what only its response has.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreparedItinerary {
+    #[serde(flatten)]
+    pub(super) rows: ItineraryRows,
     pub(super) stops: Vec<StopRow>,
     pub(super) tasks: Vec<TaskRow>,
     /// Tasks Amazon removed from the route, kept for the record.
     pub(super) inactive: Vec<TaskRow>,
-    pub(super) breaks: Vec<BreakRow>,
     pub(super) unknown_stops: Vec<UnknownStopRow>,
-    pub(super) day: DayRow,
     pub(super) addresses: Vec<Value>,
-    pub(super) person: Value,
     pub(super) raw_bytes: usize,
     /// The detail gzip-compressed.
     #[serde(skip)]
@@ -119,18 +128,6 @@ pub fn gunzip(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// What shaping takes from an itinerary's response, however it was read: its detail's
-/// route-level fields, the rows of its stops and tasks, and the drivers and addresses it
-/// names.
-struct Read<'a> {
-    detail: &'a Value,
-    transporters: &'a Value,
-    addresses: &'a Value,
-    stops: Vec<StopRow>,
-    tasks: Vec<TaskRow>,
-    day: DayRow,
-    inactive: Vec<TaskRow>,
-}
 /// What shaping an itinerary needs from the day's list: each itinerary's summary and
 /// the drivers it names.
 pub struct Shaper {
@@ -138,15 +135,15 @@ pub struct Shaper {
     people: Vec<Value>,
 }
 impl Shaper {
-    pub fn new(capture: &Capture) -> Self {
+    pub fn new(summaries: &Value) -> Self {
         Self {
-            summaries: capture.summaries["itinerarySummaries"]
+            summaries: summaries["itinerarySummaries"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .filter_map(|v| Some((v["itineraryId"].as_str()?.to_owned(), v.clone())))
                 .collect(),
-            people: capture.summaries["transporters"]
+            people: summaries["transporters"]
                 .as_array()
                 .cloned()
                 .unwrap_or_default(),
@@ -173,39 +170,38 @@ impl Shaper {
         );
         let inactive = inactive_rows(read.inactive.0.iter());
         drop((read.stops, read.inactive));
-        let read = Read {
-            detail: &detail,
-            transporters: &response.transporters,
-            addresses: &response.addresses,
+        let (id, driver) = (&captured.id, &captured.transporter_id);
+        Ok(PreparedItinerary {
+            rows: self.rows(id, driver, &detail, &response.transporters, day),
             stops,
             tasks,
-            day,
             inactive,
-        };
-        self.shape_read(
-            &captured.id,
-            &captured.transporter_id,
-            read,
-            captured.detail.bytes(),
-            captured.detail.gzip().to_vec(),
-        )
+            unknown_stops: unknown_stop_rows(&detail),
+            addresses: response.addresses.as_array().cloned().unwrap_or_default(),
+            raw_bytes: captured.detail.bytes(),
+            raw: captured.detail.gzip().to_vec(),
+        })
     }
-    /// One itinerary's rows from what was read of its response, with `raw`, the response
-    /// compressed, kept beside them.
-    fn shape_read(
+    /// One itinerary's own rows as the day's list alone gives them.
+    pub(super) fn listed(&self, id: &str, transporter_id: &str) -> ItineraryRows {
+        let day = DayRow::listed(self.summary(id));
+        self.rows(id, transporter_id, &Value::Null, &Value::Null, day)
+    }
+    /// One itinerary's own rows from its summary on the day's list, its response's `detail` and
+    /// the drivers that names, null when only the list was read, and `day`, what either counted.
+    fn rows(
         &self,
         id: &str,
         transporter_id: &str,
-        read: Read,
-        raw_bytes: usize,
-        raw: Vec<u8>,
-    ) -> Result<PreparedItinerary> {
-        let detail = read.detail;
-        let summary = self.summaries.get(id).cloned().unwrap_or(Value::Null);
+        detail: &Value,
+        transporters: &Value,
+        day: DayRow,
+    ) -> ItineraryRows {
+        let summary = self.summary(id);
         let person = self
             .people
             .iter()
-            .chain(read.transporters.as_array().into_iter().flatten())
+            .chain(transporters.as_array().into_iter().flatten())
             .find(|t| t["transporterId"] == json!(transporter_id))
             .cloned()
             .unwrap_or(Value::Null);
@@ -213,22 +209,18 @@ impl Shaper {
             (Some(first), Some(last)) => format!("{first} {last}"),
             _ => text(&detail["transporterName"]).unwrap_or_else(|| transporter_id.to_owned()),
         };
-        let flat = flatten(&summary, detail, transporter_id, &driver_name);
-        let work_phone = self.work_phone(transporter_id, read.transporters);
-        Ok(PreparedItinerary {
+        let flat = flatten(summary, detail, transporter_id, &driver_name);
+        let work_phone = self.work_phone(transporter_id, transporters);
+        ItineraryRows {
             id: id.to_owned(),
             transporter_id: transporter_id.to_owned(),
             columns: (flat.into_iter())
                 .chain([("work_phone", opt(work_phone))])
                 .map(|(c, v)| (c.to_owned(), v))
                 .collect(),
-            stops: read.stops,
-            tasks: read.tasks,
-            inactive: read.inactive,
-            breaks: break_rows(&summary, detail),
-            unknown_stops: unknown_stop_rows(detail),
+            breaks: break_rows(summary, detail),
             day: DayRow {
-                departed_at: stamp(&detail["transporterTimeAttributes"]["actualDepartureTime"])
+                departed_at: departed(summary, detail)
                     .or_else(|| stamp(&summary["itineraryStartTime"]))
                     .or_else(|| stamp(&detail["itineraryStartTime"])),
                 session_end_at: stamp(&summary["sessionEndTime"])
@@ -237,13 +229,14 @@ impl Shaper {
                 breaks_secs: integer(&summary["totalBreaksDurationSecs"]),
                 overtime_secs: integer(&summary["overtimeDurationSecs"])
                     .or_else(|| integer(&detail["overtimeDurationSecs"])),
-                ..read.day
+                ..day
             },
-            addresses: read.addresses.as_array().cloned().unwrap_or_default(),
             person,
-            raw_bytes,
-            raw,
-        })
+        }
+    }
+    /// An itinerary's summary on the day's list, null when it lists none.
+    fn summary(&self, id: &str) -> &Value {
+        self.summaries.get(id).unwrap_or(&Value::Null)
     }
     /// The work phone `driver`'s records show with their itinerary, by its last ten digits: the
     /// day's list's record of them, else `own`'s, the drivers the itinerary's response names; none
@@ -263,7 +256,7 @@ impl Shaper {
 pub fn prepare(capture: &Capture) -> Result<Vec<PreparedItinerary>> {
     // Reject the aggregate before parsing any itinerary into a larger JSON tree.
     capture.validate_response_budget()?;
-    let shaper = Shaper::new(capture);
+    let shaper = Shaper::new(&capture.lists.summaries);
     capture
         .itineraries
         .iter()

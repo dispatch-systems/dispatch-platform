@@ -167,7 +167,7 @@ async fn throttling_and_cancelling_its_cooldown_keep_the_reader_until_its_connec
     let mut held = Held {
         native: Some(Handed {
             native,
-            scope: routes::fixture(&request).unwrap().scope,
+            scope: routes::fixture(&request).unwrap().lists.scope,
             revision: 7,
         }),
         ..Held::default()
@@ -203,7 +203,7 @@ async fn throttling_and_cancelling_its_cooldown_keep_the_reader_until_its_connec
 async fn a_first_read_keeps_a_long_cooldown_and_releases_subsequent_turns_without_waiting() {
     let (native, server) = native(vec![response(429, Some(3600), "")]).await;
     let request = request();
-    let scope = routes::fixture(&request).unwrap().scope;
+    let scope = routes::fixture(&request).unwrap().lists.scope;
     let mut held = Held::default();
     held.ladder.browser_reads = 3;
     let first = held
@@ -235,7 +235,7 @@ async fn cancelling_a_first_native_read_retains_its_cooldown_before_the_browser_
     let (native, server) =
         native(vec![response(200, None, page), response(429, Some(20), "")]).await;
     let request = request();
-    let scope = routes::fixture(&request).unwrap().scope;
+    let scope = routes::fixture(&request).unwrap().lists.scope;
     let mut held = Held::default();
     held.ladder.browser_reads = 3;
     let mut reading = Box::pin(held.read_fresh(native, scope, 7, &request, &authorized));
@@ -289,7 +289,7 @@ async fn changing_connection_or_route_scope_during_a_cooldown_stops_its_retry() 
             .unwrap()
             .unwrap();
         let request = dispatch_routes::live_request(&store, &dsp).unwrap();
-        let scope = routes::fixture(&request).unwrap().scope;
+        let scope = routes::fixture(&request).unwrap().lists.scope;
         let check = authorize(&state, &dsp, &request, revision);
         let page = r#"<title>DSP Console</title>{"hmacSession":{"sessionKey":"fixture-key","sessionId":"fixture-session"}}"#;
         let (native, server) =
@@ -354,7 +354,7 @@ async fn a_connection_left_to_its_owner_is_not_read_with_the_session_a_reader_ho
     let mut held = Held {
         native: Some(Handed {
             native,
-            scope: routes::fixture(&request).unwrap().scope,
+            scope: routes::fixture(&request).unwrap().lists.scope,
             revision,
         }),
         ..Held::default()

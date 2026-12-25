@@ -1,15 +1,13 @@
-//! What a routes collection reads from Cortex: a day's route list, the newer routes
-//! page's list and every itinerary, each kept as Amazon sent it.
+//! What is read of a day's routes on Cortex, each kept as Amazon sent it: its two lists, the
+//! itineraries page's and the newer routes page's, which a live read keeps alone, and every
+//! itinerary they name, which a collection keeps with them.
 use crate::discovery::{CollectionRequest, Discovery, Scope};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dispatch_core::{Error, Result, db::now, ensure, text_enum};
 use flate2::{read::GzDecoder, write::GzEncoder};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    io::{Read, Write},
-    sync::Arc,
-};
+use std::io::{Read, Write};
 
 pub const JOB_KIND: &str = "cortex.routes.collect";
 /// Itineraries a day may list, well above any station seen.
@@ -129,8 +127,7 @@ pub struct ItineraryCapture {
 /// keeper compressed (`Capture::carried`), and it reads from either.
 #[derive(Clone, Debug)]
 pub struct Detail {
-    /// Shared, so a reader that keeps a settled route's for its next read copies nothing.
-    gzip: Arc<[u8]>,
+    gzip: Vec<u8>,
     /// How long its text is.
     bytes: usize,
 }
@@ -140,16 +137,13 @@ impl Detail {
         let mut encoder = GzEncoder::new(Vec::new(), flate2::Compression::default());
         encoder.write_all(text.as_bytes())?;
         Ok(Self {
-            gzip: encoder.finish()?.into(),
+            gzip: encoder.finish()?,
             bytes: text.len(),
         })
     }
     /// A response already compressed, whose text is `bytes` long.
     pub fn of_gzip(gzip: Vec<u8>, bytes: usize) -> Self {
-        Self {
-            gzip: gzip.into(),
-            bytes,
-        }
+        Self { gzip, bytes }
     }
     /// How long its text is.
     pub fn bytes(&self) -> usize {
@@ -206,22 +200,77 @@ struct Carried {
     gzip: String,
     bytes: usize,
 }
-/// A day's routes as collected, before they are stored: the two lists and every
-/// itinerary, each as Amazon sent it.
+/// A day's two lists: the itineraries page's, which names every itinerary with its driver and
+/// how far along it is, and the newer routes page's.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Lists {
+    pub scope: Scope,
+    /// When the read they came in began, and ended.
+    pub started_at: i64,
+    pub finished_at: i64,
+    pub summaries: Value,
+    pub route_summaries: Value,
+}
+impl Lists {
+    /// `scope`'s, as a read that began at `started_at` has them now.
+    pub(super) fn of(
+        scope: &Scope,
+        started_at: i64,
+        summaries: Value,
+        route_summaries: Value,
+    ) -> Self {
+        Self {
+            scope: scope.clone(),
+            started_at,
+            finished_at: now().max(started_at),
+            summaries,
+            route_summaries,
+        }
+    }
+    /// That they are the lists of the day `request` names, each of them one.
+    pub fn validate(&self, request: &Request) -> Result<()> {
+        request.validate()?;
+        self.scope.validate()?;
+        ensure(
+            self.scope.date == request.date && self.scope.station == request.station,
+            "routes_scope_mismatch",
+            502,
+        )?;
+        ensure(
+            self.started_at > 0
+                && self.finished_at >= self.started_at
+                && self.summaries["itinerarySummaries"].is_array()
+                && self.route_summaries["rmsRouteSummaries"].is_array(),
+            "routes_capture_invalid",
+            502,
+        )?;
+        itineraries_listed(&self.summaries, &self.scope).map(|_| ())
+    }
+}
+/// A day's routes as collected, before they are stored: its lists, and every itinerary they
+/// name for the scope.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Capture {
     pub version: u32,
     pub collection: Collection,
     pub mode: Mode,
-    pub scope: Scope,
-    pub started_at: i64,
-    pub finished_at: i64,
-    pub summaries: Value,
-    pub route_summaries: Value,
+    pub lists: Lists,
     pub itineraries: Vec<ItineraryCapture>,
 }
 impl Capture {
+    /// The day of `lists`, whose read ends now, with the last of its `itineraries`.
+    pub(super) fn of(mode: Mode, mut lists: Lists, itineraries: Vec<ItineraryCapture>) -> Self {
+        lists.finished_at = now().max(lists.finished_at);
+        Self {
+            version: 1,
+            collection: Collection::Routes,
+            mode,
+            lists,
+            itineraries,
+        }
+    }
     /// The capture as a job carries it to its keeper, within this process: as it serializes,
     /// but with each itinerary's response compressed as it is held, never inflated to its text
     /// only to be compressed again where it's read.
@@ -305,11 +354,33 @@ pub fn listed(summaries: &Value, scope: &Scope) -> Vec<(String, String)> {
         })
         .collect()
 }
+/// The itineraries `listed` finds, each with an identifier a request can be made for, and no
+/// more of them than a day may have: every read asks by these.
+pub(super) fn itineraries_listed(
+    summaries: &Value,
+    scope: &Scope,
+) -> Result<Vec<(String, String)>> {
+    let listed = listed(summaries, scope);
+    ensure(
+        listed.len() <= MAX_ITINERARIES,
+        "routes_source_too_large",
+        502,
+    )?;
+    ensure(
+        listed
+            .iter()
+            .all(|(id, transporter)| token(id, 128) && token(transporter, 64)),
+        "routes_scope_mismatch",
+        502,
+    )?;
+    Ok(listed)
+}
 impl Capture {
     /// The total uncompressed provider data this capture holds.
     pub fn validate_response_budget(&self) -> Result<()> {
-        let mut total = add_capture_bytes(0, serde_json::to_vec(&self.summaries)?.len())?;
-        total = add_capture_bytes(total, serde_json::to_vec(&self.route_summaries)?.len())?;
+        let lists = &self.lists;
+        let mut total = add_capture_bytes(0, serde_json::to_vec(&lists.summaries)?.len())?;
+        total = add_capture_bytes(total, serde_json::to_vec(&lists.route_summaries)?.len())?;
         for itinerary in &self.itineraries {
             total = add_capture_bytes(total, itinerary.detail.bytes())?;
         }
@@ -323,40 +394,22 @@ impl Capture {
             .await
             .map_err(|_| Error::new("routes_capture_invalid", 502))?
     }
+    /// That it is the day `request` names, read as it asks, and whole: every itinerary its lists
+    /// name, each its driver's.
     pub fn validate(&self, request: &Request) -> Result<()> {
-        request.validate()?;
         ensure(self.version == 1, "routes_capture_invalid", 502)?;
-        self.scope.validate()?;
-        ensure(
-            self.scope.date == request.date
-                && self.scope.station == request.station
-                && self.mode == request.mode,
-            "routes_scope_mismatch",
-            502,
-        )?;
-        ensure(
-            self.started_at > 0 && self.finished_at >= self.started_at,
-            "routes_capture_invalid",
-            502,
-        )?;
+        self.lists.validate(request)?;
+        ensure(self.mode == request.mode, "routes_scope_mismatch", 502)?;
         self.validate_response_budget()?;
-        let listed = listed(&self.summaries, &self.scope);
+        let listed = itineraries_listed(&self.lists.summaries, &self.lists.scope)?;
         ensure(
-            listed.len() <= MAX_ITINERARIES && self.itineraries.len() == listed.len(),
-            "routes_capture_invalid",
-            502,
-        )?;
-        ensure(
-            self.route_summaries["rmsRouteSummaries"].is_array(),
+            self.itineraries.len() == listed.len(),
             "routes_capture_invalid",
             502,
         )?;
         for (captured, (id, transporter)) in self.itineraries.iter().zip(&listed) {
             ensure(
-                token(&captured.id, 128)
-                    && token(&captured.transporter_id, 64)
-                    && captured.id == *id
-                    && captured.transporter_id == *transporter,
+                captured.id == *id && captured.transporter_id == *transporter,
                 "routes_scope_mismatch",
                 502,
             )?;
@@ -405,9 +458,7 @@ pub(super) fn fixture_scope(request: &Request) -> Scope {
 /// Fixture mode's day for `request`, read in `scope`.
 pub(super) fn fixture_in(request: &Request, scope: &Scope) -> Result<Capture> {
     request.validate()?;
-    request.scope_request().validate_scope(scope)?;
     let started_at = now();
-    let scope = scope.clone();
     let day = dispatch_core::foundation::clock::date(&request.date)?;
     let midnight = dispatch_core::foundation::clock::utc(day.at(8, 0, 0, 0));
     let hour = 3_600_000;
@@ -423,11 +474,12 @@ pub(super) fn fixture_in(request: &Request, scope: &Scope) -> Result<Capture> {
                 "companyId":scope.provider,"routeCode":route,"routeCodes":[route],"vinNumber":"1FTFIXTURE00000",
                 "executionStatus":"COMPLETE","progressStatus":"ON_TIME","serviceTypeName":"Standard Parcel",
                 "plannedDepartureTime":midnight,"itineraryStartTime":midnight + 10 * 60_000,
+                "transporterTimeAttributes":{"actualDepartureTime":midnight + 15 * 60_000,"plannedDepartureTime":midnight},
                 "waveStartTime":midnight - 20 * 60_000,"sessionEndTime":midnight + 8 * hour,
-                "projectedCompletionTime":midnight + 8 * hour,"lastStopExecutionTime":midnight + 7 * hour,
+                "projectedCompletionTime":midnight + 8 * hour,"lastStopExecutionTime":midnight + 3 * hour,
                 "lastDriverEventTime":midnight + 7 * hour,
-                "blockDurationInMinutes":600,"totalLocations":2,"completedLocations":2,"totalPackages":3,
-                "packageSummary":{"DELIVERED":3 - i as i64,"REMAINING":0,"UNDELIVERABLE":i as i64},
+                "blockDurationInMinutes":600,"totalLocations":2,"completedLocations":2,"totalPackages":2,
+                "packageSummary":{"DELIVERED":2 - i as i64,"REMAINING":0,"UNDELIVERABLE":i as i64},
                 "stopsImpacted":0,"packagesImpacted":i as i64,"totalBreaksDurationSecs":1800,"overtimeDurationSecs":0,
                 "stopCompletionRate":1.0,"stopProgress":{"completed":2,"total":2},
                 "breaks":[{"breakId":"break-1","punchId":"punch-1","sequenceNumber":1,"state":"OFF","type":"MEAL",
@@ -444,13 +496,13 @@ pub(super) fn fixture_in(request: &Request, scope: &Scope) -> Result<Capture> {
         })
         .collect();
     let companies = json!([{"companyId":scope.provider,"companyName":"Fixture Logistics","companyShortCode":"FXTR","id":scope.provider}]);
-    let summaries_body = json!({"itinerarySummaries":summaries,"transporters":transporters,"companies":companies,
+    let summaries = json!({"itinerarySummaries":summaries,"transporters":transporters,"companies":companies,
         "transporterPackageSummaries":[],"workHourAnomalies":[],"backendTime":started_at});
     let route_summaries = json!({"rmsRouteSummaries":drivers.iter().enumerate().map(|(i, (transporter, _, _, route, _))| {
             json!({"routeId":format!("{}", 1000 + i),"rmsRouteId":format!("rms-{}", i + 1),"routeCode":route,
                 "serviceAreaId":scope.service_area_id,"companyId":scope.provider,"serviceTypeName":"Standard Parcel",
                 "routeStatus":"COMPLETE","progressStatus":"ON_TIME","plannedDepartureTime":midnight,
-                "routeCreationTime":midnight - 6 * hour,"routeDuration":28800,"totalStops":2,"totalTasks":3,
+                "routeCreationTime":midnight - 6 * hour,"routeDuration":28800,"totalStops":2,"totalTasks":2,
                 "unassignedStops":0,"unassignedPackages":0,"lateDeparting":false,"preDispatch":false,"sameDayRoute":false,
                 "transporters":[{"transporterId":transporter,"itineraryId":format!("itinerary-{}", i + 1)}]})
         }).collect::<Vec<_>>(),"transporters":transporters,"companies":companies,"transporterPackageSummaries":[],
@@ -519,17 +571,8 @@ pub(super) fn fixture_in(request: &Request, scope: &Scope) -> Result<Capture> {
             }
         })
         .collect();
-    let capture = Capture {
-        version: 1,
-        collection: Collection::Routes,
-        mode: request.mode,
-        scope,
-        started_at,
-        finished_at: now().max(started_at),
-        summaries: summaries_body,
-        route_summaries,
-        itineraries,
-    };
+    let lists = Lists::of(scope, started_at, summaries, route_summaries);
+    let capture = Capture::of(request.mode, lists, itineraries);
     capture.validate(request)?;
     Ok(capture)
 }
