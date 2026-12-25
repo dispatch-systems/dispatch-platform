@@ -17,10 +17,7 @@ use dispatch_core::{
             metrics::JobOutcome,
             types::ConnectionStatus,
         },
-        browser::{
-            attempt::Attempts,
-            http::{Cookie, FIXTURE, SignedIn},
-        },
+        browser::http::{Cookie, FIXTURE, SignedIn},
         jobs,
     },
     db::{self, Store},
@@ -31,7 +28,6 @@ use dispatch_paycom as paycom;
 use dispatch_timecard::TimecardStore;
 use serde_json::json;
 use std::{
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -243,16 +239,9 @@ fn save_session(db: &Store, dsp: &str, origin: &str) {
     };
     common::save_session(db, dsp, cortex::PROVIDER, &session).unwrap();
 }
-fn browsers(db: &Store, dsp: &str) -> PathBuf {
-    db.area(dsp, "state").unwrap().join("browsers")
-}
 fn session_saved(db: &Store, dsp: &str) -> bool {
-    browsers(db, dsp).join("cortex-session.enc").exists()
-}
-/// Whether a job or a live read may sign in to Cortex, nobody having asked for it.
-fn signs_in_by_itself(db: &Store, dsp: &str) -> bool {
-    let attempts = Attempts::beside(&browsers(db, dsp).join("cortex-browseros"), "cortex");
-    attempts.unwrap().check(false).is_ok()
+    let browsers = db.area(dsp, "state").unwrap().join("browsers");
+    browsers.join("cortex-session.enc").exists()
 }
 /// A Cortex the session is signed in to, which asks for a person at `address`: its origin, and
 /// how often it was asked there.
@@ -287,27 +276,32 @@ async fn a_job_asked_for_a_person_leaves_its_connection_to_the_owner() {
         let mut config = db.config.clone();
         config.fixture_url = Some(origin);
         let state = State::new(config).unwrap();
-        let vans = json!({"collection":"vans"});
-        db.insert_job(&dsp, None, "asked", cortex::vans::JOB_KIND, 1, &vans)
-            .unwrap();
-        let job = db.claim_job(WORKER, |_, _| true).unwrap().unwrap();
-        jobs::verify(state, job.clone(), WORKER.into()).await;
-        let ended = db.job_row(&job.id, None).unwrap();
-        let connection = db.connection_for(&dsp, cortex::PROVIDER).unwrap();
-        let why = Some("manual_verification_required");
-        assert_eq!(
-            (ended.status, ended.error.as_deref()),
-            (JobStatus::Failed, why),
-            "{address}"
-        );
-        assert_eq!(
-            (connection.status, connection.error.as_deref()),
-            (ConnectionStatus::Error, why),
-            "{address}"
-        );
-        assert!(!session_saved(&db, &dsp), "{address}");
-        assert!(!signs_in_by_itself(&db, &dsp), "{address}");
-        assert_eq!(asked.load(Ordering::SeqCst), 1, "{address}");
+        let run = async |key| {
+            let vans = json!({"collection":"vans"});
+            db.insert_job(&dsp, None, key, cortex::vans::JOB_KIND, 1, &vans)
+                .unwrap();
+            let job = db.claim_job(WORKER, |_, _| true).unwrap().unwrap();
+            jobs::run(state.clone(), job.clone(), WORKER.into()).await;
+            let ended = db.job_row(&job.id, None).unwrap();
+            let connection = db.connection_for(&dsp, cortex::PROVIDER).unwrap();
+            let why = Some("captcha_required");
+            assert_eq!(
+                (ended.status, ended.error.as_deref()),
+                (JobStatus::Failed, why),
+                "{key}, {address}"
+            );
+            assert_eq!(
+                (connection.status, connection.error.as_deref()),
+                (ConnectionStatus::Error, why),
+                "{key}, {address}"
+            );
+            assert!(!session_saved(&db, &dsp), "{key}, {address}");
+            assert_eq!(asked.load(Ordering::SeqCst), 1, "{key}, {address}");
+            connection.updated_at
+        };
+        let left = run("asked").await;
+        // The next asks Cortex nothing, and at no moment shows the connection signing in.
+        assert_eq!(run("next").await, left, "{address}");
     }
 }
 
@@ -326,5 +320,4 @@ async fn a_connection_signed_in_again_is_not_left_to_its_owner() {
         (ConnectionStatus::Ready, None)
     );
     assert!(session_saved(&db, &dsp));
-    assert!(signs_in_by_itself(&db, &dsp));
 }

@@ -1,6 +1,6 @@
 //! Who a provider operation acts for, and whether they still may.
 use super::Provider;
-use crate::{Result, State, accounts::Context, db::Store, ensure};
+use crate::{Code, Result, State, accounts::Context, db::Store, ensure};
 use std::sync::Arc;
 
 /// The durable authority behind a provider operation. Member requests, jobs and live
@@ -31,11 +31,13 @@ impl ProviderAuthority {
                 let current = db.guard(id, owner)?;
                 ensure(current.id == dsp, "job_cancelled", 409)?;
                 let job = db.job_row(id, Some(dsp))?;
-                ensure(job.provider() == provider, "connection_changed", 409)
+                ensure(job.provider() == provider, "connection_changed", 409)?;
+                unattended(db, dsp, provider)
             }
             Self::Reader { feature, .. } => {
                 db.ensure_dsp_active(dsp)?;
-                ensure(db.feature_enabled(dsp, feature)?, "feature_disabled", 409)
+                ensure(db.feature_enabled(dsp, feature)?, "feature_disabled", 409)?;
+                unattended(db, dsp, provider)
             }
         }
     }
@@ -60,4 +62,12 @@ impl ProviderAuthority {
             .read(move |db| authority.check(db, &dsp, provider))
             .await
     }
+}
+/// Refuses what no person is there for while the connection is left to its owner, whose own
+/// sign-in alone goes on (`Store::leave_to_owner`).
+fn unattended(db: &Store, dsp: &str, provider: Provider) -> Result<()> {
+    let left = db
+        .connection_lease(dsp, provider)?
+        .is_some_and(|lease| lease.left_to_owner);
+    ensure(!left, Code::CaptchaRequired.as_str(), 409)
 }

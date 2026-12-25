@@ -36,19 +36,3 @@ fn invalid_and_duplicate_state_is_rejected() -> Result<()> {
     }
     Ok(())
 }
-#[test]
-fn a_connection_left_to_its_owner_starts_only_as_they_sign_in() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    std::fs::set_permissions(
-        dir.path(),
-        std::os::unix::fs::PermissionsExt::from_mode(0o700),
-    )?;
-    let profile = dir.path().join("probe-browseros");
-    let attempts = || Attempts::beside(&profile, "probe");
-    attempts()?.leave_to_owner()?;
-    let refused = preflight(&profile, "probe", false).unwrap_err();
-    assert_eq!(refused.code, "manual_verification_required");
-    preflight(&profile, "probe", true)?;
-    attempts()?.succeeded()?;
-    preflight(&profile, "probe", false)
-}

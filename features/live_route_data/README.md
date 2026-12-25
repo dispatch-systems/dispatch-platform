@@ -45,8 +45,8 @@ through core's live readers (`core/collection/backend/readers/`), never as jobs.
   - Cortex briefly unavailable to the native reader fails the read with no browser, keeping the
     reader. The third such read in a row opens the browser anyway.
   - Cortex asking for a person (HTTP 428) ends the read with no browser, and leaves the connection
-    to its owner (`manual_verification_required`). Whether a read or a job met it, none follows
-    until they sign in, and the session the reader held goes.
+    to its owner (`captcha_required`). Whether a read or a job met it, none follows until they sign
+    in, and the session the reader held goes.
   - A reader fresh from a browser that fails its first read leaves the next reads to the browser:
     five reads open it, that one among them, before native is tried again.
   - It never opens a browser someone else has open for the DSP, such as a member's signing in or

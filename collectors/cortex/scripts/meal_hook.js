@@ -18,14 +18,21 @@
   // A response that arrived before its route was named, as on a freshly loaded page,
   // waits here until it is; it never leaves the page. Only the latest few are kept.
   const unclaimed = new Map();
-  // Cortex asks for a person: the collection ends, and leaves the account to its owner.
-  const captcha = fail('captcha_required', 'captcha');
-  // The list response the application received, with the address it asked, or `captcha`.
+  // The list response the application received, with the address it asked.
   let list = null;
+  // Once Cortex asks for a person, whatever else it answers, that is all the collection hears
+  // from this document: it ends, and leaves the account to its owner.
+  let person = false;
+  const met = (status) => {
+    if (status === 428) person = true;
+  };
+  const told =
+    (answer) =>
+    (...asked) =>
+      person ? fail('captcha_required', 'captcha') : answer(...asked);
   const read = (status, text, input) => {
     // A throttled request is asked again by the collection, once the account has cooled.
     if (status === 429) return { throttled: true };
-    if (status === 428) return captcha;
     // The application answers any other failed request itself; the collection loads the page.
     if (status !== 200) return { unanswered: true };
     try {
@@ -121,24 +128,23 @@
         wait(input, kept);
         return true;
       },
-      take(id) {
+      take: told((id) => {
         const result = results.get(id) ?? null;
         results.delete(id);
         return result;
-      },
+      }),
       // Every route read so far, by id, each taken once.
-      taken() {
+      taken: told(() => {
         const all = Object.fromEntries(results);
         results.clear();
         return all;
-      },
-      // `captcha` once Cortex answered the list with it, else null.
-      refused: () => (list === captcha ? captcha : null),
+      }),
       // The list's routes once the application has the list, else null.
-      list(input) {
-        if (location.origin !== input.origin || !list) return null;
-        return list === captcha ? captcha : candidates(input.scope);
-      },
+      list: told((input) =>
+        location.origin === input.origin && list ? candidates(input.scope) : null,
+      ),
+      // Null unless Cortex asked for a person.
+      refused: told(() => null),
     }),
   });
   const path = '/operations/execution/api/itineraries/';
@@ -159,6 +165,7 @@
   const listed = (url) => address(url)?.pathname === summaries;
   // What arrived for route `id`: read now when it is waited for, kept otherwise.
   const arrived = (id, status, text) => {
+    met(status);
     const input = waiting.get(id);
     if (input) {
       waiting.delete(id);
@@ -175,9 +182,10 @@
     const url = resource instanceof Request ? resource.url : String(resource);
     const id = itinerary(url);
     const response = await fetched.call(this, resource, init);
-    if (listed(url) && response.status === 200)
-      list = { address: url, text: await response.clone().text() };
-    if (listed(url) && response.status === 428) list = captcha;
+    if (listed(url)) {
+      met(response.status);
+      if (response.status === 200) list = { address: url, text: await response.clone().text() };
+    }
     if (!id) return response;
     if (response.status !== 200) {
       arrived(id, response.status, '');
@@ -199,8 +207,8 @@
     if (listed(url))
       this.addEventListener('readystatechange', () => {
         if (this.readyState !== 4) return;
+        met(status.call(this));
         if (status.call(this) === 200) list = { address: String(url), text: body(this) };
-        if (status.call(this) === 428) list = captcha;
       });
     if (id) {
       // Read once the response is complete, before the application sees any of it,

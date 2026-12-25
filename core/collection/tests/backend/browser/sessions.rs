@@ -5,7 +5,8 @@
 //! reading with a saved session waits for the next place when it needs a page, until it closes,
 //! and one that lost its authority as a page was needed starts no browser. A job its owner
 //! verified collects again beside no more than the server collects at once. A session that closed
-//! stays closed, whatever its driver answers then, and takes no browser's place again.
+//! stays closed, whatever its driver answers then, and takes no browser's place again. A connection
+//! left to its owner as a sign-in was under way stays theirs, however that ends.
 use super::{session::Status, *};
 use crate::{
     collection::{jobs::JOBS_AT_ONCE, metrics::SavedSession, readers::turn::Turn},
@@ -328,6 +329,33 @@ async fn a_verified_job_that_closes_as_it_resumes_holds_no_browsers_place() {
     session.close().await;
     drop(verified.await);
     assert_eq!(state.browsers.places(), state.config.browser_capacity);
+}
+
+#[tokio::test]
+async fn a_sign_in_under_way_lifts_nothing_from_a_connection_left_to_its_owner() {
+    testing::install(&[], &[]);
+    let (_root, store, dsp) = testing::bootstrapped();
+    let state = State::new(store.config.clone()).unwrap();
+    let session = registered(&state, &dsp, None, true);
+    testing::ready_connection(&store, &dsp, session.provider).unwrap();
+    // A live read is asked for a person meanwhile.
+    state.left_to_owner(&dsp, session.provider, 1).await;
+    let connection = || json!(store.connection_for(&dsp, session.provider).unwrap());
+    let left = connection();
+    assert_eq!(left["error"], "captcha_required");
+    // The sign-in ends well.
+    let job = ProviderAuthority::Reader {
+        reader: READER,
+        feature: "stand_in",
+    };
+    let ended = state.browser_result(&session, &Ok(Event::Ready), &job);
+    assert_eq!(ended.await.unwrap_err().code, "captcha_required");
+    assert_eq!(connection(), left);
+    // It never ends, and is swept away.
+    session.close().await;
+    state.expire_browsers().await;
+    assert_eq!(state.browsers.active(), 0);
+    assert_eq!(connection(), left);
 }
 
 /// A driver reading with a saved session whose collection needs a page.

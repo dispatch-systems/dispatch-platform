@@ -303,6 +303,44 @@ async fn a_connections_revision_moves_on_with_its_credentials_and_is_none_while_
     assert_eq!(revision().await.unwrap(), None);
 }
 
+/// A connection whose provider asked for a person is ready again once its owner signs in, in the
+/// browser still open for it or in one of their own.
+#[tokio::test]
+async fn a_connection_left_to_its_owner_is_ready_once_they_sign_in() {
+    use dispatch_cortex as cortex;
+    let server = Server::start().await;
+    let dsp = server.dsp("Northline Logistics").await;
+    let owner = server.member("owner@dispatch.test").await;
+    let credentials = json!({"username":"fixture@example.test","password":"fixture-password"});
+    let save = Call::post("/api/dsp/connections/cortex", credentials).who(&owner);
+    assert_eq!(server.send(save).await.status, 200);
+    let at = dsp.clone();
+    let revision = server
+        .state
+        .read(move |db| db.connection_revision(&at, cortex::PROVIDER))
+        .await
+        .unwrap()
+        .unwrap();
+    for open in [true, false] {
+        if !open {
+            let browsers = &server.state.browsers;
+            browsers.revoke_for(&dsp, cortex::PROVIDER).await;
+        }
+        server
+            .state
+            .left_to_owner(&dsp, cortex::PROVIDER, revision)
+            .await;
+        let shown = Call::get("/api/dsp/connections/cortex").who(&owner);
+        let shown = server.send(shown).await.body;
+        assert_eq!(shown["error"], "captcha_required", "{shown}");
+        let check = Call::post("/api/dsp/connections/cortex/check", json!({})).who(&owner);
+        let checked = server.send(check).await;
+        assert_eq!(checked.status, 200, "{}", checked.body);
+        assert_eq!(checked.body["status"], "ready");
+        assert_eq!(checked.body["error"], Value::Null);
+    }
+}
+
 #[cfg(all(feature = "timecard", feature = "team"))]
 #[tokio::test]
 async fn unmatched_paths_and_methods_answer_as_they_always_have() {

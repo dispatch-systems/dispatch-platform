@@ -85,16 +85,17 @@ verification (`verification_required`), and when dropped. A start dropped partwa
 cut off, closes what it registered, as any start of a provider's browser now does. What a hook
 takes from a sign-in to keep after the browser closes, as a provider's cookies, it binds to
 `Store::readable_revision(dsp, provider)`: the connection's revision while it's enabled, none
-while it's disabled or only its owner can clear why its provider stopped it (`Code::NEEDS_OWNER`).
-Replacing the credentials or disabling the connection moves it on, so what was taken under another
-revision is stale and goes unused.
+while it's disabled or left to its owner. Replacing the credentials or disabling the connection
+moves it on, so what was taken under another revision is stale and goes unused.
 
 A provider may ask for a person, as with a puzzle, which nothing here answers. Its collector then
-fails with `captcha_required`, and the sign-in, collection or live read under way ends and leaves
-the connection to its owner (`State::left_to_owner`, which a live reader calls itself): the
-session saved for the next job goes, and the connection shows `manual_verification_required`, what
-ended failing with that too. Until the owner signs in, each job after fails the same and asks the
-provider nothing, and a live reader reads nothing, as the connection has no `readable_revision`:
+fails with `captcha_required`, and the sign-in, collection or live read under way ends with that
+and leaves the connection to its owner (`State::left_to_owner`, which a live reader calls itself):
+the session saved for the next job goes, and the connection shows the same code. Until its owner
+signs in or replaces its credentials, nothing else changes or goes on with it: what a job or a live
+reader's browser would do next is refused by its authority (`ProviderAuthority::check`), so each
+job after fails the same and asks the provider nothing, and one signing in meanwhile leaves the
+connection as it is. A live reader reads nothing, as the connection has no `readable_revision`:
 what it holds of a session goes at once, or it would read on with it once they have. A connection
 signed in again meanwhile, at another revision, is left as it is.
 

@@ -160,7 +160,8 @@ impl State {
             let revision = connection.revision;
             let runs = db::private_dir(&db.config.environment_root().join("browser-runs"))?;
             let run = runs.join(crypto::id("run")?);
-            let profile = db.browser_profile(&dsp, provider)?;
+            let profile = db::private_dir(&db.area(&dsp, "state")?.join("browsers"))?
+                .join(format!("{}-browseros", provider.id()));
             let credentials = db.credentials(&dsp, provider)?;
             // Only a job reads with a saved session. An owner's retry signs in as always.
             let kind = match &authority {

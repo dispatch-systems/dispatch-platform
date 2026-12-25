@@ -24,7 +24,7 @@ use std::{
     },
 };
 
-use tokio::time::Instant;
+use tokio::{sync::Notify, time::Instant};
 fn authorized() -> dispatch_core::collection::browser::Pending<'static, ()> {
     Box::pin(async { Ok(()) })
 }
@@ -88,7 +88,8 @@ enum Plays {
     OneListThrottled,
     /// The list's page hands out another session's cookie, and only it signs in from then on.
     RenewsTheSession,
-    /// The summaries fail with this, and the route summaries, a moment later, ask for a person.
+    /// The summaries fail with this, and the route summaries, answered once they have, ask for a
+    /// person.
     AsksForAPerson(StatusCode),
 }
 
@@ -105,6 +106,8 @@ struct Stand {
     asked: Mutex<HashMap<String, usize>>,
     /// The stand-in rejects a retry before the delay it told the reader has passed.
     throttled_until: Mutex<Option<Instant>>,
+    /// Told once the summaries have failed, for the route summaries that wait for it.
+    failed: Notify,
     /// Itineraries being answered now, and the most there were at once.
     answering: AtomicUsize,
     most_at_once: AtomicUsize,
@@ -238,15 +241,16 @@ impl Stand {
             && let Plays::AsksForAPerson(failed) = self.plays
         {
             self.ask(list);
-            return match list {
-                "route-summaries" => status(StatusCode::PRECONDITION_REQUIRED),
-                // A cooldown longer than a read waits, where it is one.
-                _ => Response::builder()
-                    .status(failed)
-                    .header(header::RETRY_AFTER, "180")
-                    .body(Body::empty())
-                    .unwrap(),
-            };
+            if list == "route-summaries" {
+                return status(StatusCode::PRECONDITION_REQUIRED);
+            }
+            self.failed.notify_one();
+            // A cooldown longer than a read waits, where it is one.
+            return Response::builder()
+                .status(failed)
+                .header(header::RETRY_AFTER, "180")
+                .body(Body::empty())
+                .unwrap();
         }
         if let Some(list @ ("summaries" | "route-summaries")) =
             path.strip_prefix("/operations/execution/api/")
@@ -447,7 +451,7 @@ async fn answer(State(stand): State<Arc<Stand>>, request: Asked) -> Response<Bod
         tokio::time::sleep(Duration::from_secs(10)).await;
     }
     if matches!(stand.plays, Plays::AsksForAPerson(_)) && path.ends_with("/api/route-summaries") {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        stand.failed.notified().await;
     }
     let held = matches!(stand.plays, Plays::ThrottledTwice) && path.contains("/itineraries/");
     if held {
@@ -478,6 +482,7 @@ async fn stand_in(plays: Plays) -> (Arc<Stand>, SignedIn) {
         reads: AtomicUsize::new(0),
         asked: Mutex::default(),
         throttled_until: Mutex::default(),
+        failed: Notify::new(),
         answering: AtomicUsize::new(0),
         most_at_once: AtomicUsize::new(0),
     });

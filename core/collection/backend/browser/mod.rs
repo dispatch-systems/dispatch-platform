@@ -26,7 +26,6 @@ use serde_json::json;
 pub use session::Session;
 use std::{
     collections::HashMap,
-    path::PathBuf,
     sync::{Arc, Mutex, atomic::Ordering},
     time::Duration,
 };
@@ -305,22 +304,15 @@ impl ProviderBrowser {
 }
 
 impl Store {
-    /// The DSP's browser profile for `provider`, with what its sign-ins leave beside it.
-    fn browser_profile(&self, dsp: &str, provider: Provider) -> Result<PathBuf> {
-        let browsers = db::private_dir(&self.area(dsp, "state")?.join("browsers"))?;
-        Ok(browsers.join(format!("{}-browseros", provider.id())))
-    }
     /// Leaves the DSP's connection to `provider` to its owner, while `revision` is still its
-    /// enabled one: the session the provider stopped at goes, and none starts by itself until
-    /// they sign in.
+    /// enabled one: the session the provider stopped at goes, and nothing by itself starts
+    /// another, or changes the connection, until they sign in (`ProviderAuthority::check`).
     fn leave_to_owner(&self, dsp: &str, provider: Provider, revision: i64) -> Result<()> {
         if self.connection_revision(dsp, provider)? != Some(revision) {
             return Ok(());
         }
         self.discard_session(dsp, provider)?;
-        let profile = self.browser_profile(dsp, provider)?;
-        attempt::Attempts::beside(&profile, provider.id())?.leave_to_owner()?;
-        let error = Code::ManualVerificationRequired.as_str();
+        let error = Code::CaptchaRequired.as_str();
         self.connection_state(dsp, provider, revision, "error", Some(error))?;
         // A live reader's own session goes now: held until they sign in, it would be read with.
         self.readers_moved();
@@ -376,7 +368,7 @@ impl State {
             })
             .await;
         match left {
-            Ok(()) => Error::new(Code::ManualVerificationRequired, 409),
+            Ok(()) => Error::new(Code::CaptchaRequired, 409),
             Err(error) => error,
         }
     }
@@ -425,6 +417,10 @@ impl State {
                     .write(
                         Changes::Domain(session.dsp.clone(), DataDomain::TENANT),
                         move |db| {
+                            // Left to its owner meanwhile, it goes on saying so.
+                            if db.readable_revision(&id, provider)? != Some(revision) {
+                                return Ok(());
+                            }
                             db.connection_state(
                                 &id,
                                 provider,

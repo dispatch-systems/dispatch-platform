@@ -385,7 +385,7 @@ async fn a_read_asked_for_a_person_opens_no_browser_and_leaves_its_connection_to
     let reading = testing::reading(&state, &store, &dsp, &crate::FEATURE).unwrap();
     let mut held = Held::default();
     let read = READER.read(&reading, &mut held).await;
-    let why = Some("manual_verification_required");
+    let why = Some("captcha_required");
     assert_eq!(read.err().map(|error| error.code).as_deref(), why);
     server.await.unwrap();
     let connection = store.connection_for(&dsp, cortex::PROVIDER).unwrap();

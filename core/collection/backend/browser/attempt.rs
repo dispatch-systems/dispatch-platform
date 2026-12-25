@@ -90,14 +90,6 @@ impl Attempts {
         self.record = Record::default();
         self.persist()
     }
-    /// The provider asks for a person: only the owner's own sign-in starts from here on.
-    /// Credentials it refused before stay counted.
-    pub(super) fn leave_to_owner(&mut self) -> Result<()> {
-        self.record.pending = false;
-        self.record.manual = true;
-        self.record.recover = false;
-        self.persist()
-    }
     pub fn failed(&mut self, code: &str) -> Result<()> {
         if !self.record.pending {
             return Ok(());

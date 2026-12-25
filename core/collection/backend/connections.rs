@@ -20,8 +20,8 @@ use std::{fs::File, path::Path};
 pub(crate) struct ConnectionLease {
     pub enabled: bool,
     pub revision: i64,
-    /// Whether only its owner can clear why its provider stopped it (`Code::NEEDS_OWNER`).
-    needs_owner: bool,
+    /// Whether its provider asked for a person, so only its owner's own sign-in goes on with it.
+    pub left_to_owner: bool,
 }
 impl FromRow for ConnectionLease {
     fn from_row(row: &Row<'_>) -> Result<Self> {
@@ -29,7 +29,7 @@ impl FromRow for ConnectionLease {
         Ok(Self {
             enabled: row.get("enabled")?,
             revision: row.get("revision")?,
-            needs_owner: error.is_some_and(|e| Code::text_is_any(&e, Code::NEEDS_OWNER)),
+            left_to_owner: error.as_deref() == Some(Code::CaptchaRequired.as_str()),
         })
     }
 }
@@ -72,11 +72,11 @@ impl Store {
             .map(|lease| lease.revision))
     }
     /// `connection_revision` for a live reader, which may hold a session of its own: none, too,
-    /// while the connection waits on its owner.
+    /// while the connection is left to its owner.
     pub fn readable_revision(&self, id: &str, provider: Provider) -> Result<Option<i64>> {
         Ok(self
             .connection_lease(id, provider)?
-            .filter(|lease| lease.enabled && !lease.needs_owner)
+            .filter(|lease| lease.enabled && !lease.left_to_owner)
             .map(|lease| lease.revision))
     }
     pub fn connection_for(&self, id: &str, provider: Provider) -> Result<Connection> {

@@ -662,10 +662,12 @@ test(
   },
 );
 test(
-  'Cortex asks a throttled route again, never loading its page',
+  "Cortex asks a throttled route again, and none once it asks for a person, never loading a route's page",
   { skip: native, timeout: 180000 },
   async (t) => {
-    // Cortex throttles the first request for two of the day's five routes.
+    // Cortex throttles the first request for two of the day's five routes, and asks for a person
+    // before any the next time, while they are still out.
+    let person = false;
     const date = '2026-01-20';
     const ids = [1, 2, 3, 4, 5].map((n) => `itinerary-${date}-${n}`);
     const throttled = [ids[1]!, ids[3]!];
@@ -677,7 +679,7 @@ test(
       transporterId: id.replace('itinerary', 'driver'),
       routeCode: `CX${id.at(-1)}`,
       companyId: 'provider-1',
-      executionStatus: 'COMPLETE',
+      executionStatus: person ? 'IN_PROGRESS' : 'COMPLETE',
       stopProgress: { total: 1, completed: 1 },
       breaks: [
         {
@@ -694,6 +696,7 @@ test(
     const { collect, owner } = await site(t, async (url) => {
       if (url.pathname.startsWith(itineraryApi)) {
         const id = url.searchParams.get('itineraryId')!;
+        if (person) return { status: 428 };
         requests[id] = (requests[id] ?? 0) + 1;
         if (throttled.includes(id) && requests[id] === 1) return { status: 429 };
         return {
@@ -725,6 +728,10 @@ test(
       requests,
       Object.fromEntries(ids.map((id) => [id, throttled.includes(id) ? 2 : 1])),
     );
+    assert.equal(pages, 0);
+    person = true;
+    const ended = await collect(date, `person-${date}`, 120000);
+    assert.equal(ended.error, 'captcha_required', JSON.stringify(ended));
     assert.equal(pages, 0);
   },
 );
