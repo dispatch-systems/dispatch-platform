@@ -6,6 +6,7 @@ import type {
   Message,
 } from '../../api/index.js';
 import {
+  asksToClose,
   test,
   expect,
   demo,
@@ -119,9 +120,11 @@ test('with its phone and no Slack, Communications opens on Recents, where its te
   await saveContact.click();
   await newContact.click();
   await name.fill('Jamie Ortiz');
+  expect(await asksToClose(page)).toBe(true);
   await page.keyboard.press('Escape');
   await asking.getByRole('button', { name: 'Discard changes' }).click();
   await expect(name).toHaveCount(0);
+  expect(await asksToClose(page)).toBe(false);
   await expect(stranger).toBeVisible();
   await saveContact.click();
   await newContact.click();
@@ -251,6 +254,86 @@ test('with its phone and no Slack, Communications opens on Recents, where its te
   await expect(contacts.getByRole('listitem').filter({ hasText: 'Jamie Ortiz' })).toContainText(
     '(425) 555-0199',
   );
+});
+
+test('a press as someone else’s text moves the list marks nobody done; a moment later, and right after one’s own Done, it does', async ({
+  page,
+  dispatch,
+}) => {
+  const owner = await dispatch.client();
+  const north = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
+  await owner.select(north.id);
+  const pairing = await owner.post('/api/dsp/communications/phones/pairing');
+  const at = dispatch.at(demo.memberDsp);
+  const paired = await dispatch.request(
+    '/api/communications/phone/pair',
+    { code: pairing.value.code, number: '(206) 555-0177', model: 'Pixel 8a', version: '1.0.0' },
+    at,
+  );
+  expect(paired.status, paired.body).toBe(200);
+  /** A text the phone received just now. */
+  const text = async (number: string) => {
+    const reported = await dispatch.request(
+      '/api/communications/phone/texts',
+      {
+        texts: [
+          { clientId: number, direction: 'in', number, body: 'Are you there?', at: Date.now() },
+        ],
+      },
+      { ...at, authorization: `Bearer ${paired.value.key}` },
+    );
+    expect(reported.status, reported.body).toBe(200);
+  };
+  await text('4255550141');
+
+  await page.clock.install();
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Dispatch Phone' }).click();
+  const list = page.getByRole('region', { name: 'Conversations' });
+  const checks = list.getByRole('button', { name: /^Done: / });
+  const waiting = () =>
+    checks.evaluateAll((all) => all.map((each) => each.getAttribute('aria-label')!.slice(-4)));
+  await expect.poll(waiting).toEqual(['0141', '0131', '0199', '0190']);
+  const aim = async (at: number) => {
+    const { x, y, width, height } = (await checks.nth(at).boundingBox())!;
+    await page.mouse.move(x + width / 2, y + height / 2);
+  };
+  const press = async () => {
+    await page.mouse.down();
+    await page.mouse.up();
+  };
+
+  // Aimed at the third's check, which a text from another number moves down one.
+  await aim(2);
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+  await text('4255550152');
+  await expect.poll(waiting).toEqual(['0152', '0141', '0131', '0199', '0190']);
+  await press();
+  expect(await waiting()).toEqual(['0152', '0141', '0131', '0199', '0190']);
+
+  // Once the moment has passed, it marks the one under the pointer, and pressed again at once, the
+  // one its own Done moved there.
+  await page.clock.runFor(400);
+  await press();
+  await expect.poll(waiting).toEqual(['0152', '0141', '0199', '0190']);
+  await press();
+  await expect.poll(waiting).toEqual(['0152', '0141', '0190']);
+
+  // What Search finds is read again, a moment after a text from one of them puts it first.
+  const search = list.getByLabel('Search', { exact: true });
+  const found = async () => {
+    await page.clock.runFor(50);
+    return waiting();
+  };
+  await search.fill('5550');
+  await expect.poll(found).toEqual(['0152', '0141', '0190']);
+  await aim(1);
+  await text('2065550190');
+  await expect.poll(found).toEqual(['0190', '0152', '0141']);
+  await press();
+  await search.fill('');
+  expect(await waiting()).toEqual(['0190', '0152', '0141']);
 });
 
 test('quick replies left unsaved ask before Settings moves on: saved, they are kept; discarded, they are gone', async ({

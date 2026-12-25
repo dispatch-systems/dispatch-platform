@@ -40,7 +40,7 @@ const day = (value: string | null) =>
 
 /**
  * Makes a key, or changes a key or a connected app: where it reaches, the tools it may use, and
- * a key's expiry. Edits leave only through Save or Discard; closing the tab drops them silently.
+ * a key's expiry. Edits leave only through Save or Discard.
  */
 export function KeySheet({
   dsps,

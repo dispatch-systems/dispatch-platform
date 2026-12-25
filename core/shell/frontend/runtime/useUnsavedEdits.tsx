@@ -42,13 +42,3 @@ export function useUnsavedEdits({
   useLeaveGuard(guard);
   return { leave, asking };
 }
-
-/** Has the browser ask before the tab closes or reloads while there are unsaved edits. */
-export function useTabAsks(dirty: boolean) {
-  useEffect(() => {
-    if (!dirty) return;
-    const stay = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', stay);
-    return () => window.removeEventListener('beforeunload', stay);
-  }, [dirty]);
-}

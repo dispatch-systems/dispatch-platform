@@ -32,6 +32,7 @@ export function GroupRow({
   const writer = last?.sender?.name ?? last?.from?.name ?? '';
   return (
     <ListRow
+      id={group.id}
       className="group"
       selected={open === group.id}
       waits={waits}

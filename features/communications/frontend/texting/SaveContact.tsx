@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Check, UserPlus } from 'lucide-react';
 import type { Conversation, Correspondent, RouteDriver } from '../../api/index.js';
 import { addToPerson, useTextPeople } from '../../api/client.js';
+import { useKeepUnsaved } from '../../../../core/shell/frontend/runtime/browser-update.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
 import {
   Loading,
@@ -56,6 +57,8 @@ export function SaveContact({
     contact: name.trim() !== saved,
   };
   const changed = dirty.driver || dirty.contact;
+  // Closed, it still holds a name discarded, until it opens again.
+  useKeepUnsaved(open && changed);
   // What Save changes? saves: the open tab's draft, else the other's.
   const unsaved: Saving = dirty[saving] ? saving : saving === 'driver' ? 'contact' : 'driver';
   // The form's own save may end while the question is up, so closing takes that down too, which

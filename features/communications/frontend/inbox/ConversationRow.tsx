@@ -35,6 +35,7 @@ export function ConversationRow({
   const waits = conversation.state === 'waiting';
   return (
     <ListRow
+      id={conversation.id}
       selected={open === conversation.id}
       waits={waits}
       face={<PartyFace conversation={conversation} size="list" channel={channel} />}

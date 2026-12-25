@@ -29,7 +29,7 @@ fn listed(id: &str, revision: &str) -> Candidate {
 fn read(records: &mut Records<'_>, candidates: &[Candidate]) {
     records.list(candidates).unwrap();
     for c in candidates {
-        records.add(c, Some(without_meals(c, now())));
+        records.add(c, Some(without_meals(c)));
     }
 }
 
@@ -62,7 +62,7 @@ fn a_day_is_whole_once_every_listed_route_is_read_at_its_latest_revision() {
     // The route changed again while it was read: its old record is no longer the day's.
     records.add(&changed[1], None);
     assert!(!records.whole(&list));
-    records.add(&changed[1], Some(without_meals(&changed[1], now())));
+    records.add(&changed[1], Some(without_meals(&changed[1])));
     assert!(records.whole(&changed));
 
     let day = records.capture().unwrap();
