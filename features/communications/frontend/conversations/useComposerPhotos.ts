@@ -23,7 +23,7 @@ export function useComposerPhotos(limits: ComposeLimits | undefined, attachments
   const { fail } = useFeedback();
   const [photos, setPhotos] = useState<Added[]>([]);
   // The photos of a send under way, which are no part of what's written meanwhile.
-  const going = useRef<ReadonlySet<string>>(new Set());
+  const [going, setGoing] = useState<ReadonlySet<string>>(new Set());
   // Photos still uploading stop, and their previews go, as the composer does.
   const added = useRef(photos);
   useEffect(() => {
@@ -77,11 +77,11 @@ export function useComposerPhotos(limits: ComposeLimits | undefined, attachments
   };
   const capture = (): Sending => {
     const keys = new Set(photos.map((photo) => photo.key));
-    going.current = keys;
+    setGoing(keys);
     return { keys, photos };
   };
   const finish = () => {
-    going.current = new Set();
+    setGoing(new Set());
   };
   const settle = (sent: Sending) => {
     for (const photo of sent.photos) URL.revokeObjectURL(photo.shown);
@@ -89,10 +89,11 @@ export function useComposerPhotos(limits: ComposeLimits | undefined, attachments
   };
   return {
     photos,
+    going,
     add,
     remove,
     uploading: photos.some((photo) => !photo.uploaded),
-    empty: () => photos.every((photo) => going.current.has(photo.key)),
+    empty: () => photos.every((photo) => going.has(photo.key)),
     capture,
     finish,
     settle,

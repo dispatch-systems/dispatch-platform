@@ -44,4 +44,5 @@ test('Choose GIF shows each GIF at its own shape, scrolls through them, and send
   await conversation.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(conversation.getByRole('img', { name: 'Thumbs up' })).toBeVisible();
   await expect(conversation.getByText('Nice work', { exact: true })).toBeVisible();
+  await expect(conversation.getByText('Sending', { exact: true })).toHaveCount(0);
 });

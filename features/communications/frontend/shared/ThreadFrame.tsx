@@ -22,6 +22,7 @@ type Part = { id: string; part: string; top: number; place?: string };
 
 export function ThreadFrame({
   items,
+  drawnAs,
   latest,
   more,
   readOlder,
@@ -32,6 +33,8 @@ export function ThreadFrame({
   children,
 }: {
   items: readonly { id: string; ts?: string }[];
+  /** The ID an item was drawn under before, by its own, so the thread keeps its place by it. */
+  drawnAs?: ReadonlyMap<string, string>;
   latest?: number;
   more: boolean;
   readOlder: () => void;
@@ -44,6 +47,7 @@ export function ThreadFrame({
   const scroller = useRef<HTMLDivElement>(null);
   const current = {
     items,
+    drawnAs,
     more,
     readOlder,
     olderFailed,
@@ -206,7 +210,9 @@ export function ThreadFrame({
         .map((old) => ({
           old,
           element: candidates.find(
-            (part) => part.dataset.messageId === old.id && part.dataset.messagePart === old.part,
+            ({ dataset: { messageId, messagePart } }) =>
+              messagePart === old.part &&
+              (messageId === old.id || current.drawnAs?.get(messageId!) === old.id),
           ),
         }))
         .find((part) => part.element);
@@ -245,18 +251,12 @@ export function ThreadFrame({
   }, [items, window, restore, edges, wake]);
   useLayoutEffect(() => {
     if (!latest) return;
-    if (state.current.window) {
-      explicitLatest.current = true;
-      attempted.current = '';
-      state.current.window.readLatest();
-    } else {
-      const element = scroller.current;
-      if (element) {
-        element.scrollTop = element.scrollHeight;
-        capture();
-      }
-    }
-  }, [latest, capture]);
+    explicitLatest.current = true;
+    attempted.current = '';
+    state.current.window?.readLatest();
+    // At once, or as its last show in place of what was further up.
+    restore();
+  }, [latest, restore]);
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;

@@ -62,6 +62,7 @@ test("HR Line's page lists, names and answers HR Line's texts alone, and Dispatc
   await box.fill('Payroll will call you');
   await named.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(named.getByText('Payroll will call you', { exact: true })).toBeVisible();
+  await expect(named.getByRole('button', { name: 'stub.png', exact: true })).toBeEnabled();
   await expect(named.getByRole('img', { name: 'stub.png' })).toBeVisible();
 
   // Dispatch Phone's page has the same number's own conversation, as it was.

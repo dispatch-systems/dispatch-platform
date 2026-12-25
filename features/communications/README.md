@@ -144,8 +144,13 @@ and every other number's in Recents.
   What's written and not sent is kept, each conversation's and each group's, while the
   page is open and in the browser's tab for each member at each DSP, so it's there again as it
   opens again, after a reload too (`frontend/conversations/drafts.ts`); the photos go as it
-  closes. Sent, what was written and photos added while it went stay, and the conversation shows
-  as the server answered, unless an update brought it written in since. Photos
+  closes. Sent, a message shows at once as the conversation's last, which the thread goes to from
+  wherever it was, reading Sending, until the
+  server's takes its place at the same height, brought by the answer, by an update before it, or,
+  stamped before a last message whose phone's clock is ahead, by the next read, never beside it;
+  one that fails goes back in the box (`frontend/conversations/going.ts`). What was written and photos
+  added while it went stay, and the conversation shows as the server answered, unless an update
+  brought it written in since. Photos
   show by Driver Match's person for each (`/api/dsp/people/{code}/photo`), never Slack's own
   addresses. Each conversation read is kept while the page is open, for forty at most, so it
   opens again at once as it was read, and is read again as it opens only once an update changed
