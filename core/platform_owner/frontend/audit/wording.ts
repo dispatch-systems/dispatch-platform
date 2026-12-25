@@ -140,24 +140,6 @@ const phrases: AuditPhrases = {
   ],
   'dsp.backup_requested': (e) => ['backed up ', dsp(e)],
   'dsp.backup_downloaded': (e) => ['downloaded a backup of ', dsp(e)],
-  'dsp.ai_support_hidden': (e) => ['hid AI Support from ', dsp(e)],
-  'dsp.ai_support_shown': (e) => ['showed AI Support to ', dsp(e)],
-  'support.change_approved': (e) => [
-    'approved the change for AI Support ticket ',
-    strong(e.target ?? 'a ticket'),
-  ],
-  'support.change_declined': (e) => [
-    'declined the change for AI Support ticket ',
-    strong(e.target ?? 'a ticket'),
-  ],
-  'support.resumed': (e) => ['resumed AI Support ticket ', strong(e.target ?? 'a ticket')],
-  'support.reopened': (e) => ['reopened AI Support ticket ', strong(e.target ?? 'a ticket')],
-  'support.browser_opened': (e) => [
-    'let AI Support see Dispatch as ',
-    strong(e.detail),
-    ' for ',
-    strong(e.target ?? 'a ticket'),
-  ],
   'dsp.code_changed': (e) => ['gave ', dsp(e), ' the short code ', strong(e.detail.toUpperCase())],
   'dsp.custom_id_changed': (e) => ['gave ', dsp(e), ' the custom ID ', strong(e.detail)],
   'dsp.settings_updated': () => ['updated DSP settings'],
@@ -244,7 +226,6 @@ const facts = new Set([
   'login',
   'error',
   'verified',
-  'ticket',
 ]);
 const fact = (event: AuditEvent, field: string) =>
   event.changes.find((change) => change.field === field)?.to ?? '';
@@ -311,9 +292,6 @@ const spoken = new Set([
   'dsp.feature_hidden',
   'dsp.feature_shown',
   'dsp.feature_beta',
-  'dsp.ai_support_hidden',
-  'dsp.ai_support_shown',
-  'support.browser_opened',
   'settings.changed',
 ]);
 const isSpoken = (action: string) =>

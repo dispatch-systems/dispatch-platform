@@ -31,12 +31,23 @@ fn answers_stay_data_whatever_they_say_and_name_only_plain_code() {
         "/api/session/dsp".to_owned(),
         json!({"dsp":{"name":name},"custom":{"frontends":[
             {"url":"/assets/custom-a-12345678.js","styles":["/assets/custom-a-12345678.css"]},
+            {"url":"/assets/custom-b-12345678.js","styles":[]},
             {"url":"/assets/\"><script>.js","styles":["https://elsewhere.example/a.css"]}
         ]}}),
     )]
     .into_iter()
     .collect();
-    let page = written(&answers);
+    let own = [
+        "/assets/custom-a-of-it.js",
+        "/assets/shared.js",
+        "/a\"><script>.js",
+    ]
+    .map(str::to_owned);
+    let page = written(&answers, |url| match url {
+        "/assets/custom-a-12345678.js" => &own,
+        "/assets/custom-b-12345678.js" => &own[1..],
+        _ => &[],
+    });
     assert_eq!(page.matches("<script").count(), 1);
     assert_eq!(page.matches("</script").count(), 1);
     let data = page
@@ -51,6 +62,9 @@ fn answers_stay_data_whatever_they_say_and_name_only_plain_code() {
     assert_eq!(
         code,
         "<link rel=\"modulepreload\" href=\"/assets/custom-a-12345678.js\">\
-         <link rel=\"preload\" href=\"/assets/custom-a-12345678.css\" as=\"style\">"
+         <link rel=\"modulepreload\" href=\"/assets/custom-a-of-it.js\">\
+         <link rel=\"modulepreload\" href=\"/assets/shared.js\">\
+         <link rel=\"preload\" href=\"/assets/custom-a-12345678.css\" as=\"style\">\
+         <link rel=\"modulepreload\" href=\"/assets/custom-b-12345678.js\">"
     );
 }

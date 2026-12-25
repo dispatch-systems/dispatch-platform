@@ -50,6 +50,9 @@ struct PrivateAsset {
     feature: Option<String>,
     #[serde(default)]
     styles: Vec<String>,
+    /// What loading a DSP's own entry asks for next, past what the page itself names.
+    #[serde(default)]
+    imports: Vec<String>,
 }
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Audience {
@@ -140,6 +143,15 @@ pub fn custom_frontend(state: &State, name: &str) -> Option<(String, Vec<String>
                 .development
                 .then(|| (format!("/custom/{name}.js"), Vec::new()))
         })
+}
+
+/// What the page names with the entry at `url` of a DSP's own feature.
+pub(super) fn entry_imports<'a>(state: &'a State, url: &str) -> &'a [String] {
+    state
+        .assets
+        .get(url)
+        .and_then(|asset| asset.private.as_ref())
+        .map_or(&[], |private| &private.imports)
 }
 
 pub struct Asset {

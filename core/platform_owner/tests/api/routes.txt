@@ -18,7 +18,6 @@ POST /api/platform/demo-requests/{id}/reply PlatformOwner Write
 POST /api/platform/demo-requests/{id}/status PlatformOwner Write
 POST /api/platform/diagnostics PlatformOwner Write
 POST /api/platform/dsps PlatformOwner Write wakes-scheduler
-POST /api/platform/dsps/{id}/ai-support PlatformOwner Write
 POST /api/platform/dsps/{id}/beta-testers PlatformOwner Write
 POST /api/platform/dsps/{id}/beta-testers/{user}/remove PlatformOwner Write
 POST /api/platform/dsps/{id}/code PlatformOwner Async

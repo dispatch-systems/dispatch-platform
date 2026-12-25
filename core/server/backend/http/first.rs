@@ -5,7 +5,7 @@
 //! and refuses is that route's alone, and the request log has it as it has the page's own. Nothing
 //! is opened by them: the page says that as it does. Without them the page asks itself, as it does
 //! signed out, or when they can't be had at once.
-use super::{middleware, route::Route};
+use super::{assets, middleware, route::Route};
 use crate::{
     State,
     foundation::observability::{self, RequestTrace},
@@ -17,7 +17,7 @@ use axum::{
 };
 use serde_json::{Map, Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, LazyLock},
     time::Duration,
 };
@@ -52,7 +52,8 @@ pub(super) async fn answered(state: &Arc<State>, parts: &Parts, page: &str) -> O
         return None;
     };
     let answers = answers?;
-    let page = page.replacen(ASKED, &written(&answers), 1);
+    let first = written(&answers, |url| assets::entry_imports(state, url));
+    let page = page.replacen(ASKED, &first, 1);
     let mut response = Response::new(Body::from(page));
     let headers = response.headers_mut();
     headers.insert(
@@ -127,15 +128,22 @@ async fn ask(
 }
 
 /// The answers as the page holds them, `core/shell/frontend/runtime/first-answers.ts` reading
-/// them, with its custom features' code named for the browser to fetch at once.
-fn written(answers: &Map<String, Value>) -> String {
+/// them, with its custom features' code named for the browser to fetch at once: each one's entry
+/// and the `imports` it needs, which the browser would learn of only once the entry came.
+fn written<'a>(answers: &Map<String, Value>, imports: impl Fn(&str) -> &'a [String]) -> String {
     let mut code = String::new();
+    let mut named = HashSet::new();
     let frontends = answers
         .get(VIEW)
         .and_then(|view| view["custom"]["frontends"].as_array());
     for frontend in frontends.into_iter().flatten() {
         if let Some(url) = frontend["url"].as_str().filter(|url| plain(url)) {
             code += &format!(r#"<link rel="modulepreload" href="{url}">"#);
+            for import in imports(url) {
+                if plain(import) && named.insert(import) {
+                    code += &format!(r#"<link rel="modulepreload" href="{import}">"#);
+                }
+            }
         }
         for style in frontend["styles"].as_array().into_iter().flatten() {
             if let Some(url) = style.as_str().filter(|url| plain(url)) {

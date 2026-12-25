@@ -209,16 +209,15 @@ fn every_rust_and_embedded_launcher_input_is_fingerprinted_but_dashboard_is_not(
         "features/one/tests/browser/page.spec.ts",
         "features/one/tests/support/fixture.ts",
         "features/one/frontend/page.css",
-        // Test code, and the development CLI's own executable and launcher, reach neither.
+        // Test code and the development CLI reach no backend.
         "features/one/tests/backend/one.rs",
         "app/tests/backend/snapshots/agent-api.json",
         "core/db/tests/support/common.rs",
-        "tooling/cli/src/main.rs",
-        "tooling/cli/src/commands.rs",
-        "tooling/cli/src/line.rs",
+        "tooling/cli/Cargo.toml",
+        "tooling/cli/src/build/key.rs",
         "tooling/cli/dispatchdev",
-        // Python's bytecode of a script the worker ships, written by running it.
-        "services/support-worker/hermes/plugin/__pycache__/__init__.cpython-312.pyc",
+        // Python's bytecode of a script, written by running it.
+        "app/scripts/__pycache__/probe.cpython-312.pyc",
     ] {
         let path = f.root.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -231,10 +230,6 @@ fn every_rust_and_embedded_launcher_input_is_fingerprinted_but_dashboard_is_not(
         "app/backend/provider.js",
         "core/db/migrations/schema.sql",
         "ops/host-manager/src/management.rs",
-        "tooling/cli/Cargo.toml",
-        // The support worker links the CLI's library.
-        "tooling/cli/src/build/key.rs",
-        "services/support-worker/src/main.rs",
         "tooling/shared/src/process.rs",
         "core/foundation/backend/error.rs",
         "collectors/cortex/scripts/meal.js",
@@ -362,29 +357,21 @@ fn cache_reuses_intact_binaries_refreshes_recency_and_rebuilds_corruption() {
     for entry in &entries {
         assert!(store::cached_binaries(entry, &targets).is_some());
     }
-    // One entry's worker is corrupt; the other holds only the backend, as schema 6 kept it.
-    fs::write(entries[0].join("dispatch-support-worker"), "corrupt").unwrap();
-    fs::remove_file(entries[1].join("dispatch-support-worker")).unwrap();
-    let backend = fs::read(entries[1].join("dispatch-backend")).unwrap();
-    fs::write(
-        entries[1].join("sha256"),
-        format!("{}\n", crate::to_hex(&sha2::Sha256::digest(backend))),
-    )
-    .unwrap();
+    // One entry's backend is corrupt; the other's is gone.
+    fs::write(entries[0].join("dispatch-backend"), "corrupt").unwrap();
+    fs::remove_file(entries[1].join("dispatch-backend")).unwrap();
     f.build();
     f.source("one");
     f.build();
     assert_eq!(f.builds.get(), 6);
-    for (target, expected) in targets
-        .iter()
-        .zip(["one dispatch-backend", "one dispatch-support-worker"])
-    {
-        assert_eq!(fs::read_to_string(target).unwrap(), expected);
-        assert_eq!(
-            fs::metadata(target).unwrap().permissions().mode() & 0o777,
-            0o700
-        );
-    }
+    let [backend] = targets.as_slice() else {
+        panic!("one executable");
+    };
+    assert_eq!(fs::read_to_string(backend).unwrap(), "one dispatch-backend");
+    assert_eq!(
+        fs::metadata(backend).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
 }
 #[test]
 fn the_assessment_fixture_keeps_its_own_entry_beside_the_backend() {
@@ -409,10 +396,7 @@ fn the_assessment_fixture_keeps_its_own_entry_beside_the_backend() {
     f.build();
     assert_eq!(f.builds.get(), 2, "each is reused for the same inputs");
     assert_eq!(read(&FIXTURE), ["one assessment-fixture"]);
-    assert_eq!(
-        read(&DEBUG),
-        ["one dispatch-backend", "one dispatch-support-worker"]
-    );
+    assert_eq!(read(&DEBUG), ["one dispatch-backend"]);
     f.source("two");
     fixture();
     assert_eq!(f.builds.get(), 3);

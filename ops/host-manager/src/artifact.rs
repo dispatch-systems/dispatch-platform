@@ -16,12 +16,7 @@ const REQUIRED: [&str; 3] = [
     "tooling/build-info.json",
 ];
 fn executable(path: &str) -> bool {
-    matches!(
-        path,
-        "services/rust/dispatch-backend"
-            | "services/rust/dispatch-support-worker"
-            | "services/support-worker/support-collection.py"
-    )
+    path == "services/rust/dispatch-backend"
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

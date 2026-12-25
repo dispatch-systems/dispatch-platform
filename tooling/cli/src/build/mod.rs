@@ -1,8 +1,8 @@
-//! Exact-input build cache for the executables the package ships, the backend and the support
-//! worker, and for the browser tests' assessment fixture. Schema 4 excluded binaries built before
-//! path remapping; schema 6 keeps test code out of the key; schema 7 adds the worker to the
-//! backend's entry and the CLI library it links to the key, so no entry of the backend alone is
-//! used. Beside them, `relay` packs DSP Dispatch: Relay's APKs into the runtime.
+//! Exact-input build cache for the executable the package ships, the backend, and for the
+//! browser tests' assessment fixture. Schema 4 excluded binaries built before path remapping;
+//! schema 6 keeps test code out of the key; schema 8 takes the support worker out of the
+//! backend's entry and the CLI library it linked out of the key, so no entry of both is used.
+//! Beside them, `relay` packs DSP Dispatch: Relay's APKs into the runtime.
 mod key;
 pub mod relay;
 mod store;
@@ -30,11 +30,10 @@ pub struct Artifact {
     args: &'static [&'static str],
     paths: &'static [&'static str],
 }
-/// The package's two executables in one Cargo pass: their dependencies resolve and compile once
-/// for both, with only the features these two ask for.
+/// The package's executable, with only the features it asks for.
 pub const RELEASE: Artifact = Artifact {
     profile: "release",
-    name: "release backend and support worker",
+    name: "release backend",
     // `--timings` reports where the compile spent its time, in the target's cargo-timings.
     args: &[
         "cargo",
@@ -44,27 +43,14 @@ pub const RELEASE: Artifact = Artifact {
         "--timings",
         "-p",
         "dispatch-backend",
-        "-p",
-        "dispatch-support-worker",
     ],
-    paths: &[
-        "release/dispatch-backend",
-        "release/dispatch-support-worker",
-    ],
+    paths: &["release/dispatch-backend"],
 };
 pub const DEBUG: Artifact = Artifact {
     profile: "debug",
-    name: "debug backend and support worker",
-    args: &[
-        "cargo",
-        "build",
-        "--locked",
-        "-p",
-        "dispatch-backend",
-        "-p",
-        "dispatch-support-worker",
-    ],
-    paths: &["debug/dispatch-backend", "debug/dispatch-support-worker"],
+    name: "debug backend",
+    args: &["cargo", "build", "--locked", "-p", "dispatch-backend"],
+    paths: &["debug/dispatch-backend"],
 };
 /// The Timecard assessment companion some browser tests run, built like the debug backend.
 pub const FIXTURE: Artifact = Artifact {
@@ -122,7 +108,7 @@ fn build_with_limit(
 ) -> Result<()> {
     let (profile, name, args) = (artifact.profile, artifact.name, artifact.args);
     let release = profile == "release";
-    // CI restores the backend and worker's entry, of either profile, from its own cache.
+    // CI restores the backend's entry, of either profile, from its own cache.
     let ci = matches!(profile, "release" | "debug") && ci_enabled(root, env);
     let (folder, env) = if release {
         (root.join("target"), env.clone())

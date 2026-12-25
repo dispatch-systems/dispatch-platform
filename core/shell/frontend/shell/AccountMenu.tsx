@@ -1,25 +1,19 @@
-import { Fragment, Suspense } from 'react';
 import { ChevronDown, LogOut, ArrowDownUp, ArrowUpRight } from 'lucide-react';
 import type { DspView, SessionView } from '../../../accounts/api/index.js';
 import { Popover } from '../ui/Popover.js';
 import { initials, personTone } from '../lib/avatar.js';
 import { sourceLink } from '../lib/source.js';
-import type { accountActions } from '../runtime/slots.js';
 
 /** The person signed in, at the foot of the sidebar, and the menu of their account. */
 export function AccountMenu({
   session,
   view,
-  actions,
-  openAction,
   loadEdit,
   editSidebar,
   logout,
 }: {
   session: SessionView;
   view?: DspView;
-  actions: ReturnType<typeof accountActions>;
-  openAction: (id: string) => void;
   /** Warms what arranging the sidebar needs, as its item is pointed at. */
   loadEdit: () => Promise<unknown>;
   /** Begins arranging the app's sidebar, for a member who may. */
@@ -49,13 +43,6 @@ export function AccountMenu({
                     : 'Team member'}
               </span>
             </span>
-            <Suspense fallback={null}>
-              {actions.map((action) =>
-                action.indicator ? (
-                  <Fragment key={action.id}>{action.indicator({ session, view })}</Fragment>
-                ) : null,
-              )}
-            </Suspense>
             <ChevronDown aria-hidden="true" />
           </>
         }
@@ -67,17 +54,6 @@ export function AccountMenu({
             <ArrowUpRight aria-hidden="true" />
           </span>
         </a>
-        {actions.map(({ id, label: actionLabel, icon: Icon, preload }) => (
-          <button
-            key={id}
-            onPointerEnter={() => void preload().catch(() => undefined)}
-            onFocus={() => void preload().catch(() => undefined)}
-            onClick={() => openAction(id)}
-          >
-            {Icon && <Icon size={16} />}
-            {actionLabel}
-          </button>
-        ))}
         {editSidebar && (
           <button
             onPointerEnter={() => void loadEdit().catch(() => undefined)}

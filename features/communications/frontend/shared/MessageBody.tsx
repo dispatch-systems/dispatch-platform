@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FileText, LoaderCircle, Play } from 'lucide-react';
 import type { Message, MessageFile } from '../../api/index.js';
 import type { Attachments } from '../../api/client.js';
@@ -15,14 +15,17 @@ const GIF_WIDTH = 240;
 /** The most bytes of a video the page plays; a larger one is downloaded. */
 const PLAYS_MOST = 25 * 1024 ** 2;
 
+/** A message's file, and for a photo on its way, where the page already shows it from. */
+export type ShownFile = MessageFile & { shown?: string };
+
 /** One message: its GIF, shown from KLIPY, its text, marked if edited in Slack, then its photos,
  * videos and files, read from where the way it went keeps them (`attachments`). */
 export function MessageBody({
   message,
   attachments,
 }: {
-  message: Pick<Message, 'id' | 'text' | 'editedAt' | 'files'> &
-    Partial<Pick<Message, 'status' | 'gif'>>;
+  message: Pick<Message, 'id' | 'text' | 'editedAt'> &
+    Partial<Pick<Message, 'status' | 'gif'>> & { files: readonly ShownFile[] };
   /** Where a photo, video or file of it is read from, by the way it went. */
   attachments: Pick<Attachments, 'address' | 'preview' | 'fetch'>;
 }) {
@@ -73,7 +76,8 @@ export function MessageBody({
 
 /**
  * A photo, its preview fetched as it nears view, as the page's own calls are, with the DSP's
- * view; pressed, it opens over the page at full size.
+ * view; pressed, it opens over the page at full size. One on its way shows as the box had it,
+ * until the server's preview of it comes.
  */
 function Photo({
   identity,
@@ -81,13 +85,15 @@ function Photo({
   address,
 }: {
   identity?: string;
-  photo: MessageFile;
+  photo: ShownFile;
   address: (id: string) => string;
 }) {
   const url = versioned(photo, address);
-  const [box, src, lost] = usePicture<HTMLButtonElement>(
-    versioned(photo, (id) => `${address(id)}/preview`),
+  const [box, preview, lost] = usePicture<HTMLButtonElement>(
+    photo.shown ? undefined : versioned(photo, (id) => `${address(id)}/preview`),
   );
+  const [going] = useState(photo.shown);
+  const src = preview ?? going;
   const view = useViewPhoto();
   return (
     <button
@@ -95,8 +101,8 @@ function Photo({
       data-message-id={identity}
       data-message-part={`file:${photo.id}`}
       className="photo"
-      disabled={!src}
-      onClick={() => src && view({ name: photo.name, src, url })}
+      disabled={!preview}
+      onClick={() => preview && view({ name: photo.name, src: preview, url })}
     >
       {src && <img src={src} alt={photo.name} onError={lost} />}
     </button>

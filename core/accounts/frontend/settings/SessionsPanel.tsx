@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Clock3 } from 'lucide-react';
 import { useAccountSessions } from '../../api/client.js';
 import { api } from '../../../shell/frontend/runtime/api.js';
+import { dropAccountUnfinished } from '../../../shell/frontend/runtime/unfinished.js';
 import { useAction } from '../../../shell/frontend/runtime/useAction.js';
 import { time, deviceTimezone } from '../../../shell/frontend/lib/format.js';
 import { ConfirmDialog, DataState, ErrorBox } from '../../../shell/frontend/ui/index.js';
@@ -18,6 +19,7 @@ export function SessionsPanel() {
   );
   const all = useAction(async () => {
     await api('/api/auth/security/sessions/revoke-all', {});
+    dropAccountUnfinished();
     window.dispatchEvent(new Event('dispatch-signed-out'));
   });
   return (

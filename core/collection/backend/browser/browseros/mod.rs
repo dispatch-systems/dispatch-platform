@@ -4,11 +4,9 @@ mod cdp;
 mod loading;
 mod native;
 mod profile;
-mod projection;
 mod protocol;
 mod sandbox;
 mod worker;
-pub use projection::VerificationAuthority;
 /// Hidden process entrypoint. Must run before Config::load or any database access.
 pub use worker::run as worker_main;
 
@@ -66,7 +64,6 @@ pub struct Runtime {
     executable: PathBuf,
     runs: PathBuf,
     slots: Arc<Semaphore>,
-    verification: Option<VerificationAuthority>,
 }
 impl Runtime {
     pub fn new(
@@ -90,7 +87,6 @@ impl Runtime {
             executable,
             runs: db::private_dir(runs)?,
             slots: Arc::new(Semaphore::new(capacity)),
-            verification: None,
         })
     }
 
@@ -115,11 +111,7 @@ impl Runtime {
     }
     async fn launch(&self, profile: &Path, mode: Mode, policy: NetworkPolicy) -> Result<Session> {
         if matches!(mode, Mode::Windowed) {
-            if let Some(authority) = &self.verification {
-                authority.display()?;
-            } else {
-                sandbox::trusted(Path::new("/usr/bin/Xvfb"), true)?;
-            }
+            sandbox::trusted(Path::new("/usr/bin/Xvfb"), true)?;
         }
         let slot = self
             .slots

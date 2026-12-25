@@ -9,7 +9,7 @@ use dispatch_core::{
 };
 use dispatch_paycom::{
     self as paycom,
-    timecards::{EmployeeTimecardPeriod, PERIOD_DAYS},
+    timecards::{EmployeeTimecardPeriod, PERIOD_DAYS, period_of},
 };
 use rusqlite::params;
 use serde_json::{Value, json};
@@ -30,6 +30,21 @@ pub(crate) fn latest_period(store: &Store, id: &str) -> Result<Value> {
         .collector(id, paycom::PROVIDER)?
         .one_as::<EmployeeTimecardPeriod>(NEWEST, [])?;
     Ok(latest.map_or(Value::Null, |period| json!(period)))
+}
+
+/// The pay period `date` falls in, counted from the newest any collection reached, whether or not
+/// one has reached it yet; none before the first collection.
+pub(crate) fn period_holding(
+    store: &Store,
+    id: &str,
+    date: &str,
+) -> Result<Option<EmployeeTimecardPeriod>> {
+    let date = clock::date(date)?;
+    store
+        .collector(id, paycom::PROVIDER)?
+        .one_as::<EmployeeTimecardPeriod>(NEWEST, [])?
+        .map(|newest| Ok(period_of(newest.start()?, date)))
+        .transpose()
 }
 
 /// A period on or before `latest`, a whole number of pay periods back, and not before 2000.
@@ -62,7 +77,7 @@ pub(crate) fn timecard_period(
     let period = if let Some(date) = date {
         v::date(date)?;
         let day: jiff::civil::Date = date.parse().map_err(|_| Error::new("invalid_date", 400))?;
-        latest.shift(i64::from((day - latest.start()?).get_days()).div_euclid(PERIOD_DAYS))?
+        period_of(latest.start()?, day)
     } else {
         requested.unwrap_or(&latest).clone()
     };

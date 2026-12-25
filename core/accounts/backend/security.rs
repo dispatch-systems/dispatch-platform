@@ -143,8 +143,7 @@ impl Store {
 
     pub fn security_status(&self, a: &Auth) -> Result<SecurityStatus> {
         if super::browser::read_only(a) || super::browser::agent(a) {
-            // This service identity already passed the job lease and current reporter-access
-            // checks, or was issued on Dev's host. It grants no account writes or
+            // This service identity was issued on the host. It grants no account writes or
             // fresh-verification authority.
             return Ok(SecurityStatus {
                 enrolled: false,

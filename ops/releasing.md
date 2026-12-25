@@ -20,7 +20,7 @@ Confirm Dev capacity and Bubblewrap namespace support without changing permissio
 refuses any execution host other than the kernel hostname `dispatch-dev`, missing/unusable
 `/usr/bin/bwrap`, or unfinished private staging. There is no bypass or imported-proof option.
 Any installation or permission change requires separate approval. CI's host tests use synthetic
-fixtures and the existing support-sandbox setup.
+fixtures and the sandbox setup of the checks (`.github/actions/setup-sandbox`).
 
 ## Capture and verification
 

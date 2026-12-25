@@ -17,8 +17,6 @@ const INPUTS: &[&str] = &[
     "ops/launchers/runtime_artifact.py",
     "ops/launchers/update-dev.py",
     "ops/launchers/update-production.py",
-    "ops/launchers/support-collection.py",
-    "ops/systemd/dispatch-support-worker.service",
 ];
 /// Every directory the Rust workspace compiles from: crates, their modules, the files they
 /// embed, migrations and tests.
@@ -29,24 +27,14 @@ pub const SOURCE_ROOTS: &[&str] = &[
     "features",
     "mcp",
     "ops/host-manager",
-    "services/support-worker",
     "tooling/cli",
     "tooling/shared",
 ];
-/// Whether a file in the checkout can change what the package's builds compile: the backend and
-/// the support worker. They compile no test target, and every test module is mounted for tests
-/// only, so test code never reaches them. The worker links the development CLI's library, so
-/// its sources do, but not the `dispatchdev` executable's own modules or its launcher.
+/// Whether a file in the checkout can change what the package's build compiles: the backend. It
+/// compiles no test target, and every test module is mounted for tests only, so test code never
+/// reaches it. It links nothing of the development CLI.
 fn reaches_package(file: &Path) -> bool {
-    !file.components().any(|part| part.as_os_str() == "tests")
-        && ![
-            "tooling/cli/src/main.rs",
-            "tooling/cli/src/commands.rs",
-            "tooling/cli/src/line.rs",
-            "tooling/cli/dispatchdev",
-        ]
-        .iter()
-        .any(|name| file == Path::new(name))
+    !file.components().any(|part| part.as_os_str() == "tests") && !file.starts_with("tooling/cli")
 }
 /// Frontend code shares the owners' directories with Rust but never compiles into it: a
 /// `frontend/` folder, or a TypeScript or CSS file. The structure rules forbid Rust from
@@ -61,7 +49,7 @@ pub fn frontend(path: &Path) -> bool {
 }
 /// Every file under `dir` but frontend code and Python's bytecode, judged by its path inside the
 /// checkout at `root`: the checkout's own path may name any folder. Bytecode is written by running
-/// a script, such as a test importing the support worker's, never compiled in, so a build the
+/// a script, such as a test importing a launcher, never compiled in, so a build the
 /// tests run beside keeps its key.
 fn walk(root: &Path, dir: &Path, files: &mut BTreeSet<PathBuf>) -> Result<()> {
     if !dir.is_dir() {
@@ -131,7 +119,7 @@ pub fn fingerprint(
     let packaged = matches!(profile, "release" | "debug");
     let mut digest = Sha256::new();
     digest.update(serde_json::to_vec(&(
-        7,
+        8,
         profile,
         compiler,
         std::env::consts::OS,

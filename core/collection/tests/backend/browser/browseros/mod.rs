@@ -41,3 +41,29 @@ fn a_failed_start_names_the_workers_own_reason() {
     );
     assert!(start_failure(Some(&json!({"note":"y".repeat(400)})), "").len() <= 200);
 }
+#[test]
+fn an_executable_anyone_else_could_replace_is_never_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("browseros");
+    fs::write(&path, "").unwrap();
+    let trusted = |mode, root_owned| {
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        sandbox::trusted(&path, root_owned).map_err(|error| error.code)
+    };
+    assert_eq!(trusted(0o700, false).unwrap(), path.canonicalize().unwrap());
+    for (mode, root_owned) in [
+        // Not an executable, or one its group or anyone may write.
+        (0o600, false),
+        (0o720, false),
+        (0o702, false),
+        // Ours, or in a folder of ours, where only root's will do.
+        (0o700, true),
+    ] {
+        assert_eq!(
+            trusted(mode, root_owned).unwrap_err(),
+            "trusted_browser_executable_required",
+            "{mode:o}"
+        );
+    }
+}

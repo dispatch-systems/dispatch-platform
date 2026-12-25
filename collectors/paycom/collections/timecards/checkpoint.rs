@@ -105,6 +105,8 @@ pub struct Checkpoint {
 pub struct Resume {
     pub token: String,
     pub pages: BTreeMap<String, Vec<Value>>,
+    /// When the checkpoint was begun, before any of its pages was read.
+    pub since: i64,
 }
 impl Checkpoint {
     pub fn new(state: Arc<State>, job: &str, owner: &str) -> Self {
@@ -153,15 +155,19 @@ impl Checkpoint {
                             _=>{valid=false;break;}
                         }
                     }
-                    if valid { return Ok(Resume { token:s(&existing,"token").into(),pages }); }
+                    if valid {
+                        let since=n(&existing,"created_at");
+                        return Ok(Resume { token:s(&existing,"token").into(),pages,since });
+                    }
                 }
                 storage.exec("DELETE FROM collection_checkpoints WHERE job_id=?",[&job])?;
                 let token=crypto::id("checkpoint")?;
+                let since=db::now();
                 storage.exec("INSERT INTO \
                     collection_checkpoints(job_id,connection_revision,fingerprint,created_at,token) VALUES (?,?,?,?,?)",
-                params![job,row.connection_revision,fingerprint,db::now(),
+                params![job,row.connection_revision,fingerprint,since,
                 token])?;
-                Ok(Resume { token,pages:BTreeMap::new() })
+                Ok(Resume { token,pages:BTreeMap::new(),since })
             })?;
             live_metadata["checkpointToken"]=json!(resume.token);
             drop(storage);

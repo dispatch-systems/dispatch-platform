@@ -9,8 +9,8 @@ inputs:
     default: 'true'
   binaries:
     description: >-
-      Restore the debug backend and support worker that main built from the same Rust inputs,
-      in place of Cargo's dependency cache: for a job whose only Rust build is theirs. Release
+      Restore the debug backend that main built from the same Rust inputs,
+      in place of Cargo's dependency cache: for a job whose only Rust build is that one. Release
       builds always do.
     default: 'false'
   dependencies:
@@ -23,7 +23,7 @@ inputs:
     default: 'true'
 outputs:
   binary-key:
-    description: Exact Rust input key for the profile's backend and support worker.
+    description: Exact Rust input key for the profile's backend.
     value: ${{ steps.binary-key.outputs.key }}
   binary-hit:
     description: Whether the exact binaries were restored, main's or the pull request's own.

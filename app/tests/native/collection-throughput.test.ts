@@ -90,6 +90,7 @@ test(
       'The healthy lane must reach the end before the stalled lane completes',
     );
     assert(f.state.timecardsPeak <= 2);
+    const crashed = Date.now();
     await f.stop('SIGKILL');
     release();
     await f.start();
@@ -109,6 +110,9 @@ test(
     assert.equal(f.state.verifications, 2);
     assert.equal(job.metrics[1].pageReads.direct, 0);
     assert.notEqual(publication(), previous);
+    // It is no newer than the pages it kept from before the crash.
+    const { collectedAt } = (await owner.get(`/api/dsp/timecards?date=${firstDate}`)).value;
+    assert(Date.parse(collectedAt) < crashed);
     // Resumed employees were never re-read, yet every timecard keeps its page link.
     const sources = f.collector(dsp.id, (db) =>
       db
