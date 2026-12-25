@@ -180,7 +180,7 @@ impl Live {
 /// What the drivers holding `ids`, or every driver, drove from `from` to `to` at `station` as
 /// `routes` holds it, and which of those days were collected. Live, with the routes they're
 /// assigned to and haven't started, and without the packages not delivered, which its lists only
-/// count.
+/// count, or those taken off a route, which only a day a release before began still holds.
 pub(super) fn driven(
     routes: &Db,
     station: &str,
@@ -204,6 +204,9 @@ pub(super) fn driven(
         let rows = routes.all(ROUTES[by], params![station, from, to, ids])?;
         let mut driven: Vec<RouteDay> = rows.iter().map(route_day).collect();
         if live {
+            for route in &mut driven {
+                route.removed = 0;
+            }
             let planned = routes.all(ASSIGNED[by], params![station, from, to, ids])?;
             driven.extend(planned.iter().map(planned_day));
             driven.sort_by(|a, b| (&a.day, &a.route_code).cmp(&(&b.day, &b.route_code)));
