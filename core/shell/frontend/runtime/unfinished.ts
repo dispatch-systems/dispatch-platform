@@ -1,15 +1,20 @@
 // What a member has written and not saved, kept in the browser's tab so a reload, or a sign-in
 // that ended by itself, brings it back: until its editor drops it, as it's saved or discarded,
-// the member signs out, or a day after it was last written. Each is its member's at one DSP, so
-// whoever signs in next in the tab is never shown another's.
+// the member signs out, or a day after it was last written. Each is kept for the account signed in
+// as it's written, so whoever signs in next in the tab is never shown another's.
 
 const PREFIX = 'dispatch-unfinished:';
 const DAY_MS = 24 * 60 * 60 * 1000;
-const ofMember = (user: string) => `${PREFIX}${user}:`;
 
-/** Where the tab keeps `what`, as its editor names it, written by `user` at `dsp`. */
+/** The account signed in, or the last that was. */
+let account = '';
+/** Has what's kept from now on kept for the account `user`, as it signs in. */
+export const keepUnfinishedFor = (user: string) => void (account = user);
+const ofAccount = () => `${PREFIX}${account}:`;
+
+/** Where the tab keeps `what`, as its editor names it, written by whoever acts as `user` at `dsp`. */
 export const unfinishedKey = (user: string, dsp: string, what: string) =>
-  `${ofMember(user)}${dsp}:${what}`;
+  `${ofAccount()}${user}:${dsp}:${what}`;
 
 /** What's kept at `key`; one a day old or unreadable is dropped. */
 export function readUnfinished(key: string): string | undefined {
@@ -48,7 +53,7 @@ function keys(prefix: string) {
     return [];
   }
 }
-/** Drops all `user` has kept in the tab, as they sign out. */
-export const dropUnfinishedOf = (user: string) => keys(ofMember(user)).forEach(dropUnfinished);
+/** Drops all the tab keeps for the account signed in, as it signs out. */
+export const dropAccountUnfinished = () => keys(ofAccount()).forEach(dropUnfinished);
 /** Drops whatever has been kept a day, whoever wrote it. */
 export const dropOldUnfinished = () => keys(PREFIX).forEach(readUnfinished);

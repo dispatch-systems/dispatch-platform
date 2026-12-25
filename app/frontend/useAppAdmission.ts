@@ -27,8 +27,9 @@ import { hasFeature } from '../../core/shell/frontend/runtime/features.js';
 import { leavePresence, usePresence } from '../../core/shell/frontend/runtime/presence.js';
 import { heldView, openView, saveRole } from '../../core/shell/frontend/runtime/session.js';
 import {
+  dropAccountUnfinished,
   dropOldUnfinished,
-  dropUnfinishedOf,
+  keepUnfinishedFor,
 } from '../../core/shell/frontend/runtime/unfinished.js';
 import { getSession } from '../../core/shell/frontend/runtime/endpoints.js';
 import { cancelPrefetches } from '../../core/shell/frontend/runtime/prefetch.js';
@@ -113,6 +114,7 @@ export function useAppAdmission(
         } else await installing;
         if (!current()) return;
         credentials(next.csrf);
+        keepUnfinishedFor(next.user.id);
         setView(undefined);
         // Its DSP opens once the session shows, which nothing drawn meanwhile may take for a failure.
         setSwitching(Boolean(parseHash(window.location.hash).dspId));
@@ -389,7 +391,7 @@ export function useAppAdmission(
       await api('/api/auth/logout', {});
     } finally {
       // Refused as the session had already ended, they have signed out all the same.
-      if (session) dropUnfinishedOf(session.user.id);
+      dropAccountUnfinished();
     }
     admission.current++;
     sessionRequest.current++;

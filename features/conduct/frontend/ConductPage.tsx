@@ -106,7 +106,7 @@ function Lists({
 }
 
 /** Conduct: its drivers and writeups, one driver, one writeup, or one being written. */
-export function ConductPage({ userId, view }: { userId: string; view: DspView }) {
+export function ConductPage({ view }: { view: DspView }) {
   const { overview, error, refresh, take, reload } = useConduct(view.dsp.timezone);
   const [guards] = useState<Guards>(() => new Set());
   const { address, open, back, filters } = useConductAddress(guards);
@@ -194,7 +194,11 @@ export function ConductPage({ userId, view }: { userId: string; view: DspView })
                   key={address.person ?? ''}
                   overview={overview}
                   initial={emptyDraft(overview.today, address.person)}
-                  keptAs={unfinishedKey(userId, view.dsp.id, `conduct.new:${address.person ?? ''}`)}
+                  keptAs={unfinishedKey(
+                    view.acting.id,
+                    view.dsp.id,
+                    `conduct.new:${address.person ?? ''}`,
+                  )}
                   supervisorName={supervisorName}
                   cancel={back}
                   saved={opened}

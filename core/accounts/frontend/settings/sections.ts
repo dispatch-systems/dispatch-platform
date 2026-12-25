@@ -22,7 +22,7 @@ export const profileSection: CustomSection = {
 export const securitySection: CustomSection = {
   id: 'accounts.security',
   load: loadSecurity,
-  render: ({ session }) => createElement(SecuritySettings, { userId: session.user.id }),
+  render: () => createElement(SecuritySettings),
 };
 export const themeSection: CustomSection = {
   id: 'accounts.theme',
