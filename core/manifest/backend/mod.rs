@@ -193,7 +193,7 @@ pub struct Feature {
     /// The permissions that may follow its collections' progress as it arrives, through
     /// the collection updates the dashboard waits on.
     pub live: &'static [&'static str],
-    /// What it reads from a provider for each DSP every few minutes, on a schedule the DSP
+    /// What it reads from a provider for each DSP through its day, on a schedule the DSP
     /// sets, within the server rather than as jobs (`live_readers::LiveReader`).
     pub live_readers: &'static [&'static dyn Reads],
     /// The server's environment variables it reads with `config.setting`, in groups that go

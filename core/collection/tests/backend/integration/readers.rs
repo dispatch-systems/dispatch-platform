@@ -3,11 +3,11 @@
 //! moves: each DSP on its grid from its window's start, its days started and stopped, its slot
 //! kept across a restart, no more reads or stops at once than the server allows, a read the
 //! browsers' memory turned away tried once more within its slot, and kept on record when the
-//! retry never starts, waits of five minutes at most however seldom a DSP reads, a stalled DSP
+//! retry never starts, waits of five minutes at most however often a DSP reads, a stalled DSP
 //! started again alone, switching off mid-window, a switch or a saved window taking effect at
-//! once, the browser a hook opens, a connection left to its owner staying theirs, how a DSP's
-//! reading goes as Settings shows it, its next read the one its task reads, and a read kept as
-//! its DSP is deleted recording nothing after.
+//! once, reads its feature spaces for a while, the browser a hook opens, a connection left to its
+//! owner staying theirs, how a DSP's reading goes as Settings shows it, its next read the one its
+//! task reads, and a read kept as its DSP is deleted recording nothing after.
 //! A program of its own, as its registry holds the stand-ins, and a program holds one registry.
 use dispatch_core::{
     Changes, Error, Result, State,
@@ -46,7 +46,7 @@ const EVERY: Duration = Duration::from_secs(300);
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const SECOND: Duration = Duration::from_secs(1);
-/// How long a read waits for its turn, and runs, at most, however seldom it reads.
+/// How long a read waits for its turn, and runs, at most, however often its DSP reads.
 const LONGEST: Duration = Duration::from_secs(5 * 60);
 
 // The stand-in feature: a DSP reads every day, its window its section's two times, every five
@@ -117,6 +117,8 @@ enum Script {
     Slow,
     /// Its next read takes two minutes and finds the browsers' memory busy; those after read.
     SlowMemoryBusy,
+    /// Its schedule spaces its reads ten minutes apart, whatever the DSP saved.
+    Spaced,
 }
 #[derive(Clone, Debug, PartialEq)]
 enum Seen {
@@ -252,7 +254,12 @@ impl LiveReader for Reader {
     fn schedule(&self, db: &Store, dsp: &str) -> Result<Option<Schedule>> {
         let times: Times = settings::read(db, dsp, &WINDOW)?;
         let every = Duration::from_secs(times.every * 60);
-        Schedule::new(Days::ALL, &times.start, &times.stop, every).map(Some)
+        let schedule = Schedule::new(Days::ALL, &times.start, &times.stop, every)?;
+        let apart = match script(dsp).1 {
+            Script::Spaced => 10 * MINUTE,
+            _ => Duration::ZERO,
+        };
+        Ok(Some(schedule.spaced(apart)))
     }
     fn read<'a>(&'a self, reading: &'a Reading, held: &'a mut Held) -> Pending<'a, u64> {
         Box::pin(async move {
@@ -1042,7 +1049,7 @@ async fn a_read_turned_away_once_its_next_slot_has_come_is_not_tried_again() {
 
 #[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]
 #[tokio::test(start_paused = true)]
-async fn a_read_waits_its_turn_and_runs_five_minutes_at_most_however_seldom_it_reads() {
+async fn a_read_waits_its_turn_and_runs_five_minutes_at_most_however_often_its_dsp_reads() {
     let server = Server::start().await;
     let (opened, _) = server.at(-30);
     let (stop, _) = server.at(180);
@@ -1056,12 +1063,25 @@ async fn a_read_waits_its_turn_and_runs_five_minutes_at_most_however_seldom_it_r
     }
     tokio::time::sleep(SECOND).await;
     let held = Instant::now();
-    let waits = server.dsp(Script::Reads).await;
-    server.schedule(&waits, &opened, &stop, HOUR).await;
-    server.switch(&waits, true).await;
-    // Its turn not come in five minutes, though it reads hourly, it misses its slot.
+    let reading = async |script, every| {
+        let dsp = server.dsp(script).await;
+        server.schedule(&dsp, &opened, &stop, every).await;
+        server.switch(&dsp, true).await;
+        dsp
+    };
+    let waits = [
+        reading(Script::Reads, HOUR).await,
+        reading(Script::Reads, MINUTE).await,
+    ];
+    // A turn not come in five minutes misses its slot, whether its DSP reads hourly or each minute.
+    until(held + LONGEST - SECOND).await;
+    for dsp in &waits {
+        assert!(server.records(dsp).await.is_empty());
+    }
     until(held + LONGEST + SECOND).await;
-    assert_eq!(server.records(&waits).await, [failed("live_reads_busy")]);
+    for dsp in &waits {
+        assert_eq!(server.records(dsp).await, [failed("live_reads_busy")]);
+    }
     // Three of those on, each hung DSP is started again, and reads on.
     until(held + 3 * LONGEST + 2 * MINUTE).await;
     for dsp in &hung {
@@ -1077,12 +1097,19 @@ async fn a_read_waits_its_turn_and_runs_five_minutes_at_most_however_seldom_it_r
         ));
     }
     // A read that never ends is given up on in five minutes too.
-    let hangs = server.dsp(Script::Gated).await;
-    server.schedule(&hangs, &opened, &stop, HOUR).await;
-    server.switch(&hangs, true).await;
+    let hangs = [
+        reading(Script::Gated, HOUR).await,
+        reading(Script::Gated, MINUTE).await,
+    ];
     let read = Instant::now();
+    until(read + LONGEST - SECOND).await;
+    for dsp in &hangs {
+        assert!(server.records(dsp).await.is_empty());
+    }
     until(read + LONGEST + SECOND).await;
-    assert_eq!(server.records(&hangs).await, [failed("live_read_timeout")]);
+    for dsp in &hangs {
+        assert_eq!(server.records(dsp).await, [failed("live_read_timeout")]);
+    }
 }
 
 #[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]
@@ -1199,6 +1226,43 @@ async fn a_switch_or_a_saved_window_takes_effect_at_once() {
     assert_eq!(server.probe.reads(&saved).len(), 1);
 }
 
+// As while its provider throttles it: nothing is saved, so nothing wakes the readers.
+#[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]
+#[tokio::test(start_paused = true)]
+async fn a_dsp_whose_feature_spaces_its_reads_is_read_that_seldom_within_a_minute() {
+    let server = Server::start().await;
+    let dsp = server.dsp(Script::Reads).await;
+    let (start, open) = server.at(5);
+    let (stop, _) = server.at(60);
+    server.schedule(&dsp, &start, &stop, MINUTE).await;
+    server.switch(&dsp, true).await;
+    let slots = |minutes: &[u32]| -> Vec<Instant> {
+        minutes
+            .iter()
+            .map(|minute| open + *minute * MINUTE)
+            .collect()
+    };
+    let half = 30 * SECOND;
+    until(open + 2 * MINUTE + half).await;
+    assert!(all_near(&server.probe.reads(&dsp), &slots(&[0, 1, 2])));
+    // The next plan comes within a minute, after a slot at most.
+    set_script(&dsp, Script::Spaced);
+    until(open + 3 * MINUTE + half).await;
+    let before = server.probe.reads(&dsp).len();
+    until(open + 20 * MINUTE + half).await;
+    let spaced = server.probe.reads(&dsp);
+    assert!(all_near(&spaced[before..], &slots(&[10, 20])), "{spaced:?}");
+    set_script(&dsp, Script::Reads);
+    until(open + 21 * MINUTE + half).await;
+    let before = server.probe.reads(&dsp).len();
+    until(open + 24 * MINUTE + half).await;
+    let again = server.probe.reads(&dsp);
+    assert!(
+        all_near(&again[before..], &slots(&[22, 23, 24])),
+        "{again:?}"
+    );
+}
+
 #[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]
 #[tokio::test(start_paused = true)]
 async fn a_hooks_browser_is_its_own_within_the_servers_limits_and_closes_after_it() {
@@ -1300,7 +1364,7 @@ async fn a_read_whose_turn_comes_after_its_window_closed_never_starts() {
 
 #[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]
 #[tokio::test(start_paused = true)]
-async fn a_dsps_records_go_after_two_weeks_though_none_of_its_reads_was_kept() {
+async fn a_dsps_records_go_after_three_days_though_none_of_its_reads_was_kept() {
     let server = Server::start().await;
     let dsp = server.dsp(Script::Fails).await;
     let (start, open) = server.at(5);
@@ -1311,7 +1375,7 @@ async fn a_dsps_records_go_after_two_weeks_though_none_of_its_reads_was_kept() {
     server
         .state
         .write(Changes::Nothing, move |db| {
-            for (ago, code) in [(15, "too_old"), (13, "kept_on")] {
+            for (ago, code) in [(4, "too_old"), (2, "kept_on")] {
                 db.jobs.exec(
                     "INSERT INTO live_reads(reader,dsp_id,day,at,ms,outcome,code) \
                      VALUES ('probe.routes',?,'2026-01-01',?,0,'failed',?)",

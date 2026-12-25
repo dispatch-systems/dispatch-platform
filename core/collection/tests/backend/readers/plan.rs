@@ -35,6 +35,17 @@ fn plan(start: &str, stop: &str) -> Plan {
 }
 
 #[test]
+fn a_schedule_reads_every_half_a_minute_at_most_and_no_oftener_than_its_reads_are_spaced() {
+    let seconds = std::time::Duration::from_secs;
+    let schedule = |every| Schedule::new(Days::ALL, "08:00", "21:00", seconds(every));
+    assert_eq!(schedule(29).unwrap_err().code, "invalid_schedule");
+    let often = schedule(30).unwrap();
+    for (apart, every) in [(0, 30), (30, 30), (60, 60)] {
+        assert_eq!(often.spaced(seconds(apart)), schedule(every).unwrap());
+    }
+}
+
+#[test]
 fn a_window_closes_the_same_day_the_next_or_a_whole_day_on() {
     let day = plan("08:00", "21:00").day(date("2026-10-20"));
     assert_eq!(

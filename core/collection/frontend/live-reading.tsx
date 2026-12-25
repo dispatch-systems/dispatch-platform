@@ -7,8 +7,8 @@ import './live-reading.css';
 // How a live reader reads for the DSP, worded as the Collectors page words a collection's runs,
 // for Settings to draw with the section that sets when the reader reads.
 
-/** How often it's read again while shown, as a reader reads every few minutes. */
-const POLL_MS = 60_000;
+/** How often it's read again while shown: as often as a reader reads at most. */
+const POLL_MS = 30_000;
 
 /**
  * The reader's last read, kept or failed, its next, and its last error; nothing while it reads

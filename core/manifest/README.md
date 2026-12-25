@@ -43,7 +43,7 @@ Every field of `Feature`, as `feature.rs` fills it.
 | `keeps`                    | `keeping`         | The collections it keeps: for each, what a run needs, how what it brings is stored, what a schedule of it queues and who sets it (`Keeper`).                                               |
 | `schedule_aliases`         | `keeping`         | A name a schedule collects by that reads one of its collections another way, as Routes' Today so far, offered as its rules' choice.                                                        |
 | `live`                     | `mod.rs`          | The permissions that may follow its collections' progress through the collection updates the dashboard waits on.                                                                           |
-| `live_readers`             | `live_readers`    | What it reads from a provider for each DSP every few minutes, on a schedule each DSP sets, within the server rather than as jobs.                                                          |
+| `live_readers`             | `live_readers`    | What it reads from a provider for each DSP through its day, on a schedule each DSP sets, within the server rather than as jobs.                                                            |
 | `migrations`               | `storage`         | What it adds to a database it keeps whole: that database's one list.                                                                                                                       |
 | `own_migrations`           | `storage`         | What it adds to a database other owners add to, numbered by the feature from 1 and recorded under its name.                                                                                |
 | `retired_migrations`       | `storage`         | The ledger of a database it no longer opens, kept so its retired storage can be read during an import.                                                                                     |
@@ -277,11 +277,12 @@ platform-wide `maintenance`.
 
 ### Live readers
 
-What a feature reads from a provider for each DSP every few minutes, on a schedule each DSP
-sets (`live_readers.rs`). Jobs don't suit it: each starts a browser, a few run at once, and a DSP's schedule runs every half
-hour at most. A live reader runs within the server instead, as `collection::readers` describes:
-one light task for each DSP whose feature is on and whose schedule is set, which holds what the
-reader keeps in memory between reads and starts no browser unless a hook opens one.
+What a feature reads from a provider for each DSP through its day, every half a minute at most, on
+a schedule each DSP sets (`live_readers.rs`). Jobs don't suit it: each starts a browser, a few run
+at once, and a DSP's schedule runs every half hour at most. A live reader runs within the server
+instead, as `collection::readers` describes: one light task for each DSP whose feature is on and
+whose schedule is set, which holds what the reader keeps in memory between reads and starts no
+browser unless a hook opens one.
 
 ```rust
 // backend/live.rs
@@ -295,7 +296,7 @@ impl LiveReader for Routes {
     }
     fn schedule(&self, db: &Store, dsp: &str) -> Result<Option<Schedule>> {
         let set: Set = settings::read(db, dsp, &COLLECTION)?; // its days, times and interval
-        let every = Duration::from_secs(set.minutes * 60); // whole seconds, a minute at least
+        let every = Duration::from_secs(set.minutes * 60); // whole seconds, thirty at least
         Schedule::new(&set.days, &set.start, &set.stop, every).map(Some)
     }
     fn read<'a>(&'a self, reading: &'a Reading, held: &'a mut Session) -> Pending<'a, Day> {
@@ -313,16 +314,18 @@ live_readers: &[&backend::live::READER],
 
 - **Its schedule** (`schedule`): the days of the week its window opens on, the window's start
   and stop, in the DSP's own time, and how often it reads, read from the feature's settings
-  with one keyed read; none while it reads nothing there. `Schedule::new` refuses one on no day,
-  or reading other than every whole number of seconds, a minute or more (`invalid_schedule`). A
-  stop no later than the start is the next day's, and the same as the start reads all day. A
-  day's window is the day it opens on, which the hooks are handed as `Reading::day`, today as
-  the server reckons it. The section it reads them from names it (`.reader(id)`), and Settings
-  shows there how it reads for the DSP: its last read, its next and its last error.
+  with a few keyed reads at most; none while it reads nothing there. `Schedule::new` refuses one
+  on no day, or reading other than every whole number of seconds, thirty or more
+  (`invalid_schedule`). A stop no later than the start is the next day's, and the same as the
+  start reads all day. A day's window is the day it opens on, which the hooks are handed as
+  `Reading::day`, today as the server reckons it. The section it reads them from names it
+  (`.reader(id)`), and Settings shows there how it reads for the DSP: its last read, its next and
+  its last error. It's asked again each minute, so it may space its reads for a while, as while
+  its provider throttles them (`Schedule::spaced`).
 - **Its reads** (`read`): one each interval, from the window's start until it closes, on each
   day it opens on; DSPs whose windows open together wait their turns to read. A read is whole,
-  or an error whose code says why not; one slower than its interval, or five minutes, is cut
-  off (`live_read_timeout`), and one the browsers' memory turned away is tried once more within
+  or an error whose code says why not; one still under way after five minutes is cut off
+  (`live_read_timeout`), and one the browsers' memory turned away is tried once more within
   its slot. A hook that only waits for a while, as on a throttled provider, waits in
   `readers::aside`, which lets another DSP read meanwhile. `held` is the DSP's memory, as a
   provider's session and key: never written, and made anew each day and whenever its reading

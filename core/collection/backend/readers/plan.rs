@@ -40,12 +40,6 @@ impl Plan {
     pub fn every(&self) -> i64 {
         self.schedule.every().as_millis() as i64
     }
-    /// How long a read waits for its turn at most, and then runs at most: its interval, and
-    /// `LONGEST_WAIT` at most, so a read that hangs holds its DSP and its turn no longer than
-    /// that, however seldom it reads.
-    pub fn timeout(&self) -> std::time::Duration {
-        self.schedule.every().min(super::LONGEST_WAIT)
-    }
 
     /// `date`'s window, whether or not it opens that day, as a day started stops at its own
     /// close: from its start that day until its stop, the next day's when the stop is no later

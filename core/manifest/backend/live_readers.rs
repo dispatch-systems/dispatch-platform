@@ -1,5 +1,5 @@
-//! The live readers slot: what a feature reads from a provider for a DSP every few minutes, on
-//! the schedule each DSP sets, within the server rather than as jobs.
+//! The live readers slot: what a feature reads from a provider for a DSP again and again through
+//! its day, on the schedule each DSP sets, within the server rather than as jobs.
 //!
 //! A feature implements `LiveReader` and declares it in its manifest's `live_readers`. Core
 //! (`collection::readers`) keeps one light task for each DSP that has the feature on while its
@@ -29,7 +29,9 @@ pub trait LiveReader: Sync + 'static {
     /// Its id, `<feature>.<what>`: permanent, as each read's record is kept under it.
     fn id(&self) -> &'static str;
     /// The DSP's schedule, read from the feature's own settings: none while it reads nothing
-    /// there. One keyed read, as the server plans every DSP's reading at once.
+    /// there. Asked again each minute, so it may space its reads for a while, as while its provider
+    /// throttles them (`Schedule::spaced`). A few keyed reads at most, as the server plans every
+    /// DSP's reading at once.
     fn schedule(&self, db: &Store, dsp: &str) -> Result<Option<Schedule>>;
     /// One read for the DSP: whole, or why not, by its error's code. It may open the DSP's
     /// browser for a provider (`Reading::browser`) and keep what it takes in `held`.
@@ -69,13 +71,13 @@ pub struct Schedule {
 impl Schedule {
     /// From a feature's settings: the days its window opens on, its start and stop as `time`
     /// fields' values, `HH:MM`, and how often it reads. Refused unless it opens on a day at
-    /// least and reads every whole number of seconds, a minute or more (`invalid_schedule`).
+    /// least and reads every whole number of seconds, thirty or more (`invalid_schedule`).
     pub fn new(days: Days, start: &str, stop: &str, every: Duration) -> Result<Self> {
         let time = |text: &str| {
             Time::strptime("%H:%M", text).map_err(|_| crate::Error::new("invalid_schedule", 400))
         };
         ensure(
-            !days.is_empty() && every >= Duration::from_secs(60) && every.subsec_nanos() == 0,
+            !days.is_empty() && every >= Duration::from_secs(30) && every.subsec_nanos() == 0,
             "invalid_schedule",
             400,
         )?;
@@ -85,6 +87,13 @@ impl Schedule {
             stop: time(stop)?,
             every,
         })
+    }
+    /// The same schedule, its reads `apart` from each other at least.
+    pub fn spaced(self, apart: Duration) -> Self {
+        Self {
+            every: self.every.max(apart),
+            ..self
+        }
     }
     /// Whether its window opens on `day`.
     pub fn opens_on(&self, day: Weekday) -> bool {
