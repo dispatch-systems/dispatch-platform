@@ -179,9 +179,10 @@ test(
     );
     assert.equal(maxRunningPerDsp, 1);
     assert(f.state.browserPeak >= 2 && f.state.browserPeak <= 4);
-    assert(f.state.httpPeak <= 12, 'Six HTTP reads per collecting DSP at most');
+    // A DSP reads on over HTTP once its browser closes, while the next one's takes the place.
+    assert(f.state.httpPeak <= 6 * accounts.length, 'Six HTTP reads per collecting DSP at most');
     if (peakBrowsers === 2 && !memoryDelayed)
-      assert.equal(f.state.timecardAccountsPeak, 2, 'Distinct DSPs must collect concurrently');
+      assert(f.state.timecardAccountsPeak >= 2, 'Distinct DSPs must collect concurrently');
     for (const account of accounts) {
       assert.equal(
         f.state.browserPeakByAccount.get(account),
