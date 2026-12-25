@@ -7,11 +7,13 @@ import type {
 } from '../../api/index.js';
 import {
   asksToClose,
+  atHome,
   test,
   expect,
   demo,
   login,
   openDsp,
+  type Dispatch,
 } from '../../../../core/shell/tests/support/fixtures.js';
 import { connect, event, fromSlack, install } from '../../../slack/tests/support/slack.js';
 import { PIXEL, pastePicture } from '../support/pictures.js';
@@ -19,6 +21,29 @@ import { PIXEL, pastePicture } from '../support/pictures.js';
 // The seeded DSP texts through its demo's stand-in phone, (206) 555-0100, which received three
 // texts and delivers what it's given at once; it has no Slack until a test connects it. Routes is
 // on, and Live Route Data, which reads a provider, off: Today's Routes lists nobody.
+
+/** Pairs another of the seeded DSP's phones, and answers what has it receive a text just now. */
+async function receiving(dispatch: Dispatch) {
+  const owner = await dispatch.client();
+  const north = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
+  await owner.select(north.id);
+  const pairing = await owner.post('/api/dsp/communications/phones/pairing');
+  const at = dispatch.at(demo.memberDsp);
+  const paired = await dispatch.request(
+    '/api/communications/phone/pair',
+    { code: pairing.value.code, number: '(206) 555-0177', model: 'Pixel 8a', version: '1.0.0' },
+    at,
+  );
+  expect(paired.status, paired.body).toBe(200);
+  return async (number: string, body = 'Are you there?') => {
+    const reported = await dispatch.request(
+      '/api/communications/phone/texts',
+      { texts: [{ clientId: number, direction: 'in', number, body, at: Date.now() }] },
+      { ...at, authorization: `Bearer ${paired.value.key}` },
+    );
+    expect(reported.status, reported.body).toBe(200);
+  };
+}
 
 test('without Slack, a number not saved as a contact can be texted first and opened again in another format', async ({
   page,
@@ -256,34 +281,54 @@ test('with its phone and no Slack, Communications opens on Recents, where its te
   );
 });
 
+test('left for Home and opened again, the page has its list and its conversation at once, reads neither the list nor Today’s Routes twice, and shows a text that came meanwhile', async ({
+  page,
+  dispatch,
+}) => {
+  const text = await receiving(dispatch);
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  const asked = { list: 0, routes: 0 };
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/dsp/communications') asked.list++;
+    if (pathname === '/api/dsp/communications/routes') asked.routes++;
+  });
+  const phone = page.getByRole('link', { name: 'Dispatch Phone' });
+  await phone.click();
+  const list = page.getByRole('region', { name: 'Conversations' });
+  const stranger = list.getByRole('listitem').filter({ hasText: '(425) 555-0199' });
+  const words = 'Hi is this dispatch? I start Monday';
+  await stranger.getByRole('button').first().click();
+  const thread = page.getByRole('region', { name: '(425) 555-0199' }).locator('.thread');
+  await expect(thread).toContainText(words);
+  expect(asked).toEqual({ list: 1, routes: 1 });
+
+  await page.getByRole('link', { name: 'Home Page', exact: true }).click();
+  await atHome(page);
+  await text('4255550199', 'Which door?');
+  // What changed since waits until the test lets it go: what shows before is as it was left.
+  const updates = eventGate();
+  await page.route('**/api/dsp/communications/updates?*', async (route) => {
+    await updates.promise;
+    await route.continue();
+  });
+  await phone.click();
+  await stranger.getByRole('button').first().click();
+  await expect(stranger).toContainText(words);
+  await expect(thread).toContainText(words);
+  await expect(thread).not.toContainText('Which door?');
+  updates.release();
+  await expect(thread).toContainText('Which door?');
+  await expect(stranger).toContainText('Which door?');
+  expect(asked).toEqual({ list: 1, routes: 2 });
+});
+
 test('a press as someone else’s text moves the list marks nobody done; a moment later, and right after one’s own Done, it does', async ({
   page,
   dispatch,
 }) => {
-  const owner = await dispatch.client();
-  const north = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
-  await owner.select(north.id);
-  const pairing = await owner.post('/api/dsp/communications/phones/pairing');
-  const at = dispatch.at(demo.memberDsp);
-  const paired = await dispatch.request(
-    '/api/communications/phone/pair',
-    { code: pairing.value.code, number: '(206) 555-0177', model: 'Pixel 8a', version: '1.0.0' },
-    at,
-  );
-  expect(paired.status, paired.body).toBe(200);
-  /** A text the phone received just now. */
-  const text = async (number: string) => {
-    const reported = await dispatch.request(
-      '/api/communications/phone/texts',
-      {
-        texts: [
-          { clientId: number, direction: 'in', number, body: 'Are you there?', at: Date.now() },
-        ],
-      },
-      { ...at, authorization: `Bearer ${paired.value.key}` },
-    );
-    expect(reported.status, reported.body).toBe(200);
-  };
+  const text = await receiving(dispatch);
   await text('4255550141');
 
   await page.clock.install();
