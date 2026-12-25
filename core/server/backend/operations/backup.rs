@@ -185,43 +185,55 @@ pub fn restore(source: &Path, target: &Path) -> Result<Value> {
     }
     let accounts = target.join("data/platform/accounts.sqlite");
     if accounts.exists() {
-        let db = rusqlite::Connection::open(accounts)?;
-        db.execute_batch(
-            "DELETE FROM sessions;DELETE FROM resets;DELETE FROM invitations;DELETE FROM outbox;",
-        )?;
-        if table_exists(&db, "invitation_routes")? {
-            db.execute("DELETE FROM invitation_routes", [])?;
-        }
-        // Agents' credentials end like sessions do.
-        if let Some(agents) = crate::manifest::registry().agents {
-            (agents.restored)(&db)?;
-        }
+        end_access(&rusqlite::Connection::open(accounts)?)?;
     }
-    // Each DSP's own sign-ins and grants end the same way. A DSP whose setup failed may have
-    // no tables for them.
     let dsps = target.join("dsps");
     if dsps.is_dir() {
         for entry in fs::read_dir(dsps)? {
             let database = entry?.path().join("data/dispatch.sqlite");
-            if !database.is_file() {
-                continue;
-            }
-            let db = rusqlite::Connection::open(database)?;
-            if table_exists(&db, "sessions")? {
-                db.execute_batch(
-                    "DELETE FROM security_challenges;DELETE FROM session_security;\
-                     DELETE FROM session_metadata;DELETE FROM sessions;DELETE FROM resets;\
-                     DELETE FROM invitations;",
-                )?;
+            if database.is_file() {
+                end_dsp_access(&rusqlite::Connection::open(database)?)?;
             }
         }
     }
     for env in ["preview", "production"] {
         let jobs = target.join("data").join(env).join("jobs.sqlite");
         if jobs.exists() {
-            let db = rusqlite::Connection::open(jobs)?;
-            db.execute(CANCEL_RESTORED, [iso()])?;
+            cancel_jobs(&rusqlite::Connection::open(jobs)?)?;
         }
     }
     Ok(json!({"target":target,"files":files.len()}))
+}
+
+/// Ends what signed in to the platform whose restored database `db` is: its sessions, resets,
+/// invitations and mail to send, and agents' credentials.
+pub(crate) fn end_access(db: &rusqlite::Connection) -> Result<()> {
+    db.execute_batch(
+        "DELETE FROM sessions;DELETE FROM resets;DELETE FROM invitations;DELETE FROM outbox;",
+    )?;
+    if table_exists(db, "invitation_routes")? {
+        db.execute("DELETE FROM invitation_routes", [])?;
+    }
+    // Agents' credentials end like sessions do.
+    if let Some(agents) = crate::manifest::registry().agents {
+        (agents.restored)(db)?;
+    }
+    Ok(())
+}
+/// Ends a restored DSP's own sign-ins and grants the same way, in its database `db`. A DSP whose
+/// setup failed may have no tables for them.
+pub(crate) fn end_dsp_access(db: &rusqlite::Connection) -> Result<()> {
+    if table_exists(db, "sessions")? {
+        db.execute_batch(
+            "DELETE FROM security_challenges;DELETE FROM session_security;\
+             DELETE FROM session_metadata;DELETE FROM sessions;DELETE FROM resets;\
+             DELETE FROM invitations;",
+        )?;
+    }
+    Ok(())
+}
+/// Cancels the jobs a restored environment's database `db` has under way.
+pub(crate) fn cancel_jobs(db: &rusqlite::Connection) -> Result<()> {
+    db.execute(CANCEL_RESTORED, [iso()])?;
+    Ok(())
 }

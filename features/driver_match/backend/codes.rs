@@ -32,6 +32,20 @@ pub(crate) fn forget_dsp(store: &Store, dsp: &str) -> Result<()> {
     Ok(())
 }
 
+/// Lists the codes of a restored DSP's people again, so none is drawn for anyone else.
+pub(crate) fn restored(store: &Store, dsp: &str) -> Result<()> {
+    let people: Vec<(String, String)> = store
+        .dsp(dsp)?
+        .query_as("SELECT code,created_at FROM people", [])?;
+    for (code, created_at) in people {
+        store.platform.exec(
+            "INSERT OR IGNORE INTO driver_codes(code,dsp_id,created_at) VALUES (?,?,?)",
+            params![code, dsp, created_at],
+        )?;
+    }
+    Ok(())
+}
+
 /// How a new person's code is drawn.
 pub(super) enum Draw<'a> {
     /// At random, as every real DSP's people get theirs.

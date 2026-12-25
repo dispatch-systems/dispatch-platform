@@ -1,8 +1,17 @@
-//! What a DSP's backup can hold, as the owner chooses it: the DSP's own data, always; each
+//! What a backup is of (`Source`), and what a DSP's can hold, as the owner chooses it: the DSP's own data, always; each
 //! collector's database and each feature's added databases, by the registry, under their own
 //! names; the DSP's saved sign-ins; and its pictures. Each file of the DSP's folder belongs to one
 //! of them, and `cache`, what its owners collect again, to none.
-use crate::{Result, collection::registry::Provider, manifest::registry, tenancy::catalog};
+use super::PLATFORM;
+use crate::{
+    Result,
+    collection::registry::Provider,
+    db::identifier,
+    ensure,
+    foundation::config::{Config, Environment},
+    manifest::registry,
+    tenancy::catalog,
+};
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
@@ -19,6 +28,9 @@ pub const DISPATCH: &str = "dispatch";
 pub const LOGINS: &str = "logins";
 /// The DSP's own database, which every backup holds.
 pub const DSP_DATABASE: &str = "data/dispatch.sqlite";
+/// The platform's own database and its key, which every backup of Dispatch's own data holds.
+pub const PLATFORM_DATABASE: &str = "data/platform/accounts.sqlite";
+pub const PLATFORM_KEY: &str = "data/platform/platform.key";
 /// The files its features keep that aren't databases, and those kept in the object store.
 pub const PICTURES: &str = "pictures";
 
@@ -27,6 +39,76 @@ pub const PICTURES: &str = "pictures";
 pub struct Item {
     pub id: String,
     pub label: String,
+}
+
+/// What a backup is of: a DSP, by its folder, or Dispatch's own data, by the server's root and its
+/// environment.
+#[derive(Clone)]
+pub enum Source {
+    Dsp(PathBuf),
+    Platform(PathBuf, Environment),
+}
+impl Source {
+    /// The DSP `of`, or Dispatch's own data (`PLATFORM`), on the server `config` is of.
+    pub fn of(config: &Config, of: &str) -> Result<Self> {
+        if of == PLATFORM {
+            return Ok(Self::Platform(config.root.clone(), config.environment));
+        }
+        ensure(identifier(of, "dsp_"), "invalid_dsp_id", 400)?;
+        Ok(Self::Dsp(config.root.join("dsps").join(of)))
+    }
+    /// The folder its files' paths are in.
+    pub fn folder(&self) -> &Path {
+        match self {
+            Self::Dsp(folder) | Self::Platform(folder, _) => folder,
+        }
+    }
+    /// What a backup of it can hold: of Dispatch's own data, all of it.
+    pub fn items(&self) -> Vec<Item> {
+        match self {
+            Self::Dsp(folder) => items(folder),
+            Self::Platform(..) => vec![Item {
+                id: DISPATCH.into(),
+                label: "Dispatch".into(),
+            }],
+        }
+    }
+    /// Its files one of `held` holds.
+    pub fn files(&self, held: &[String]) -> Result<Vec<Found>> {
+        match self {
+            Self::Dsp(folder) => files(folder, held),
+            Self::Platform(root, environment) => platform_files(root, *environment),
+        }
+    }
+    /// The files every backup of it holds: one without them is no backup.
+    pub fn always(&self) -> &'static [&'static str] {
+        match self {
+            Self::Dsp(_) => &[DSP_DATABASE],
+            Self::Platform(..) => &[PLATFORM_DATABASE, PLATFORM_KEY],
+        }
+    }
+}
+
+/// Dispatch's own databases and keys: those right in the platform's folder and the environment's.
+/// What else is there is this server's alone, as its updater's records and its browsers' runs, or
+/// made again, and the DSPs' folders are backed up on their own.
+fn platform_files(root: &Path, environment: Environment) -> Result<Vec<Found>> {
+    let mut found = Vec::new();
+    for folder in ["platform", environment.as_str()] {
+        let folder = Path::new("data").join(folder);
+        for (path, stat) in entries(root, &folder)? {
+            let kind = path.extension().and_then(|extension| extension.to_str());
+            if held_whole(&path, &stat) && matches!(kind, Some("sqlite" | "key")) {
+                found.push(Found {
+                    database: kind == Some("sqlite"),
+                    path,
+                    item: DISPATCH.into(),
+                });
+            }
+        }
+    }
+    found.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(found)
 }
 
 /// Which item each folder of `data/` belongs to, by the registry: a collector's database is
@@ -132,32 +214,43 @@ fn walk(folder: &Path, relative: &Path, each: &mut impl FnMut(&Path)) -> Result<
     if relative == Path::new("state/browsers") {
         return Ok(());
     }
-    let entries = match fs::read_dir(folder.join(relative)) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
-    for entry in entries {
-        let entry = entry?;
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        let path = relative.join(name);
-        let stat = fs::symlink_metadata(entry.path())?;
+    for (path, stat) in entries(folder, relative)? {
         if stat.is_dir() {
             walk(folder, &path, each)?;
-        } else if stat.is_file()
-            && stat.nlink() == 1
-            && !name.ends_with("-wal")
-            && !name.ends_with("-shm")
-            && !name.ends_with("-journal")
-            && !name.ends_with(".lock")
-        {
+        } else if held_whole(&path, &stat) {
             each(&path);
         }
     }
     Ok(())
+}
+
+/// What's right in `relative`, by its path in `folder`: nothing where the folder isn't there.
+fn entries(folder: &Path, relative: &Path) -> Result<Vec<(PathBuf, fs::Metadata)>> {
+    let entries = match fs::read_dir(folder.join(relative)) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if let Some(name) = entry.file_name().to_str() {
+            found.push((relative.join(name), fs::symlink_metadata(entry.path())?));
+        }
+    }
+    Ok(found)
+}
+
+/// Whether the file `path` is one a backup copies whole: a file of its own, no link, and none of
+/// SQLite's beside a database.
+fn held_whole(path: &Path, stat: &fs::Metadata) -> bool {
+    let name = path.to_string_lossy();
+    stat.is_file()
+        && stat.nlink() == 1
+        && !name.ends_with("-wal")
+        && !name.ends_with("-shm")
+        && !name.ends_with("-journal")
+        && !name.ends_with(".lock")
 }
 
 #[cfg(test)]

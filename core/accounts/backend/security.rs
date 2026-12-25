@@ -18,6 +18,27 @@ const CHALLENGE_TTL: i64 = 5 * 60000;
 const SECOND_FACTOR_FAILURES: i64 = 20;
 const DAY: i64 = 86_400_000;
 
+/// What the authenticator app of the account `user` is sealed for.
+fn authenticator_binding(user: &str) -> String {
+    format!("authenticator:{user}")
+}
+
+/// Seals each authenticator app `people` keep with `to`, the platform's key, as sealed with
+/// `from`, another platform's, as a DSP restored from a backup of it brings them.
+pub(crate) fn reseal_authenticators(people: &Db, from: &[u8], to: &[u8]) -> Result<()> {
+    let apps: Vec<(String, String)> =
+        people.query_as("SELECT user_id,secret FROM authenticator_apps", [])?;
+    for (user, secret) in apps {
+        let binding = authenticator_binding(&user);
+        let secret = crypto::encrypt(to, &binding, &crypto::decrypt(from, &binding, &secret)?)?;
+        people.exec(
+            "UPDATE authenticator_apps SET secret=? WHERE user_id=?",
+            [secret, user],
+        )?;
+    }
+    Ok(())
+}
+
 /// A passkey's ID as Dispatch stores it: the hash of its credential ID in unpadded URL-safe base64,
 /// quoted as JSON, the form every stored passkey's ID was made from. webauthn-rs writes the
 /// credential ID itself as a list of bytes, which would give each passkey a new ID.
@@ -379,7 +400,7 @@ impl Store {
             .ok_or_else(|| Error::new("invalid_authenticator_code", 403))?;
         let encrypted = crypto::encrypt(
             &self.key,
-            &format!("authenticator:{}", a.user.id),
+            &authenticator_binding(&a.user.id),
             &serde_json::json!(secret),
         )?;
         let people = self.people(a)?;
@@ -463,7 +484,7 @@ impl Store {
             row.ok_or_else(|| Error::new("authenticator_unavailable", 409))?;
         let value = crypto::decrypt(
             &self.key,
-            &format!("authenticator:{}", account.user.id),
+            &authenticator_binding(&account.user.id),
             &encrypted,
         )?;
         let secret = value

@@ -300,10 +300,10 @@ pub fn logged(db: &Store, dsp: &str) -> Result<String> {
 }
 
 /// Keeps the schedule every DSP starts with for one that has none kept: a DSP's first is kept
-/// once there's somewhere to keep its backups.
-pub fn start(db: &Store, dsp: &str, tz: &TimeZone) -> Result<()> {
-    if db
-        .platform
+/// once there's somewhere to keep its backups. Dispatch's own data has the same, for good, and no
+/// pictures to leave out.
+pub fn start(platform: &Db, dsp: &str, tz: &TimeZone) -> Result<()> {
+    if platform
         .one_as::<(i64,)>(
             "SELECT revision FROM backup_schedules WHERE dsp_id=?",
             [dsp],
@@ -312,12 +312,12 @@ pub fn start(db: &Store, dsp: &str, tz: &TimeZone) -> Result<()> {
     {
         return Ok(());
     }
-    db.platform.transaction(|| {
-        db.platform.exec(
+    platform.transaction(|| {
+        platform.exec(
             "INSERT INTO backup_schedules(dsp_id,enabled,revision,generation) VALUES (?,1,1,?)",
             params![dsp, generation()?],
         )?;
-        write_rules(&db.platform, dsp, &[Kept::first()], tz)
+        write_rules(platform, dsp, &[Kept::first()], tz)
     })
 }
 
@@ -439,7 +439,7 @@ fn write_rules(platform: &Db, dsp: &str, rules: &[Kept], tz: &TimeZone) -> Resul
 /// over it: on, each rule runs next when it would from now.
 pub fn switch(db: &Store, dsp: &str, enabled: bool) -> Result<()> {
     let tz = timezone(db, dsp)?;
-    start(db, dsp, &tz)?;
+    start(&db.platform, dsp, &tz)?;
     db.platform.transaction(|| {
         db.platform.exec(
             "UPDATE backup_schedules SET enabled=? WHERE dsp_id=?",

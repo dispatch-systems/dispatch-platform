@@ -324,6 +324,23 @@ pub(super) fn run(db: &Db, kind: &str, list: &[Migration], owned: &[OwnedMigrati
     Ok(())
 }
 
+/// Whether a newer release migrated the database: it records a migration this binary doesn't
+/// know, of the kind's own list or of a feature this binary has. A feature it doesn't have says
+/// nothing, as one removed since leaves its migrations recorded. The database is only read.
+pub fn newer(db: &Db, kind: Kind) -> Result<bool> {
+    let (list, owned) = (kind.migrations(), kind.owned_migrations());
+    let known = |owner: &str, id: u32| {
+        let mut own = owned.iter().filter(|each| each.owner == owner).peekable();
+        own.peek().is_none() || own.any(|each| each.migration.id == id)
+    };
+    Ok(applied(db)?
+        .iter()
+        .any(|id| list.iter().all(|migration| migration.id != *id))
+        || applied_owned(db)?
+            .iter()
+            .any(|(owner, id)| !known(owner, *id)))
+}
+
 /// Brings an open database up to this binary's list for its kind. Runs where
 /// initialization always has: startup, the operator commands and provisioning.
 /// Requests open databases without it.

@@ -2,7 +2,8 @@
 //! addresses, region `auto`, each request signed with Signature Version 4), where what a DSP keeps
 //! off this server's disk is kept. Every key is the server's own, `dsps/<dsp>/<owner>/<sha256>`:
 //! a DSP's ID it checked, the owner's name, and the SHA-256 of the bytes, never what a request
-//! named, so one DSP's objects are never another's. Bytes go up streamed from their file and
+//! named, so one DSP's objects are never another's. Dispatch's own, which the backups' bucket
+//! alone holds, are under `platform/` (`PLATFORM`). Bytes go up streamed from their file and
 //! come down streamed, a request given up when R2 stops answering for half a minute: a download
 //! when a read of its bytes waits that long, however long its reader waits between reads. An
 //! upload is given up when it sends nothing for half a minute, R2 doesn't answer half a minute
@@ -21,6 +22,8 @@ use sha2::{Digest, Sha256};
 use std::{path::Path, pin::Pin, time::Duration};
 use tokio::io::AsyncReadExt;
 
+/// Whose Dispatch's own objects are, in place of a DSP's ID, which none is written as.
+pub const PLATFORM: &str = "platform";
 /// The region R2 is signed for: it has one.
 const REGION: &str = "auto";
 /// What a request's signature says of a body it doesn't hash, as one streamed over TLS.
@@ -318,8 +321,11 @@ fn owned(dsp: &str, owner: &str) -> Result<String> {
     )?;
     Ok(format!("{}{owner}/", of_dsp(dsp)?))
 }
-/// Where the DSP's keys begin.
+/// Where the DSP's keys begin, or Dispatch's own (`PLATFORM`).
 fn of_dsp(dsp: &str) -> Result<String> {
+    if dsp == PLATFORM {
+        return Ok(format!("{PLATFORM}/"));
+    }
     ensure(identifier(dsp, "dsp_"), "invalid_dsp_id", 400)?;
     Ok(format!("dsps/{dsp}/"))
 }

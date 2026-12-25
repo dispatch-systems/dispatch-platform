@@ -10,6 +10,7 @@ mod notices;
 mod passwords;
 pub mod preferences;
 mod security;
+pub(crate) use security::reseal_authenticators;
 mod sessions;
 pub mod settings;
 

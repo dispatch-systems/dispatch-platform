@@ -28,6 +28,10 @@ pub struct Deleting {
     pub forget_member: Option<ForgetMember>,
     /// Lets go of what it holds of the DSP in memory, once the DSP is deleted.
     pub forgotten: Option<fn(&State, &str)>,
+    /// Puts back, from the DSP's folder, what `forget` lets go of that the DSP can't do without,
+    /// as a deleted DSP is restored from a backup, in the transaction that brings its rows back.
+    /// What another DSP has taken since stays that DSP's.
+    pub restored: Option<fn(&Store, &str) -> Result<()>>,
 }
 impl Deleting {
     /// A feature keeping nothing of a DSP outside its folder.
@@ -36,6 +40,7 @@ impl Deleting {
         forget: None,
         forget_member: None,
         forgotten: None,
+        restored: None,
     };
 }
 

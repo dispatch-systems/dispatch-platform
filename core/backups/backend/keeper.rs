@@ -1,13 +1,18 @@
-//! What takes the DSPs' backups: once a minute, or as soon as one is asked for by hand, it asks
+//! What takes the backups, the DSPs' and Dispatch's own data's: once a minute, or as soon as one is asked for by hand, it asks
 //! for a backup by each rule that's due, takes each that waits, one at a time, the oldest first,
 //! then lets go of those that expired and of the files no backup holds any more. It works
 //! outside requests, its own copies of the databases made beside the server's, so a page never
 //! waits on it. Without somewhere to keep backups it does nothing.
 use super::{
-    FILES, MANIFESTS, Vault, history, schedule,
+    FILES, MANIFESTS, PLATFORM, Vault, history, listing, schedule,
     take::{self, Asked},
 };
-use crate::{Changes, Result, State, db::now, foundation::observability};
+use crate::{
+    Changes, Result, State,
+    db::{Db, now},
+    foundation::{clock, observability},
+};
+use jiff::tz::TimeZone;
 use serde_json::json;
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
@@ -46,24 +51,9 @@ pub async fn pass(state: &Arc<State>, vault: &Vault) -> Result<()> {
                 [],
             )?;
             for (dsp,) in dsps {
-                let tz = schedule::timezone(db, &dsp)?;
-                schedule::start(db, &dsp, &tz)?;
-                db.platform.transaction(|| {
-                    let at = now();
-                    for rule in schedule::due(&db.platform, &dsp, &tz, at)? {
-                        history::ask(
-                            &db.platform,
-                            &dsp,
-                            rule.id.as_deref(),
-                            None,
-                            rule.keep,
-                            &rule.skipped,
-                        )?;
-                    }
-                    Ok(())
-                })?;
+                ask_due(&db.platform, &dsp, &schedule::timezone(db, &dsp)?)?;
             }
-            Ok(())
+            ask_due(&db.platform, PLATFORM, &clock::server())
         })
         .await?;
     while let Some(history::Waiting { id, dsp, skipped }) = state
@@ -109,7 +99,26 @@ pub async fn pass(state: &Arc<State>, vault: &Vault) -> Result<()> {
     prune(state, vault).await
 }
 
-/// Lets go of the backups that expired: their descriptions, then each file one held that no
+/// Asks for a backup of `dsp` by each of its rules that's due where it is, `tz`, its first
+/// schedule kept if it has none.
+fn ask_due(platform: &Db, dsp: &str, tz: &TimeZone) -> Result<()> {
+    schedule::start(platform, dsp, tz)?;
+    platform.transaction(|| {
+        for rule in schedule::due(platform, dsp, tz, now())? {
+            history::ask(
+                platform,
+                dsp,
+                rule.id.as_deref(),
+                None,
+                rule.keep,
+                &rule.skipped,
+            )?;
+        }
+        Ok(())
+    })
+}
+
+/// Lets go of the backups that expired: their entries in the listing, then their descriptions, then each file one held that no
 /// backup kept holds, then the backups themselves, so a pass cut short leaves them to the next.
 /// Nothing the platform doesn't know a backup of held goes: a bucket a new server starts with
 /// keeps what an older one took.
@@ -131,6 +140,7 @@ async fn prune(state: &Arc<State>, vault: &Vault) -> Result<()> {
         };
         let mut objects = HashSet::new();
         for backup in &gone {
+            listing::remove(vault, &backup.id).await?;
             vault
                 .objects
                 .delete(&dsp, MANIFESTS, &vault.manifest(&backup.id))

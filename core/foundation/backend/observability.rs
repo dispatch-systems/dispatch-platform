@@ -30,6 +30,8 @@ tokio::task_local! {
 std::thread_local! {
     /// The events this thread logged while `recorded` runs.
     static RECORDED: std::cell::RefCell<Option<Vec<Value>>> = const { std::cell::RefCell::new(None) };
+    /// Whether this thread prints its errors alone, while `quietly` runs.
+    static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 pub fn event(level: &str, event: &str, fields: Value) {
@@ -39,7 +41,18 @@ pub fn event(level: &str, event: &str, fields: Value) {
             recorded.push(line.clone());
         }
     });
-    eprintln!("{line}");
+    if level == "error" || !QUIET.get() {
+        eprintln!("{line}");
+    }
+}
+
+/// Runs `work`, printing only the errors it logs on this thread: for a command a person reads,
+/// which says in its own words what it did.
+pub fn quietly<T>(work: impl FnOnce() -> T) -> T {
+    let outer = QUIET.replace(true);
+    let answer = work();
+    QUIET.set(outer);
+    answer
 }
 
 /// Runs `work`, answering what it answers and each event it logged on this thread, as logged:

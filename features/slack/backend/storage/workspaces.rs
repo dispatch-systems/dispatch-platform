@@ -65,6 +65,20 @@ pub fn forget_dsp(db: &Store, dsp: &str) -> Result<()> {
     Ok(())
 }
 
+/// Makes each workspace a restored DSP has its own again, unless another DSP added it since.
+pub fn restored(db: &Store, dsp: &str) -> Result<()> {
+    let workspaces: Vec<(String, String)> = db
+        .dsp(dsp)?
+        .query_as("SELECT team_id,connected_at FROM slack_workspaces", [])?;
+    for (team, connected_at) in workspaces {
+        db.platform.exec(
+            "INSERT OR IGNORE INTO slack_teams(team_id,dsp_id,connected_at) VALUES (?,?,?)",
+            params![team, dsp, connected_at],
+        )?;
+    }
+    Ok(())
+}
+
 /// The tables Slack declares in each DSP's database, which removing a workspace clears of it.
 fn workspace_tables() -> impl Iterator<Item = &'static str> {
     crate::FEATURE

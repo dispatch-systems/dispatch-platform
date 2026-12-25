@@ -217,6 +217,7 @@ pub const FEATURE: Feature = Feature {
     deleting: Deleting {
         revoke: Some(backend::connection::revoke),
         forget: Some(backend::storage::workspaces::forget_dsp),
+        restored: Some(backend::storage::workspaces::restored),
         forgotten: Some(|_, dsp| backend::bot::pacing::forgotten(dsp)),
         ..Deleting::NONE
     },

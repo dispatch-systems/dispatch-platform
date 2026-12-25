@@ -1,7 +1,7 @@
 //! One of a DSP's backups as the platform owner saves it: a zip of its files as they were, each
 //! at its place in the DSP's folder, a picture under `objects/`, with `backup.json`, the backup's
 //! own description, but the platform's key. Put together aside, then sent as it's read.
-use super::{FILES, MANIFESTS, Vault, blocking, history, schedule, seal, take};
+use super::{FILES, Vault, blocking, history, schedule, seal, take};
 use crate::{
     Changes, Error, Result, State,
     db::{self, s},
@@ -82,26 +82,14 @@ async fn zipped(vault: &Vault, dsp: &str, id: &str, files: &[Value], path: &Path
     let mut zip = ZipWriter::new(File::create(path)?);
     let options = SimpleFileOptions::default().large_file(true);
     let sealed = path.with_extension("sealed");
-    let mut manifest = {
-        let object = vault.manifest(id);
-        take::fetch(vault, dsp, MANIFESTS, &object, "backup_incomplete", &sealed).await?;
-        let (key, binding, from) = (vault.key, Vault::described(dsp, id), sealed.clone());
-        blocking(move || seal::open_json(&key, &binding, &from)).await?
-    };
-    // The description is this backup's: of its DSP, by its ID, naming the files it holds.
+    let mut manifest = take::description(vault, dsp, id).await?;
+    // It names the files the backup holds.
     let named: Vec<&str> = manifest["files"]
         .as_array()
         .map(|named| named.iter().map(|file| s(file, "object")).collect())
         .unwrap_or_default();
     let held: Vec<&str> = files.iter().map(|file| s(file, "object")).collect();
-    crate::ensure(
-        manifest["format"] == take::FORMAT
-            && manifest["backup"] == id
-            && manifest["dsp"]["id"] == dsp
-            && named == held,
-        "invalid_backup",
-        502,
-    )?;
+    crate::ensure(named == held, "invalid_backup", 502)?;
     // The platform's key goes nowhere but a restore.
     if let Some(manifest) = manifest.as_object_mut() {
         manifest.remove("platformKey");

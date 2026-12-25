@@ -3,6 +3,7 @@
 use super::{
     api::types::{Backup, BackupDay, BackupItem, DspBackups, KeepUnit},
     contents,
+    listing::Listed,
     schedule::{self, Keep},
 };
 use crate::{
@@ -303,6 +304,53 @@ pub fn sizes(platform: &Db, dsp: &str) -> Result<HashMap<String, i64>> {
         }
     }
     Ok(sizes)
+}
+
+/// What the backup `id` is of, where the platform knows it.
+pub fn source(platform: &Db, id: &str) -> Result<Option<String>> {
+    let row: Option<(String,)> = platform.one_as("SELECT dsp_id FROM backups WHERE id=?", [id])?;
+    Ok(row.map(|(dsp,)| dsp))
+}
+
+/// The backups the platform knows were taken.
+pub fn taken(platform: &Db) -> Result<HashSet<String>> {
+    let rows: Vec<(String,)> =
+        platform.query_as("SELECT id FROM backups WHERE status='succeeded'", [])?;
+    Ok(rows.into_iter().map(|(id,)| id).collect())
+}
+
+/// How long the backup `id` is kept and by which rule, for its entry in the listing.
+pub fn kept(platform: &Db, id: &str) -> Result<Value> {
+    let sql = "SELECT rule_id,created_at,expires_at,keep_last,skipped FROM backups WHERE id=?";
+    platform
+        .one(sql, [id])?
+        .ok_or_else(|| Error::new("backup_not_found", 404))
+}
+
+/// Keeps `listed`, holding `files`, as this platform's own: one the bucket holds and a restored
+/// platform doesn't know was taken, so its tab shows it, no file it shares goes before it does,
+/// and it expires when it would have.
+pub fn adopt(platform: &Db, listed: &Listed, files: &Value) -> Result<()> {
+    let kept = &listed.kept;
+    platform.exec(
+        "INSERT INTO backups(id,dsp_id,rule_id,status,created_at,finished_at,expires_at,keep_last,\
+         skipped,size,files) VALUES (?,?,?,'succeeded',?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET \
+         status=excluded.status,finished_at=excluded.finished_at,expires_at=excluded.expires_at,\
+         size=excluded.size,files=excluded.files,error=NULL",
+        params![
+            listed.backup,
+            listed.dsp,
+            kept["rule_id"].as_str(),
+            kept["created_at"].as_i64().unwrap_or(listed.taken_at),
+            listed.taken_at,
+            kept["expires_at"].as_i64(),
+            kept["keep_last"].as_i64(),
+            kept["skipped"].as_str().unwrap_or("[]"),
+            listed.size,
+            files.to_string(),
+        ],
+    )?;
+    Ok(())
 }
 
 /// The files one of the DSP's backups holds, once it's taken.
