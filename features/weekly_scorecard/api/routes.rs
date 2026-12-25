@@ -43,7 +43,7 @@ fn weeks(db: &Store, c: &Member, _: &Input) -> Result<Reply> {
 fn collect(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     let b = &input.body;
     v::fields(b, &["requestId", "week"])?;
-    let key = v::text(b, "requestId", 1, 128)?;
+    let key = v::request_id(b)?;
     let week = if b.get("week").is_some() {
         let week = v::text(b, "week", 8, 8)?;
         weeks::parse_week(week)?;

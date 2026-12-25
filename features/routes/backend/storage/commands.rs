@@ -111,8 +111,7 @@ pub(super) fn routes_jobs(store: &Store, id: &str, mode: Mode) -> Result<Vec<(St
 }
 
 /// Starts a day's inactive publication for `job`: the publication row, both lists'
-/// responses, prepared before its database turn, and the planned routes. A previous attempt's
-/// publication is left to the sweep.
+/// responses, prepared before its database turn, and the planned routes.
 /// `lists` is the validated capture with its itineraries taken out; `itineraries`
 /// is how many it had.
 pub(in crate::backend) fn stage_prepared_routes_start(
@@ -132,11 +131,11 @@ pub(in crate::backend) fn stage_prepared_routes_start(
         .unwrap_or_default();
     let day = capture.scope.date.as_str();
     db.transaction(|| {
-        // A previous attempt's day is handed to `sweep_routes`, which deletes it in
-        // small steps; its job id is freed for this attempt.
+        // The job's ID is freed for this attempt. A day an attempt before it left staged is handed
+        // to `sweep_routes`, which deletes it in small steps; one it made the day's read, as when
+        // the server stopped before the job ended, stays that until this attempt's is published.
         db.exec(
-            "UPDATE route_publications SET job_id=job_id||':abandoned:'||id \
-             WHERE job_id=? AND active=0",
+            "UPDATE route_publications SET job_id=job_id||':abandoned:'||id WHERE job_id=?",
             [job],
         )?;
         db.0.prepare_cached(

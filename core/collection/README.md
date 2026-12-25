@@ -185,7 +185,9 @@ Routes, under `/api/dsp/collectors` (`api/routes/collectors.rs`):
 - `POST …/{collection}/enabled` `{enabled, revision}`: turns every rule on or off.
 - `POST …/{collection}/preview` `{rules}`: their next five runs, unsaved.
 - `POST …/{collection}/collect` `{collects, requestId}`: queues now what one run of a rule
-  collecting by `collects` queues, under the permission its collection runs under.
+  collecting by `collects` queues, under the permission its collection runs under. Its
+  `requestId`, as every request's that queues a job, has letters, digits, `-`, `_` and `.` alone, so
+  it's never a key of the server's own (`validate::request_id`).
 
 `{collection}` is a collection's own schedule name. The first four are open to a member holding
 any collection's schedule permission, then refuse one who lacks that collection's; a save or

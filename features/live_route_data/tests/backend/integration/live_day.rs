@@ -334,7 +334,7 @@ async fn a_dsps_live_route_data_through_its_days() {
         assert!((pair[1].at - pair[0].at - EVERY.as_millis() as i64).abs() <= 1000);
     }
     // Its stop has the day collected, which live route data keeps until then.
-    assert_eq!(server.queued().await, [format!("live:{first_day}")]);
+    assert_eq!(server.queued().await, [format!("routes:live:{first_day}")]);
     assert_eq!(server.history(first_day).await, None);
     assert_eq!(server.live_day().await, Some(first_day.to_string()));
     server.collected().await;
@@ -415,7 +415,7 @@ async fn a_dsps_live_route_data_through_its_days() {
     assert!(server.queued().await.is_empty());
     server.connected(true).await;
     until(close + 8 * MINUTE).await;
-    assert_eq!(server.queued().await, [format!("live:{fourth_day}")]);
+    assert_eq!(server.queued().await, [format!("routes:live:{fourth_day}")]);
     server.collected().await;
     assert_eq!(server.history(fourth_day).await.as_deref(), Some(READ));
 
@@ -429,7 +429,7 @@ async fn a_dsps_live_route_data_through_its_days() {
     server.full(true).await;
     // Its stop is due as its window closes.
     until(first + 6 * EVERY + 30 * SECOND).await;
-    let stopped = format!("live:{fifth_day}");
+    let stopped = format!("routes:live:{fifth_day}");
     assert!(!server.queued().await.contains(&stopped));
     server.full(false).await;
     until(close + 6 * MINUTE).await;

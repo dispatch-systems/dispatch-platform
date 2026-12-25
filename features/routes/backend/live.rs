@@ -612,12 +612,12 @@ pub async fn clear_live(state: &Arc<State>, dsp: &str) -> Result<()> {
 
 /// The key of the job a stopped live day is collected by.
 fn stopped_key(day: &str) -> String {
-    format!("live:{day}")
+    format!("routes:live:{day}")
 }
-/// Whether `job` is the one a stop queued to collect `day`, rather than one someone asked for by
-/// the same key.
+/// Whether `job` is the one a stop queued to collect `day`: no request's ID makes its key
+/// (`validate::request_id`).
 pub(super) fn stopped(job: &JobRow, day: &str) -> bool {
-    job.actor_id.is_none() && job.idempotency_key == stopped_key(day)
+    job.idempotency_key == stopped_key(day)
 }
 /// What queueing a stopped day is refused with once nothing is left to queue: its job was queued
 /// already, asked for otherwise than it would be now, or the DSP no longer keeps the day.

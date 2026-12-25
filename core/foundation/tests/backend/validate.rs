@@ -32,6 +32,22 @@ fn days_and_ids_are_refused_past_their_limits() {
 }
 
 #[test]
+fn a_requests_id_has_no_colon_as_the_servers_own_keys_do() {
+    let (longest, longer) = ("a".repeat(128), "a".repeat(129));
+    for (id, taken) in [
+        ("2f0a-day_1.b", true),
+        (&longest, true),
+        (&longer, false),
+        ("", false),
+        ("collect:one:day", false),
+    ] {
+        let given = serde_json::json!({ "requestId": id });
+        assert_eq!(request_id(&given).is_ok(), taken, "{id}");
+    }
+    assert!(request_id(&serde_json::json!({})).is_err());
+}
+
+#[test]
 fn a_timezone_is_one_the_database_names_written_as_it_writes_it() {
     for (zone, known) in [
         ("America/Chicago", true),

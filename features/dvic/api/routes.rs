@@ -87,7 +87,7 @@ fn status(db: &Store, c: &Member, _: &Input) -> Result<Reply> {
 fn collect(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     let b = &input.body;
     v::fields(b, &["requestId", "week", "weeks", "viewing"])?;
-    let key = v::text(b, "requestId", 1, 128)?;
+    let key = v::request_id(b)?;
     let week = optional(b, "week", |b, key| v::text(b, key, 8, 8))?;
     // A day of the week the page shows, whose publication weeks the sync checks too.
     let viewing = optional(b, "viewing", |b, key| v::text(b, key, 10, 10))?;

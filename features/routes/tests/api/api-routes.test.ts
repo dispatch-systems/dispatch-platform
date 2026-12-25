@@ -37,6 +37,11 @@ test('a day of routes is collected on request, stored in normalized rows and lis
     (await owner.post('/api/dsp/routes/collect', { requestId: 'bad', date: '2026-13-01' })).status,
     400,
   );
+  // The key a stopped live day is collected by is the server's alone.
+  assert.equal(
+    (await owner.post('/api/dsp/routes/collect', { requestId: 'routes:live:2026-09-25' })).status,
+    400,
+  );
   assert.equal(
     (
       await owner.post('/api/dsp/routes/collect', {

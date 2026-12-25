@@ -47,12 +47,13 @@ it is live route data, in a database of its own, `routelive`.
   assigns are named before their itinerary is read, and Driver Match hears of each driver it names
   first (`people.changed`). `clear_live` empties it and gives the file's space back, as a day
   starts. `collect_live_day` queues the standard collection of the day as its reading stops, under
-  the key `live:<day>`, so once however often it's asked: a final read once the day has ended where
-  the DSP is, a snapshot otherwise, so a day's later final read replaces it. That job's publication
-  empties live route data of the day in one step with it, whichever read is the day's. Until then,
-  as while the job waits or once it has failed, live route data keeps the day, until the next day
-  starts. Keep, publication and clear identify the live read by its active publication, ignoring
-  inactive rows; two active live publications are refused as ambiguous (`routes_capture_invalid`).
+  the key `routes:live:<day>`, so once however often it's asked: a final read once the day has ended
+  where the DSP is, a snapshot otherwise, so a day's later final read replaces it. That job's
+  publication empties live route data of the day in one step with it, whichever read is the day's.
+  Until then, as while the job waits or once it has failed, live route data keeps the day, until the
+  next day starts. Keep, publication and clear identify the live read by its active publication,
+  ignoring inactive rows; two active live publications are refused as ambiguous
+  (`routes_capture_invalid`).
   The drivers named earlier in the live day remain named until a read of another day or scope
   resets it, or it's emptied. All three refuse while Routes is off.
 - **People cache:** a forward live poll in the same current publication preserves the DSP's

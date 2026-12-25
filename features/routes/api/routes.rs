@@ -107,7 +107,7 @@ fn day(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
 fn collect(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     let b = &input.body;
     v::fields(b, &["requestId", "date", "mode", "days"])?;
-    let key = v::text(b, "requestId", 1, 128)?;
+    let key = v::request_id(b)?;
     let date = if b.get("date").is_some() {
         let date = v::text(b, "date", 10, 10)?;
         v::date(date)?;

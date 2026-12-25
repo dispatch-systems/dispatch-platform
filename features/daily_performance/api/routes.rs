@@ -35,7 +35,7 @@ fn summary(db: &Store, c: &Member, _: &Input) -> Result<Reply> {
 fn collect(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     let body = &input.body;
     v::fields(body, &["requestId", "date", "from", "to"])?;
-    let key = v::text(body, "requestId", 1, 100)?;
+    let key = v::request_id(body)?;
     let default_date =
         (super::super::backend::storage::today(db, c.dsp_id())? - 1.days()).to_string();
     let (from, to) = if body.get("from").is_some() || body.get("to").is_some() {

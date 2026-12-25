@@ -689,7 +689,7 @@ async fn a_stopped_day_is_collected_once_and_leaves_live_route_data_as_its_read_
     for _ in 0..2 {
         collect_live_day(&state, &dsp, today).await.unwrap();
     }
-    let asked = (format!("live:{today}"), "snapshot".to_owned());
+    let asked = (format!("routes:live:{today}"), "snapshot".to_owned());
     assert_eq!(queued(&db, &dsp), [asked]);
     assert_eq!(live_day(&db, &dsp), Some(today.to_string()));
 
@@ -723,6 +723,33 @@ async fn a_stopped_day_is_collected_once_and_leaves_live_route_data_as_its_read_
 }
 
 #[tokio::test]
+async fn a_stop_cut_off_once_its_read_was_the_days_empties_live_route_data_as_it_runs_again() {
+    let (_root, db, dsp, state) = ready();
+    let today = today(&db, &dsp);
+    let mut day = Day::new(&today.to_string());
+    keep_live(&state, &dsp, day.read(0)).await.unwrap();
+    collect_live_day(&state, &dsp, today).await.unwrap();
+    // Live route data's own commit fails, once historical route data has the day.
+    let live = db.routes_live_db(&dsp).unwrap();
+    let pinned = "CREATE TABLE pinned(id TEXT REFERENCES route_publications(id) \
+                  DEFERRABLE INITIALLY DEFERRED); \
+                  INSERT INTO pinned SELECT id FROM route_publications";
+    live.0.execute_batch(pinned).unwrap();
+    run(&state, &dsp, day.read(1)).await.unwrap_err();
+    live.0.execute_batch("DROP TABLE pinned").unwrap();
+    let saved = || saved_phones(&db, &dsp, &today.to_string());
+    let driven = |phone| DayPhones::Read(vec![latest("driver-1", phone), latest("driver-2", P2)]);
+    assert_eq!(saved(), driven(P1));
+    assert_eq!(live_day(&db, &dsp), Some(today.to_string()));
+
+    common::set_every_status(&db, "queued").unwrap();
+    day.phone(0, P3);
+    run(&state, &dsp, day.read(2)).await.unwrap();
+    assert_eq!(saved(), driven(P3));
+    assert_eq!(live_day(&db, &dsp), None);
+}
+
+#[tokio::test]
 async fn a_stopped_day_is_collected_as_it_would_be_then_and_only_while_the_dsp_keeps_it() {
     let (_root, db, dsp, state) = ready();
     let owner = common::a_user(&db);
@@ -740,19 +767,13 @@ async fn a_stopped_day_is_collected_as_it_would_be_then_and_only_while_the_dsp_k
     station("TST2");
     stop(yesterday).await.unwrap();
     station("TST1");
-    let asked = (format!("live:{yesterday}"), "final".to_owned());
+    let asked = (format!("routes:live:{yesterday}"), "final".to_owned());
     assert_eq!(queued(&db, &dsp), [asked]);
-    // Published, it leaves live route data the day it holds since, as does that day's collection
-    // someone asks for by the key its stop would.
+    // Published, it leaves live route data the day it holds since.
     let mut read = Day::new(&yesterday.to_string()).read(0);
     read.mode = Mode::Final;
     run(&state, &dsp, read).await.unwrap();
-    let (key, day) = (format!("live:{today}"), today.to_string());
-    let asker = Some(owner.as_str().into());
-    db.enqueue_routes(&dsp, asker, &key, Some(&day), Mode::Snapshot, 1)
-        .unwrap();
-    run(&state, &dsp, Day::new(&day).read(1)).await.unwrap();
-    assert_eq!(live_day(&db, &dsp), Some(day));
+    assert_eq!(live_day(&db, &dsp), Some(today.to_string()));
 
     // A day its window has passed is left, and nothing is queued with Cortex disconnected or
     // Routes off.
