@@ -162,9 +162,10 @@ export function ConversationPane({
     // Filed in another conversation, as its number changed hands as it went: follow it there,
     // what's shown as going left with this one.
     if (theirs.id !== id) return follow(theirs);
+    // Before the read that showing it asks for, which has it.
+    arrive(going, message.id);
     // As the server had it once sent; the next update says so for everyone.
     read.show(theirs, message, observed);
-    arrive(going, message.id);
     show(theirs);
   };
   const retry = useAction(async (failed: Message) => {
@@ -181,12 +182,11 @@ export function ConversationPane({
     [opened, last],
   );
   const replied = useReplied(known, me.id);
-  // The member as the DSP's messages show them: as their last does, here or in another
-  // conversation, else by their name.
+  // The member as the DSP's messages show them: as their last here does, or the first listed
+  // conversation they wrote in last, else by their name.
+  const own = (message: Message | null) => message?.sender?.userId === me.id;
   const mine = () =>
-    [...messages, ...conversations.map((each) => each.last)].findLast(
-      (message) => message?.sender?.userId === me.id,
-    )?.sender ?? {
+    (messages.findLast(own) ?? conversations.find((each) => own(each.last))?.last)?.sender ?? {
       userId: me.id,
       phoneId: null,
       automationId: null,

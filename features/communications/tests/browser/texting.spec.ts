@@ -773,6 +773,36 @@ test('a text shows once from Send on, as Sending until the server has it, whethe
   await expect(attach).toBeEnabled();
   expect(await counts.jsonValue()).toEqual([1, 2]);
 
+  // One taller than the thread, scrolled up within as it goes, stays where it was read.
+  const long = eventGate();
+  await page.route(
+    messages,
+    async (route) => {
+      await long.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await box.fill(Array.from({ length: 80 }, (_, at) => `Stop ${at + 1}`).join('\n'));
+  await send.click();
+  await expect(sending).toBeVisible();
+  const stops = conversation.locator('.bubble').filter({ hasText: 'Stop 80' });
+  const top = () => stops.evaluate((bubble) => Math.round(bubble.getBoundingClientRect().top));
+  const thread = conversation.locator('.thread');
+  const latest = await top();
+  await thread.evaluate(async (element) => {
+    element.scrollBy(0, -200);
+    // The thread notes its place as it scrolls, before the next frame.
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+  expect(await top()).toBe(latest + 200);
+  long.release();
+  await expect(attach).toBeEnabled();
+  await expect(stops).toHaveCount(1);
+  await expect(stops).not.toHaveAttribute('data-message-id', /^going:/);
+  expect(await top()).toBe(latest + 200);
+  await thread.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+
   // Refused.
   const refused = eventGate();
   await page.route(

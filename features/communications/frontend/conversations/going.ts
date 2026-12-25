@@ -6,7 +6,7 @@ import { byTs } from './messages.js';
 import type { Opened } from './reads.js';
 
 // What the member sends, shown as the open conversation's last message from Send until the
-// server answers, reading "Sending": the pane's own, never among the conversations read
+// server's is there, reading "Sending": the pane's own, never among the conversations read
 // (`reads.ts`). It goes in the same draw that shows the server's, which an update can bring
 // before the answer does, and the server's takes its place as it was drawn, so its photo and
 // pictures don't load again.
@@ -16,13 +16,17 @@ export type GoingPhoto = CommunicationsUpload & { shown: string };
 
 /** A message sent from the pane: as it's drawn meanwhile, and what tells the server's from those
  * already there: the ones held as Send was pressed, and the last read's first, while older ones
- * are left to read, before which none is new. Once the server answered, its ID there (`sent`). */
+ * are left to read, before which none is new. Once the server answered, its ID there and when it
+ * did, by the page's own clock (`sent`). */
 export type Going = {
   message: Message;
   held: ReadonlySet<string>;
   since?: Message;
-  sent?: string;
+  sent?: { id: string; at: number };
 };
+
+/** A place after every message's, a text's or Slack's (`byTs`). */
+const LAST = '9'.repeat(24);
 
 /** What the member `sender` writes to `number`, none in Slack, as a message, until the server's
  * is there: now, but never before the conversation's last, which a phone's clock may put ahead. */
@@ -33,7 +37,7 @@ export function goingMessage(
   const at = Math.max(Date.now(), after?.at ?? 0);
   return {
     id: `going:${randomId()}`,
-    ts: `${at}`,
+    ts: LAST,
     direction: 'out',
     text,
     at,
@@ -68,16 +72,23 @@ const arrived = ({ message: going, held, since }: Going, message: Message) =>
   message.files.length === going.files.length &&
   going.files.every((file) => message.files.some((each) => each.id === file.id));
 
-/** `messages` with what of `sends` the server's isn't there for yet, last, unless later ones are
- * left to read (`latest` false); and by the ID of each of the server's that took one's place, the
- * ID it was drawn under. */
-export function withGoing(messages: readonly Message[], sends: readonly Going[], latest: boolean) {
+/** `messages`, as a read asked at `askedAt` left them, with what of `sends` the server's isn't
+ * there for yet, last, unless later ones are left to read (`latest` false); and by the ID of each
+ * of the server's that took one's place, the ID it was drawn under. An answer alone doesn't put
+ * the server's there: one stamped before the last message, as a phone's clock ahead makes it,
+ * waits for a read asked since, and one that read doesn't hold went elsewhere. */
+export function withGoing(
+  messages: readonly Message[],
+  sends: readonly Going[],
+  { latest, askedAt }: { latest: boolean; askedAt: number },
+) {
   const drawnAs = new Map<string, string>();
   const going: Message[] = [];
   for (const send of sends) {
-    const id = send.sent ?? messages.find((message) => arrived(send, message))?.id;
-    if (id) drawnAs.set(id, send.message.id);
-    else if (latest) going.push(send.message);
+    const { message, sent } = send;
+    const theirs = messages.find((each) => (sent ? each.id === sent.id : arrived(send, each)));
+    if (theirs) drawnAs.set(theirs.id, message.id);
+    else if (latest && !(sent && askedAt >= sent.at)) going.push(message);
   }
   return { messages: going.length ? [...messages, ...going] : messages, drawnAs };
 }
@@ -85,21 +96,27 @@ export function withGoing(messages: readonly Message[], sends: readonly Going[],
 const none: readonly Message[] = [];
 
 /** The messages of the conversation `opened` with what the pane sends in it (`withGoing`): told
- * as one goes (`begin`), which answers its ID, as the server has it (`arrive`), and as it failed
+ * as one goes (`begin`), which answers its ID, as the server answers (`arrive`), and as it failed
  * (`drop`). */
 export function useGoing(opened: Opened | undefined, latest: boolean) {
   const [sends, setSends] = useState<readonly Going[]>([]);
   const messages = opened?.messages ?? none;
-  const shown = useMemo(() => withGoing(messages, sends, latest), [messages, sends, latest]);
+  const askedAt = opened?.askedAt ?? 0;
+  const shown = useMemo(
+    () => withGoing(messages, sends, { latest, askedAt }),
+    [messages, sends, latest, askedAt],
+  );
   const begin = (message: Message) => {
     const read = opened?.lastRead ?? none;
     const held = new Set([...messages, ...read].map((each) => each.id));
-    for (const { sent } of sends) if (sent) held.add(sent);
+    for (const { sent } of sends) if (sent) held.add(sent.id);
     setSends((now) => [...now, { message, held, since: opened?.more ? read[0] : undefined }]);
     return message.id;
   };
-  const arrive = (id: string, sent: string) =>
+  const arrive = (id: string, theirs: string) => {
+    const sent = { id: theirs, at: performance.now() };
     setSends((now) => now.map((each) => (each.message.id === id ? { ...each, sent } : each)));
+  };
   const drop = (id: string) => setSends((now) => now.filter((each) => each.message.id !== id));
   return { ...shown, begin, arrive, drop };
 }

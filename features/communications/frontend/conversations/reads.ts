@@ -14,12 +14,14 @@ import { byTs, fresh, joined } from './messages.js';
 // the keyboard, or as one of the first waiting, a few at a time and after what's opened. The
 // longest unopened go once there are too many.
 
-/** A conversation as read, and when its latest read answered, by the page's own clock; and the
- * messages that read brought, as read (`lastRead`), never those of older pages read after it. */
+/** A conversation as read, and when its latest read was asked and answered, by the page's own
+ * clock; and the messages that read brought, as read (`lastRead`), never those of older pages read
+ * after it. */
 export type Opened = Omit<ConversationMessages, 'messages'> & {
   id: string;
   messages: Message[];
   lastRead: readonly Message[];
+  askedAt: number;
   readAt: number;
   window?: ConversationWindow;
   provisional?: boolean;
@@ -423,6 +425,7 @@ export class ConversationReads {
     );
     const intent: ConversationWindowRequest =
       !following && anchor ? { anchor: anchor.ts, leading, origins: 1 } : { origins: 1 };
+    const askedAt = performance.now();
     const turn = ++entry.turns.asked;
     const observed = ++entry.epoch;
     const controller = new AbortController();
@@ -502,6 +505,7 @@ export class ConversationReads {
           messages: window.messages,
           more: window.range.hasBefore,
           lastRead: window.latest,
+          askedAt,
           readAt: performance.now(),
         };
         this.hold(id, {
@@ -558,6 +562,7 @@ export class ConversationReads {
           ...latest,
           id,
           lastRead,
+          askedAt,
           readAt: performance.now(),
           workdays: withDays(kept?.workdays ?? [], latest.workdays),
           ...fresh(kept, latest, (message) => entry.sent.has(message.id)),

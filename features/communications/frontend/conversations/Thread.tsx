@@ -32,7 +32,8 @@ import './thread.css';
 // thread goes to its latest as `latest` changes. A driver's work conversation begins each workday with a line across it, with
 // the route and van they drove and the work phone they texted on, earlier days dimmed, and marks
 // where they texted from another work phone that day. A message that takes the place of the one
-// drawn as it was sent (`going.ts`) keeps its place on the page (`drawnAs`).
+// drawn as it was sent (`going.ts`) keeps its place on the page, and the room of its Sending
+// (`drawnAs`).
 
 export function Thread({
   conversation,
@@ -89,6 +90,7 @@ export function Thread({
   return (
     <ThreadFrame
       items={messages}
+      drawnAs={drawnAs}
       window={window}
       viewport={viewport}
       resume={resume}
@@ -175,6 +177,7 @@ export function Thread({
                             message={message}
                             time={!plain && !pauses && (last || times === 'each_message')}
                             status={last || message.status === 'failed'}
+                            room={last && drawnAs?.has(message.id)}
                             timeZone={timeZone}
                             retry={retry}
                           />
@@ -195,25 +198,27 @@ export function Thread({
 /**
  * Under a message: when it was written, while `time` says to show it, and, while `status` says
  * to, how a text the DSP sent went: Not sent, with why where that's known, and Retry, once it
- * failed, but in a conversation it moved to.
+ * failed, but in a conversation it moved to. With neither, its line stays while `room` says to.
  */
 function Meta({
   message,
   time,
   status,
+  room,
   timeZone,
   retry,
 }: {
   message: Message;
   time: boolean;
   status: boolean;
+  room?: boolean;
   timeZone: string;
   retry?: (message: Message) => void;
 }) {
   const gone = status ? message.status : null;
   const why = whyNotSent(message.error);
   return (
-    <MessageMeta identity={message.id} time={time && clock(message.at, timeZone)}>
+    <MessageMeta identity={message.id} time={time && clock(message.at, timeZone)} room={room}>
       {gone === 'failed' ? (
         <>
           <span className="failed">

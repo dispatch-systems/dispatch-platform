@@ -211,8 +211,9 @@ test('what the member sends shows last until the server’s of it is there, told
     { sender, number: held.number, after: held },
   );
   const going: Going = { message, held: new Set(['one', 'two']), since: first };
-  const shown = (messages: Message[], send = going, latest = true) =>
-    ids(withGoing(messages, [send], latest).messages);
+  const read = { latest: true, askedAt: 0 };
+  const shown = (messages: Message[], send = going, as = read) =>
+    ids(withGoing(messages, [send], as).messages);
 
   // An older page read meanwhile, a teammate's, or one that went to a group is not it.
   const teammate = says('ana', 7, { ...sender, userId: 'user_ana' });
@@ -227,9 +228,16 @@ test('what the member sends shows last until the server’s of it is there, told
   assert.deepEqual(shown([held, own], withPhoto), ['two', 'own', pictured.id]);
   assert.deepEqual(shown([held, { ...own, files: pictured.files }], withPhoto), ['two', 'own']);
   // The server's takes its place, by an update or by the answer, which knows it by its ID.
-  const { messages, drawnAs } = withGoing([held, own], [going], true);
+  const { messages, drawnAs } = withGoing([held, own], [going], read);
   assert.deepEqual([ids(messages), drawnAs.get('own')], [['two', 'own'], message.id]);
-  assert.deepEqual(shown([held], { ...going, sent: 'own' }), ['two']);
+  const answered = { ...going, sent: { id: 'own', at: 5 } };
+  assert.deepEqual(shown([held, { ...own, text: 'Edited' }], answered), ['two', 'own']);
+  // Answered, but stamped before a message whose phone's clock is ahead, it stays until a read
+  // asked since, whether that holds it or it went elsewhere.
+  const ahead = text('ahead', 9);
+  assert.deepEqual(shown([held, ahead], answered), ['two', 'ahead', message.id]);
+  assert.deepEqual(shown([held, own, ahead], answered), ['two', 'own', 'ahead']);
+  assert.deepEqual(shown([held, ahead], answered, { ...read, askedAt: 5 }), ['two', 'ahead']);
   // Never after a gap, later messages left to read.
-  assert.deepEqual(shown([held], going, false), ['two']);
+  assert.deepEqual(shown([held], going, { ...read, latest: false }), ['two']);
 });
