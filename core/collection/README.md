@@ -85,6 +85,14 @@ takes from a sign-in to keep after the browser closes, as a provider's cookies, 
 while it's disabled. Replacing the credentials or disabling the connection moves it on, so what
 was taken under another revision is stale and goes unused.
 
+A provider may ask for a person, as with a puzzle, which nothing here answers. Its collector then
+fails with `captcha_required`, and the sign-in, collection or live read under way ends and leaves
+the connection to its owner (`State::left_to_owner`, which a live reader calls itself): the
+session saved for the next job goes, and the connection shows `manual_verification_required`, what
+ended failing with that too. Each job and live read after fails the same and asks the provider
+nothing, until the owner signs in. A connection signed in again meanwhile, at another revision, is
+left as it is.
+
 A collector whose connection needs no browser, as one that reads its provider's own API with a
 key, hands core its own driver for those credentials (`Collector::direct`): core starts no
 browser for it, holds no memory for one, and keeps nothing in `state/browsers`, though the

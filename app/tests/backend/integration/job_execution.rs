@@ -2,12 +2,24 @@
 //! succeeding or failing: put back while no browser may start for it, or left to be recovered when
 //! it can't be, stopped once its lease is lost, and kept as published when a heartbeat was waiting
 //! meanwhile. A job whose saved session no longer opens isn't claimed while no browser may start.
+//! One its provider asks for a person leaves the connection to its owner, unless they signed in
+//! again meanwhile.
+use axum::{
+    Json, Router,
+    http::{StatusCode, Uri},
+    response::{Html, IntoResponse},
+};
 use dispatch_core::{
     Changes, State,
     collection::{
         api::{
             jobs::{JobRow, JobStatus},
             metrics::JobOutcome,
+            types::ConnectionStatus,
+        },
+        browser::{
+            attempt::Attempts,
+            http::{Cookie, FIXTURE, SignedIn},
         },
         jobs,
     },
@@ -18,7 +30,14 @@ use dispatch_cortex as cortex;
 use dispatch_paycom as paycom;
 use dispatch_timecard::TimecardStore;
 use serde_json::json;
-use std::{sync::Arc, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
 const WORKER: &str = "worker";
 
@@ -194,4 +213,118 @@ async fn a_heartbeat_waiting_as_its_job_is_published_leaves_it_succeeded() {
         common::audit_actions(&db, &job.dsp_id, "collection."),
         ["collection.completed"]
     );
+}
+
+/// A DSP, FXTR in Cortex, whose account there is signed in at `origin`, as its saved session
+/// keeps it.
+fn signed_in(origin: &str) -> (tempfile::TempDir, Store, String) {
+    dispatch_backend::install();
+    let (root, db, dsp) = common::bootstrapped();
+    db.enable_all_features(&dsp).unwrap();
+    db.set_profile(&dsp, json!({"abbreviation":"FXTR"}))
+        .unwrap();
+    let credentials = json!({"username":"probe","password":"fixture-password"});
+    common::connect(&db, &dsp, cortex::PROVIDER, &credentials).unwrap();
+    save_session(&db, &dsp, origin);
+    (root, db, dsp)
+}
+fn save_session(db: &Store, dsp: &str, origin: &str) {
+    let session = SignedIn {
+        origin: origin.into(),
+        cookies: vec![Cookie {
+            name: "session-token".into(),
+            value: "fixture".into(),
+            domain: FIXTURE.into(),
+            path: "/".into(),
+            secure: false,
+            expires: None,
+        }],
+        user_agent: "Fixture".into(),
+    };
+    common::save_session(db, dsp, cortex::PROVIDER, &session).unwrap();
+}
+fn browsers(db: &Store, dsp: &str) -> PathBuf {
+    db.area(dsp, "state").unwrap().join("browsers")
+}
+fn session_saved(db: &Store, dsp: &str) -> bool {
+    browsers(db, dsp).join("cortex-session.enc").exists()
+}
+/// Whether a job or a live read may sign in to Cortex, nobody having asked for it.
+fn signs_in_by_itself(db: &Store, dsp: &str) -> bool {
+    let attempts = Attempts::beside(&browsers(db, dsp).join("cortex-browseros"), "cortex");
+    attempts.unwrap().check(false).is_ok()
+}
+/// A Cortex the session is signed in to, which asks for a person at `address`: its origin, and
+/// how often it was asked there.
+async fn asks_for_a_person(address: &'static str) -> (String, Arc<AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{FIXTURE}:{}", listener.local_addr().unwrap().port());
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = asked.clone();
+    let cortex = Router::new().fallback(move |uri: Uri| async move {
+        match uri.path() {
+            path if path == address => {
+                counted.fetch_add(1, Ordering::SeqCst);
+                StatusCode::PRECONDITION_REQUIRED.into_response()
+            }
+            "/workforce/listCompanies" => {
+                Json(json!({"records":[{"companyId":"company-1","shortCode":"FXTR"}]}))
+                    .into_response()
+            }
+            _ => Html("<title>DSP Console</title>").into_response(),
+        }
+    });
+    tokio::spawn(async move { axum::serve(listener, cortex).await.unwrap() });
+    (origin, asked)
+}
+
+#[tokio::test]
+async fn a_job_asked_for_a_person_leaves_its_connection_to_the_owner() {
+    // As its saved session is checked, and as it collects.
+    for address in ["/workforce/listCompanies", "/fleet-management/api/vehicles"] {
+        let (origin, asked) = asks_for_a_person(address).await;
+        let (_root, db, dsp) = signed_in(&origin);
+        let mut config = db.config.clone();
+        config.fixture_url = Some(origin);
+        let state = State::new(config).unwrap();
+        let vans = json!({"collection":"vans"});
+        db.insert_job(&dsp, None, "asked", cortex::vans::JOB_KIND, 1, &vans)
+            .unwrap();
+        let job = db.claim_job(WORKER, |_, _| true).unwrap().unwrap();
+        jobs::verify(state, job.clone(), WORKER.into()).await;
+        let ended = db.job_row(&job.id, None).unwrap();
+        let connection = db.connection_for(&dsp, cortex::PROVIDER).unwrap();
+        let why = Some("manual_verification_required");
+        assert_eq!(
+            (ended.status, ended.error.as_deref()),
+            (JobStatus::Failed, why),
+            "{address}"
+        );
+        assert_eq!(
+            (connection.status, connection.error.as_deref()),
+            (ConnectionStatus::Error, why),
+            "{address}"
+        );
+        assert!(!session_saved(&db, &dsp), "{address}");
+        assert!(!signs_in_by_itself(&db, &dsp), "{address}");
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "{address}");
+    }
+}
+
+#[tokio::test]
+async fn a_connection_signed_in_again_is_not_left_to_its_owner() {
+    let origin = format!("http://{FIXTURE}:1");
+    let (_root, db, dsp) = signed_in(&origin);
+    let state = State::new(db.config.clone()).unwrap();
+    common::change_connection(&db, &dsp, cortex::PROVIDER).unwrap();
+    save_session(&db, &dsp, &origin);
+    // What still reads under the first revision is asked for a person only now.
+    state.left_to_owner(&dsp, cortex::PROVIDER, 1).await;
+    let connection = db.connection_for(&dsp, cortex::PROVIDER).unwrap();
+    assert_eq!(
+        (connection.status, connection.error),
+        (ConnectionStatus::Ready, None)
+    );
+    assert!(session_saved(&db, &dsp));
+    assert!(signs_in_by_itself(&db, &dsp));
 }
