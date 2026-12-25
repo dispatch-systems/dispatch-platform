@@ -40,9 +40,12 @@ export function goingMessage(
     editedAt: null,
     inThread: false,
     sender,
-    files: photos.map(
-      (photo): ShownFile => ({ ...photo, status: 'kept', version: null, preview: false }),
-    ),
+    files: photos.map((photo): ShownFile => ({
+      ...photo,
+      status: 'kept',
+      version: null,
+      preview: false,
+    })),
     gif: gif ?? null,
     group: null,
     status: 'waiting',
