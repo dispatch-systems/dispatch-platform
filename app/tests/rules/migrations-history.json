@@ -203,6 +203,16 @@
       "id": 34,
       "name": "audit_by_action",
       "sha256": "833e73c38b86b616cc2e94de717fd8a0e9aef9d2f82da6e5087af64ec4f6fa32"
+    },
+    {
+      "id": 35,
+      "name": "browser_notices",
+      "sha256": "bd4d5169f19325ae8c90a1e2b1c7c0b21ceffbe7f63a9925b331452444252f6a"
+    },
+    {
+      "id": 36,
+      "name": "account_links",
+      "sha256": "ef555e99deb64094457ba68f60e7f33ef69f3e29b7a5293f4f32c158a8c6ce3e"
     }
   ],
   "jobs": [
@@ -255,6 +265,16 @@
       "id": 10,
       "name": "jobs_by_kind",
       "sha256": "59a06530ca511802fdff1d3128d30ad5b53c4b4a670223eabe6a588c56787e2e"
+    },
+    {
+      "id": 11,
+      "name": "jobs_platform_owner",
+      "sha256": "a261cc48b7d015650467a6caa3d4ab56c76a874c829de288f15a7dee1b3033fd"
+    },
+    {
+      "id": 12,
+      "name": "jobs_outcomes",
+      "sha256": "9def0a075c2a9b6bdd7dd06cb72d35a19a89cecf0d15355755c64b10ddf8e40f"
     }
   ],
   "dsp": [
@@ -332,6 +352,16 @@
       "id": 15,
       "name": "member_preferences",
       "sha256": "9459cf4571edc91a3209c485776376b553bc775030606448fc92ada22d8c8563"
+    },
+    {
+      "id": 16,
+      "name": "browser_notices",
+      "sha256": "bd4d5169f19325ae8c90a1e2b1c7c0b21ceffbe7f63a9925b331452444252f6a"
+    },
+    {
+      "id": 17,
+      "name": "invitations_platform_owner",
+      "sha256": "2b70659d2143c3d3815eaa3f438a6b7608ac70a2a6be7cf82098517de40af72e"
     }
   ],
   "dvic": [
@@ -650,6 +680,26 @@
       "id": 28,
       "name": "communications_automated_texts",
       "sha256": "82279603558d39d91091406b65e5892f43f4ef8a6fc293fb68a43df1c5f43960"
+    },
+    {
+      "id": 29,
+      "name": "phones_files_live",
+      "sha256": "898c239e0452d98395a8244bf7e5a8f76b2f2e4054d32977cd460befb276c7ec"
+    },
+    {
+      "id": 30,
+      "name": "communications_automated_chat",
+      "sha256": "0560d099780394d900080b9b876664a08c88b4796afa300bebb167988447ed6d"
+    },
+    {
+      "id": 31,
+      "name": "communications_pending_audit",
+      "sha256": "0560d099780394d900080b9b876664a08c88b4796afa300bebb167988447ed6d"
+    },
+    {
+      "id": 32,
+      "name": "phones_sms_pauses",
+      "sha256": "1c10594405e37e95b097acf0056d564d5a245cb04c955464eaf6d5291b6604f5"
     }
   ],
   "dsp@features/documents": [
@@ -787,6 +837,11 @@
       "id": 2,
       "name": "payload_compatibility",
       "sha256": "b7192b5e0baacb55abbe401db34f08e1c155d48d6d22852f0a6b57545ffdfc72"
+    },
+    {
+      "id": 3,
+      "name": "contacts",
+      "sha256": "6bcefc72ada022587fd8b9f28c9ddaaeeb44658a179d45c66a5b4e1733f0abbc"
     }
   ],
   "shifts": [
@@ -801,6 +856,21 @@
       "id": 1,
       "name": "automations",
       "sha256": "3c0191c6ef0448edd5fb2a4dd8b385a4b93ec36b9b5939db71882f69bf5c73eb"
+    },
+    {
+      "id": 2,
+      "name": "delivery",
+      "sha256": "402dcd7fe33c346ab4f0177b6d93558a22cdbd1a953e7c413726e62f6ccaffc4"
+    },
+    {
+      "id": 3,
+      "name": "manual_runs",
+      "sha256": "0560d099780394d900080b9b876664a08c88b4796afa300bebb167988447ed6d"
+    },
+    {
+      "id": 4,
+      "name": "next_week_name",
+      "sha256": "c453322a8399e35893f6d359d6489d2e2b7d1351a134db2935e30f00050e3682"
     }
   ],
   "dsp@features/conduct": [
@@ -828,6 +898,77 @@
       "id": 5,
       "name": "conduct_signed_by",
       "sha256": "d7cd1687587e933f161b58b6ceee96f5011e11af2dd1f996be08387606207878"
+    }
+  ],
+  "platform@features/communications": [
+    {
+      "id": 1,
+      "name": "communications_audit_receipts",
+      "sha256": "55c598a8cf07aeaec121d3adbf7dcc1e16c9345c4e007d4832adc5cf02c3798f"
+    }
+  ],
+  "platform@features/games": [
+    {
+      "id": 1,
+      "name": "wordy_days",
+      "sha256": "a2cc0d8d995e35c59fbf52129ee05c2fef42735bc5447a907fe5541345f9468f"
+    },
+    {
+      "id": 2,
+      "name": "wordy_plays",
+      "sha256": "e65d0f370edd791d1c91a26b6281c7a3f97c8f53fca5c8f19c9b0a3adb200e10"
+    },
+    {
+      "id": 3,
+      "name": "huey",
+      "sha256": "efdb56cc1034c3466cfb16e1c5cb9709b21f0df667518d905b3258686134f461"
+    },
+    {
+      "id": 4,
+      "name": "vault",
+      "sha256": "00188fafd2de3d600d97cde8186fd0bdef76ba8ba704e5b75a4293b5c412f192"
+    },
+    {
+      "id": 5,
+      "name": "huey_reports",
+      "sha256": "783c48047094962da0b7a26f01a407657e6534a7b41a89e448e2c4e8c137b6a7"
+    },
+    {
+      "id": 6,
+      "name": "categories",
+      "sha256": "a3746e97dcc850dc075426cae685660126ffa48b8d710f7d86c79116a286e6b5"
+    },
+    {
+      "id": 7,
+      "name": "slice",
+      "sha256": "68e602b09f85044854a20ed78b3c02645bb38c18f4c9f0f82fa2b9d69e78cd0c"
+    },
+    {
+      "id": 8,
+      "name": "pin_city",
+      "sha256": "b718ba6c7776c1c9967f29815916322921c3915e0d47f066a4742bbbc2f23d96"
+    },
+    {
+      "id": 9,
+      "name": "hub",
+      "sha256": "cf21e8934b6b0dc712f17aa7a2e0997333e67841a8d36b48e08e8578a4c09298"
+    }
+  ],
+  "dsp@features/games": [
+    {
+      "id": 1,
+      "name": "games",
+      "sha256": "e128bab4c867828cb8b562b567bc3895b273a5f588b16f2fc179f1121e0c9499"
+    },
+    {
+      "id": 2,
+      "name": "introduced",
+      "sha256": "10ffe8eb84455b418c092c4d05acc2968a377193b40c0747849d4bb46dd5b1e0"
+    },
+    {
+      "id": 3,
+      "name": "wordy_plays_moved",
+      "sha256": "9730545b514c7d42a688ea65dbb38a0b51600bfe5c2120657fc151883dbd7c84"
     }
   ]
 }

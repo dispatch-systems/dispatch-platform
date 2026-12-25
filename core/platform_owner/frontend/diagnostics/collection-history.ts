@@ -1,5 +1,6 @@
 import type { Job, JobMetrics } from '../../../collection/api/index.js';
 import { collections } from '../../../collection/api/generated/collections.js';
+import { failureText } from '../../../collection/frontend/failures.js';
 import { featureLabel } from '../../../shell/frontend/runtime/features.js';
 
 const finished = ['succeeded', 'failed', 'cancelled'];
@@ -12,6 +13,11 @@ const collectionOf = (kind: Job['kind']) =>
 export const providerName = (kind: Job['kind']) => {
   const collection = collectionOf(kind);
   return collection ? featureLabel(collection.provider) : kind;
+};
+/** The collection a job of `kind` runs, after its connection, as "Cortex · DVIC". */
+export const collectionName = (kind: Job['kind']) => {
+  const collection = collectionOf(kind);
+  return collection ? `${featureLabel(collection.provider)} · ${collection.label}` : kind;
 };
 /** What an attempt of a job of `kind` collected, by the count its collection keeps, as
  * "128 itineraries": nothing before it has counted. */
@@ -110,15 +116,12 @@ export function collectionHistory(jobs: Job[]) {
         warnings.push(
           `Latest full run used ${Math.round((latest.peakBytes / peak - 1) * 100)}% more peak browser memory than the previous five full runs.`,
         );
-      const failed = runs.filter(
-        (r) =>
-          r.job.status === 'failed' &&
-          (!latest || Date.parse(r.job.completedAt!) > Date.parse(latest.job.completedAt!)),
-      ).length;
-      if (failed)
-        warnings.push(
-          `${failed} failed collection${failed === 1 ? '' : 's'}${latest ? ' since the last success' : '; no success recorded'} in this history.`,
-        );
+      const outcome = runs.find((r) => r.job.status !== 'cancelled');
+      if (outcome?.job.status === 'failed') {
+        const { error, kind } = outcome.job;
+        const reason = error ? `: ${failureText(error, providerName(kind))}` : '';
+        warnings.push(`Last collection failed${reason}`);
+      }
       const durations = successes
         .filter((r) => r.comparable && r.collectionMs !== null)
         .slice(0, 20)
@@ -126,12 +129,14 @@ export function collectionHistory(jobs: Job[]) {
         .sort((a, b) => a - b);
       return {
         key,
-        label: `${jobs[0]!.dspName} · ${providerName(jobs[0]!.kind)}`,
+        label: `${jobs[0]!.dspName} · ${collectionName(jobs[0]!.kind)}`,
         /** The newest job, finished or not. */
         newest: sorted[0]!,
         /** Queued, running or waiting for verification: no part of the statistics. */
         underway,
         runs,
+        /** The last run to succeed or fail. */
+        outcome,
         latest,
         warnings,
         samples: durations.length,

@@ -1,5 +1,16 @@
 use super::*;
+use dispatch_core::collection::browser::http::FIXTURE;
 use futures_util::FutureExt;
+use tokio::net::TcpListener;
+
+/// A stand-in Cortex's listener and origin, whose gates start anew: the system may hand out a port
+/// an earlier test's stand-in had, whose gates outlive it, cooling still as it left them.
+pub(crate) async fn listen() -> (TcpListener, String) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{FIXTURE}:{}", listener.local_addr().unwrap().port());
+    GATES.lock().unwrap().retain(|(at, _), _| *at != origin);
+    (listener, origin)
+}
 
 /// A gate with every place it has held.
 async fn full() -> (Arc<Gate>, Vec<Admitted>) {

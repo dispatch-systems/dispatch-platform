@@ -348,6 +348,13 @@ const JOBS: &[Migration] = &[
         name: "jobs_platform_owner",
         apply: Code(jobs_platform_owner),
     },
+    Migration {
+        id: 12,
+        name: "jobs_outcomes",
+        apply: Sql(include_str!(
+            "../../collection/migrations/jobs/0012_jobs_outcomes.sql"
+        )),
+    },
 ];
 const DSP: &[Migration] = &[
     Migration {

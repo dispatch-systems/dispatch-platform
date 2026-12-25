@@ -480,7 +480,7 @@ fn listed_jobs_respect_the_cap_scope_names_and_attempt_order() {
     for index in 0..204 {
         let dsp = &dsps[index % dsps.len()];
         let job = format!("job-{index}");
-        db.jobs.exec("INSERT INTO jobs(id,dsp_id,environment,kind,status,available_at,created_at,release,connection_revision,idempotency_key) VALUES (?,?,'preview','paycom.collect','succeeded',0,?,'test',1,?)",rusqlite::params![job,s(dsp,"id"),format!("2026-09-01T{index:04}"),job]).unwrap();
+        db.jobs.exec("INSERT INTO jobs(id,dsp_id,environment,kind,status,available_at,created_at,completed_at,release,connection_revision,idempotency_key) VALUES (?1,?2,'preview','paycom.collect','succeeded',0,?3,?3,'test',1,?1)",rusqlite::params![job,s(dsp,"id"),format!("2026-09-01T{index:04}")]).unwrap();
         for attempt in [2, 1] {
             db.jobs
                 .exec(
@@ -516,6 +516,41 @@ fn listed_jobs_respect_the_cap_scope_names_and_attempt_order() {
         assert_eq!(row.dsp_id, s(dsp, "id"));
         assert_eq!(row.dsp_name, s(dsp, "name"));
     }
+}
+
+#[test]
+fn a_dsps_last_outcome_is_listed_however_many_of_other_dsps_came_since() {
+    dispatch_backend::install();
+    let (_root, db) = seeded();
+    let dsps: Vec<(String,)> = db
+        .platform
+        .query_as("SELECT id FROM dsps ORDER BY id LIMIT 2", [])
+        .unwrap();
+    let [(quiet,), (busy,)] = &dsps[..] else {
+        panic!("two DSPs are seeded")
+    };
+    let (now, kind) = (db::now(), "paycom.collect");
+    // The failed one was tried again, so it ended after the newer one that succeeded.
+    for (status, created, ended) in [("failed", 1, 5), ("succeeded", 2, 4), ("cancelled", 3, 6)] {
+        let job = (status.to_owned(), db::at(now + created));
+        common::finished_jobs(&db, quiet, kind, &[job]).unwrap();
+        let sql = "UPDATE jobs SET status=?1,completed_at=?2 WHERE id=?1";
+        db.jobs.exec(sql, [status, &db::at(now + ended)]).unwrap();
+    }
+    let newer: Vec<_> = (0..200)
+        .map(|index| (format!("busy-{index}"), db::at(now + 1000 + index)))
+        .collect();
+    common::finished_jobs(&db, busy, kind, &newer).unwrap();
+    let listed = db.recent_jobs(None).unwrap();
+    // The busy DSP's own last outcome is among its 200, and isn't listed again.
+    assert_eq!(listed.iter().filter(|j| j.dsp_id == *busy).count(), 200);
+    let older: Vec<_> = listed[200..].iter().map(|j| j.id.as_str()).collect();
+    assert_eq!(older, ["failed"]);
+    // Nothing newer comes for a disabled DSP, so its last failure would never go.
+    db.platform
+        .exec("UPDATE dsps SET status='suspended' WHERE id=?", [quiet])
+        .unwrap();
+    assert_eq!(db.recent_jobs(None).unwrap().len(), 200);
 }
 
 #[cfg(feature = "dvic")]

@@ -13,6 +13,7 @@ import {
 } from '../../../shell/frontend/ui/index.js';
 import { deviceTimezone, duration, time } from '../../../shell/frontend/lib/format.js';
 import {
+  collectionName,
   isUnderway,
   providerName,
   type CollectionRun as Run,
@@ -131,10 +132,12 @@ export function DiagnosticsCollections({
             <span>
               <strong>{newest.dspName}</strong>
               <small>
-                {providerName(newest.kind)} ·{' '}
-                {isUnderway(newest.status)
-                  ? `${newest.progress}%`
-                  : time(newest.completedAt, deviceTimezone(), '—')}
+                {collectionName(newest.kind)} ·{' '}
+                <span>
+                  {isUnderway(newest.status)
+                    ? `${newest.progress}%`
+                    : time(newest.completedAt, deviceTimezone(), '—')}
+                </span>
               </small>
             </span>
             {warnings.length > 0 && (
