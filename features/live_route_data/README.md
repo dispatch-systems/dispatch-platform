@@ -44,13 +44,15 @@ the next day's first read empties it. It reads within the server through core's 
     (`Reading::browser`) and reads them there (`routes::Browser`): natively first, then as the
     application's own page loads and signs them, then by a move. It keeps the native reader that
     browser hands back for the next read, then closes the browser.
-  - Cortex briefly unavailable to the native reader fails the read with no browser, keeping the
-    reader. The third such read in a row opens the browser anyway.
+  - Cortex unavailable to the native reader fails the read with no browser, keeping the reader.
+    Once every read has found it so for ten minutes, the next opens the browser anyway.
   - Cortex asking for a person (HTTP 428) ends the read with no browser, and leaves the connection
     to its owner (`captcha_required`). Whether a read or a job met it, none follows until they sign
     in, and the session the reader held goes.
   - A reader fresh from a browser that fails its first read leaves the next reads to the browser:
     five reads open it, that one among them, before native is tried again.
+  - From the second read in a row that opens the browser, whatever for, the DSP's reads come five
+    minutes apart at least, until one goes natively; in fixture mode, where none runs, they don't.
   - It never opens a browser someone else has open for the DSP, such as a member's signing in or
     verifying: the read fails (`connection_busy`) and the next tries again.
   - The native reader serves only the connection revision it was taken under: once the DSP's
@@ -78,7 +80,8 @@ the next day's first read empties it. It reads within the server through core's 
   request are checked again, including provider, service area and discovery identity; a change
   discards the reader. Reads that meet no throttle keep their parallelism. While the account's gate
   is narrowed, by whatever read it, the DSP's reads are a minute apart at least, then two at its
-  narrowest (Routes' `live_pace`), and as often as the DSP chose again once it's widened.
+  narrowest (`routes::pace`), and as often as the DSP chose again once it's widened. The account is
+  the one the DSP's last read was in, which the reader keeps in memory.
 - **Records:** each read in the jobs database's `live_reads` (core's), with counts and codes only.
   A read the browsers' memory turned away is tried once more within its slot, which keeps the
   retry's record once it reads, and the first try's otherwise (core's).

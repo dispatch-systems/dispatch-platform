@@ -14,7 +14,7 @@ pub use backend::{DATABASE, RoutesStore, prepare};
 /// What a feature that reads routes live asks Cortex for, keeps each whole read of today in live
 /// route data with, empties it with as a day starts, and has the day collected into historical
 /// route data with as it stops.
-pub use backend::{LiveKept, clear_live, collect_live_day, keep_live, live_pace, live_request};
+pub use backend::{LiveKept, clear_live, collect_live_day, keep_live, live_request};
 /// What its integration tests check beside the storage: the most jobs a scheduled run queues
 /// and how kept responses are read back.
 pub use backend::{MAX_JOBS_PER_RUN, gunzip};

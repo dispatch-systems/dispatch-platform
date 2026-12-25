@@ -7,17 +7,20 @@
 //! first, one made from the session the DSP's last sign-in saved. With neither, or once that
 //! reader fails, it opens the DSP's Cortex browser, reads the lists there, and keeps the native
 //! reader the browser hands back for the next. Cortex briefly unavailable fails a read with no
-//! browser, and only a few in a row open one. A reader that fails on its first read after a browser
-//! handed it back leaves the next reads to the browser for a while, so a native reading that keeps
-//! failing doesn't add a failed read to every browser's. A native reader serves only the connection
-//! revision it was taken under: replacing the DSP's Cortex credentials, or disabling the connection,
-//! ends it, and a read taken under another revision is never kept. While the connection waits on its
-//! owner, as once Cortex asks for a person, nothing is read. A read is kept only with both lists.
+//! browser, and opens one only once it has lasted. A reader that fails on its first read after a
+//! browser handed it back leaves the next reads to the browser for a while, so a native reading that
+//! keeps failing doesn't add a failed read to every browser's. Reads that keep opening the browser
+//! come further apart than the DSP chose, as do those of an account Cortex throttles. A native reader
+//! serves only the connection revision it was taken under: replacing the DSP's Cortex credentials, or
+//! disabling the connection, ends it, and a read taken under another revision is never kept. While
+//! the connection waits on its owner, as once Cortex asks for a person, nothing is read. A read is
+//! kept only with both lists.
 use super::settings;
 use dispatch_core::{
     Code, Error, Result,
     collection::{browser::Pending, readers::Reading},
     db::Store,
+    foundation::config::Config,
     manifest::{Counts, LiveReader, Schedule},
 };
 use dispatch_cortex::{
@@ -25,20 +28,62 @@ use dispatch_cortex::{
     discovery::Scope,
     routes::{self, Browser, Failure, Lists, Native, Request},
 };
+use std::{collections::BTreeMap, sync::Mutex, time::Duration};
+use tokio::time::Instant;
 
-/// Native reads in a row that may find Cortex unavailable, each failing without a browser,
-/// before the next opens the browser anyway.
-const UNAVAILABLE_READS: u32 = 2;
+/// How long native reads in a row may find Cortex unavailable, each failing without a browser,
+/// before one opens the browser anyway.
+const UNAVAILABLE_FOR: Duration = Duration::from_secs(10 * 60);
 /// Reads that open the browser, once a reader a browser handed back fails its first read: that
 /// read, and the next with no native read first. The read after them tries native again, as the
 /// experiment's ladder tried native again every sixth poll.
 const BROWSER_READS: u32 = 5;
+/// How far apart reads that keep opening the browser come at least, as each costs the server far
+/// more than a native one.
+const BROWSERS_APART: Duration = Duration::from_secs(5 * 60);
 
-/// Reads a DSP's routes live.
-pub struct Routes;
-pub static READER: Routes = Routes;
+/// Reads each DSP's routes live.
+pub struct Routes {
+    /// How each DSP's next read goes, as its last left it: in memory alone, as Cortex's gates are.
+    next: Mutex<BTreeMap<String, Next>>,
+}
+pub static READER: Routes = Routes {
+    next: Mutex::new(BTreeMap::new()),
+};
 /// Its id: permanent, as each read's record is kept under it.
 pub(crate) const ID: &str = "live_route_data.routes";
+
+/// How a DSP's next read goes, as far as its last tells.
+enum Next {
+    /// With the native reader held, in this account: its scope's provider.
+    Native(String),
+    /// In the browser, as two reads in a row at least did.
+    Browser,
+}
+impl Routes {
+    /// How far apart the DSP's reads are to be for now at least, however often it chose: as Cortex
+    /// throttles the account they're in, whatever met it, a job too; or as they keep opening the
+    /// browser, but in fixture mode, where none runs.
+    fn pace(&self, config: &Config, dsp: &str) -> Duration {
+        let fixture = config.fixture && config.fixture_url.is_none();
+        match self.next.lock().expect("next live reads").get(dsp) {
+            Some(Next::Native(account)) => routes::pace(config, account),
+            Some(Next::Browser) if !fixture => BROWSERS_APART,
+            _ => Duration::ZERO,
+        }
+    }
+    /// Notes how the DSP's next read goes, its last having left `held`: as it was, where that holds
+    /// no native reader and only one read opened the browser.
+    fn note(&self, dsp: &str, held: &Held) {
+        let next = match &held.native {
+            _ if held.ladder.opened > 1 => Next::Browser,
+            Some(handed) => Next::Native(handed.scope.provider.clone()),
+            None => return,
+        };
+        let mut noted = self.next.lock().expect("next live reads");
+        noted.insert(dsp.to_owned(), next);
+    }
+}
 
 /// What the reader keeps in memory for a DSP between its reads: the native reader of the day's
 /// lists, and when the next read goes to the browser.
@@ -64,12 +109,14 @@ impl Handed {
 /// When a read goes to the browser rather than natively.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Ladder {
-    /// Native reads in a row that found Cortex unavailable.
-    unavailable: u32,
+    /// Since when native reads in a row have found Cortex unavailable.
+    unavailable: Option<Instant>,
     /// Whether the native reader came from the last browser and hasn't read since.
     fresh: bool,
     /// Reads still to open the browser without trying native first.
     browser_reads: u32,
+    /// Reads that opened the browser since one last read both lists with none.
+    opened: u32,
 }
 impl Ladder {
     /// Whether this read tries the native reader first, when it holds one.
@@ -78,13 +125,14 @@ impl Ladder {
     }
     /// The native reader read both lists.
     fn read_natively(&mut self) {
-        self.unavailable = 0;
+        self.unavailable = None;
         self.fresh = false;
+        self.opened = 0;
     }
     /// The native reader found Cortex unavailable: whether the read fails with no browser.
     fn unavailable(&mut self) -> bool {
-        self.unavailable += 1;
-        self.unavailable <= UNAVAILABLE_READS
+        let since = self.unavailable.get_or_insert_with(Instant::now);
+        since.elapsed() < UNAVAILABLE_FOR
     }
     /// The native reader failed otherwise: one fresh from a browser leaves the next reads to it.
     fn failed(&mut self) {
@@ -95,16 +143,17 @@ impl Ladder {
     /// A read opens the browser.
     fn browsing(&mut self) {
         self.browser_reads = self.browser_reads.saturating_sub(1);
+        self.opened += 1;
     }
     /// The browser read the lists and handed back a native reader.
     fn browsed(&mut self) {
-        self.unavailable = 0;
+        self.unavailable = None;
         self.fresh = true;
     }
     /// A browser's reader may be throttled before its first complete read. Keep using
     /// that reader rather than reopening the browser during the same cooldown.
     fn throttled(&mut self) {
-        self.unavailable = 0;
+        self.unavailable = None;
         self.browser_reads = 0;
     }
 }
@@ -262,8 +311,7 @@ impl LiveReader for Routes {
         ID
     }
     /// Its settings' schedule, while Routes keeps the DSP's route data at a station and its
-    /// Cortex connection may be read with, none else; spaced for now while Cortex throttles the
-    /// DSP's account.
+    /// Cortex connection may be read with, none else; spaced for now as its reads need (`pace`).
     fn schedule(&self, db: &Store, dsp: &str) -> Result<Option<Schedule>> {
         let routes = db.feature_enabled(dsp, dispatch_routes::FEATURE.switch.id)?;
         if !routes
@@ -272,10 +320,8 @@ impl LiveReader for Routes {
         {
             return Ok(None);
         }
-        let pace = dispatch_routes::live_pace(db, dsp)?;
-        Ok(Some(
-            settings::collection(db, dsp)?.schedule()?.spaced(pace),
-        ))
+        let schedule = settings::collection(db, dsp)?.schedule()?;
+        Ok(Some(schedule.spaced(self.pace(&db.config, dsp))))
     }
     fn read<'a>(&'a self, reading: &'a Reading, held: &'a mut Held) -> Pending<'a, Read> {
         Box::pin(async move {
@@ -292,7 +338,9 @@ impl LiveReader for Routes {
                     Ok((request, revision))
                 })
                 .await?;
-            match held.read(reading, &request, revision).await {
+            let read = held.read(reading, &request, revision).await;
+            self.note(&reading.dsp, held);
+            match read {
                 Err(error) if error.is(Code::CaptchaRequired) => Err(reading
                     .state
                     .left_to_owner(&reading.dsp, cortex::PROVIDER, revision)

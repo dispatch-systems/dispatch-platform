@@ -18,7 +18,7 @@ mod storage;
 mod wire;
 mod work_phones;
 
-pub use live::{LiveKept, clear_live, collect_live_day, keep_live, live_pace, live_request};
+pub use live::{LiveKept, clear_live, collect_live_day, keep_live, live_request};
 pub use shaping::{gunzip, prepare};
 pub use staging::stage;
 pub use storage::{DATABASE, LIVE_DATABASE, LIVE_STORAGE, RoutesStore, STORAGE};

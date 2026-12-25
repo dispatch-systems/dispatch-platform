@@ -8,21 +8,17 @@ fn browsed(ladder: &mut Ladder) {
     ladder.browsed();
 }
 
-#[test]
-fn cortex_briefly_unavailable_fails_a_few_reads_in_a_row_before_one_opens_the_browser() {
+#[tokio::test(start_paused = true)]
+async fn cortex_unavailable_fails_every_read_for_ten_minutes_before_one_opens_the_browser() {
     let mut ladder = Ladder::default();
-    browsed(&mut ladder);
-    ladder.read_natively();
-    for _ in 0..2 {
-        // Each read fails with no browser, until the third in a row opens it.
-        for _ in 0..UNAVAILABLE_READS {
+    // A whole read, natively or in the browser, starts them again.
+    for whole in [browsed, Ladder::read_natively, browsed] {
+        whole(&mut ladder);
+        for _ in 0..20 {
             assert!(ladder.unavailable());
+            tokio::time::advance(Duration::from_secs(30)).await;
         }
         assert!(!ladder.unavailable());
-        browsed(&mut ladder);
-        // A whole read starts the count again.
-        assert!(ladder.unavailable());
-        ladder.read_natively();
     }
     // Unavailable is no failure of the reader: the next read goes native.
     assert!(ladder.native_first());
@@ -343,45 +339,73 @@ async fn changing_connection_or_route_scope_during_a_cooldown_stops_its_retry() 
     }
 }
 
-// Whatever met the throttle, a job too, as a gate is its account's: the account the DSP's last read
-// was in, kept live or saved.
+/// Has the DSP's routes read every thirty seconds.
+fn read_often(store: &Store, dsp: &str) {
+    let (owner, often) = (testing::a_user(store), json!({"every":"0.5"}));
+    let section = &settings::COLLECTION;
+    dispatch_core::settings::save(store, dsp, &owner, section, &often, 0, false).unwrap();
+}
+/// How far apart the DSP's reads are now, in seconds.
+fn apart(store: &Store, dsp: &str) -> u64 {
+    let schedule = READER.schedule(store, dsp).unwrap().unwrap();
+    schedule.every().as_secs()
+}
+
+// From the DSP's first read on, with no day kept to name its account.
 #[tokio::test]
 async fn a_dsps_reads_are_spaced_while_cortex_throttles_its_account() {
-    for saved in [false, true] {
-        let (_root, mut store, dsp, state) = read_live();
-        let (owner, often) = (testing::a_user(&store), json!({"every":"0.5"}));
-        let section = &settings::COLLECTION;
-        dispatch_core::settings::save(&store, &dsp, &owner, section, &often, 0, false).unwrap();
-        let (session, server) = stand_in(vec![response(429, Some(3600), "")]).await;
-        store.config.fixture_url = Some(session.origin.clone());
-        let every = || READER.schedule(&store, &dsp).unwrap().unwrap().every();
-        assert_eq!(every(), Duration::from_secs(30));
+    let (_root, mut store, dsp, state) = read_live();
+    read_often(&store, &dsp);
+    let (session, server) = stand_in(vec![response(429, Some(3600), "")]).await;
+    store.config.fixture_url = Some(session.origin.clone());
+    assert_eq!(apart(&store, &dsp), 30);
 
-        let request = dispatch_routes::live_request(&store, &dsp).unwrap();
-        let lists = routes::fixture(&request).unwrap().lists;
-        let scope = lists.scope.clone();
-        let revision = store.connection_revision(&dsp, cortex::PROVIDER);
-        let revision = revision.unwrap().unwrap();
-        if saved {
-            collect(&state, &store, &dsp, &request).await;
-        } else {
-            let kept = dispatch_routes::keep_live(&state, &dsp, lists, revision).await;
-            kept.unwrap();
-        }
-        assert_eq!(every(), Duration::from_secs(30));
-        let mut held = Held {
-            native: Some(Handed {
-                native: Native::new(&session).unwrap(),
-                scope,
-                revision,
-            }),
-            ..Held::default()
-        };
-        let read = held.read_native(&request, revision, &authorized).await;
-        assert_eq!(read.err().unwrap().code, "cortex_throttled");
-        server.await.unwrap();
-        assert_eq!(every(), Duration::from_secs(60), "saved: {saved}");
+    let request = dispatch_routes::live_request(&store, &dsp).unwrap();
+    let revision = store.connection_revision(&dsp, cortex::PROVIDER);
+    let mut held = Held {
+        native: Some(Handed {
+            native: Native::new(&session).unwrap(),
+            scope: routes::fixture(&request).unwrap().lists.scope,
+            revision: revision.unwrap().unwrap(),
+        }),
+        ..Held::default()
+    };
+    let reading = testing::reading(&state, &store, &dsp, &crate::FEATURE).unwrap();
+    let read = READER.read(&reading, &mut held).await;
+    assert_eq!(read.err().unwrap().code, "cortex_throttled");
+    server.await.unwrap();
+    assert_eq!(apart(&store, &dsp), 60);
+}
+
+// Each opens one more, which a DSP that chose thirty seconds would every thirty seconds.
+#[tokio::test]
+async fn reads_that_keep_opening_the_browser_are_spaced_until_one_goes_natively() {
+    let (_root, mut store, dsp, _) = read_live();
+    read_often(&store, &dsp);
+    let (session, _cortex) = stand_in(Vec::new()).await;
+    store.config.fixture_url = Some(session.origin.clone());
+    let request = request();
+    let mut held = Held::default();
+    for spaced in [30, 300, 300] {
+        // With no native reader held.
+        let read = held.read_native(&request, 7, &authorized).await;
+        assert!(read.unwrap().is_err());
+        READER.note(&dsp, &held);
+        assert_eq!(apart(&store, &dsp), spaced);
     }
+    // In fixture mode none runs.
+    store.config.fixture_url = None;
+    assert_eq!(apart(&store, &dsp), 30);
+    store.config.fixture_url = Some(session.origin.clone());
+
+    held.native = Some(Handed {
+        native: Native::new(&session).unwrap(),
+        scope: routes::fixture(&request).unwrap().lists.scope,
+        revision: 7,
+    });
+    held.ladder.read_natively();
+    READER.note(&dsp, &held);
+    assert_eq!(apart(&store, &dsp), 30);
 }
 
 // A job is asked for a person while the live reader holds a session of its own.

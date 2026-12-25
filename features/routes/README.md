@@ -43,8 +43,7 @@ own, `routelive`.
   `routes_scope_mismatch`, `routes_source_too_large`), or that name no itinerary once the day has
   had one, a lost read (`routes_capture_invalid`); for another day than today
   (`routes_day_not_available`); nor for a read collected no later than the one kept. A day or scope
-  other than the one live route data holds starts it afresh. `live_pace` says how far apart the
-  reads are to be while Cortex throttles the account the DSP's last read was in, live or saved. The drivers its route list assigns are
+  other than the one live route data holds starts it afresh. The drivers its route list assigns are
   named before their itinerary is read, and Driver Match hears of each driver it names first
   (`people.changed`). `clear_live` empties it and gives the file's space back, as a day starts.
   `collect_live_day` queues the standard collection of the day as its reading stops, under the key
