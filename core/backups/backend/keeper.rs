@@ -1,8 +1,8 @@
-//! What takes the backups, the DSPs' and Dispatch's own data's: once a minute, or as soon as one is asked for by hand, it asks
-//! for a backup by each rule that's due, takes each that waits, one at a time, the oldest first,
-//! then lets go of those that expired and of the files no backup holds any more. It works
-//! outside requests, its own copies of the databases made beside the server's, so a page never
-//! waits on it. Without somewhere to keep backups it does nothing.
+//! What takes the backups, the DSPs' and Dispatch's own data's: once a minute, or as soon as one is
+//! asked for by hand, it asks for a backup by each rule that's due, takes each that waits, one at a
+//! time, the oldest first, then lets go of those that expired and of the files no backup holds any
+//! more. It works outside requests, its own copies of the databases made beside the server's, so a
+//! page never waits on it. Without somewhere to keep backups it does nothing.
 use super::{
     FILES, MANIFESTS, PLATFORM, Vault, history, listing, schedule,
     take::{self, Asked},
@@ -118,10 +118,10 @@ fn ask_due(platform: &Db, dsp: &str, tz: &TimeZone) -> Result<()> {
     })
 }
 
-/// Lets go of the backups that expired: their entries in the listing, then their descriptions, then each file one held that no
-/// backup kept holds, then the backups themselves, so a pass cut short leaves them to the next.
-/// Nothing the platform doesn't know a backup of held goes: a bucket a new server starts with
-/// keeps what an older one took.
+/// Lets go of the backups that expired: their entries in the listing, then their descriptions, then
+/// each file one held that no backup kept holds, then the backups themselves, so a pass cut short
+/// leaves them to the next. Nothing the platform doesn't know a backup of held goes: a bucket a new
+/// server starts with keeps what an older one took.
 async fn prune(state: &Arc<State>, vault: &Vault) -> Result<()> {
     let expired = state
         .write(Changes::Nothing, |db| {

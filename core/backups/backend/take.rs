@@ -1,10 +1,10 @@
-//! Taking one backup, of a DSP or of Dispatch's own data: each file it holds copied aside, a database as SQLite copies one
-//! while it's in use, then sealed; sent unless a file holding the same is kept already, and read
-//! back once sent to check it opens as it was; then the pictures the DSP keeps in the object
-//! store, the same way; then the backup's description, which names each file, what it belongs
-//! to and what it's kept as, with the DSP as the platform knows it and the release that took it,
-//! which is all a restore needs beside the bucket and the key; then its entry in the listing of
-//! them all (`listing`).
+//! Taking one backup, of a DSP or of Dispatch's own data: each file it holds copied aside, a
+//! database as SQLite copies one while it's in use, then sealed; sent unless a file holding the
+//! same is kept already, and read back once sent to check it opens as it was; then the pictures the
+//! DSP keeps in the object store, the same way; then the backup's description, which names each
+//! file, what it belongs to and what it's kept as, with the DSP as the platform knows it and the
+//! release that took it, which is all a restore needs beside the bucket and the key; then its entry
+//! in the listing of them all (`listing`).
 use super::{
     FILES, MANIFESTS, PLATFORM, Vault, blocking,
     contents::{self, Source},
@@ -155,9 +155,9 @@ struct Copied {
     plain: PathBuf,
 }
 
-/// Copies the source's files aside: its databases, each as it is at one moment, with the files beside
-/// them found both before and after those are copied, so a file a database names is there whether
-/// it was added or let go of as they were.
+/// Copies the source's files aside: its databases, each as it is at one moment, with the files
+/// beside them found both before and after those are copied, so a file a database names is there
+/// whether it was added or let go of as they were.
 async fn copied(source: &Source, held: &[String], here: &Path) -> Result<Vec<Copied>> {
     let (source, held, here) = (source.clone(), held.to_vec(), here.to_owned());
     blocking(move || {

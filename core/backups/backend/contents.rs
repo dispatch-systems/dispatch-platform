@@ -1,7 +1,7 @@
-//! What a backup is of (`Source`), and what a DSP's can hold, as the owner chooses it: the DSP's own data, always; each
-//! collector's database and each feature's added databases, by the registry, under their own
-//! names; the DSP's saved sign-ins; and its pictures. Each file of the DSP's folder belongs to one
-//! of them, and `cache`, what its owners collect again, to none.
+//! What a backup is of (`Source`), and what a DSP's can hold, as the owner chooses it: the DSP's
+//! own data, always; each collector's database and each feature's added databases, by the registry,
+//! under their own names; the DSP's saved sign-ins; and its pictures. Each file of the DSP's folder
+//! belongs to one of them, and `cache`, what its owners collect again, to none.
 use super::PLATFORM;
 use crate::{
     Result,

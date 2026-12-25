@@ -1,10 +1,10 @@
 //! Each DSP's backups, and Dispatch's own data's (`PLATFORM`): a schedule of its own, a DSP's set
-//! by the platform owner on its Backups tab, and what it takes, kept in a bucket of their own (`config::BackupStore`), sealed
-//! with a key its owner keeps off this server too. Each file is kept once by what it holds, so a
-//! file that hasn't changed since the last backup isn't sent again, and each backup's
-//! description is kept beside them, so a backup is read back with the bucket and the key alone, by
-//! a server that never took it too (`restore`).
-//! This module alone owns the backups' SQL.
+//! by the platform owner on its Backups tab, and what it takes, kept in a bucket of their own
+//! (`config::BackupStore`), sealed with a key its owner keeps off this server too. Each file is
+//! kept once by what it holds, so a file that hasn't changed since the last backup isn't sent
+//! again, and each backup's description is kept beside them, so a backup is read back with the
+//! bucket and the key alone, by a server that never took it too (`restore`). This module alone owns
+//! the backups' SQL.
 #[path = "../api/mod.rs"]
 pub mod api;
 pub mod contents;
