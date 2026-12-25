@@ -134,6 +134,13 @@ export function MealBreaksPage({
     pageSize: 100,
     subRows: (line) => line.more,
   });
+  // Each day starts closed on its first page, whether someone chose it or midnight moved on to it.
+  const [pagedDay, setPagedDay] = useState(date);
+  if (date !== pagedDay) {
+    setPagedDay(date);
+    setPage(0);
+    table.collapseAll();
+  }
   const unlinked = data?.drivers.filter((d) => !d.paycomCode).length ?? 0;
   const zones = new Set(data?.cortexPublications.map((p) => p.timezone));
   return (
@@ -152,11 +159,7 @@ export function MealBreaksPage({
         <PaycomDateControls
           date={date}
           today={today}
-          onChange={(value) => {
-            onDateChange(value);
-            setPage(0);
-            table.collapseAll();
-          }}
+          onChange={onDateChange}
         />
         <button
           className="icon-button"

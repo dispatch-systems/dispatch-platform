@@ -248,6 +248,7 @@ export function PaycomPage({ view }: { view: DspView }) {
                 ) : (
                   <TimecardsPage
                     date={date}
+                    today={today}
                     onDateChange={selectDate}
                     refreshKey={refreshKey}
                     timezone={view.dsp.timezone}

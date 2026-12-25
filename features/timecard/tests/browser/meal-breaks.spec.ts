@@ -846,14 +846,29 @@ test.describe('DSP calendar dates', () => {
     await expectDate(page, '2026-09-15');
     await page.getByRole('button', { name: 'Today', exact: true }).click();
     await expectDate(page, '2026-09-16');
-    // The DSP's midnight, not the viewer's, opens the next day.
-    await page.clock.setFixedTime(new Date('2026-09-17T05:01:00Z'));
-    await page.getByRole('tab', { name: 'Timecard', exact: true }).click();
-    await page.getByRole('tab', { name: 'Meal Breaks', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Next day', exact: true })).toBeEnabled();
-    await expectDate(page, '2026-09-16');
+  });
+
+  test('the page moves on to the new day at the DSP midnight, unless a past day was picked', async ({
+    page,
+  }) => {
+    // 12:59 AM on 9/17 in New York, a minute before the DSP's own midnight.
+    await page.clock.install({ time: new Date('2026-09-17T04:59:00Z') });
+    await open(page, false, '2026-09-15');
     await page.getByRole('button', { name: 'Today', exact: true }).click();
+    await expectDate(page, '2026-09-16');
+    await page.clock.fastForward('02:00');
     await expectDate(page, '2026-09-17');
+    await page.reload();
+    await expectDate(page, '2026-09-17');
+
+    await setDate(page, '2026-09-15');
+    await page.clock.fastForward('24:00:00');
+    // The calendar has moved on to the next day, and the page stays on the one picked.
+    await page.getByRole('textbox', { name: 'Paycom date' }).click();
+    await expect(page.locator('[data-day="2026-09-18"]')).toHaveAttribute('aria-current', 'date');
+    await expectDate(page, '2026-09-15');
+    await page.reload();
+    await expectDate(page, '2026-09-15');
   });
 
   test('platform audit times follow the viewer clock, with no personal timezone setting', async ({

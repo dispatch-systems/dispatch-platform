@@ -10,14 +10,31 @@ export function validPaycomDate(value: string, today: string) {
   }
 }
 
-export const paycomDateKey = (dspId: string) => `dispatch:paycom-date:${dspId}`;
-export function selectedPaycomDate(dspId: string, timezone: string) {
-  const today = localDate(timezone);
+const paycomDateKey = (dspId: string) => `dispatch:paycom-date:${dspId}`;
+
+/** The past day chosen in this tab, if any. Today is never kept, as tomorrow it would be yesterday. */
+export function keptPaycomDate(dspId: string, today: string) {
   try {
     const saved = sessionStorage.getItem(paycomDateKey(dspId));
-    if (saved && validPaycomDate(saved, today)) return saved;
+    if (saved && validPaycomDate(saved, today) && saved < today) return saved;
+    // Tabs open since before today stopped being kept may still hold it.
+    if (saved) sessionStorage.removeItem(paycomDateKey(dspId));
   } catch {
     // Navigation still works with restricted browser storage.
   }
-  return today;
+  return undefined;
+}
+
+export function keepPaycomDate(dspId: string, day: string | undefined) {
+  try {
+    if (day) sessionStorage.setItem(paycomDateKey(dspId), day);
+    else sessionStorage.removeItem(paycomDateKey(dspId));
+  } catch {
+    // The shared in-memory selection remains available across tabs.
+  }
+}
+
+export function selectedPaycomDate(dspId: string, timezone: string) {
+  const today = localDate(timezone);
+  return keptPaycomDate(dspId, today) ?? today;
 }
