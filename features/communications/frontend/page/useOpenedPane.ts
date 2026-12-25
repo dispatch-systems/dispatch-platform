@@ -46,6 +46,7 @@ function addressed(groups: boolean): Opened {
 export function useOpenedPane({
   phone,
   inbox,
+  caughtUp,
   section,
   sections,
   choose,
@@ -53,6 +54,7 @@ export function useOpenedPane({
 }: {
   phone: boolean;
   inbox: Communications | undefined;
+  caughtUp: boolean;
   section: Section;
   sections: Section[];
   choose: (team?: string) => void;
@@ -178,16 +180,18 @@ export function useOpenedPane({
     if (elsewhere && (current || currentGroup || drafting)) closed();
   };
   // What opens shows its section, once as it opens, as by a link, unless the one shown lists it
-  // too, as Recents does: a group Slack's, a conversation its own. What was open last is forgotten
-  // once nothing is, so it shows its section again.
+  // too, as Recents does: a group Slack's, a conversation its own. It's placed once the list is read
+  // with that section in it: one only kept may lack it, or show another. What was open last is
+  // forgotten once nothing is, so it shows its section again.
   const placed = useRef<string>(undefined);
   const shown = currentGroup ?? current;
   const shownIn = currentGroup ? groupsSection : current && sectionOf(current);
   useEffect(() => {
     if (placed.current === shown?.id) return;
-    placed.current = shown?.id;
-    if (shownIn && !lists(section, shownIn) && sections.includes(shownIn)) chooseSection(shownIn);
-  }, [shown, shownIn, section, sections, chooseSection]);
+    const offered = !shownIn || sections.includes(shownIn);
+    placed.current = caughtUp && offered ? shown?.id : undefined;
+    if (offered && shownIn && !lists(section, shownIn)) chooseSection(shownIn);
+  }, [caughtUp, shown, shownIn, section, sections, chooseSection]);
   const startGroup = () => {
     if (!groups) return;
     setComposing(false);

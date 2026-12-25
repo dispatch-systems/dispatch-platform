@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     api::types::{RouteDriver, TodaysRoutes},
-    backend::{people::People, today},
+    backend::{changes::ChangeStore, people::People, today},
 };
 use dispatch_core::{Result, State, db::Store, foundation::names};
 use dispatch_routes_contract as routes;
@@ -22,8 +22,11 @@ pub fn offered(db: &Store, dsp: &str) -> Result<bool> {
 /// Today's Routes as it is now: its drivers by name, and the work phones nobody had, the latest
 /// written in first.
 pub fn read(db: &Store, state: &State, dsp: &str) -> Result<TodaysRoutes> {
+    // Before anything it answers for.
+    let revision = db.communications_revision(dsp, None)?;
     let Some(live) = LiveDay::read(db, dsp)? else {
         return Ok(TodaysRoutes {
+            revision,
             day: None,
             drivers: Vec::new(),
             phones: Vec::new(),
@@ -89,6 +92,7 @@ pub fn read(db: &Store, state: &State, dsp: &str) -> Result<TodaysRoutes> {
     drivers.sort_by(|a, b| names::compare(&a.person.name, &b.person.name));
     phones.sort_by(|a, b| b.last_at.cmp(&a.last_at).then_with(|| b.id.cmp(&a.id)));
     Ok(TodaysRoutes {
+        revision,
         day: Some(live.day),
         drivers,
         phones,

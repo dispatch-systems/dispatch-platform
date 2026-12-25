@@ -1,17 +1,20 @@
 import type { Page } from '@playwright/test';
 import type {
   Communications,
+  Conversation,
   ConversationMessages,
   ConversationWindow,
   Message,
 } from '../../api/index.js';
 import {
   asksToClose,
+  atHome,
   test,
   expect,
   demo,
   login,
   openDsp,
+  type Dispatch,
 } from '../../../../core/shell/tests/support/fixtures.js';
 import { connect, event, fromSlack, install } from '../../../slack/tests/support/slack.js';
 import { PIXEL, pastePicture } from '../support/pictures.js';
@@ -19,6 +22,29 @@ import { PIXEL, pastePicture } from '../support/pictures.js';
 // The seeded DSP texts through its demo's stand-in phone, (206) 555-0100, which received three
 // texts and delivers what it's given at once; it has no Slack until a test connects it. Routes is
 // on, and Live Route Data, which reads a provider, off: Today's Routes lists nobody.
+
+/** Pairs another of the seeded DSP's phones, and answers what has it receive a text just now. */
+async function receiving(dispatch: Dispatch) {
+  const owner = await dispatch.client();
+  const north = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
+  await owner.select(north.id);
+  const pairing = await owner.post('/api/dsp/communications/phones/pairing');
+  const at = dispatch.at(demo.memberDsp);
+  const paired = await dispatch.request(
+    '/api/communications/phone/pair',
+    { code: pairing.value.code, number: '(206) 555-0177', model: 'Pixel 8a', version: '1.0.0' },
+    at,
+  );
+  expect(paired.status, paired.body).toBe(200);
+  return async (number: string, body = 'Are you there?') => {
+    const reported = await dispatch.request(
+      '/api/communications/phone/texts',
+      { texts: [{ clientId: number, direction: 'in', number, body, at: Date.now() }] },
+      { ...at, authorization: `Bearer ${paired.value.key}` },
+    );
+    expect(reported.status, reported.body).toBe(200);
+  };
+}
 
 test('without Slack, a number not saved as a contact can be texted first and opened again in another format', async ({
   page,
@@ -256,34 +282,73 @@ test('with its phone and no Slack, Communications opens on Recents, where its te
   );
 });
 
+test('left for Home and opened again, the page has its list and its conversation at once, reads the list and Today’s Routes once, or Today’s Routes twice when the list is newer, shows a text that came meanwhile, and opens by itself who wrote last', async ({
+  page,
+  dispatch,
+}) => {
+  const text = await receiving(dispatch);
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  const asked = { list: 0, routes: 0 };
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/dsp/communications') asked.list++;
+    if (pathname === '/api/dsp/communications/routes') asked.routes++;
+  });
+  const phone = page.getByRole('link', { name: 'Dispatch Phone' });
+  await phone.click();
+  const list = page.getByRole('region', { name: 'Conversations' });
+  const stranger = list.getByRole('listitem').filter({ hasText: '(425) 555-0199' });
+  const words = 'Hi is this dispatch? I start Monday';
+  await stranger.getByRole('button').first().click();
+  const thread = page.getByRole('region', { name: '(425) 555-0199' }).locator('.thread');
+  await expect(thread).toContainText(words);
+  expect(asked).toEqual({ list: 1, routes: 1 });
+
+  await page.getByRole('link', { name: 'Home Page', exact: true }).click();
+  await atHome(page);
+  await text('4255550199', 'Which door?');
+  // What's asked since waits until the test lets it go: what shows before is as it was left.
+  let answers = eventGate();
+  await page.route(
+    ({ pathname }) => /\/api\/dsp\/communications($|\/updates|\/conversations\/)/.test(pathname),
+    async (route) => {
+      await answers.promise;
+      await route.continue();
+    },
+  );
+  await phone.click();
+  await stranger.getByRole('button').first().click();
+  await expect(stranger).toContainText(words);
+  await expect(thread).toContainText(words);
+  await expect(thread).not.toContainText('Which door?');
+  answers.release();
+  await expect(thread).toContainText('Which door?');
+  await expect(stranger).toContainText('Which door?');
+  expect(asked).toEqual({ list: 2, routes: 2 });
+
+  await page.getByRole('link', { name: 'Home Page', exact: true }).click();
+  await atHome(page);
+  answers = eventGate();
+  const routes = page.waitForResponse('**/api/dsp/communications/routes');
+  await phone.click();
+  await expect(stranger).toContainText('Which door?');
+  // Come once Today's Routes has answered and before the list does, a text is in the list alone:
+  // Today's Routes is read again.
+  await routes;
+  await text('4255550141');
+  answers.release();
+  await expect(
+    page.getByRole('region', { name: '(425) 555-0141' }).locator('.thread'),
+  ).toContainText('Are you there?');
+  await expect.poll(() => asked).toEqual({ list: 3, routes: 4 });
+});
+
 test('a press as someone else’s text moves the list marks nobody done; a moment later, and right after one’s own Done, it does', async ({
   page,
   dispatch,
 }) => {
-  const owner = await dispatch.client();
-  const north = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
-  await owner.select(north.id);
-  const pairing = await owner.post('/api/dsp/communications/phones/pairing');
-  const at = dispatch.at(demo.memberDsp);
-  const paired = await dispatch.request(
-    '/api/communications/phone/pair',
-    { code: pairing.value.code, number: '(206) 555-0177', model: 'Pixel 8a', version: '1.0.0' },
-    at,
-  );
-  expect(paired.status, paired.body).toBe(200);
-  /** A text the phone received just now. */
-  const text = async (number: string) => {
-    const reported = await dispatch.request(
-      '/api/communications/phone/texts',
-      {
-        texts: [
-          { clientId: number, direction: 'in', number, body: 'Are you there?', at: Date.now() },
-        ],
-      },
-      { ...at, authorization: `Bearer ${paired.value.key}` },
-    );
-    expect(reported.status, reported.body).toBe(200);
-  };
+  const text = await receiving(dispatch);
   await text('4255550141');
 
   await page.clock.install();
@@ -422,7 +487,7 @@ test('Today’s Routes reads before it says No routes, a read that fails says so
   await expect(page.getByText('No routes', { exact: true })).toBeVisible();
 });
 
-test('with Slack too, the sections switch, each with how many wait, stay as chosen, and a link opens its section unless Recents shows and lists it, as it does none of Slack’s, the board chosen or not', async ({
+test('with Slack too, the sections switch, each with how many wait, stay as chosen, and a link opens its section unless Recents shows and lists it, as it does none of Slack’s, the board chosen or not, and stays in it as the list is read', async ({
   page,
   dispatch,
 }) => {
@@ -445,16 +510,44 @@ test('with Slack too, the sections switch, each with how many wait, stay as chos
     }),
   );
   expect(written.status).toBe(200);
+  // Slack has its answer before what it sent is kept.
+  let conversations: Conversation[] = [];
+  await expect
+    .poll(async () => {
+      ({ conversations } = (await owner.read('/api/dsp/communications')) as Communications);
+      return conversations.some((each) => each.kind === 'slack');
+    })
+    .toBe(true);
+  const linkTo = (found: (each: Conversation) => boolean) =>
+    `/#dsp/${north.id}/dispatch-phone?open=${conversations.find(found)!.id}`;
 
+  // Left with Slack's alone, as before the DSP's first text, the page opens again on them: a link to
+  // one of them stays in Slack as the list is read, though one read with texts opens on Recents.
+  await page.route(
+    ({ pathname }) => pathname === '/api/dsp/communications',
+    async (route) => {
+      const response = await route.fetch();
+      const read = (await response.json()) as Communications;
+      const slacks = read.conversations.filter((each) => each.kind === 'slack');
+      const json = { ...read, conversations: slacks } satisfies Communications;
+      await route.fulfill({ response, json });
+    },
+    { times: 1 },
+  );
   await login(page);
   await openDsp(page, 'Northline Logistics');
   await page.getByRole('link', { name: 'Dispatch Phone' }).click();
   const sections = page.getByRole('tablist', { name: 'Sections' });
   const recents = sections.getByRole('tab', { name: /Recents/ });
   const slack = sections.getByRole('tab', { name: /Slack/ });
+  await expect(slack).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('link', { name: 'Home Page', exact: true }).click();
+  await atHome(page);
+  await page.goto(linkTo((each) => each.kind === 'slack'));
   // Recents counts those waiting by text, and Slack its own.
   await expect(recents).toHaveText('Recents3');
   await expect(slack).toHaveText('Slack1');
+  await expect(slack).toHaveAttribute('aria-selected', 'true');
   const list = page.getByRole('region', { name: 'Conversations' });
   await recents.click();
   await expect(list).toContainText('(425) 555-0199');
@@ -472,11 +565,7 @@ test('with Slack too, the sections switch, each with how many wait, stay as chos
   await expect(slack).toHaveAttribute('aria-selected', 'true');
 
   // A link to a text, as a new one's notification is, opens it in Recents.
-  const { conversations } = await owner.read('/api/dsp/communications');
-  const text = (conversations as { id: string; number: string | null }[]).find(
-    (each) => each.number === '+14255550199',
-  )!;
-  const toText = `/#dsp/${north.id}/dispatch-phone?open=${text.id}`;
+  const toText = linkTo((each) => each.number === '+14255550199');
   await page.goto(toText);
   await expect(page.getByRole('region', { name: '(425) 555-0199' })).toBeVisible();
   await expect(recents).toHaveAttribute('aria-selected', 'true');

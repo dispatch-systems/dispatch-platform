@@ -1,41 +1,12 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { Conversation, Message } from '../../api/index.js';
-import type { Changed } from '../inbox/useInbox.js';
-import type { ConversationViewport, WriteVersion } from './reads.js';
-import { ConversationReads } from './reads.js';
-import { useLine } from '../line.js';
-
-/**
- * The conversations the page reads, of its line at the DSP `dsp`, told of each update, `changed`: before the
- * conversation open's own effects, so one opened as the page reads afresh is read once.
- */
-export function useConversationReads(dsp: string, changed: Changed, timeZone: string) {
-  const { texting } = useLine();
-  const [reads, setReads] = useState(() => ({
-    dsp,
-    texting,
-    timeZone,
-    reads: new ConversationReads(texting, timeZone),
-  }));
-  if (reads.dsp !== dsp || reads.texting !== texting || reads.timeZone !== timeZone)
-    setReads({ dsp, texting, timeZone, reads: new ConversationReads(texting, timeZone) });
-  useLayoutEffect(() => reads.reads.change(changed), [reads, changed]);
-  useEffect(() => () => reads.reads.dispose(), [reads]);
-  return reads.reads;
-}
+import type { ConversationReads, ConversationViewport, WriteVersion } from './reads.js';
 
 /**
  * The open conversation and its messages, as the page's `reads` hold it: at once as last read, if
- * it was, and read when it opens unless no update changed it since, and again each time an update
- * changes it, or as asked again once a read failed (`retry`); older ones as they're asked for,
- * fifty at a time. `gone` once it's no longer there.
+ * it was, and read when it opens unless no update changed it, and the page wasn't left, since; and
+ * again each time an update changes it, or as asked again once a read failed (`retry`); older ones
+ * as they're asked for, fifty at a time. `gone` once it's no longer there.
  */
 export function useConversation(reads: ConversationReads, id: string) {
   const held = useSyncExternalStore(

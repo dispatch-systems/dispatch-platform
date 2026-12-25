@@ -8,6 +8,7 @@ export class ResponseCache {
   private entries = new Map<string, Entry>();
   private requests = new Map<string, Request>();
   private listeners = new Map<string, Set<() => void>>();
+  private clearing = new Set<() => void>();
   private versions = new Map<string, string>();
   private emptyEntries = new Map<string, Snapshot>();
   private bytes = 0;
@@ -142,6 +143,11 @@ export class ResponseCache {
     if (previous !== undefined && previous !== version) this.invalidate(matches);
   }
 
+  /** Calls `listener` as the cache is cleared, for what a page keeps of the session itself. */
+  onClear(listener: () => void) {
+    this.clearing.add(listener);
+  }
+
   clear() {
     this.session++;
     this.entries.clear();
@@ -149,5 +155,6 @@ export class ResponseCache {
     this.versions.clear();
     this.bytes = 0;
     this.invalidate();
+    for (const listener of this.clearing) listener();
   }
 }

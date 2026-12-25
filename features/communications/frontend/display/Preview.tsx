@@ -2,7 +2,7 @@ import { useId, useMemo, useRef } from 'react';
 import { slackAttachments } from '../../api/client.js';
 import { Composer } from '../conversations/Composer.js';
 import { Drafts } from '../conversations/drafts.js';
-import type { Changed } from '../inbox/useInbox.js';
+import type { Changed } from '../inbox/inbox.js';
 import { ListPane } from '../page/ListPane.js';
 import { phoneText } from '../../../../core/shell/frontend/lib/format.js';
 import { roleText } from '../shared/format.js';

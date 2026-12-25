@@ -462,8 +462,14 @@ test('a DSP’s texts are its own: listed by number, answered through its phone 
   ]);
   assert.deepEqual([...new Uint8Array(await previewed.arrayBuffer())], png);
 
-  // Today's Routes lists nobody until live route data reads today.
-  assert.deepEqual(await owner.read(`${route}/routes`), { day: null, drivers: [], phones: [] });
+  // Today's Routes lists nobody until live route data reads today, as of the list's latest change.
+  const { revision } = await owner.read(route);
+  assert.deepEqual(await owner.read(`${route}/routes`), {
+    revision,
+    day: null,
+    drivers: [],
+    phones: [],
+  });
 
   // Another DSP has none of it.
   await owner.select(summit.id);
