@@ -154,6 +154,7 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
   } = useOpenedPane({
     phone: layout === 'phone',
     inbox,
+    caughtUp,
     section,
     sections,
     choose,

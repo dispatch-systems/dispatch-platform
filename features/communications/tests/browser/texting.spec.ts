@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import type {
   Communications,
+  Conversation,
   ConversationMessages,
   ConversationWindow,
   Message,
@@ -486,7 +487,7 @@ test('Today’s Routes reads before it says No routes, a read that fails says so
   await expect(page.getByText('No routes', { exact: true })).toBeVisible();
 });
 
-test('with Slack too, the sections switch, each with how many wait, stay as chosen, and a link opens its section unless Recents shows and lists it, as it does none of Slack’s, the board chosen or not', async ({
+test('with Slack too, the sections switch, each with how many wait, stay as chosen, and a link opens its section unless Recents shows and lists it, as it does none of Slack’s, the board chosen or not, and stays in it as the list is read', async ({
   page,
   dispatch,
 }) => {
@@ -509,16 +510,37 @@ test('with Slack too, the sections switch, each with how many wait, stay as chos
     }),
   );
   expect(written.status).toBe(200);
+  const { conversations } = (await owner.read('/api/dsp/communications')) as Communications;
+  const linkTo = (found: (each: Conversation) => boolean) =>
+    `/#dsp/${north.id}/dispatch-phone?open=${conversations.find(found)!.id}`;
 
+  // Left with Slack's alone, as before the DSP's first text, the page opens again on them: a link to
+  // one of them stays in Slack as the list is read, though one read with texts opens on Recents.
+  await page.route(
+    ({ pathname }) => pathname === '/api/dsp/communications',
+    async (route) => {
+      const response = await route.fetch();
+      const read = (await response.json()) as Communications;
+      const slacks = read.conversations.filter((each) => each.kind === 'slack');
+      const json = { ...read, conversations: slacks } satisfies Communications;
+      await route.fulfill({ response, json });
+    },
+    { times: 1 },
+  );
   await login(page);
   await openDsp(page, 'Northline Logistics');
   await page.getByRole('link', { name: 'Dispatch Phone' }).click();
   const sections = page.getByRole('tablist', { name: 'Sections' });
   const recents = sections.getByRole('tab', { name: /Recents/ });
   const slack = sections.getByRole('tab', { name: /Slack/ });
+  await expect(slack).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('link', { name: 'Home Page', exact: true }).click();
+  await atHome(page);
+  await page.goto(linkTo((each) => each.kind === 'slack'));
   // Recents counts those waiting by text, and Slack its own.
   await expect(recents).toHaveText('Recents3');
   await expect(slack).toHaveText('Slack1');
+  await expect(slack).toHaveAttribute('aria-selected', 'true');
   const list = page.getByRole('region', { name: 'Conversations' });
   await recents.click();
   await expect(list).toContainText('(425) 555-0199');
@@ -536,11 +558,7 @@ test('with Slack too, the sections switch, each with how many wait, stay as chos
   await expect(slack).toHaveAttribute('aria-selected', 'true');
 
   // A link to a text, as a new one's notification is, opens it in Recents.
-  const { conversations } = await owner.read('/api/dsp/communications');
-  const text = (conversations as { id: string; number: string | null }[]).find(
-    (each) => each.number === '+14255550199',
-  )!;
-  const toText = `/#dsp/${north.id}/dispatch-phone?open=${text.id}`;
+  const toText = linkTo((each) => each.number === '+14255550199');
   await page.goto(toText);
   await expect(page.getByRole('region', { name: '(425) 555-0199' })).toBeVisible();
   await expect(recents).toHaveAttribute('aria-selected', 'true');
