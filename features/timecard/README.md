@@ -58,6 +58,8 @@ through Driver Match.
   each one's IN DAY time from two columns, their department from three by two, and how late from
   four. It opens Meal Breaks on today with Late DAs (`?late=<date>`), which a link to any day
   does.
+- **The day shown:** Timecard and Meal Breaks share one day. A past day someone picks is kept for
+  the tab; today never is, so the page moves on at the DSP's midnight, open or refreshed.
 - **Employee workspace:** the directory scrolls independently of the selected detail.
   Changing a person, filter or detail view preserves the displayed period. Meal comparisons
   are flat rows, including additional meals. Regular and overtime minutes come from complete

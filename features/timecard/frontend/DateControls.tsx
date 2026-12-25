@@ -1,25 +1,22 @@
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { addDays } from '../../../core/shell/frontend/lib/calendar.js';
-import { localDate } from '../../../core/shell/frontend/lib/day.js';
-import { paycomDateKey, selectedPaycomDate, validPaycomDate as validDay } from './paycom-date.js';
+import { useToday } from '../../../core/shell/frontend/runtime/useToday.js';
+import { keepPaycomDate, keptPaycomDate, validPaycomDate as validDay } from './paycom-date.js';
 import { DateField } from '../../../core/shell/frontend/ui/index.js';
 
 // Collection accepts dates up to the DSP's business date, so a viewer in another
-// timezone must see and select the DSP's day rather than their own.
+// timezone must see and select the DSP's day rather than their own. Only a past day is held:
+// with none, the page shows today and moves on with it.
 export function usePaycomDate(dspId: string, timezone: string) {
-  const today = localDate(timezone);
-  const key = paycomDateKey(dspId);
-  const [selectedDate, setDate] = useState(() => selectedPaycomDate(dspId, timezone));
-  const date = validDay(selectedDate, today) ? selectedDate : today;
+  const today = useToday(timezone);
+  const [pastDay, setPastDay] = useState(() => keptPaycomDate(dspId, today));
+  const date = pastDay && pastDay < today ? pastDay : today;
   const selectDate = (value: string) => {
     if (!validDay(value, today)) return;
-    setDate(value);
-    try {
-      sessionStorage.setItem(key, value);
-    } catch {
-      // The shared in-memory selection remains available across tabs.
-    }
+    const day = value < today ? value : undefined;
+    setPastDay(day);
+    keepPaycomDate(dspId, day);
   };
   return { date, today, selectDate };
 }

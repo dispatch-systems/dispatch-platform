@@ -1,5 +1,4 @@
 import { PaycomDateControls } from '../../DateControls.js';
-import { localDate } from '../../../../../core/shell/frontend/lib/day.js';
 import { useEffect, useMemo, useState } from 'react';
 import { Download, Globe, Info } from 'lucide-react';
 import type { DailyTimecard, PaycomSettings } from '../../../api/index.js';
@@ -9,6 +8,7 @@ import {
   useDailyTimecards,
   useDailyPunches,
 } from '../../../api/client.js';
+import { useUpdateState } from '../../../../../core/shell/frontend/runtime/navigation-state.js';
 import { useTableState } from '../../../../../core/shell/frontend/runtime/useTableState.js';
 import {
   DataState,
@@ -37,12 +37,14 @@ const punchDetail: TableColumn<Punch>[] = [
 ];
 export function TimecardsPage({
   date,
+  today,
   onDateChange,
   refreshKey,
   timezone,
   settings,
 }: {
   date: string;
+  today: string;
   onDateChange: (date: string) => void;
   refreshKey?: string | null;
   timezone: string;
@@ -50,13 +52,19 @@ export function TimecardsPage({
 }) {
   const state = useTableState('timecard', { id: 'name', desc: false });
   const sort = state.sort!;
-  const calendarToday = localDate(timezone);
   const [selected, setSelected] = useState<Card>();
+  // Each day starts on its first page, whether someone chose it or midnight moved on to it: the day
+  // is kept as long as the page number, as another tab opens.
+  const [pagedDay, setPagedDay] = useUpdateState('timecard-day', date);
+  if (date !== pagedDay) {
+    setPagedDay(date);
+    state.setPage(0);
+  }
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
   const url = dailyPageUrl(date, sort.id, sort.desc, state.page, pageSize);
   const { data: current, stale, error } = useDailyTimecards(url, refreshKey);
-  useAdjacentDays(url, date, calendarToday, current);
+  useAdjacentDays(url, date, today, current);
   // The previous day's rows hold the layout, dimmed and inert, until the new day arrives.
   const data = current ?? stale;
   const { page, setPage } = state;
@@ -107,10 +115,9 @@ export function TimecardsPage({
           </div>
           <PaycomDateControls
             date={date}
-            today={calendarToday}
+            today={today}
             onChange={(value) => {
               onDateChange(value);
-              state.setPage(0);
               setSelected(undefined);
             }}
           />
