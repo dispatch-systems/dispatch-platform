@@ -308,7 +308,7 @@ test('left for Home and opened again, the page has its list and its conversation
   await atHome(page);
   await text('4255550199', 'Which door?');
   // What's asked since waits until the test lets it go: what shows before is as it was left.
-  const answers = eventGate();
+  let answers = eventGate();
   await page.route(
     ({ pathname }) => /\/api\/dsp\/communications\/(updates|conversations\/)/.test(pathname),
     async (route) => {
@@ -329,7 +329,10 @@ test('left for Home and opened again, the page has its list and its conversation
   await page.getByRole('link', { name: 'Home Page', exact: true }).click();
   await atHome(page);
   await text('4255550141');
+  answers = eventGate();
   await phone.click();
+  await expect(stranger).toContainText('Which door?');
+  answers.release();
   await expect(
     page.getByRole('region', { name: '(425) 555-0141' }).locator('.thread'),
   ).toContainText('Are you there?');
