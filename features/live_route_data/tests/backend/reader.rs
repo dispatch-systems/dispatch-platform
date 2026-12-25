@@ -343,34 +343,45 @@ async fn changing_connection_or_route_scope_during_a_cooldown_stops_its_retry() 
     }
 }
 
-// Whatever met the throttle, a job too, as a gate is its account's.
+// Whatever met the throttle, a job too, as a gate is its account's: the account the DSP's last read
+// was in, kept live or saved.
 #[tokio::test]
 async fn a_dsps_reads_are_spaced_while_cortex_throttles_its_account() {
-    let (_root, mut store, dsp, state) = read_live();
-    let (owner, often) = (testing::a_user(&store), json!({"every":"0.5"}));
-    let section = &settings::COLLECTION;
-    dispatch_core::settings::save(&store, &dsp, &owner, section, &often, 0, false).unwrap();
-    // A day read before names its account.
-    let today = dispatch_routes::live_request(&store, &dsp).unwrap();
-    collect(&state, &store, &dsp, &today).await;
-    let (session, server) = stand_in(vec![response(429, Some(3600), "")]).await;
-    store.config.fixture_url = Some(session.origin.clone());
-    let every = || READER.schedule(&store, &dsp).unwrap().unwrap().every();
-    assert_eq!(every(), Duration::from_secs(30));
+    for saved in [false, true] {
+        let (_root, mut store, dsp, state) = read_live();
+        let (owner, often) = (testing::a_user(&store), json!({"every":"0.5"}));
+        let section = &settings::COLLECTION;
+        dispatch_core::settings::save(&store, &dsp, &owner, section, &often, 0, false).unwrap();
+        let (session, server) = stand_in(vec![response(429, Some(3600), "")]).await;
+        store.config.fixture_url = Some(session.origin.clone());
+        let every = || READER.schedule(&store, &dsp).unwrap().unwrap().every();
+        assert_eq!(every(), Duration::from_secs(30));
 
-    let request = dispatch_routes::live_request(&store, &dsp).unwrap();
-    let mut held = Held {
-        native: Some(Handed {
-            native: Native::new(&session).unwrap(),
-            scope: request.scope_request().named().unwrap().unwrap(),
-            revision: 1,
-        }),
-        ..Held::default()
-    };
-    let read = held.read_native(&request, 1, &authorized).await;
-    assert_eq!(read.err().unwrap().code, "cortex_throttled");
-    server.await.unwrap();
-    assert_eq!(every(), Duration::from_secs(60));
+        let request = dispatch_routes::live_request(&store, &dsp).unwrap();
+        let lists = routes::fixture(&request).unwrap().lists;
+        let scope = lists.scope.clone();
+        let revision = store.connection_revision(&dsp, cortex::PROVIDER);
+        let revision = revision.unwrap().unwrap();
+        if saved {
+            collect(&state, &store, &dsp, &request).await;
+        } else {
+            let kept = dispatch_routes::keep_live(&state, &dsp, lists, revision).await;
+            kept.unwrap();
+        }
+        assert_eq!(every(), Duration::from_secs(30));
+        let mut held = Held {
+            native: Some(Handed {
+                native: Native::new(&session).unwrap(),
+                scope,
+                revision,
+            }),
+            ..Held::default()
+        };
+        let read = held.read_native(&request, revision, &authorized).await;
+        assert_eq!(read.err().unwrap().code, "cortex_throttled");
+        server.await.unwrap();
+        assert_eq!(every(), Duration::from_secs(60), "saved: {saved}");
+    }
 }
 
 // A job is asked for a person while the live reader holds a session of its own.

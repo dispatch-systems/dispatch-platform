@@ -78,7 +78,7 @@ the next day's first read empties it. It reads within the server through core's 
   request are checked again, including provider, service area and discovery identity; a change
   discards the reader. Reads that meet no throttle keep their parallelism. While the account's gate
   is narrowed, by whatever read it, the DSP's reads are a minute apart at least, then two at its
-  narrowest (`routes::Request::pace`), and as often as the DSP chose again once it's widened.
+  narrowest (Routes' `live_pace`), and as often as the DSP chose again once it's widened.
 - **Records:** each read in the jobs database's `live_reads` (core's), with counts and codes only.
   A read the browsers' memory turned away is tried once more within its slot, which keeps the
   retry's record once it reads, and the first try's otherwise (core's).

@@ -7,7 +7,7 @@ pub(crate) mod page;
 pub(crate) mod protocol;
 mod signed;
 
-pub use crate::connection::gate::Authority;
+pub use crate::connection::gate::{Authority, pace};
 pub use browser::Browser;
 pub use capture::{
     Capture, Collection, Detail, ItineraryCapture, JOB_KIND, Lists, MAX_BODY, MAX_CAPTURE_BYTES,

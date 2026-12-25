@@ -44,7 +44,7 @@ counted once; a longer one fails the read promptly (`cortex_throttled`).
 Each cooldown narrows what the gate admits next, from four at a time to two, then one, as the
 read that waited it out, or the next to ask once it has passed, lets it go; three reads in a row
 that meet no throttle widen it a step. Each step also spaces the account's live reads, a minute
-apart at least, then two (`routes::Request::pace`). A
+apart at least, then two (`routes::pace`). A
 read asks for at most twelve rounds and waits on throttling for at most two minutes, a cooldown
 both lists wait out together counted once; a longer
 cooldown fails promptly and stays with the gate for a later scheduled attempt. The cooldown stays with the gate

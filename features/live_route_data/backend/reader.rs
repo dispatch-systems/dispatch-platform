@@ -272,7 +272,7 @@ impl LiveReader for Routes {
         {
             return Ok(None);
         }
-        let pace = dispatch_routes::live_request(db, dsp)?.pace(&db.config);
+        let pace = dispatch_routes::live_pace(db, dsp)?;
         Ok(Some(
             settings::collection(db, dsp)?.schedule()?.spaced(pace),
         ))

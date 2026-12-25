@@ -31,13 +31,13 @@ use dispatch_core::{
 use dispatch_cortex::{
     self as cortex,
     discovery::Scope,
-    routes::{Lists, Mode, Request, listed},
+    routes::{self, Lists, Mode, Request, listed},
 };
 use dispatch_routes_contract::{DayPhones, RouteDataChanged};
 use jiff::civil::Date;
 use rusqlite::params;
 use serde_json::Value;
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 /// What keeping a live read counted, for its record: the itineraries it listed, and the rows it
 /// wrote or deleted.
@@ -93,6 +93,24 @@ impl Shaped {
 pub fn live_request(store: &Store, dsp: &str) -> Result<Request> {
     let today = routes_today(store, dsp)?.to_string();
     day_request(store, dsp, &today, Mode::Snapshot)
+}
+/// How far apart live reads for the DSP are to be for now, as Cortex throttles the account its last
+/// read was in, live or saved (`routes::pace`): as near as they're asked until one was kept.
+pub fn live_pace(store: &Store, dsp: &str) -> Result<Duration> {
+    let last = |routes: &Db| {
+        routes.one_as::<(String,)>(
+            "SELECT provider FROM route_publications WHERE active=1 \
+             ORDER BY collected_at DESC LIMIT 1",
+            [],
+        )
+    };
+    let account = match last(&*store.routes_live_db(dsp)?)? {
+        None => last(&*store.routes_db(dsp)?)?,
+        live => live,
+    };
+    Ok(account.map_or(Duration::ZERO, |(provider,)| {
+        routes::pace(&store.config, &provider)
+    }))
 }
 
 /// Keeps `lists`, a read of today where the DSP is, as live route data's day: checked against what a

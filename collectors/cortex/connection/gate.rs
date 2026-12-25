@@ -9,7 +9,7 @@
 //! at a time; reads that then meet no throttle widen it again, a step at a time. Each step also
 //! spaces the account's live reads further apart (`Gate::pace`). The gates live as long as the
 //! server, one for each company at each Cortex origin.
-use super::{CAPTCHA, captcha};
+use super::{CAPTCHA, application, captcha};
 use crate as cortex;
 use dispatch_core::{
     Code, Error, Result,
@@ -21,7 +21,7 @@ use dispatch_core::{
         readers,
     },
     ensure,
-    foundation::observability,
+    foundation::{config::Config, observability},
 };
 use serde_json::json;
 use std::{
@@ -71,6 +71,12 @@ pub(crate) fn of(origin: &str, provider: &str) -> Arc<Gate> {
         .entry((origin.to_owned(), provider.to_owned()))
         .or_default()
         .clone()
+}
+/// How far apart live reads of `provider`, a company on Cortex, are to be for now, in a server with
+/// `config` (`Gate::pace`).
+pub fn pace(config: &Config, provider: &str) -> Duration {
+    let (origin, _) = application(config.fixture_url.as_deref());
+    of(&origin, provider).pace()
 }
 
 #[derive(Default)]
