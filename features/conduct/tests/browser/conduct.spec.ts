@@ -231,6 +231,9 @@ test('browser Back keeps the dirty writeup until one Save or Discard decision', 
   await expect(page.getByRole('heading', { name: 'Conduct', exact: true })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'New writeup', exact: true })).toHaveCount(0);
+  // Discarded, it isn't there as another is begun.
+  await page.getByRole('button', { name: 'New writeup' }).click();
+  await expect(page.getByRole('combobox', { name: 'Driver', exact: true })).toHaveValue('');
 });
 
 test('a long writeup still prints on one letter page, its sections shrunk to fit their lines', async ({
