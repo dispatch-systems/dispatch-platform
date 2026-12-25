@@ -141,8 +141,8 @@ and every other number's in Recents.
   which were held, not when each was written; a reply once held counts until the member answers
   it or starts a new draft, as an empty box gains text or a photo, which also puts the question
   away (`frontend/conversations/replied.ts`).
-  What's written and not sent is kept, each conversation's and each group's, while
-  Dispatch is open and in the browser's tab for each member at each DSP, so it's there again as it
+  What's written and not sent is kept, each conversation's and each group's, while Dispatch
+  is open and in the browser's tab for each member at each DSP, so it's there again as it
   opens again, after a reload too (`frontend/conversations/drafts.ts`); the photos go as it
   closes. Sent, a message shows at once as the conversation's last, which the thread goes to from
   wherever it was, reading Sending, until the
@@ -152,11 +152,11 @@ and every other number's in Recents.
   added while it went stay, and the conversation shows as the server answered, unless an update
   brought it written in since. Photos
   show by Driver Match's person for each (`/api/dsp/people/{code}/photo`), never Slack's own
-  addresses. The list and each conversation read, forty at most, are kept while
-  Dispatch is open in the tab, for each member, DSP and line, in memory alone, until the session
-  or the view of the DSP changes (`frontend/inbox/line-reads.ts`): the page opens at once as it
-  was left, and asks what changed since. A conversation opens again as it was read, and is read again as it opens only once an update changed
-  it, or one of whom it's with's others it shows, since; the one open, at once as one does. A row
+  addresses. The list and each conversation read, forty at most, are kept while Dispatch is open
+  in the tab, for each member, DSP and line, in memory alone, until the session or the view of the
+  DSP changes (`frontend/inbox/line-reads.ts`): the page opens at once as it was left, and asks
+  what changed since. A conversation opens again as it was read, and is read again as it opens
+  only once an update changed it, or one of whom it's with's others it shows, since; the one open, at once as one does. A row
   pointed at or reached by the keyboard, and the first three waiting of those shown, are read
   before they're opened, two at a time at low priority, but not on a slow or metered connection
   (`frontend/conversations/reads.ts`).
@@ -802,8 +802,8 @@ still, since when it did, and what the driver writes back makes it wait as any t
 ## Live
 
 The page waits on `updates`, a long poll as the dashboard's other live pages use (a `Topic`),
-which answers at once as the page opens on a list it kept, then once a change it hasn't seen is kept, or who is writing changes, or twenty seconds
-pass: each conversation changed, as it is now, how many wait, and the workspaces as they are, so
+which answers at once as the page opens on a list it kept, then once a change it hasn't seen is
+kept, or who is writing changes, or twenty seconds pass: each conversation changed, as it is now, how many wait, and the workspaces as they are, so
 the page follows one connected, updated, switched off or disconnected, and writes only where
 Dispatch Phone works. A conversation changes with any
 of its messages, as one edited or a file kept, so a page with it open reads it again. Who at the DSP is writing in

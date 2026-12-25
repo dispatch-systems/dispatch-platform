@@ -46,8 +46,8 @@ import { useTodaysRoutes } from '../todays-routes/useTodaysRoutes.js';
 import { DISPATCH_PHONE, keptAt, Line, own, useLine, type TextingLine } from '../line.js';
 import { ViewToggle, type RoutesView } from '../todays-routes/ViewToggle.js';
 
-// Composes inbox and conversation reads and text drafts, kept outside it, and the selected pane, of a line:
-// Dispatch Phone's own, or another feature's, on its own page.
+// Composes inbox and conversation reads and text drafts, kept outside the page, and the selected
+// pane, of a line: Dispatch Phone's own, or another feature's, on its own page.
 
 export function CommunicationsPage({
   view,

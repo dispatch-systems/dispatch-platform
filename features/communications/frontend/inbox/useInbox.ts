@@ -21,7 +21,8 @@ const NO_TYPING = -1;
 /**
  * The DSP's conversations and groups of the page's line as they are now: every one waiting, and those answered of
  * every workspace or the one `chosen` (`team`, while it's one of two or more Communications works
- * in, and the list as read shows `ofWorkspace`, a section of workspaces); at once as `reads` kept them, else read, then kept up to date by waiting on each change (`updates`), and read afresh when the
+ * in, and the list as read shows `ofWorkspace`, a section of workspaces); at once as `reads` kept
+ * them, else read, then kept up to date by waiting on each change (`updates`), and read afresh when the
  * server says to, the page comes back into view, the browser comes back online or another
  * workspace is chosen. `changed` says which conversations and groups the latest update changed,
  * for the one open to read again.
