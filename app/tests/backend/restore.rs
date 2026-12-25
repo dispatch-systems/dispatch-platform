@@ -168,9 +168,6 @@ async fn a_new_server_gets_the_platform_and_a_dsp_back_from_the_bucket() {
 
     let root = tempfile::tempdir().unwrap();
     let config = server.elsewhere(&root);
-    // An entry of the listing that doesn't open keeps nothing else from being restored.
-    let listing = format!("platform/backup_listing/{}", "0".repeat(64));
-    server.bucket.put(&listing, b"damaged");
     // The bucket failing as it's asked for the DSP's backup, which the platform doesn't know, stops
     // the restore before anything is in place, to be run again.
     let keys = server.bucket.keys();
@@ -185,6 +182,9 @@ async fn a_new_server_gets_the_platform_and_a_dsp_back_from_the_bucket() {
     assert!(stopped.unwrap_err().contains("run this again"));
     assert!(!config.root.join("data").exists());
     server.bucket.down(false);
+    // An entry of the listing that doesn't open keeps nothing else from being restored.
+    let listing = format!("platform/backup_listing/{}", "0".repeat(64));
+    server.bucket.put(&listing, b"damaged");
     server.restored(&config, &platform).await.unwrap();
     // It starts before its DSPs are back.
     drop(State::new(config.clone()).unwrap());
