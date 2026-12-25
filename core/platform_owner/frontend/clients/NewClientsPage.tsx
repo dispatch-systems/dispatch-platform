@@ -30,7 +30,7 @@ import {
 } from '../../../shell/frontend/ui/index.js';
 import { Board } from './Board.js';
 import { Inbox, type Showing } from './Inbox.js';
-import { Request } from './Request.js';
+import { forgetDraft, Request } from './Request.js';
 
 // The requests for a demo the public site's form sent, for the owner to answer and keep track
 // of: an inbox, the list beside the open request, or a board with a column for each status.
@@ -105,6 +105,7 @@ export function NewClientsPage() {
       setRemoving((before) => [...before, request.id]);
       try {
         await deleteDemoRequest(request.id);
+        forgetDraft(request.id);
       } finally {
         setRemoving((before) => before.filter((id) => id !== request.id));
       }

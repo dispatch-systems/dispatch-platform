@@ -1,5 +1,6 @@
-import { test, expect, login } from '../../../shell/tests/support/fixtures.js';
+import { test, expect, asksToClose, login } from '../../../shell/tests/support/fixtures.js';
 import { capturedMail } from '../../../shell/tests/support/mail-support.js';
+import type { BrowserUpdate } from '../../../server/tests/support/update.js';
 import { asked, delivered, email as answer, fromSite } from '../support/demo-requests.js';
 
 test('New Clients opens a request beside its list, keeps a status it is given, shows the same requests as a board, and deletes one', async ({
@@ -130,4 +131,39 @@ test('New Clients keeps the conversation of a request: the owner replies from th
   const theirs = open.getByRole('article').filter({ hasText: 'Thursday works.' });
   await expect(theirs.getByText('Maria Alvarez')).toBeVisible();
   await expect(sidebar.getByLabel('1 new')).toBeVisible();
+});
+
+test('a reply half written on New Clients keeps a page that could not load from reloading into a newer build', async ({
+  page,
+  dispatch: f,
+}) => {
+  await fromSite(f, asked('a'));
+  let ready = false;
+  await page.route('**/api/browser-update', (route) =>
+    route.fulfill({ json: { build: 'e'.repeat(64), ready } satisfies BrowserUpdate }),
+  );
+  await login(page);
+  const sidebar = page.getByRole('link', { name: /New Clients/ });
+  await sidebar.click();
+  const open = page.getByRole('region', { name: 'Maria Alvarez' });
+  const box = open.getByLabel('Reply to Maria');
+  await box.fill('Hi Maria, does Thursday');
+
+  // The release took the scripts of the pages not opened yet: the page says so, and the reply is
+  // still there on the way back.
+  ready = true;
+  await page.route('**/assets/*.js', (route) => route.fulfill({ status: 404 }));
+  await page.getByRole('link', { name: 'Audit log', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Reload page', exact: true })).toBeVisible();
+  await sidebar.click();
+  await expect(box).toHaveValue('Hi Maria, does Thursday');
+  expect(await asksToClose(page)).toBe(true);
+
+  // Deleted with its request, it holds nothing back.
+  await open.getByRole('button', { name: 'Delete' }).click();
+  await page
+    .getByRole('dialog', { name: 'Delete this request?' })
+    .getByRole('button', { name: 'Delete', exact: true })
+    .click();
+  await expect.poll(() => asksToClose(page)).toBe(false);
 });

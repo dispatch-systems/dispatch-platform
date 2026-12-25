@@ -13,23 +13,24 @@ export function beginBrowserWrite() {
 
 let unsaved = 0;
 /**
- * Keeps the page while an editor has unsaved changes: no update reloads it, and the browser asks
- * before its tab closes or reloads.
+ * Keeps the page while it holds unsaved work, until what this answers is called: no update
+ * reloads it, and the browser asks before its tab closes or reloads.
  */
+export function keepUnsaved() {
+  const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+  unsaved++;
+  window.addEventListener('beforeunload', ask);
+  return () => {
+    unsaved--;
+    window.removeEventListener('beforeunload', ask);
+  };
+}
+/** Keeps the page, as `keepUnsaved` does, while an editor has unsaved changes. */
 export function useKeepUnsaved(dirty: boolean) {
-  useEffect(() => {
-    if (!dirty) return;
-    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
-    unsaved++;
-    window.addEventListener('beforeunload', ask);
-    return () => {
-      unsaved--;
-      window.removeEventListener('beforeunload', ask);
-    };
-  }, [dirty]);
+  useEffect(() => (dirty ? keepUnsaved() : undefined), [dirty]);
 }
 
-/** Whether a reload would lose work: a write still on its way, or an editor's unsaved changes. */
+/** Whether a reload would lose work: a write still on its way, or unsaved changes. */
 const unfinished = () => writes > 0 || unsaved > 0;
 
 /** The build the page came from; none in Vite development sessions, which use HMR. */

@@ -3,6 +3,7 @@ import { Mail, Paperclip, Trash2 } from 'lucide-react';
 import type { DemoRequest, DemoStatus } from '../../api/index.js';
 import { readDemoRequest, replyToDemoRequest, useDemoConversation } from '../../api/client.js';
 import { deviceTimezone, time } from '../../../shell/frontend/lib/format.js';
+import { keepUnsaved } from '../../../shell/frontend/runtime/browser-update.js';
 import { useAction } from '../../../shell/frontend/runtime/useAction.js';
 import { DataState, DspAvatar } from '../../../shell/frontend/ui/index.js';
 import { statusLabels, statuses } from './statuses.js';
@@ -16,6 +17,8 @@ const mailto = (email: string) => `mailto:${encodeURIComponent(email)}`;
 // changes, also when that is a reply that failed after the owner had looked away and back.
 const drafts = new Map<string, string>();
 const shownDrafts = new Set<() => void>();
+// They outlive this page, so the hold that keeps a reload from losing them does too.
+let release: (() => void) | undefined;
 const watchDrafts = (changed: () => void) => {
   shownDrafts.add(changed);
   return () => void shownDrafts.delete(changed);
@@ -23,8 +26,15 @@ const watchDrafts = (changed: () => void) => {
 function draft(id: string, written: string) {
   if (written) drafts.set(id, written);
   else drafts.delete(id);
+  if (drafts.size) release ??= keepUnsaved();
+  else {
+    release?.();
+    release = undefined;
+  }
   for (const changed of shownDrafts) changed();
 }
+/** Drops what was written to a request that is gone. */
+export const forgetDraft = (id: string) => draft(id, '');
 /** Puts back a reply that wasn't sent, ahead of whatever the owner has written since. */
 function putBack(id: string, written: string) {
   const since = drafts.get(id);
