@@ -1,5 +1,5 @@
 import { BrowserVerification } from './BrowserVerification.js';
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { performancePolicy } from '../../shell/frontend/lib/performance-policy.js';
 import { Check, Plug, RefreshCw, X } from 'lucide-react';
 import type { Connection } from '../api/index.js';
@@ -86,6 +86,8 @@ export function ConnectionCard({
   const endpoint = connectionUrl(provider);
   const [poll, setPoll] = useState(performancePolicy.recoveryPollMs);
   const { data, error, refresh } = useConnection(read, poll);
+  const latest = useRef(data);
+  latest.current = data;
   const status = data?.status;
   useEffect(() => {
     const active = status !== undefined && ['signing_in', 'needs_verification'].includes(status);
@@ -94,7 +96,7 @@ export function ConnectionCard({
   const [disconnecting, setDisconnecting] = useState(false);
   const [credentialError, setCredentialError] = useState('');
   // Why the last thing asked of the connection failed, and when the state it left the
-  // connection in was written, if that could be read.
+  // connection in was written or, if that one can't be read, the one last read.
   const [failed, setFailed] = useState<{ code?: string; message: string; left?: string }>();
   const [editing, setEditing] = useState(false),
     [fixing, setFixing] = useState(false),
@@ -110,7 +112,7 @@ export function ConnectionCard({
         await work(...args);
         refresh();
       } catch (error) {
-        const left = await readConnection(read).catch(() => undefined);
+        const left = await readConnection(read).catch(() => latest.current);
         setFailed({
           ...(error instanceof ApiError
             ? { code: error.code, message: failureText(error.code, name) }
@@ -190,7 +192,7 @@ export function ConnectionCard({
   const unmet = !saving && !check.busy && listed.some((each) => each.state === 'failed');
   // Why the last thing asked failed, until the connection moves on from it; else what the
   // connection says itself. A failure its checks say is theirs alone.
-  const standing = failed && (!failed.left || failed.left === data?.updatedAt) ? failed : undefined;
+  const standing = failed?.left === data?.updatedAt ? failed : undefined;
   const said = listed.some((each) => each.state === 'failed' && each.error === standing?.code);
   const own = !connecting && !unmet && data?.error ? failureText(data.error, name) : '';
   const failure = standing ? (said ? '' : standing.message) : own;

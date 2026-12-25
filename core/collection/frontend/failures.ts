@@ -1,7 +1,10 @@
 import { title } from '../../shell/frontend/lib/format.js';
 import { errorLabel } from '../../shell/frontend/runtime/api.js';
 
-/** What a collection or a sign-in ended with, by its code, naming the provider it was with. */
+/**
+ * What a collection or a sign-in ended with, by its code, naming the provider it was with. A
+ * collector's own codes are worded in its manifest (`errors`).
+ */
 const failures: Record<string, (provider: string) => string> = {
   primary_credentials_rejected: (p) => `${p} refused the sign-in`,
   invalid_credentials: (p) => `${p} refused the sign-in`,
@@ -15,7 +18,6 @@ const failures: Record<string, (provider: string) => string> = {
   provider_navigation_timeout: (p) => `${p} took too long to open`,
   provider_content_missing: (p) => `${p}'s page came without its data`,
   provider_content_timeout: (p) => `${p}'s page took too long to load`,
-  cortex_throttled: () => "Cortex is limiting how often it's read",
   connection_required: (p) => `${p} is not connected`,
   roster_not_complete: () => 'The roster was not complete yet',
   job_cancelled: () => 'The collection was cancelled',
