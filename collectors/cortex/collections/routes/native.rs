@@ -15,7 +15,8 @@
 //! read whole, both lists and every itinerary, or not at all; a reader that needs less of it
 //! asks for its lists alone, or for some of its itineraries.
 use super::capture::{
-    Capture, Detail, ItineraryCapture, Lists, MAX_BODY, Mode, Request, itineraries_listed,
+    Capture, Compressed, Encoding, ItineraryCapture, Lists, MAX_BODY, Mode, Request,
+    itineraries_listed,
 };
 use super::protocol::{
     CaptureBudget, ITINERARY, ROUTE_SUMMARIES, SUMMARIES, itinerary_path, owned_by, parsed,
@@ -231,13 +232,17 @@ async fn detail(
     wire: Wire,
     limit: usize,
     check: impl FnOnce(&str) -> Result<()> + Send + 'static,
-) -> std::result::Result<Detail, Failure> {
-    tokio::task::spawn_blocking(move || -> std::result::Result<Detail, Failure> {
+) -> std::result::Result<Compressed, Failure> {
+    tokio::task::spawn_blocking(move || -> std::result::Result<Compressed, Failure> {
         let (text, gzip) = wire.into_parts(limit)?;
         check(&text)?;
         Ok(match gzip {
-            Some(gzip) => Detail::of_gzip(gzip, text.len()),
-            None => Detail::of_text(&text)?,
+            Some(body) => Compressed {
+                encoding: Encoding::Gzip,
+                body,
+                bytes: text.len(),
+            },
+            None => Compressed::of_text(&text)?,
         })
     })
     .await
@@ -656,7 +661,7 @@ impl Reading<'_> {
         &self,
         (id, transporter): &(String, String),
         limit: usize,
-    ) -> std::result::Result<Detail, Failure> {
+    ) -> std::result::Result<Compressed, Failure> {
         let params = [
             ("documentType", "Itinerary"),
             ("historicalDay", self.historical),
@@ -681,7 +686,7 @@ impl Reading<'_> {
         &self,
         listed: &[(String, String)],
     ) -> std::result::Result<Vec<ItineraryCapture>, Failure> {
-        let mut read: Vec<Option<Detail>> = vec![None; listed.len()];
+        let mut read: Vec<Option<Compressed>> = vec![None; listed.len()];
         let mut failure = None;
         let mut asked_again = false;
         for round in 0..ROUNDS {
@@ -712,7 +717,7 @@ impl Reading<'_> {
             while let Some((index, answer)) = answers.next().await {
                 match answer {
                     Ok(detail) => {
-                        self.bytes.add(detail.bytes())?;
+                        self.bytes.add(detail.bytes)?;
                         read[index] = Some(detail);
                     }
                     // Its authority gone, the read ends before another request is admitted

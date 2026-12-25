@@ -2,13 +2,13 @@
 use super::{
     ROW_TABLES, RoutesStore,
     reads::{PUBLICATION_SELECT, publication},
-    stored_capture,
 };
 use crate::{
     api::types::RouteReprocess,
     backend::{
         ADAPTER_VERSION, changed,
         publishing::{Writes, planned_routes, share, stage_itinerary, write_routes},
+        responses,
         shaping::prepare,
         work_phones,
     },
@@ -19,11 +19,11 @@ use dispatch_core::{
 };
 use rusqlite::params;
 
-/// Rebuilds every active publication's rows, or one day's, from the responses it
-/// stored: what a release that reads more of them needs, without collecting again. An
-/// itinerary its responses show no work phone for keeps the one its rows rebuilt stored
-/// (`work_phones`). Each is rebuilt as a day is staged, so one an earlier release stored with
-/// rows a day no longer has lets those go here. Each day rebuilt is noted, to tell of (`changed`).
+/// Rebuilds every active publication's rows, or one day's, from the responses it stored: what a
+/// release that reads more of them needs, without collecting again. One without them is left as it
+/// is. An itinerary its responses show no work phone for keeps the one its rows rebuilt stored
+/// (`work_phones`). Each is rebuilt as a day is staged, so one an earlier release stored with rows a
+/// day no longer has lets those go here. Each day rebuilt is noted, to tell of (`changed`).
 pub(super) fn reprocess_routes(
     store: &Store,
     id: &str,
@@ -34,14 +34,17 @@ pub(super) fn reprocess_routes(
     }
     let db = store.routes_db(id)?;
     let publications = db.all(
-        "SELECT id,day,mode,station,service_area_id,provider,timezone,started_at,collected_at \
-         FROM route_publications WHERE active=1 AND (?1 IS NULL OR day=?1) ORDER BY day",
+        &format!(
+            "SELECT id,day FROM route_publications WHERE active=1 AND (?1 IS NULL OR day=?1) \
+             AND {} ORDER BY day",
+            responses::HELD
+        ),
         [day],
     )?;
     let mut rebuilt = Vec::new();
     for row in &publications {
         let publication = s(row, "id").to_owned();
-        let capture = stored_capture(&db, row)?;
+        let capture = responses::capture(&db, &publication)?;
         let prepared = prepare(&capture)?;
         let routes = planned_routes(&capture.lists);
         db.transaction(|| {

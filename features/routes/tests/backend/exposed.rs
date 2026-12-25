@@ -517,7 +517,7 @@ async fn a_days_work_phones_are_each_drivers_latest_saying_when_two_share_one() 
                 serde_json::from_str(&itinerary.detail.text().unwrap()).unwrap();
             response["transporters"] = json!([]);
             itinerary.detail =
-                dispatch_cortex::routes::Detail::of_text(&response.to_string()).unwrap();
+                dispatch_cortex::routes::Compressed::of_text(&response.to_string()).unwrap();
         }
     })
     .await;

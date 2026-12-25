@@ -230,7 +230,8 @@
       [11, "drop_work_phones", "cd651d6b1c0ee073"],
       [12, "days_untold", "a6a4e6203e9c7879"],
       [13, "old_days", "code"],
-      [14, "removed", "code"]
+      [14, "removed", "code"],
+      [15, "zstd_responses", "code"]
     ]
   },
   {

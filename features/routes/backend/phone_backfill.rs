@@ -2,8 +2,7 @@
 //! each day's stored responses, by the minute's upkeep, as shaping takes them
 //! (`work_phones`).
 use super::{
-    COLLECTION, DOMAIN, RoutesStore, shaping::Shaper, storage::stored_capture, wire,
-    work_phones::PHONES_SINCE,
+    COLLECTION, DOMAIN, RoutesStore, responses, shaping::Shaper, wire, work_phones::PHONES_SINCE,
 };
 use dispatch_core::{
     Error, Result, State,
@@ -13,7 +12,7 @@ use dispatch_core::{
 };
 use dispatch_routes_contract::RouteDataChanged;
 use rusqlite::params;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::Arc;
 
 /// The most days of a DSP the minute's upkeep tries to extract work phones for, newest first, those
@@ -35,16 +34,18 @@ pub(super) async fn extract(state: &Arc<State>, dsp: &str) -> Result<()> {
                 return Ok(Vec::new());
             }
             db.routes_db(&d)?.all(
-                "SELECT id,day,mode,station,service_area_id,provider,timezone,started_at,\
-                 collected_at FROM route_publications WHERE active=1 AND adapter_version=?1 \
-                 ORDER BY day DESC LIMIT ?2",
+                &format!(
+                    "SELECT id,day FROM route_publications WHERE active=1 AND adapter_version=?1 \
+                     AND {} ORDER BY day DESC LIMIT ?2",
+                    responses::HELD
+                ),
                 params![PHONES_SINCE - 1, EXTRACTED_PER_PASS],
             )
         })
         .await?;
     for row in days {
-        let (d, stored) = (dsp.to_owned(), row.clone());
-        let read = state.read(move |db| phones_kept(&*db.routes_db(&d)?, &stored));
+        let (d, publication) = (dsp.to_owned(), s(&row, "id").to_owned());
+        let read = state.read(move |db| phones_kept(&*db.routes_db(&d)?, &publication));
         let phones = match read.await {
             Ok(phones) => phones,
             Err(error) => {
@@ -90,8 +91,8 @@ pub(super) async fn extract(state: &Arc<State>, dsp: &str) -> Result<()> {
 }
 /// Each itinerary's work phone in `publication`'s stored responses, by the itinerary, as shaping
 /// takes it: only the drivers each response names are read of it.
-fn phones_kept(routes: &Db, publication: &Value) -> Result<Vec<(String, Option<String>)>> {
-    let capture = stored_capture(routes, publication)?;
+fn phones_kept(routes: &Db, publication: &str) -> Result<Vec<(String, Option<String>)>> {
+    let capture = responses::capture(routes, publication)?;
     let shaper = Shaper::new(&capture.lists.summaries);
     let invalid = |_| Error::new("routes_capture_invalid", 502);
     (capture.itineraries.iter())

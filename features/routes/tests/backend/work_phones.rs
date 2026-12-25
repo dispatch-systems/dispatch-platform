@@ -40,7 +40,7 @@ fn own(read: &mut Capture, n: usize, phone: Option<&str>) {
         serde_json::from_str(&read.itineraries[n].detail.text().unwrap()).unwrap();
     response["transporters"][0]["workPhoneNumber"] = json!(phone);
     read.itineraries[n].detail =
-        dispatch_cortex::routes::Detail::of_text(&response.to_string()).unwrap();
+        dispatch_cortex::routes::Compressed::of_text(&response.to_string()).unwrap();
 }
 
 #[test]

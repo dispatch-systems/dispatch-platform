@@ -10,8 +10,8 @@ mod signed;
 pub use crate::connection::gate::{Authority, pace};
 pub use browser::Browser;
 pub use capture::{
-    Capture, Collection, Detail, ItineraryCapture, JOB_KIND, Lists, MAX_BODY, MAX_CAPTURE_BYTES,
-    MAX_ITINERARIES, Mode, Request, add_capture_bytes, fixture, listed, token,
+    Capture, Collection, Compressed, Encoding, ItineraryCapture, JOB_KIND, Lists, MAX_BODY,
+    MAX_CAPTURE_BYTES, MAX_ITINERARIES, Mode, Request, fixture, listed, token,
 };
 pub use native::{Failure, Native, Wanted};
 use serde::{Deserialize, Serialize};

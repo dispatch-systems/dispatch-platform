@@ -109,26 +109,29 @@ stops and packages, is live route data, in a database of its own, `routelive`.
   `…/days/{day}/itineraries/{id}` and `…/jobs`. Behind `routes.collect`,
   `POST /api/dsp/routes/collect` and `…/jobs/{id}/cancel`. The platform owner rebuilds a DSP's
   rows from its stored responses with `POST /api/platform/dsps/{id}/routes/reprocess`, for every
-  day or one, after a release that reads fields the earlier one didn't, in the audit log as
-  `routes.reprocessed`, with the day.
+  day that has them or one, after a release that reads fields the earlier one didn't, in the audit
+  log as `routes.reprocessed`, with the day.
 - **Stops and packages:** an itinerary's stops, each with its address and its tasks in the order
   they were done, and the tasks taken off its route are read from its stored response
-  (`reads::stored`), whichever release stored the day. Its driver's day counts them
-  (`driver_days`), those taken off too since migration 14, which counted them for the days there
-  were. The only tasks with rows are the packages left undelivered, which `driver_routes` reads by
-  driver, and those taken off a route, for the release before to count (`ops/rollback-storage.md`);
-  a day that release stores says nothing of them itself, so its rows of them are counted. A
-  reprocess rebuilds a day the same way, so one stored with more rows lets them go there, or as
-  its retention retires it.
+  (`reads::stored`), whichever release stored the day. They are null on a day without its
+  responses, which a reprocess passes over, as the next release leaves one more than 90 days old.
+  Its driver's day counts them (`driver_days`), those taken off too since migration 14, which
+  counted them for the days there were. The only tasks with rows are the packages left
+  undelivered, which `driver_routes` reads by driver, and those taken off a route, for the release
+  before to count (`ops/rollback-storage.md`); a day that release stores says nothing of them
+  itself, so its rows of them are counted. A reprocess rebuilds a day the same way, so one stored
+  with more rows lets them go there, or as its retention retires it.
 - **Data:** each itinerary's work phone in its row, in both; in historical route data found by
   the phone too, for whether a number was ever one. Live route data, in `routelive`: today's one
   read as its lists give it, its routes, itineraries, breaks and each driver's day, in tables as
   historical route data's with only the indexes a day's reads need; and the drivers it names, those
   only assigned too. Historical route data, in `routedata`: each day's read with its route list,
   itineraries, drivers' days, undelivered and removed tasks, breaks and unknown stops, and every
-  response compressed; the drivers the days share, as the last read to become its day's read sent
-  them (each read's are staged with it until then); and the days changed not told of yet
-  (`route_days_untold`, each note by an ID `route_days_noted` never gives again, migration 12).
+  response, compressed with gzip as Amazon sends it, or with zstd as the next release stores it
+  (`backend/responses.rs`, migration 15); the drivers the days share, as the last read to become
+  its day's read sent them (each read's are staged with it until then); and the days changed not
+  told of yet (`route_days_untold`, each note by an ID `route_days_noted` never gives again,
+  migration 12).
   Reprocessing starts its shared staging afresh in the same transaction that rebuilds and
   shares the day; an omitted driver never replays an earlier staged value. Shared staging is
   deleted as it is shared. Raw responses are stored inline. Each has tables only the release before

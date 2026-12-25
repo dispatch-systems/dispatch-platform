@@ -111,7 +111,8 @@ fn phoneless(day: &str, mode: Mode) -> Capture {
         let mut response: serde_json::Value =
             serde_json::from_str(&itinerary.detail.text().unwrap()).unwrap();
         response["transporters"] = json!([]);
-        itinerary.detail = dispatch_cortex::routes::Detail::of_text(&response.to_string()).unwrap();
+        itinerary.detail =
+            dispatch_cortex::routes::Compressed::of_text(&response.to_string()).unwrap();
     }
     read
 }

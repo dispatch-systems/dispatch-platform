@@ -7,6 +7,8 @@ pub use api::types::{
     RouteAddress, RouteBreak, RouteDayView, RouteDays, RouteItinerary, RouteItineraryDetail,
     RoutePublication, RouteReprocess, RouteStop, RouteTask, RouteUnknownStop,
 };
+/// What its integration tests check beside the storage: the most jobs a scheduled run queues.
+pub use backend::MAX_JOBS_PER_RUN;
 /// What the app uses: its storage and its database, and how it shapes a day's capture, which
 /// the app's Cortex route probe measures.
 pub use backend::{DATABASE, RoutesStore, prepare};
@@ -14,9 +16,6 @@ pub use backend::{DATABASE, RoutesStore, prepare};
 /// route data with, empties it with as a day starts, and has the day collected into historical
 /// route data with as it stops.
 pub use backend::{LiveKept, clear_live, collect_live_day, keep_live, live_request};
-/// What its integration tests check beside the storage: the most jobs a scheduled run queues
-/// and how kept responses are read back.
-pub use backend::{MAX_JOBS_PER_RUN, gunzip};
 
 /// Core's test support, for this crate's module tests.
 #[cfg(test)]
@@ -175,6 +174,11 @@ pub const FEATURE: Feature = Feature {
                     id: 14,
                     name: "removed",
                     apply: Code(backend::add_removed),
+                },
+                Migration {
+                    id: 15,
+                    name: "zstd_responses",
+                    apply: Code(backend::add_zstd),
                 },
             ],
         },

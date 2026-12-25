@@ -20,7 +20,6 @@ ts = ["dep:ts-rs", "dispatch-core/ts"]
 dispatch-core = { path = "../../core" }
 dispatch-cortex = { path = "../../collectors/cortex" }
 jiff = { workspace = true }
-flate2 = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }
 # Its answers keep the order their fields are written in.
@@ -32,6 +31,7 @@ dispatch-routes-contract = { path = "contract" }
 [dev-dependencies]
 dispatch-core = { path = "../../core", features = ["testing"] }
 tempfile = { workspace = true }
+zstd = { workspace = true }
 
 [[test]]
 name = "routes"

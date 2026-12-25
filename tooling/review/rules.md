@@ -54,8 +54,9 @@ release's data:
   file.
 - A `CHECK` that lists values is widened by rebuilding the table under a `_v2` name, copying
   rows with an explicit column list, rebuilding referencing tables before their parent, and
-  recreating the indexes, as `jobs/0002_scorecard_kind.sql` does. The release that rebuilds
-  must not write the new values yet.
+  recreating the indexes, as `jobs/0002_scorecard_kind.sql` does, or in place (`widen_check`)
+  where it holds more than a start has time to copy. The release that widens it must not write
+  the new values yet.
 
 ## `{app,core,collectors,features,mcp}/**/*.rs`
 

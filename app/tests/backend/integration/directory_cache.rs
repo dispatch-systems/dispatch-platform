@@ -147,7 +147,8 @@ fn rename(read: &mut Capture, n: usize, first: Value) {
     if let Some(itinerary) = read.itineraries.get_mut(n) {
         let mut detail: Value = serde_json::from_str(&itinerary.detail.text().unwrap()).unwrap();
         detail["transporters"][0]["firstName"] = first;
-        itinerary.detail = dispatch_cortex::routes::Detail::of_text(&detail.to_string()).unwrap();
+        itinerary.detail =
+            dispatch_cortex::routes::Compressed::of_text(&detail.to_string()).unwrap();
     }
 }
 fn surname(read: &mut Capture, n: usize, last: &str) {
@@ -156,7 +157,8 @@ fn surname(read: &mut Capture, n: usize, last: &str) {
     if let Some(itinerary) = read.itineraries.get_mut(n) {
         let mut detail: Value = serde_json::from_str(&itinerary.detail.text().unwrap()).unwrap();
         detail["transporters"][0]["lastName"] = json!(last);
-        itinerary.detail = dispatch_cortex::routes::Detail::of_text(&detail.to_string()).unwrap();
+        itinerary.detail =
+            dispatch_cortex::routes::Compressed::of_text(&detail.to_string()).unwrap();
     }
 }
 fn name(everyone: &Everyone, id: &str) -> String {

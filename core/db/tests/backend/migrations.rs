@@ -277,6 +277,62 @@ fn jobs_and_schedules_from_before_the_scorecard_keep_their_rows_through_the_rebu
 }
 
 #[test]
+fn a_check_list_is_widened_with_its_rows_where_they_are_or_not_at_all() {
+    let root = private();
+    let file = root.path().join("widened.sqlite");
+    let open = || Db(rusqlite::Connection::open(&file).unwrap());
+    let db = open();
+    db.0.execute_batch(
+        "CREATE TABLE kept (name TEXT PRIMARY KEY, how TEXT NOT NULL CHECK(how='a'), body BLOB); \
+         INSERT INTO kept VALUES ('first','a',zeroblob(100000)),('second','a',x'01');",
+    )
+    .unwrap();
+    let table = |db: &Db| {
+        let sql = "SELECT rootpage,sql FROM sqlite_schema WHERE name='kept'";
+        db.one_as::<(i64, String)>(sql, []).unwrap().unwrap()
+    };
+    let rows = |db: &Db| {
+        db.all("SELECT rowid,name,how,hex(body) body FROM kept", [])
+            .unwrap()
+    };
+    let takes = |db: &Db, how: &str| {
+        db.exec("INSERT INTO kept VALUES (?1,?1,NULL)", [how])
+            .is_ok()
+    };
+    let (narrow, before, other) = (table(&db), rows(&db), open());
+    assert_eq!(rows(&other), before);
+
+    // A list it hasn't is refused, and a widening undone with its transaction leaves the old one,
+    // neither with the definitions left open to a write.
+    let absent = widen_check(&db, "kept", "CHECK(how='z')", "CHECK(how='b')");
+    assert_eq!(absent.unwrap_err().code, "migration_failed");
+    let widen = || widen_check(&db, "kept", "CHECK(how='a')", "CHECK(how IN ('a','b'))");
+    let undone = db.transaction(|| {
+        widen()?;
+        assert!(takes(&db, "b"));
+        Err::<(), _>(Error::new("operation_failed", 500))
+    });
+    assert!(undone.is_err());
+    assert_eq!((table(&db), rows(&db)), (narrow.clone(), before.clone()));
+    assert!(!takes(&db, "b"));
+    let definition = "UPDATE sqlite_schema SET sql=sql WHERE name='kept'";
+    assert!(db.exec(definition, []).is_err());
+
+    // Widened, the rows are the same ones on the same pages, and it holds at once for a
+    // connection already open. Asked again, as of a database that had it from the start, it stays.
+    let wide = narrow.1.replace("how='a'", "how IN ('a','b')");
+    for _ in 0..2 {
+        db.transaction(widen).unwrap();
+        assert_eq!(table(&db), (narrow.0, wide.clone()));
+    }
+    assert_eq!(rows(&db), before);
+    assert!(takes(&other, "b") && !takes(&other, "c"));
+    assert!(!takes(&db, "c"));
+    let check = db.all("PRAGMA integrity_check", []).unwrap();
+    assert_eq!(check, vec![json!({"integrity_check":"ok"})]);
+}
+
+#[test]
 fn jobs_and_schedules_from_before_the_routes_collection_keep_their_rows_through_the_rebuild() {
     crate::testing::install(&[], &[]);
     let root = private();
