@@ -24,6 +24,10 @@ use std::{
 const NOTICE: &str = "trouble";
 /// How long one that ended is kept, and not emailed again if it comes back.
 const KEPT_MS: i64 = 12 * 60 * 60 * 1000;
+/// The most lines of an email, whose subject counts them all: one takes 1.6 KB at most, its DSP's
+/// name 100 characters escaped, so it always fits in what the mail Worker reads
+/// (`mail::MESSAGE_MOST_BYTES`).
+const LINES_MOST: usize = 40;
 /// What the server's own is said of, where another names its DSP.
 const SERVER: &str = "Dispatch";
 
@@ -148,7 +152,8 @@ fn server(faults: usize) -> Vec<Trouble> {
 }
 /// What core finds broken at the DSP, then each of its features, by IDs of the DSP's own.
 fn broken(db: &Store, dsp: &Dsp, now: i64) -> Result<Vec<Trouble>> {
-    let mut found = collecting::troubles(db, dsp, now)?;
+    let listed = db.listed_troubles(&dsp.id)?;
+    let mut found = collecting::troubles(db, dsp, &listed, now)?;
     let on = db.features(&dsp.id)?;
     for (feature, troubles) in registry().troubles() {
         if on.iter().any(|name| name == feature.switch.id) {
@@ -165,6 +170,15 @@ fn broken(db: &Store, dsp: &Dsp, now: i64) -> Result<Vec<Trouble>> {
 }
 
 impl Store {
+    /// What the last look left listed of the DSP, by IDs of the DSP's own.
+    fn listed_troubles(&self, dsp: &str) -> Result<HashSet<String>> {
+        let listed: Vec<(String,)> = self.platform.query_as(
+            "SELECT substr(id,length(dsp_id)+2) FROM troubles \
+             WHERE dsp_id=? AND ended_at IS NULL",
+            [dsp],
+        )?;
+        Ok(listed.into_iter().map(|(id,)| id).collect())
+    }
     /// What `found` changes of what's kept: nothing of a DSP that couldn't be looked at, and all
     /// of one no longer active ends.
     fn trouble_changes(&self, found: &[Found], now: i64) -> Result<Vec<Change>> {
@@ -265,20 +279,22 @@ impl Store {
     /// Emails the owners everything that began and hasn't been emailed, in one notice: whether
     /// it was queued.
     fn email_troubles(&self) -> Result<bool> {
-        let mut named = Vec::new();
-        let mut lines = Vec::new();
-        for one in self.open_troubles()? {
-            if one.emailed_at.is_none() {
-                let words = format!("{}: {}", one.name, one.words);
-                lines.push(format!("{words} · {}", one.when()?));
-                named.push(words);
-            }
-        }
-        let config = &self.config;
-        let subject = match named.as_slice() {
-            [one] => one.clone(),
-            several => format!("{} problems on Dispatch", several.len()),
+        let mut unsent = self.open_troubles()?;
+        unsent.retain(|one| one.emailed_at.is_none());
+        let Some(first) = unsent.first() else {
+            return Ok(false);
         };
+        let named = |one: &Open| format!("{}: {}", one.name, one.words);
+        let subject = match unsent.len() {
+            1 => named(first),
+            several => format!("{several} problems on Dispatch"),
+        };
+        let lines = unsent
+            .iter()
+            .take(LINES_MOST)
+            .map(|one| Ok(format!("{} · {}", named(one), one.when()?)))
+            .collect::<Result<Vec<_>>>()?;
+        let config = &self.config;
         let paragraphs: Vec<&str> = lines.iter().map(String::as_str).collect();
         let url = format!("{}/#jobs", config.origin);
         let queued = self.notify_platform_owners(NOTICE, |_| {
@@ -286,7 +302,7 @@ impl Store {
                 origin: &config.origin,
                 dev: config.environment.is_preview(),
                 subject: &subject,
-                preheader: &named.join(", "),
+                preheader: &named(first),
                 heading: &subject,
                 paragraphs: &paragraphs,
                 action: Some(("Open Diagnostics", &url)),

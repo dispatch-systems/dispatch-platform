@@ -62,6 +62,20 @@ impl Store {
         )?;
         Ok(since.and_then(|(at,)| at))
     }
+    /// Whether `reader` kept a read for the DSP that began after `since`.
+    pub(in crate::collection) fn kept_since(
+        &self,
+        reader: &str,
+        dsp: &str,
+        since: i64,
+    ) -> Result<bool> {
+        let kept: Option<(i64,)> = self.jobs.one_as(
+            "SELECT 1 FROM live_reads WHERE reader=? AND dsp_id=? AND at>? AND outcome='kept' \
+             LIMIT 1",
+            params![reader, dsp, since],
+        )?;
+        Ok(kept.is_some())
+    }
     pub(super) fn record_read(&self, read: &Read) -> Result<()> {
         let (outcome, code, counts) = match &read.outcome {
             Ok(counts) => {

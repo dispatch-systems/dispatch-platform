@@ -42,23 +42,35 @@ pub fn reading(db: &Store, dsp: &Dsp, reader: &str) -> Result<Option<LiveReading
     }))
 }
 
-/// Whether `reader` is reading for `dsp` at `now` and has kept nothing for half an hour, each of
-/// its reads since the first of them failing.
-pub(in crate::collection) fn failing(
+/// How a reader stands for a DSP: whether it reads now, and gets anywhere.
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::collection) enum Standing {
+    /// It reads nothing now, as outside its window.
+    Resting,
+    Reading,
+    /// It reads, and has kept nothing for half an hour, each of its reads since failing.
+    Failing,
+}
+
+/// How `reader` stands for `dsp` at `now`.
+pub(in crate::collection) fn standing(
     db: &Store,
     dsp: &Dsp,
     feature: &Feature,
     reader: &dyn Reads,
     now: i64,
-) -> Result<bool> {
+) -> Result<Standing> {
     let day = plan(db, &dsp.id, &dsp.timezone, feature, reader)?.and_then(|plan| plan.open_at(now));
     let Some(day) = day else {
-        return Ok(false);
+        return Ok(Standing::Resting);
     };
     let ended = db.last_ended(reader.id(), &dsp.id)?;
     if ended.is_some_and(|last| day.date <= last) {
-        return Ok(false);
+        return Ok(Standing::Resting);
     }
     let since = db.failing_since(reader.id(), &dsp.id, day.open)?;
-    Ok(since.is_some_and(|since| now - since >= FAILING_MS))
+    Ok(match since {
+        Some(since) if now - since >= FAILING_MS => Standing::Failing,
+        _ => Standing::Reading,
+    })
 }

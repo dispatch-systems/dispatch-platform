@@ -89,7 +89,8 @@ fn stands(db: &Store, dsp: &str, provider: Provider, status: &str, error: Option
     db.collector(dsp, provider)
         .unwrap()
         .exec(
-            "UPDATE connections SET enabled=1,verified_at=?,status=?,error=? WHERE provider=?",
+            "UPDATE connections SET enabled=1,updated_at=?1,verified_at=?1,status=?2,error=?3 \
+             WHERE provider=?4",
             params![at(0), status, error, provider.id()],
         )
         .unwrap();
@@ -160,8 +161,16 @@ async fn each_thing_is_listed_while_it_is_broken() {
             &["DVIC failed"],
         ),
         (
+            "another collection signs in",
+            Box::new(|db, dsp| stands(db, dsp, cortex::PROVIDER, "signing_in", None)),
+            &["DVIC failed"],
+        ),
+        (
             "the next worked",
-            Box::new(|db, dsp| collected(db, dsp, "two", None)),
+            Box::new(|db, dsp| {
+                stands(db, dsp, cortex::PROVIDER, "ready", None);
+                collected(db, dsp, "two", None);
+            }),
             &[],
         ),
         (
@@ -230,21 +239,64 @@ async fn each_thing_is_listed_while_it_is_broken() {
             &[],
         ),
         (
-            "live reads failed for 29 minutes",
+            "no sign-in worked, a run's or live reads', for 29 minutes",
             Box::new(|db, dsp| {
+                collected(db, dsp, "five", Some("invalid_credentials"));
                 read_live(db, dsp, noon - 34 * MINUTE, true);
                 read_live(db, dsp, noon - 29 * MINUTE, false);
+                stands(db, dsp, cortex::PROVIDER, "error", Some(unavailable));
+                db.collector(dsp, cortex::PROVIDER)
+                    .unwrap()
+                    .exec(
+                        "UPDATE connections SET updated_at=?",
+                        [at(noon - 29 * MINUTE)],
+                    )
+                    .unwrap();
             }),
-            &[],
+            &["DVIC failed"],
         ),
         (
-            "live reads failed for 31 minutes",
+            "none worked for 31 minutes",
             Box::new(|db, dsp| read_live(db, dsp, noon - 31 * MINUTE, false)),
-            &["Live routes failing"],
+            &["Cortex error", "Live routes failing"],
         ),
         (
             "one is kept",
             Box::new(|db, dsp| read_live(db, dsp, noon - MINUTE, true)),
+            &["DVIC failed"],
+        ),
+        (
+            "live reads end for the day, with no sign-in since",
+            Box::new(|db, dsp| {
+                db.jobs
+                    .exec(
+                        "INSERT INTO live_days(reader,dsp_id,day,started_at,stopped_at) \
+                         VALUES ('live_route_data.routes',?,'2026-10-20',0,0)",
+                        [dsp],
+                    )
+                    .unwrap();
+            }),
+            &["DVIC failed"],
+        ),
+        (
+            "Cortex refuses its password",
+            Box::new(|db, dsp| {
+                stands(
+                    db,
+                    dsp,
+                    cortex::PROVIDER,
+                    "error",
+                    Some("invalid_credentials"),
+                );
+            }),
+            &["Cortex error"],
+        ),
+        (
+            "Cortex is switched off",
+            Box::new(|db, dsp| {
+                let owner = testing::platform_owner(db);
+                db.set_feature(dsp, "cortex", false, &owner).unwrap();
+            }),
             &[],
         ),
         (
@@ -336,5 +388,16 @@ async fn what_begins_together_is_one_email_and_what_comes_back_is_none() {
     assert_eq!(
         emails[1]["subject"],
         "[Dispatch Dev] Northline Logistics: Paycom error"
+    );
+
+    // An error that comes to need a person is news too.
+    let locked = Code::AccountLocked.as_str();
+    stands(&on.db, &on.dsp, paycom::PROVIDER, "error", Some(locked));
+    on.listed(back + 2 * MINUTE + 12 * HOUR).await;
+    let emails = on.emails();
+    assert_eq!(emails.len(), 3);
+    assert_eq!(
+        emails[2]["subject"],
+        "[Dispatch Dev] Northline Logistics: Paycom needs verification"
     );
 }
