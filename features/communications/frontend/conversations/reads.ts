@@ -4,11 +4,12 @@ import type { ConversationWindowRequest, LineTexting } from '../../api/client.js
 import { ApiError } from '../../../../core/shell/frontend/runtime/api.js';
 import { canPrefetch } from '../../../../core/shell/frontend/runtime/prefetch.js';
 import { messageOf } from '../../../../core/shell/frontend/lib/errors.js';
-import type { Changed } from '../inbox/useInbox.js';
+import type { Changed } from '../inbox/line-reads.js';
 import { newer } from '../inbox/inbox.js';
 import { byTs, fresh, joined } from './messages.js';
 
-// The conversations the page has read, kept while it's open, so one opened again shows at once:
+// The conversations the page has read, kept while Dispatch is open (`inbox/line-reads.ts`), so one
+// opened again shows at once, the page left meanwhile or not:
 // each as last read, read again only once an update changed it since, and as it opens, the one
 // open at once as it changes; and read before it's opened, as a row is pointed at or reached by
 // the keyboard, or as one of the first waiting, a few at a time and after what's opened. The
@@ -140,7 +141,6 @@ export class ConversationReads {
 
   /** The mounted thread supplies current geometry, including interactions begun during a read. */
   viewport(id: string, read: () => ConversationViewport) {
-    if (this.disposed) return () => undefined;
     const entry = this.touch(id);
     entry.viewport = read;
     return () => {
@@ -172,7 +172,6 @@ export class ConversationReads {
     await this.read(id, undefined, 'latest');
   }
 
-  private disposed = false;
   private readonly entries = new Map<string, Entry>();
   private readonly watchers = new Map<string, Set<() => void>>();
   /** The latest update the page has had, and when each conversation, or every one, last changed. */
@@ -198,16 +197,7 @@ export class ConversationReads {
       if (!watching.size) {
         this.watchers.delete(id);
         const entry = this.entries.get(id);
-        if (entry) {
-          // Detach owners before abort: their obsolete finalizers cannot clear a later owner.
-          entry.current = undefined;
-          entry.olderRead = undefined;
-          for (const request of entry.requests) request.abort();
-          if (entry.requests.size) entry.asked = -1;
-          entry.pendingMove = undefined;
-          entry.viewport = undefined;
-          entry.held = { ...entry.held, older: false };
-        }
+        if (entry) this.stop(entry);
         this.trim(id);
       }
     };
@@ -395,7 +385,6 @@ export class ConversationReads {
     for (const message of rows) entry.observed.set(message.id, { turn, message });
   }
   private async read(id: string, priority?: 'low', move?: Move) {
-    if (this.disposed) return;
     const entry = this.touch(id);
     const view = entry.viewport?.();
     if (view?.blocked) {
@@ -626,12 +615,25 @@ export class ConversationReads {
     }
     return entry;
   }
-  /** Releases reads and queued warming when this DSP or page is left. Late answers are ignored. */
-  dispose() {
-    this.disposed = true;
-    this.watchers.clear();
+  /** Stops the reads under way and those waiting as the page is left, and keeps the conversations
+   * they brought: one never read, or no longer there, is read anew. Late answers are ignored. */
+  leave() {
     this.warming.clear();
-    for (const id of this.entries.keys()) this.forget(id);
+    for (const [id, entry] of this.entries) {
+      this.stop(entry);
+      if (!entry.held.opened) this.forget(id);
+    }
+  }
+  /** Stops the conversation's reads, which leaves it to be read again. */
+  private stop(entry: Entry) {
+    // Detach owners before abort: their obsolete finalizers cannot clear a later owner.
+    entry.current = undefined;
+    entry.olderRead = undefined;
+    for (const request of entry.requests) request.abort();
+    if (entry.requests.size) entry.asked = -1;
+    entry.pendingMove = undefined;
+    entry.viewport = undefined;
+    entry.held = { ...entry.held, older: false };
   }
   private forget(id: string) {
     for (const request of this.entries.get(id)?.requests ?? []) request.abort();

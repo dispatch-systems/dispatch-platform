@@ -18,7 +18,6 @@ import { rowTarget } from '../todays-routes/todays-routes.js';
 import { draftsOf } from '../conversations/drafts.js';
 import { memberTarget } from '../slack/members.js';
 import { ConversationPane } from '../conversations/ConversationPane.js';
-import { useConversationReads } from '../conversations/useConversation.js';
 import { CopyChatLink } from '../slack/CopyChatLink.js';
 import { GroupDraft } from '../slack/groups/GroupDraft.js';
 import { GroupPane } from '../slack/groups/GroupPane.js';
@@ -29,6 +28,7 @@ import { VIEWS, type RoutesShown } from './section-views.js';
 import { Sections } from './Sections.js';
 import { ConnectSlack, UpdateSlack } from '../slack/Setup.js';
 import { beforeToday } from '../inbox/headings.js';
+import { lineReadsOf } from '../inbox/line-reads.js';
 import { useInbox } from '../inbox/useInbox.js';
 import type { OpenPane } from '../shared/open-pane.js';
 import { useDone } from '../shared/useDone.js';
@@ -46,7 +46,7 @@ import { useTodaysRoutes } from '../todays-routes/useTodaysRoutes.js';
 import { DISPATCH_PHONE, keptAt, Line, own, useLine, type TextingLine } from '../line.js';
 import { ViewToggle, type RoutesView } from '../todays-routes/ViewToggle.js';
 
-// Composes inbox and conversation reads, page-lived text drafts, and the selected pane, of a line:
+// Composes inbox and conversation reads and text drafts, kept outside it, and the selected pane, of a line:
 // Dispatch Phone's own, or another feature's, on its own page.
 
 export function CommunicationsPage({
@@ -86,11 +86,15 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
   const [chosen, choose] = useRemembered('workspace', remembered, user);
   const [chosenView, chooseView] = useRemembered('routes-view', remembered, user);
   const { sectionsOf, chooseSection } = useSections(view.dsp.id, remembered, user);
+  const lineReads = useMemo(
+    () => lineReadsOf(line, view.dsp.id, user, timeZone),
+    [line, view.dsp.id, user, timeZone],
+  );
   // Of the workspace chosen while a section of workspaces shows, as Slack is; else of every one.
   const { inbox, team, changed, error, refresh, show, showGroup, readOlder, olderFailed } =
-    useInbox(chosen, (read) => sectionNamed(sectionsOf(read).section).workspaces);
+    useInbox(lineReads, chosen, (read) => sectionNamed(sectionsOf(read).section).workspaces);
   // The conversations read, kept so each opens at once once read, and read before they're opened.
-  const reads = useConversationReads(view.dsp.id, changed, timeZone);
+  const reads = lineReads.conversations;
   const warm = useCallback((id: string) => reads.warm(id), [reads]);
   const texting = Boolean(inbox?.texting);
   const hasPhone = Boolean(inbox?.phones.length);

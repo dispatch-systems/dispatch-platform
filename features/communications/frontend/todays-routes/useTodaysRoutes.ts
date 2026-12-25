@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Communications } from '../../api/index.js';
 import { getTodaysRoutes, todaysRoutesUrl } from '../../api/client.js';
 import { useData } from '../../../../core/shell/frontend/runtime/data-reads.js';
-import type { Changed } from '../inbox/useInbox.js';
+import type { Changed } from '../inbox/line-reads.js';
 import { routeGroups, routeRows, type TodaysRead } from './todays-routes.js';
 
 // Today's Routes as live route data holds it, read while it shows: at once, again every
@@ -17,18 +17,20 @@ const ROUTES_READ_MS = 60_000;
 /** Today's Routes while `shown`, as it last answered and when, and in its groups; why the latest
  * read failed, if it did; and reading it again. */
 export function useTodaysRoutes(shown: boolean, changed: Changed, inbox?: Communications) {
-  // An update changing a work conversation, or a fresh read of the list, reads it again.
+  // An update changing a work conversation, or a fresh read of the list, reads it again: not one
+  // from before it was shown, which its first read follows.
   const [generation, setGeneration] = useState(0);
-  const seen = useRef(changed.at);
+  const seen = useRef<number>(undefined);
   useEffect(() => {
-    if (changed.at === seen.current) return;
-    seen.current = changed.at;
+    const before = seen.current;
+    seen.current = shown ? changed.at : undefined;
+    if (before === undefined || before === changed.at) return;
     const { ids } = changed;
     const work =
       ids === 'all' ||
       ids.some((id) => inbox?.conversations.some((each) => each.id === id && each.kind === 'work'));
     if (work) setGeneration((n) => n + 1);
-  }, [changed, inbox]);
+  }, [shown, changed, inbox]);
   const load = useCallback(
     async (signal: AbortSignal): Promise<TodaysRead> => ({
       value: await getTodaysRoutes(signal),
