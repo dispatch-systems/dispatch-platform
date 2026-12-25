@@ -290,12 +290,14 @@ async fn each_thing_is_listed_while_it_is_broken() {
             &[],
         ),
         (
-            "a run has waited 31 minutes in the queue, but for its part of Cortex's",
+            "a run has waited 31 minutes in the queue, but for its part of Cortex's: yesterday's ran",
             Box::new(|db, dsp| {
                 ended(db);
                 let due = noon - 31 * MINUTE;
                 queued(db, dsp, &rule, due);
                 part_ran(db, dsp, &rule, due, DVIC);
+                let yesterday = due - 24 * HOUR;
+                part_ran(db, dsp, &rule, yesterday, timecards().collection.job_kind);
             }),
             &["Timecards' schedule didn't run"],
         ),
