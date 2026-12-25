@@ -47,8 +47,8 @@ fn a_change_feed_page_reads_as_files_kept_and_files_gone() {
     assert!(matches!(&changed[0], Changed::Kept(item) if item.parents == ["folder"]));
 }
 
-/// Someone adds two shortcuts in Drive itself: to a file already in Documents, and to one
-/// elsewhere in the account's Drive, which the change feed doesn't describe.
+/// Someone adds shortcuts in Drive itself: to a file already in Documents, and to one elsewhere
+/// in the account's Drive, which the change feed doesn't describe.
 #[tokio::test]
 async fn a_shortcut_added_in_drive_shows_the_file_it_stands_for() {
     use super::super::{SHEET, fixture::fixture};
@@ -90,6 +90,12 @@ async fn a_shortcut_added_in_drive_shows_the_file_it_stands_for() {
     let to_tracker = google.shortcut(&account, &tracker, main).await.unwrap().id;
     let feed = google.changes(&account, &feed.next).await.unwrap();
     assert!(tree.follow(feed.changed), "the Route tracker is never read");
+    // One Dispatch confirmed, as someone picked it, before the feed named it.
+    let picked = google.shortcut(&account, &tracker, main).await.unwrap();
+    let to_picked = picked.id.clone();
+    tree.put_many([picked]);
+    let feed = google.changes(&account, &feed.next).await.unwrap();
+    assert!(tree.follow(feed.changed), "the picked shortcut stays empty");
 
     // Each file is there once, however many shortcuts stand for it.
     let tree = Tree::new(main, google.inside(&account, main).await.unwrap());
@@ -103,6 +109,7 @@ async fn a_shortcut_added_in_drive_shows_the_file_it_stands_for() {
         ("plan", "Plan.pdf", false),
         (to_plan.as_str(), "Plan.pdf", false),
         (to_tracker.as_str(), "Route tracker", false),
+        (to_picked.as_str(), "Route tracker", false),
     ];
     wanted.sort_unstable();
     assert_eq!(shown, wanted);

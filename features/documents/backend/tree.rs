@@ -376,25 +376,32 @@ impl Tree {
         if changes.is_empty() {
             return false;
         }
-        let mut arrived = Vec::new();
+        let mut unsure = Vec::new();
         let mut gone = HashSet::new();
         for change in changes {
             match change {
-                Changed::Kept(item) => match self.places.get(item.id.as_str()) {
-                    Some(place) => {
-                        let row = &mut self.rows[*place as usize];
-                        if *row.modified <= *item.modified_time {
-                            *row = Row::from(*item);
+                Changed::Kept(item) => {
+                    let known = self.places.get(item.id.as_str());
+                    // A shortcut Dispatch confirmed is known before the feed names it, and
+                    // the file it stands for may still not be.
+                    if item.shortcut_details.is_some()
+                        || known.is_none() && item.mime_type == FOLDER
+                    {
+                        unsure.push(item.id.clone());
+                    }
+                    match known {
+                        Some(place) => {
+                            let row = &mut self.rows[*place as usize];
+                            if *row.modified <= *item.modified_time {
+                                *row = Row::from(*item);
+                            }
+                        }
+                        None => {
+                            self.linked.remove(item.id.as_str());
+                            self.rows.push(Row::from(*item));
                         }
                     }
-                    None => {
-                        if item.mime_type == FOLDER || item.shortcut_details.is_some() {
-                            arrived.push(item.id.clone());
-                        }
-                        self.linked.remove(item.id.as_str());
-                        self.rows.push(Row::from(*item));
-                    }
-                },
+                }
                 Changed::Gone(id) => {
                     gone.insert(id);
                 }
@@ -405,7 +412,7 @@ impl Tree {
         self.regrow();
         // One that stays outside, such as another DSP's in the same account, brings nothing
         // in.
-        arrived
+        unsure
             .iter()
             .filter_map(|id| self.get(id))
             .any(|row| row.folder() || row.unavailable())
