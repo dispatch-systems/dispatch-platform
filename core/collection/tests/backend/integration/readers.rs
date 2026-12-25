@@ -1246,20 +1246,22 @@ async fn a_dsp_whose_feature_spaces_its_reads_is_read_that_seldom_within_a_minut
     let half = 30 * SECOND;
     until(open + 2 * MINUTE + half).await;
     assert!(all_near(&server.probe.reads(&dsp), &slots(&[0, 1, 2])));
-    // The next plan comes within a minute, after a slot at most.
+    // The next plan comes within a minute, after a slot at most: the reads then follow the last.
     set_script(&dsp, Script::Spaced);
     until(open + 3 * MINUTE + half).await;
-    let before = server.probe.reads(&dsp).len();
-    until(open + 20 * MINUTE + half).await;
-    let spaced = server.probe.reads(&dsp);
-    assert!(all_near(&spaced[before..], &slots(&[10, 20])), "{spaced:?}");
-    set_script(&dsp, Script::Reads);
-    until(open + 21 * MINUTE + half).await;
-    let before = server.probe.reads(&dsp).len();
+    let before = server.probe.reads(&dsp);
+    let last = before.last().unwrap().1;
     until(open + 24 * MINUTE + half).await;
+    let spaced = server.probe.reads(&dsp);
+    let apart = [last + 10 * MINUTE, last + 20 * MINUTE];
+    assert!(all_near(&spaced[before.len()..], &apart), "{spaced:?}");
+    set_script(&dsp, Script::Reads);
+    until(open + 25 * MINUTE + half).await;
+    let before = server.probe.reads(&dsp).len();
+    until(open + 28 * MINUTE + half).await;
     let again = server.probe.reads(&dsp);
     assert!(
-        all_near(&again[before..], &slots(&[22, 23, 24])),
+        all_near(&again[before..], &slots(&[26, 27, 28])),
         "{again:?}"
     );
 }

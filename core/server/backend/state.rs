@@ -104,8 +104,8 @@ pub struct State {
     pub mail_transport: Mutex<mail::TransportHealth>,
     // Wakes the mailer when a request queues mail, instead of it waiting for its next tick.
     pub mail_wake: tokio::sync::Notify,
-    // Wakes the live readers when a write moves when they read, so each DSP's reading follows at
-    // once rather than at the next minute.
+    // Wakes the live readers when a write, or a reader, moves when they read, so each DSP's reading
+    // follows at once rather than at the next minute.
     pub readers_wake: tokio::sync::Notify,
     pub browsers: browser::Manager,
     pub updates: live::Updates,

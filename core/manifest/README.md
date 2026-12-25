@@ -320,8 +320,9 @@ live_readers: &[&backend::live::READER],
   start reads all day. A day's window is the day it opens on, which the hooks are handed as
   `Reading::day`, today as the server reckons it. The section it reads them from names it
   (`.reader(id)`), and Settings shows there how it reads for the DSP: its last read, its next and
-  its last error. It's asked again each minute, so it may space its reads for a while, as while
-  its provider throttles them (`Schedule::spaced`).
+  its last error. It's asked again each minute, and at once when the reader wakes the readers
+  (`State::readers_wake`), so it may space its reads for a while, as while its provider throttles
+  them (`Schedule::spaced`).
 - **Its reads** (`read`): one each interval, from the window's start until it closes, on each
   day it opens on; DSPs whose windows open together wait their turns to read. A read is whole,
   or an error whose code says why not; one still under way after five minutes is cut off

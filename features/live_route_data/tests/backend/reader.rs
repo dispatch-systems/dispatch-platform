@@ -348,7 +348,12 @@ fn read_often(store: &Store, dsp: &str) {
 /// How far apart the DSP's reads are now, in seconds.
 fn apart(store: &Store, dsp: &str) -> u64 {
     let schedule = READER.schedule(store, dsp).unwrap().unwrap();
-    schedule.every().as_secs()
+    schedule.apart().as_secs()
+}
+/// Whether the server was woken since it was last asked, to plan every DSP's reads again.
+async fn woken(state: &State) -> bool {
+    let woken = state.readers_wake.notified();
+    tokio::time::timeout(Duration::ZERO, woken).await.is_ok()
 }
 
 // From the DSP's first read on, with no day kept to name its account.
@@ -380,18 +385,25 @@ async fn a_dsps_reads_are_spaced_while_cortex_throttles_its_account() {
 // Each opens one more, which a DSP that chose thirty seconds would every thirty seconds.
 #[tokio::test]
 async fn reads_that_keep_opening_the_browser_are_spaced_until_one_goes_natively() {
-    let (_root, mut store, dsp, _) = read_live();
+    let (_root, mut store, dsp, state) = read_live();
     read_often(&store, &dsp);
     let (session, _cortex) = stand_in(Vec::new()).await;
     store.config.fixture_url = Some(session.origin.clone());
-    let request = request();
+    // With no day collected to name its scope, each of its reads needs the browser.
+    let reading = testing::reading(&state, &store, &dsp, &crate::FEATURE).unwrap();
     let mut held = Held::default();
-    for spaced in [30, 300, 300] {
-        // With no native reader held.
-        let read = held.read_native(&request, 7, &authorized).await;
-        assert!(read.unwrap().is_err());
-        READER.note(&dsp, &held);
+    // While it's open elsewhere, as for a member, none opens.
+    let elsewhere = reading.browser(cortex::PROVIDER).await.unwrap();
+    for _ in 0..2 {
+        let read = READER.read(&reading, &mut held).await;
+        assert_eq!(read.err().unwrap().code, "connection_busy");
+    }
+    elsewhere.close().await;
+    // The server plans the reads after the second at once.
+    for (spaced, planned) in [(30, false), (300, true), (300, false)] {
+        assert!(READER.read(&reading, &mut held).await.unwrap().browser);
         assert_eq!(apart(&store, &dsp), spaced);
+        assert_eq!(woken(&state).await, planned);
     }
     // In fixture mode none runs.
     store.config.fixture_url = None;
@@ -400,12 +412,13 @@ async fn reads_that_keep_opening_the_browser_are_spaced_until_one_goes_natively(
 
     held.native = Some(Handed {
         native: Native::new(&session).unwrap(),
-        scope: routes::fixture(&request).unwrap().lists.scope,
+        scope: routes::fixture(&request()).unwrap().lists.scope,
         revision: 7,
     });
     held.ladder.read_natively();
-    READER.note(&dsp, &held);
+    READER.note(&reading, &held);
     assert_eq!(apart(&store, &dsp), 30);
+    assert!(woken(&state).await);
 }
 
 // A job is asked for a person while the live reader holds a session of its own.
@@ -429,8 +442,7 @@ async fn a_connection_left_to_its_owner_is_not_read_with_the_session_a_reader_ho
     state.left_to_owner(&dsp, cortex::PROVIDER, revision).await;
     assert!(!reads());
     // Told at once, the server stops the reader, which loses the session it held.
-    let told = tokio::time::timeout(Duration::ZERO, state.readers_wake.notified());
-    assert!(told.await.is_ok());
+    assert!(woken(&state).await);
     let reading = testing::reading(&state, &store, &dsp, &crate::FEATURE).unwrap();
     let read = READER.read(&reading, &mut held).await;
     assert_eq!(

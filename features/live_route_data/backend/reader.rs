@@ -54,6 +54,7 @@ pub static READER: Routes = Routes {
 pub(crate) const ID: &str = "live_route_data.routes";
 
 /// How a DSP's next read goes, as far as its last tells.
+#[derive(Clone, PartialEq)]
 enum Next {
     /// With the native reader held, in this account: its scope's provider.
     Native(String),
@@ -73,15 +74,18 @@ impl Routes {
         }
     }
     /// Notes how the DSP's next read goes, its last having left `held`: as it was, where that holds
-    /// no native reader and only one read opened the browser.
-    fn note(&self, dsp: &str, held: &Held) {
+    /// no native reader and only one read opened the browser. Once it goes otherwise, the DSP's
+    /// reads are planned again at once, for the next to be as far on as it says.
+    fn note(&self, reading: &Reading, held: &Held) {
         let next = match &held.native {
             _ if held.ladder.opened > 1 => Next::Browser,
             Some(handed) => Next::Native(handed.scope.provider.clone()),
             None => return,
         };
         let mut noted = self.next.lock().expect("next live reads");
-        noted.insert(dsp.to_owned(), next);
+        if noted.insert(reading.dsp.clone(), next.clone()) != Some(next) {
+            reading.state.readers_wake.notify_one();
+        }
     }
 }
 
@@ -140,10 +144,9 @@ impl Ladder {
             self.browser_reads = BROWSER_READS;
         }
     }
-    /// A read opens the browser.
+    /// A read goes to the browser.
     fn browsing(&mut self) {
         self.browser_reads = self.browser_reads.saturating_sub(1);
-        self.opened += 1;
     }
     /// The browser read the lists and handed back a native reader.
     fn browsed(&mut self) {
@@ -339,7 +342,7 @@ impl LiveReader for Routes {
                 })
                 .await?;
             let read = held.read(reading, &request, revision).await;
-            self.note(&reading.dsp, held);
+            self.note(reading, held);
             match read {
                 Err(error) if error.is(Code::CaptchaRequired) => Err(reading
                     .state
@@ -424,6 +427,7 @@ async fn browse(
     check: &routes::Authority,
 ) -> Result<Read> {
     let open = reading.browser(cortex::PROVIDER).await?;
+    held.ladder.opened += 1;
     let read = async {
         let mut browser = Browser::new(open.browser().await, &reading.state.config)?;
         let scope = browser.scope(request).await?;

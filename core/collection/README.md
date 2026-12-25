@@ -29,8 +29,9 @@ owner; one light task for each DSP whose reader's feature is on and whose schedu
 for each slot of its grid, every interval from its window's start on each day the window opens,
 reads, hands a whole read to its reader to keep, and stops each day it started as its window
 closes, though that day is no longer one it opens on. A schedule spaced for a while
-(`Schedule::spaced`), as while a reader's provider throttles it, is followed within a minute.
-At most `READS_AT_ONCE` reads run at once across the server, and the stops that end their
+(`Schedule::spaced`), as while a reader's provider throttles it, is followed within a minute, or at
+once when the reader wakes the readers: each read is then as many slots on from the last as that
+takes. At most `READS_AT_ONCE` reads run at once across the server, and the stops that end their
 days: a stop waits its turn for as long as that takes. A read waits for its turn, and then runs,
 for five minutes at most (`TIMEOUT`), however often its DSP reads: a read that can't start within
 that misses its slot (`live_reads_busy`), one that runs longer is cut off (`live_read_timeout`),

@@ -29,7 +29,8 @@ pub trait LiveReader: Sync + 'static {
     /// Its id, `<feature>.<what>`: permanent, as each read's record is kept under it.
     fn id(&self) -> &'static str;
     /// The DSP's schedule, read from the feature's own settings: none while it reads nothing
-    /// there. Asked again each minute, so it may space its reads for a while, as while its provider
+    /// there. Asked again each minute, and at once when it wakes the readers
+    /// (`State::readers_wake`), so it may space its reads for a while, as while its provider
     /// throttles them (`Schedule::spaced`). A few keyed reads at most, as the server plans every
     /// DSP's reading at once.
     fn schedule(&self, db: &Store, dsp: &str) -> Result<Option<Schedule>>;
@@ -67,6 +68,8 @@ pub struct Schedule {
     start: Time,
     stop: Time,
     every: Duration,
+    /// How far apart its reads are: its interval, unless spaced by more.
+    apart: Duration,
 }
 impl Schedule {
     /// From a feature's settings: the days its window opens on, its start and stop as `time`
@@ -86,12 +89,15 @@ impl Schedule {
             start: time(start)?,
             stop: time(stop)?,
             every,
+            apart: every,
         })
     }
-    /// The same schedule, its reads `apart` from each other at least.
+    /// The same schedule, its reads `apart` from each other at least: as many of its intervals as
+    /// that takes.
     pub fn spaced(self, apart: Duration) -> Self {
+        let intervals = apart.as_millis().div_ceil(self.every.as_millis()).max(1);
         Self {
-            every: self.every.max(apart),
+            apart: self.every * intervals as u32,
             ..self
         }
     }
@@ -108,6 +114,10 @@ impl Schedule {
     /// How often it reads while its window is open.
     pub fn every(&self) -> Duration {
         self.every
+    }
+    /// How far apart its reads are.
+    pub fn apart(&self) -> Duration {
+        self.apart
     }
 }
 
