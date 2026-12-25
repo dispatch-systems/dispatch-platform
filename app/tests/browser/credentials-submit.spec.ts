@@ -98,7 +98,9 @@ test('credentials close before login finishes, errors stay on the card, and CAPT
       await expect(card.getByRole('alert')).toHaveCount(0);
       finishRequest();
       if (attempt === 1) {
-        await expect(card.getByRole('alert')).toHaveText('Paycom is temporarily unavailable.');
+        // Said once, on the card: the top of the page doesn't say it too.
+        await expect(page.getByRole('alert')).toHaveText('Paycom is temporarily unavailable.');
+        await expect(card.getByRole('alert')).toBeVisible();
         await expect(credentials).toHaveCount(0);
         await expect(card.getByRole('button', { name: 'Update credentials' })).toBeEnabled();
       }

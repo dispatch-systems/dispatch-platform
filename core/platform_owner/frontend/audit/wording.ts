@@ -1,5 +1,4 @@
 import type { AuditChange, AuditEvent } from '../../api/index.js';
-import { errorLabel } from '../../../shell/frontend/runtime/api.js';
 import {
   calendarDay,
   calendarMonthDay,
@@ -13,6 +12,7 @@ import {
   platformPermissionLabel,
 } from '../../../shell/frontend/runtime/slots.js';
 import { collections } from '../../../collection/api/generated/collections.js';
+import { failureText } from '../../../collection/frontend/failures.js';
 import type { BackupRuleInput } from '../../../backups/api/index.js';
 import { keepText, ruleText } from '../dsps/backupRules.js';
 import { statusLabels as demoStatusLabels } from '../clients/statuses.js';
@@ -272,19 +272,6 @@ function outcome(event: AuditEvent): Part[] {
     result,
   ];
 }
-const failures: Record<string, (provider: string) => string> = {
-  manual_verification_required: (p) => `${p} needs verification — sign-in was challenged`,
-  verification_expired: () => 'Verification expired before it was completed',
-  provider_timeout: (p) => `${p} took too long to respond`,
-  connection_required: (p) => `${p} is not connected`,
-  roster_not_complete: () => 'The roster was not complete yet',
-  job_cancelled: () => 'The collection was cancelled',
-  browser_unavailable: () => 'The collection browser was unavailable',
-  browser_start_failed: () => 'The collection browser could not start',
-  browser_lost: () => 'The collection browser stopped responding',
-  browser_closed: () => 'The collection browser stopped responding',
-  browser_command_timeout: () => 'The collection browser stopped responding',
-};
 // These sentences already say what `detail` holds.
 const spoken = new Set([
   'demo_request.status_changed',
@@ -420,10 +407,8 @@ export function changeText(change: AuditChange) {
   return `${label} ${value(change.from)} → ${value(change.to)}`;
 }
 export const failure = (event: AuditEvent) =>
-  event.action.endsWith('.failed') || event.action === 'collection.retrying'
-    ? (failures[event.detail]?.(connectionName(fact(event, 'provider')) ?? 'The provider') ??
-      errorLabel(event.detail) ??
-      (event.detail ? title(event.detail) : ''))
+  event.detail && (event.action.endsWith('.failed') || event.action === 'collection.retrying')
+    ? failureText(event.detail, connectionName(fact(event, 'provider')))
     : '';
 // The second line: what changed, why it failed, or who asked.
 export function notes(event: AuditEvent, platform: boolean): string[] {

@@ -32,7 +32,7 @@
 }
 .connections-heading {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
 }
@@ -69,8 +69,7 @@
 .archived-connection-card > footer {
   padding-inline: 24px;
 }
-.archived-connection-card h3,
-.connection-permissions {
+.archived-connection-card h3 {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -238,7 +237,7 @@
 .verification-footer .form-actions {
   margin-top: 14px;
 }
-.verification-footer .error {
+.verification-footer .error-box {
   margin-top: 12px;
   font-size: 13px;
 }

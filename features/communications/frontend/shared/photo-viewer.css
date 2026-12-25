@@ -20,7 +20,7 @@
   aspect-ratio: var(--shape);
 }
 /* A download that failed, across the top beside the buttons. */
-.photo-viewer .error {
+.photo-viewer .error-box {
   position: absolute;
   top: 12px;
   right: 108px;

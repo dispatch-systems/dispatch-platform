@@ -1,3 +1,4 @@
+import { failureText } from '../../../core/collection/frontend/failures.js';
 import { ErrorBox } from '../../../core/shell/frontend/ui/index.js';
 import type { useDvicSync } from './useDvicSync.js';
 
@@ -32,7 +33,12 @@ export function SyncState({
         </div>
       )}
       {!running && newest?.status === 'failed' && (
-        <ErrorBox message={'Last sync failed: ' + (newest.error || newest.message)} />
+        <ErrorBox
+          message={
+            'Last sync failed: ' +
+            (newest.error ? failureText(newest.error, 'Cortex') : newest.message)
+          }
+        />
       )}
     </>
   );

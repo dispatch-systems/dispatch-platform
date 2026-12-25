@@ -1,6 +1,6 @@
 import { AlertTriangle, ChevronDown, ChevronRight, Download } from 'lucide-react';
 import { useMemo } from 'react';
-import { errorLabel } from '../../../shell/frontend/runtime/api.js';
+import { failureText } from '../../../collection/frontend/failures.js';
 import {
   Badge,
   DataTable,
@@ -11,7 +11,7 @@ import {
   useDataTable,
   type TableColumn,
 } from '../../../shell/frontend/ui/index.js';
-import { deviceTimezone, duration, time, title } from '../../../shell/frontend/lib/format.js';
+import { deviceTimezone, duration, time } from '../../../shell/frontend/lib/format.js';
 import {
   isUnderway,
   providerName,
@@ -46,7 +46,7 @@ const columns: TableColumn<Run>[] = [
     cell: ({ job }) => (
       <>
         <Badge value={job.status} />
-        {job.error && <small>{errorLabel(job.error) ?? title(job.error)}</small>}
+        {job.error && <small>{failureText(job.error, providerName(job.kind))}</small>}
         {isUnderway(job.status) && (
           <small>
             {job.progress}% · {job.message}

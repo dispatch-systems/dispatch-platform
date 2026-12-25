@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import type { Job, JobMetrics } from '../../../collection/api/index.js';
-import { errorLabel } from '../../../shell/frontend/runtime/api.js';
+import { failureText } from '../../../collection/frontend/failures.js';
 import { runWording } from '../../../shell/frontend/runtime/slots.js';
 import { DetailList } from '../../../shell/frontend/ui/index.js';
 import { bytes, duration, title } from '../../../shell/frontend/lib/format.js';
-import { collected } from './collection-history.js';
+import { collected, providerName } from './collection-history.js';
 
 export const memory = (value: number | null) =>
   value === null ? 'Not sampled' : bytes(value, 'MiB', 1);
@@ -46,7 +46,7 @@ export function RunDetail({ job }: { job: Job }) {
       <section aria-label={`Attempt ${attempt.attempt}`}>
         {attempt.error && (
           <p className="run-error">
-            {errorLabel(attempt.error) ?? title(attempt.error)}
+            {failureText(attempt.error, providerName(job.kind))}
             {attempt.detail && ` · ${title(attempt.detail)}`}
           </p>
         )}

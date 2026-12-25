@@ -221,7 +221,7 @@ button.security-quiet:hover {
   padding: 15px 24px;
   border-top: 1px solid var(--border);
 }
-.security-sessions > .error {
+.security-sessions > .error-box {
   margin: 16px 24px;
 }
 .security-panel .modal {
