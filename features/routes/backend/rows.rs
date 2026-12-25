@@ -153,8 +153,8 @@ pub(super) struct DayRow {
 }
 impl DayRow {
     /// As the list's summary alone counts it, for a day read by its lists: its tasks are its
-    /// packages, those not delivered with any never picked up, and its last stop is the last its
-    /// driver finished. The list says nothing of the packages picked up, nor of the first stop.
+    /// packages, without those that couldn't be picked up, and its last stop is the last its driver
+    /// finished. The list says nothing of the packages picked up, nor of the first stop.
     pub(super) fn listed(summary: &Value) -> Self {
         let count = |value: &Value| integer(value).unwrap_or(0);
         let packages = count(&summary["totalPackages"]);

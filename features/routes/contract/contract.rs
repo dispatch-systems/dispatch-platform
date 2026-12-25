@@ -101,8 +101,8 @@ pub struct RouteDay {
     pub session_end_at: Option<i64>,
     pub stops: i64,
     pub stops_completed: i64,
-    /// The packages to drop off that were delivered, and that weren't: in live route data, any on
-    /// the route its driver never picked up among those.
+    /// The packages to drop off that were delivered, and that weren't: in live route data, without
+    /// those that couldn't be picked up, as once cancelled.
     pub delivered: i64,
     pub not_delivered: i64,
     /// The packages taken off the route, as when another driver rescued them: none in live route
