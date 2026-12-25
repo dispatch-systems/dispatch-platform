@@ -48,7 +48,7 @@ test('Cortex credentials, verification, retest and disconnect stay scoped to its
   // A wrong code is said until the connection moves on, as when its verification expires.
   await cortex.getByLabel('Verification code').fill('000000');
   await cortex.getByRole('button', { name: 'Verify', exact: true }).click();
-  await expect(cortex.getByRole('alert')).toHaveText('Invalid Verification Code');
+  await expect(cortex.getByRole('alert')).toHaveText("That code didn't work");
   const state = (url: URL) => url.pathname === '/api/dsp/connections/cortex';
   await page.route(state, async (route) => {
     const connection = (await (await route.fetch()).json()) as Connection;
