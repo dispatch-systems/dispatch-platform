@@ -346,7 +346,8 @@ impl LiveReader for Reader {
                 | Script::Hangs
                 | Script::KeepsBrowsing
                 | Script::KeepsLate
-                | Script::FailsToStop => {}
+                | Script::FailsToStop
+                | Script::Spaced => {}
             }
             flight.landed = true;
             Ok(held.0)
