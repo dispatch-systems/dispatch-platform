@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import { api, wordedApi } from '../../shell/frontend/runtime/api.js';
 import { dataCache } from '../../shell/frontend/runtime/data-cache.js';
 import { useCachedData, useData } from '../../shell/frontend/runtime/data-reads.js';
@@ -48,7 +49,21 @@ export const showDspAiSupport = (dspId: string, shown: boolean) =>
 const demoRequests = '/api/platform/demo-requests';
 const newDemoRequests = `${demoRequests}/new`;
 const demoConversation = (id: string) => `${demoRequests}/${id}/messages`;
-export const useDemoRequests = (poll = 0) => useCachedData<DemoRequest[]>(demoRequests, poll);
+/**
+ * Every request. `heard` gets each list as it's read: newer than any shown before it, which the
+ * answer to a change may not be. Give it the same function each time: another reads them again.
+ */
+export function useDemoRequests(poll: number, heard: (all: DemoRequest[]) => void) {
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      const all = await api<DemoRequest[]>(demoRequests, undefined, signal);
+      heard(all);
+      return all;
+    },
+    [heard],
+  );
+  return useCachedData<DemoRequest[]>(demoRequests, poll, undefined, load);
+}
 /** How many of them wait on the owner: still new, or answered since the owner last read them. */
 export const useNewDemoRequests = (poll = 0) => useCachedData<number>(newDemoRequests, poll);
 /**

@@ -160,6 +160,16 @@ test('a reply half written on New Clients keeps a page that could not load from 
   await expect(box).toHaveValue('Hi Maria, does Thursday');
   expect(await asksToClose(page)).toBe(true);
 
+  // The answer to a change may be older than what the page shows: a request it's without isn't
+  // deleted, and the reply is there when the requests are next read.
+  await page.route('**/api/platform/demo-requests/*/status', (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await open.getByLabel('Status').selectOption('Contacted');
+  await expect(page.getByText('No requests yet')).toBeVisible();
+  await page.clock.fastForward(20_000);
+  await expect(box).toHaveValue('Hi Maria, does Thursday');
+
   // Its request deleted in another tab, it holds nothing back once the requests are read again.
   const other = await page.context().newPage();
   await other.goto(page.url());
