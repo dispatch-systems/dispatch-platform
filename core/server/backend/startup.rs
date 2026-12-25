@@ -66,8 +66,9 @@ pub fn prepare_server_store(config: &Config) -> Result<Store> {
 fn expire_verifications(store: &Store) -> Result<()> {
     for id in store.kept_dsps()? {
         for provider in Provider::all() {
-            store.collector(&id, provider)?.exec("UPDATE connections SET \
-                status='error',error='verification_expired' WHERE status IN ('signing_in','needs_verification')",[])?;
+            if let Some(revision) = store.connection_revision(&id, provider)? {
+                store.expire_sign_in(&id, provider, revision)?;
+            }
         }
     }
     Ok(())

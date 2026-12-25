@@ -91,13 +91,14 @@ moves it on, so what was taken under another revision is stale and goes unused.
 A provider may ask for a person, as with a puzzle, which nothing here answers. Its collector then
 fails with `captcha_required`, and the sign-in, collection or live read under way ends with that
 and leaves the connection to its owner (`State::left_to_owner`, which a live reader calls itself):
-the session saved for the next job goes, and the connection shows the same code. Until its owner
-signs in or replaces its credentials, nothing else changes or goes on with it: what a job or a live
-reader's browser would do next is refused by its authority (`ProviderAuthority::check`), so each
-job after fails the same and asks the provider nothing, and one signing in meanwhile leaves the
-connection as it is. A live reader reads nothing, as the connection has no `readable_revision`:
-what it holds of a session goes at once, or it would read on with it once they have. A connection
-signed in again meanwhile, at another revision, is left as it is.
+the session saved for the next job goes, and the connection shows the same code. It goes on doing
+so until its owner has signed in or replaced its credentials, whatever a check of theirs comes to
+short of that (`Store::connection_state`). Until then nothing else goes on with it: what a job or a
+live reader's browser would do next is refused by its authority (`ProviderAuthority::check`), so
+each job after fails the same and asks the provider nothing, and one signing in meanwhile leaves
+the connection as it is. A live reader reads nothing, as the connection has no
+`readable_revision`: what it holds of a session goes at once, or it would read on with it once they
+have. A connection signed in again meanwhile, at another revision, is left as it is.
 
 A collector whose connection needs no browser, as one that reads its provider's own API with a
 key, hands core its own driver for those credentials (`Collector::direct`): core starts no

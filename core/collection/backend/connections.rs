@@ -113,6 +113,10 @@ impl Store {
             &json!({"revision":revision,"checks":checks}),
         )
     }
+    /// Writes how far a sign-in to `provider` came, while `revision` is still the DSP's enabled
+    /// connection's. One left to its owner goes on saying so until it's ready, whatever a check of
+    /// theirs comes to, and never says that it's signing in: were that check cut off, nothing else
+    /// would end it.
     pub fn connection_state(
         &self,
         id: &str,
@@ -121,6 +125,14 @@ impl Store {
         status: &str,
         error: Option<&str>,
     ) -> Result<()> {
+        let lease = self.connection_lease(id, provider)?;
+        let left_to_owner = lease.is_some_and(|lease| lease.left_to_owner);
+        let error = match status {
+            "ready" => None,
+            "signing_in" if left_to_owner => return Ok(()),
+            _ if left_to_owner => Some(Code::CaptchaRequired.as_str()),
+            _ => error,
+        };
         self.collector(id, provider)?.exec(
             "UPDATE connections SET \
             status=?,error=?,updated_at=?,verified_at=CASE WHEN ?='ready' THEN ? ELSE \
@@ -130,16 +142,18 @@ impl Store {
         )?;
         Ok(())
     }
-    /// Ends a sign-in nobody finished under `revision`, where the connection still waits on it:
-    /// one left to its owner meanwhile goes on saying so.
-    pub fn expire_sign_in(&self, id: &str, provider: Provider, revision: i64) -> Result<()> {
-        self.collector(id, provider)?.exec(
-            "UPDATE connections SET status='error',error='verification_expired',updated_at=? \
-             WHERE provider=? AND revision=? AND enabled=1 \
+    /// Ends a sign-in nobody finished under `revision`, where the connection still waits on it.
+    pub(crate) fn expire_sign_in(&self, id: &str, provider: Provider, revision: i64) -> Result<()> {
+        let waiting = self.collector(id, provider)?.one(
+            "SELECT 1 FROM connections WHERE provider=? \
              AND status IN ('signing_in','needs_verification')",
-            params![iso(), provider.id(), revision],
+            [provider.id()],
         )?;
-        Ok(())
+        if waiting.is_none() {
+            return Ok(());
+        }
+        let expired = Some("verification_expired");
+        self.connection_state(id, provider, revision, "error", expired)
     }
     /// Marks a connection ready on fixture credentials, verified now, as a development
     /// seed's DSP shows it.
