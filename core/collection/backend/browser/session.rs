@@ -4,7 +4,12 @@ use super::{
     Collected, Command, Driver, Event, LONGEST_COLLECTION, Manager, Provider, ProviderAuthority,
     Run, start::Prepared,
 };
-use crate::{Changes, Error, Result, State, collection::metrics::SavedSession, db::Store, ensure};
+use crate::{
+    Changes, Error, Result, State,
+    collection::{connections::Said, metrics::SavedSession},
+    db::Store,
+    ensure,
+};
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
@@ -59,6 +64,8 @@ pub struct Session {
     /// and which closes as the reader stops for the DSP.
     pub(super) reader: Option<&'static str>,
     pub(super) credential_lease: Mutex<Option<std::fs::File>>,
+    /// What its connection said before its sign-in began, until how that went is written.
+    pub(super) said: Mutex<Option<Said>>,
 }
 impl Session {
     /// A session about to start as `prepared`, holding its browser's `place` and its sign-in's
@@ -94,6 +101,7 @@ impl Session {
             collecting: AtomicBool::new(reader.is_some()),
             reader,
             credential_lease: Mutex::new(Some(lease)),
+            said: Mutex::default(),
         }
     }
     pub fn observe_memory(&self, memory: &crate::collection::metrics::Memory) {

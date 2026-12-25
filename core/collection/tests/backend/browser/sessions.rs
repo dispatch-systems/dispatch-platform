@@ -62,6 +62,7 @@ pub(super) fn registered(
         collecting: std::sync::atomic::AtomicBool::new(true),
         reader,
         credential_lease: Mutex::new(Some(tempfile::tempfile().unwrap())),
+        said: Mutex::default(),
     });
     let mut sessions = state.browsers.sessions.lock().unwrap();
     sessions.insert(PROVIDER.key(dsp), session.clone());

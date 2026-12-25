@@ -84,7 +84,8 @@ hook still holds of it fails from then on. It never uses a browser another opene
 (`connection_busy`), holds its own as a collecting job does, so neither a job nor the idle
 sweep takes it, and no job's end closes it; it closes rather than wait for an owner's
 verification (`verification_required`), and when dropped. A start dropped partway, as a read
-cut off, closes what it registered, as any start of a provider's browser now does. What a hook
+cut off or a check whose page closed, closes what it registered, and its connection, which said
+that it was signing in, says again what it did before (`Store::sign_in_cut_off`). What a hook
 takes from a sign-in to keep after the browser closes, as a provider's cookies, it binds to
 `Store::readable_revision(dsp, provider)`: the connection's revision while it's enabled, none
 while it's disabled or left to its owner. Replacing the credentials or disabling the connection

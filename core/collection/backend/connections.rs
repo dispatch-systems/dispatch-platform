@@ -34,6 +34,15 @@ impl FromRow for ConnectionLease {
     }
 }
 
+/// What a DSP's connection said before a sign-in began.
+pub(crate) struct Said {
+    status: String,
+    error: Option<String>,
+    updated_at: String,
+    /// What it last checked, as its settings keep it.
+    checks: Value,
+}
+
 /// One account may be used by one provider browser at a time, across processes as well
 /// as ordinary job scheduling. Dropping the file releases its lease.
 fn credential_lease(root: &Path, dsp: &str, provider: Provider) -> Result<File> {
@@ -115,8 +124,8 @@ impl Store {
     }
     /// Writes how far a sign-in to `provider` came, while `revision` is still the DSP's enabled
     /// connection's. One left to its owner goes on saying so until it's ready, whatever a check of
-    /// theirs comes to, and never says that it's signing in: were that check cut off, nothing else
-    /// would end it.
+    /// theirs comes to, and never says that it's signing in: nothing else may go on with it
+    /// meanwhile.
     pub fn connection_state(
         &self,
         id: &str,
@@ -140,6 +149,60 @@ impl Store {
             enabled=1",
             params![status, error, iso(), status, iso(), provider.id(), revision],
         )?;
+        Ok(())
+    }
+    /// Has the DSP's connection to `provider` say that it's signing in, each of the `checks` its
+    /// driver is about to ask, if it asks any, still waiting. Returns what it said until then.
+    pub(crate) fn sign_in_begins(
+        &self,
+        id: &str,
+        provider: Provider,
+        revision: i64,
+        checks: Option<&[ConnectionCheck]>,
+    ) -> Result<Said> {
+        let (status, error, updated_at) = self
+            .collector(id, provider)?
+            .one_as(
+                "SELECT status,error,updated_at FROM connections WHERE provider=?",
+                [provider.id()],
+            )?
+            .ok_or_else(|| Error::new("connection_required", 409))?;
+        let said = Said {
+            status,
+            error,
+            updated_at,
+            checks: self.dsp(id)?.setting(&checks_key(provider), Value::Null)?,
+        };
+        self.connection_state(id, provider, revision, "signing_in", None)?;
+        if let Some(checks) = checks {
+            self.connection_checks(id, provider, revision, checks)?;
+        }
+        Ok(said)
+    }
+    /// Has a connection that still says it's signing in under `revision` say again what it `said`
+    /// before: its sign-in was cut off, so nothing was learned of it.
+    pub(crate) fn sign_in_cut_off(
+        &self,
+        id: &str,
+        provider: Provider,
+        revision: i64,
+        said: &Said,
+    ) -> Result<()> {
+        let signing_in = self.collector(id, provider)?.exec(
+            "UPDATE connections SET status=?,error=?,updated_at=? \
+             WHERE provider=? AND revision=? AND status='signing_in'",
+            params![
+                said.status,
+                said.error,
+                said.updated_at,
+                provider.id(),
+                revision
+            ],
+        )?;
+        let (dsp, key) = (self.dsp(id)?, checks_key(provider));
+        if signing_in > 0 && dsp.setting(&key, Value::Null)? != said.checks {
+            dsp.set(&key, &said.checks)?;
+        }
         Ok(())
     }
     /// Ends a sign-in nobody finished under `revision`, where the connection still waits on it.

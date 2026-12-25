@@ -181,9 +181,14 @@ impl Server {
     /// The server stopped and started again on the data it had, at the same address, as an
     /// update does: what it kept in memory is gone, and so are its open connections.
     pub async fn restart(self) -> Self {
+        self.restart_with(|_| ()).await
+    }
+    /// The server started again, as `restart`, once `prepare` has changed its config.
+    pub async fn restart_with(self, prepare: impl FnOnce(&mut Config)) -> Self {
         self.serving.abort();
         let _ = self.serving.await;
-        let config = self.state.config.clone();
+        let mut config = self.state.config.clone();
+        prepare(&mut config);
         drop(self.state);
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", self.port))
             .await
