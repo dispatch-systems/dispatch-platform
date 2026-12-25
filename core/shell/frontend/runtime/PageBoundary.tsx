@@ -1,6 +1,6 @@
 import { Component, useEffect, useState, type ReactNode } from 'react';
-import { reloadIfNewer } from '../runtime/browser-update.js';
-import { Loading } from './Loading.js';
+import { reloadIfNewer } from './browser-update.js';
+import { Loading } from '../ui/Loading.js';
 
 /** Still loading while it asks for a newer build, which reloads the page; without one, the error. */
 function PageFailed() {

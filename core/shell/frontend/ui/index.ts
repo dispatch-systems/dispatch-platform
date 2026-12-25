@@ -33,4 +33,3 @@ export { ViewSwitch, type ViewOption } from './ViewSwitch.js';
 export { useKeptView } from './useKeptView.js';
 export { useNarrow } from './useNarrow.js';
 
-export { PageBoundary } from './PageBoundary.js';

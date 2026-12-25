@@ -3,7 +3,7 @@ import type { DspView } from '../../core/accounts/api/index.js';
 import { Empty } from '../../core/shell/frontend/ui/Empty.js';
 import { ErrorBox } from '../../core/shell/frontend/ui/ErrorBox.js';
 import { Loading } from '../../core/shell/frontend/ui/Loading.js';
-import { PageBoundary } from '../../core/shell/frontend/ui/PageBoundary.js';
+import { PageBoundary } from '../../core/shell/frontend/runtime/PageBoundary.js';
 import { OpenPage, PageWithTabs } from '../../core/shell/frontend/runtime/PageTabs.js';
 import { hasFeature } from '../../core/shell/frontend/runtime/features.js';
 import { Drawn } from '../../core/shell/frontend/runtime/drawn.js';
