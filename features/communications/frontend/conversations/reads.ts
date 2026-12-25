@@ -448,7 +448,7 @@ export class ConversationReads {
     this.hold(id, {
       ...entry.held,
       older: Boolean(move),
-      olderFailed: goal ? false : entry.held.olderFailed,
+      olderFailed: move ? false : entry.held.olderFailed,
     });
     const owns = () =>
       this.entries.get(id) === entry && entry.current === owner && !controller.signal.aborted;
@@ -580,6 +580,7 @@ export class ConversationReads {
           ...entry.held,
           older: Boolean(move),
           error: '',
+          olderFailed: goal ? false : entry.held.olderFailed,
           opened: {
             ...opened,
             messages: withSends(entry, opened, latest.messages, null, observed),
