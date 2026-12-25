@@ -197,10 +197,10 @@ and every other number's in Recents.
 ## Today's Routes
 
 The drivers on a route today, while live route data holds today, and the work phones they text
-from. At the stop, as live route data empties, it lists nobody (No routes), and the conversations
-stay, the work ones waiting two hours more ([Waiting](#texts)), each driver's answered at the work
-phone they had at the stop, which their conversation shows, with the day's route, until then; the
-next day's drivers fill it as its live reads start.
+from. At the stop, as live route data empties once the day is collected, it lists nobody (No
+routes), and the conversations stay, the work ones waiting two hours more ([Waiting](#texts)), each
+driver's answered at the work phone they had at the stop, which their conversation shows, with the
+day's route, until then; the next day's drivers fill it as its live reads start.
 
 - **Who:** each driver its routes name today, with their route as last read live (of several
   itineraries, the one with the most stops), and their work conversation once they have one;
@@ -540,8 +540,8 @@ queues a text for a phone.
   two hours waits, and counts, as on the live day, until answered, Done, or the two hours pass;
   then none waits or counts, and the next day starts afresh. When the live day ended is kept as
   Dispatch Phone first saw it (`communications_live_days`), as it hears today's route data change
-  or by the next minute's upkeep, never after the day itself ended, as for a day a stop never
-  saved. Each time today's route data changes, the work conversations waiting by their texts are
+  or by the next minute's upkeep, never after the day itself ended, as for a day never collected
+  at its stop. Each time today's route data changes, the work conversations waiting by their texts are
   noted changed as the live day began or ended, so the pages waiting on changes hear it, and each
   driver's whose work phone changed since the server last heard (`LiveDay::phones`), so one open
   hears it, or none shown any more: kept in its memory, so every driver's on the first change
@@ -555,7 +555,7 @@ queues a text for a phone.
   one kept should the adder's access end while its bytes come. A number's conversation, and a work
   phone's nobody had, answer their number; a driver's, the work phone they have now: their latest of today, as live route data reads it, but one that's another driver's latest
   too, which is no one driver's; for the two hours after the stop, the work phone they had then,
-  as the day saved reads it, alike; refused while they have none, as once those two hours pass
+  as the day collected reads it, alike; refused while they have none, as once those two hours pass
   (`communications_no_work_phone`). Today's Routes and their Work chip show the same phone, and
   their conversation, for those two hours, the one they had at the stop. Filed
   as it's queued, under the full name of whoever sent it (`sent_by`), taken as it's first filed,

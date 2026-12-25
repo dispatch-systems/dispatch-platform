@@ -579,11 +579,10 @@ fn empty(db: &Db) -> Result<()> {
     Ok(())
 }
 
-/// Empties live route data, as a new day starts, and gives back the
-/// file's space, its log's with it; then tells every feature that hears it that the route data of
-/// the day it held changed (`routes.data_changed`), each time, so a call made again after one that
-/// couldn't give the space back tells them too, of today where the DSP is, as it holds no day by
-/// then.
+/// Empties live route data, as a new day starts, and gives back the file's space, its log's with
+/// it; then tells every feature that hears it that the route data of the day it held changed
+/// (`routes.data_changed`), each time, so a call made again after one that couldn't give the space
+/// back tells them too, of today where the DSP is, as it holds no day by then.
 /// Refuses while Routes is off for the DSP (`routes_off`).
 pub async fn clear_live(state: &Arc<State>, dsp: &str) -> Result<()> {
     let d = dsp.to_owned();
@@ -615,9 +614,9 @@ pub async fn clear_live(state: &Arc<State>, dsp: &str) -> Result<()> {
 pub(super) fn stopped_key(day: &str) -> String {
     format!("live:{day}")
 }
-/// Why a stopped day is queued no more: its job is queued already, as another read of the day than
-/// would be queued now, or the DSP no longer keeps the day.
-const COLLECTED: &[Code] = &[
+/// What queueing a stopped day is refused with once nothing is left to queue: its job was queued
+/// already, asked for otherwise than it would be now, or the DSP no longer keeps the day.
+const NOTHING_TO_QUEUE: &[Code] = &[
     Code::new("idempotency_conflict"),
     Code::new("routes_day_outside_retention"),
 ];
@@ -640,7 +639,7 @@ pub async fn collect_live_day(state: &Arc<State>, dsp: &str, day: Date) -> Resul
     }))
     .await;
     match queued {
-        Err(error) if error.is_any(COLLECTED) => Ok(()),
+        Err(error) if error.is_any(NOTHING_TO_QUEUE) => Ok(()),
         queued => queued.map(drop),
     }
 }

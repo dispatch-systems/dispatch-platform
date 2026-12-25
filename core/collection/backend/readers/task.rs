@@ -299,7 +299,7 @@ impl Task {
     /// Stops `date`, answering whether it did: its stop begun first, so the day reads no more
     /// though its hook fails part of the way, as after it emptied what the day kept. Its hook
     /// waits its turn among the server's reads for as long as that takes, as every DSP stopping
-    /// at the same time saves its day at once.
+    /// at the same time ends its day at once.
     async fn stop(&self, plan: &Plan, date: Date) -> bool {
         let day = plan.day(date);
         let began = now();

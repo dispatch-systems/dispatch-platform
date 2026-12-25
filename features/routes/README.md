@@ -15,15 +15,9 @@ it is live route data, in a database of its own, `routelive`.
   days), or a snapshot of today so far. A day older than the retention window is refused
   (`routes_day_outside_retention`), since the next hour would delete it again. Whichever read
   of a day was collected later is the day's, whatever order they're published in: it replaces
-  the day's read whole, and one collected earlier is left for the sweep.
-- **Saving a day:** a feature that depends on Routes saves a whole read of a day it collected itself
-  into historical route data, as the standard collection saves a job's, with `save_day`
-  (`backend/saving.rs`): under a key of its own, checked whole against the DSP's station and the day
-  before anything is written, staged a few itineraries at a time, and the day's read only if
-  collected later than the one it has. A read in a mode its day didn't allow when it was read (its
-  `finished_at`, where the DSP is), a final read of a day not yet ended or a snapshot of another day
-  than it was then, is refused (`routes_day_not_available`). It tells Driver Match of new drivers at
-  once (`people.changed`), and refuses while Routes is off.
+  the day's read whole, and one collected earlier is left for the sweep. One naming no itinerary,
+  of a day whose read, or live route data, has some, is a lost read, refused
+  (`routes_capture_invalid`).
 - **Staging:** a day's read is staged in an inactive publication before it becomes the day's.
   Both summary responses are prepared before the staging's database turn. Itineraries follow
   in batches, eight or 4 MiB of their text at most, each in one transaction, the next shaped
@@ -51,19 +45,16 @@ it is live route data, in a database of its own, `routelive`.
   than today (`routes_day_not_available`) and a read collected no later than the one kept. A day or
   scope other than the one live route data holds starts it afresh. The drivers its route list
   assigns are named before their itinerary is read, and Driver Match hears of each driver it names
-  first (`people.changed`). `clear_live` empties it and gives the file's space back, as a day starts
-  or once a stopped day is saved; `save_live_day` saves the last whole read it holds into historical
-  route data through `save_day`, with each itinerary's work phone as it keeps it, under the key
-  `live:<day>:<collected ms>`, so saving it again saves nothing twice: a final read if it was read
-  once its day had ended where the DSP is, a snapshot otherwise, so a day's later final read
-  replaces it. It answers none when live route data holds no day, and leaves live route data as it
-  was. Keep, save and clear identify that read by its active publication, ignoring inactive rows;
-  two active live publications are refused as ambiguous (`routes_capture_invalid`). The drivers
-  named earlier in the live day remain named until a read of another day or scope resets it, or
-  it's cleared.
-  `save_and_clear_live` saves the day so, then empties live route data, as a stopped day does:
-  once it's saved, or once it holds no day, as after an earlier call emptied it but couldn't give
-  its space back. All four refuse while Routes is off.
+  first (`people.changed`). `clear_live` empties it and gives the file's space back, as a day
+  starts. `collect_live_day` queues the standard collection of the day as its reading stops, under
+  the key `live:<day>`, so once however often it's asked: a final read once the day has ended where
+  the DSP is, a snapshot otherwise, so a day's later final read replaces it. That job's publication
+  empties live route data of the day in one step with it, whichever read is the day's. Until then,
+  as while the job waits or once it has failed, live route data keeps the day, until the next day
+  starts. Keep, publication and clear identify the live read by its active publication, ignoring
+  inactive rows; two active live publications are refused as ambiguous (`routes_capture_invalid`).
+  The drivers named earlier in the live day remain named until a read of another day or scope
+  resets it, or it's emptied. All three refuse while Routes is off.
 - **People cache:** a forward live poll in the same current publication preserves the DSP's
   people cache only when read-only preparation under State's exclusive transition proves every
   driver name/seen upsert and distinct active driver/day unchanged. Settings and every other
@@ -80,8 +71,8 @@ it is live route data, in a database of its own, `routelive`.
   session, keeps the one the day's route data last stored for it, unless the same read shows that
   phone on another driver's itinerary, whose it is then; never an earlier day's, as phones pass
   from driver to driver day by day. What its most recent store kept is kept, none if none, as once
-  another driver showed it: a live read, the day's last read's; a read collected or saved, the
-  day's read it replaces; a live day saved, live route data's, which holds each of its itineraries;
+  another driver showed it: a live read, the day's last live read's; a read collected, the day's
+  read's it replaces or live route data's of the same day and scope, whichever was collected later;
   a reprocess, the rows it rebuilds. A phone kept changes nothing the day's readers read. A day's
   read is shaped with them from adapter version 3; a saved day kept by the version before has them
   extracted from its stored responses by the minute's upkeep (`backend/phone_backfill.rs`), four
@@ -94,14 +85,14 @@ it is live route data, in a database of its own, `routelive`.
   one whose ID sorts last. Nothing is tracked over time: of two drivers who swapped phones, each
   has the one they swapped to.
 - **Route data changed:** every feature that hears it is told a day's route data changed, as it's
-  kept, with the day (`routes.data_changed`, after `people.changed` when a live read or a save names
+  kept, with the day (`routes.data_changed`, after `people.changed` when a live read names
   drivers anew): after a live read that changed a row of the day's own, its routes and itineraries
   with what they hold, brought a day new to live route data, or read again one kept before
   itineraries kept their phones, whose phones are read from then on though it shows none, rather
   than only the drivers and addresses the days share or the responses it keeps whole, as the
-  list's `backendTime` changes read by read; each time live route data is emptied, of the day it
-  held, or today once it holds none; once a read of a day saved becomes its read; and
-  once a day's work phones are extracted. A collection, and a reprocess, change a day where nothing
+  list's `backendTime` changes read by read; each time a day's start empties live route data, of
+  the day it held, or today once it holds none; and once a day's work phones are extracted. A
+  collection, the one that ends a live day among them, and a reprocess change a day where nothing
   is at hand to tell of it, so the day is noted in the write that keeps it (`route_days_untold`,
   `backend/changed.rs`) and told once Routes hears its collection succeeded
   (`collection.succeeded`), or by the next minute's upkeep, whichever is first, then let go: a

@@ -136,7 +136,7 @@ async fn collect(state: &Arc<State>, db: &Store, dsp: &str, key: &str, capture: 
     common::run_job(state, dsp, data).await.unwrap();
 }
 /// Collects `capture`, today's read, as a live day's stop has it collected.
-async fn stop(state: &Arc<State>, db: &Store, dsp: &str, capture: Capture) {
+async fn stop(state: &Arc<State>, dsp: &str, capture: Capture) {
     let day = dispatch_core::foundation::clock::date(&capture.scope.date).unwrap();
     dispatch_routes::collect_live_day(state, dsp, day)
         .await
@@ -202,7 +202,7 @@ async fn a_live_day_is_heard_of_once_a_read_changed_it_and_as_its_emptied() {
     upkeep(&state).await;
     assert_eq!(heard(&dsp), vec![today.clone(); 2], "emptied, collected");
     keep_live(&state, &dsp, first.clone()).await;
-    stop(&state, &db, &dsp, first).await;
+    stop(&state, &dsp, first).await;
     upkeep(&state).await;
     assert_eq!(heard(&dsp), vec![today.clone(); 2], "read, stopped");
     dispatch_routes::clear_live(&state, &dsp).await.unwrap();
@@ -406,7 +406,7 @@ async fn a_stopped_day_gives_no_phone_back_to_the_driver_live_route_data_took_it
     assert_eq!(live_phones(&db, &dsp), DayPhones::Read(moved_on.clone()));
     // Collected over that read as the day stops: the first has no phone there either, as live
     // route data had it.
-    stop(&state, &db, &dsp, blank).await;
+    stop(&state, &dsp, blank).await;
     assert_eq!(day_phones(&db, &dsp, &today), DayPhones::Read(moved_on));
 }
 

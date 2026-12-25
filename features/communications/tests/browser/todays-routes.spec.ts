@@ -36,7 +36,7 @@ function underWay() {
 /**
  * Northline reading its routes live, `hours` east of UTC, once its day's drivers are read; the
  * address of its Communications page, and ending its day, as its reading window closing does:
- * the day saved and live route data emptied.
+ * the day collected and live route data emptied.
  */
 async function reading(dispatch: Dispatch, hours: number) {
   const owner = await dispatch.client();
