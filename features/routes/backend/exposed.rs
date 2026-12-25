@@ -36,15 +36,16 @@ macro_rules! by_driver {
         ]
     };
 }
-/// The drivers' itineraries over a range, with their day summaries and removed packages: those
-/// of the IDs given, or every driver's. The removed are counted in `tasks_removed`, which holds
-/// only those, so `active=0` stays as it has it: any other term reads every task of the days.
+/// The drivers' itineraries over a range, with their day summaries: those of the IDs given, or
+/// every driver's. The packages removed from a day the release before saved aren't in its summary:
+/// they are counted in `tasks_removed`, which holds only those, so `active=0` stays as it has it:
+/// any other term reads every task of the days.
 const ROUTES: [&str; 2] = by_driver!(
     "SELECT d.publication_id,d.itinerary_id,d.day,d.transporter_id,i.route_code,\
     i.execution_status,i.progress_status,i.vin,i.wave_start_at,i.planned_departure_at,d.departed_at,\
     d.first_stop_at,d.last_stop_at,d.session_end_at,d.stops_total,d.stops_completed,d.delivered,\
-    d.not_delivered,d.breaks_secs,d.overtime_secs,(SELECT count(*) FROM tasks t \
-    WHERE t.publication_id=d.publication_id AND t.itinerary_id=d.itinerary_id AND t.active=0) removed \
+    d.not_delivered,d.breaks_secs,d.overtime_secs,coalesce(d.removed,(SELECT count(*) FROM tasks t \
+    WHERE t.publication_id=d.publication_id AND t.itinerary_id=d.itinerary_id AND t.active=0)) removed \
     FROM driver_days d JOIN route_publications p ON p.id=d.publication_id AND p.active=1 AND p.station=?1 \
     JOIN itineraries i ON i.publication_id=d.publication_id AND i.itinerary_id=d.itinerary_id \
     WHERE d.day BETWEEN ?2 AND ?3",
@@ -180,7 +181,7 @@ impl Live {
 /// What the drivers holding `ids`, or every driver, drove from `from` to `to` at `station` as
 /// `routes` holds it, and which of those days were collected. Live, with the routes they're
 /// assigned to and haven't started, and without the packages not delivered, which its lists only
-/// count, or those taken off a route, which only a day a release before began still holds.
+/// count.
 pub(super) fn driven(
     routes: &Db,
     station: &str,
@@ -204,9 +205,6 @@ pub(super) fn driven(
         let rows = routes.all(ROUTES[by], params![station, from, to, ids])?;
         let mut driven: Vec<RouteDay> = rows.iter().map(route_day).collect();
         if live {
-            for route in &mut driven {
-                route.removed = 0;
-            }
             let planned = routes.all(ASSIGNED[by], params![station, from, to, ids])?;
             driven.extend(planned.iter().map(planned_day));
             driven.sort_by(|a, b| (&a.day, &a.route_code).cmp(&(&b.day, &b.route_code)));

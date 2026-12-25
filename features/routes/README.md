@@ -2,10 +2,10 @@
 
 Each day's routes, itineraries, stops and packages from Cortex, kept for as
 long as the DSP's retention window (Settings' Data page) says: historical route data. Every
-response is stored whole and compressed for reprocessing, beside the rows reads filter on. Its
-database keeps the name `routedata` on disk. Today as a feature reading routes live last read it,
-how far along each route is without its stops and packages, is live route data, in a database of its
-own, `routelive`.
+response is stored whole and compressed, beside the rows reads filter on; what only one itinerary's
+own view shows, as its stops, is read from its response. Its database keeps the name `routedata` on
+disk. Today as a feature reading routes live last read it, how far along each route is without its
+stops and packages, is live route data, in a database of its own, `routelive`.
 
 - **Switch:** `routes`, off for every DSP until the platform owner switches it on. It needs a
   route source (Cortex), which switches on with it.
@@ -25,8 +25,8 @@ own, `routelive`.
   while one is written. Inactive writes serialize per DSP before entering the database pool and
   hold a shared transition lock, so foreground WAL reads can proceed. Every turn rechecks tenant
   lifetime and the caller's job, feature and connection guards; final publication is exclusive.
-  Shared driver and address merges leave identical rows unwritten while preserving seen-day
-  bounds.
+  The merge of the drivers the days share leaves identical rows unwritten while preserving
+  seen-day bounds.
 - **Live route data:** a feature that depends on Routes and reads today live asks Cortex for the two
   lists of the day `live_request` names, a snapshot of today where the DSP is at its station, as a
   job asks for a day; and keeps each read of them with `keep_live` (`backend/live.rs`), counting for
@@ -77,9 +77,9 @@ own, `routelive`.
   read is shaped with them from adapter version 3; a saved day kept by the version before has them
   extracted from its stored responses by the minute's upkeep (`backend/phone_backfill.rs`), four
   days a DSP at a time, newest first, a day whose stored responses can't be read among them,
-  logged and left as it was; it writes only the phones and the version, so the drivers and
-  addresses the days share are left as they are; an older day waits for a reprocess, which shapes
-  it whole. A driver's latest of a day is the one on their itinerary that
+  logged and left as it was; it writes only the phones and the version, so the drivers the days
+  share are left as they are; an older day waits for a reprocess, which shapes it whole. A
+  driver's latest of a day is the one on their itinerary that
   began last, by when it started, or else was planned to depart, of those showing or keeping one,
   so one whose later itinerary shows none has the latest that does; of two no time tells apart, the
   one whose ID sorts last. Nothing is tracked over time: of two drivers who swapped phones, each
@@ -106,34 +106,33 @@ own, `routelive`.
   each Day's period among it, as the Collectors page shows under it, is `frontend/collected.ts`
   (the `collected` slot).
 - **API:** behind `routes.view`, `GET /api/dsp/routes/days`, `…/days/{day}`,
-  `…/days/{day}/itineraries/{id}`, `…/packages/{tracking}` and `…/jobs`. Behind
-  `routes.collect`, `POST /api/dsp/routes/collect` and `…/jobs/{id}/cancel`. The platform
-  owner rebuilds a DSP's rows from its stored responses with
-  `POST /api/platform/dsps/{id}/routes/reprocess`, for every day or one, after a release that
-  reads fields the earlier one didn't, in the audit log as `routes.reprocessed`, with the day.
-  An itinerary's read groups its active tasks by stop once, and keeps the stored task order and
-  the history of inactive tasks.
-- **Delivered tasks:** a day is stored without a task row for what its drivers delivered or
-  picked up, three quarters of its rows, which its responses hold compressed. It is marked
-  (`route_publications.tasks_pruned`) and names in `package_days` the itineraries whose
-  response holds each such package. An itinerary's tasks are read from its stored response, as
-  rows would have them (`stored_tasks`), and a package is found through `package_days`. Its
-  undelivered and removed tasks are rows, so what `driver_routes` reads of it is unchanged. A
-  reprocess rebuilds a day the same way. A day an earlier release stored with every row stays
-  unmarked and reads from its rows, until its retention retires it or a reprocess rebuilds it.
+  `…/days/{day}/itineraries/{id}` and `…/jobs`. Behind `routes.collect`,
+  `POST /api/dsp/routes/collect` and `…/jobs/{id}/cancel`. The platform owner rebuilds a DSP's
+  rows from its stored responses with `POST /api/platform/dsps/{id}/routes/reprocess`, for every
+  day or one, after a release that reads fields the earlier one didn't, in the audit log as
+  `routes.reprocessed`, with the day.
+- **Stops and packages:** an itinerary's stops, each with its address and its tasks in the order
+  they were done, and the tasks taken off its route are read from its stored response
+  (`reads::stored`), whichever release stored the day. Its driver's day counts them
+  (`driver_days`), those taken off too since migration 14, which counted them for the days there
+  were. The only tasks with rows are the packages left undelivered, which `driver_routes` reads by
+  driver, and those taken off a route, for the release before to count (`ops/rollback-storage.md`);
+  a day that release stores says nothing of them itself, so its rows of them are counted. A
+  reprocess rebuilds a day the same way, so one stored with more rows lets them go there, or as
+  its retention retires it.
 - **Data:** each itinerary's work phone in its row, in both; in historical route data found by
   the phone too, for whether a number was ever one. Live route data, in `routelive`: today's one
   read as its lists give it, its routes, itineraries, breaks and each driver's day, in tables as
   historical route data's with only the indexes a day's reads need; and the drivers it names, those
-  only assigned too. It has the rest of those tables only for a release before to write
-  (`ops/rollback-storage.md`). Historical route data, in `routedata`: each day's read with its route
-  list, itineraries, stops, tasks, breaks and unknown stops, and every response compressed; the
-  addresses and drivers the days share, as the last read to become its day's read sent them
-  (each read's are staged with it until then); and the days changed not told of yet
+  only assigned too. Historical route data, in `routedata`: each day's read with its route list,
+  itineraries, drivers' days, undelivered and removed tasks, breaks and unknown stops, and every
+  response compressed; the drivers the days share, as the last read to become its day's read sent
+  them (each read's are staged with it until then); and the days changed not told of yet
   (`route_days_untold`, each note by an ID `route_days_noted` never gives again, migration 12).
   Reprocessing starts its shared staging afresh in the same transaction that rebuilds and
-  shares the day; an omitted address or driver never replays an earlier staged value. Shared
-  staging is deleted as it is shared. Raw responses are stored inline.
+  shares the day; an omitted driver never replays an earlier staged value. Shared staging is
+  deleted as it is shared. Raw responses are stored inline. Each has tables only the release before
+  writes, which this one only empties (`ops/rollback-storage.md`).
   The holds on work phones that Routes kept before each day's work phones were its itineraries'
   (`work_phones` in both, `work_phones_shown` in live route data) are dropped by a migration of
   each.

@@ -1,5 +1,7 @@
 //! An itinerary as the tables hold it: its summary and detail flattened into the itinerary's
-//! row, and its stops, tasks, breaks and unknown stops into theirs.
+//! row, and its tasks, breaks and unknown stops into theirs. Its stops, and the tasks that are no
+//! package left undelivered or taken off its route, are only in its response, read as rows would
+//! have them.
 use super::shaping::{flag, identifier, integer, json_list, list_text, number, opt, stamp, text};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -99,12 +101,8 @@ pub(super) struct StopRow {
     pub(super) sequence: Option<i64>,
     pub(super) address_id: Option<String>,
     pub(super) stop_type: Option<String>,
-    pub(super) route_code: Option<String>,
     pub(super) planned_start_at: Option<i64>,
     pub(super) planned_end_at: Option<i64>,
-    pub(super) expected_start_at: Option<i64>,
-    pub(super) actual_start_at: Option<i64>,
-    pub(super) flags: Value,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct TaskRow {
@@ -135,6 +133,13 @@ pub(super) struct TaskRow {
     pub(super) address_type: Option<String>,
     pub(super) events: Value,
 }
+impl TaskRow {
+    /// Whether it's a package to drop off that wasn't delivered.
+    pub(super) fn undelivered(&self) -> bool {
+        self.task_type.as_deref() == Some("DROP_OFF")
+            && self.task_state.as_deref() != Some("DELIVERED")
+    }
+}
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub(super) struct DayRow {
     pub(super) route_code: Option<String>,
@@ -150,11 +155,13 @@ pub(super) struct DayRow {
     pub(super) delivered: i64,
     pub(super) picked_up: i64,
     pub(super) not_delivered: i64,
+    pub(super) removed: i64,
 }
 impl DayRow {
     /// As the list's summary alone counts it, for a day read by its lists: its tasks are its
     /// packages, without those that couldn't be picked up, and its last stop is the last its driver
-    /// finished. The list says nothing of the packages picked up, nor of the first stop.
+    /// finished. The list says nothing of the packages picked up or taken off the route, nor of the
+    /// first stop.
     pub(super) fn listed(summary: &Value) -> Self {
         let count = |value: &Value| integer(value).unwrap_or(0);
         let packages = count(&summary["totalPackages"]);
@@ -200,8 +207,6 @@ pub(super) trait StopFields {
     /// One of its fields as a tree answers it: null when it has none.
     fn field(&self, key: &str) -> &Value;
     fn tasks(&self) -> impl Iterator<Item = &Self::Task>;
-    /// The names of its flags that are set, in order.
-    fn flags(&self) -> Value;
 }
 /// A task as shaping reads it, as a JSON tree would answer it.
 pub(super) trait TaskFields {
@@ -314,12 +319,8 @@ pub(super) fn stop_rows<'a, S: StopFields + 'a>(
             sequence: integer(stop.field("sequenceNumber")),
             address_id: text(stop.field("addressId")),
             stop_type: text(stop.field("itineraryStopType")),
-            route_code: text(stop.field("routeCode")),
             planned_start_at: stamp(stop.field("plannedStartTime")),
             planned_end_at: stamp(stop.field("plannedEndTime")),
-            expected_start_at: stamp(stop.field("expectedStartTime")),
-            actual_start_at: stamp(stop.field("actualStartTime")),
-            flags: stop.flags(),
         });
     }
     if let Some(completed) = integer(&progress["completed"]) {
@@ -327,11 +328,14 @@ pub(super) fn stop_rows<'a, S: StopFields + 'a>(
     }
     (rows, tasks, day)
 }
-/// The rows of tasks removed from the route, each once.
+/// The rows of tasks removed from the route, each once, but those it also holds `active`: within one
+/// itinerary the active row wins.
 pub(super) fn inactive_rows<'a, T: TaskFields + 'a>(
     tasks: impl Iterator<Item = &'a T>,
+    active: &[TaskRow],
 ) -> Vec<TaskRow> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen: std::collections::HashSet<_> =
+        active.iter().map(|task| task.id.clone()).collect();
     tasks
         .filter_map(|task| task_row(task, ""))
         .filter(|row| seen.insert(row.id.clone()))

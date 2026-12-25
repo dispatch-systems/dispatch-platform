@@ -1,6 +1,6 @@
 //! Whole-day rebuilding from stored responses, preserving kept phones and changed-day notes.
 use super::{
-    RoutesStore,
+    ROW_TABLES, RoutesStore,
     reads::{PUBLICATION_SELECT, publication},
     stored_capture,
 };
@@ -22,9 +22,8 @@ use rusqlite::params;
 /// Rebuilds every active publication's rows, or one day's, from the responses it
 /// stored: what a release that reads more of them needs, without collecting again. An
 /// itinerary its responses show no work phone for keeps the one its rows rebuilt stored
-/// (`work_phones`). Each is rebuilt as a day is staged, its delivered and picked-up tasks
-/// without rows and its packages named afresh, so a day an earlier release stored with every
-/// row lets those go here. Each day rebuilt is noted, to tell of (`changed`).
+/// (`work_phones`). Each is rebuilt as a day is staged, so one an earlier release stored with
+/// rows a day no longer has lets those go here. Each day rebuilt is noted, to tell of (`changed`).
 pub(super) fn reprocess_routes(
     store: &Store,
     id: &str,
@@ -50,18 +49,7 @@ pub(super) fn reprocess_routes(
             // Rebuild shared staging from this capture too: keys omitted by the current
             // shaper must not replay an earlier staged identity over a later day's. Keep
             // this reset and the final share inside the same day transaction.
-            for table in [
-                "staged_addresses",
-                "staged_drivers",
-                "routes",
-                "itineraries",
-                "stops",
-                "tasks",
-                "driver_days",
-                "breaks",
-                "unknown_stops",
-                "package_days",
-            ] {
+            for table in ROW_TABLES {
                 db.exec(
                     &format!("DELETE FROM {table} WHERE publication_id=?"),
                     [&publication],

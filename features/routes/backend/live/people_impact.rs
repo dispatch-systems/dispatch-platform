@@ -80,7 +80,7 @@ pub(super) fn people_impact(store: &Store, dsp: &str, read: &Shaped) -> Result<P
     }
     // A valid current scope has text dates and nullable text names. Typed reads reject
     // unknown storage rather than letting JSON's string convenience erase NULL/type differences.
-    let [first_seen, last_seen] = widened_seen("drivers", "?1", "?1");
+    let [first_seen, last_seen] = widened_seen("?1", "?1");
     let drivers = db.query_as::<HeldDriver>(
         &format!(
             "SELECT transporter_id,first_name,last_name,first_seen_day,last_seen_day, \

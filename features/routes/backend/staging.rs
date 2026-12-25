@@ -1,7 +1,6 @@
 //! Staging a checked capture a few itineraries at a time, with ownership rechecked at each write.
 use super::{
     RoutesStore,
-    publishing::share_ahead,
     shaping::{Shaper, prepare_lists},
     storage::stage_prepared_routes_start,
 };
@@ -58,8 +57,7 @@ pub async fn stage(
 /// once `capture` is checked whole against `request`. Checking and shaping happen on blocking
 /// threads without the platform lock, the next batch shaped while one is written; each write
 /// takes it only for its batch's rows, in one transaction, and first asks `mine` whether the
-/// work is still the caller's. At most two batches' rows exist at once. The addresses the days
-/// share follow, a step at a time (`share_ahead`).
+/// work is still the caller's. At most two batches' rows exist at once.
 pub(super) async fn stage_capture(
     state: &std::sync::Arc<dispatch_core::State>,
     dsp: &str,
@@ -110,21 +108,6 @@ pub(super) async fn stage_capture(
             .run_unpublished(dsp, move |db| {
                 check(db)?;
                 db.stage_routes_itineraries(&d, &staged, &shaped)
-            })
-            .await?;
-    }
-    let mut shared = Some(String::new());
-    while let Some(after) = shared {
-        let (d, staged, check) = (dsp.to_owned(), staged.clone(), mine.clone());
-        shared = state
-            .run_unpublished(dsp, move |db| {
-                check(db)?;
-                share_ahead(
-                    &*db.routes_db(&d)?,
-                    &staged.publication,
-                    &staged.day,
-                    &after,
-                )
             })
             .await?;
     }

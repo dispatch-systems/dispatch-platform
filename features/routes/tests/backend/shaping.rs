@@ -15,17 +15,6 @@ impl StopFields for Value {
     fn tasks(&self) -> impl Iterator<Item = &Value> {
         self["tasks"].as_array().into_iter().flatten()
     }
-    fn flags(&self) -> Value {
-        let mut names: Vec<&str> = self
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(k, v)| (k.ends_with("Flag") || k.starts_with("is")) && **v == json!(true))
-            .map(|(k, _)| k.as_str())
-            .collect();
-        names.sort_unstable();
-        json!(names)
-    }
 }
 /// A task as a JSON tree holds it.
 impl TaskFields for Value {
@@ -54,8 +43,8 @@ fn an_itinerary_read_straight_from_its_response_shapes_as_from_its_tree() {
     // a tree built here would keep one of each repeated field before either reading saw it.
     let odd = r#"{"itineraryDetails":{"itineraryId":"it-9","transporterId":"driver-1","routeCode":"CX9",
         "stopProgress":{"completed":"1"},"plannedBreaks":[{"breakId":"b1","plannedStart":1758800000}],
-        "stops":[null, 5, {"stopId":"s1","sequenceNumber":"3","dispatchStopFlag":true,"isLocker":true,
-            "isOpen":"yes","aFlag":true,"aFlag":false,"bFlag":"true","routeCode":["CX9"],
+        "stops":[null, 5, {"stopId":"s0","stopId":"s1","sequenceNumber":"3","dispatchStopFlag":true,
+            "itineraryStopType":["DROP_OFF"],"addressId":{"id":"a1"},"plannedStartTime":"soon",
             "tasks":[{"taskId":"t1","transporterId":"driver-1","domainMap":"none","weight":"1.5","length":2,
                 "taskType":"DROP_OFF","taskState":"DELIVERED","actualExecutionTime":1758800000.5,
                 "recentTaskEvents":[{"executionTime":{"at":1},"taskState":"X"},7]},
@@ -79,12 +68,18 @@ fn an_itinerary_read_straight_from_its_response_shapes_as_from_its_tree() {
             &detail["stopProgress"],
             &captured.transporter_id,
         );
+        let removed = detail["inactiveTasks"].as_array().into_iter().flatten();
+        let inactive = inactive_rows(removed, &tasks);
+        let day = DayRow {
+            removed: inactive.len() as i64,
+            ..day
+        };
         let (id, driver) = (&captured.id, &captured.transporter_id);
         let from_tree = PreparedItinerary {
             rows: shaper.rows(id, driver, detail, &tree["transporters"], day),
             stops,
             tasks,
-            inactive: inactive_rows(detail["inactiveTasks"].as_array().into_iter().flatten()),
+            inactive,
             unknown_stops: unknown_stop_rows(detail),
             addresses: tree["addresses"].as_array().cloned().unwrap_or_default(),
             raw_bytes: captured.detail.bytes(),
@@ -96,11 +91,13 @@ fn an_itinerary_read_straight_from_its_response_shapes_as_from_its_tree() {
             serde_json::to_string(&from_tree).unwrap()
         );
     }
-    // Of a field repeated, the last is read.
-    let repeated = shaper.shape(&odd).unwrap();
-    let stop = repeated.stops.iter().find(|stop| stop.id == "s1").unwrap();
-    assert_eq!(stop.flags, json!(["dispatchStopFlag", "isLocker"]));
-    assert!(repeated.tasks.iter().any(|task| task.id == "t4"));
+    // Of a field repeated, the last is read; of a task both on the route and removed from it, the
+    // one on the route.
+    let read = shaper.shape(&odd).unwrap();
+    assert!(read.stops.iter().any(|stop| stop.id == "s1"));
+    assert!(read.tasks.iter().any(|task| task.id == "t4"));
+    let removed: Vec<_> = read.inactive.iter().map(|task| task.id.as_str()).collect();
+    assert_eq!((removed, read.rows.day.removed), (vec!["t9"], 1));
     // A detail that isn't an object is no itinerary.
     let refused = shaper.shape(&ItineraryCapture {
         detail: dispatch_cortex::routes::Detail::of_text(
@@ -119,7 +116,8 @@ fn an_itinerary_read_by_its_days_list_alone_has_the_rows_its_response_gives_it()
     for captured in &capture.itineraries {
         let listed = shaper.listed(&captured.id, &captured.transporter_id);
         let mut whole = shaper.shape(captured).unwrap().rows;
-        // Only its response says whom it rescued, when it first delivered and what it picked up.
+        // Only its response says whom it rescued, when it first delivered, what it picked up and
+        // what was taken off its route.
         // The list's last stop is one that delivered nothing too, and its tasks are its packages,
         // each a pick-up and a delivery in the response.
         let rescues = whole
@@ -128,13 +126,15 @@ fn an_itinerary_read_by_its_days_list_alone_has_the_rows_its_response_gives_it()
             .find(|(c, _)| c == "rescue_actions");
         let rescues = std::mem::take(&mut rescues.unwrap().1);
         let day = &mut whole.day;
-        assert!(!rescues.is_null() && day.first_stop_at.is_some() && day.picked_up == 2);
+        assert!(!rescues.is_null() && day.first_stop_at.is_some());
+        assert_eq!((day.picked_up, day.removed), (2, 1));
         assert!(day.last_stop_at <= listed.day.last_stop_at);
         *day = DayRow {
             first_stop_at: None,
             last_stop_at: listed.day.last_stop_at,
             tasks_total: day.tasks_total - day.picked_up,
             picked_up: 0,
+            removed: 0,
             ..day.clone()
         };
         assert_eq!(

@@ -136,10 +136,14 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
     assert_eq!(publication["stop_count"], 4);
     assert_eq!(publication["task_count"], 8);
     let pid = s(&publication, "id");
-    // A task its driver delivered or picked up has no row, its response holding it: the day
-    // is marked so, and names the itineraries that hold each such package. The task left
-    // undelivered has a row, with the tracking id, the driver and the outcome.
+    // Of the packages on a route only those left undelivered have a row, with the tracking id, the
+    // driver and the outcome: the rest, and the stops, are in the responses. The day is marked so
+    // for the release before, whose tables for them stay empty.
     assert_eq!(publication["tasks_pruned"], 1);
+    for table in ["stops", "package_days", "addresses", "staged_addresses"] {
+        let rows = count(&db, &id, &format!("SELECT count(*) FROM {table}"));
+        assert_eq!(rows, 0, "{table}");
+    }
     let tasks = storage
         .all(
             "SELECT task_id,tracking_id,task_state,transporter_id,latitude FROM tasks \
@@ -151,22 +155,6 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
         tasks,
         [json!({"task_id":"task-14","tracking_id":"TBA000000000002",
             "task_state":"UNDELIVERABLE","transporter_id":"driver-2","latitude":34.01})]
-    );
-    let named = storage
-        .all(
-            "SELECT tracking_id,itinerary_id FROM package_days WHERE publication_id=? \
-             ORDER BY tracking_id,itinerary_id",
-            [pid],
-        )
-        .unwrap();
-    assert_eq!(
-        named,
-        [
-            json!({"tracking_id":"TBA000000000001","itinerary_id":"itinerary-1"}),
-            json!({"tracking_id":"TBA000000000001","itinerary_id":"itinerary-2"}),
-            json!({"tracking_id":"TBA000000000002","itinerary_id":"itinerary-1"}),
-            json!({"tracking_id":"TBA000000000002","itinerary_id":"itinerary-2"}),
-        ]
     );
     // A task's recent events are kept as [time, state, context] triples.
     let events: Value = serde_json::from_str(s(
@@ -187,8 +175,8 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
     // The day summary adds the tasks up.
     let day = storage
         .one(
-            "SELECT delivered,picked_up,not_delivered,stops_total,stops_completed,departed_at FROM driver_days \
-             WHERE publication_id=? AND transporter_id='driver-2'",
+            "SELECT delivered,picked_up,not_delivered,removed,stops_total,stops_completed,departed_at \
+             FROM driver_days WHERE publication_id=? AND transporter_id='driver-2'",
             [pid],
         )
         .unwrap()
@@ -196,28 +184,11 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
     assert_eq!(day["delivered"], 1);
     assert_eq!(day["picked_up"], 2);
     assert_eq!(day["not_delivered"], 1);
+    assert_eq!(day["removed"], 1);
     assert_eq!(day["stops_completed"], 2);
     assert!(day["departed_at"].as_i64().unwrap() > 0);
-    // Addresses and drivers are shared across days; the raw bodies inflate to what was sent.
-    assert_eq!(count(&db, &id, "SELECT count(*) FROM addresses"), 2);
+    // Drivers are shared across days; the raw bodies inflate to what was sent.
     assert_eq!(count(&db, &id, "SELECT count(*) FROM drivers"), 2);
-    let address = storage
-        .one(
-            "SELECT address1,city,postal_code,latitude FROM addresses WHERE address_id='address-1'",
-            [],
-        )
-        .unwrap()
-        .unwrap();
-    assert_eq!(address["address1"], "100 Example St");
-    assert_eq!(address["postal_code"], "90000");
-    // Amazon sends customer names and phones empty; no column holds them.
-    let columns: Vec<String> = storage
-        .all("PRAGMA table_info(addresses)", [])
-        .unwrap()
-        .iter()
-        .map(|c| s(c, "name").to_owned())
-        .collect();
-    assert!(!columns.iter().any(|c| c.starts_with("customer")));
     let raw = storage
         .all(
             "SELECT name,raw_bytes FROM route_raw WHERE publication_id=? ORDER BY name",
@@ -274,8 +245,27 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
         .route_itinerary(&id, "2026-09-25", "itinerary-2")
         .unwrap()
         .unwrap();
-    assert_eq!(detail.stops.len(), 2);
-    // The delivered task beside the undelivered one, read from the response as a row has it.
+    // Its stops in their order, each where its response says it is, with its own tasks: the
+    // delivered one beside the undelivered one.
+    let stops: Vec<_> = (detail.stops.iter())
+        .map(|stop| {
+            let at = stop.address.as_ref().unwrap();
+            (stop.stop_id.as_str(), at.address_id.as_str(), &at.address1)
+        })
+        .collect();
+    assert_eq!(
+        stops,
+        [
+            ("stop-2-1", "station", &None),
+            ("stop-2-2", "address-1", &Some("100 Example St".into())),
+        ]
+    );
+    let at = detail.stops[1].address.as_ref().unwrap();
+    assert_eq!(
+        (at.city.as_deref(), at.postal_code.as_deref()),
+        (Some("Fixture"), Some("90000"))
+    );
+    assert_eq!((at.latitude, at.longitude), (Some(34.01), Some(-118.0)));
     let read: Vec<_> = (detail.stops[1].tasks.iter())
         .map(|task| {
             (
@@ -298,35 +288,10 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
             ),
         ]
     );
-    assert_eq!(
-        detail.stops[1].address.as_ref().unwrap().city.as_deref(),
-        Some("Fixture")
-    );
     assert_eq!(detail.breaks.len(), 2);
     assert_eq!(detail.unknown_stops.len(), 1);
     assert_eq!(detail.inactive_tasks.len(), 1);
     assert!(!detail.inactive_tasks[0].active);
-    // A package's history is in the order it happened, whether a task is read from its row
-    // or from its itinerary's response.
-    let package = db.route_package(&id, "TBA000000000002").unwrap();
-    let events: Vec<_> = (package.events.iter())
-        .map(|event| {
-            (
-                event.itinerary_id.as_str(),
-                event.task.task_id.as_str(),
-                event.task.task_state.as_deref(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        events,
-        [
-            ("itinerary-2", "task-12", Some("PICKED_UP")),
-            ("itinerary-1", "task-2", Some("PICKED_UP")),
-            ("itinerary-2", "task-14", Some("UNDELIVERABLE")),
-            ("itinerary-1", "task-4", Some("DELIVERED")),
-        ]
-    );
     assert!(
         db.route_itinerary(&id, "2026-09-25", "nope")
             .unwrap()
@@ -339,44 +304,20 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
         .unwrap();
     let tasks: usize = other.stops.iter().map(|stop| stop.tasks.len()).sum();
     assert_eq!(tasks, 4);
-    // A package only ever removed from a route is found by its rows, and one never seen
-    // has no history.
-    let only_removed = db.route_package(&id, "TBA000000000009").unwrap();
-    assert_eq!(only_removed.events.len(), 2);
-    assert_eq!(db.route_package(&id, "TBA999999999999").unwrap().events, []);
 }
 
-#[tokio::test]
-async fn a_packages_history_is_its_newest_five_hundred_events() {
-    install();
-    let (_root, db, id) = ready();
-    let state = State::new(db.config.clone()).unwrap();
-    // The package picked up and delivered on two itineraries of each of 125 days, four
-    // events a day, and on one itinerary of the newest: the answer's five hundred then end
-    // with the two pickups of one day, one on each of its itineraries.
-    let newest = jiff::civil::date(2026, 9, 25);
-    for back in 0..126 {
-        let day = (newest - back.days()).to_string();
-        let mut capture = routes::fixture(&request(&day, Mode::Final)).unwrap();
-        if back == 0 {
-            let first = capture.lists.summaries["itinerarySummaries"][0].clone();
-            capture.lists.summaries["itinerarySummaries"] = json!([first]);
-            capture.itineraries.truncate(1);
-        }
-        publish(&state, &db, &id, &format!("day-{back}"), &day, &capture).await;
+/// Gives `publication` rows as a release before wrote them, which this one only deletes: a stop, a
+/// package's itinerary and an address the days share, staged.
+fn rows_of_a_release_before(storage: &dispatch_core::db::Db, publication: &str) {
+    for insert in [
+        "INSERT INTO stops(publication_id,day,itinerary_id,stop_id,flags) \
+         VALUES (?,'2026-09-25','itinerary-1','stop-1-1','[]')",
+        "INSERT INTO package_days(publication_id,itinerary_id,tracking_id) \
+         VALUES (?,'itinerary-1','TBA000000000001')",
+        "INSERT INTO staged_addresses(publication_id,address_id) VALUES (?,'address-1')",
+    ] {
+        storage.exec(insert, [publication]).unwrap();
     }
-    let history = db.route_package(&id, "TBA000000000001").unwrap();
-    assert_eq!(history.events.len(), 500);
-    let last: Vec<_> = (history.events[498..].iter())
-        .map(|event| (event.itinerary_id.as_str(), event.task.task_type.as_deref()))
-        .collect();
-    assert_eq!(
-        last,
-        [
-            ("itinerary-1", Some("PICK_UP")),
-            ("itinerary-2", Some("PICK_UP"))
-        ]
-    );
 }
 
 #[tokio::test]
@@ -388,18 +329,11 @@ async fn a_reprocess_rebuilds_every_row_from_the_stored_responses() {
     publish(&state, &db, &id, "first", "2026-09-25", &capture).await;
     let before = db.route_days(&id).unwrap().days.remove(0);
     let storage = db.routes_db(&id).unwrap();
-    let tables = [
-        "tasks",
-        "package_days",
-        "stops",
-        "breaks",
-        "unknown_stops",
-        "driver_days",
-    ];
-    for table in tables {
+    for table in ["tasks", "breaks", "unknown_stops", "driver_days"] {
         storage.exec(&format!("DELETE FROM {table}"), []).unwrap();
     }
-    // Unmarked, as a day an earlier release stored with every row is.
+    // Unmarked and with its stops, as a day an earlier release stored with every row is.
+    rows_of_a_release_before(&storage, &before.id);
     storage
         .exec(
             "UPDATE route_publications SET stop_count=0,task_count=0,tasks_pruned=0",
@@ -411,14 +345,17 @@ async fn a_reprocess_rebuilds_every_row_from_the_stored_responses() {
     assert_eq!(result.publications[0].stop_count, before.stop_count);
     assert_eq!(result.publications[0].task_count, before.task_count);
     // Rebuilt as a day is staged: marked, a row for the one task left undelivered and the two
-    // removed, and the delivered and picked-up ones named and read from their responses.
+    // removed, and the delivered and picked-up ones read from their responses, as its stops are.
     let rebuilt = (
         count(&db, &id, "SELECT tasks_pruned FROM route_publications"),
         count(&db, &id, "SELECT count(*) FROM tasks WHERE active=1"),
         count(&db, &id, "SELECT count(*) FROM tasks WHERE active=0"),
-        count(&db, &id, "SELECT count(*) FROM package_days"),
     );
-    assert_eq!(rebuilt, (1, 1, 2, 4));
+    assert_eq!(rebuilt, (1, 1, 2));
+    for table in ["stops", "package_days", "staged_addresses"] {
+        let rows = count(&db, &id, &format!("SELECT count(*) FROM {table}"));
+        assert_eq!(rows, 0, "{table}");
+    }
     let read = |itinerary: &str| {
         let detail = db.route_itinerary(&id, "2026-09-25", itinerary).unwrap();
         (detail.unwrap().stops.iter())
@@ -446,16 +383,9 @@ async fn a_reprocess_rebuilds_every_row_from_the_stored_responses() {
     assert!(db.reprocess_routes(&id, Some("bad")).is_err());
 }
 
-/// A prior shaper's staged keys, absent from the current capture. These must never be
-/// merged when replay rebuilds that capture's staging.
+/// A driver a prior shaper staged, absent from the current capture. They must never be merged when
+/// replay rebuilds that capture's staging.
 fn omitted_shared_staging(storage: &dispatch_core::db::Db, publication: &str) {
-    storage
-        .exec(
-            "INSERT INTO staged_addresses(publication_id,address_id,address1) \
-             VALUES (?,'address-2','Obsolete street')",
-            [publication],
-        )
-        .unwrap();
     storage
         .exec(
             "INSERT INTO staged_drivers(publication_id,transporter_id,first_name,person_type) \
@@ -505,12 +435,7 @@ async fn a_reprocess_rebuilds_shared_staging_without_replaying_omitted_keys() {
         .as_array_mut()
         .unwrap()
         .truncate(1);
-    // Replaying this day shapes neither address-2 nor a second itinerary's driver.
-    let mut detail: Value =
-        serde_json::from_str(&capture.itineraries[0].detail.text().unwrap()).unwrap();
-    detail["addresses"].as_array_mut().unwrap().truncate(1);
-    capture.itineraries[0].detail =
-        dispatch_cortex::routes::Detail::of_text(&detail.to_string()).unwrap();
+    // Replaying this day shapes no second itinerary's driver.
     publish(&state, &db, &id, "replay", day, &capture).await;
     let storage = db.routes_db(&id).unwrap();
     let publication = storage
@@ -522,14 +447,9 @@ async fn a_reprocess_rebuilds_shared_staging_without_replaying_omitted_keys() {
         .unwrap();
     omitted_shared_staging(&storage, s(&publication, "id"));
 
-    // A later day's actual publication supplies the identities the omitted keys must keep.
+    // A later day's actual publication supplies the name the omitted driver must keep.
     let mut later = routes::fixture(&request("2026-09-25", Mode::Final)).unwrap();
     later.lists.summaries["transporters"][1]["firstName"] = json!("Current");
-    for itinerary in &mut later.itineraries {
-        let mut detail: Value = serde_json::from_str(&itinerary.detail.text().unwrap()).unwrap();
-        detail["addresses"][1]["address1"] = json!("Current street");
-        itinerary.detail = dispatch_cortex::routes::Detail::of_text(&detail.to_string()).unwrap();
-    }
     publish(&state, &db, &id, "later", "2026-09-25", &later).await;
 
     // An unfinished publication, cancelled before activation, owns separate staging.
@@ -545,25 +465,24 @@ async fn a_reprocess_rebuilds_shared_staging_without_replaying_omitted_keys() {
         renamed(
             &routes::fixture(&request(day, Mode::Final)).unwrap(),
             "Cancelled",
-            "Cancelled street",
         ),
     )
     .await
     .unwrap();
     common::set_job_status(&db, job, "cancelled").unwrap();
-    let staged = |table: &str| {
+    let staged = |publication: &str| {
         storage
             .all(
-                &format!("SELECT * FROM {table} WHERE publication_id=? ORDER BY rowid"),
-                [s(&cancelled.data, "publication")],
+                "SELECT * FROM staged_drivers WHERE publication_id=? ORDER BY rowid",
+                [publication],
             )
             .unwrap()
     };
-    let unconsumed = (staged("staged_addresses"), staged("staged_drivers"));
-    assert!(!unconsumed.0.is_empty());
-    assert!(!unconsumed.1.is_empty());
+    let cancelled = s(&cancelled.data, "publication");
+    let unconsumed = staged(cancelled);
+    assert!(!unconsumed.is_empty());
 
-    // Another DSP uses the same driver/address keys. Replaying this DSP changes none of it.
+    // Another DSP uses the same driver keys. Replaying this DSP changes none of it.
     let owner = common::platform_owner(&db);
     let other = db
         .new_dsp("Other fixture", "UTC", &owner, false)
@@ -593,25 +512,13 @@ async fn a_reprocess_rebuilds_shared_staging_without_replaying_omitted_keys() {
         let replayed = db.reprocess_routes(&id, Some(day)).unwrap();
         assert_eq!(replayed.publications.len(), 1);
         assert_eq!(replayed.publications[0].itinerary_count, 1);
-        assert_eq!(storage.one(
-            "SELECT (SELECT first_name FROM drivers WHERE transporter_id='driver-2') driver,\
-             (SELECT address1 FROM addresses WHERE address_id='address-2') street", [],
-        ).unwrap(), Some(json!({"driver":"Current","street":"Current street"})));
+        let driver = "SELECT first_name FROM drivers WHERE transporter_id='driver-2'";
         assert_eq!(
-            (staged("staged_addresses"), staged("staged_drivers")),
-            unconsumed
+            storage.one(driver, []).unwrap(),
+            Some(json!({"first_name":"Current"}))
         );
-        for table in ["staged_addresses", "staged_drivers"] {
-            assert_eq!(
-                storage
-                    .count(
-                        &format!("SELECT count(*) FROM {table} WHERE publication_id=?"),
-                        [s(&publication, "id")],
-                    )
-                    .unwrap(),
-                0
-            );
-        }
+        assert_eq!(staged(cancelled), unconsumed);
+        assert!(staged(s(&publication, "id")).is_empty());
         assert_eq!(replay_storage_rows(&other_storage), other_before);
         assert_eq!(
             storage
@@ -629,7 +536,7 @@ async fn a_reprocess_rebuilds_shared_staging_without_replaying_omitted_keys() {
         storage
             .count(
                 "SELECT count(*) FROM route_publications WHERE id=? AND active=0",
-                [s(&cancelled.data, "publication")]
+                [cancelled]
             )
             .unwrap(),
         1
@@ -649,11 +556,7 @@ async fn a_failed_reprocess_restores_rows_and_staging_and_needs_only_inline_resp
         .one("SELECT id FROM route_publications WHERE active=1", [])
         .unwrap()
         .unwrap();
-    // Extra keys model staging a previous reader left, including one no raw response names.
-    storage.exec(
-        "INSERT INTO staged_addresses(publication_id,address_id,address1) VALUES (?,'omitted','Old')",
-        [s(&publication, "id")],
-    ).unwrap();
+    // An extra key models staging a previous reader left, a driver no raw response names.
     storage
         .exec(
             "INSERT INTO staged_drivers(publication_id,transporter_id,first_name,person_type) \
@@ -727,14 +630,7 @@ async fn a_failed_reprocess_restores_rows_and_staging_and_needs_only_inline_resp
         db.route_day(&id, day).unwrap().unwrap().itineraries.len(),
         2
     );
-    for table in ["staged_addresses", "staged_drivers"] {
-        assert_eq!(
-            storage
-                .count(&format!("SELECT count(*) FROM {table}"), [])
-                .unwrap(),
-            0
-        );
-    }
+    assert_eq!(count(&db, &id, "SELECT count(*) FROM staged_drivers"), 0);
     assert!(
         storage
             .all("PRAGMA foreign_key_check", [])
@@ -845,6 +741,13 @@ async fn a_package_moved_between_drivers_is_read_under_each() {
         ),
         1
     );
+    assert_eq!(
+        db.routes_db(&id)
+            .unwrap()
+            .all("SELECT removed FROM driver_days ORDER BY itinerary_id", [])
+            .unwrap(),
+        [json!({"removed":2}), json!({"removed":1})]
+    );
     // The delivery counts where it happened, and the tasks read agree with the day summary.
     let view = db.route_day(&id, "2026-09-25").unwrap().unwrap();
     let delivered: i64 = view.itineraries.iter().map(|i| i.delivered).sum();
@@ -858,24 +761,12 @@ async fn a_package_moved_between_drivers_is_read_under_each() {
         })
         .count();
     assert_eq!(read as i64, delivered);
-    // Its history holds the task under each driver, the one on a route after the removed one.
-    let package = db.route_package(&id, "TBA000000000001").unwrap();
-    let moved: Vec<_> = (package.events.iter())
-        .filter(|event| event.task.task_id == "task-13")
-        .map(|event| (event.itinerary_id.as_str(), event.task.active))
-        .collect();
-    assert_eq!(moved, [("itinerary-1", false), ("itinerary-2", true)]);
 }
 
-/// `capture` naming its first driver and first address anew, as a later read might.
-fn renamed(capture: &Capture, name: &str, street: &str) -> Capture {
+/// `capture` naming its first driver anew, as a later read might.
+fn renamed(capture: &Capture, name: &str) -> Capture {
     let mut renamed = capture.clone();
     renamed.lists.summaries["transporters"][0]["firstName"] = json!(name);
-    for itinerary in &mut renamed.itineraries {
-        let mut detail: Value = serde_json::from_str(&itinerary.detail.text().unwrap()).unwrap();
-        detail["addresses"][0]["address1"] = json!(street);
-        itinerary.detail = dispatch_cortex::routes::Detail::of_text(&detail.to_string()).unwrap();
-    }
     renamed
 }
 #[tokio::test]
@@ -885,7 +776,7 @@ async fn a_later_read_of_a_day_replaces_an_earlier_one_in_either_order_and_keeps
     let state = State::new(db.config.clone()).unwrap();
     let capture = routes::fixture(&request("2026-09-25", Mode::Final)).unwrap();
     let first = publish(&state, &db, &id, "first", "2026-09-25", &capture).await;
-    let mut again = renamed(&capture, "Newer", "1 Newer St");
+    let mut again = renamed(&capture, "Newer");
     again.itineraries.truncate(1);
     again.lists.summaries["itinerarySummaries"]
         .as_array_mut()
@@ -896,12 +787,12 @@ async fn a_later_read_of_a_day_replaces_an_earlier_one_in_either_order_and_keeps
     let second = publish(&state, &db, &id, "second", "2026-09-25", &again).await;
     assert_ne!(first, second);
     // A read collected before the day's own changes nothing, though it arrives after it: not
-    // the day, nor the drivers and addresses the days share. Nor does one collected later
-    // that never becomes the day's read, its job ended before publishing.
-    let mut earlier = renamed(&capture, "Older", "1 Older St");
+    // the day, nor the drivers the days share. Nor does one collected later that never becomes
+    // the day's read, its job ended before publishing.
+    let mut earlier = renamed(&capture, "Older");
     earlier.lists.finished_at += 1000;
     publish(&state, &db, &id, "earlier", "2026-09-25", &earlier).await;
-    let mut unfinished = renamed(&capture, "Unfinished", "1 Unfinished St");
+    let mut unfinished = renamed(&capture, "Unfinished");
     unfinished.lists.finished_at += 3000;
     let jobs = db
         .enqueue_routes(&id, None, "unfinished", Some("2026-09-25"), Mode::Final, 1)
@@ -910,16 +801,10 @@ async fn a_later_read_of_a_day_replaces_an_earlier_one_in_either_order_and_keeps
     stage(&state, &db, &id, job, unfinished).await.unwrap();
     common::set_job_status(&db, job, "failed").unwrap();
     let storage = db.routes_db(&id).unwrap();
-    let shared = storage
-        .all(
-            "SELECT (SELECT first_name FROM drivers WHERE transporter_id='driver-1') driver,\
-             (SELECT address1 FROM addresses WHERE address_id='address-1') street",
-            [],
-        )
-        .unwrap();
+    let driver = "SELECT first_name FROM drivers WHERE transporter_id='driver-1'";
     assert_eq!(
-        shared,
-        vec![json!({"driver":"Newer","street":"1 Newer St"})]
+        storage.one(driver, []).unwrap(),
+        Some(json!({"first_name":"Newer"}))
     );
     // Readers see only the later read at once; the sweep deletes the others in steps.
     let days = db.route_days(&id).unwrap();
@@ -950,10 +835,8 @@ async fn a_later_read_of_a_day_replaces_an_earlier_one_in_either_order_and_keeps
         count(&db, &id, "SELECT count(*) FROM tasks WHERE active=0"),
         1
     );
-    assert_eq!(count(&db, &id, "SELECT count(*) FROM package_days"), 2);
     assert_eq!(count(&db, &id, "SELECT count(*) FROM driver_days"), 1);
     assert_eq!(count(&db, &id, "SELECT count(*) FROM route_raw"), 3);
-    assert_eq!(count(&db, &id, "SELECT count(*) FROM addresses"), 2);
     assert_eq!(count(&db, &id, "SELECT count(*) FROM drivers"), 2);
     assert!(
         storage
@@ -1146,14 +1029,21 @@ async fn the_sweep_keeps_a_running_jobs_day_and_deletes_what_no_reader_sees() {
             .unwrap(),
         vec![json!({"job_id": job})]
     );
-    // Once the job has ended without publishing, the sweep removes every row of it.
+    // Once the job has ended without publishing, the sweep removes every row of it, those only a
+    // release before wrote among them.
     common::set_job_status(&db, &job, "failed").unwrap();
+    {
+        let storage = db.routes_db(&id).unwrap();
+        let staged = storage.one("SELECT id FROM route_publications", []);
+        rows_of_a_release_before(&storage, s(&staged.unwrap().unwrap(), "id"));
+    }
     assert!(sweep(&db, &id) > 1);
     for table in [
         "route_publications",
         "routes",
         "itineraries",
         "stops",
+        "package_days",
         "tasks",
         "driver_days",
         "breaks",
@@ -1226,7 +1116,7 @@ async fn a_retention_window_retires_older_days_only_while_routes_are_on() {
         0
     );
     // Shared rows seen since stay; the recent day still shows them.
-    assert_eq!(count(&db, &id, "SELECT count(*) FROM addresses"), 2);
+    assert_eq!(count(&db, &id, "SELECT count(*) FROM drivers"), 2);
     let actions: Vec<String> = common::audit_actions(&db, &id, "routes.");
     assert!(actions.contains(&"routes.data_expired".to_owned()));
     // Keeping every day again deletes nothing more, so it asks nothing.
@@ -1366,8 +1256,8 @@ async fn a_stored_day_goes_through_storage_at_full_size() {
         )
         .unwrap()
         .unwrap();
-    // What the stored responses hold, to check the rows against: a task on a route has a row
-    // unless its driver delivered it or picked it up.
+    // What the stored responses hold, to check the rows against: of the tasks on a route, only a
+    // package left undelivered has one.
     let mut raw_kept = 0usize;
     let mut raw_inactive = 0usize;
     let mut raw_delivered = 0i64;
@@ -1394,7 +1284,7 @@ async fn a_stored_day_goes_through_storage_at_full_size() {
                 if task["taskType"] == "DROP_OFF" && task["taskState"] == "DELIVERED" {
                     raw_delivered += 1;
                 }
-                if new && task["taskType"] != "PICK_UP" && task["taskState"] != "DELIVERED" {
+                if new && task["taskType"] == "DROP_OFF" && task["taskState"] != "DELIVERED" {
                     raw_kept += 1;
                 }
             }
