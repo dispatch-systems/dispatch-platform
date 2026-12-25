@@ -372,4 +372,4 @@ pub(crate) fn throttled() -> Error {
 
 #[cfg(test)]
 #[path = "../tests/backend/gate.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::connection::gate::tests::listen;
 #[test]
 fn rows_come_as_objects_or_json_strings_for_the_named_dataset() {
     let value = json!({"tableData":{"other":{"rows":[{"week":1}]},
@@ -238,8 +239,7 @@ async fn read_week(
         answering: AtomicUsize::new(0),
         most_at_once: AtomicUsize::new(0),
     });
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let origin = format!("http://{FIXTURE}:{}", listener.local_addr().unwrap().port());
+    let (listener, origin) = listen().await;
     let app = axum::Router::new()
         .route("/performance/api/v1/getData", axum::routing::get(answer))
         .with_state(stand.clone());

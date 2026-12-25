@@ -1,10 +1,10 @@
 use super::*;
+use crate::connection::gate::tests::listen;
 use axum::{
     Router,
     http::{Response, Uri},
     routing::get,
 };
-use dispatch_core::collection::browser::http::FIXTURE;
 use serde_json::json;
 use std::{
     collections::HashMap,
@@ -45,8 +45,7 @@ fn page(vans: Value, key: Value) -> Response<String> {
 
 #[tokio::test]
 async fn the_fleet_is_read_page_after_page_each_van_once() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let origin = format!("http://{FIXTURE}:{}", listener.local_addr().unwrap().port());
+    let (listener, origin) = listen().await;
     // What the stand-in answers: a fleet of two pages, one throttled once first, a key naming
     // its own page, a fleet naming no van, or a session Amazon ended.
     let scenario = Arc::new(Mutex::new("paged"));

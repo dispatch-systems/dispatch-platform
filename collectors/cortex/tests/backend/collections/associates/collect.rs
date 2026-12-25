@@ -1,5 +1,5 @@
 use super::*;
-use crate::connection::companies;
+use crate::connection::{companies, gate::tests::listen};
 use axum::{
     Router,
     body::Body,
@@ -86,10 +86,8 @@ fn someone_offboarded_and_back_on_the_roster_is_as_the_roster_lists_them() {
 
 #[tokio::test]
 async fn a_photo_comes_from_where_its_address_redirects_without_amazons_cookies_unless_unchanged() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let origin = format!("http://{FIXTURE}:{port}");
-    let elsewhere = format!("http://elsewhere.invalid:{port}/s3/photo");
+    let (listener, origin) = listen().await;
+    let elsewhere = format!("{}/s3/photo", origin.replace(FIXTURE, "elsewhere.invalid"));
     let app = Router::new()
         .route(
             "/workforce/photo",
@@ -238,9 +236,7 @@ async fn photos_ask_cortex_no_more_at_once_than_its_gate_admits_and_wait_out_a_t
         most_at_once: AtomicUsize,
         asked: AtomicUsize,
     }
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let origin = format!("http://{FIXTURE}:{port}");
+    let (listener, origin) = listen().await;
     let stand = Arc::new(Stand::default());
     let app = Router::new()
         .route(

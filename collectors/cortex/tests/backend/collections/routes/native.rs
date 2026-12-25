@@ -1,6 +1,6 @@
 use super::*;
 use crate::collections::routes::{Method, collect::read_natively};
-use crate::connection::Driver;
+use crate::connection::{Driver, gate::tests::listen};
 use crate::routes::{Request, fixture};
 use axum::{
     Router,
@@ -443,8 +443,7 @@ async fn answer(State(stand): State<Arc<Stand>>, request: Asked) -> Response<Bod
 
 /// A stand-in playing `plays`, and the session a browser signed in to it with.
 async fn stand_in(plays: Plays) -> (Arc<Stand>, SignedIn) {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let origin = format!("http://{FIXTURE}:{}", listener.local_addr().unwrap().port());
+    let (listener, origin) = listen().await;
     let mut day = fixture(&request()).unwrap();
     if matches!(plays, Plays::Settled) {
         day.summaries["itinerarySummaries"][0]["driverSessionEnded"] = json!(true);
