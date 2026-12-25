@@ -9,7 +9,7 @@ export interface Load<M, A extends unknown[] = []> {
 /** `read`, keeping its first load that worked: one that failed gives way to the next asked for. */
 export function loads<M, A extends unknown[] = []>(read: (...given: A) => Promise<M>): Load<M, A> {
   const load: Load<M, A> = (...given) => {
-    const asked: ReactPromise<M> = read(...given);
+    const asked = read(...given);
     // Marked as React marks what it has waited for: `use` answers at once from one marked so.
     asked.then(
       (value) => {
