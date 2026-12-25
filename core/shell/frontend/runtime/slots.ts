@@ -73,8 +73,6 @@ export type {
 export { connectionIntegrations, integrationWords } from './slots/integrations.js';
 export type { DrawnTab, LinkTab, PageTab } from './slots/page-tabs.js';
 export { isLinkTab, pageTabs } from './slots/page-tabs.js';
-export type { AccountAction } from './slots/account.js';
-export { accountActions } from './slots/account.js';
 export type { CacheRules } from './slots/api.js';
 export {
   cacheRules,

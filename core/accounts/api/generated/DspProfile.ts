@@ -2,6 +2,8 @@
 
 export type DspProfile = { abbreviation: string, stationCode: string, setupRequired: boolean, supportVisible: boolean,
 /**
- * The platform owner hid the AI Support button from this DSP's members.
+ * Always true, for one release after AI Support: a tab open since before opens no DSP without
+ * it, and after a rollback it hides the button from the DSP's members. Optional to the page, so
+ * a tab open as it goes for good opens one all the same.
  */
-aiSupportHidden: boolean, };
+aiSupportHidden?: boolean, };

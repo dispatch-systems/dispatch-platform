@@ -26,6 +26,11 @@ import { messageOf } from '../../core/shell/frontend/lib/errors.js';
 import { hasFeature } from '../../core/shell/frontend/runtime/features.js';
 import { leavePresence, usePresence } from '../../core/shell/frontend/runtime/presence.js';
 import { heldView, openView, saveRole } from '../../core/shell/frontend/runtime/session.js';
+import {
+  dropAccountUnfinished,
+  keepUnfinishedFor,
+  useUnfinishedSweep,
+} from '../../core/shell/frontend/runtime/unfinished.js';
 import { getSession } from '../../core/shell/frontend/runtime/endpoints.js';
 import { cancelPrefetches } from '../../core/shell/frontend/runtime/prefetch.js';
 import { verified } from '../../core/shell/frontend/runtime/access-recovery.js';
@@ -57,6 +62,7 @@ export function useAppAdmission(
     [platformCode, setPlatformCode] = useState<'loading' | 'failed'>(),
     [sessionError, setSessionError] = useState('');
   const { perform, fail } = useFeedback();
+  useUnfinishedSweep();
   const securityRequired = Boolean(session?.security.required && !session.security.verified);
   const showAuth =
     session === null ||
@@ -108,6 +114,7 @@ export function useAppAdmission(
         } else await installing;
         if (!current()) return;
         credentials(next.csrf);
+        keepUnfinishedFor(next.user.id);
         setView(undefined);
         // Its DSP opens once the session shows, which nothing drawn meanwhile may take for a failure.
         setSwitching(Boolean(parseHash(window.location.hash).dspId));
@@ -380,7 +387,14 @@ export function useAppAdmission(
   }, [session, dspId, fail, securityRequired, showAuth, reopen]);
   async function logout() {
     await leavePresence();
-    await api('/api/auth/logout', {});
+    try {
+      await api('/api/auth/logout', {});
+    } catch (error) {
+      // Refused as the session had already ended, they have signed out all the same.
+      if (error instanceof ApiError && error.status === 401) dropAccountUnfinished();
+      throw error;
+    }
+    dropAccountUnfinished();
     admission.current++;
     sessionRequest.current++;
     cancelPrefetches();

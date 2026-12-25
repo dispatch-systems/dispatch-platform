@@ -146,9 +146,9 @@ fn a_ui_file_shows_the_page_tab_or_settings_section_its_owner_draws_it_on() {
     );
     // Ids outside `routes`, and those of what a route holds, aren't pages.
     owner(
-        "core/support",
-        "accountActions: [{ id: 'ai-support', label: 'AI Support' }],\n\
-             routes: [{ id: 'support', scope: 'platform', tabs: [{ id: 'inbox', scope: 'dsp' }] }]",
+        "core/reports",
+        "widgets: [{ id: 'reports.latest', label: 'Latest reports' }],\n\
+             routes: [{ id: 'reports', scope: 'platform', tabs: [{ id: 'inbox', scope: 'dsp' }] }]",
     );
     // A section loads its module inline, by a function it names, or as `load`, and is written
     // in the list or imported by name; a file it reaches is its own unless a page reaches it.
@@ -265,8 +265,8 @@ fn a_ui_file_shows_the_page_tab_or_settings_section_its_owner_draws_it_on() {
             at("dsps", true, None),
         ),
         (
-            "core/support/frontend/owner/SupportPage.tsx",
-            at("support", true, None),
+            "core/reports/frontend/owner/ReportsPage.tsx",
+            at("reports", true, None),
         ),
         (
             "core/collection/frontend/ConnectionsTab.tsx",
@@ -322,8 +322,8 @@ fn a_ui_file_shows_the_page_tab_or_settings_section_its_owner_draws_it_on() {
         at("paycom", false, Some("meal-breaks"))
     );
     assert_eq!(
-        Page::named("platform:support/inbox"),
-        at("support", true, Some("inbox"))
+        Page::named("platform:reports/inbox"),
+        at("reports", true, Some("inbox"))
     );
     // A page asked for a record, on a tab of it: what it asks may hold a slash.
     let asked = Page::named("conduct/notes?writeup=w/1&driver=W5DHNV");

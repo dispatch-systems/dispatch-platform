@@ -143,13 +143,6 @@ impl Store {
         {
             return Ok(auth(super::browser::identity(self, raw, site)?, None));
         }
-        if raw.starts_with(crate::support::browser::PREFIX) {
-            let (id, scope) = crate::support::browser::identity(self, raw, site)?;
-            let directory = self.directory(scope.as_deref())?;
-            let row = standing(&directory, "id", &id, scope.as_deref())?
-                .ok_or_else(|| Error::new("sign_in_required", 401))?;
-            return Ok(auth(row.user, scope));
-        }
         ensure(
             raw.len() == 43
                 && raw

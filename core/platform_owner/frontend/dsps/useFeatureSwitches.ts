@@ -1,12 +1,7 @@
 import { useMemo } from 'react';
 import type { DspSummary } from '../../../accounts/api/index.js';
 import type { Visibility } from '../../api/index.js';
-import {
-  setDspFeature,
-  setDspVisibility,
-  showDspAiSupport,
-  useDspFeatures,
-} from '../../api/client.js';
+import { setDspFeature, setDspVisibility, useDspFeatures } from '../../api/client.js';
 import type {
   ConnectionEntry,
   FeatureEntry,
@@ -17,10 +12,8 @@ import { useChanges } from '../../../shell/frontend/runtime/changes.js';
 import { useAction } from '../../../shell/frontend/runtime/useAction.js';
 import { switchLabel } from './switches.js';
 
-// AI Support isn't in the catalog: its switch shows or hides the DSP's button alone.
-export const aiSupport = { id: 'ai_support', label: 'AI Support', kind: 'support' } as const;
 /** What the Features tab lists, each with a panel of its own. */
-export type Item = PageEntry | ConnectionEntry | typeof aiSupport;
+export type Item = PageEntry | ConnectionEntry;
 /** Who among the DSP's people sees an optional feature or part, from the most to the fewest. */
 export const sights: readonly (readonly [Visibility, string])[] = [
   ['shown', 'Everyone'],
@@ -84,8 +77,6 @@ export function useFeatureSwitches(dsp: DspSummary, changed: () => void) {
     refresh();
     changed();
   });
-  // AI Support's button, as the DSP's profile says, with what was switched here over it.
-  const support = useChanges(!dsp.profile.aiSupportHidden, dsp.id, changed);
   const switched = (id: string) => shown.enabled.includes(id);
   const stored = (id: string): Visibility => shown.sights[id] ?? 'shown';
   const has = (feature: FeatureEntry) =>
@@ -106,7 +97,6 @@ export function useFeatureSwitches(dsp: DspSummary, changed: () => void) {
     enabled: shown.enabled,
     /** What the DSP has: a part only while its feature is on too. */
     has,
-    isOn: (item: Item) => (item.kind === 'support' ? support.shown : has(item)),
     /** Who sees it: a part no more people than its feature, whatever its own choice. */
     reaches: (feature: FeatureEntry) =>
       feature.kind === 'sub'
@@ -132,15 +122,6 @@ export function useFeatureSwitches(dsp: DspSummary, changed: () => void) {
           saving.run(
             () => setDspVisibility(dsp.id, feature.id, to),
             `${switchLabel(feature)} ${seenBy[to]} ${dsp.name}`,
-          ),
-      ),
-    showSupport: (on: boolean) =>
-      support.change(
-        () => on,
-        () =>
-          saving.run(
-            () => showDspAiSupport(dsp.id, on),
-            `AI Support ${on ? 'shown to' : 'hidden from'} ${dsp.name}`,
           ),
       ),
   };

@@ -13,6 +13,7 @@ import { scheduleIssue } from '../../../shell/frontend/runtime/schedule-issues.j
 import { randomId } from '../../../shell/frontend/lib/random-id.js';
 import { timezoneName } from '../../../shell/frontend/lib/format.js';
 import { Empty, ErrorBox, Popover } from '../../../shell/frontend/ui/index.js';
+import { failureText } from '../failures.js';
 import { CollectionIcon } from './CollectionIcon.js';
 import { RuleEditor } from './RuleEditor.js';
 import { WeekPreview, runDay, until } from './WeekPreview.js';
@@ -274,7 +275,7 @@ function LastRun({ collection, timezone }: { collection: ScheduledCollection; ti
             )}
             {runDay(last.at, timezone)}
             {last.status !== 'succeeded' && last.error && (
-              <small>{errorLabel(last.error) ?? 'Failed'}</small>
+              <small>{failureText(last.error, collection.collectorLabel)}</small>
             )}
           </>
         ) : (

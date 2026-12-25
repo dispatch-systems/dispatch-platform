@@ -63,12 +63,11 @@ export function useConversation(reads: ConversationReads, id: string) {
     void reads.readLatest(id);
   }, [reads, id]);
   const bounded = held.opened?.window;
-  const provisional = held.opened?.provisional;
   const window = useMemo(
     () =>
       bounded
         ? {
-            hasAfter: !provisional && bounded.range.hasAfter,
+            hasAfter: bounded.range.hasAfter,
             busy: older,
             viewport,
             resume,
@@ -76,7 +75,7 @@ export function useConversation(reads: ConversationReads, id: string) {
             readLatest,
           }
         : undefined,
-    [bounded, provisional, older, viewport, resume, readNewer, readLatest],
+    [bounded, older, viewport, resume, readNewer, readLatest],
   );
   const show = useCallback(
     (conversation: Conversation, message?: Message, observed?: WriteVersion) =>

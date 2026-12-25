@@ -85,9 +85,9 @@ struct Claims {
     nonce: String,
 }
 
-/// All browser service identities with no mutation authority, including support leases.
+/// All browser service identities with no mutation authority.
 pub fn read_only(auth: &Auth) -> bool {
-    auth.raw.starts_with(PREFIX) || crate::support::browser::read_only(auth)
+    auth.raw.starts_with(PREFIX)
 }
 /// Whether `auth` is an agent's session, which the request log marks.
 pub fn agent(auth: &Auth) -> bool {

@@ -114,6 +114,20 @@ export function responseError(
   );
 }
 /**
+ * `fetch`, with a request that never got an answer worded for the person; one aborted or timed
+ * out passes on as it is. Its status is a server's that can't answer, as a read, a poll or a
+ * press that is made again after one is made again after this too.
+ */
+export async function reach(url: string, init: RequestInit) {
+  try {
+    return await fetch(url, init);
+  } catch (error) {
+    if (error instanceof TypeError)
+      throw new ApiError('no_connection', 'No connection. Please try again.', 503);
+    throw error;
+  }
+}
+/**
  * `api`, with the failures `errors` names worded as it words them: for an owner whose error codes
  * only its own screens raise, so their wording loads with those screens rather than with the
  * manifest every page loads.
@@ -172,7 +186,7 @@ async function request<T>(
   if (body !== undefined && url !== '/api/session/dsp') forgetFirstAnswers();
   const finish = body === undefined ? undefined : beginBrowserWrite();
   try {
-    const response = await fetch(url, {
+    const response = await reach(url, {
       method,
       credentials: 'same-origin',
       priority,

@@ -98,17 +98,20 @@ export function FaceButton({
   );
 }
 
-/** Under a message: when it was written, while `time` shows, and how it went (`children`). */
+/** Under a message: when it was written, while `time` shows, and how it went (`children`); with
+ * neither, nothing, or an empty line to keep its `room`. */
 export function MessageMeta({
   identity,
   time,
+  room,
   children,
 }: {
   identity?: string;
   time?: ReactNode;
+  room?: boolean;
   children?: ReactNode;
 }) {
-  if (!time && !children) return null;
+  if (!time && !children && !room) return null;
   return (
     <div className="meta" data-message-id={identity} data-message-part="meta">
       {time && (

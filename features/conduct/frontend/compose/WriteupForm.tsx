@@ -4,6 +4,10 @@ import { ChevronLeft, Printer } from 'lucide-react';
 import { DateField, ErrorBox } from '../../../../core/shell/frontend/ui/index.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
 import { useUnsavedEdits } from '../../../../core/shell/frontend/runtime/useUnsavedEdits.js';
+import {
+  dropUnfinished,
+  keepUnfinished,
+} from '../../../../core/shell/frontend/runtime/unfinished.js';
 import type { ConductOverview, ConductSaved, ConductWriteup } from '../../api/index.js';
 import { addWriteup, changeWriteup, useConductContext } from '../../api/client.js';
 import { NoticePaper } from '../notice/NoticePaper.js';
@@ -20,6 +24,7 @@ import {
   saysCoached,
   withCoached,
 } from './draft.js';
+import { keptText, readKept, type Writing } from './kept.js';
 
 /** The earliest a writeup may be dated: the start of the year before last. */
 const earliest = (today: string) => `${Number(today.slice(0, 4)) - 2}-01-01`;
@@ -33,6 +38,7 @@ export function WriteupForm({
   overview,
   initial,
   editing,
+  keptAs,
   supervisorName,
   cancel,
   saved,
@@ -40,15 +46,24 @@ export function WriteupForm({
   overview: ConductOverview;
   initial: Draft;
   editing?: ConductWriteup;
+  /** Where the tab keeps a new one until it's saved or discarded. */
+  keptAs?: string;
   supervisorName: string;
   cancel: () => void;
   /** Called with what a save answered, once its notice has printed when it was to print. */
   saved: (saved: ConductSaved, print?: boolean) => void;
 }) {
   const [start] = useState(initial);
-  const [state, setState] = useState({ draft: start, before: filledOf(start) });
+  const [state, setState] = useState<Writing>(
+    () =>
+      (keptAs && readKept(keptAs, start)) || {
+        draft: start,
+        before: filledOf(start),
+        filling: '',
+      },
+  );
   const [revision] = useState(editing?.revision);
-  const { draft } = state;
+  const { draft, filling } = state;
   const [problem, setProblem] = useState('');
   const [showing, setShowing] = useState<'write' | 'preview'>('write');
   const fields = useRef<HTMLFieldSetElement>(null);
@@ -63,11 +78,8 @@ export function WriteupForm({
   const baselineReady = useRef(false);
   const suggestion = filled(category, context.data);
   const suggestionKey = JSON.stringify(suggestion);
-  const previousSuggestion = useRef('');
   useEffect(() => {
-    if (!suggestion || (editing && !baseline.data) || previousSuggestion.current === suggestionKey)
-      return;
-    previousSuggestion.current = suggestionKey;
+    if (!suggestion || (editing && !baseline.data) || filling === suggestionKey) return;
     const initializing = editing && !baselineReady.current;
     const base = initializing
       ? filled(
@@ -84,10 +96,20 @@ export function WriteupForm({
         current.draft.category === start.category &&
         current.draft.writtenOn === start.writtenOn
       )
-        return { ...current, before };
-      return refill(current.draft, before, suggestion);
+        return { ...current, before, filling: suggestionKey };
+      return { ...refill(current.draft, before, suggestion), filling: suggestionKey };
     });
-  }, [suggestion, suggestionKey, editing, start, baseline.data, overview.categories]);
+  }, [suggestion, suggestionKey, filling, editing, start, baseline.data, overview.categories]);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(start);
+  const text = keptText(state, start);
+  const drop = () => {
+    if (keptAs) dropUnfinished(keptAs);
+  };
+  useEffect(() => {
+    if (!keptAs) return;
+    if (dirty) keepUnfinished(keptAs, text);
+    else dropUnfinished(keptAs);
+  }, [keptAs, dirty, text]);
   const edit = (next: Partial<Draft>) => {
     setProblem('');
     setState((current) => ({ ...current, draft: { ...current.draft, ...next } }));
@@ -96,9 +118,10 @@ export function WriteupForm({
   // follows the category.
   const coach = (include: boolean) => {
     setProblem('');
-    setState(({ draft, before }) => {
+    setState(({ draft, before, ...rest }) => {
       const prior = withCoached(draft.prior, include);
       return {
+        ...rest,
         draft: { ...draft, prior },
         before: draft.prior === before.prior ? { ...before, prior } : before,
       };
@@ -112,6 +135,7 @@ export function WriteupForm({
       const result = editing
         ? await changeWriteup(editing.id, inputOf(draft, revision))
         : await addWriteup(inputOf(draft));
+      drop();
       saved(result, andPrint);
     },
     { inline: true },
@@ -147,7 +171,8 @@ export function WriteupForm({
     sentence: 'This writeup has unsaved changes.',
     asksOnce: true,
     busy: save.busy,
-    dirty: JSON.stringify(draft) !== JSON.stringify(start),
+    dirty,
+    discard: drop,
     saveable: !save.busy && !missing(draft) && Boolean(context.data),
     // Saved, it opens the writeup, so leaving goes no further.
     save: async () => {

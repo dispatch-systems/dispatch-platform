@@ -27,6 +27,7 @@ async fn resume_is_bound_to_job_roster_period_revision_and_fixed_expiry() -> Res
         .await?;
     let resumed = prepare().await?;
     assert_eq!(resumed.token, initial.token);
+    assert_eq!(resumed.since, initial.since);
     assert_eq!(resumed.pages["AA01"], records);
     assert!(
         checkpoint

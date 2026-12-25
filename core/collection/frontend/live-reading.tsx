@@ -1,7 +1,7 @@
 import { CircleCheck, CircleX } from 'lucide-react';
-import { errorLabel } from '../../shell/frontend/runtime/api.js';
 import { useLiveReading } from '../api/client.js';
 import { runDay, until } from './collectors/WeekPreview.js';
+import { failureText } from './failures.js';
 import './live-reading.css';
 
 // How a live reader reads for the DSP, worded as the Collectors page words a collection's runs,
@@ -11,9 +11,8 @@ import './live-reading.css';
 const POLL_MS = 60_000;
 
 /**
- * The reader's last read, kept or failed, its next, and its last error, worded where the platform
- * words its code; nothing while it reads nothing for the DSP. `revision` is its section's: a save
- * of the section reads it again.
+ * The reader's last read, kept or failed, its next, and its last error; nothing while it reads
+ * nothing for the DSP. `revision` is its section's: a save of the section reads it again.
  */
 export function LiveReading({
   reader,
@@ -57,7 +56,7 @@ export function LiveReading({
         <dl className="live-reading-error">
           <dt>Last error</dt>
           <dd>
-            {errorLabel(lastError.code) ?? lastError.code}
+            {failureText(lastError.code)}
             <small>{runDay(lastError.at, timezone)}</small>
           </dd>
         </dl>

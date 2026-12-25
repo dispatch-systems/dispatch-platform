@@ -103,14 +103,13 @@ impl Grant for Session {
     }
     fn authorize(self, db: &Store, input: &Input) -> Result<Auth> {
         Public.authorize(db, input)?;
-        let support = input.support_read_token(db.config.development);
         let raw = if let Some(raw) = input.observation_token(&db.config)? {
             crate::accounts::browser::at_origin(&db.config, input)?;
             raw
         } else if let Some(raw) = input.agent_token(&db.config)? {
             crate::accounts::browser::at_origin(&db.config, input)?;
             raw
-        } else if support.is_empty() {
+        } else {
             let session = input.session_token(db.config.development);
             ensure(
                 !session.starts_with(crate::accounts::browser::PREFIX)
@@ -119,13 +118,6 @@ impl Grant for Session {
                 401,
             )?;
             session
-        } else {
-            ensure(
-                support.starts_with(crate::support::browser::PREFIX),
-                "sign_in_required",
-                401,
-            )?;
-            support
         };
         let auth = db.authenticate(raw, &input.site)?;
         // An agent's session changes nothing of the account's own security, as signing its
@@ -141,11 +133,7 @@ impl Grant for Session {
             ensure(
                 input.method == Method::GET
                     || (input.method == Method::POST && input.path == "/api/session/dsp"),
-                if auth.raw.starts_with(crate::accounts::browser::PREFIX) {
-                    "observation_read_only"
-                } else {
-                    "support_read_only"
-                },
+                "observation_read_only",
                 403,
             )?;
         }
@@ -708,7 +696,7 @@ impl Route {
             Some(owner) => self.admit_owner(owner, &state, request).await?,
             None => request,
         };
-        self.refuse_read_only(&state, &request)?;
+        self.refuse_read_only(&request)?;
         self.dispatch(state, request).await
     }
     /// The request to a custom feature's route, marked with the `owner` it belongs to, once
@@ -758,34 +746,20 @@ impl Route {
             .await?;
         Ok(Request::from_parts(parts, body))
     }
-    /// Refuses all but reads from a browser sending a support or observation credential, valid
-    /// or not: even public routes and GET routes registered as writes cannot mutate with one.
+    /// Refuses all but reads from a browser sending an observation credential, valid or not:
+    /// even public routes and GET routes registered as writes cannot mutate with one.
     /// The POSTs it may make open a signed view, which skips its visit audit, and exchange an
     /// observation token. `Session` holds the session itself to reading, once it is known.
-    fn refuse_read_only(&self, state: &State, request: &Request) -> Result<()> {
-        let support = input::cookies(
-            request.headers(),
-            "dispatch_support_read",
-            state.config.development,
-        )
-        .next()
-        .is_some();
-        let observation = crate::accounts::browser::restricted_request(request.headers());
-        if support || observation {
+    fn refuse_read_only(&self, request: &Request) -> Result<()> {
+        if crate::accounts::browser::restricted_request(request.headers()) {
             let view = self.path == "/api/session/dsp" && request.method() == Method::POST;
-            let exchange = observation
-                && !support
-                && self.path == crate::accounts::browser::EXCHANGE
-                && request.method() == Method::POST;
+            let exchange =
+                self.path == crate::accounts::browser::EXCHANGE && request.method() == Method::POST;
             ensure(
                 view || exchange
                     || (request.method() == Method::GET
                         && matches!(self.work, Work::Read | Work::Memory)),
-                if observation {
-                    "observation_read_only"
-                } else {
-                    "support_read_only"
-                },
+                "observation_read_only",
                 403,
             )?;
         }

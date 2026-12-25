@@ -148,7 +148,7 @@
   padding-top: 16px;
   border-top: 1px solid var(--border);
 }
-.settings-section-actions .error {
+.settings-section-actions .error-box {
   flex: 1;
   margin: 0;
 }

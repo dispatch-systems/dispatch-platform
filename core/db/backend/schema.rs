@@ -60,6 +60,7 @@ pub const TABLES: Tables = &[
             "outbox",
             "invitation_routes",
             "account_links",
+            // AI Support's, kept for a rollback alone (`ops/rollback-storage.md`).
             "support_tickets",
             "support_messages",
             "support_attachments",
@@ -195,9 +196,7 @@ const PLATFORM: &[Migration] = &[
     Migration {
         id: 23,
         name: "ai_support",
-        apply: Sql(include_str!(
-            "../../support/migrations/platform/0023_ai_support.sql"
-        )),
+        apply: Sql(include_str!("../migrations/platform/0023_ai_support.sql")),
     },
     Migration {
         id: 24,

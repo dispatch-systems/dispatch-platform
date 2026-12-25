@@ -51,12 +51,6 @@ impl Manager {
             closing: Mutex::default(),
         }
     }
-    pub(crate) fn with_verified_runtime(runtime: browseros::Runtime, capacity: usize) -> Self {
-        Self {
-            runtime: Mutex::new(Some(Arc::new(runtime))),
-            ..Self::new(capacity)
-        }
-    }
     fn runtime(
         &self,
         config: &crate::foundation::config::Config,

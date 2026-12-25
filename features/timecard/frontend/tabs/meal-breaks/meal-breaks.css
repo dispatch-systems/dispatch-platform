@@ -7,7 +7,7 @@
 .meal-heading {
   border-bottom: 1px solid var(--border);
 }
-.meal-page > .error,
+.meal-page > .error-box,
 .meal-load-notice {
   margin: 12px 0;
 }

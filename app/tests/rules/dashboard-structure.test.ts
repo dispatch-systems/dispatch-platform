@@ -144,6 +144,8 @@ test('lib depends on nothing else in the frontend', () => {
 const entries = [
   // The account's Settings sections, which the platform owner's Settings page shows too.
   'core/accounts/frontend/settings/sections.ts',
+  // What a collection or a sign-in ended with, in words, for a page that shows its runs.
+  'core/collection/frontend/failures.ts',
   // The wait on collection updates, for a page that follows its collections live.
   'core/collection/frontend/live-collection.ts',
   // How a live reader reads, which Settings shows with the section that sets when it reads.

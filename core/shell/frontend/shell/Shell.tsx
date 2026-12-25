@@ -7,7 +7,7 @@ import { AppMenu, MenuButton } from '../ui/MenuButton.js';
 import { SidebarHead } from '../ui/SidebarHead.js';
 import { usePreference } from '../runtime/preferences.js';
 import { keepToEnd, useBarCovered, useFillRequested } from '../runtime/fills.js';
-import { accountActions, arranged, keptItems, unarranged, type Sidebar } from '../runtime/slots.js';
+import { arranged, keptItems, unarranged, type Sidebar } from '../runtime/slots.js';
 import { AccountMenu } from './AccountMenu.js';
 import { DrawnSidebar, NavList, type NavItem } from './NavList.js';
 import { SidebarPanels } from './SidebarPanels.js';
@@ -60,9 +60,6 @@ export function Shell({
   sidebar?: Sidebar;
   children: ReactNode;
 }) {
-  const [accountAction, setAccountAction] = useState<string>();
-  const actions = session.readOnly ? [] : accountActions({ session, view });
-  const openedAction = actions.find((action) => action.id === accountAction);
   const filled = useFillRequested() || fills;
   const covered = useBarCovered();
   // The DSP a platform owner is viewing, with the banner over it and its controls in the drawer.
@@ -225,11 +222,6 @@ export function Shell({
         <AccountMenu
           session={session}
           view={view}
-          actions={actions}
-          openAction={(id) => {
-            close();
-            setAccountAction(id);
-          }}
           loadEdit={loadEdit}
           editSidebar={
             edits
@@ -286,11 +278,6 @@ export function Shell({
           </main>
         </div>
       </AppMenu.Provider>
-      {openedAction && (
-        <Suspense fallback={null}>
-          {openedAction.render({ session, view, onClose: () => setAccountAction(undefined) })}
-        </Suspense>
-      )}
     </div>
   );
 }

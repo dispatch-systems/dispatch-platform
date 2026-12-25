@@ -714,7 +714,7 @@ test('shared date and sync controls survive tabs, navigation, reload and collect
     'Paycom synced',
   );
   await expect(page.getByRole('status', { name: 'Flex sync', exact: true })).toHaveText(
-    'Flex failed',
+    'Flex failed· Sep 16, 1:00 AM',
   );
   const before = mealReads;
   await sync.click();

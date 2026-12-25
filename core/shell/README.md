@@ -34,7 +34,8 @@ its own code imports and loads with it, so each looks and fits its size as the o
   under its header: its icon, its label (`short` in one column) and the `day` it shows. With no
   `href`, it opens nothing.
 - `WidgetNote`: what it says in place of what it shows, as why it can't or that nothing is in yet.
-- `WidgetCount`, a count over what it counts, and `WidgetZero`, a day with none, as good news.
+- `WidgetCount`, a count over what it counts, and `WidgetZero`, a day with none, as good news:
+  a check beside its 0, which it goes without `early`, while there may still be some.
 - `WidgetList` of `WidgetRow`s: as many rows as fit, each whole, each with its title, a badge,
   a line under it, initials, a tone at its edge, and at its end a `WidgetValue`, `WidgetPill` or
   `WidgetBar`.

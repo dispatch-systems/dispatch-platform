@@ -1,4 +1,4 @@
-.error,
+.error-box,
 .notice {
   display: block;
   border: 1px solid var(--border);
@@ -8,7 +8,7 @@
   font-size: 14px;
   color: var(--muted-foreground);
 }
-.error {
+.error-box {
   border-color: color-mix(in srgb, var(--destructive) 30%, var(--border));
   color: var(--destructive);
 }

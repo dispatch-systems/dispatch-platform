@@ -487,7 +487,7 @@
   padding: 12px 24px;
   border-top: 1px solid var(--border);
 }
-.collectors-actions .error {
+.collectors-actions .error-box {
   flex: 1;
   margin: 0;
 }

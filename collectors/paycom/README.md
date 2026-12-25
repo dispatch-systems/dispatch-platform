@@ -11,6 +11,9 @@ why (`fallback`). `collections/timecards/extract.rs` reads the answer and `scrip
 the rendered page, by the same rules, and they change together; prove them against real Paycom
 with the `http_extraction_parity` probe.
 
+However it reads, a collection is as of when it began to: a punch made since may be missing. One
+that goes on after a crash is as of when it first began, as it keeps the pages read by then.
+
 A DSP may connect through Paycom's own REST API instead (`connection/rest/`), with the SID and Token
 Paycom issues, in place of signing in: no browser runs, and nothing waits for a member's
 verification. Paycom answers only the addresses the client allowed, at the one of its three data

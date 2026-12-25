@@ -62,7 +62,7 @@ impl EmployeeTimecardPeriod {
 }
 
 /// The pay period `date` falls in, counted in fortnights from `anchor`, the first day of one.
-pub(crate) fn period_of(anchor: Date, date: Date) -> EmployeeTimecardPeriod {
+pub fn period_of(anchor: Date, date: Date) -> EmployeeTimecardPeriod {
     let start = anchor
         + (i64::from((date - anchor).get_days()).div_euclid(PERIOD_DAYS) * PERIOD_DAYS).days();
     EmployeeTimecardPeriod {

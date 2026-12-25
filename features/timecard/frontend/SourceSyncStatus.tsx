@@ -69,7 +69,7 @@ export function SourceSyncStatus({
           {target && ` · ${target}`}
         </Badge>
       )}
-      {collectedAt && message === 'Sync complete' && (
+      {collectedAt && (
         <span className="paycom-sync-timestamp">
           ·{' '}
           <time
