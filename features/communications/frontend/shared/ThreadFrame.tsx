@@ -254,7 +254,7 @@ export function ThreadFrame({
     explicitLatest.current = true;
     attempted.current = '';
     state.current.window?.readLatest();
-    // At once, or as its latest is read while later ones are left to read.
+    // At once, or as its last show in place of what was further up.
     restore();
   }, [latest, restore]);
   useLayoutEffect(() => {

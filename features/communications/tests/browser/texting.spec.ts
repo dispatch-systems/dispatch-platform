@@ -947,7 +947,41 @@ test('bounded text windows keep the visible part anchored and defer eviction unt
     thread.locator('[data-message-id="bounded-399"][data-message-part="text"]'),
   ).toHaveCount(1);
   await expect(bubbles).toHaveCount(150);
-  await expect(pane.getByLabel('Message', { exact: true })).toHaveValue('Draft survives paging');
+  const box = pane.getByLabel('Message', { exact: true });
+  await expect(box).toHaveValue('Draft survives paging');
+
+  // Sent from further up, it shows at once under the conversation's last, before those are read.
+  const latest = eventGate();
+  await page.route('**/conversations/*/window?*', async (route) => {
+    if (!new URL(route.request().url()).searchParams.has('anchor')) await latest.promise;
+    await route.fallback();
+  });
+  const refused = eventGate();
+  await page.route(
+    '**/api/dsp/communications/conversations/*/messages',
+    async (route) => {
+      await refused.promise;
+      await route.fulfill({ status: 500, json: { error: 'internal', message: 'Try again.' } });
+    },
+    { times: 1 },
+  );
+  await thread.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  await expect(bubbles.first()).toHaveAttribute('data-message-id', 'bounded-200');
+  await pane.getByRole('button', { name: 'Send', exact: true }).click();
+  const sending = pane.getByText('Sending', { exact: true });
+  await expect(sending).toBeInViewport();
+  await expect(
+    thread.locator('[data-message-id="bounded-399"][data-message-part="text"]'),
+  ).toBeInViewport();
+  await expect(bubbles).toHaveCount(51);
+  latest.release();
+  await expect(bubbles).toHaveCount(151);
+  await expect(sending).toBeInViewport();
+  refused.release();
+  await expect(box).toHaveValue('Draft survives paging');
+  await expect(bubbles).toHaveCount(150);
 });
 
 function eventGate() {
@@ -1563,5 +1597,7 @@ test('a large photo goes by text as a JPEG the size its phone sends, uploaded in
   }, bytes.toString('base64'));
   expect(side).toEqual([1920, 1280]);
   await conversation.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(conversation.getByRole('button', { name: 'dock.jpg', exact: true })).toBeEnabled();
+  const dock = conversation.getByRole('button', { name: 'dock.jpg', exact: true });
+  await expect(dock).toBeEnabled();
+  await expect(dock).toBeVisible();
 });

@@ -397,13 +397,15 @@ export class ConversationReads {
   private async read(id: string, priority?: 'low', move?: Move) {
     if (this.disposed) return;
     const entry = this.touch(id);
-    const before = entry.held.opened;
     const view = entry.viewport?.();
     if (view?.blocked) {
       entry.asked = -1;
       if (move) entry.pendingMove = move;
       return;
     }
+    // Its last show at once, whatever was further up.
+    if (move === 'latest' && entry.held.opened?.window?.range.hasAfter) this.seed(id, entry);
+    const before = entry.held.opened;
     if (move && move !== 'latest' && (!before?.window || before.provisional)) return;
     if (move === 'older' && !before?.window?.range.hasBefore) return;
     if (move === 'newer' && !before?.window?.range.hasAfter) return;
@@ -414,6 +416,8 @@ export class ConversationReads {
       rows.find((row) => row.id === view?.anchor) ?? (move === 'newer' ? rows.at(-1) : rows[0]);
     const following =
       move === 'latest' || (!move && (!before || before.provisional || (view?.latest ?? true)));
+    // What Try again is for: a read of its latest is also the one of them that failed.
+    const goal = move ?? (following && entry.failed === 'latest' ? 'latest' : undefined);
     const index = anchor ? rows.findIndex((row) => row.id === anchor.id) : 0;
     const visible = rows.filter((row) => view?.visible.includes(row.id));
     const lastVisible = visible.at(-1);
@@ -444,7 +448,7 @@ export class ConversationReads {
     this.hold(id, {
       ...entry.held,
       older: Boolean(move),
-      olderFailed: move ? false : entry.held.olderFailed,
+      olderFailed: goal ? false : entry.held.olderFailed,
     });
     const owns = () =>
       this.entries.get(id) === entry && entry.current === owner && !controller.signal.aborted;
@@ -517,7 +521,7 @@ export class ConversationReads {
           ...entry.held,
           older: Boolean(move),
           error: '',
-          olderFailed: move ? false : entry.held.olderFailed,
+          olderFailed: goal ? false : entry.held.olderFailed,
           opened: {
             ...opened,
             messages: withSends(
@@ -582,15 +586,15 @@ export class ConversationReads {
           },
         });
       }
-      if (move) entry.failed = undefined;
+      if (goal) entry.failed = undefined;
       succeeded = true;
     } catch (cause) {
       if (!owns()) return;
       entry.asked = -1;
-      entry.failed = move;
+      entry.failed = goal;
       if (cause instanceof ApiError && cause.code === 'communications_conversation_not_found')
         this.hold(id, { ...nothing, gone: true });
-      else this.hold(id, { ...entry.held, error: messageOf(cause), olderFailed: Boolean(move) });
+      else this.hold(id, { ...entry.held, error: messageOf(cause), olderFailed: Boolean(goal) });
     } finally {
       entry.requests.delete(controller);
       if (owns()) {
@@ -640,31 +644,7 @@ export class ConversationReads {
     const opened = entry?.held.opened;
     if (!entry || !opened || this.watchers.has(id)) return;
     if (opened.window) {
-      if (!opened.window.range.hasAfter && !opened.provisional) return;
-      const window = opened.window;
-      // The recent seed is explicitly provisional: its old range is never used for navigation.
-      const seed = {
-        ...window,
-        messages: window.latest,
-        context: window.latestContext,
-        workdays: window.latestWorkdays,
-        origins: window.origins && {
-          ...window.origins,
-          selected: window.origins.latest,
-        },
-      };
-      entry.asked = -1;
-      this.hold(id, {
-        ...entry.held,
-        opened: {
-          ...opened,
-          window: seed,
-          provisional: true,
-          messages: seed.messages,
-          more: false,
-          workdays: seed.workdays,
-        },
-      });
+      if (opened.window.range.hasAfter || opened.provisional) this.seed(id, entry);
       return;
     }
     if (opened.messages.length <= CLOSED_MESSAGES) return;
@@ -685,6 +665,35 @@ export class ConversationReads {
         messages,
         more: opened.more || messages.length < opened.messages.length,
         workdays: opened.workdays.filter((day) => days.has(day.day)),
+      },
+    });
+  }
+  /** Leaves the conversation its last messages alone, as its window told them, until its latest is
+   * read: explicitly provisional, what's before them is never navigated to. */
+  private seed(id: string, entry: Entry) {
+    const opened = entry.held.opened!;
+    const window = opened.window!;
+    const seed = {
+      ...window,
+      messages: window.latest,
+      context: window.latestContext,
+      workdays: window.latestWorkdays,
+      origins: window.origins && {
+        ...window.origins,
+        selected: window.origins.latest,
+      },
+      range: { ...window.range, hasAfter: false },
+    };
+    entry.asked = -1;
+    this.hold(id, {
+      ...entry.held,
+      opened: {
+        ...opened,
+        window: seed,
+        provisional: true,
+        messages: seed.messages,
+        more: false,
+        workdays: seed.workdays,
       },
     });
   }

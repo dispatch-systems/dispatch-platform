@@ -5,8 +5,10 @@ import type {
   ConversationMessages,
   ConversationWindow,
   Message,
+  Sender,
 } from '../../api/index.js';
 import { dispatchTexting } from '../../api/client.js';
+import { begun, goingMessage, withGoing } from '../../frontend/conversations/going.js';
 import {
   ConversationReads,
   type ConversationViewport,
@@ -573,7 +575,49 @@ test('ready active windows replace in both directions, retain independent latest
   assert.equal(visited.size, 400);
   // Retrying a sparse old row while reading a later window owns a receipt, never the range.
   const old = { ...all[10]!, direction: 'out' as const, status: 'waiting' as const };
+  // Its latest asked for from further up, its last fifty show at once, until it's read: but not
+  // while the rows shown are in use.
+  const start = opened;
+  viewport = { ...viewport, blocked: true };
   await reads.readLatest('tc_a');
+  assert.equal(reads.held('tc_a').opened, start);
+  viewport = { ...viewport, blocked: false };
+  failing = true;
+  const reading = reads.readLatest('tc_a');
+  const last = reads.held('tc_a').opened!;
+  assert.deepEqual(
+    last.messages.map((row) => row.id),
+    all.slice(-50).map((row) => row.id),
+  );
+  assert.equal(last.window!.range.hasAfter, false);
+  await reading;
+  assert.equal(reads.held('tc_a').olderFailed, true);
+  // Once read, for whatever reason, there's nothing to try again.
+  failing = false;
+  reads.change({ at: 1, ids: ['tc_a'] });
+  await new Promise((settled) => setImmediate(settled));
+  opened = observe();
+  assert.equal(opened.messages.at(-1)!.id, 'm399');
+  assert.equal(reads.held('tc_a').olderFailed, false);
+  // What was sent from further up is none of the member's own that only now show.
+  const sender: Sender = {
+    userId: 'user_sam',
+    phoneId: null,
+    automationId: null,
+    name: 'Sam Lee',
+    code: null,
+    photo: null,
+  };
+  const own: Message = { ...all[300]!, direction: 'out', sender };
+  const sent = begun(
+    goingMessage({ text: own.text, photos: [] }, { sender, number: own.number }),
+    start,
+  );
+  const shown = opened.messages.map((row) => (row.id === own.id ? own : row));
+  assert.equal(
+    withGoing(shown, [sent], { latest: true, askedAt: 0 }).messages.at(-1),
+    sent.message,
+  );
   const latestAt = asked.length;
   await reads.readLatest('tc_a');
   assert.equal(asked.length, latestAt, 'its latest, held already, is not read again');
