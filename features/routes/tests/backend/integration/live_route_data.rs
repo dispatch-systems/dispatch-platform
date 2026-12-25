@@ -15,7 +15,7 @@ use dispatch_cortex::{
 use dispatch_routes::{LiveKept, RoutesStore, clear_live, collect_live_day};
 use dispatch_routes_contract::{DayPhones, DriverPhone};
 use jiff::ToSpan;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -139,75 +139,35 @@ impl Day {
     }
 }
 
-/// The tables both route data keep, as Routes declares them.
-fn shared_tables() -> Vec<&'static str> {
-    let tables = |storage: &str| {
-        let mut tables = dispatch_routes::FEATURE.tables.iter();
-        tables.find(|(of, _)| *of == storage).unwrap().1
-    };
-    let live = tables("routelive");
-    tables("routedata")
-        .iter()
-        .copied()
-        .filter(|table| live.contains(table))
-        .collect()
+/// Live route data's tables, as Routes declares them.
+fn live_tables() -> &'static [&'static str] {
+    let mut tables = dispatch_routes::FEATURE.tables.iter();
+    tables.find(|(of, _)| *of == "routelive").unwrap().1
 }
-/// A table's rows as its readers read them, without the ids each publication is given: the
-/// active publication's, or every row of one the days share; responses inflated.
-fn rows(db: &Db, table: &str) -> Vec<Map<String, Value>> {
-    let columns = db
-        .all(
-            &format!("SELECT name FROM pragma_table_info('{table}')"),
-            [],
-        )
-        .unwrap();
-    let has = |column: &str| columns.iter().any(|c| s(c, "name") == column);
-    let sql = if table == "route_publications" {
-        "SELECT * FROM route_publications WHERE active=1 ORDER BY day".to_owned()
-    } else if has("publication_id") {
-        format!(
-            "SELECT t.* FROM {table} t JOIN route_publications p ON p.id=t.publication_id \
-             AND p.active=1 ORDER BY 2,3,4"
-        )
-    } else {
-        format!("SELECT * FROM {table} ORDER BY 1,2,3")
-    };
-    let mut rows = Vec::new();
-    for row in db.all(&sql, []).unwrap() {
-        let Value::Object(mut row) = row else {
-            unreachable!("a row is an object")
+/// The rows `live` holds, by table, without the IDs its read is given: that read's, and every
+/// address and driver.
+fn held(live: &Db) -> BTreeMap<&'static str, Vec<Value>> {
+    let rows = |table: &str| {
+        let sql = match table {
+            "route_publications" => format!("SELECT * FROM {table} WHERE active=1"),
+            "addresses" | "drivers" => format!("SELECT * FROM {table}"),
+            _ => format!(
+                "SELECT t.* FROM {table} t JOIN route_publications p \
+                 ON p.id=t.publication_id AND p.active=1"
+            ),
         };
-        row.remove("publication_id");
-        if table == "route_publications" {
-            row.remove("id");
-            // Only historical route data's is a job's, and stores a day without some task rows,
-            // marked so.
-            row.remove("job_id");
-            row.remove("tasks_pruned");
+        let mut rows = live.all(&sql, []).unwrap();
+        for row in &mut rows {
+            for id in ["id", "job_id", "publication_id"] {
+                row.as_object_mut().unwrap().remove(id);
+            }
         }
-        if table == "route_raw" {
-            let body: Vec<u8> =
-                db.0.query_row(
-                    "SELECT r.body FROM route_raw r JOIN route_publications p \
-                     ON p.id=r.publication_id AND p.active=1 WHERE r.name=?",
-                    [s(&Value::Object(row.clone()), "name")],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            row.insert(
-                "body".into(),
-                json!(String::from_utf8(dispatch_routes::gunzip(&body).unwrap()).unwrap()),
-            );
-        }
-        rows.push(row);
-    }
-    rows
-}
-/// The rows route data's day holds, by table.
-fn held(db: &Db) -> BTreeMap<&'static str, Vec<Map<String, Value>>> {
-    shared_tables()
-        .into_iter()
-        .map(|table| (table, rows(db, table)))
+        rows.sort_by_cached_key(Value::to_string);
+        rows
+    };
+    live_tables()
+        .iter()
+        .map(|table| (*table, rows(table)))
         .collect()
 }
 /// Runs the DSP's next queued collection as its executor does, bringing it `read`.
@@ -420,11 +380,12 @@ async fn a_live_day_kept_in_place_holds_what_its_last_read_alone_gives() {
     }
     assert_eq!(held(&live), held(&alone), "both drivers listed again");
 
-    // Read again unchanged, nothing is written: each driver's latest phone of the day.
+    // Read again unchanged, nothing is written.
     let before = held(&live);
     let again = keep_live(&state, &dsp, day.lists(4)).await.unwrap();
     assert_eq!((again.listed, again.changed), (2, 0));
     assert_eq!(held(&live)["itineraries"], before["itineraries"]);
+    // Each driver's latest phone is the one its last read shows.
     let phones = DayPhones::Read(vec![latest("driver-1", P3), latest("driver-2", P2)]);
     assert_eq!(live_phones(&db, &dsp), phones);
 }
@@ -593,7 +554,7 @@ async fn clearing_empties_live_route_data_and_gives_its_space_back() {
     let full = pages(&db);
     clear_live(&state, &dsp).await.unwrap();
     let live = db.routes_live_db(&dsp).unwrap();
-    for table in shared_tables() {
+    for table in live_tables() {
         let held = live
             .count(&format!("SELECT count(*) FROM {table}"), [])
             .unwrap();
