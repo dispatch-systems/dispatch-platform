@@ -20,13 +20,14 @@ import { lastAnswered, readsNext, shownWorkspace, withConversation, withGroup } 
 export function useInbox(
   reads: LineReads,
   chosen: string | undefined,
-  ofWorkspace: (inbox: Communications) => boolean,
+  ofWorkspace: (inbox: Communications, caughtUp: boolean) => boolean,
 ) {
   const { texting } = useLine();
   const inbox = useSyncExternalStore(reads.watch, () => reads.inbox);
   const changed = useSyncExternalStore(reads.watch, () => reads.changed);
   const caughtUp = useSyncExternalStore(reads.watch, () => reads.caughtUp);
-  const team = inbox && ofWorkspace(inbox) ? shownWorkspace(chosen, inbox.workspaces) : undefined;
+  const team =
+    inbox && ofWorkspace(inbox, caughtUp) ? shownWorkspace(chosen, inbox.workspaces) : undefined;
   const [error, setError] = useState('');
   const [generation, setGeneration] = useState(0);
   /** Reads the list afresh, as when Slack was connected or updated. */

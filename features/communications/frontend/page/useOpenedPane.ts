@@ -178,15 +178,17 @@ export function useOpenedPane({
     if (elsewhere && (current || currentGroup || drafting)) closed();
   };
   // What opens shows its section, once as it opens, as by a link, unless the one shown lists it
-  // too, as Recents does: a group Slack's, a conversation its own. What was open last is forgotten
-  // once nothing is, so it shows its section again.
+  // too, as Recents does: a group Slack's, a conversation its own, once the DSP has it, as it may
+  // only as the list is read. What was open last is forgotten once nothing is, so it shows its
+  // section again.
   const placed = useRef<string>(undefined);
   const shown = currentGroup ?? current;
   const shownIn = currentGroup ? groupsSection : current && sectionOf(current);
   useEffect(() => {
     if (placed.current === shown?.id) return;
-    placed.current = shown?.id;
-    if (shownIn && !lists(section, shownIn) && sections.includes(shownIn)) chooseSection(shownIn);
+    const offered = !shownIn || sections.includes(shownIn);
+    placed.current = offered ? shown?.id : undefined;
+    if (offered && shownIn && !lists(section, shownIn)) chooseSection(shownIn);
   }, [shown, shownIn, section, sections, chooseSection]);
   const startGroup = () => {
     if (!groups) return;

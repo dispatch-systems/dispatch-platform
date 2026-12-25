@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createElement } from 'react';
+import { renderToString } from 'react-dom/server';
 import type {
   Communications,
   CommunicationsWorkspace,
@@ -22,6 +24,7 @@ import {
 } from '../../frontend/inbox/inbox.js';
 import { atPreviousDays, beforeToday, byDay, byState } from '../../frontend/inbox/headings.js';
 import { SECTIONS, type Section } from '../../frontend/inbox/sections.js';
+import { useSections } from '../../frontend/page/useSections.js';
 import { elsewhereNow } from '../../frontend/conversations/elsewhere.js';
 import { groupName, recipients, type Pick } from '../../frontend/slack/groups/groups.js';
 import { dayOf, letter, waited } from '../../frontend/shared/format.js';
@@ -258,6 +261,20 @@ test('a DSP with Slack alone has no Recents, which lists none of Slack’s: it s
   const kept = [...slackAlone.conversations, texts('n0', 600)];
   assert.deepEqual(sections({ ...slackAlone, conversations: kept }), ['messaging', 'slack']);
   assert.deepEqual(sections({ ...slackAlone, workspaces: [] }), ['messaging']);
+
+  // With none chosen, the page opens on the first with conversations as its list is read, not as
+  // it was kept, and stays there.
+  const paired = { ...slackAlone, phones: [phone] };
+  const shown: Section[] = [];
+  const Page = () => {
+    const { sectionsOf } = useSections('dsp', 'dsp', 'user');
+    const reads = [sectionsOf(slackAlone, false), sectionsOf(paired, false)];
+    reads.push(sectionsOf({ ...paired, conversations: kept }, true), sectionsOf(paired, true));
+    shown.push(...reads.map(({ section }) => section));
+    return null;
+  };
+  renderToString(createElement(Page));
+  assert.deepEqual(shown, ['slack', 'slack', 'messaging', 'messaging']);
 });
 
 test('Recents keeps the days before today, the DSP’s, under Previous days: hidden but for what’s open, then every one as they’re shown; whoever waits stays above them', () => {

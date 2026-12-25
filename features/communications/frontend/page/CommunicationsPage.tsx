@@ -102,13 +102,17 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
     showGroup,
     readOlder,
     olderFailed,
-  } = useInbox(lineReads, chosen, (read) => sectionNamed(sectionsOf(read).section).workspaces);
+  } = useInbox(
+    lineReads,
+    chosen,
+    (read, caughtUp) => sectionNamed(sectionsOf(read, caughtUp).section).workspaces,
+  );
   // The conversations read, kept so each opens at once once read, and read before they're opened.
   const reads = lineReads.conversations;
   const warm = useCallback((id: string) => reads.warm(id), [reads]);
   const texting = Boolean(inbox?.texting);
   const hasPhone = Boolean(inbox?.phones.length);
-  const { sections, section } = sectionsOf(inbox);
+  const { sections, section } = sectionsOf(inbox, caughtUp);
   const model = sectionNamed(section);
   const shows = VIEWS[section];
   // Read while Today's Routes or Recents, which lists its conversations, shows.
