@@ -1,7 +1,7 @@
 //! `dispatchdev`: developing Dispatch from any checkout and in CI. It starts a change in a worktree
 //! of its own, checks the branch and opens its PR, removes the change once it merged, runs the
 //! tests a change touches, signs in to the dev server `npm run dev` runs, builds the
-//! backend and support worker through an exact-input cache, and makes features, collectors and
+//! backend through an exact-input cache, and makes features, collectors and
 //! the rest from what the owners declare.
 pub mod android;
 pub mod api;

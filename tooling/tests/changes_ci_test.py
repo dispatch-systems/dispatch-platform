@@ -28,8 +28,6 @@ class NeededTest(unittest.TestCase):
             (["features/dvic/frontend/feature.ts"], EVERY - {"android"}),
             (["app/frontend/features.ts"], EVERY - {"android"}),
             (["android/README.md", "README.md"], {"android", "api", "scaffold"}),
-            # The support worker ships its skills' Markdown.
-            (["services/support-worker/hermes/skills/dispatch-context/SKILL.md"], EVERY - {"android"}),
             # Only a folder named frontend holds frontend code.
             (["features/dvic/backend/frontend.rs"], EVERY - {"android"}),
             # TypeScript and CSS elsewhere, tests and tools: no Rust reads them.
@@ -66,10 +64,9 @@ class RebuildsTest(unittest.TestCase):
             (["features/dvic/backend/dvic.rs"], True),
             (["Cargo.lock"], True),
             (["ops/launchers/update-dev.py"], True),
-            (["services/support-worker/hermes/skills/dispatch-context/SKILL.md"], True),
             (["features/dvic/frontend/DvicPage.tsx", "features/dvic/api/client.ts"], False),
             (["features/dvic/tests/backend/dvic.rs", "tooling/cli/src/main.rs"], False),
-            (["tooling/cli/src/commands.rs", "tooling/cli/src/line.rs"], False),
+            (["tooling/cli/src/commands.rs", "tooling/cli/src/build/key.rs"], False),
             (["README.md", "android/relay/build.gradle.kts", ".github/workflows/checks.yml"], False),
         ]:
             self.assertEqual(changes.rebuilds(paths, pull_request=True), builds, paths)

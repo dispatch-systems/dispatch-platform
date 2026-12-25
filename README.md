@@ -12,7 +12,6 @@ Run commands from the repository root.
 | `app/`                      | The assembly: the `dispatch-backend` binary, the frontend entry, whole-product tests                                                                                                            |
 | `android/`                  | The Android apps, one Gradle build: DSP Dispatch: Relay                                                                                                                                         |
 | `services/cloudflare-mail/` | Email Worker and its generated environment types                                                                                                                                                |
-| `services/support-worker/`  | The AI Support worker and the Hermes profiles it runs                                                                                                                                           |
 | `tooling/`                  | `dispatchdev` (`cli/`), what it shares with the host manager (`shared/`), the rules a review is held to (`review/`), and build, CI, dev, scaffolding, testing, asset, security and mail helpers |
 | `ops/`                      | Host manager, launchers, systemd units and host scripts                                                                                                                                         |
 

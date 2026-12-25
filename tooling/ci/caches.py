@@ -8,7 +8,7 @@ are read: Cargo's dependency caches, of this week's generation and the current l
 pinned Playwright browser and BrowserOS package; the installed packages and npm's download cache
 they install from; the pinned Rust toolchain; CodeQL's overlay database, which only a pull
 request's analysis would read, while CodeQL analyses `main` alone; the CI tools and assessment
-fixture; the exact release and debug backend and worker; and the scaffold jobs' sccache, whose
+fixture; the exact release and debug backend; and the scaffold jobs' sccache, whose
 newest alone stays, whatever its last read: each main run restores the one before it, which then
 looks in use, and a day's would all stay. The two newest of each other kind stay, so a branch still on the lockfile
 `main` just left keeps its cache; older ones only take room `main`'s current caches need. The tools, fixture and executables keep

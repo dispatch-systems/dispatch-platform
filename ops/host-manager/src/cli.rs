@@ -8,9 +8,6 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 pub fn run(args: &[String]) -> Result<()> {
-    if args.first().is_some_and(|arg| arg == "support") {
-        return crate::support::run(&args[1..], &Native);
-    }
     if args.first().is_some_and(|s| s == "setup") {
         return crate::setup::run(&args[1..], &Native);
     }

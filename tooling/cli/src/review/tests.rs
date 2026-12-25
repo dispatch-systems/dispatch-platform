@@ -85,12 +85,7 @@ fn a_change_is_light_standard_or_sensitive_by_the_paths_it_changes() {
             Tier::Light,
             vec![],
         ),
-        // The support worker's prompts and the review's own rules change behavior.
-        (
-            vec![("services/support-worker/hermes/skills/x.md", 2)],
-            Tier::Standard,
-            vec![],
-        ),
+        // The review's own rules change behavior.
         (vec![("tooling/review/rules.md", 2)], Tier::Standard, vec![]),
         // In the agent docs' checkout, the skills and AGENTS.md are what agents follow.
         (
@@ -110,7 +105,7 @@ fn a_change_is_light_standard_or_sensitive_by_the_paths_it_changes() {
             vec![
                 ("mcp/backend/toolbox/grants.rs", 3),
                 ("core/collection/backend/connections.rs", 3),
-                ("ops/scripts/production-reader.py", 3),
+                ("ops/scripts/setup-swap.sh", 3),
             ],
             Tier::Sensitive,
             vec![

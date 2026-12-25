@@ -12,144 +12,6 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-#[test]
-fn support_worker_requires_a_verified_dev_bundle_and_never_restarts_on_production() {
-    let f = Fixture::new(Environment::Dev);
-    let updater = f.updater();
-    for name in crate::support::RESOURCES {
-        let path = updater.active.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, "common resource").unwrap();
-    }
-    fs::write(
-        updater.active.join("tooling/build-info.json"),
-        json!({"commit":f.old,"hostManagement":1,"supportWorker":2}).to_string(),
-    )
-    .unwrap();
-    artifact::write_manifest(&updater.active, "0.1.0").unwrap();
-    crate::support::verify(&updater).unwrap();
-    let pin = updater
-        .active
-        .join("services/support-worker/browseros-release.json");
-    let metadata = updater.active.join("tooling/build-info.json");
-    fs::remove_file(&pin).unwrap();
-    // A new manager accepts the already deployed marker-1 bundle for adoption/rollback.
-    fs::write(
-        &metadata,
-        json!({"commit":f.old,"hostManagement":1,"supportWorker":1}).to_string(),
-    )
-    .unwrap();
-    artifact::write_manifest(&updater.active, "0.1.0").unwrap();
-    crate::support::verify(&updater).unwrap();
-    fs::write(&pin, "common resource").unwrap();
-    assert!(
-        artifact::write_manifest(&updater.active, "0.1.0")
-            .unwrap_err()
-            .to_string()
-            .contains("retired runtime files")
-    );
-    fs::remove_file(&pin).unwrap();
-    fs::write(
-        &metadata,
-        json!({"commit":f.old,"hostManagement":1,"supportWorker":2}).to_string(),
-    )
-    .unwrap();
-    assert!(
-        artifact::write_manifest(&updater.active, "0.1.0")
-            .unwrap_err()
-            .to_string()
-            .contains("bundle is incomplete")
-    );
-    fs::write(
-        &metadata,
-        json!({"commit":f.old,"hostManagement":1,"supportWorker":3}).to_string(),
-    )
-    .unwrap();
-    assert!(
-        artifact::write_manifest(&updater.active, "0.1.0")
-            .unwrap_err()
-            .to_string()
-            .contains("Unsupported support worker artifact version")
-    );
-    fs::write(&pin, "common resource").unwrap();
-    fs::write(
-        &metadata,
-        json!({"commit":f.old,"hostManagement":1,"supportWorker":2}).to_string(),
-    )
-    .unwrap();
-    artifact::write_manifest(&updater.active, "0.1.0").unwrap();
-    // The installed worker and credential broker must start after the archive round trip.
-    // Resource content never controls which artifact paths receive executable permission.
-    let package = f._temp.path().join("support.tar.gz");
-    artifact::pack(&updater.active, &package).unwrap();
-    let unpacked = f._temp.path().join("support-unpacked");
-    artifact::unpack(&package, &unpacked).unwrap();
-    artifact::verify(&unpacked, Some(&f.old)).unwrap();
-    for path in [
-        "services/rust/dispatch-backend",
-        "services/rust/dispatch-support-worker",
-        "services/support-worker/support-collection.py",
-    ] {
-        assert_eq!(
-            fs::metadata(unpacked.join(path))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o700
-        );
-    }
-    assert_eq!(
-        fs::metadata(unpacked.join("services/support-worker/hermes/profiles/reviewer.json"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777,
-        0o600
-    );
-    fs::write(
-        updater.active.join("services/rust/dispatch-support-worker"),
-        "tampered",
-    )
-    .unwrap();
-    assert!(crate::support::verify(&updater).is_err());
-    fs::write(
-        updater.active.join("services/rust/dispatch-support-worker"),
-        "common resource",
-    )
-    .unwrap();
-    let reviewer = updater
-        .active
-        .join("services/support-worker/hermes/profiles/reviewer.json");
-    fs::remove_file(&reviewer).unwrap();
-    assert!(
-        artifact::write_manifest(&updater.active, "0.1.0")
-            .unwrap_err()
-            .to_string()
-            .contains("bundle is incomplete")
-    );
-    fs::write(reviewer, "common resource").unwrap();
-    fs::write(
-        updater
-            .active
-            .join("services/support-worker/unregistered.py"),
-        "unexpected code",
-    )
-    .unwrap();
-    assert!(
-        artifact::write_manifest(&updater.active, "0.1.0")
-            .unwrap_err()
-            .to_string()
-            .contains("retired runtime files")
-    );
-    let production = Fixture::new(Environment::Production);
-    let updater = production.updater();
-    assert!(crate::support::verify(&updater).is_err());
-    production.system.calls.borrow_mut().clear();
-    crate::support::refresh(&updater);
-    assert!(production.system.calls.borrow().is_empty());
-}
-
 #[derive(Default)]
 struct Fake {
     calls: RefCell<Vec<Vec<String>>>,
@@ -1620,6 +1482,65 @@ fn production_rolls_back_to_the_release_it_ran_before_and_stays_until_another_is
     f.system.reply(&latest, vec![next]);
     u.run_locked().unwrap();
     assert_eq!(artifact::verify(&u.active, None).unwrap(), f.new_manifest);
+}
+#[test]
+fn production_rolls_back_from_a_build_without_the_support_worker_to_one_with_it() {
+    let mut f = Fixture::new(Environment::Production);
+    let old = f.updater().active;
+    for name in crate::support::RESOURCES {
+        let path = old.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "the worker's").unwrap();
+    }
+    let mark = |marker: Value| {
+        fs::write(
+            old.join("tooling/build-info.json"),
+            json!({"commit":f.old,"hostManagement":0,"supportWorker":marker}).to_string(),
+        )
+        .unwrap();
+        artifact::write_manifest(&old, "0.1.0")
+    };
+    for marker in [json!(0), json!(1), json!(3), json!(false), Value::Null] {
+        let refusal = mark(marker.clone()).unwrap_err().to_string();
+        assert_eq!(
+            refusal, "Unsupported support worker artifact version",
+            "{marker}"
+        );
+    }
+    f.old_manifest = mark(json!(2)).unwrap();
+
+    let u = f.updater();
+    let release = f.installed_new();
+    assert_eq!(artifact::verify(&u.active, None).unwrap(), f.new_manifest);
+    u.rollback().unwrap();
+    // As the service does before each start.
+    assert_eq!(u.verify().unwrap(), f.old_manifest);
+    // The next release, without the worker as well, installs over it.
+    let mut next = release;
+    next["id"] = json!(43);
+    f.system.reply(
+        &format!("https://api.github.com/repos/{REPOSITORY}/releases/latest"),
+        vec![next],
+    );
+    u.run_locked().unwrap();
+    assert_eq!(u.verify().unwrap(), f.new_manifest);
+
+    // The older build is accepted whole or not at all.
+    fs::write(u.previous.join("services/support-worker/other.py"), "").unwrap();
+    assert!(
+        artifact::write_manifest(&u.previous, "0.1.0")
+            .unwrap_err()
+            .to_string()
+            .contains("retired runtime files")
+    );
+    fs::remove_file(u.previous.join("services/support-worker/other.py")).unwrap();
+    fs::remove_file(u.previous.join("services/rust/dispatch-support-worker")).unwrap();
+    assert!(
+        artifact::write_manifest(&u.previous, "0.1.0")
+            .unwrap_err()
+            .to_string()
+            .contains("bundle is incomplete")
+    );
 }
 #[test]
 fn a_rollback_whose_older_release_fails_its_health_check_leaves_production_as_it_was() {
