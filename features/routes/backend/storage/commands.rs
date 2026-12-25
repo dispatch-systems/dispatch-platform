@@ -1,12 +1,11 @@
 //! Collection requests, queue scheduling, inactive staging and publication commands.
 use super::RoutesStore;
 use crate::backend::{
-    ADAPTER_VERSION, BACKFILL_DAYS, MAX_DAYS_PER_REQUEST, MAX_JOBS_PER_RUN, changed,
+    ADAPTER_VERSION, BACKFILL_DAYS, MAX_DAYS_PER_REQUEST, MAX_JOBS_PER_RUN, changed, live,
     publishing::{Writes, publish_day, write_itinerary, write_raw, write_routes, write_shared},
     scope::{day_allowed, default_day, retention_start, routes_request, routes_today},
     shaping::{PreparedItinerary, PreparedResponse},
     staging::Staged,
-    work_phones,
 };
 use dispatch_core::{
     Result,
@@ -219,15 +218,23 @@ pub(super) fn stage_routes_itineraries(
 }
 
 /// Makes a staged day the day's read if it was collected later than the one the day has
-/// (`publish_day`). A day it changed is noted, to tell of (`changed`). Answers whether it is
-/// the day's read now.
+/// (`publish_day`), with the work phones live route data keeps of the day. The job a stopped live
+/// day queued (`live::collect_live_day`) empties live route data of it with that, whichever read is
+/// the day's. A day either changed is noted, to tell of (`changed`). Answers whether it is the
+/// day's read now. A failure leaves both databases as they were.
 pub(super) fn publish_routes(store: &Store, id: &str, job: &str, staged: &Staged) -> Result<bool> {
-    let routes = &*store.routes_db(id)?;
-    routes.transaction(|| {
-        let current = publish_day(routes, job, staged, work_phones::Stored::default())?;
-        if current {
-            changed::note(routes, &staged.day)?;
-        }
-        Ok(current)
+    let (routes, live) = (&*store.routes_db(id)?, &*store.routes_live_db(id)?);
+    let day = &staged.day;
+    let stopped = store.job_row(job, Some(id))?.idempotency_key == live::stopped_key(day);
+    live.transaction(|| {
+        let phones = live::phones(live, staged)?;
+        let ended = stopped && live::end(live, day)?;
+        routes.transaction(|| {
+            let current = publish_day(routes, job, staged, phones)?;
+            if current || ended {
+                changed::note(routes, day)?;
+            }
+            Ok(current)
+        })
     })
 }

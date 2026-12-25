@@ -8,18 +8,13 @@ pub use api::types::{
     RoutePackage, RoutePackageEvent, RoutePublication, RouteReprocess, RouteStop, RouteTask,
     RouteUnknownStop,
 };
-/// What a feature that depends on it saves a whole read of a day into historical route data
-/// with, as the standard collection saves its own.
-pub use backend::save_day;
 /// What the app uses: its storage and its database, and how it shapes a day's capture, which
 /// the app's Cortex route probe measures.
 pub use backend::{DATABASE, RoutesStore, prepare};
 /// What a feature that reads routes live asks Cortex for, keeps each whole read of today in live
-/// route data with, empties it with as a day starts, and saves its day into historical route data
-/// with.
-pub use backend::{
-    LiveKept, clear_live, keep_live, live_request, save_and_clear_live, save_live_day,
-};
+/// route data with, empties it with as a day starts, and has the day collected into historical
+/// route data with as it stops.
+pub use backend::{LiveKept, clear_live, collect_live_day, keep_live, live_request};
 /// What its integration tests check beside the storage: the most jobs a scheduled run queues
 /// and how kept responses are read back.
 pub use backend::{MAX_JOBS_PER_RUN, gunzip};

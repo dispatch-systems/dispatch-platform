@@ -3,7 +3,7 @@
 //! reach it as `crate::testing`; every other crate's tests as `dispatch_core::testing`, through
 //! the `testing` feature.
 use crate::{
-    Error, Result, State,
+    Changes, Error, Result, State,
     collection::{
         api::types::ScheduledCollection,
         browser::{Collected, http::SignedIn},
@@ -18,9 +18,9 @@ use crate::{
     },
     manifest::{
         self, Agents, Collector, Feature, Keeper, Permission, Registry, Schedules, feature,
-        mandatory, optional, perm, schedules,
+        mandatory, optional, perm, registry, schedules,
     },
-    server::{operations, startup},
+    server::{cache::DataDomain, operations, startup},
 };
 use serde_json::Value;
 use std::{
@@ -499,6 +499,32 @@ pub fn schedule(
         &serde_json::json!({"rules": rules, "revision": revision}),
     )?;
     db.scheduled_collection(dsp, scheduled, false)
+}
+
+/// Runs a DSP's next queued job as its executor does, `data` what its collector brought: leased to
+/// a worker, staged and published by what keeps its collection, and succeeded. Answers its ID.
+pub async fn run_job(state: &Arc<State>, dsp: &str, data: Value) -> Result<String> {
+    const WORKER: &str = "worker";
+    let at = dsp.to_owned();
+    let claimed = state
+        .write(Changes::Nothing, move |db| {
+            db.claim_job(WORKER, |id, _| id == at)
+        })
+        .await?;
+    let job = claimed.ok_or_else(|| Error::new("job_not_found", 404))?;
+    let keeper = registry().keeper(job.kind.as_str());
+    let collected = Collected { data, scope: None };
+    let staged = keeper.stage(state, dsp, &job.id, WORKER, collected).await?;
+    let (at, id) = (dsp.to_owned(), job.id.clone());
+    let changes = Changes::Domain(at.clone(), DataDomain::collection(job.kind));
+    state
+        .write(changes, move |db| {
+            db.guard(&id, WORKER)?;
+            keeper.publish(db, &at, &id, staged)?;
+            db.finish(&id, WORKER, None)
+        })
+        .await?;
+    Ok(job.id)
 }
 
 /// Sets a job's status, as a worker would leave it.

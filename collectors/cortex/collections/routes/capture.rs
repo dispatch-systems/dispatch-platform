@@ -19,9 +19,9 @@ pub const MAX_STOPS: usize = 5000;
 pub const MAX_TASKS: usize = 20_000;
 /// As much as one response may be. The largest itinerary seen was 1.4 MB.
 pub const MAX_BODY: usize = 32 * 1024 * 1024;
-/// Uncompressed provider responses retained for one day. Ordinary days hold tens of
-/// megabytes; this bounds their combined parse, compression and storage amplification.
-pub const MAX_CAPTURE_BYTES: usize = 128 * 1024 * 1024;
+/// Uncompressed provider responses retained for one day. A day of 83 itineraries held 125 MB;
+/// this bounds their combined parse, compression and storage amplification.
+pub const MAX_CAPTURE_BYTES: usize = 512 * 1024 * 1024;
 
 /// Adds one response to a day's total without allowing overflow or a partial capture.
 pub fn add_capture_bytes(total: usize, additional: usize) -> Result<usize> {

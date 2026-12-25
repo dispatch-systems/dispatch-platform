@@ -16,7 +16,6 @@ use dispatch_core::{
     Code, Error, Result,
     collection::{browser::Pending, readers::Reading},
     db::Store,
-    foundation::observability,
     manifest::{Counts, LiveReader, Schedule},
 };
 use dispatch_cortex::{
@@ -24,7 +23,6 @@ use dispatch_cortex::{
     discovery::Scope,
     routes::{self, Browser, Capture, Failure, Native, Request},
 };
-use serde_json::json;
 
 /// Native reads in a row that may find Cortex unavailable, each failing without a browser,
 /// before the next opens the browser anyway.
@@ -33,18 +31,6 @@ const UNAVAILABLE_READS: u32 = 2;
 /// read, and the next with no native read first. The read after them tries native again, as the
 /// experiment's ladder tried native again every sixth poll.
 const BROWSER_READS: u32 = 5;
-
-/// What Routes refuses a day's save with for good: saving that day again never changes it, as
-/// the DSP's station or Routes itself changed since it was read.
-const NEVER_SAVED: &[Code] = &[
-    Code::new("routes_scope_mismatch"),
-    Code::new("routes_station_required"),
-    Code::new("routes_day_not_available"),
-    Code::new("routes_capture_invalid"),
-    Code::new("routes_source_too_large"),
-    Code::new("invalid_input"),
-    Code::new("routes_off"),
-];
 
 /// Reads a DSP's routes live.
 pub struct Routes;
@@ -329,33 +315,17 @@ impl LiveReader for Routes {
             Ok(counts)
         })
     }
-    /// The day is saved into historical route data if the DSP chose so, and live route data is
-    /// emptied once it is: the day is historical route data's then, as the saved read or one
-    /// collected later. Unsaved, live route data keeps it until the next day starts. A save
-    /// refused for good, as the DSP's station changed since the day was read, ends the day
-    /// unsaved, logged with its code; any other failure is the stop's, which is asked again,
-    /// saving nothing twice and emptying what's left (`save_and_clear_live`).
+    /// The day is collected into historical route data if the DSP chose so, as its Routes schedule
+    /// would collect it (`collect_live_day`), and live route data is emptied once it is. Until then,
+    /// or left out of historical route data, live route data keeps it until the next day starts.
     fn stopped<'a>(&'a self, reading: &'a Reading) -> Pending<'a, ()> {
         Box::pin(async move {
-            let dsp = reading.dsp.clone();
-            let collection = reading
-                .state
-                .read(move |db| settings::collection(db, &dsp))
-                .await?;
+            let (state, dsp) = (&reading.state, reading.dsp.clone());
+            let collection = state.read(move |db| settings::collection(db, &dsp)).await?;
             if !collection.save_to_history {
                 return Ok(());
             }
-            match dispatch_routes::save_and_clear_live(&reading.state, &reading.dsp).await {
-                Err(error) if error.is_any(NEVER_SAVED) => {
-                    observability::event(
-                        "warn",
-                        "live_route_data.not_saved",
-                        json!({"dspId":reading.dsp,"day":reading.day.to_string(),"error":error.code}),
-                    );
-                    Ok(())
-                }
-                saved => saved.map(drop),
-            }
+            dispatch_routes::collect_live_day(state, &reading.dsp, reading.day).await
         })
     }
 }

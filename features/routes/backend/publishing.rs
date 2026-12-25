@@ -48,14 +48,16 @@ impl<'a> Writes<'a> {
 
 /// Makes a staged day its scope's read, in one transaction, if it was collected later than
 /// the read the day has, in whatever order the two are published: the day's last read is
-/// left inactive, each of the new one's itineraries that shows no work phone keeps the one its
-/// most recent store had for it, none if none: `stored`'s, where it stores the itinerary, else the
-/// last read's (`work_phones`), and what the new one sent of the drivers and addresses the days
-/// share is written over them. A day collected no later is left inactive itself, changing nothing
+/// left inactive, each of the new one's itineraries that shows no work phone keeps the one last
+/// stored for it, none if none, by the last read or by `live`, what live route data keeps of the
+/// day (`work_phones`), and what the new one sent of the drivers and addresses the days share is
+/// written over them. A day collected no later is left inactive itself, changing nothing
 /// a read shows. Either way `sweep_routes` deletes what's inactive in small steps; only flags, the
 /// new read's kept phones, its drivers and the few addresses `share_ahead` left change here, so
-/// the platform lock is held for moments. Answers whether it is the day's read now.
-pub(super) fn publish_day(db: &Db, job: &str, staged: &Staged, stored: Stored) -> Result<bool> {
+/// the platform lock is held for moments. Answers whether it is the day's read now. One with no
+/// itinerary, of a day either of those has some of, is a lost read, refused
+/// (`routes_capture_invalid`).
+pub(super) fn publish_day(db: &Db, job: &str, staged: &Staged, live: Stored) -> Result<bool> {
     db.transaction(|| {
         let row = db
             .one(
@@ -90,14 +92,18 @@ pub(super) fn publish_day(db: &Db, job: &str, staged: &Staged, stored: Stored) -
             staged.service_area_id,
             staged.provider
         ];
-        // The phones the day's read it replaces stored, after those `stored` keeps.
-        let mut kept = stored;
+        let mut stored = live;
         for replaced in db.all(
             &format!("SELECT id FROM route_publications WHERE {scope}"),
             in_scope,
         )? {
-            kept = kept.or(Stored::of(db, s(&replaced, "id"))?);
+            stored = stored.with(Stored::of(db, s(&replaced, "id"))?);
         }
+        ensure(
+            staged.itineraries > 0 || stored.is_empty(),
+            "routes_capture_invalid",
+            502,
+        )?;
         db.exec(
             &format!("UPDATE route_publications SET active=0 WHERE {scope}"),
             in_scope,
@@ -106,7 +112,7 @@ pub(super) fn publish_day(db: &Db, job: &str, staged: &Staged, stored: Stored) -
             "UPDATE route_publications SET active=1 WHERE id=?",
             [&staged.publication],
         )?;
-        kept.keep_staged(db, &staged.publication)?;
+        stored.keep_staged(db, &staged.publication)?;
         share(db, &staged.publication, &staged.day)?;
         Ok(true)
     })

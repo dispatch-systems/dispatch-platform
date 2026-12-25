@@ -1,7 +1,7 @@
 //! Routes' upkeep: retiring route data past each DSP's retention window, deleting what no
 //! reader sees any more, telling of the days whose route data changed that nothing told of, and
 //! extracting the work phones of saved days kept before Routes kept them.
-use super::{COLLECTION, RoutesStore, saving, scope::retention_start};
+use super::{COLLECTION, RoutesStore, scope::retention_start};
 use dispatch_core::{
     Error, Result, State,
     db::Store,
@@ -113,7 +113,7 @@ pub(super) fn expire_routes(store: &Store, id: &str) -> Result<usize> {
 
 /// Reuse the chosen publication during a scheduler batch. Every step checks its
 /// activity and job again, because another transition can run between deletions. A
-/// publication a job or a save is still staging is kept.
+/// publication a job is still staging is kept.
 pub(crate) fn sweep_routes_step(
     store: &Store,
     id: &str,
@@ -121,8 +121,7 @@ pub(crate) fn sweep_routes_step(
 ) -> Result<bool> {
     const BATCH: i64 = 2000;
     let db = store.routes_db(id)?;
-    let mut running = store.active_job_ids(id, JOB_KIND)?;
-    running.extend(saving::running(id));
+    let running = store.active_job_ids(id, JOB_KIND)?;
     let retained = match selected.as_deref() {
         Some(publication) => db
             .one_as::<(String, String)>(

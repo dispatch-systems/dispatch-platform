@@ -1,11 +1,9 @@
 use crate::backend::{
     RoutesStore,
     maintenance::sweep_routes_step,
-    saving,
     scope::{day_allowed, default_day},
     shaping::{Shaper, gunzip, gzip, prepare_lists, stamp},
     stage,
-    staging::stage_capture,
 };
 use crate::testing;
 use dispatch_core::{
@@ -112,32 +110,6 @@ async fn retained_sweep_selection_rechecks_running_jobs_and_publication_activity
             .unwrap(),
         0
     );
-}
-#[tokio::test]
-async fn a_save_still_staging_is_kept_from_the_sweep() {
-    testing::install(&[&dispatch_cortex::COLLECTOR], &[&crate::FEATURE]);
-    let (_root, db, dsp) = testing::bootstrapped();
-    let state = State::new(db.config.clone()).unwrap();
-    let asked = request(Mode::Final);
-    let capture = fixture(&asked).unwrap();
-    // A save's publication is no job's: only its place among the saves staging keeps it.
-    let saving = saving::Saving::start(&dsp, "save-1").unwrap();
-    stage_capture(&state, &dsp, "save-1", asked, capture, |_| Ok(()))
-        .await
-        .unwrap();
-    assert_eq!(
-        saving::Saving::start(&dsp, "save-1").unwrap_err().code,
-        "routes_save_running"
-    );
-    assert!(!sweep_routes_step(&db, &dsp, &mut None).unwrap());
-    drop(saving);
-    while sweep_routes_step(&db, &dsp, &mut None).unwrap() {}
-    let publications = db
-        .routes_db(&dsp)
-        .unwrap()
-        .count("SELECT count(*) FROM route_publications", [])
-        .unwrap();
-    assert_eq!(publications, 0);
 }
 /// The worker the tests' jobs are leased to.
 const WORKER: &str = "worker";

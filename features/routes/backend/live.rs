@@ -1,7 +1,7 @@
 //! Live route data: today's routes as the last whole live read left them, kept in place read by
 //! read in a database of its own beside historical route data (`routelive`); emptied as a new day
-//! starts, and saved into historical route data as one of the day's reads. A feature reading routes
-//! live keeps its reads here.
+//! starts, or as the collection its reading's stop queued brings the day to historical route data.
+//! A feature reading routes live keeps its reads here.
 mod people_impact;
 
 use people_impact::people_impact;
@@ -12,15 +12,13 @@ use super::{
         Changes, DriverWrite, Writes, gone, route_id, shared, shared_row, write_itinerary,
         write_raw, write_routes, write_shared,
     },
-    saving,
-    scope::{day_allowed, day_request, routes_day, routes_today},
+    scope::{day_allowed, day_request, routes_today},
     shaping::{PreparedItinerary, PreparedResponse, Shaper, list_text, prepare_lists, text},
-    staging::blocking,
-    storage::stored_capture,
+    staging::{Staged, blocking},
     work_phones::{PHONES_SINCE, Stored},
 };
 use dispatch_core::{
-    Error, Result, State,
+    Code, Error, Result, State,
     db::{Db, Store, at, s},
     ensure,
     foundation::crypto,
@@ -35,6 +33,7 @@ use dispatch_cortex::{
     routes::{Capture, Mode, Request},
 };
 use dispatch_routes_contract::RouteDataChanged;
+use jiff::civil::Date;
 use rusqlite::params;
 use serde_json::Value;
 use std::sync::Arc;
@@ -183,12 +182,6 @@ pub fn live_request(store: &Store, dsp: &str) -> Result<Request> {
     day_request(store, dsp, &today, Mode::Snapshot)
 }
 
-/// The key a live read is saved into historical route data under: its day and when it was
-/// collected, the same however often it's saved.
-fn key(day: &str, collected: i64) -> String {
-    format!("live:{day}:{collected}")
-}
-
 /// Keeps `capture`, a whole read of today where the DSP is, as live route data's day: checked
 /// whole against what a snapshot of that day at the DSP's station asks, in the scope its days are
 /// read in, compared with the read held beside its readers, then kept in place in one transaction,
@@ -266,12 +259,17 @@ pub async fn keep_live(
 /// one active scope is ambiguous even though the database's uniqueness rule is per scope.
 fn held_publication(db: &Db) -> Result<Option<Value>> {
     let rows = db.all(
-        "SELECT id,job_id,day,mode,station,service_area_id,provider,timezone,started_at,\
+        "SELECT id,day,mode,station,service_area_id,provider,timezone,started_at,\
          collected_at,adapter_version FROM route_publications WHERE active=1 LIMIT 2",
         [],
     )?;
     ensure(rows.len() <= 1, "routes_capture_invalid", 502)?;
     Ok(rows.into_iter().next())
+}
+/// The day `held` is a read of, and the scope it was read in: its station, its service area and
+/// the provider there.
+fn scope_of(held: &Value) -> [&str; 4] {
+    ["day", "station", "service_area_id", "provider"].map(|column| s(held, column))
 }
 
 /// Keeps a shaped read in the DSP's live route data in place, in one transaction, answering what
@@ -288,15 +286,8 @@ fn keep(store: &Store, dsp: &str, read: &mut Shaped, compared: Option<&Compared>
     let listed: Vec<String> = read.itineraries.iter().map(|i| i.id.clone()).collect();
     db.transaction(|| {
         let held = held_publication(db)?;
-        let same = held.as_ref().filter(|row| {
-            (s(row, "day"), s(row, "station"), s(row, "service_area_id"), s(row, "provider"))
-                == (
-                    day,
-                    scope.station.as_str(),
-                    scope.service_area_id.as_str(),
-                    scope.provider.as_str(),
-                )
-        });
+        let read_in = [day, &scope.station, &scope.service_area_id, &scope.provider];
+        let same = held.as_ref().filter(|held| scope_of(held) == read_in);
         let writes = Writes::InPlace(same.zip(compared).and_then(|(row, c)| c.against(row)));
         let (publication, anew) = match same {
             Some(row) => {
@@ -340,7 +331,8 @@ fn keep(store: &Store, dsp: &str, read: &mut Shaped, compared: Option<&Compared>
                      stop_count,task_count,adapter_version) VALUES (?,?,?,?,?,?,?,?,?,?,1,0,0,0,0,?)",
                     params![
                         publication,
-                        key(day, lists.finished_at),
+                        // No job's.
+                        publication,
                         day,
                         scope.station,
                         scope.service_area_id,
@@ -409,10 +401,9 @@ fn keep(store: &Store, dsp: &str, read: &mut Shaped, compared: Option<&Compared>
             502,
         )?;
         db.exec(
-            "UPDATE route_publications SET job_id=?,timezone=?,started_at=?,collected_at=?,\
+            "UPDATE route_publications SET timezone=?,started_at=?,collected_at=?,\
              route_count=?,itinerary_count=?,stop_count=?,task_count=?,adapter_version=? WHERE id=?",
             params![
-                key(day, lists.finished_at),
                 scope.timezone,
                 at(lists.started_at),
                 at(lists.finished_at),
@@ -588,7 +579,7 @@ fn empty(db: &Db) -> Result<()> {
     Ok(())
 }
 
-/// Empties live route data, as a new day starts or a saved one stops, and gives back the
+/// Empties live route data, as a new day starts, and gives back the
 /// file's space, its log's with it; then tells every feature that hears it that the route data of
 /// the day it held changed (`routes.data_changed`), each time, so a call made again after one that
 /// couldn't give the space back tells them too, of today where the DSP is, as it holds no day by
@@ -619,51 +610,62 @@ pub async fn clear_live(state: &Arc<State>, dsp: &str) -> Result<()> {
     Ok(())
 }
 
-/// Saves the last whole read live route data holds into historical route data as one of its
-/// day's reads, through `save_day`: its responses as they were read, each itinerary's work phone as
-/// live route data keeps it, kept ones too, under a key of the read's own, so saving it again, as
-/// after a restart, saves nothing twice. It is a final read only if it was read once its day had
-/// ended where the DSP is, a snapshot otherwise, as the platform has a day's reads. Live route data
-/// keeps it. Answers whether it is the day's read now, or none when live route data holds no
-/// day; features hear of a day saved as `save_day` tells them. It refuses as `save_day` does,
-/// and while Routes is off for the DSP (`routes_off`).
-pub async fn save_live_day(state: &Arc<State>, dsp: &str) -> Result<Option<bool>> {
-    let d = dsp.to_owned();
-    let held = state
-        .read(move |db| {
-            ensure(db.feature_enabled(&d, COLLECTION)?, "routes_off", 409)?;
-            let live = db.routes_live_db(&d)?;
-            let Some(row) = held_publication(&live)? else {
-                return Ok(None);
-            };
-            let mut capture = stored_capture(&live, &row)?;
-            let read_on = routes_day(db, &d, capture.finished_at)?;
-            capture.mode = match day_allowed(Mode::Final, &capture.scope.date, read_on) {
-                Ok(()) => Mode::Final,
-                Err(_) => Mode::Snapshot,
-            };
-            let stored = Stored::of(&live, s(&row, "id"))?;
-            Ok(Some((s(&row, "job_id").to_owned(), capture, stored)))
-        })
-        .await?;
-    let Some((key, capture, stored)) = held else {
-        return Ok(None);
-    };
-    saving::save_keeping(state, dsp, &key, capture, stored)
-        .await
-        .map(Some)
+/// The key of the job a stopped live day is collected by, by which its publication knows it ends
+/// the live day.
+pub(super) fn stopped_key(day: &str) -> String {
+    format!("live:{day}")
 }
-
-/// Saves the last whole read live route data holds into historical route data
-/// (`save_live_day`), then empties live route data (`clear_live`): once the day is saved, as the
-/// day's read or one collected no later than it has, or once it holds no day, as after an
-/// earlier call emptied it but couldn't give its file's space back. Answers as `save_live_day`
-/// does; features hear of the save and of the emptying, each once it's done. A save refused
-/// leaves live route data as it was.
-pub async fn save_and_clear_live(state: &Arc<State>, dsp: &str) -> Result<Option<bool>> {
-    let saved = save_live_day(state, dsp).await?;
-    clear_live(state, dsp).await?;
-    Ok(saved)
+/// Why a stopped day is queued no more: its job is queued already, as another read of the day than
+/// would be queued now, or the DSP no longer keeps the day.
+const COLLECTED: &[Code] = &[
+    Code::new("idempotency_conflict"),
+    Code::new("routes_day_outside_retention"),
+];
+/// Queues the standard collection of `day` into historical route data, as the reading of it live
+/// stops: once however often it's asked, a final read once the day is over where the DSP is, a
+/// snapshot until then. Its publication then empties live route data of the day
+/// (`publish_routes`), which keeps it until then. Refuses while Routes is off for the DSP
+/// (`routes_off`), and as queueing a collection does.
+pub async fn collect_live_day(state: &Arc<State>, dsp: &str, day: Date) -> Result<()> {
+    let (d, day) = (dsp.to_owned(), day.to_string());
+    // Like a job's work, a stop has no one to try it again. The jobs' scheduler looks for what's
+    // queued on its own.
+    let queued = State::patiently(state.write(dispatch_core::Changes::Nothing, move |db| {
+        ensure(db.feature_enabled(&d, COLLECTION)?, "routes_off", 409)?;
+        let mode = match day_allowed(Mode::Final, &day, routes_today(db, &d)?) {
+            Ok(()) => Mode::Final,
+            Err(_) => Mode::Snapshot,
+        };
+        db.enqueue_routes(&d, None, &stopped_key(&day), Some(&day), mode, 1)
+    }))
+    .await;
+    match queued {
+        Err(error) if error.is_any(COLLECTED) => Ok(()),
+        queued => queued.map(drop),
+    }
+}
+/// The work phones live route data keeps of the day `staged` read, in the same scope: none of
+/// another's.
+pub(super) fn phones(live: &Db, staged: &Staged) -> Result<Stored> {
+    let read_in = [
+        staged.day.as_str(),
+        &staged.station,
+        &staged.service_area_id,
+        &staged.provider,
+    ];
+    match held_publication(live)? {
+        Some(held) if scope_of(&held) == read_in => Stored::of(live, s(&held, "id")),
+        _ => Ok(Stored::default()),
+    }
+}
+/// Empties live route data of `day`, inside the caller's transaction: whether it held it. The file
+/// keeps its space until the next day starts (`clear_live`).
+pub(super) fn end(live: &Db, day: &str) -> Result<bool> {
+    let holds = held_publication(live)?.is_some_and(|held| s(&held, "day") == day);
+    if holds {
+        empty(live)?;
+    }
+    Ok(holds)
 }
 
 #[cfg(test)]
