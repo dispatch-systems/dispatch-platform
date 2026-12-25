@@ -381,7 +381,7 @@ pub struct AccountSession {
     pub device: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "core/accounts/api/generated/"))]
 #[serde(default, rename_all = "camelCase")]
@@ -390,6 +390,22 @@ pub struct DspProfile {
     pub station_code: String,
     pub setup_required: bool,
     pub support_visible: bool,
+    /// Always true, for one release after AI Support: a tab open since before opens no DSP without
+    /// it, and after a rollback it hides the button from the DSP's members.
+    #[serde(skip_deserializing)]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub ai_support_hidden: bool,
+}
+impl Default for DspProfile {
+    fn default() -> Self {
+        Self {
+            abbreviation: String::new(),
+            station_code: String::new(),
+            setup_required: false,
+            support_visible: false,
+            ai_support_hidden: true,
+        }
+    }
 }
 text_enum! {
     pub enum UserStatus {
