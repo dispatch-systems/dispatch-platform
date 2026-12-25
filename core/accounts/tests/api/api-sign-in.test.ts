@@ -250,7 +250,7 @@ test('host-issued observation sign-in cannot mutate or fall back to a human sess
     401,
     'loopback alias',
   );
-  for (const name of ['dispatch_session', 'dispatch_support_read', 'unrelated_cookie']) {
+  for (const name of ['dispatch_session', 'unrelated_cookie']) {
     const misplaced = {
       ...canonical,
       cookie: `${name}=${credential.token}; ${owner.headers.cookie}`,

@@ -228,13 +228,13 @@ jobs:
       - name: Remove the signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/relay.p12"
-  # Packages the runtime: the backend and support worker, built together or from the exact-input
-  # cache when their sources are unchanged, and the dashboard from Vite, with the relay apps
+  # Packages the runtime: the backend, built or from the exact-input
+  # cache when its sources are unchanged, and the dashboard from Vite, with the relay apps
   # signed above, or in a release's run without a new Production app, the one the latest release
   # carries. Everything that tests the runtime downloads this package instead of building again.
-  # A PR's package carries the debug backend and worker, which compile in a fifth of the release
-  # ones' time: it only feeds the PR's own tests, which main's run of the merged commit repeats on
-  # the release build Dev installs. It compiles them beside the debug job rather than wait for
+  # A PR's package carries the debug backend, which compiles in a fifth of the release
+  # one's time: it only feeds the PR's own tests, which main's run of the merged commit repeats on
+  # the release build Dev installs. It compiles it beside the debug job rather than wait for
   # its build, so the browser suite, the last to end, starts that much sooner.
   build:
     needs: [relay-dev, relay-production]
@@ -285,9 +285,9 @@ jobs:
             export DISPATCH_RELAY_APPS="$RUNNER_TEMP/relay-apps"
           fi
           npm run check:ci -- build ${{ github.event_name == 'pull_request' && '--debug' || '' }}
-      # Main's run saves the release backend and worker it compiled, for every later run from
-      # the same Rust inputs: a merge that changes none of them restores these.
-      - name: Save the release backend and support worker
+      # Main's run saves the release backend it compiled, for every later run from
+      # the same Rust inputs: a merge that changes none of them restores this.
+      - name: Save the release backend
         if: >-
           github.event_name == 'push' && github.ref == 'refs/heads/main' &&
           steps.tools.outputs.binary-key != '' && steps.tools.outputs.binary-hit != 'true' &&
@@ -489,12 +489,11 @@ jobs:
           fetch-depth: 2
       - uses: ./.github/actions/changes
         id: changes
-      # The tests' sandbox installs from apt while the rest sets up, as the API tests' does. A
-      # step that waits takes no condition, so the action itself installs nothing when nothing
-      # of core changed.
+      # The tests' sandbox installs from apt while the rest sets up. A step that waits
+      # takes no condition, so the action itself installs nothing when nothing of core changed.
       - id: sandbox
         background: true
-        uses: ./.github/actions/setup-support-sandbox
+        uses: ./.github/actions/setup-sandbox
         with:
           needed: ${{ steps.changes.outputs.core }}
       - if: steps.changes.outputs.core == 'true'
@@ -518,11 +517,6 @@ jobs:
           fetch-depth: 2
       - uses: ./.github/actions/changes
         id: changes
-      - id: sandbox
-        background: true
-        uses: ./.github/actions/setup-support-sandbox
-        with:
-          needed: ${{ steps.changes.outputs.core }}
       - if: steps.changes.outputs.core == 'true'
         uses: ./.github/actions/setup-tools
       - if: steps.changes.outputs.core == 'true'
@@ -530,7 +524,6 @@ jobs:
         with:
           profile: debug
           save: 'false'
-      - wait: sandbox
       - if: steps.changes.outputs.core == 'true'
         run: npm run check:ci -- core tests integration
   # What every generator writes, made in a copy of the checkout: scaffold-lint holds it to
@@ -639,7 +632,7 @@ jobs:
       - name: Test, lint and build
         working-directory: android
         run: ./gradlew testDevDebugUnitTest lintDevDebug lintProductionRelease assembleDebug
-  # The debug backend and worker, built when the change reaches what they compile from (the
+  # The debug backend, built when the change reaches what it compiles from (the
   # changes job), and saved for api and the collectors, which restore it instead of each
   # building their own, and for the build job of the PR's later pushes. Otherwise they restore main's, which main's own run of
   # this job saved.
@@ -659,10 +652,10 @@ jobs:
           profile: debug
           save: 'false'
           binaries: 'true'
-      - name: Build the debug backend and support worker
+      - name: Build the debug backend
         if: steps.tools.outputs.binary-hit != 'true'
         run: tooling/cli/dispatchdev build
-      - name: Save the debug backend and support worker
+      - name: Save the debug backend
         if: steps.tools.outputs.binary-key != '' && steps.tools.outputs.binary-hit != 'true' && hashFiles('.ci-rust-cache/**/sha256') != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -685,13 +678,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      # The tests' sandbox installs from apt while the rest sets up. It runs no action, so it
-      # can't race the setup's own for the same one.
-      - id: sandbox
-        background: true
-        uses: ./.github/actions/setup-support-sandbox
       - uses: ./.github/actions/setup-tools
-      # Its only Rust build is the debug backend and worker, which the debug job or main's run
+      # Its only Rust build is the debug backend, which the debug job or main's run
       # saved.
       - uses: ./.github/actions/setup-build
         with:
@@ -701,7 +689,6 @@ jobs:
       # The generators' tests update the lock offline: fetch the crates it names, which Cargo's
       # cache held before the restored binaries replaced it.
       - run: cargo fetch --locked
-      - wait: sandbox
       - run: npm run check:ci -- api ${{ matrix.shard }}/2
   # The native collectors against their fixtures, with a real isolated browser.
   collectors:
@@ -720,7 +707,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-tools
-      # Its only Rust build is the debug backend and worker, which the debug job or main's run
+      # Its only Rust build is the debug backend, which the debug job or main's run
       # saved.
       - uses: ./.github/actions/setup-build
         with:
@@ -734,7 +721,7 @@ jobs:
         run: npm run test:browseros -- --shard ${{ matrix.shard }}
   # The Rust probe of that browser's isolation on the runner, on a runner of its own beside the
   # collectors' shards: it compiles its own test program, so it keeps Cargo's dependency cache
-  # beside the debug backend and worker.
+  # beside the debug backend.
   collectors-host:
     needs: [changes, debug]
     if: >-

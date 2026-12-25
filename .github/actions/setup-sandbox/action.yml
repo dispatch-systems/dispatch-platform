@@ -1,4 +1,4 @@
-name: Support execution sandbox
+name: Sandbox
 description: Install Bubblewrap and verify its isolated namespace support.
 inputs:
   needed:
@@ -9,7 +9,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Install the support execution sandbox
+    - name: Install the sandbox
       if: inputs.needed == 'true'
       shell: bash
       run: |

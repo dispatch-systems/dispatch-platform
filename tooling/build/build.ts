@@ -22,7 +22,7 @@ if (['.runtime/management', 'management'].some((tools) => fs.existsSync(path.joi
     'Build in an isolated checkout; the installed runtime is managed by the updater.',
   );
 const manifest = await replaceBuild(out, async (staging) => {
-  // The backend and the support worker, from one Cargo build or the cache that keeps them together.
+  // The backend, from a Cargo build or the cache that keeps it.
   execFileSync('tooling/cli/dispatchdev', debug ? ['build'] : ['build', '--release'], {
     stdio: 'inherit',
   });
@@ -32,38 +32,15 @@ const manifest = await replaceBuild(out, async (staging) => {
     }),
   );
   fs.mkdirSync(path.join(staging, 'services/rust'), { recursive: true });
-  const packaged = (name: string) => {
-    const binary = path.join(staging, 'services/rust', name);
-    fs.copyFileSync(
-      path.join(metadata.target_directory, debug ? 'debug' : 'release', name),
-      binary,
-    );
-    return binary;
-  };
-  const backend = packaged('dispatch-backend'),
-    worker = packaged('dispatch-support-worker');
-  const support = path.join(staging, 'services/support-worker');
-  fs.mkdirSync(support, { recursive: true });
-  fs.cpSync(path.join(root, 'services/support-worker/hermes'), path.join(support, 'hermes'), {
-    recursive: true,
-    filter: (source) => !source.includes('__pycache__') && !source.endsWith('.pyc'),
-  });
+  const backend = path.join(staging, 'services/rust/dispatch-backend');
   fs.copyFileSync(
-    path.join(root, 'ops/launchers/support-collection.py'),
-    path.join(support, 'support-collection.py'),
-  );
-  fs.copyFileSync(
-    path.join(root, 'ops/launchers/browseros-release.json'),
-    path.join(support, 'browseros-release.json'),
-  );
-  fs.copyFileSync(
-    path.join(root, 'ops/systemd/dispatch-support-worker.service'),
-    path.join(support, 'dispatch-support-worker.service'),
+    path.join(metadata.target_directory, debug ? 'debug' : 'release', 'dispatch-backend'),
+    backend,
   );
   // Stripped as the release profile strips its own: a debug build's debug information names this
   // machine's compiler.
-  if (debug) execFileSync('strip', [backend, worker], { stdio: 'inherit' });
-  execFileSync('python3', ['tooling/security/check-build-paths.py', backend, worker], {
+  if (debug) execFileSync('strip', [backend], { stdio: 'inherit' });
+  execFileSync('python3', ['tooling/security/check-build-paths.py', backend], {
     stdio: 'inherit',
   });
   // Test shared modules and route CSS too. Build metadata stays outside the served dashboard.
@@ -81,7 +58,7 @@ const manifest = await replaceBuild(out, async (staging) => {
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   fs.writeFileSync(
     path.join(staging, 'tooling/build-info.json'),
-    JSON.stringify({ commit, hostManagement: 1, supportWorker: 2, dashboardAssets }) + '\n',
+    JSON.stringify({ commit, hostManagement: 1, dashboardAssets }) + '\n',
   );
   writeManifest(staging, JSON.parse(fs.readFileSync('package.json', 'utf8')).version);
 });

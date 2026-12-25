@@ -107,12 +107,11 @@ pub fn test(path: &str) -> bool {
         || path.ends_with("/tests.rs")
 }
 
-/// Whether a path is documentation nothing acts on: Markdown, but not what agents follow: the AI
-/// Support worker's prompts and skills under `services/`, the review's own instructions, and in
-/// the agent docs' checkout, the skills and `AGENTS.md`.
+/// Whether a path is documentation nothing acts on: Markdown, but not what agents follow: the
+/// review's own instructions, and in the agent docs' checkout, the skills and `AGENTS.md`.
 fn documentation(path: &str) -> bool {
     path.ends_with(".md")
-        && !["services/", "tooling/review/", "skills/"]
+        && !["tooling/review/", "skills/"]
             .iter()
             .any(|prefix| path.starts_with(prefix))
         && path != "AGENTS.md"

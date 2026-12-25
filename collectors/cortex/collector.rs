@@ -240,14 +240,6 @@ impl Collector for Cortex {
     fn job_kind_for(&self, request: &Value) -> &'static str {
         collections::entry_for(request).job_kind
     }
-    fn verification_request(
-        &self,
-        store: &dispatch_core::db::Store,
-        dsp: &str,
-        input: &Value,
-    ) -> Result<Value> {
-        collections::verification::request(store, dsp, input)
-    }
     fn database(&self) -> Kind {
         DATABASE
     }

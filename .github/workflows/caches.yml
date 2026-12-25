@@ -68,8 +68,8 @@ jobs:
         with:
           path: ~/.cache/dispatch-browseros/browseros.deb
           key: dispatch-browseros-${{ hashFiles('ops/launchers/browseros-release.json') }}
-  # Cargo's dependency cache for the release backend and support worker. Main's build job
-  # saves the exact-input binaries it compiles, so this compiles them only to fill that cache:
+  # Cargo's dependency cache for the release backend. Main's build job
+  # saves the exact-input binary it compiles, so this compiles it only to fill that cache:
   # each Monday for the week's new generation, and after a push that changed the dependencies,
   # when it also saves the binaries, whichever of the two gets there first.
   release-binary:
@@ -89,12 +89,12 @@ jobs:
           # dependency cache itself whether it is current: binaries the build job saved first
           # would answer for it.
           reuse-binary: ${{ github.event_name == 'workflow_dispatch' }}
-      - name: Compile the release backend and support worker
+      - name: Compile the release backend
         if: >-
           steps.tools.outputs.binary-hit != 'true' &&
           (github.event_name != 'push' || steps.tools.outputs.dependencies-hit != 'true')
         run: tooling/cli/dispatchdev build --release
-      - name: Save the release backend and support worker
+      - name: Save the release backend
         if: steps.tools.outputs.binary-key != '' && steps.tools.outputs.binary-hit != 'true' && hashFiles('.ci-rust-cache/**/sha256') != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

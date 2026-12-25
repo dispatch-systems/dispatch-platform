@@ -3,10 +3,9 @@ import { filters, type FeatureFilter } from './useFeatureFilter.js';
 import type { FeatureSwitches, Item } from './useFeatureSwitches.js';
 
 // What a row says of its feature beside its name.
-function note(item: Item, { isOn, reaches, connection }: FeatureSwitches) {
-  if (item.kind === 'support') return isOn(item) ? 'On' : 'Off';
+function note(item: Item, { has, reaches, connection }: FeatureSwitches) {
   if (item.mandatory) return '';
-  if (!isOn(item)) return 'Off';
+  if (!has(item)) return 'Off';
   if (item.kind === 'connection') return <Badge value={connection(item)} />;
   return { shown: 'On', beta: 'Beta', hidden: 'Hidden' }[reaches(item)];
 }
@@ -23,7 +22,7 @@ export function FeatureList({
   selected: Item | undefined;
   choose: (id: string) => void;
 }) {
-  const { isOn, reaches } = features;
+  const { has, reaches } = features;
   return (
     <nav className="dsp-feature-list-pane" aria-label="Features">
       <SearchInput
@@ -46,13 +45,13 @@ export function FeatureList({
             {members.map((item) => (
               <button
                 key={item.id}
-                className={`dsp-feature-item ${isOn(item) ? '' : 'off'}`}
+                className={`dsp-feature-item ${has(item) ? '' : 'off'}`}
                 aria-current={item === selected ? 'true' : undefined}
                 onClick={() => choose(item.id)}
               >
                 <i aria-hidden="true" />
                 <span>{item.label}</span>
-                <small data-sight={item.kind === 'page' && isOn(item) ? reaches(item) : undefined}>
+                <small data-sight={item.kind === 'page' && has(item) ? reaches(item) : undefined}>
                   {note(item, features)}
                 </small>
               </button>
