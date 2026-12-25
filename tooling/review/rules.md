@@ -137,9 +137,9 @@ it, by the same rules. A change to one must be matched in the other and proved w
   `useUnsavedEdits` where the page asks its editors before it moves on. An editor with more to
   do as the page leaves it, as quick replies drop their edits, uses `useSaveChanges` and joins
   with `useLeaveGuard` itself. Only saving a contact, whose own save takes the question down,
-  draws `SaveChangesDialog` itself. `useSaveChanges` also has the browser ask before the tab
-  closes or refreshes, and keeps an update from reloading the page, so an editor adds no
-  `beforeunload` of its own.
+  draws `SaveChangesDialog` itself, and calls `useKeepUnsaved`, as `useSaveChanges` does, which
+  has the browser ask before the tab closes or refreshes and keeps an update from reloading the
+  page: an editor adds no `beforeunload` of its own.
 - No subtitles, taglines or descriptive text beneath page titles, section headings or card
   titles.
 - Links use `dspHash`/`platformHash` and `navigate`, never hand-written hash strings.

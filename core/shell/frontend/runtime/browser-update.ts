@@ -13,17 +13,20 @@ export function beginBrowserWrite() {
 
 let unsaved = 0;
 /**
- * Keeps the page for an editor's unsaved changes until the answer is called: no update reloads
- * it, and the browser asks before its tab closes or reloads.
+ * Keeps the page while an editor has unsaved changes: no update reloads it, and the browser asks
+ * before its tab closes or reloads.
  */
-export function keepUnsaved() {
-  const ask = (event: BeforeUnloadEvent) => event.preventDefault();
-  unsaved++;
-  window.addEventListener('beforeunload', ask);
-  return () => {
-    unsaved--;
-    window.removeEventListener('beforeunload', ask);
-  };
+export function useKeepUnsaved(dirty: boolean) {
+  useEffect(() => {
+    if (!dirty) return;
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    unsaved++;
+    window.addEventListener('beforeunload', ask);
+    return () => {
+      unsaved--;
+      window.removeEventListener('beforeunload', ask);
+    };
+  }, [dirty]);
 }
 
 export function useBrowserUpdate(enabled: boolean) {

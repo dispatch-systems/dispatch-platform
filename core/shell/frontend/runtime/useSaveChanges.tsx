@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { SaveChangesDialog } from '../ui/SaveChangesDialog.js';
-import { keepUnsaved } from './browser-update.js';
+import { useKeepUnsaved } from './browser-update.js';
 import type { Leave } from './leave.js';
 
 /** An editor's unsaved changes, as `useSaveChanges` asks about them. */
@@ -33,7 +33,7 @@ export function useSaveChanges({
   /** Shown over any other dialog or sheet open, as it is when the page itself asks. */
   above?: boolean;
 }) {
-  useEffect(() => (dirty ? keepUnsaved() : undefined), [dirty]);
+  useKeepUnsaved(dirty);
   // Where the editor was going when it asked, while it asks.
   const [going, setGoing] = useState<(() => void) | null>(null);
   const leave: Leave = (then) => (dirty ? setGoing(() => then) : then());

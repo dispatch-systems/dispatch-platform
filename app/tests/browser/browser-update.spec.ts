@@ -1,4 +1,9 @@
-import { test, expect, openDsp } from '../../../core/shell/tests/support/fixtures.js';
+import {
+  asksToClose,
+  test,
+  expect,
+  openDsp,
+} from '../../../core/shell/tests/support/fixtures.js';
 import {
   clockVisible,
   loginWithClock,
@@ -89,10 +94,7 @@ test('a half-written writeup holds the update back until it is discarded', async
   await page.getByRole('button', { name: 'New writeup' }).click();
   const plan = page.getByRole('textbox', { name: '3. Corrective action', exact: true });
   await plan.fill('Check the van before leaving.');
-  // Whether the browser would ask before the tab closes or reloads.
-  const asks = () =>
-    page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
-  expect(await asks()).toBe(true);
+  expect(await asksToClose(page)).toBe(true);
   await page.clock.pauseAt(new Date(Date.now() + 1000));
   const before = loads;
   ready = true;
@@ -105,7 +107,7 @@ test('a half-written writeup holds the update back until it is discarded', async
     .getByRole('button', { name: 'Discard changes', exact: true })
     .click();
   await clockVisible(page, page.getByRole('heading', { name: 'Conduct', exact: true }));
-  expect(await asks()).toBe(false);
+  expect(await asksToClose(page)).toBe(false);
   await expect
     .poll(async () => {
       await page.clock.runFor(1000);
