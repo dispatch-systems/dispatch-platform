@@ -1,6 +1,7 @@
 import { test, expect, asksToClose, login } from '../../../shell/tests/support/fixtures.js';
 import { capturedMail } from '../../../shell/tests/support/mail-support.js';
 import type { BrowserUpdate } from '../../../server/tests/support/update.js';
+import type { DemoRequest } from '../../api/index.js';
 import { asked, delivered, email as answer, fromSite } from '../support/demo-requests.js';
 
 test('New Clients opens a request beside its list, keeps a status it is given, shows the same requests as a board, and deletes one', async ({
@@ -163,7 +164,7 @@ test('a reply half written on New Clients keeps a page that could not load from 
   // The answer to a change may be older than what the page shows: a request it's without isn't
   // deleted, and the reply is there when the requests are next read.
   await page.route('**/api/platform/demo-requests/*/status', (route) =>
-    route.fulfill({ json: [] }),
+    route.fulfill({ json: [] satisfies DemoRequest[] }),
   );
   await open.getByLabel('Status').selectOption('Contacted');
   await expect(page.getByText('No requests yet')).toBeVisible();
