@@ -373,8 +373,8 @@ impl State {
             Err(error) => error,
         }
     }
-    /// Closes `session`, then undoes what its sign-in, if it was cut off, left its connection
-    /// saying: in a turn of its own after that, by when the sign-in either wrote it or never will.
+    /// Closes `session`, then undoes what a sign-in of its that was cut off left its connection
+    /// saying. Closed first: what the sign-in still had waiting for its turn writes nothing then.
     async fn let_go(self: &Arc<Self>, session: Arc<Session>) {
         self.browsers.revoke_current(&session).await;
         let state = self.clone();
