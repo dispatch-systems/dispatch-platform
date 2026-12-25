@@ -1,3 +1,4 @@
+import { loads } from '../../../core/shell/frontend/runtime/code.js';
 import type { DspView } from '../../../core/accounts/api/index.js';
 import type { SettingsAnswer, SettingsPage } from '../../../core/settings/api/index.js';
 import { getSettings, readSettings } from '../../../core/settings/api/client.js';
@@ -78,7 +79,7 @@ const customOn = (settings: SettingsAnswer, view: DspView, page: string | undefi
     section.custom ? (settingsSection(section.id) ?? []) : [],
   );
 /** Loads the code that draws a declared section. */
-export const loadSection = () => import('./Section.js');
+export const loadSection = loads(() => import('./Section.js'));
 /** Loads the code of a page's sections: its custom ones', and while it has a declared one, theirs. */
 export const loadPage = (settings: SettingsAnswer, view: DspView, page: string | undefined) => {
   const declared = drawnSections(settings, view).some(

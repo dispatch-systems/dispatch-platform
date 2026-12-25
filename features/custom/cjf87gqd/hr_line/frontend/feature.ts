@@ -1,5 +1,6 @@
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
 import { BriefcaseBusiness } from 'lucide-react';
+import { component, loads } from '../../../../../core/shell/frontend/runtime/code.js';
 import { lineSlots, type TextingLine } from '../../../../communications/frontend/lines.js';
 import { can } from '../../../../../core/shell/frontend/runtime/permissions.js';
 import type { FrontendFeature } from '../../../../../core/shell/frontend/runtime/slots.js';
@@ -13,8 +14,8 @@ declare module '../../../../../core/shell/frontend/runtime/slots.js' {
 
 // HR Line's frontend manifest, loaded up front: it stays small and loads the rest lazily.
 
-const loadCard = () => import('./connection/HrLineCard.js');
-const HrLineCard = lazy(() => loadCard().then((module) => ({ default: module.HrLineCard })));
+const loadCard = loads(() => import('./connection/HrLineCard.js'));
+const HrLineCard = component(loadCard, (module) => module.HrLineCard);
 
 /** Its line of the DSP's phones, as Dispatch Phone's page, count, alerts, banner and Display
  * section draw it for HR Line alone. */

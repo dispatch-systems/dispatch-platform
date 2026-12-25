@@ -1,5 +1,6 @@
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
 import { NotebookText } from 'lucide-react';
+import { component, loads } from '../../../../../core/shell/frontend/runtime/code.js';
 import type { DspView } from '../../../../../core/accounts/api/index.js';
 import { can } from '../../../../../core/shell/frontend/runtime/permissions.js';
 import { offered } from '../../../../../core/shell/frontend/runtime/exposes.js';
@@ -14,11 +15,9 @@ import type {
 // (what a feature exposes as `files`), the section only to those who see where they're kept. Its
 // screens, and what its card says, load with the workspace's page.
 
-const loadPage = () => import('../../../frontend/page.js');
-const SyncCanvasesSection = lazy(() =>
-  loadPage().then((module) => ({ default: module.SyncCanvasesSection })),
-);
-const CanvasSummary = lazy(() => loadPage().then((module) => ({ default: module.CanvasSummary })));
+const loadPage = loads(() => import('../../../frontend/page.js'));
+const SyncCanvasesSection = component(loadPage, (module) => module.SyncCanvasesSection);
+const CanvasSummary = component(loadPage, (module) => module.CanvasSummary);
 
 /** Its ID, as the backend declares it. */
 export const SYNC_CANVASES = 'slack.sync_canvases';

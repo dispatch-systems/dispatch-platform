@@ -1,10 +1,11 @@
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
+import { component, loads } from '{{toRoot}}core/shell/frontend/runtime/code.js';
 import type { FrontendFeature } from '{{toRoot}}core/shell/frontend/runtime/slots.js';
 
 // {{label}}'s frontend manifest, loaded up front: its connection's card, loaded lazily, and
 // what it puts in the platform owner's slots.
-const load = () => import('./index.js');
-const {{pascal}}Card = lazy(() => load().then((module) => ({ default: module.{{pascal}}Card })));
+const load = loads(() => import('./index.js'));
+const {{pascal}}Card = component(load, (module) => module.{{pascal}}Card);
 const read = '/api/dsp/connections/{{name}}';
 
 export const feature: FrontendFeature = {

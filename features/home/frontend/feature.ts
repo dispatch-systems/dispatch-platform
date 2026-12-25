@@ -1,5 +1,6 @@
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
 import { House } from 'lucide-react';
+import { component, loads } from '../../../core/shell/frontend/runtime/code.js';
 import type { FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
 import type { HomeLayout } from '../api/index.js';
 
@@ -14,8 +15,8 @@ declare module '../../../core/shell/frontend/runtime/preferences.js' {
   }
 }
 
-const load = () => import('./index.js');
-const HomePage = lazy(() => load().then((module) => ({ default: module.HomePage })));
+const load = loads(() => import('./index.js'));
+const HomePage = component(load, (module) => module.HomePage);
 
 export const feature: FrontendFeature = {
   name: 'home',

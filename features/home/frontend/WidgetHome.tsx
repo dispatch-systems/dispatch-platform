@@ -1,5 +1,6 @@
-import { Suspense, lazy, useMemo, useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
 import { Pencil, Plus } from 'lucide-react';
+import { component, loads } from '../../../core/shell/frontend/runtime/code.js';
 import type { DspView, SessionView } from '../../../core/accounts/api/index.js';
 import { useFillsWindow } from '../../../core/shell/frontend/runtime/fills.js';
 import { usePreference } from '../../../core/shell/frontend/runtime/preferences.js';
@@ -9,8 +10,8 @@ import { shown, type Arrange } from './layout.js';
 import { WidgetGrid } from './WidgetGrid.js';
 
 // Loaded as the member asks to arrange the page, with what dragging and resizing need.
-const loadEditor = () => import('./HomeEditor.js');
-const HomeEditor = lazy(() => loadEditor().then((module) => ({ default: module.HomeEditor })));
+const loadEditor = loads(() => import('./HomeEditor.js'));
+const HomeEditor = component(loadEditor, (module) => module.HomeEditor);
 const preload = () => void loadEditor().catch(() => undefined);
 
 /**

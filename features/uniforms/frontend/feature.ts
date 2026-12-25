@@ -1,5 +1,6 @@
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
 import { Shirt } from 'lucide-react';
+import { component, loads } from '../../../core/shell/frontend/runtime/code.js';
 import { begins } from '../../../core/shell/frontend/runtime/data-policy.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import type { FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
@@ -10,10 +11,8 @@ declare module '../../../core/shell/frontend/runtime/slots.js' {
   }
 }
 
-const load = () => import('./index.js');
-const UniformInventoryPage = lazy(() =>
-  load().then((module) => ({ default: module.UniformInventoryPage })),
-);
+const load = loads(() => import('./index.js'));
+const UniformInventoryPage = component(load, (module) => module.UniformInventoryPage);
 
 export const feature: FrontendFeature = {
   name: 'uniforms',

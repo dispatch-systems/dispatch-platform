@@ -1,5 +1,6 @@
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
 import { Bot } from 'lucide-react';
+import { component, loads } from '../../core/shell/frontend/runtime/code.js';
 import type { Access, FrontendFeature } from '../../core/shell/frontend/runtime/slots.js';
 
 // The MCP's frontend manifest, loaded up front: it stays small and loads its pages lazily.
@@ -13,11 +14,9 @@ declare module '../../core/shell/frontend/runtime/slots.js' {
   }
 }
 
-const loadAgents = () => import('./index.js');
-const AgentsPage = lazy(() => loadAgents().then((module) => ({ default: module.AgentsPage })));
-const AuthorizePage = lazy(() =>
-  loadAgents().then((module) => ({ default: module.AuthorizePage })),
-);
+const loadAgents = loads(() => import('./index.js'));
+const AgentsPage = component(loadAgents, (module) => module.AgentsPage);
+const AuthorizePage = component(loadAgents, (module) => module.AuthorizePage);
 
 const platformOwner = ({ session }: Access) => session.user.platformOwner;
 

@@ -1,5 +1,6 @@
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
 import { Blocks, Hash } from 'lucide-react';
+import { component, loads } from '../../../core/shell/frontend/runtime/code.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import {
   connectionIntegrations,
@@ -19,18 +20,14 @@ import { CHANNELS, INTEGRATIONS } from './sections.js';
 // of Settings lazily. Its error codes are worded in its API client, which loads with them: only
 // they and New make the calls that raise them.
 
-const loadCards = () => import('./settings.js');
-const SlackCards = lazy(() => loadCards().then((module) => ({ default: module.SlackCards })));
-const NewSlack = lazy(() => loadCards().then((module) => ({ default: module.NewSlack })));
-const SlackLogo = lazy(() => loadCards().then((module) => ({ default: module.SlackLogo })));
-const loadPage = () => import('./page.js');
-const Workspaces = lazy(() => loadPage().then((module) => ({ default: module.Workspaces })));
-const ChannelsSection = lazy(() =>
-  loadPage().then((module) => ({ default: module.ChannelsSection })),
-);
-const IntegrationsSection = lazy(() =>
-  loadPage().then((module) => ({ default: module.IntegrationsSection })),
-);
+const loadCards = loads(() => import('./settings.js'));
+const SlackCards = component(loadCards, (module) => module.SlackCards);
+const NewSlack = component(loadCards, (module) => module.NewSlack);
+const SlackLogo = component(loadCards, (module) => module.SlackLogo);
+const loadPage = loads(() => import('./page.js'));
+const Workspaces = component(loadPage, (module) => module.Workspaces);
+const ChannelsSection = component(loadPage, (module) => module.ChannelsSection);
+const IntegrationsSection = component(loadPage, (module) => module.IntegrationsSection);
 
 export const feature: FrontendFeature = {
   name: 'slack',

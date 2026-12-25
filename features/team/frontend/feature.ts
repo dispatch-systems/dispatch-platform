@@ -1,5 +1,6 @@
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
 import { Users } from 'lucide-react';
+import { component, loads } from '../../../core/shell/frontend/runtime/code.js';
 import type { DspView } from '../../../core/accounts/api/index.js';
 import { begins } from '../../../core/shell/frontend/runtime/data-policy.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
@@ -11,8 +12,8 @@ declare module '../../../core/shell/frontend/runtime/slots.js' {
   }
 }
 
-const load = () => import('./index.js');
-const TeamPage = lazy(() => load().then((module) => ({ default: module.TeamPage })));
+const load = loads(() => import('./index.js'));
+const TeamPage = component(load, (module) => module.TeamPage);
 const manages = (view?: DspView) =>
   can(view, 'members.invite') || can(view, 'members.manage') || can(view, 'roles.manage');
 

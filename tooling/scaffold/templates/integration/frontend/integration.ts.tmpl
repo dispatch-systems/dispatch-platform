@@ -1,7 +1,10 @@
 {{#own}}
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
 {{/own}}
 import { {{icon}} } from 'lucide-react';
+{{#own}}
+import { component, loads } from '{{toRoot}}core/shell/frontend/runtime/code.js';
+{{/own}}
 import type {
   ConnectionIntegration,
 {{#own}}
@@ -13,10 +16,8 @@ import type {
 // settings, listed under Integrations while it's on{{/own}}.
 
 {{#own}}
-const loadSection = () => import('./{{pascal}}Section.js');
-const {{pascal}}Section = lazy(() =>
-  loadSection().then((module) => ({ default: module.{{pascal}}Section })),
-);
+const loadSection = loads(() => import('./{{pascal}}Section.js'));
+const {{pascal}}Section = component(loadSection, (module) => module.{{pascal}}Section);
 
 {{/own}}
 /** Its ID, as the backend declares it. */
