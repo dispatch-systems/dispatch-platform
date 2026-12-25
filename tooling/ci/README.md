@@ -89,9 +89,9 @@ runs in the checkout, which records itself in `.runtime/dev-server.json` while i
 on Linux and macOS alike; `check`, `test` and `verify` first ask `tooling/ci/python.py` whether
 `python3` can run them.
 `dispatchdev build` builds the package's executable, the backend, through a cache keyed by its
-exact inputs and the compiler's fingerprint, and packs the relay app's APKs CI signed, from the folder `DISPATCH_RELAY_APPS` names, in
-`dashboard/relay/` ([Releases](../../android/README.md#releases)), which `npm run build` copies into
-the package.
+exact inputs and the compiler's fingerprint, and packs the relay app's APKs CI signed, from the
+folder `DISPATCH_RELAY_APPS` names, in `dashboard/relay/`
+([Releases](../../android/README.md#releases)), which `npm run build` copies into the package.
 `dispatchdev test` runs the tests a change touches, committed or not, or `--all` of the Rust and
 API tests, one at a time, a line each. Each run builds in a folder it holds under
 `.test-build/`, without incremental data, and deletes it when it ends, with the release build
