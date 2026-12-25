@@ -8,6 +8,7 @@ import './list-row.css';
 // with.
 
 export function ListRow({
+  id,
   className,
   selected,
   waits,
@@ -21,6 +22,8 @@ export function ListRow({
   warm,
   done,
 }: {
+  /** What it is of: a conversation, a group or a driver, by its ID. */
+  id: string;
   /** What kind of row it is, beside `convo`. */
   className?: string;
   selected: boolean;
@@ -42,7 +45,7 @@ export function ListRow({
 }) {
   const classes = ['convo', className, selected && 'selected', waits && 'waits'];
   return (
-    <li className={classes.filter(Boolean).join(' ')}>
+    <li className={classes.filter(Boolean).join(' ')} data-row={id}>
       <button
         className="convo-open"
         aria-current={selected || undefined}
