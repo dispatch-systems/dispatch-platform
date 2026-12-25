@@ -12,14 +12,17 @@ mod session;
 mod start;
 pub use crate::collection::registry::Provider;
 use crate::{
-    Changes, Error, Result, State,
+    Changes, Code, Error, Result, State,
     accounts::Context,
     collection::{api::types::Connection, readers::turn::admitted},
     db::{self, Store},
     ensure,
+    foundation::observability,
+    server::cache::DataDomain,
 };
 pub(crate) use authority::ProviderAuthority;
 pub use driver::{Collected, Command, Driver, Event, Pending, Run};
+use serde_json::json;
 pub use session::Session;
 use std::{
     collections::HashMap,
@@ -301,6 +304,20 @@ impl ProviderBrowser {
 }
 
 impl Store {
+    /// Leaves the DSP's connection to `provider` to its owner, while `revision` is still its
+    /// enabled one: the session the provider stopped at goes, and nothing by itself starts
+    /// another, or changes the connection, until they sign in (`ProviderAuthority::check`).
+    fn leave_to_owner(&self, dsp: &str, provider: Provider, revision: i64) -> Result<()> {
+        if self.connection_revision(dsp, provider)? != Some(revision) {
+            return Ok(());
+        }
+        self.discard_session(dsp, provider)?;
+        let error = Code::CaptchaRequired.as_str();
+        self.connection_state(dsp, provider, revision, "error", Some(error))?;
+        // A live reader's own session goes now: held until they sign in, it would be read with.
+        self.readers_moved();
+        Ok(())
+    }
     /// Credential changes reset only this collector's sessions, the one a sign-in saved with
     /// them. Call after its browser worker closes; other collectors' profiles must survive
     /// unchanged.
@@ -330,6 +347,31 @@ impl Store {
     }
 }
 impl State {
+    /// What a read or a sign-in ends with once `provider` asked it for a person
+    /// (`captcha_required`), which nothing here answers: the DSP's connection is left to its
+    /// owner, at the `revision` it was asked under.
+    pub async fn left_to_owner(
+        self: &Arc<Self>,
+        dsp: &str,
+        provider: Provider,
+        revision: i64,
+    ) -> Error {
+        observability::event(
+            "warn",
+            "connection.left_to_owner",
+            json!({"provider":provider.id(),"dspId":dsp}),
+        );
+        let id = dsp.to_owned();
+        let left = self
+            .write(Changes::Domain(id.clone(), DataDomain::TENANT), move |db| {
+                db.leave_to_owner(&id, provider, revision)
+            })
+            .await;
+        match left {
+            Ok(()) => Error::new(Code::CaptchaRequired, 409),
+            Err(error) => error,
+        }
+    }
     /// Closes the DSP's browsers that the live reader `reader` opened, as it stops reading
     /// there, on a task of its own: what a hook still holds of one fails from then on, and the
     /// caller waits on none of them, as one still starting would keep it waiting.
@@ -373,19 +415,8 @@ impl State {
                 let provider = session.provider;
                 let _ = self
                     .write(
-                        Changes::Domain(
-                            session.dsp.clone(),
-                            crate::server::cache::DataDomain::TENANT,
-                        ),
-                        move |db| {
-                            db.connection_state(
-                                &id,
-                                provider,
-                                revision,
-                                "error",
-                                Some("verification_expired"),
-                            )
-                        },
+                        Changes::Domain(session.dsp.clone(), DataDomain::TENANT),
+                        move |db| db.expire_sign_in(&id, provider, revision),
                     )
                     .await;
             }

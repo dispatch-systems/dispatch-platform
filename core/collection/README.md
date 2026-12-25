@@ -24,11 +24,11 @@ What a run or a sign-in failed with is a code, which every page words with `fail
 Live readers (`backend/readers/`) run what features declare in `live_readers` within the
 server, beside the jobs rather than as them (`manifest/README.md`, "Live readers", says what a
 feature declares). The server plans each served DSP's reading as it starts, each minute, and at
-once when a write switches a feature or saves a DSP's settings; one light task for each DSP
-whose reader's feature is on and whose schedule is set waits for each slot of its grid, every
-interval from its window's start on each day the window opens, reads, hands a whole read to its
-reader to keep, and stops each day it started as its window closes, though that day is no
-longer one it opens on.
+once when a write switches a feature, saves a DSP's settings or leaves its connection to its
+owner; one light task for each DSP whose reader's feature is on and whose schedule is set waits
+for each slot of its grid, every interval from its window's start on each day the window opens,
+reads, hands a whole read to its reader to keep, and stops each day it started as its window
+closes, though that day is no longer one it opens on.
 At most `READS_AT_ONCE` reads run at once across the server, and the stops that save their
 days: a stop waits its turn for as long as that takes. A read waits for its turn, and then runs,
 for its interval at most, and five minutes at most however seldom it reads (`Plan::timeout`): a
@@ -84,9 +84,21 @@ sweep takes it, and no job's end closes it; it closes rather than wait for an ow
 verification (`verification_required`), and when dropped. A start dropped partway, as a read
 cut off, closes what it registered, as any start of a provider's browser now does. What a hook
 takes from a sign-in to keep after the browser closes, as a provider's cookies, it binds to
-`Store::connection_revision(dsp, provider)`: the connection's revision while it's enabled, none
-while it's disabled. Replacing the credentials or disabling the connection moves it on, so what
-was taken under another revision is stale and goes unused.
+`Store::readable_revision(dsp, provider)`: the connection's revision while it's enabled, none
+while it's disabled or left to its owner. Replacing the credentials or disabling the connection
+moves it on, so what was taken under another revision is stale and goes unused.
+
+A provider may ask for a person, as with a puzzle, which nothing here answers. Its collector then
+fails with `captcha_required`, and the sign-in, collection or live read under way ends with that
+and leaves the connection to its owner (`State::left_to_owner`, which a live reader calls itself):
+the session saved for the next job goes, and the connection shows the same code. It goes on doing
+so until its owner has signed in or replaced its credentials, whatever a check of theirs comes to
+short of that (`Store::connection_state`). Until then nothing else goes on with it: what a job or a
+live reader's browser would do next is refused by its authority (`ProviderAuthority::check`), so
+each job after fails the same and asks the provider nothing, and one signing in meanwhile leaves
+the connection as it is. A live reader reads nothing, as the connection has no
+`readable_revision`: what it holds of a session goes at once, or it would read on with it once they
+have. A connection signed in again meanwhile, at another revision, is left as it is.
 
 A collector whose connection needs no browser, as one that reads its provider's own API with a
 key, hands core its own driver for those credentials (`Collector::direct`): core starts no

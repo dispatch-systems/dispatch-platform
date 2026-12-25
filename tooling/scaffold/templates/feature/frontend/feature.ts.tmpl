@@ -1,9 +1,12 @@
 {{#screens}}
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
 {{/screens}}
 {{#iconImport}}
 import { {{icon}} } from 'lucide-react';
 {{/iconImport}}
+{{#screens}}
+import { component, loads } from '{{toRoot}}core/shell/frontend/runtime/code.js';
+{{/screens}}
 {{#canImport}}
 import { can } from '{{toRoot}}core/shell/frontend/runtime/permissions.js';
 {{/canImport}}
@@ -26,8 +29,8 @@ declare module '{{toRoot}}core/shell/frontend/runtime/slots.js' {
   }
 }
 
-const loadPage = () => import('./index.js');
-const {{pascal}}Page = lazy(() => loadPage().then((module) => ({ default: module.{{pascal}}Page })));
+const loadPage = loads(() => import('./index.js'));
+const {{pascal}}Page = component(loadPage, (module) => module.{{pascal}}Page);
 {{/page}}
 {{#sidebar}}
 declare module '{{toRoot}}core/shell/frontend/runtime/slots.js' {
@@ -36,16 +39,16 @@ declare module '{{toRoot}}core/shell/frontend/runtime/slots.js' {
   }
 }
 
-const loadPage = () => import('./index.js');
+const loadPage = loads(() => import('./index.js'));
 {{sidebarLazies}}
 {{/sidebar}}
 {{#tab}}
-const loadTab = () => import('./{{pascal}}Tab.js');
-const {{pascal}}Tab = lazy(() => loadTab().then((module) => ({ default: module.{{pascal}}Tab })));
+const loadTab = loads(() => import('./{{pascal}}Tab.js'));
+const {{pascal}}Tab = component(loadTab, (module) => module.{{pascal}}Tab);
 {{/tab}}
 {{#connection}}
-const loadCard = () => import('./connection/{{pascal}}Card.js');
-const {{pascal}}Card = lazy(() => loadCard().then((module) => ({ default: module.{{pascal}}Card })));
+const loadCard = loads(() => import('./connection/{{pascal}}Card.js'));
+const {{pascal}}Card = component(loadCard, (module) => module.{{pascal}}Card);
 {{/connection}}
 
 export const feature: FrontendFeature = {

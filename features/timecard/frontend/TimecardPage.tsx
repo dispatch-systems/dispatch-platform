@@ -1,6 +1,5 @@
 import { useUpdateState } from '../../../core/shell/frontend/runtime/navigation-state.js';
 import {
-  lazy,
   Suspense,
   use,
   useEffect,
@@ -10,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { ArrowRight, RefreshCw, Settings } from 'lucide-react';
+import { component, loads } from '../../../core/shell/frontend/runtime/code.js';
 import type { DspView } from '../../../core/accounts/api/index.js';
 import type { EmployeeTimecardPeriod } from '../api/index.js';
 import { paycomDefaults } from './paycom.js';
@@ -35,12 +35,12 @@ import { EmployeePeriodSync } from './tabs/employees/EmployeePeriodSync.js';
 import { useDailySync } from './useDailySync.js';
 import { lateLink, shownTimecardTabs, preferredTimecardTab, selectedTimecardTab } from './tabs.js';
 
-const loadEmployees = () => import('./tabs/employees/EmployeesPage.js');
-const loadTimecards = () => import('./tabs/daily/TimecardsPage.js');
-const loadMeals = () => import('./tabs/meal-breaks/MealBreaksPage.js');
-const EmployeesPage = lazy(() => loadEmployees().then((m) => ({ default: m.EmployeesPage })));
-const TimecardsPage = lazy(() => loadTimecards().then((m) => ({ default: m.TimecardsPage })));
-const MealBreaksPage = lazy(() => loadMeals().then((m) => ({ default: m.MealBreaksPage })));
+const loadEmployees = loads(() => import('./tabs/employees/EmployeesPage.js'));
+const loadTimecards = loads(() => import('./tabs/daily/TimecardsPage.js'));
+const loadMeals = loads(() => import('./tabs/meal-breaks/MealBreaksPage.js'));
+const EmployeesPage = component(loadEmployees, (m) => m.EmployeesPage);
+const TimecardsPage = component(loadTimecards, (m) => m.TimecardsPage);
+const MealBreaksPage = component(loadMeals, (m) => m.MealBreaksPage);
 
 function loadTab(tab: string) {
   return tab === 'employees'
@@ -62,7 +62,7 @@ export function preloadTimecardPage(view: DspView) {
   return loadTab(selectedTimecardTab(view) ?? 'timecards');
 }
 
-/** Import completion alone does not mean React has resolved the selected lazy component. */
+/** Whether the selected tab has been drawn: one never drawn may still wait for its code. */
 export function isTimecardPageReady(view: DspView) {
   return committedTabs.has(selectedTimecardTab(view) ?? 'timecards');
 }

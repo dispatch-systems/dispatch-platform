@@ -444,6 +444,11 @@ impl State {
         let dsp = session.dsp.clone();
         let revision = session.revision;
         let provider = session.provider;
+        if let Err(error) = result
+            && error.is(crate::Code::CaptchaRequired)
+        {
+            return Err(self.left_to_owner(&dsp, provider, revision).await);
+        }
         let recoverable = result
             .as_ref()
             .is_err_and(|e| e.is_any(crate::Code::RECOVERABLE));

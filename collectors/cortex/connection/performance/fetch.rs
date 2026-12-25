@@ -189,16 +189,16 @@ impl From<Error> for Failed {
     }
 }
 /// `read` of each index below `count`, `lanes` at once, each lane taking the next index as it
-/// finishes one: what each lane read, by index, or the error the first read to fail met.
-/// Once a read failed the whole has, so no lane takes another; reads already asked drain.
-async fn in_lanes<T, F, Fut>(count: usize, lanes: usize, read: F) -> Vec<Result<Vec<(usize, T)>>>
+/// finishes one: every one read, in order. Once a read failed the whole has, so no lane takes
+/// another; reads already asked drain.
+async fn in_lanes<T, F, Fut>(count: usize, lanes: usize, read: F) -> Result<Vec<T>>
 where
     F: Fn(usize) -> Fut,
     Fut: Future<Output = Result<T>>,
 {
     let next = AtomicUsize::new(0);
     let failed = AtomicBool::new(false);
-    futures_util::future::join_all((0..lanes).map(|_| async {
+    let lanes = futures_util::future::join_all((0..lanes).map(|_| async {
         let mut read_here = Vec::new();
         while !failed.load(Ordering::SeqCst) {
             let index = next.fetch_add(1, Ordering::SeqCst);
@@ -207,14 +207,18 @@ where
             }
             match read(index).await {
                 Ok(value) => read_here.push((index, value)),
-                // Only the first failure is the read's: those after it follow from it.
-                Err(error) if !failed.swap(true, Ordering::SeqCst) => return Err(error),
-                Err(_) => break,
+                Err(error) => {
+                    failed.store(true, Ordering::SeqCst);
+                    return Err(error);
+                }
             }
         }
         Ok(read_here)
     }))
-    .await
+    .await;
+    let mut read: Vec<_> = gate::drained(lanes)?.into_iter().flatten().collect();
+    read.sort_unstable_by_key(|(index, _)| *index);
+    Ok(read.into_iter().map(|(_, value)| value).collect())
 }
 
 impl Driver {
@@ -353,11 +357,10 @@ impl Driver {
         }))
     }
     /// Parallel reads, `lanes` at once and no more than the account's gate admits,
-    /// preserving the requested order; the first that fails fails them all, with the error
-    /// of the first lane in order that met one. A read Cortex throttles is asked again
-    /// once the account has cooled, within the turn's budget. The first answer shows the
-    /// session and the address work, and with `close` the browser closes then: nothing
-    /// after it needs a page.
+    /// preserving the requested order; one that fails fails them all (`gate::drained`). A read
+    /// Cortex throttles is asked again once the account has cooled, within the turn's budget.
+    /// The first answer shows the session and the address work, and with `close` the browser
+    /// closes then: nothing after it needs a page.
     async fn read_all(
         &self,
         api: &Api,
@@ -376,7 +379,7 @@ impl Driver {
         let reporting = AtomicBool::new(false);
         let (http, referer, turn, done, answered, reporting) =
             (&http, &referer, &turn, &done, &answered, &reporting);
-        let lanes = in_lanes(reads.len(), lanes, |index| async move {
+        let replies = in_lanes(reads.len(), lanes, |index| async move {
             let read = &reads[index];
             let dataset = read.dataset;
             let url = api.address(dataset, station, &read.from, &read.to);
@@ -401,21 +404,11 @@ impl Driver {
             }
             Ok((url, rows))
         })
-        .await;
-        let mut replies: Vec<Option<(String, Vec<Value>)>> = reads.iter().map(|_| None).collect();
-        for lane in lanes {
-            let lane = lane.map_err(|error| Failed {
-                error,
-                answered: answered.load(Ordering::SeqCst),
-            })?;
-            for (index, reply) in lane {
-                replies[index] = Some(reply);
-            }
-        }
-        let replies = replies
-            .into_iter()
-            .map(|reply| reply.ok_or_else(|| Error::new("performance_capture_invalid", 502)))
-            .collect::<Result<Vec<_>>>()?;
+        .await
+        .map_err(|error| Failed {
+            error,
+            answered: answered.load(Ordering::SeqCst),
+        })?;
         turn.finished();
         Ok(replies)
     }

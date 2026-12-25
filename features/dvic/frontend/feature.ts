@@ -1,5 +1,6 @@
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
 import { ClipboardCheck } from 'lucide-react';
+import { component, loads } from '../../../core/shell/frontend/runtime/code.js';
 import type { DspView } from '../../../core/accounts/api/index.js';
 import { begins } from '../../../core/shell/frontend/runtime/data-policy.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
@@ -12,12 +13,13 @@ declare module '../../../core/shell/frontend/runtime/slots.js' {
 }
 
 let pageReady: ((view: DspView) => boolean) | undefined;
-const load = () =>
+const load = loads(() =>
   import('./index.js').then((module) => {
     pageReady = module.isDvicPageReady;
     return module;
-  });
-const DvicPage = lazy(() => load().then((module) => ({ default: module.DvicPage })));
+  }),
+);
+const DvicPage = component(load, (module) => module.DvicPage);
 
 export const feature: FrontendFeature = {
   name: 'dvic',

@@ -1,5 +1,6 @@
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
 import { MessagesSquare } from 'lucide-react';
+import { component, loads } from '../../../core/shell/frontend/runtime/code.js';
 import { begins } from '../../../core/shell/frontend/runtime/data-policy.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import type { FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
@@ -14,20 +15,14 @@ declare module '../../../core/shell/frontend/runtime/slots.js' {
 
 // Communications' frontend manifest, loaded up front: it stays small and loads the rest lazily.
 
-const load = () => import('./index.js');
-const CommunicationsPage = lazy(() =>
-  load().then((module) => ({ default: module.CommunicationsPage })),
-);
-const loadDisplay = () => import('./display/DisplaySettings.js');
-const DisplaySettings = lazy(() =>
-  loadDisplay().then((module) => ({ default: module.DisplaySettings })),
-);
-const loadQuickReplies = () => import('./replies/QuickRepliesSettings.js');
-const QuickRepliesSettings = lazy(() =>
-  loadQuickReplies().then((module) => ({ default: module.QuickRepliesSettings })),
-);
-const loadPhones = () => import('./texting/phone/PhonesCard.js');
-const PhonesCard = lazy(() => loadPhones().then((module) => ({ default: module.PhonesCard })));
+const load = loads(() => import('./index.js'));
+const CommunicationsPage = component(load, (module) => module.CommunicationsPage);
+const loadDisplay = loads(() => import('./display/DisplaySettings.js'));
+const DisplaySettings = component(loadDisplay, (module) => module.DisplaySettings);
+const loadQuickReplies = loads(() => import('./replies/QuickRepliesSettings.js'));
+const QuickRepliesSettings = component(loadQuickReplies, (module) => module.QuickRepliesSettings);
+const loadPhones = loads(() => import('./texting/phone/PhonesCard.js'));
+const PhonesCard = component(loadPhones, (module) => module.PhonesCard);
 
 const here = (path: string) => begins(path, '/api/dsp/communications');
 export const feature: FrontendFeature = {

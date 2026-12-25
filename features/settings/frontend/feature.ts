@@ -1,5 +1,6 @@
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
 import { Settings } from 'lucide-react';
+import { component, loads } from '../../../core/shell/frontend/runtime/code.js';
 import type { Access, FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
 import { prefetchSettings, preloadSettings } from './pages.js';
 
@@ -10,10 +11,12 @@ declare module '../../../core/shell/frontend/runtime/slots.js' {
 }
 
 // The page, what the member has in Settings and the code of the page it opens on load
-// together, so the page opens whole. Its sidebar is in the same code.
+// together, so the page opens whole. Its sidebar is in the same code. Drawn first, the page shows
+// that the rest is on its way.
+const loadPage = loads(() => import('./index.js'));
 const load = (access?: Access) =>
-  Promise.all([import('./index.js'), preloadSettings(access?.view)]).then(([module]) => module);
-const SettingsPage = lazy(() => load().then((module) => ({ default: module.SettingsPage })));
+  Promise.all([loadPage(), preloadSettings(access?.view)]).then(([module]) => module);
+const SettingsPage = component(loadPage, (module) => module.SettingsPage);
 
 export const feature: FrontendFeature = {
   name: 'settings',
@@ -26,7 +29,7 @@ export const feature: FrontendFeature = {
       scope: 'dsp',
       label: 'Settings',
       icon: Settings,
-      draw: { load: () => import('./index.js').then((module) => module.SettingsSidebar) },
+      draw: { load: () => loadPage().then((module) => module.SettingsSidebar) },
     },
   ],
   routes: [

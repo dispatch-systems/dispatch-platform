@@ -1,5 +1,6 @@
-import { lazy, Suspense, useState, useEffect, useLayoutEffect, useMemo } from 'react';
+import { Suspense, useState, useEffect, useLayoutEffect, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
+import { component, loads } from '../../core/shell/frontend/runtime/code.js';
 import type { SessionView } from '../../core/accounts/api/index.js';
 import {
   FeedbackMessages,
@@ -21,14 +22,10 @@ import {
   loadReplyChecks,
 } from '../../core/shell/frontend/runtime/slots.js';
 import { useAppAdmission } from './useAppAdmission.js';
-const loadAuth = () => import('../../core/accounts/frontend/index.js');
-const SignedOutScreen = lazy(() =>
-  loadAuth().then((module) => ({ default: module.SignedOutScreen })),
-);
-const DspOnboarding = lazy(() => loadAuth().then((module) => ({ default: module.DspOnboarding })));
-const SecurityPrompt = lazy(() =>
-  loadAuth().then((module) => ({ default: module.SecurityPrompt })),
-);
+const loadAuth = loads(() => import('../../core/accounts/frontend/index.js'));
+const SignedOutScreen = component(loadAuth, (module) => module.SignedOutScreen);
+const DspOnboarding = component(loadAuth, (module) => module.DspOnboarding);
+const SecurityPrompt = component(loadAuth, (module) => module.SecurityPrompt);
 import { Loading } from '../../core/shell/frontend/ui/Loading.js';
 import { Modal } from '../../core/shell/frontend/ui/Modal.js';
 import { PageBoundary } from '../../core/shell/frontend/runtime/PageBoundary.js';

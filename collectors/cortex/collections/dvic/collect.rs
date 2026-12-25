@@ -309,19 +309,8 @@ impl Driver {
                 .inspect_err(|_| turn.stop())
             })
             .collect();
-        let lists: Vec<_> = stream::iter(weeks).buffered(DOWNLOADS).collect().await;
-        let (mut listed, mut failure) = (Vec::new(), None::<Error>);
-        for list in lists {
-            match list {
-                Ok(list) => listed.extend(list),
-                // The week that failed the listing names why, not the weeks it stopped.
-                Err(error) if failure.as_ref().is_none_or(gate::stopped) => failure = Some(error),
-                Err(_) => {}
-            }
-        }
-        if let Some(error) = failure {
-            return Err(error);
-        }
+        let lists = stream::iter(weeks).buffered(DOWNLOADS).collect().await;
+        let listed = gate::drained(lists)?.into_iter().flatten().collect();
         turn.finished();
         Ok(listed)
     }

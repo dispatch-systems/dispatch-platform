@@ -1,5 +1,6 @@
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
 import { FolderOpen } from 'lucide-react';
+import { component, loads } from '../../../core/shell/frontend/runtime/code.js';
 import { begins } from '../../../core/shell/frontend/runtime/data-policy.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import type { FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
@@ -14,15 +15,11 @@ declare module '../../../core/shell/frontend/runtime/slots.js' {
   }
 }
 
-const loadPage = () => import('./index.js');
-const DocumentsPage = lazy(() => loadPage().then((module) => ({ default: module.DocumentsPage })));
-const loadCards = () => import('./settings.js');
-const GoogleDriveCard = lazy(() =>
-  loadCards().then((module) => ({ default: module.GoogleDriveCard })),
-);
-const GoogleAccountCard = lazy(() =>
-  loadCards().then((module) => ({ default: module.GoogleAccountCard })),
-);
+const loadPage = loads(() => import('./index.js'));
+const DocumentsPage = component(loadPage, (module) => module.DocumentsPage);
+const loadCards = loads(() => import('./settings.js'));
+const GoogleDriveCard = component(loadCards, (module) => module.GoogleDriveCard);
+const GoogleAccountCard = component(loadCards, (module) => module.GoogleAccountCard);
 
 export const feature: FrontendFeature = {
   name: 'documents',

@@ -286,6 +286,8 @@ function hooked(answers: Record<string, { status: number; body: string }>) {
     Request: globalThis.Request,
     XMLHttpRequest: Request,
     location: { origin, href: href(scope.date, true) },
+    // The application has rendered nothing yet.
+    document: { querySelectorAll: () => [] },
     fetch: async (url: string) => {
       const { status, body } = answer(url);
       return new Response(body, { status });
@@ -306,6 +308,8 @@ function hooked(answers: Record<string, { status: number; body: string }>) {
       run(`window.__dispatchMeals.want(${JSON.stringify({ candidate: route, scope, origin })})`),
     taken: () => run('window.__dispatchMeals.taken()'),
     list: () => run(`window.__dispatchMeals.list(${JSON.stringify({ scope, origin })})`),
+    // Whether the page shows the scope, as meal.js reads it there.
+    shows: () => run(`(${script})(${JSON.stringify({ origin, scope, kind: 'scope' })}, ${rules})`),
     // What the application sees of its request: an itinerary's, or the address `id` names.
     request(id = 'itinerary-1', type = '') {
       const xhr = new context.XMLHttpRequest();
@@ -382,9 +386,9 @@ test('the hook keeps a response that arrives before its route is named, and only
 
 test('the hook leaves a failed request to the application and tells the collection', () => {
   const [candidate] = read(finished(), href()).candidates;
-  const page = hooked({ 'itinerary-1': { status: 401, body: 'signed out' } });
+  const page = hooked({ 'itinerary-1': { status: 401, body: 'refused' } });
   page.expect(candidate);
-  assert.deepEqual(page.request(), { status: 401, body: 'signed out' });
+  assert.deepEqual(page.request(), { status: 401, body: 'refused' });
   assert.deepEqual(page.take(), { unanswered: true });
 });
 
@@ -513,6 +517,43 @@ test("the hook reads the day's list from its response as meal.js reads it from t
   strict.request(summaries());
   assert.deepEqual(strict.list(), read(rejected, href()));
   assert.equal(strict.list().candidates[0].unreadable, 'meal_start');
+});
+
+const captcha = { error: 'captcha_required', reason: 'captcha' };
+
+test('a list Cortex answers by asking for a person ends the wait for the page to show it', async () => {
+  for (const fetched of [false, true]) {
+    const answers = { list: { status: 428, body: 'refused' } };
+    const app = hooked(answers);
+    const ask = async () =>
+      fetched ? await app.context.fetch(summaries()) : app.request(summaries());
+    assert.equal(app.shows().reason, 'summaries_loading', 'The list is on its way');
+    assert.equal(app.list(), null);
+    // The application is told as sent.
+    assert.equal((await ask()).status, 428);
+    assert.deepEqual(app.shows(), captcha);
+    assert.deepEqual(app.list(), captcha);
+    // Whatever Cortex answers next, it asked for a person.
+    answers.list = { status: 200, body: listed(page()) };
+    assert.equal((await ask()).status, 200);
+    assert.deepEqual(app.shows(), captcha);
+    assert.deepEqual(app.list(), captcha);
+  }
+});
+
+test('a route Cortex answers by asking for a person is all the hook tells of the others', () => {
+  const [first] = read(finished(), href()).candidates;
+  const page = hooked({
+    'itinerary-1': { status: 200, body: '{}' },
+    'itinerary-2': { status: 428, body: 'refused' },
+  });
+  page.want(first);
+  page.want({ ...first, id: 'itinerary-2' });
+  // Both arrive before the collection next asks: one it can't read, and the person check.
+  page.request('itinerary-1');
+  assert.deepEqual(page.request('itinerary-2'), { status: 428, body: 'refused' });
+  assert.deepEqual(page.taken(), captcha);
+  assert.deepEqual(page.take(), captcha);
 });
 
 test("a route's response whose punches the rules reject reads as the route, its meals unknown", () => {

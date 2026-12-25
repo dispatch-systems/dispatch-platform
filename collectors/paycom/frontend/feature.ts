@@ -1,8 +1,9 @@
-import { createElement, lazy } from 'react';
+import { createElement } from 'react';
+import { component, loads } from '../../../core/shell/frontend/runtime/code.js';
 import type { FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
 
-const load = () => import('./index.js');
-const PaycomCard = lazy(() => load().then((module) => ({ default: module.PaycomCard })));
+const load = loads(() => import('./index.js'));
+const PaycomCard = component(load, (module) => module.PaycomCard);
 // Paycom's connection keeps the address it had before there were others.
 const read = '/api/dsp/connections';
 

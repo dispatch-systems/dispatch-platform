@@ -305,3 +305,30 @@ async fn an_attempt_after_an_unavailable_cortex_pauses_when_no_cooldown_is_waite
     assert_eq!(longer.unwrap_err().code, "cortex_throttled");
     assert!(throttle.gate.cooling());
 }
+
+// Cortex asking for a person ends the read, where any other refusal is left to the second
+// attempt, and then to the application's moves.
+#[tokio::test]
+async fn a_signed_download_asked_for_a_person_ends_the_read() {
+    let (scope, listed) = (scope(), [("it-1".to_owned(), "t-1".to_owned())]);
+    let mut read = SignedDay {
+        itineraries: vec![None],
+        routes: None,
+    };
+    let mut signing = Signing {
+        day: &Day::new(&scope, &listed),
+        read: &mut read,
+        bytes: &CaptureBudget::new(0).unwrap(),
+        metrics: &Recorder::new(&json!({})),
+        progress: &|_, _| async { Ok(()) },
+        throttle: &Arc::new(Throttle::of("https://signed-person.test", "company-1")),
+        check: &|| Box::pin(async { Ok(()) }),
+        attempt: 1,
+        throttled: false,
+        signed_out: false,
+    };
+    let refused = |label| Ok((Read::Itinerary(0), Err(Refusal::Unreadable(label))));
+    signing.take(refused("http_status")).await.unwrap();
+    let person = signing.take(refused(CAPTCHA)).await;
+    assert_eq!(person.unwrap_err().code, "captcha_required");
+}

@@ -3,7 +3,7 @@
 //! how the HTTP layer answers rather than how it is built.
 // A build that leaves features out drops the tests that need them, and what only they use.
 #![cfg_attr(not(feature = "default"), allow(dead_code, unused_imports))]
-use crate::support::{Call, SCRIPT, Server, Who};
+use crate::support::{Answer, Call, SCRIPT, Server, Who};
 use dispatch_core::{
     Changes,
     db::{self, s},
@@ -11,6 +11,7 @@ use dispatch_core::{
     manifest::people,
     server::live::Topic,
 };
+use dispatch_cortex as cortex;
 use dispatch_paycom as paycom;
 use serde_json::{Value, json};
 use std::sync::{Arc, atomic::Ordering};
@@ -301,6 +302,112 @@ async fn a_connections_revision_moves_on_with_its_credentials_and_is_none_while_
     let disable = Call::post("/api/dsp/connections/cortex/disable", json!({})).who(&owner);
     assert_eq!(server.send(disable).await.status, 200);
     assert_eq!(revision().await.unwrap(), None);
+}
+
+/// Northline's connection to Cortex, as its owner signs it in.
+struct Owned {
+    server: Server,
+    dsp: String,
+    owner: Who,
+}
+impl Owned {
+    async fn start() -> Self {
+        let server = Server::start().await;
+        let dsp = server.dsp("Northline Logistics").await;
+        let owner = server.member("owner@dispatch.test").await;
+        Self { server, dsp, owner }
+    }
+    async fn restart(self) -> Self {
+        let server = self.server.restart().await;
+        Self { server, ..self }
+    }
+    async fn post(&self, action: &str, body: Value) -> Answer {
+        let path = format!("/api/dsp/connections/cortex{action}");
+        let call = Call::post(&path, body).who(&self.owner);
+        self.server.send(call).await
+    }
+    async fn save(&self, password: &str) -> Answer {
+        let credentials = json!({"username":"fixture@example.test","password":password});
+        self.post("", credentials).await
+    }
+    async fn check(&self) -> Answer {
+        self.post("/check", json!({})).await
+    }
+    /// Its provider asks for a person.
+    async fn left_to_owner(&self) {
+        let (state, dsp) = (&self.server.state, self.dsp.clone());
+        let revision = state.read(move |db| db.connection_revision(&dsp, cortex::PROVIDER));
+        let revision = revision.await.unwrap().unwrap();
+        state
+            .left_to_owner(&self.dsp, cortex::PROVIDER, revision)
+            .await;
+    }
+    /// Its status and error, and whether a live reader may read with it.
+    async fn says(&self) -> Value {
+        let shown = Call::get("/api/dsp/connections/cortex").who(&self.owner);
+        let shown = self.server.send(shown).await.body;
+        let (state, dsp) = (&self.server.state, self.dsp.clone());
+        let readable = state.read(move |db| db.readable_revision(&dsp, cortex::PROVIDER));
+        let readable = readable.await.unwrap().is_some();
+        json!([shown["status"], shown["error"], readable])
+    }
+}
+
+/// A connection whose provider asked for a person is ready again once its owner signs in, in the
+/// browser still open for it or in one of their own. It never says that it's signing in meanwhile:
+/// a check cut off, as by its page closing, would leave it saying so.
+#[tokio::test]
+async fn a_connection_left_to_its_owner_is_ready_once_they_sign_in() {
+    let connection = Owned::start().await;
+    let saved = connection.save("slow-valid-password").await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    for open in [true, false] {
+        if !open {
+            let browsers = &connection.server.state.browsers;
+            browsers.revoke_for(&connection.dsp, cortex::PROVIDER).await;
+        }
+        connection.left_to_owner().await;
+        let left = json!(["error", "captcha_required", false]);
+        assert_eq!(connection.says().await, left);
+        let mut check = std::pin::pin!(connection.check());
+        let checked = loop {
+            tokio::select! {
+                checked = &mut check => break checked,
+                says = connection.says() => assert_ne!(says[0], "signing_in"),
+            }
+        };
+        assert_eq!(checked.status, 200, "{}", checked.body);
+        assert_eq!(connection.says().await, json!(["ready", null, true]));
+    }
+}
+
+/// A sign-in refused, or waiting for a code as the server stops, leaves its connection saying so,
+/// or left to its owner still where its provider had asked for a person.
+#[tokio::test]
+async fn a_connection_left_to_its_owner_stays_theirs_until_a_sign_in_succeeds() {
+    let mut connection = Owned::start().await;
+    let refused = ("error", json!("invalid_credentials"), "invalid_credentials");
+    let waits = ("needs_verification", Value::Null, "verification_expired");
+    for (password, (status, error, ends)) in [
+        ("invalid-password", refused),
+        ("require-verification", waits),
+    ] {
+        connection.save(password).await;
+        assert_eq!(connection.says().await, json!([status, error, true]));
+        connection = connection.restart().await;
+        assert_eq!(connection.says().await, json!(["error", ends, true]));
+        connection.left_to_owner().await;
+        connection.check().await;
+        let left = json!([status, "captcha_required", false]);
+        assert_eq!(connection.says().await, left);
+        connection = connection.restart().await;
+        let left = json!(["error", "captcha_required", false]);
+        assert_eq!(connection.says().await, left);
+    }
+    connection.check().await;
+    let verified = connection.post("/verify", json!({"code":"123456"})).await;
+    assert_eq!(verified.status, 200, "{}", verified.body);
+    assert_eq!(connection.says().await, json!(["ready", null, true]));
 }
 
 #[cfg(all(feature = "timecard", feature = "team"))]

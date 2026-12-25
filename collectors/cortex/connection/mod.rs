@@ -45,61 +45,62 @@ pub(crate) fn console(html: &str) -> bool {
         .is_some_and(|title| title.trim() == "dsp console")
 }
 /// One request of the saved session's check, asked once more when Amazon was briefly
-/// unavailable. A refusal, or no answer in time, is none.
-async fn checked<T, F, Fut>(ask: F) -> Option<T>
+/// unavailable. Refused, or with no answer in time, the session signs in on the page
+/// (`browser_required`).
+async fn checked<T, F, Fut>(ask: F) -> Result<T>
 where
     F: Fn() -> Fut,
     Fut: Future<Output = std::result::Result<T, Refusal>>,
 {
     for attempt in 0..2 {
         match tokio::time::timeout(CHECK_TIMEOUT, ask()).await {
-            Ok(Ok(answer)) => return Some(answer),
+            Ok(Ok(answer)) => return Ok(answer),
             Ok(Err(Refusal::Unavailable)) if attempt == 0 => {
                 sleep(Duration::from_millis(500)).await;
             }
-            _ => return None,
+            Ok(Err(Refusal::Unreadable(CAPTCHA))) => return Err(captcha()),
+            _ => break,
         }
     }
-    None
+    Err(browser_required())
 }
-/// Whether the session `http` carries still signs the account in: it carries Amazon's
-/// cookies, Amazon serves the console page itself rather than sending it to a sign-in or a
-/// verification, and the company list, which Amazon answers only a signed-in account, comes
-/// back with the account's companies. Answers the company list when the session stands.
-async fn session_stands(http: &Http, origin: &str) -> Option<Value> {
-    if !http.carries_cookies() {
-        return None;
-    }
+/// The account's company list when the session `http` carries still signs it in: it carries
+/// Amazon's cookies, Amazon serves the console page itself rather than sending it to a sign-in
+/// or a verification, and the list, which Amazon answers only a signed-in account, comes back
+/// with the account's companies. One that doesn't signs in on the page (`browser_required`).
+async fn session_stands(http: &Http, origin: &str) -> Result<Value> {
+    let stands = |ok| ensure(ok, Code::BrowserRequired.as_str(), 409);
+    stands(http.carries_cookies())?;
     let landing = format!("{origin}{LANDING}");
     let home = format!("{origin}/");
     let companies = format!("{origin}{COMPANIES}");
     let workforce = format!("{origin}/workforce");
     // Both at once; the first refused ends the check without waiting on the other.
     let console = async {
-        checked(|| http.page(&landing, &home))
-            .await
-            .filter(|html| console(html))
-            .ok_or(())
+        let html = checked(|| http.page(&landing, &home)).await?;
+        stands(console(&html))
     };
     let companies = async {
-        checked(|| http.json(&companies, &workforce, COMPANIES_LIMIT))
-            .await
-            .filter(|reply| {
-                reply["records"]
-                    .as_array()
-                    .is_some_and(|records| !records.is_empty())
-            })
-            .ok_or(())
+        let reply = checked(|| http.json(&companies, &workforce, COMPANIES_LIMIT)).await?;
+        let records = reply["records"].as_array();
+        stands(records.is_some_and(|records| !records.is_empty()))?;
+        Ok(reply)
     };
-    futures_util::future::try_join(console, companies)
-        .await
-        .ok()
-        .map(|(_, companies)| companies)
+    let (_, companies) = futures_util::future::try_join(console, companies).await?;
+    Ok(companies)
 }
 /// What a driver with no browser fails where a collection needs a page: the job's browser
 /// starts then, and the collection runs again in it.
 pub(crate) fn browser_required() -> Error {
     Error::new(Code::BrowserRequired, 409)
+}
+/// How a plain request names Cortex asking for a person before it answers (HTTP 428): Amazon
+/// has its own page show them a puzzle, which nothing here solves or gets around.
+pub(crate) const CAPTCHA: &str = "http_precondition_required";
+/// What a read fails with once Cortex asks for a person: at once, with nothing asked again or
+/// another way, as core leaves the connection to its owner.
+pub(crate) fn captcha() -> Error {
+    Error::new(Code::CaptchaRequired, 409)
 }
 /// Where the application is, and the origins its tab may open: Amazon's, or only the
 /// stand-in a test points the browser at.
@@ -364,9 +365,7 @@ impl Driver {
         let starts = matches!(command, Command::Start { .. });
         ensure(starts, "verification_expired", 409)?;
         let http = self.http().await?;
-        let companies = session_stands(&http, &self.origin)
-            .await
-            .ok_or_else(browser_required)?;
+        let companies = session_stands(&http, &self.origin).await?;
         self.attempts.succeeded()?;
         self.companies = Some(companies);
         Ok(Event::Ready)
@@ -384,18 +383,18 @@ impl Driver {
         // A job's new browser starts from the session its profile kept, when
         // Amazon still accepts it, and opens no page until it needs one. The
         // owner's own sign-ins always go through the page.
-        if !retry
-            && self.page()?.id.is_empty()
-            && let Some(companies) = session_stands(
-                &Http::signed_in(self.browser()?, &self.origin, &crate::HOSTS).await?,
-                &self.origin,
-            )
-            .await
-        {
-            self.attempts.succeeded()?;
-            self.credentials = Value::Null;
-            self.companies = Some(companies);
-            return Ok(Event::Ready);
+        if !retry && self.page()?.id.is_empty() {
+            let http = Http::signed_in(self.browser()?, &self.origin, &crate::HOSTS).await?;
+            match session_stands(&http, &self.origin).await {
+                Ok(companies) => {
+                    self.attempts.succeeded()?;
+                    self.credentials = Value::Null;
+                    self.companies = Some(companies);
+                    return Ok(Event::Ready);
+                }
+                Err(error) if error.is(Code::BrowserRequired) => {}
+                Err(error) => return Err(error),
+            }
         }
         self.ensure_page().await?;
         self.page()?.navigate(LANDING).await?;

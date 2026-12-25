@@ -55,4 +55,5 @@ its header, cuts its header's label, or runs past its frame. Home's own test che
 on the seeded DSP. In a single cell, the count's number takes the cell's height.
 
 A manifest is loaded up front, and outside a browser by the route table's tests. It stays
-small, imports no CSS, touches no browser API until it is called, and loads its pages lazily.
+small, imports no CSS, touches no browser API until it is called, and loads its pages lazily, with
+`loads` and `component` (`runtime/code.ts`), which draw a page at once when its code is in.

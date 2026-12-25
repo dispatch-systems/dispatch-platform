@@ -5,8 +5,9 @@
 //! browsers' memory turned away tried once more within its slot, and kept on record when the
 //! retry never starts, waits of five minutes at most however seldom a DSP reads, a stalled DSP
 //! started again alone, switching off mid-window, a switch or a saved window taking effect at
-//! once, the browser a hook opens, how a DSP's reading goes as Settings shows it, its next
-//! read the one its task reads, and a read kept as its DSP is deleted recording nothing after.
+//! once, the browser a hook opens, a connection left to its owner staying theirs, how a DSP's
+//! reading goes as Settings shows it, its next read the one its task reads, and a read kept as
+//! its DSP is deleted recording nothing after.
 //! A program of its own, as its registry holds the stand-ins, and a program holds one registry.
 use dispatch_core::{
     Changes, Error, Result, State,
@@ -97,6 +98,9 @@ enum Script {
     Browses,
     /// Each read gives up opening the DSP's browser as it signs in, then opens it.
     CutsOff,
+    /// Its next read's connection is left to its owner as the browser it opens signs in; those
+    /// after open one.
+    LeftToItsOwner,
     /// Each keeping opens the DSP's browser and waits for the probe's gate.
     KeepsBrowsing,
     /// Each keeping waits for the probe's gate.
@@ -299,6 +303,18 @@ impl LiveReader for Reader {
                             again,
                         },
                     );
+                }
+                Script::LeftToItsOwner => {
+                    set_script(&reading.dsp, Script::Browses);
+                    let state = &reading.state;
+                    let left = async {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        let signing_in = state.browsers.get_for(&reading.dsp, PROVIDER).unwrap();
+                        let revision = signing_in.revision;
+                        state.left_to_owner(&reading.dsp, PROVIDER, revision).await
+                    };
+                    let (opened, _) = tokio::join!(reading.browser(PROVIDER), left);
+                    opened?.close().await;
                 }
                 Script::Fails => return Err(Error::new("probe_unavailable", 503)),
                 Script::MemoryBusy => return Err(Error::new("browser_memory_busy", 503)),
@@ -599,6 +615,12 @@ impl Server {
             })
             .await
             .unwrap()
+    }
+    /// How the DSP's connection to the stand-in collector stands.
+    async fn connection(&self, dsp: &str) -> Value {
+        let dsp = dsp.to_owned();
+        let connection = self.state.read(move |db| db.connection_for(&dsp, PROVIDER));
+        json!(connection.await.unwrap())
     }
     /// DSPs enough to hold every turn to read, each reading from `start` until `stop`, with
     /// the first read of each waiting for the probe's gate.
@@ -1232,6 +1254,27 @@ async fn a_hooks_browser_leaves_nothing_behind_cut_off_and_closes_as_its_reader_
     tokio::time::sleep(Duration::from_secs(1)).await;
     let kept = server.probe.of(&keeps);
     assert_eq!(kept[kept.len() - 2], Seen::KeptBrowsing { closed: true });
+}
+
+#[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]
+#[tokio::test(start_paused = true)]
+async fn a_connection_left_to_its_owner_as_a_browser_signs_in_stays_theirs() {
+    let server = Server::start().await;
+    let dsp = server.dsp(Script::LeftToItsOwner).await;
+    // Signing in takes a quarter of a second.
+    server.connect(&dsp, "slow-valid-password").await;
+    let (start, open) = server.at(5);
+    let (stop, _) = server.at(60);
+    server.window(&dsp, &start, &stop).await;
+    server.switch(&dsp, true).await;
+    until(open + MINUTE).await;
+    let left = server.connection(&dsp).await;
+    assert_eq!(left["error"], "captcha_required");
+    // The next read is refused before it says of the connection that it's signing in.
+    until(open + EVERY + MINUTE).await;
+    let refused = failed("captcha_required");
+    assert_eq!(server.records(&dsp).await, [refused.clone(), refused]);
+    assert_eq!(server.connection(&dsp).await, left);
 }
 
 #[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]

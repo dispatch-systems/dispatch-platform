@@ -66,3 +66,43 @@ async fn a_throttle_met_while_the_authority_is_asked_holds_the_request_back() {
         .await;
     assert_eq!(sent.unwrap().ok(), Some(Duration::from_secs(10)));
 }
+
+// Cortex asking for a person ends the whole read: whatever it asks for after is never sent.
+#[tokio::test]
+async fn nothing_is_sent_once_cortex_asks_for_a_person() {
+    let allowed: Box<Authority> = Box::new(|| Box::pin(async { Ok(()) }));
+    let turn = Turn::of("https://gate-person.test", "company-1", allowed);
+    let sent = AtomicBool::new(false);
+    let person = async || Err::<(), _>(Refusal::Unreadable(CAPTCHA).into());
+    let asked = turn.ask("/fixture", person).await;
+    assert_eq!(asked.err().unwrap().code, "captcha_required");
+    let after = turn.ask("/fixture", async || {
+        sent.store(true, Ordering::SeqCst);
+        Ok(())
+    });
+    assert_eq!(after.await.err().unwrap().code, STOPPED);
+    assert!(!sent.load(Ordering::SeqCst));
+}
+
+// Reads made at once are each let finish. Whichever came first, Cortex asking one of them for a
+// person is what they failed with, and a request stopped by another's failure never is.
+#[test]
+fn reads_made_at_once_fail_as_cortex_asks_for_a_person_before_anything_else_they_met() {
+    let failed = |code: &str| Err(Error::new(code, 502));
+    let code = |reads: Vec<Result<u8>>| drained(reads).unwrap_err().code;
+    assert_eq!(drained(vec![Ok(3), Ok(1), Ok(2)]).unwrap(), [3, 1, 2]);
+    let (unavailable, throttled) = ("provider_unavailable", "cortex_throttled");
+    assert_eq!(
+        code(vec![
+            Ok(3),
+            failed(STOPPED),
+            failed(unavailable),
+            failed(throttled)
+        ]),
+        unavailable
+    );
+    assert_eq!(
+        code(vec![failed(STOPPED), failed(unavailable), Err(captcha())]),
+        "captcha_required"
+    );
+}
