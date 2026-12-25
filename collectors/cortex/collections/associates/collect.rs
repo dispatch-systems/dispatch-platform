@@ -10,7 +10,7 @@ use super::capture::{
 use super::shrink::shrink;
 use crate as cortex;
 use crate::connection::{
-    self, Driver,
+    self, Driver, captcha,
     companies::{company, refusal},
     gate::{self, Turn},
 };
@@ -160,6 +160,8 @@ fn skipped(refusal: Refusal) -> &'static str {
 /// Why one photo wasn't kept, by a fixed label.
 #[derive(Debug, PartialEq, Eq)]
 enum Missed {
+    /// Cortex asks for a person, which ends the collection as any other request's would.
+    Captcha,
     /// The application refused the session or stopped answering, as it would for every photo
     /// after: no more are asked for.
     Refused(&'static str),
@@ -238,7 +240,7 @@ impl Tally {
         address: &str,
         fetched: std::result::Result<Option<Photo>, Missed>,
         metrics: &Recorder,
-    ) -> bool {
+    ) -> Result<bool> {
         match fetched {
             Ok(Some(photo)) => {
                 self.held += photo.data.len();
@@ -255,10 +257,11 @@ impl Tally {
             Err(Missed::Refused(label)) => {
                 metrics.detail(label);
                 self.refused = true;
-                return false;
+                return Ok(false);
             }
+            Err(Missed::Captcha) => return Err(captcha()),
         }
-        self.held < PHOTOS_BUDGET
+        Ok(self.held < PHOTOS_BUDGET)
     }
 }
 /// The photos to ask for: active associates' first, then the rest, each address once, with
@@ -316,13 +319,9 @@ async fn photo(
     let answered = turn
         .ask("/workforce photo", || http.location(&url, referer))
         .await
-        .map_err(|error| {
-            let captcha = error.is(Code::CaptchaRequired);
-            Missed::Refused(if captcha {
-                "photo_captcha"
-            } else {
-                "photo_throttled"
-            })
+        .map_err(|error| match error.is(Code::CaptchaRequired) {
+            true => Missed::Captcha,
+            false => Missed::Refused("photo_throttled"),
         })?;
     let source = match answered {
         Err(error) if error.status == Some(403) => {
@@ -452,7 +451,7 @@ impl Driver {
         let (mut tally, mut done) = (Tally::default(), 0);
         while let Some((index, fetched)) = fetching.next().await {
             done += 1;
-            if !tally.add(index, wanted[index].0, fetched, run.metrics) {
+            if !tally.add(index, wanted[index].0, fetched, run.metrics)? {
                 break;
             }
             if done % LANES == 0 && done < total {

@@ -8,6 +8,9 @@
 (input, rules) => {
   const { fail, token, routeMeals, detail } = rules;
   const scope = input.scope;
+  // The hook tells that Cortex asked for a person in place of the list, which never shows then.
+  const refused = globalThis.__dispatchMeals?.refused();
+  if (refused) return refused;
   const url = new URL(location.href);
   if (url.origin !== input.origin || url.username || url.password)
     return fail('cortex_scope_mismatch', 'origin');

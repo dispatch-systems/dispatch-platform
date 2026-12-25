@@ -30,8 +30,9 @@ through core's live readers (`core/collection/backend/readers/`), never as jobs.
   words it; nothing while it reads nothing, as with no station.
 - **Reading** (`backend/reader.rs`, the live reader `live_route_data.routes`): on each of its days,
   every `every` from the window's start until its stop, while Routes is on, the DSP has a station
-  and its Cortex connection is enabled; at none else. Each read asks what Routes' `live_request`
-  names, a snapshot of today at the DSP's station:
+  and its Cortex connection may be read with (`Store::readable_revision`), enabled and not waiting
+  on its owner; at none else. Each read asks what Routes' `live_request` names, a snapshot of today
+  at the DSP's station:
   - natively, with no browser, with the native reader the last read left, while it reads the scope
     today's request names, or else, as on a day's first read or after a restart, with one made
     from the session the DSP's last sign-in saved (`Reading::saved_session`). A read whole and
@@ -44,17 +45,17 @@ through core's live readers (`core/collection/backend/readers/`), never as jobs.
   - Cortex briefly unavailable to the native reader fails the read with no browser, keeping the
     reader. The third such read in a row opens the browser anyway.
   - Cortex asking for a person (HTTP 428) ends the read with no browser, and leaves the connection
-    to its owner (`manual_verification_required`): each read after fails the same, asking Cortex
-    nothing, until they sign in.
+    to its owner (`manual_verification_required`). Whether a read or a job met it, none follows
+    until they sign in, and the session the reader held goes.
   - A reader fresh from a browser that fails its first read leaves the next reads to the browser:
     five reads open it, that one among them, before native is tried again.
   - It never opens a browser someone else has open for the DSP, such as a member's signing in or
     verifying: the read fails (`connection_busy`) and the next tries again.
-  - The native reader serves only the connection revision it was taken under
-    (`Store::connection_revision`): once the DSP's Cortex credentials are replaced, or the
-    connection disabled, it goes unused, and a read taken under another revision is never kept,
-    as `keep_live` checks as it writes (`connection_changed`). While the connection is disabled,
-    the browser doesn't open (`connection_required`).
+  - The native reader serves only the connection revision it was taken under: once the DSP's
+    Cortex credentials are replaced, or the connection disabled, it goes unused, and a read taken
+    under another revision is never kept, as `keep_live` checks as it writes
+    (`connection_changed`). While the connection is disabled, the browser doesn't open
+    (`connection_required`).
   - A native read after the day's first asks Cortex only for routes something may be happening
     on: a route the list shows finished, its driver's session ended, or not begun, and says the
     same of as at its last read, clock aside, keeps the itinerary read then, so the read is still

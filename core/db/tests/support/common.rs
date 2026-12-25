@@ -375,8 +375,10 @@ pub fn disable_connection(db: &Store, dsp: &str, provider: Provider) -> Result<(
 
 /// Switches a DSP's connection to `provider` on and ready, as a verified sign-in leaves it.
 pub fn ready_connection(db: &Store, dsp: &str, provider: Provider) -> Result<()> {
-    db.collector(dsp, provider)?
-        .exec("UPDATE connections SET enabled=1,status='ready'", [])?;
+    db.collector(dsp, provider)?.exec(
+        "UPDATE connections SET enabled=1,status='ready',error=NULL",
+        [],
+    )?;
     Ok(())
 }
 

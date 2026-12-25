@@ -286,6 +286,8 @@ function hooked(answers: Record<string, { status: number; body: string }>) {
     Request: globalThis.Request,
     XMLHttpRequest: Request,
     location: { origin, href: href(scope.date, true) },
+    // The application has rendered nothing yet.
+    document: { querySelectorAll: () => [] },
     fetch: async (url: string) => {
       const { status, body } = answer(url);
       return new Response(body, { status });
@@ -306,6 +308,8 @@ function hooked(answers: Record<string, { status: number; body: string }>) {
       run(`window.__dispatchMeals.want(${JSON.stringify({ candidate: route, scope, origin })})`),
     taken: () => run('window.__dispatchMeals.taken()'),
     list: () => run(`window.__dispatchMeals.list(${JSON.stringify({ scope, origin })})`),
+    // Whether the page shows the scope, as meal.js reads it there.
+    shows: () => run(`(${script})(${JSON.stringify({ origin, scope, kind: 'scope' })}, ${rules})`),
     // What the application sees of its request: an itinerary's, or the address `id` names.
     request(id = 'itinerary-1', type = '') {
       const xhr = new context.XMLHttpRequest();
@@ -519,6 +523,19 @@ test("the hook reads the day's list from its response as meal.js reads it from t
   strict.request(summaries());
   assert.deepEqual(strict.list(), read(rejected, href()));
   assert.equal(strict.list().candidates[0].unreadable, 'meal_start');
+});
+
+test('a list Cortex answers by asking for a person ends the wait for the page to show it', async () => {
+  const captcha = { error: 'captcha_required', reason: 'captcha' };
+  for (const fetched of [false, true]) {
+    const app = hooked({ list: { status: 428, body: 'refused' } });
+    assert.equal(app.shows().reason, 'summaries_loading', 'The list is on its way');
+    assert.equal(app.list(), null);
+    if (fetched) assert.equal((await app.context.fetch(summaries())).status, 428);
+    else assert.deepEqual(app.request(summaries()), { status: 428, body: 'refused' });
+    assert.deepEqual(app.shows(), captcha);
+    assert.deepEqual(app.list(), captcha);
+  }
 });
 
 test("a route's response whose punches the rules reject reads as the route, its meals unknown", () => {

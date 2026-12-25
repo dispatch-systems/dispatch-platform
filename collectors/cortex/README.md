@@ -58,9 +58,8 @@ what a read met: the requests throttled, and the narrower width since; each refu
 carries the width it was asked at (`downloads`).
 Cortex may ask for a person before it answers (HTTP 428), with a puzzle its own page shows them.
 Nothing here solves it or gets around it: whatever meets it, a session's check, a collection or a
-live read, fails at once (`captcha_required`) with nothing asked again or another way, and core
-leaves the connection to its owner, who passes it on Cortex itself. A roster whose photos meet it
-keeps everyone it read, and stops there.
+live read, fails at once (`captcha_required`) with nothing asked again or another way, whatever
+else it met, and core leaves the connection to its owner, who passes it on Cortex itself.
 A reader asked for a snapshot of the day it read last asks only for routes something may be
 happening on: one the list shows finished, its driver's session ended, or not begun, and says
 the same of as at its last read, clock and the order of its fields aside, keeps the itinerary read

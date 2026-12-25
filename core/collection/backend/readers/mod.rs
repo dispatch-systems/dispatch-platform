@@ -7,9 +7,10 @@
 //! reads (`reading`).
 //!
 //! The server plans every DSP's reading as it starts, each minute, and at once when a write
-//! switches a feature or saves settings (`State::readers_wake`). A task busy too long without
-//! moving on is stopped, letting go of its turn to read, and started again on its own, with its
-//! memory made anew, while its DSP still reads.
+//! switches a feature, saves settings or leaves a connection to its owner
+//! (`State::readers_wake`). A task busy too long without moving on is stopped, letting go of its
+//! turn to read, and started again on its own, with its memory made anew, while its DSP still
+//! reads.
 mod plan;
 mod records;
 mod status;

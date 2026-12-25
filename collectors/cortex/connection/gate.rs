@@ -11,7 +11,7 @@
 use super::{CAPTCHA, captcha};
 use crate as cortex;
 use dispatch_core::{
-    Error, Result,
+    Code, Error, Result,
     collection::{
         browser::{
             Pending, Run,
@@ -369,9 +369,16 @@ impl Turn {
 /// What a request a stopped turn did not send fails with: never a read's own error, which
 /// the request that failed it gives.
 const STOPPED: &str = "cortex_read_stopped";
-/// Whether `error` is only a request a stopped turn did not send.
-pub(crate) fn stopped(error: &Error) -> bool {
-    error.code == STOPPED
+/// What `reads`, made at once and each let finish, came to, in order, or why they failed: as
+/// Cortex asks for a person, which no other failure may hide, else as the first that failed,
+/// before any request a stopped turn did not send.
+pub(crate) fn drained<T>(mut reads: Vec<Result<T>>) -> Result<Vec<T>> {
+    reads.sort_by_key(|read| match read {
+        Err(error) if error.is(Code::CaptchaRequired) => 0,
+        Err(error) if error.code != STOPPED => 1,
+        _ => 2,
+    });
+    reads.into_iter().collect()
 }
 /// What a throttle that outlasts a read fails it with.
 pub(crate) fn throttled() -> Error {

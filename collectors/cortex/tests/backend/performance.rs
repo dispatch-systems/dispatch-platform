@@ -83,45 +83,36 @@ fn daily_thresholds_omit_station_while_day_rows_keep_their_exact_date() {
     assert!(url.contains("station=TST1"));
 }
 
-// Every read is asked once, by whichever lane is free. Once one fails the whole read has: no
-// lane takes another, those already asked drain, and the failure is what the lanes answer.
+// Every read is asked once, by whichever lane is free, and they come in order. Once one fails the
+// whole read has: no lane takes another, and those already asked drain, as one of them may have
+// Cortex ask for a person.
 #[tokio::test]
 async fn once_a_read_fails_no_lane_takes_another() {
-    let lanes = in_lanes(10, 3, |index| async move { Ok(index) }).await;
-    let mut read: Vec<usize> = lanes
-        .into_iter()
-        .flat_map(|lane| lane.unwrap())
-        .map(|(index, value)| {
-            assert_eq!(index, value);
-            index
-        })
-        .collect();
-    read.sort_unstable();
-    assert_eq!(read, (0..10).collect::<Vec<_>>());
+    let read = in_lanes(10, 3, |index| async move {
+        tokio::task::yield_now().await;
+        Ok(index)
+    });
+    assert_eq!(read.await.unwrap(), (0..10).collect::<Vec<_>>());
 
     let (asked, finished) = (AtomicUsize::new(0), AtomicUsize::new(0));
-    let lanes = in_lanes(100, 4, |index| {
+    let read = in_lanes(100, 4, |index| {
         let (asked, finished) = (&asked, &finished);
         async move {
             asked.fetch_add(1, Ordering::SeqCst);
             tokio::task::yield_now().await;
             finished.fetch_add(1, Ordering::SeqCst);
-            if index == 0 {
-                return Err(Error::new("performance_api_unreadable", 502));
+            match index {
+                0 => Err(Error::new("performance_api_unreadable", 502)),
+                1 => Err(crate::connection::captcha()),
+                _ => Ok(index),
             }
-            Ok(index)
         }
     })
     .await;
     let asked = asked.load(Ordering::SeqCst);
     assert!(asked <= 4, "{asked} reads asked after the first failed");
     assert_eq!(finished.load(Ordering::SeqCst), asked);
-    let failed: Vec<&str> = lanes
-        .iter()
-        .filter_map(|lane| lane.as_ref().err())
-        .map(|error| error.code.as_str())
-        .collect();
-    assert_eq!(failed, ["performance_api_unreadable"]);
+    assert_eq!(read.unwrap_err().code, "captcha_required");
 }
 
 // A reply longer than the reader takes fails as the source too large, as too many rows do,
@@ -262,7 +253,7 @@ async fn read_week(
     let referer = format!("{origin}/performance");
     let (http, turn, referer, metrics) = (&http, &turn, &referer, &metrics);
     let origin = &origin;
-    let lanes = in_lanes(DATASETS.len(), DATASETS.len(), |index| async move {
+    let read = in_lanes(DATASETS.len(), DATASETS.len(), |index| async move {
         let url = format!(
             "{origin}/performance/api/v1/getData?dataSetId={}",
             DATASETS[index]
@@ -270,20 +261,6 @@ async fn read_week(
         read_rows(http, turn, &url, referer, DATASETS[index], metrics).await
     })
     .await;
-    let mut read: Vec<Option<Vec<Value>>> = vec![None; DATASETS.len()];
-    let mut failed = None;
-    for lane in lanes {
-        match lane {
-            Ok(lane) => lane
-                .into_iter()
-                .for_each(|(index, rows)| read[index] = Some(rows)),
-            Err(error) => failed = failed.or(Some(error)),
-        }
-    }
-    let read = match failed {
-        Some(error) => Err(error),
-        None => Ok(read.into_iter().map(Option::unwrap).collect()),
-    };
     (
         stand,
         crate::connection::gate::of(origin, "company-1"),

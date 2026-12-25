@@ -267,6 +267,7 @@ async fn cancelling_a_first_native_read_retains_its_cooldown_before_the_browser_
 async fn changing_connection_or_route_scope_during_a_cooldown_stops_its_retry() {
     for (change, code) in [
         ("credentials", "connection_changed"),
+        ("owner", "connection_changed"),
         ("published_scope", "routes_scope_mismatch"),
     ] {
         let (_root, store, dsp, state) = read_live();
@@ -306,6 +307,9 @@ async fn changing_connection_or_route_scope_during_a_cooldown_stops_its_retry() 
             )
             .unwrap();
             testing::change_connection(&store, &dsp, cortex::PROVIDER).unwrap();
+        } else if change == "owner" {
+            // A job is asked for a person meanwhile.
+            state.left_to_owner(&dsp, cortex::PROVIDER, revision).await;
         } else {
             // Another collection publishes a newly resolved scope while this native reader
             // still holds the one discovery resolved before its cooldown.
@@ -333,6 +337,40 @@ async fn changing_connection_or_route_scope_during_a_cooldown_stops_its_retry() 
         assert!(held.native.is_none());
         tokio::time::resume();
     }
+}
+
+// A job is asked for a person while the live reader holds a session of its own.
+#[tokio::test]
+async fn a_connection_left_to_its_owner_is_not_read_with_the_session_a_reader_holds() {
+    let (_root, store, dsp, state) = read_live();
+    let revision = store.connection_revision(&dsp, cortex::PROVIDER);
+    let revision = revision.unwrap().unwrap();
+    let request = dispatch_routes::live_request(&store, &dsp).unwrap();
+    let (native, _cortex) = native(vec![response(200, None, "")]).await;
+    let mut held = Held {
+        native: Some(Handed {
+            native,
+            scope: routes::fixture(&request).unwrap().scope,
+            revision,
+        }),
+        ..Held::default()
+    };
+    let reads = || READER.schedule(&store, &dsp).unwrap().is_some();
+    assert!(reads());
+    state.left_to_owner(&dsp, cortex::PROVIDER, revision).await;
+    assert!(!reads());
+    // Told at once, the server stops the reader, which loses the session it held.
+    let told = tokio::time::timeout(Duration::ZERO, state.readers_wake.notified());
+    assert!(told.await.is_ok());
+    let reading = testing::reading(&state, &store, &dsp, &crate::FEATURE).unwrap();
+    let read = READER.read(&reading, &mut held).await;
+    assert_eq!(
+        read.err().map(|error| error.code).as_deref(),
+        Some("connection_required")
+    );
+    // The owner signs in.
+    testing::ready_connection(&store, &dsp, cortex::PROVIDER).unwrap();
+    assert!(reads());
 }
 
 #[tokio::test]

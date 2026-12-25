@@ -327,7 +327,10 @@ impl Store {
         let profile = self.browser_profile(dsp, provider)?;
         attempt::Attempts::beside(&profile, provider.id())?.leave_to_owner()?;
         let error = Code::ManualVerificationRequired.as_str();
-        self.connection_state(dsp, provider, revision, "error", Some(error))
+        self.connection_state(dsp, provider, revision, "error", Some(error))?;
+        // A live reader's own session goes now: held until they sign in, it would be read with.
+        self.readers_moved();
+        Ok(())
     }
     /// Credential changes reset only this collector's sessions, the one a sign-in saved with
     /// them. Call after its browser worker closes; other collectors' profiles must survive

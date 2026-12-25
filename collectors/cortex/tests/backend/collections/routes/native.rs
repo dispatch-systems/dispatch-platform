@@ -88,9 +88,8 @@ enum Plays {
     OneListThrottled,
     /// The list's page hands out another session's cookie, and only it signs in from then on.
     RenewsTheSession,
-    /// The route summaries ask for a person, and the summaries for a cooldown longer than a
-    /// read waits.
-    AsksForAPerson,
+    /// The summaries fail with this, and the route summaries, a moment later, ask for a person.
+    AsksForAPerson(StatusCode),
 }
 
 /// Cortex for one session: its list page hands out a key, and every read must be signed
@@ -236,12 +235,14 @@ impl Stand {
         }
         if let Some(list @ ("summaries" | "route-summaries")) =
             path.strip_prefix("/operations/execution/api/")
-            && matches!(self.plays, Plays::AsksForAPerson)
+            && let Plays::AsksForAPerson(failed) = self.plays
         {
+            self.ask(list);
             return match list {
                 "route-summaries" => status(StatusCode::PRECONDITION_REQUIRED),
+                // A cooldown longer than a read waits, where it is one.
                 _ => Response::builder()
-                    .status(StatusCode::TOO_MANY_REQUESTS)
+                    .status(failed)
                     .header(header::RETRY_AFTER, "180")
                     .body(Body::empty())
                     .unwrap(),
@@ -440,9 +441,13 @@ async fn answer(State(stand): State<Arc<Stand>>, request: Asked) -> Response<Bod
         return page;
     }
     // An itinerary takes a moment of the test's clock, so those asked for together overlap.
-    // The summaries answer once the route summaries' cooldown has begun.
+    // The summaries answer once the route summaries' cooldown has begun, and the route summaries
+    // that ask for a person once the summaries have failed.
     if matches!(stand.plays, Plays::OneListThrottled) && path.ends_with("/api/summaries") {
         tokio::time::sleep(Duration::from_secs(10)).await;
+    }
+    if matches!(stand.plays, Plays::AsksForAPerson(_)) && path.ends_with("/api/route-summaries") {
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let held = matches!(stand.plays, Plays::ThrottledTwice) && path.contains("/itineraries/");
     if held {
@@ -540,7 +545,11 @@ async fn a_day_not_read_whole_says_why() {
         (Plays::ItineraryDown, "provider_unavailable", 1),
         (Plays::WrongItinerary, "routes_scope_mismatch", 1),
         // Whatever else it met: nothing more is asked of Cortex.
-        (Plays::AsksForAPerson, "captcha_required", 1),
+        (
+            Plays::AsksForAPerson(StatusCode::TOO_MANY_REQUESTS),
+            "captcha_required",
+            1,
+        ),
     ];
     let outcomes = futures_util::future::join_all(cases.map(|(plays, _, _)| async move {
         let (stand, session) = stand_in(plays).await;
@@ -567,6 +576,25 @@ async fn a_day_not_read_whole_says_why() {
             "{plays:?}"
         );
     }
+}
+
+// Cortex briefly unavailable for one list, which would be asked again, asks for a person at the
+// other: the read ends then.
+#[tokio::test]
+async fn once_one_list_asks_for_a_person_the_other_is_not_asked_again() {
+    let (stand, session) = stand_in(Plays::AsksForAPerson(StatusCode::SERVICE_UNAVAILABLE)).await;
+    let mut native = Native::new(&session).unwrap();
+    let read = native
+        .read(&stand.day.scope, Mode::Final, &authorized)
+        .await;
+    let Err(Failure::Stopped(error)) = read else {
+        panic!("the read went on")
+    };
+    assert_eq!(error.code, "captcha_required");
+    assert_eq!(
+        (stand.asked("summaries"), stand.asked("route-summaries")),
+        (1, 1)
+    );
 }
 
 async fn unprompted(_: i64, _: String) -> Result<()> {

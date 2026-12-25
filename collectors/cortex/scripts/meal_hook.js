@@ -18,13 +18,14 @@
   // A response that arrived before its route was named, as on a freshly loaded page,
   // waits here until it is; it never leaves the page. Only the latest few are kept.
   const unclaimed = new Map();
-  // The list response the application received, with the address it asked.
+  // Cortex asks for a person: the collection ends, and leaves the account to its owner.
+  const captcha = fail('captcha_required', 'captcha');
+  // The list response the application received, with the address it asked, or `captcha`.
   let list = null;
   const read = (status, text, input) => {
     // A throttled request is asked again by the collection, once the account has cooled.
     if (status === 429) return { throttled: true };
-    // Cortex asks for a person: the collection ends, and leaves the account to its owner.
-    if (status === 428) return fail('captcha_required', 'captcha');
+    if (status === 428) return captcha;
     // The application answers any other failed request itself; the collection loads the page.
     if (status !== 200) return { unanswered: true };
     try {
@@ -131,10 +132,12 @@
         results.clear();
         return all;
       },
+      // `captcha` once Cortex answered the list with it, else null.
+      refused: () => (list === captcha ? captcha : null),
       // The list's routes once the application has the list, else null.
       list(input) {
         if (location.origin !== input.origin || !list) return null;
-        return candidates(input.scope);
+        return list === captcha ? captcha : candidates(input.scope);
       },
     }),
   });
@@ -174,6 +177,7 @@
     const response = await fetched.call(this, resource, init);
     if (listed(url) && response.status === 200)
       list = { address: url, text: await response.clone().text() };
+    if (listed(url) && response.status === 428) list = captcha;
     if (!id) return response;
     if (response.status !== 200) {
       arrived(id, response.status, '');
@@ -194,8 +198,9 @@
     const id = itinerary(url);
     if (listed(url))
       this.addEventListener('readystatechange', () => {
-        if (this.readyState === 4 && status.call(this) === 200)
-          list = { address: String(url), text: body(this) };
+        if (this.readyState !== 4) return;
+        if (status.call(this) === 200) list = { address: String(url), text: body(this) };
+        if (status.call(this) === 428) list = captcha;
       });
     if (id) {
       // Read once the response is complete, before the application sees any of it,

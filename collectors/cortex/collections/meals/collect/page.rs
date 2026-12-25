@@ -413,10 +413,8 @@ impl Driver {
                 )
                 .await
             };
-            for lane in lanes {
-                for (c, read) in lane? {
-                    records.add(c, read);
-                }
+            for (c, read) in gate::drained(lanes)?.into_iter().flatten() {
+                records.add(c, read);
             }
             // A finished day changes no more: when every route was complete and read
             // as listed, its list is not read again to confirm it.

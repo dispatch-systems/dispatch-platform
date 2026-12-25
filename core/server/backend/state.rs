@@ -104,8 +104,8 @@ pub struct State {
     pub mail_transport: Mutex<mail::TransportHealth>,
     // Wakes the mailer when a request queues mail, instead of it waiting for its next tick.
     pub mail_wake: tokio::sync::Notify,
-    // Wakes the live readers when a write switches a feature or saves settings, so each DSP's
-    // reading follows at once rather than at the next minute.
+    // Wakes the live readers when a write moves when they read, so each DSP's reading follows at
+    // once rather than at the next minute.
     pub readers_wake: tokio::sync::Notify,
     pub browsers: browser::Manager,
     pub updates: live::Updates,
@@ -587,8 +587,8 @@ impl State {
         Ok(lock_ms)
     }
     /// Wakes what follows the work `db` did. Any transaction in it has committed, so the mailer
-    /// finds what it queued, the scheduler the deadlines it moved, and the live readers what was
-    /// switched.
+    /// finds what it queued, the scheduler the deadlines it moved, and the live readers what
+    /// moved when they read.
     fn wake(&self, db: &db::Store) {
         if db.take_mail_queued() {
             self.mail_wake.notify_one();

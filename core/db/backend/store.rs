@@ -101,8 +101,8 @@ pub struct Store {
     // Set when this work moved when schedules next run; the state wakes the scheduler once
     // the work is done.
     schedules_moved: std::cell::Cell<bool>,
-    // Set when this work switched a feature or saved settings; the state wakes the live
-    // readers once the work is done.
+    // Set when this work moved when live readers read; the state wakes them once the work is
+    // done.
     readers_moved: std::cell::Cell<bool>,
 }
 impl Store {
@@ -165,7 +165,7 @@ impl Store {
         self.schedules_moved.replace(false)
     }
     /// Records that this work may have moved when a DSP's live readers read: it switched a
-    /// feature, or saved settings a reader's window comes from.
+    /// feature, saved settings a reader's window comes from, or left a connection to its owner.
     pub fn readers_moved(&self) {
         self.readers_moved.set(true);
     }

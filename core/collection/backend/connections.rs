@@ -1,6 +1,6 @@
 //! Provider connection state, encrypted credentials, and cross-process account leases.
 use crate::{
-    Error, Result,
+    Code, Error, Result,
     accounts::Context,
     collection::{
         api::types::{Connection, ConnectionCheck},
@@ -20,12 +20,16 @@ use std::{fs::File, path::Path};
 pub(crate) struct ConnectionLease {
     pub enabled: bool,
     pub revision: i64,
+    /// Whether only its owner can clear why its provider stopped it (`Code::NEEDS_OWNER`).
+    needs_owner: bool,
 }
 impl FromRow for ConnectionLease {
     fn from_row(row: &Row<'_>) -> Result<Self> {
+        let error: Option<String> = row.get("error")?;
         Ok(Self {
             enabled: row.get("enabled")?,
             revision: row.get("revision")?,
+            needs_owner: error.is_some_and(|e| Code::text_is_any(&e, Code::NEEDS_OWNER)),
         })
     }
 }
@@ -54,7 +58,7 @@ impl Store {
         provider: Provider,
     ) -> Result<Option<ConnectionLease>> {
         self.collector(dsp, provider)?.one_as(
-            "SELECT enabled,revision FROM connections WHERE provider=?",
+            "SELECT enabled,revision,error FROM connections WHERE provider=?",
             [provider.id()],
         )
     }
@@ -65,6 +69,14 @@ impl Store {
         Ok(self
             .connection_lease(id, provider)?
             .filter(|lease| lease.enabled)
+            .map(|lease| lease.revision))
+    }
+    /// `connection_revision` for a live reader, which may hold a session of its own: none, too,
+    /// while the connection waits on its owner.
+    pub fn readable_revision(&self, id: &str, provider: Provider) -> Result<Option<i64>> {
+        Ok(self
+            .connection_lease(id, provider)?
+            .filter(|lease| lease.enabled && !lease.needs_owner)
             .map(|lease| lease.revision))
     }
     pub fn connection_for(&self, id: &str, provider: Provider) -> Result<Connection> {

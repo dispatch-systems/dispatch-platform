@@ -49,6 +49,7 @@ use std::{
     },
     time::Duration,
 };
+use tokio::sync::Notify;
 
 /// Rounds of itineraries a read asks for at most, so one Cortex throttles with no delay ends.
 const ROUNDS: usize = 12;
@@ -268,6 +269,8 @@ pub(super) struct Throttle {
     budget: Budget,
     /// Requests Cortex throttled during the read under way.
     refused: AtomicU64,
+    /// Told once Cortex asks for a person, which ends the read.
+    person: Notify,
 }
 impl Throttle {
     /// A read's, at the gate of `provider`, a company on Cortex, at `origin`.
@@ -276,6 +279,7 @@ impl Throttle {
             gate: gate::of(origin, provider),
             budget: Budget::whole(),
             refused: AtomicU64::new(0),
+            person: Notify::new(),
         }
     }
     fn failure(&self) -> Failure {
@@ -288,6 +292,9 @@ impl Throttle {
             json!({"endpoint":endpoint,"status":error.status,"downloads":self.gate.width(),
                 "retryAfterMs":error.retry_after.map(|d|d.as_millis().min(u64::MAX as u128) as u64)}),
         );
+        if matches!(error.refusal, Refusal::Unreadable(CAPTCHA)) {
+            self.person.notify_one();
+        }
         if error.status != Some(429) {
             return error.refusal.into();
         }
@@ -602,7 +609,13 @@ impl Native {
                 kept: reuse.then_some(&self.kept),
                 wanted,
             };
-            match ask(&reading).await {
+            let read = tokio::select! {
+                biased;
+                read = ask(&reading) => read,
+                // Whatever else it waits on then, as a cooldown or a list to ask again.
+                _ = throttle.person.notified() => Err(Failure::Stopped(captcha())),
+            };
+            match read {
                 // The page is asked once more: Cortex stopped accepting its key, or sends the
                 // session to sign in, which the page then shows.
                 Err(Failure::Refused | Failure::SignedOut) if !asked_again => asked_again = true,

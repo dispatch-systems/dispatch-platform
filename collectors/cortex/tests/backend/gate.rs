@@ -83,3 +83,26 @@ async fn nothing_is_sent_once_cortex_asks_for_a_person() {
     assert_eq!(after.await.err().unwrap().code, STOPPED);
     assert!(!sent.load(Ordering::SeqCst));
 }
+
+// Reads made at once are each let finish. Whichever came first, Cortex asking one of them for a
+// person is what they failed with, and a request stopped by another's failure never is.
+#[test]
+fn reads_made_at_once_fail_as_cortex_asks_for_a_person_before_anything_else_they_met() {
+    let failed = |code: &str| Err(Error::new(code, 502));
+    let code = |reads: Vec<Result<u8>>| drained(reads).unwrap_err().code;
+    assert_eq!(drained(vec![Ok(3), Ok(1), Ok(2)]).unwrap(), [3, 1, 2]);
+    let (unavailable, throttled) = ("provider_unavailable", "cortex_throttled");
+    assert_eq!(
+        code(vec![
+            Ok(3),
+            failed(STOPPED),
+            failed(unavailable),
+            failed(throttled)
+        ]),
+        unavailable
+    );
+    assert_eq!(
+        code(vec![failed(STOPPED), failed(unavailable), Err(captcha())]),
+        "captcha_required"
+    );
+}

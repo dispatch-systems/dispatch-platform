@@ -9,7 +9,8 @@
 //! reads to the browser for a while, so a native reading that keeps failing doesn't add a
 //! failed read to every browser's. A native reader serves only the connection revision it was
 //! taken under: replacing the DSP's Cortex credentials, or disabling the connection, ends it, and
-//! a read taken under another revision is never kept. A read is kept only whole.
+//! a read taken under another revision is never kept. While the connection waits on its owner, as
+//! once Cortex asks for a person, nothing is read. A read is kept only whole.
 use super::settings;
 use dispatch_core::{
     Code, Error, Result,
@@ -273,12 +274,12 @@ impl LiveReader for Routes {
         ID
     }
     /// Its settings' schedule, while Routes keeps the DSP's route data at a station and its
-    /// Cortex connection is enabled: none else.
+    /// Cortex connection may be read with: none else.
     fn schedule(&self, db: &Store, dsp: &str) -> Result<Option<Schedule>> {
         let routes = db.feature_enabled(dsp, dispatch_routes::FEATURE.switch.id)?;
         if !routes
             || db.profile(dsp)?.station_code.is_empty()
-            || !db.connection_for(dsp, cortex::PROVIDER)?.enabled
+            || db.readable_revision(dsp, cortex::PROVIDER)?.is_none()
         {
             return Ok(None);
         }
@@ -291,10 +292,10 @@ impl LiveReader for Routes {
                 .state
                 .read(move |db| {
                     let request = dispatch_routes::live_request(db, &dsp)?;
-                    // One disabled is not read: enabled again since, under a revision this read
-                    // didn't see, it's the next read's.
+                    // One disabled, or waiting on its owner, is not read: enabled again since,
+                    // under a revision this read didn't see, it's the next read's.
                     let revision = db
-                        .connection_revision(&dsp, cortex::PROVIDER)?
+                        .readable_revision(&dsp, cortex::PROVIDER)?
                         .ok_or_else(|| Error::new("connection_required", 409))?;
                     Ok((request, revision))
                 })
@@ -376,7 +377,7 @@ fn authorize(
                     db.ensure_dsp_active(&dsp)?;
                     dispatch_core::ensure(crate::enabled(db, &dsp)?, "feature_disabled", 409)?;
                     dispatch_core::ensure(
-                        db.connection_revision(&dsp, cortex::PROVIDER)? == Some(revision),
+                        db.readable_revision(&dsp, cortex::PROVIDER)? == Some(revision),
                         "connection_changed",
                         409,
                     )?;
