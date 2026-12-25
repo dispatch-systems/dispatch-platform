@@ -30,8 +30,8 @@ dispatch-routes-contract = { path = "contract" }
 
 [dev-dependencies]
 dispatch-core = { path = "../../core", features = ["testing"] }
+flate2 = { workspace = true }
 tempfile = { workspace = true }
-zstd = { workspace = true }
 
 [[test]]
 name = "routes"

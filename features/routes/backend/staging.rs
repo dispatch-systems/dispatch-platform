@@ -89,7 +89,7 @@ pub(super) async fn stage_capture(
         let shaper = shaper.clone();
         tokio::task::spawn_blocking(move || {
             (batch.into_iter())
-                .map(|captured| Ok((shaper.shape(&captured)?, captured.detail)))
+                .map(|captured| Ok((shaper.shape(&captured)?, captured.detail.packed()?)))
                 .collect::<Result<Vec<_>>>()
         })
     };
