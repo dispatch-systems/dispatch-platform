@@ -91,9 +91,10 @@ the platform's database or its key is missing.
 Everything is put together in `.restoring`, in the server's root: each file opened with the key and
 held to its size and hash, each database checked by SQLite and migrated as a server starting
 would. Only once all is there does it move into place, in one step. A DSP's row comes right after
-its folder, then its waiting work is cancelled. Until all that is done the DSP is as one still being
-set up, which no server uses and the DSPs page's Retry refuses, so a restore cut short there is run
-again. A backup a newer release took is refused. An entry of the listing that doesn't open is counted
+its folder, then its waiting work is cancelled. Until all that is done the DSP is as one whose setup
+failed, which no server uses and nobody signs in to, and an empty file beside its folder,
+`dsps/<id>.restoring`, has the DSPs page's Retry refuse it (`restore_unfinished`): a restore cut
+short there is run again. A backup a newer release took is refused. An entry of the listing that doesn't open is counted
 and passed over. Who was signed in is signed out, and work that was waiting is cancelled.
 
 - **Dispatch's own data** comes back with its key. Its DSPs' folders aren't in it, so each waits as

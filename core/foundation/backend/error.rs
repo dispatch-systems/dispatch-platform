@@ -61,6 +61,7 @@ codes! {
     InvalidBackup => "invalid_backup",
     BackupIncomplete => "backup_incomplete",
     BackupNotFound => "backup_not_found",
+    RestoreUnfinished => "restore_unfinished",
     PrivateStoragePermissionsRequired => "private_storage_permissions_required",
     StopServicesBeforeOperation => "stop_services_before_operation",
 }

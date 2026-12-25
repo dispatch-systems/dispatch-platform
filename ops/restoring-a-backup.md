@@ -70,8 +70,8 @@ For the machine:
    among them.
 
 6. Restore each DSP the same way, before the server starts. One that isn't back yet can't be
-   opened: the DSPs page shows its setup as failed. Don't press Retry there, which makes it a new,
-   empty one.
+   opened: the DSPs page shows it as Disabled, with Retry in its menu. Don't press Retry, which
+   makes it a new, empty one.
 
 7. Start the server, its updater and its tunnel, now and whenever the machine starts:
 

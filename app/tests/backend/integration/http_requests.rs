@@ -6,11 +6,10 @@
 use crate::support::{Call, SCRIPT, Server, Who};
 use dispatch_core::{
     Changes,
-    db::{self, s},
+    db::{self, Store, s},
     foundation::crypto,
     manifest::people,
     server::live::Topic,
-    tenancy::api::types::DspStatus,
 };
 use dispatch_paycom as paycom;
 use serde_json::{Value, json};
@@ -600,30 +599,31 @@ async fn every_access_kind_refuses_and_admits_the_right_callers() {
 }
 
 #[tokio::test]
-async fn only_a_dsp_whose_setup_failed_is_set_up_again() {
+async fn a_setup_is_tried_again_but_never_in_place_of_an_unfinished_restore() {
     let server = Server::start().await;
     let owner = server.member("owner@dispatch.test").await;
     let dsp = server.dsp("Summit Delivery").await;
     let path = format!("/api/platform/dsps/{dsp}/retry");
-    // Whether the DSP, as it `stands`, is set up again, and how it stands then.
-    let retried = async |stands: &'static str| {
-        let status = "UPDATE dsps SET status=?2 WHERE id=?1";
+    let retry = || Call::post(&path, json!({})).who(&owner);
+    let stands = async |status: &'static str| {
         let of = dsp.clone();
-        let set = server.state.write(Changes::Everything, move |db| {
-            db.platform.exec(status, [&of, stands])
-        });
-        set.await.unwrap();
-        let answer = server.send(Call::post(&path, json!({})).who(&owner)).await;
-        let of = dsp.clone();
-        let now = server.state.read(move |db| Ok(db.find_dsp(&of)?.status));
-        (answer.status, now.await.unwrap())
+        let sql = "UPDATE dsps SET status=? WHERE id=?";
+        let set = move |db: &Store| db.platform.exec(sql, [status, &of]);
+        server.state.write(Changes::Everything, set).await.unwrap();
     };
-    // A restore cut short leaves its DSP `provisioning`, half of it there: it's run again.
-    assert_eq!(
-        retried("provisioning").await,
-        (409, DspStatus::Provisioning)
-    );
-    assert_eq!(retried("failed").await, (200, DspStatus::Active));
+    // Its setup failed, or the server stopped before it ended.
+    for status in ["failed", "provisioning"] {
+        stands(status).await;
+        let answer = server.send(retry()).await;
+        let now = (answer.status, s(&answer.body, "status"));
+        assert_eq!(now, (200, "active"), "{status}");
+    }
+    stands("failed").await;
+    let of = dsp.clone();
+    let restoring = move |db: &Store| db::private_file(&db.restoring(&of)?, true);
+    let noted = server.state.write(Changes::Nothing, restoring);
+    noted.await.unwrap();
+    server.expect(retry(), 409, "restore_unfinished").await;
 }
 
 #[cfg(all(feature = "timecard", feature = "settings"))]

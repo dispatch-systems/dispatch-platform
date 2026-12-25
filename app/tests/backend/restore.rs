@@ -6,7 +6,7 @@ use dispatch_core::{
     accounts::{SessionLifetime, SignIn},
     backups::{PLATFORM, api::types::KeepUnit, history, keeper, restore::restore, schedule::Keep},
     collection::registry::Provider,
-    db::Store,
+    db::{Db, Store},
     foundation::{
         config::{BackupStore, Config, Site},
         crypto,
@@ -16,10 +16,7 @@ use dispatch_core::{
 use dispatch_paycom::PROVIDER as PAYCOM;
 use rusqlite::params;
 use serde_json::{Value, json};
-use std::{
-    collections::BTreeMap, fs::Permissions, os::unix::fs::PermissionsExt, path::Path, pin::pin,
-    sync::Arc,
-};
+use std::{collections::BTreeMap, path::Path, pin::pin, sync::Arc};
 
 /// A server whose backups go to a stand-in bucket, and Northline Logistics on it: Paycom's login
 /// saved, and its member's authenticator app.
@@ -141,6 +138,14 @@ impl Server {
         )
     }
 }
+/// Northline's member, signing in.
+fn member() -> SignIn {
+    SignIn {
+        email: "member@dispatch.test".into(),
+        password: "Dispatch-demo-2026!".into(),
+        ..Default::default()
+    }
+}
 fn login() -> Value {
     json!({"clientCode": "0NLL", "username": "northline", "password": "kept"})
 }
@@ -214,14 +219,9 @@ async fn a_new_server_gets_the_platform_and_a_dsp_back_from_the_bucket() {
         assert_eq!(known.unwrap(), 1, "{id}");
     }
     drop(db);
-    let member = SignIn {
-        email: "member@dispatch.test".into(),
-        password: "Dispatch-demo-2026!".into(),
-        ..Default::default()
-    };
     let site = Site::Dsp("nll".into());
     state
-        .login(member, SessionLifetime::Standard, site)
+        .login(member(), SessionLifetime::Standard, site)
         .await
         .unwrap();
 
@@ -297,14 +297,19 @@ async fn a_dsp_comes_back_under_its_row_whole_or_not_at_all() {
         .sql(move |db| {
             let sql = "INSERT INTO slack_workspaces(team_id,name,status,scopes,bot_user_id,app_id,\
                  connected_at) VALUES ('T0NORTH','Northline','connected','','U0BOT','A0APP','')";
-            db.dsp(&north).unwrap().exec(sql, []).unwrap()
+            db.dsp(&north).unwrap().exec(sql, []).unwrap();
+            let sql = "UPDATE dsps SET status='suspended' WHERE id=?";
+            db.platform.exec(sql, [&north]).unwrap()
         })
         .await;
     let backup = server.taken(&server.north, &[]).await;
-    // Since then another DSP has its workspace and its people's codes, and work waits for it.
+    // Since then it was enabled, another DSP has its workspace and its people's codes, and work
+    // waits for it.
     let north = server.north.clone();
     server
         .sql(move |db| {
+            let sql = "UPDATE dsps SET status='active' WHERE id=?";
+            db.platform.exec(sql, [&north]).unwrap();
             let sql = "INSERT INTO slack_teams VALUES ('T0NORTH','dsp_other','')";
             db.platform.exec(sql, []).unwrap();
             let sql = "UPDATE driver_codes SET dsp_id='dsp_other' WHERE dsp_id=?";
@@ -314,68 +319,88 @@ async fn a_dsp_comes_back_under_its_row_whole_or_not_at_all() {
         })
         .await;
     std::fs::rename(dsps.join(&server.north), config.root.join("aside")).unwrap();
-    // The DSP's status and its job's.
+    let on = |database: fn(&Store) -> &Db, sql: &'static str| {
+        server.sql(move |db| database(db).0.execute_batch(sql).unwrap())
+    };
+    let platform: fn(&Store) -> &Db = |db| &db.platform;
+    let jobs: fn(&Store) -> &Db = |db| &db.jobs;
+    // The DSP's status and its job's, and whether its folder is there.
     let stands = async || {
         let north = server.north.clone();
         let dsp = "SELECT status FROM dsps WHERE id=?";
         let job = "SELECT status FROM jobs WHERE dsp_id=? AND idempotency_key='waiting'";
-        server
+        let [dsp, job] = server
             .sql(move |db| {
                 [(&db.platform, dsp), (&db.jobs, job)].map(|(db, sql)| {
                     let (status,): (String,) = db.one_as(sql, [&north]).unwrap().unwrap();
                     status
                 })
             })
-            .await
+            .await;
+        (dsp, job, dsps.join(&server.north).exists())
     };
+    let stood = |dsp: &str, job: &str, folder| (dsp.to_owned(), job.to_owned(), folder);
+    // Why it can't be set up again, nor its member sign in, if they can't.
+    let refusals = async || {
+        let north = server.north.clone();
+        let set_up = server.sql(move |db| db.provision(&north)).await;
+        let site = Site::Dsp("nll".into());
+        let signed_in = server
+            .state
+            .login(member(), SessionLifetime::Standard, site);
+        [
+            set_up.err().map(|refusal| refusal.code),
+            signed_in.await.err().map(|refusal| refusal.code),
+        ]
+    };
+    let unfinished = ["restore_unfinished", "dsp_disabled"].map(|code| Some(code.to_owned()));
 
     // A code is one person's alone, so it stops, with everything as it was.
     let refusal = server.restored(&config, &backup).await.unwrap_err();
     assert!(refusal.contains("driver code taken"), "{refusal}");
-    assert_eq!(stands().await, ["active", "queued"]);
-    assert!(!dsps.join(&server.north).exists());
+    assert_eq!(stands().await, stood("active", "queued", false));
     // So it does when the database refuses to keep its row, as on a full disk.
-    server
-        .sql(|db| {
-            let sql = "DELETE FROM driver_codes WHERE dsp_id='dsp_other';
-                CREATE TABLE refused(dsp TEXT REFERENCES dsps(id) DEFERRABLE INITIALLY DEFERRED);
-                CREATE TRIGGER refusing AFTER UPDATE OF revision ON dsps
-                    BEGIN INSERT INTO refused VALUES ('nobody'); END";
-            db.platform.0.execute_batch(sql).unwrap()
-        })
-        .await;
+    on(
+        platform,
+        "DELETE FROM driver_codes WHERE dsp_id='dsp_other';
+         CREATE TABLE refused(dsp TEXT REFERENCES dsps(id) DEFERRABLE INITIALLY DEFERRED);
+         CREATE TRIGGER refusing AFTER UPDATE OF revision ON dsps
+             BEGIN INSERT INTO refused VALUES ('nobody'); END",
+    )
+    .await;
     server.restored(&config, &backup).await.unwrap_err();
-    assert_eq!(stands().await, ["active", "queued"]);
-    assert!(!dsps.join(&server.north).exists());
-    server
-        .sql(|db| {
-            let sql = "DROP TRIGGER refusing; DROP TABLE refused";
-            db.platform.0.execute_batch(sql).unwrap()
-        })
-        .await;
-    // Cut short as its folder moves, by the disk, the DSP is one no server uses meanwhile.
-    let mode = |mode| std::fs::set_permissions(&dsps, Permissions::from_mode(mode)).unwrap();
-    mode(0o300);
+    assert_eq!(stands().await, stood("active", "queued", false));
+    assert!(!dsps.join(format!("{}.restoring", server.north)).exists());
+    // Cut short before that, it's a DSP nobody uses or sets up anew, which another refusal leaves.
+    on(
+        platform,
+        "CREATE TRIGGER stopping BEFORE UPDATE ON dsps WHEN NEW.status='active'
+             BEGIN SELECT RAISE(ABORT,'stopped'); END",
+    )
+    .await;
     server.restored(&config, &backup).await.unwrap_err();
-    mode(0o700);
-    assert_eq!(stands().await, ["provisioning", "queued"]);
+    assert_eq!(stands().await, stood("failed", "queued", false));
+    on(platform, "DROP TRIGGER stopping").await;
+    server.restored(&config, &backup).await.unwrap_err();
+    assert_eq!(stands().await, stood("failed", "queued", false));
+    assert_eq!(refusals().await, unfinished);
+    on(platform, "DROP TRIGGER refusing; DROP TABLE refused").await;
     // So it is until what waited for it is cancelled, though all else of it is there.
-    server
-        .sql(|db| {
-            let sql = "CREATE TRIGGER refusing BEFORE UPDATE ON jobs
-                BEGIN SELECT RAISE(ABORT,'refused'); END";
-            db.jobs.0.execute_batch(sql).unwrap()
-        })
-        .await;
+    on(
+        jobs,
+        "CREATE TRIGGER refusing BEFORE UPDATE ON jobs
+             BEGIN SELECT RAISE(ABORT,'refused'); END",
+    )
+    .await;
     server.restored(&config, &backup).await.unwrap_err();
-    assert_eq!(stands().await, ["provisioning", "queued"]);
+    assert_eq!(stands().await, stood("failed", "queued", true));
+    assert_eq!(refusals().await, unfinished);
     std::fs::rename(dsps.join(&server.north), config.root.join("unfinished")).unwrap();
-    server
-        .sql(|db| db.jobs.0.execute_batch("DROP TRIGGER refusing").unwrap())
-        .await;
+    on(jobs, "DROP TRIGGER refusing").await;
 
     server.restored(&config, &backup).await.unwrap();
-    assert_eq!(stands().await, ["active", "cancelled"]);
+    assert_eq!(stands().await, stood("suspended", "cancelled", true));
+    assert!(!dsps.join(format!("{}.restoring", server.north)).exists());
     // The workspace stays the other's, so the DSP forgets it.
     let db = Store::open(config, server.state.key.clone()).unwrap();
     let north = db.dsp(&server.north).unwrap();
