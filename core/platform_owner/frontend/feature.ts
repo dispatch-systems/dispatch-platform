@@ -5,6 +5,7 @@ import { platformOwner } from '../../shell/frontend/runtime/permissions.js';
 import {
   auditWording,
   loadPlatformSlots,
+  platformManifests,
   type FrontendFeature,
 } from '../../shell/frontend/runtime/slots.js';
 import { preloadTab } from './settings/tabs.js';
@@ -19,22 +20,23 @@ declare module '../../shell/frontend/runtime/slots.js' {
   }
 }
 
-// The DSPs page opens with what every owner puts in its slots, such as how its events read.
-const loadDsps = loads(() =>
-  Promise.all([import('./dsps/index.js'), loadPlatformSlots()]).then(([module]) => module),
-);
+const loadDsps = loads(() => import('./dsps/index.js'));
 // Diagnostics words each collection's runs as an owner does.
-const loadDiagnostics = loads(() =>
-  Promise.all([import('./diagnostics/index.js'), loadPlatformSlots()]).then(([module]) => module),
+const loadDiagnostics = loads(
+  () =>
+    Promise.all([import('./diagnostics/index.js'), loadPlatformSlots()]).then(([module]) => module),
+  platformManifests,
 );
 // The audit log is handed every owner's wording.
-const loadAudit = loads(() =>
-  loadPlatformSlots()
-    .then(() => import('./audit/index.js'))
-    .then((module) => {
-      module.installWording(auditWording());
-      return module;
-    }),
+const loadAudit = loads(
+  () =>
+    loadPlatformSlots()
+      .then(() => import('./audit/index.js'))
+      .then((module) => {
+        module.installWording(auditWording());
+        return module;
+      }),
+  platformManifests,
 );
 // The page and the tab it opens on load together, so the page opens whole.
 const loadSettings = loads(() =>

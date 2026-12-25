@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createElement, Suspense } from 'react';
+import { createElement, Suspense, type ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { component, loads } from '../../frontend/runtime/code.js';
 
@@ -46,4 +46,36 @@ test('a page whose code failed to load asks for it again as it’s drawn, or on 
   offline = true;
   await assert.rejects(load(), /offline/);
   assert.equal(drawn(), '<p>Routes</p>');
+});
+
+test('a page worded by the owners installed asks for its code again once those are others', async () => {
+  let owners = 'the first';
+  const answer: Record<string, () => void> = {};
+  const load = loads(
+    () => {
+      const of = owners;
+      return new Promise<{ Page: () => ReactElement }>((resolve) => {
+        answer[of] = () => resolve({ Page: () => createElement('p', null, of) });
+      });
+    },
+    () => owners,
+  );
+  const Page = component(load, ({ Page }) => Page);
+  const drawn = () => renderToString(createElement(Page));
+  const answered = async (of: string) => {
+    answer[of]!();
+    await new Promise(setImmediate);
+  };
+  // Warmed, and in, before the platform owner's own code is.
+  void load();
+  await answered('the first');
+  owners = 'the second';
+  assert.throws(drawn, /suspended/);
+  // What the load before comes to, late, isn't what the page waits for.
+  owners = 'the third';
+  assert.throws(drawn, /suspended/);
+  await answered('the second');
+  assert.throws(drawn, /suspended/);
+  await answered('the third');
+  assert.equal(drawn(), '<p>the third</p>');
 });
