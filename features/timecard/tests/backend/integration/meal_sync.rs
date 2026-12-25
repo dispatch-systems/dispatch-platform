@@ -411,6 +411,52 @@ fn a_scheduled_paycom_job_counts_only_for_the_days_of_the_pay_period_it_ran_in()
 }
 
 #[test]
+fn a_paycom_job_counts_for_every_day_of_the_pay_period_it_read_but_not_for_one_persons() {
+    install();
+    let (_root, db, id, actor) = fixture();
+    let actor = Asker::from(actor.as_str());
+    enable(&db, &id, paycom::PROVIDER);
+    let zone = "America/Chicago";
+    common::set_dsp(&db, &id, "Northline Logistics", zone).unwrap();
+    db.publish_timecards(&id, &paycom::fixtures::fixture(zone).unwrap())
+        .unwrap();
+    let latest = db.timecard_period(&id, None, None, None).unwrap();
+    // No scheduled job ran in this one: each of these was asked for since, one after another.
+    let period = latest.shift(-2).unwrap();
+    let another_day = (period.start().unwrap() + 3.days()).to_string();
+    let requests = [
+        json!({"allEmployees":true,"from":period.from,"to":period.to}),
+        json!({"date":another_day}),
+        json!({"employeeCode":"E001","from":period.from,"to":period.to}),
+    ];
+    let mut queued = Vec::new();
+    let mut shown = Vec::new();
+    for (index, request) in requests.iter().enumerate() {
+        let key = format!("asked-{index}");
+        let job = db
+            .enqueue_for(&id, Some(actor), &key, paycom::PROVIDER, request)
+            .unwrap();
+        let job = s(&job, "id").to_owned();
+        common::set_job_status(&db, &job, "succeeded").unwrap();
+        let created = format!("{}T1{index}:00:00.000Z", latest.from);
+        common::set_job_created(&db, &job, &created).unwrap();
+        queued.push(json!(job));
+        shown.push([&period.from, &period.to].map(|date| {
+            serde_json::to_value(db.meal_sync_status(&id, date).unwrap()).unwrap()["paycom"]["job"]
+                ["id"]
+                .clone()
+        }));
+    }
+    let [everyone, dated, _] = &queued[..] else {
+        unreachable!()
+    };
+    assert_eq!(
+        shown,
+        [everyone, dated, dated].map(|job| [job.clone(), job.clone()])
+    );
+}
+
+#[test]
 fn status_reads_allow_a_viewer_date_ahead_of_the_dsp_but_collection_does_not() {
     install();
     let (_root, db, id, actor) = fixture();

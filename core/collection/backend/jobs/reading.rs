@@ -98,22 +98,32 @@ impl Store {
             )?
             .is_some())
     }
-    /// A DSP's latest job of a kind that collects `date`, or that names no date at all: only one
-    /// that ran from the first instant of `undated` up to its second, when given.
-    pub fn latest_job_for_date(
+    /// A DSP's latest job of a kind that collects `date`, or that names no date at all.
+    pub fn latest_job_for_date(&self, id: &str, kind: &str, date: &str) -> Result<Option<JobRow>> {
+        self.jobs.one_as(
+            "SELECT * FROM jobs WHERE dsp_id=? AND kind=? \
+            AND (json_extract(request,'$.date')=? OR request='{}') ORDER BY created_at DESC LIMIT 1",
+            params![id, kind, date],
+        )
+    }
+    /// A DSP's latest job of a kind that collects everyone's days from `first` to `last`: one that
+    /// names any of them, or them all, or that names none and ran from the instant `from` up to
+    /// `until`.
+    pub fn latest_job_for_days(
         &self,
         id: &str,
         kind: &str,
-        date: &str,
-        undated: Option<(String, String)>,
+        (first, last): (&str, &str),
+        (from, until): (&str, &str),
     ) -> Result<Option<JobRow>> {
-        let (from, until) = undated.unzip();
         self.jobs.one_as(
             "SELECT * FROM jobs WHERE dsp_id=?1 AND kind=?2 \
-            AND (json_extract(request,'$.date')=?3 OR (request='{}' AND (?4 IS NULL OR \
-            (COALESCE(started_at,created_at)>=?4 AND COALESCE(started_at,created_at)<?5)))) \
-            ORDER BY created_at DESC LIMIT 1",
-            params![id, kind, date, from, until],
+            AND (json_extract(request,'$.date') BETWEEN ?3 AND ?4 \
+            OR (json_extract(request,'$.allEmployees')=1 \
+            AND json_extract(request,'$.from')=?3 AND json_extract(request,'$.to')=?4) \
+            OR (request='{}' AND COALESCE(started_at,created_at)>=?5 \
+            AND COALESCE(started_at,created_at)<?6)) ORDER BY created_at DESC LIMIT 1",
+            params![id, kind, first, last, from, until],
         )
     }
     /// A DSP's latest job of a kind whose request holds each of these fields' values.
