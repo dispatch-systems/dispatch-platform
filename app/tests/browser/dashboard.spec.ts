@@ -172,7 +172,7 @@ test('member lands in own DSP, cannot see privileged navigation, mobile drawer w
   // Opened again before the page it was closed for is there, it stays as that one comes.
   await menu.click();
   release();
-  await expect(page).toHaveTitle('Timecard · Dispatch');
+  await atPage(page, 'dsp:paycom');
   await expect(drawer).toBeVisible();
   await page.keyboard.press('Escape');
   await page.getByRole('tab', { name: 'Employees', exact: true }).click();
