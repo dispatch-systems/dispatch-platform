@@ -452,8 +452,27 @@ async fn custom_assets_require_the_owner_session_before_head_or_etag_handling() 
             )
             .header("cookie", &who.cookie)
     };
-    let page = |who| request(reqwest::Method::GET, "/", who).header("sec-fetch-dest", "document");
-    let names = |page: &str| {
+    // The code the page names, as it comes to a browser opening it. One signed in has the page
+    // again until it holds its first answers, which it goes without when they come late.
+    let named = async |who: &Who| {
+        let opened = async {
+            loop {
+                let page = request(reqwest::Method::GET, "/", who)
+                    .header("sec-fetch-dest", "document")
+                    .send()
+                    .await
+                    .unwrap()
+                    .text()
+                    .await
+                    .unwrap();
+                if who.cookie.is_empty() || page.contains("first-answers") {
+                    return page;
+                }
+            }
+        };
+        let page = tokio::time::timeout(Duration::from_secs(10), opened)
+            .await
+            .unwrap();
         ["custom-n1-entry.js", "custom-n1-runtime.js", "shared.js"].map(|file| {
             page.contains(&format!(
                 r#"<link rel="modulepreload" href="/assets/{file}">"#
@@ -461,9 +480,7 @@ async fn custom_assets_require_the_owner_session_before_head_or_etag_handling() 
         })
     };
     // Its DSP has the feature off: the page names none of it, nor the shared code it needs.
-    let off = page(&owner).send().await.unwrap().text().await.unwrap();
-    assert!(off.contains("first-answers"));
-    assert_eq!(names(&off), [false; 3]);
+    assert_eq!(named(&owner).await, [false; 3]);
     let own = north.clone();
     server
         .state
@@ -489,7 +506,10 @@ async fn custom_assets_require_the_owner_session_before_head_or_etag_handling() 
         (&foreign, false, true),
         (&platform, true, true),
     ] {
-        let document = page(who).send().await.unwrap();
+        let document = request(reqwest::Method::GET, "/", who)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(document.status(), 200);
         let csp = document.headers()["content-security-policy"]
             .to_str()
@@ -507,8 +527,7 @@ async fn custom_assets_require_the_owner_session_before_head_or_etag_handling() 
             csp.contains("https://foreign-media.example.test"),
             foreign_sources
         );
-        let at_own = std::ptr::eq(who, &owner);
-        assert_eq!(names(&document.text().await.unwrap()), [at_own; 3]);
+        assert_eq!(named(who).await, [std::ptr::eq(who, &owner); 3]);
     }
     for path in [
         "/assets/custom-n1-entry.js",
