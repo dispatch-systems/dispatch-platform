@@ -8,6 +8,12 @@ keeps what it takes forever, for some days, weeks, months or years, or as its la
 all of the DSP but what it leaves out. Every DSP starts with one rule: every day at 2:00 AM, kept
 30 days, all but its pictures. Back up now takes one by hand, kept 30 days, holding everything.
 
+Dispatch's own data, the platform's databases (accounts, jobs and the backups' history) and its
+keys, is one more backup, of `platform`: taken, sealed, sent and let go of by the same code, every
+day at 2:00 AM where the server is, kept 30 days. It's on no DSP's tab. It holds only the
+databases and keys in `data/platform` and the environment's own data folder: no DSP's folder,
+`cache`, log, release or browser profile, and none of the settings the server starts with.
+
 ## Where backups are kept
 
 Backups go to a bucket of their own, never the pictures' bucket, with a token of its own, and are
@@ -39,13 +45,15 @@ lets go of, a file of an older one's backups. Each file is read back once sent, 
 the backup counts as taken. Then the backup's description is kept beside them, sealed the same
 way: the DSP as the platform knows it, its features, the release that took it, its generation,
 the platform's key its people's authenticator apps are sealed with, and each file with what it
-belongs to. A restore needs nothing else. A downloaded backup holds the same description, but
-the platform's key.
+belongs to. Last, the bucket is given an entry that lists the backup (`backend/listing.rs`), as a
+description is named and sealed for its backup's ID, which nothing else in the bucket says. A
+restore needs nothing else. A downloaded backup holds the same description, but the platform's
+key. A backup taken before there were entries is restored by its ID, on a platform that knows it.
 
 ## Ownership
 
-- `backend/` owns the backups' SQL, their schedule, taking, keeping and letting go of them, and
-  the zip a backup is downloaded as. What takes them (`keeper.rs`) runs beside the server,
+- `backend/` owns the backups' SQL, their schedule, taking, keeping and letting go of them,
+  restoring them, and the zip a backup is downloaded as. What takes them (`keeper.rs`) runs beside the server,
   outside requests, once a minute or at once when one is asked for by hand, one at a time.
 - `api/` owns the routes, Rust wire types, generated TypeScript and the browser's calls.
 - The Backups tab is the platform owner's (`core/platform_owner/frontend/dsps/DspBackupsTab.tsx`,
@@ -58,7 +66,7 @@ the platform's key.
 ## Keeping and letting go
 
 Each backup expires as its rule says, a month as the calendar has it. Once it has, its
-description goes, then each file it held that no backup kept longer holds, then its row: a pass
+entry goes, then its description, then each file it held that no backup kept longer holds, then its row: a pass
 cut short leaves what's left to the next. Only files a backup the platform knows held are let go
 of. A backup notes each file before it sends it, so one that fails, or that the server stopping
 cuts short, holds what it sent until it expires, 30 days on, and its rule runs again within the
@@ -71,7 +79,25 @@ databases are copied. A file created after the first look, named in the database
 replaced and deleted before the second, all while one backup is copied, isn't held by it: the
 next backup holds the state as it settles.
 
-## Not yet
+## Restoring
 
-Restoring a backup. Each backup's description is what a restore reads; the platform database
-keeps the history a restore of a DSP's folder won't change.
+An operator restores a backup on the server while it's stopped, from the bucket and the key
+alone: `dispatch-backend backups list` says what the bucket holds, and `backups restore <id>` puts
+one back (`backend/restore.rs`; [the steps](../../ops/restoring-a-backup.md)). Dispatch's own data
+goes into a root that has none, a DSP into a platform where it has no folder. What's there already
+is never written over or deleted: the restore names what's in the way and stops.
+
+Everything is put together in `.restoring`, in the server's root: each file opened with the key and
+held to its size and hash, each database checked by SQLite and migrated as a server starting
+would. Only once all is there does it move into place, in one step. A backup a newer release took
+is refused. Who was signed in is signed out, and work that was waiting is cancelled.
+
+- **Dispatch's own data** comes back with its key. Its DSPs' folders aren't in it, so each waits as
+  one whose setup failed until its own backup is restored. The backups the bucket holds that its
+  history doesn't know yet, taken since it was copied, are added to it, to expire as they would have.
+- **A DSP** comes back with its row, its features and what they keep platform-wide
+  (`deleting.restored`). On a platform with another key, its people's authenticator apps are sealed
+  again with that one. What only the platform's data kept of a DSP that was deleted, as its backup
+  schedule and its log, doesn't come back with it.
+- A database the backup left out starts empty, and pictures kept in the object store come back to
+  the server's disk, from where upkeep copies them there again.

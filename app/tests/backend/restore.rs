@@ -80,6 +80,24 @@ impl Server {
             .unwrap();
         id
     }
+    /// Dispatch's own backup, taken as its night comes: its ID.
+    async fn night(&self) -> String {
+        let vault = self.state.backups.as_ref().unwrap();
+        // The first pass gives it its schedule, whose first run is still to come.
+        keeper::pass(&self.state, vault).await.unwrap();
+        self.sql(|db| {
+            let due = "UPDATE backup_rules SET next_run=1 WHERE dsp_id=?";
+            db.platform.exec(due, [PLATFORM]).unwrap()
+        })
+        .await;
+        keeper::pass(&self.state, vault).await.unwrap();
+        let taken = "SELECT id FROM backups WHERE dsp_id=? AND status='succeeded'";
+        self.sql(move |db| db.platform.one_as::<(String,)>(taken, [PLATFORM]))
+            .await
+            .unwrap()
+            .unwrap()
+            .0
+    }
     async fn sql<T: Send + 'static>(&self, work: impl FnOnce(&Store) -> T + Send + 'static) -> T {
         let work = |db: &Store| Ok(work(db));
         self.state.write(Changes::Nothing, work).await.unwrap()
@@ -141,7 +159,7 @@ fn files(root: &Path) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
 async fn a_new_server_gets_the_platform_and_a_dsp_back_from_the_bucket() {
     let server = Server::start().await;
     // The platform's copy of its history is from before the DSP's backup, which leaves Cortex out.
-    let platform = server.taken(PLATFORM, &[]).await;
+    let platform = server.night().await;
     let north = server.taken(&server.north, &["collector.cortex"]).await;
     let db = Store::open(server.state.config.clone(), server.state.key.clone()).unwrap();
     let before = server.kept(&db);
@@ -197,7 +215,7 @@ async fn a_new_server_gets_the_platform_and_a_dsp_back_from_the_bucket() {
 async fn a_restore_refuses_what_it_cant_put_back_whole_and_leaves_whats_there() {
     let server = Server::start().await;
     let config = server.state.config.clone();
-    let platform = server.taken(PLATFORM, &[]).await;
+    let platform = server.night().await;
     let changed = server.taken(&server.north, &[]).await;
     let refused = async |config: &Config, id: &str, why: &str| {
         let before = files(&config.root);
