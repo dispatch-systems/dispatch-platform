@@ -40,7 +40,8 @@
       [34, "audit_by_action", "833e73c38b86b616"],
       [35, "browser_notices", "code"],
       [36, "account_links", "ef555e99deb64094"],
-      [37, "troubles", "b8e16754c3732341"]
+      [37, "troubles", "b8e16754c3732341"],
+      [38, "ai_support_dropped", "629aa4314fa6f88d"]
     ],
     "owned": [
       ["communications", 1, "communications_audit_receipts", "55c598a8cf07aeae"],

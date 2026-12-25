@@ -277,6 +277,36 @@ fn jobs_and_schedules_from_before_the_scorecard_keep_their_rows_through_the_rebu
 }
 
 #[test]
+fn ai_supports_tables_go_with_a_row_in_each() {
+    crate::testing::install(&[], &[]);
+    let root = private();
+    let file = root.path().join("platform.sqlite");
+    let support = include_str!("../../migrations/platform/0023_ai_support.sql");
+    older(&file, Kind::PLATFORM, &(legacy(Kind::PLATFORM) + support));
+    let before = rusqlite::Connection::open(&file).unwrap();
+    before
+        .execute_batch(
+            "PRAGMA foreign_keys=ON; \
+             INSERT INTO support_tickets(id,request_id,reporter_id,reporter_scope,reporter_name,\
+             kind,title,description,release,source_sha,created_at,updated_at) \
+             VALUES ('t','r','u','platform','Ana','bug','','','0.0.74','',0,0); \
+             INSERT INTO support_messages VALUES (1,'m','t','Ana','reporter','',0,0); \
+             INSERT INTO support_attachments VALUES ('a','t','u','platform','a.png','image/png','',0,0); \
+             INSERT INTO support_proposals VALUES ('t',1,'',0); \
+             INSERT INTO support_approvals VALUES ('t',1,'u','approve','',0); \
+             INSERT INTO support_jobs(id,ticket_id,kind,version,question_id,available_at,created_at,\
+             updated_at) VALUES ('j','t','answer',1,'m',0,0,0); \
+             INSERT INTO support_evidence VALUES (1,'e','j','t','',0); \
+             INSERT INTO support_notifications VALUES (1,'n','t','u','platform','',NULL,0); \
+             INSERT INTO support_github_events VALUES ('g','t','push','',0);",
+        )
+        .unwrap();
+    drop(before);
+    let db = Db::create(&file, Kind::PLATFORM, "").unwrap();
+    assert_eq!(dump(&db), recorded(Kind::PLATFORM));
+}
+
+#[test]
 fn a_check_list_is_widened_with_its_rows_where_they_are_or_not_at_all() {
     let root = private();
     let file = root.path().join("widened.sqlite");

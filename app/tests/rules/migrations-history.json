@@ -213,6 +213,16 @@
       "id": 36,
       "name": "account_links",
       "sha256": "ef555e99deb64094457ba68f60e7f33ef69f3e29b7a5293f4f32c158a8c6ce3e"
+    },
+    {
+      "id": 37,
+      "name": "troubles",
+      "sha256": "b8e16754c37323416001f78b0a148b48d953d0d9df5fc8541cd269f84cbb1913"
+    },
+    {
+      "id": 38,
+      "name": "ai_support_dropped",
+      "sha256": "629aa4314fa6f88d3e708e3f135708f766f45889263b519ba0fe24d68dd6c8b8"
     }
   ],
   "jobs": [
