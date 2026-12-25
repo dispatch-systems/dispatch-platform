@@ -9,7 +9,6 @@ import {
   useScheduleEdits,
   useSchedulePreview,
 } from '../../../shell/frontend/runtime/useScheduleEdits.js';
-import { useTabAsks } from '../../../shell/frontend/runtime/useUnsavedEdits.js';
 import { scheduleIssue } from '../../../shell/frontend/runtime/schedule-issues.js';
 import { randomId } from '../../../shell/frontend/lib/random-id.js';
 import { timezoneName } from '../../../shell/frontend/lib/format.js';
@@ -77,7 +76,6 @@ export function CollectionSchedule({
   const { drafts, dirty, stale, saving, leave } = edits;
   const { busy, error } = saving;
   revision.current = edits.revision;
-  useTabAsks(dirty);
   useEffect(() => {
     leaveRef.current = leave;
   });
