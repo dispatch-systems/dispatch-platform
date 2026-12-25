@@ -16,7 +16,7 @@ import type {
   PlatformHealth,
   Visibility,
 } from './index.js';
-import type { DspProfile, DspSummary } from '../../accounts/api/index.js';
+import type { DspSummary } from '../../accounts/api/index.js';
 import type { Feature } from '../../tenancy/api/index.js';
 import type { Job } from '../../collection/api/index.js';
 
@@ -42,9 +42,6 @@ export const addBetaTesters = (dspId: string, users: string[]) =>
   api<DspBetaTesters>(betaTesters(dspId), { users });
 export const removeBetaTester = (dspId: string, user: string) =>
   api<DspBetaTesters>(`${betaTesters(dspId)}/${user}/remove`, {});
-/** Hides the AI Support button from the DSP's members, or shows it to them again. */
-export const showDspAiSupport = (dspId: string, shown: boolean) =>
-  api<DspProfile>(`/api/platform/dsps/${dspId}/ai-support`, { shown });
 const demoRequests = '/api/platform/demo-requests';
 const newDemoRequests = `${demoRequests}/new`;
 const demoConversation = (id: string) => `${demoRequests}/${id}/messages`;

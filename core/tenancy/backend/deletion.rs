@@ -18,7 +18,6 @@ use crate::{
     foundation::observability,
     manifest::registry,
     server::mail,
-    support,
     tenancy::api::types::DspStatus,
 };
 use serde_json::json;
@@ -71,7 +70,7 @@ impl Store {
     }
     /// Deletes every row of the DSP `id` in the platform's database, as `ensure_deletable`
     /// allows: its log, with what its people, those it has and those it removed, did to their
-    /// own accounts, its mail, support tickets and switches, what each feature and the agents
+    /// own accounts, its mail and switches, what each feature and the agents
     /// keep of it there, what the platform's directory holds of its people, and its own row,
     /// which frees its short code. Notes that what it kept elsewhere is still to delete
     /// (`finish`), and records who deleted it, by its name, as nothing else names it now.
@@ -88,7 +87,6 @@ impl Store {
         self.platform.transaction(|| {
             self.forget_audit(id, &self.people_alone(id, &own)?)?;
             mail::forget_dsp(self, id)?;
-            support::tickets::forget_dsp(self, id)?;
             crate::backups::schedule::forget_dsp(&self.platform, id)?;
             if let Some(agents) = registry().agents {
                 (agents.forget_dsp)(self, id)?;

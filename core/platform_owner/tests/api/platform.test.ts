@@ -84,11 +84,6 @@ test('deleting a disabled DSP leaves nothing of it, frees its code and unpairs i
         INSERT INTO invitation_routes(hash,dsp_id) VALUES ('h${n}','${dsp}');
         INSERT INTO outbox(id,encrypted_message,status,available_at,dsp_id)
           VALUES ('o${n}','','sent',0,'${dsp}');
-        INSERT INTO support_tickets(id,request_id,reporter_id,reporter_scope,reporter_name,dsp_id,
-          kind,title,description,release,source_sha,created_at,updated_at)
-          VALUES ('support_${n}','r','u','${dsp}','R','${dsp}','bug','t','d','r','s',0,0);
-        INSERT INTO support_messages(id,ticket_id,author,role,body,private,created_at)
-          VALUES ('m${n}','support_${n}','u','reporter','b',0,0);
         INSERT INTO agent_activity(at,key_id,key_name,key_kind,surface,dsp_id,outcome,ms,bytes)
           VALUES (0,'k','k','key','s','${dsp}','ok',0,0);
         INSERT INTO users(id,email,first_name,last_name,password,created_at)
@@ -113,13 +108,10 @@ test('deleting a disabled DSP leaves nothing of it, frees its code and unpairs i
           'slack_teams',
           'driver_codes',
           'outbox',
-          'support_tickets',
           'agent_activity',
         ].map((table) =>
           count(`SELECT count(*) FROM ${table} WHERE ${table === 'dsps' ? 'id' : 'dsp_id'}=?`),
         ),
-        count(`SELECT count(*) FROM support_messages WHERE ticket_id IN
-          (SELECT id FROM support_tickets WHERE dsp_id=?)`),
         count(`SELECT count(*) FROM users u JOIN sessions s ON s.user_id=u.id
           WHERE u.email LIKE 'legacy%' AND u.id IN (SELECT user_id FROM memberships WHERE dsp_id=?)`),
       ];
@@ -141,7 +133,7 @@ test('deleting a disabled DSP leaves nothing of it, frees its code and unpairs i
   // Nothing of its folder is left among the DSPs'.
   const folders = fs.readdirSync(path.join(f.root, 'dsps'));
   assert(!folders.some((name) => name.includes(north.id)), String(folders));
-  assert.deepEqual(held(north.id), Array(13).fill(0));
+  assert.deepEqual(held(north.id), Array(11).fill(0));
   const [legacy, deletions, deleted] = platform((db) => [
     db.prepare("SELECT count(*) n FROM users WHERE id='usr_0'").get()!.n,
     db.prepare('SELECT count(*) n FROM dsp_deletions').get()!.n,

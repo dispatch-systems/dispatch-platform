@@ -28,22 +28,11 @@ function Switch({
   toggle,
   locked = false,
 }: {
-  feature: FeatureEntry | Extract<Item, { kind: 'support' }>;
+  feature: FeatureEntry;
   features: FeatureSwitches;
   toggle: Toggle;
   locked?: boolean;
 }) {
-  if (feature.kind === 'support')
-    return (
-      <input
-        type="checkbox"
-        role="switch"
-        aria-label="AI Support"
-        title="The AI Support button in the DSP's account menu"
-        checked={features.isOn(feature)}
-        onChange={(event) => features.showSupport(event.target.checked)}
-      />
-    );
   return (
     <input
       type="checkbox"
@@ -225,8 +214,7 @@ function PageDetails({
  * people than its feature: its choice shows the fewer of the two, and the wider choices wait, the
  * part's own kept, until the feature reaches further again. A part can't be switched while its
  * feature is off, and shows off; switching the feature back on brings each part back as it was.
- * Then the connections it needs. A connection's panel lists what uses it. AI Support's switch
- * hides only its button from the DSP's members; the platform owner keeps it.
+ * Then the connections it needs. A connection's panel lists what uses it.
  */
 export function FeaturePanel({
   item,
@@ -239,7 +227,7 @@ export function FeaturePanel({
   toggle: Toggle;
   choose: Choose;
 }) {
-  const on = features.isOn(item);
+  const on = features.has(item);
   return (
     <section className="dsp-feature-panel" aria-label={item.label}>
       <button className="text-button dsp-features-back" onClick={() => choose('')}>

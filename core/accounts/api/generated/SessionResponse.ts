@@ -17,6 +17,6 @@ platformFrontend?: string,
  */
 customSources: boolean, development: boolean, environment: Environment, release: string, providerMode: ProviderMode, source: RuntimeSource, security: SecurityStatus,
 /**
- * Host-issued observation and support sessions can only inspect the dashboard.
+ * Host-issued observation sessions can only inspect the dashboard.
  */
 readOnly: boolean, };

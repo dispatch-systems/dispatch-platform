@@ -294,7 +294,7 @@ pub struct SessionResponse {
     pub provider_mode: ProviderMode,
     pub source: RuntimeSource,
     pub security: SecurityStatus,
-    /// Host-issued observation and support sessions can only inspect the dashboard.
+    /// Host-issued observation sessions can only inspect the dashboard.
     pub read_only: bool,
 }
 
@@ -390,8 +390,6 @@ pub struct DspProfile {
     pub station_code: String,
     pub setup_required: bool,
     pub support_visible: bool,
-    /// The platform owner hid the AI Support button from this DSP's members.
-    pub ai_support_hidden: bool,
 }
 text_enum! {
     pub enum UserStatus {

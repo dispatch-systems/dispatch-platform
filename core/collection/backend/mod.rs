@@ -4,7 +4,6 @@
 pub mod api;
 pub mod browser;
 pub mod connections;
-pub mod diagnostics;
 pub mod jobs;
 pub mod live;
 pub mod metrics;
@@ -14,7 +13,6 @@ pub mod rules;
 pub mod schedules;
 pub mod settings;
 pub(crate) mod summary;
-pub mod verification;
 
 /// Hands the pages a collection or a live read freed back to the host. Each parses tens of
 /// megabytes on blocking threads, whose allocator arenas keep them resident otherwise: a day
