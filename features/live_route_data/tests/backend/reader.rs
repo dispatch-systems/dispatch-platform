@@ -343,6 +343,36 @@ async fn changing_connection_or_route_scope_during_a_cooldown_stops_its_retry() 
     }
 }
 
+// Whatever met the throttle, a job too, as a gate is its account's.
+#[tokio::test]
+async fn a_dsps_reads_are_spaced_while_cortex_throttles_its_account() {
+    let (_root, mut store, dsp, state) = read_live();
+    let (owner, often) = (testing::a_user(&store), json!({"every":"0.5"}));
+    let section = &settings::COLLECTION;
+    dispatch_core::settings::save(&store, &dsp, &owner, section, &often, 0, false).unwrap();
+    // A day read before names its account.
+    let today = dispatch_routes::live_request(&store, &dsp).unwrap();
+    collect(&state, &store, &dsp, &today).await;
+    let (session, server) = stand_in(vec![response(429, Some(3600), "")]).await;
+    store.config.fixture_url = Some(session.origin.clone());
+    let every = || READER.schedule(&store, &dsp).unwrap().unwrap().every();
+    assert_eq!(every(), Duration::from_secs(30));
+
+    let request = dispatch_routes::live_request(&store, &dsp).unwrap();
+    let mut held = Held {
+        native: Some(Handed {
+            native: Native::new(&session).unwrap(),
+            scope: request.scope_request().named().unwrap().unwrap(),
+            revision: 1,
+        }),
+        ..Held::default()
+    };
+    let read = held.read_native(&request, 1, &authorized).await;
+    assert_eq!(read.err().unwrap().code, "cortex_throttled");
+    server.await.unwrap();
+    assert_eq!(every(), Duration::from_secs(60));
+}
+
 // A job is asked for a person while the live reader holds a session of its own.
 #[tokio::test]
 async fn a_connection_left_to_its_owner_is_not_read_with_the_session_a_reader_holds() {

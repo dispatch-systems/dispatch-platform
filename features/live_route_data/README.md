@@ -1,7 +1,7 @@
 # Live Route Data
 
-How far along a DSP's routes are today, read from Cortex every few minutes on the days and inside
-the window it sets, and kept as live route data through Routes, which keeps it and offers it to
+How far along a DSP's routes are today, read from Cortex as often as it sets, on its days and
+inside its window, and kept as live route data through Routes, which keeps it and offers it to
 other features (`live_route_data`, Routes' `LiveRouteData`). As the window ends, the day is
 collected whole into historical route data if the DSP chose so, by a job as a Routes schedule's, and
 live route data is emptied once it is. Until then, or left out, it stays in live route data until
@@ -20,15 +20,15 @@ the next day's first read empties it. It reads within the server through core's 
   Features, Live Route Data: `?tab=live-route-data`), behind `live_route_data.manage`
   (`backend/settings.rs`). `days`, the days of the week it reads on, every day by default; `start`
   and `stop`, times where the DSP is, from 08:00 until 21:00 by default; `every`, how often it
-  reads: 5, 10, 15, 30 or 60 minutes, 5 by default; and `save_to_history`, a toggle, on by
-  default. A save with no day is refused (`live_route_data_days_required`), and one whose stop is
-  no later than its start (`live_route_data_window_invalid`), so a window never runs past midnight
-  and each read is a read of today. A DSP that saved its settings before `days` and `every` were
-  added reads every day, every five minutes. Core keeps the values and records each change as
-  `settings.changed`; saving wakes the readers. The section names its reader (`.reader`), so
-  Settings shows under its heading how the reader reads for the DSP, as core words it: Last read,
-  when and whether it was kept, Next read, and Last error, its code worded where the platform
-  words it; nothing while it reads nothing, as with no station.
+  reads, in minutes: 0.5, 1, 2 or 5, 1 by default, as is one offered before and no longer; and
+  `save_to_history`, a toggle, on by default. A save with no day is refused
+  (`live_route_data_days_required`), and one whose stop is no later than its start
+  (`live_route_data_window_invalid`), so a window never runs past midnight and each read is a read
+  of today. Core keeps the values and records each change as `settings.changed`; saving wakes the
+  readers. The section names its reader (`.reader`), so Settings shows under its heading how the
+  reader reads for the DSP, as core words it: Last read, when and whether it was kept, Next read,
+  and Last error, its code worded where the platform words it; nothing while it reads nothing, as
+  with no station.
 - **Reading** (`backend/reader.rs`, the live reader `live_route_data.routes`): on each of its days,
   every `every` from the window's start until its stop, while Routes is on, the DSP has a station
   and its Cortex connection may be read with (`Store::readable_revision`), enabled and not waiting
@@ -76,8 +76,9 @@ the next day's first read empties it. It reads within the server through core's 
   reads in a row meet no throttle and widen it a step. Cancelling a read during that cooldown keeps
   its reader too. Before native requests resume, the connection revision and complete current route
   request are checked again, including provider, service area and discovery identity; a change
-  discards the reader. Reads that meet no throttle keep their parallelism, and the configured
-  schedule is unchanged.
+  discards the reader. Reads that meet no throttle keep their parallelism. While the account's gate
+  is narrowed, by whatever read it, the DSP's reads are a minute apart at least, then two at its
+  narrowest (`routes::Request::pace`), and as often as the DSP chose again once it's widened.
 - **Records:** each read in the jobs database's `live_reads` (core's), with counts and codes only.
   A read the browsers' memory turned away is tried once more within its slot, which keeps the
   retry's record once it reads, and the first try's otherwise (core's).

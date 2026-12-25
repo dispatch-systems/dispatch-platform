@@ -314,7 +314,8 @@ async fn a_dsps_live_route_data_through_its_days() {
     server.kept_before().await;
     assert_eq!(server.live().await.as_deref(), Some(BEFORE));
     let ((start, open), (stop, close)) = (server.at(10), server.at(40));
-    server.save(json!({"start":start,"stop":stop})).await;
+    let window = json!({"start":start,"stop":stop,"every":"5"});
+    server.save(window).await;
     server.run_readers();
 
     // The day's first read empties live route data of the day before, and is kept.

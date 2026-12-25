@@ -77,9 +77,10 @@ test(
     });
     const now = () => ({ documents: site.documents.length, requests: site.requests.length });
 
-    // Its window opens at 08:00 where the DSP is, a whole number of hours from UTC, and reads
-    // every five minutes. The readers' clock moved on to the next five minutes, its first read
-    // is at a slot, and each after it comes as the test moves the clock on to the next.
+    // Its window opens at 08:00 where the DSP is, a whole number of hours from UTC, and it's saved
+    // to read every five minutes, longer than a read with a browser takes. The readers' clock moved
+    // on to the next five minutes, its first read is at a slot, and each after it comes as the test
+    // moves the clock on to the next.
     let slot = Math.ceil(Date.now() / EVERY) * EVERY;
     const moveTo = async (at: number) => {
       const moved = await owner.post('/api/platform/live-readers/clock', { at });
@@ -98,6 +99,11 @@ test(
     });
     assert.equal(switched.status, 200, switched.body);
     await owner.select(dsp.id);
+    const saved = await owner.post('/api/dsp/settings/live_route_data.collection', {
+      values: { every: '5' },
+      revision: 0,
+    });
+    assert.equal(saved.status, 200, saved.body);
     assert.deepEqual(await read(1), ['routes_native']);
     // The reader that read it reads the next with its key: no page.
     let since = now();

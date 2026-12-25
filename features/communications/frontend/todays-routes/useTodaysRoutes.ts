@@ -6,13 +6,14 @@ import type { Changed } from '../inbox/useInbox.js';
 import { routeGroups, routeRows, type TodaysRead } from './todays-routes.js';
 
 // Today's Routes as live route data holds it, read while it shows: at once, again every
-// `ROUTES_READ_MS` while the page is in view, as its live reads come every few minutes and say
-// nothing as they do, and again once an update changes a work conversation, or the list is read
-// afresh; and as the page comes back into view or the browser back online, a failed read tried
-// again, as the dashboard's reads are.
+// `ROUTES_READ_MS` while the page is in view, as its live reads say nothing as they come, and
+// again once an update changes a work conversation, or the list is read afresh; and as the page
+// comes back into view or the browser back online, a failed read tried again, as the dashboard's
+// reads are.
 
-/** How often Today's Routes is read again while it shows, for its drivers' progress. */
-const ROUTES_READ_MS = 60_000;
+/** How often Today's Routes is read again while it shows, for its drivers' progress: as often as
+ * routes are read live at most. */
+const ROUTES_READ_MS = 30_000;
 
 /** Today's Routes while `shown`, as it last answered and when, and in its groups; why the latest
  * read failed, if it did; and reading it again. */

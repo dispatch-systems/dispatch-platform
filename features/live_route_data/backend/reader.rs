@@ -262,7 +262,8 @@ impl LiveReader for Routes {
         ID
     }
     /// Its settings' schedule, while Routes keeps the DSP's route data at a station and its
-    /// Cortex connection may be read with: none else.
+    /// Cortex connection may be read with, none else; spaced for now while Cortex throttles the
+    /// DSP's account.
     fn schedule(&self, db: &Store, dsp: &str) -> Result<Option<Schedule>> {
         let routes = db.feature_enabled(dsp, dispatch_routes::FEATURE.switch.id)?;
         if !routes
@@ -271,7 +272,10 @@ impl LiveReader for Routes {
         {
             return Ok(None);
         }
-        settings::collection(db, dsp)?.schedule().map(Some)
+        let pace = dispatch_routes::live_request(db, dsp)?.pace(&db.config);
+        Ok(Some(
+            settings::collection(db, dsp)?.schedule()?.spaced(pace),
+        ))
     }
     fn read<'a>(&'a self, reading: &'a Reading, held: &'a mut Held) -> Pending<'a, Read> {
         Box::pin(async move {
