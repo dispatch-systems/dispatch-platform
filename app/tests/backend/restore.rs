@@ -334,19 +334,46 @@ async fn a_dsp_comes_back_under_its_row_whole_or_not_at_all() {
     assert!(refusal.contains("driver code taken"), "{refusal}");
     assert_eq!(stands().await, ["active", "queued"]);
     assert!(!dsps.join(&server.north).exists());
+    // So it does when the database refuses to keep its row, as on a full disk.
+    server
+        .sql(|db| {
+            let sql = "DELETE FROM driver_codes WHERE dsp_id='dsp_other';
+                CREATE TABLE refused(dsp TEXT REFERENCES dsps(id) DEFERRABLE INITIALLY DEFERRED);
+                CREATE TRIGGER refusing AFTER UPDATE OF revision ON dsps
+                    BEGIN INSERT INTO refused VALUES ('nobody'); END";
+            db.platform.0.execute_batch(sql).unwrap()
+        })
+        .await;
+    server.restored(&config, &backup).await.unwrap_err();
+    assert_eq!(stands().await, ["active", "queued"]);
+    assert!(!dsps.join(&server.north).exists());
+    server
+        .sql(|db| {
+            let sql = "DROP TRIGGER refusing; DROP TABLE refused";
+            db.platform.0.execute_batch(sql).unwrap()
+        })
+        .await;
     // Cut short as its folder moves, by the disk, the DSP is one no server uses meanwhile.
     let mode = |mode| std::fs::set_permissions(&dsps, Permissions::from_mode(mode)).unwrap();
     mode(0o300);
     server.restored(&config, &backup).await.unwrap_err();
     mode(0o700);
-    assert_eq!(stands().await, ["failed", "queued"]);
-
+    assert_eq!(stands().await, ["provisioning", "queued"]);
+    // So it is until what waited for it is cancelled, though all else of it is there.
     server
         .sql(|db| {
-            let sql = "DELETE FROM driver_codes WHERE dsp_id='dsp_other'";
-            db.platform.exec(sql, []).unwrap()
+            let sql = "CREATE TRIGGER refusing BEFORE UPDATE ON jobs
+                BEGIN SELECT RAISE(ABORT,'refused'); END";
+            db.jobs.0.execute_batch(sql).unwrap()
         })
         .await;
+    server.restored(&config, &backup).await.unwrap_err();
+    assert_eq!(stands().await, ["provisioning", "queued"]);
+    std::fs::rename(dsps.join(&server.north), config.root.join("unfinished")).unwrap();
+    server
+        .sql(|db| db.jobs.0.execute_batch("DROP TRIGGER refusing").unwrap())
+        .await;
+
     server.restored(&config, &backup).await.unwrap();
     assert_eq!(stands().await, ["active", "cancelled"]);
     // The workspace stays the other's, so the DSP forgets it.

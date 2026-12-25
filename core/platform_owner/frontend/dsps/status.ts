@@ -9,11 +9,7 @@ export const stateLabels: Record<DspState, string> = {
   disabled: 'Disabled',
 };
 export const dspState = (dsp: DspSummary): DspState =>
-  dsp.status === 'suspended' || dsp.status === 'failed'
-    ? 'disabled'
-    : dsp.ownerStatus === 'active'
-      ? 'online'
-      : 'invited';
+  dsp.status !== 'active' ? 'disabled' : dsp.ownerStatus === 'active' ? 'online' : 'invited';
 /** Who owns the DSP, or where its owner's invitation stands. */
 export const ownerText = (dsp: DspSummary) =>
   dsp.ownerStatus === 'active'

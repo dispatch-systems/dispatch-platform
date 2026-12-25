@@ -5,7 +5,8 @@
 //! each file opened and checked against the backup's description and each database checked and
 //! brought up to this release as a server starting would, and only then moved into place in one
 //! step, so a restore cut short leaves only that folder, which the next one clears. A DSP's row
-//! comes right after its folder: cut short between, no server uses either until it's run again.
+//! and jobs come right after its folder: cut short between, no server uses it, nor can it be set
+//! up as a new one, until the restore is run again.
 //!
 //! Who was signed in is signed out, as after any restore (`server::operations::restore`). A DSP
 //! comes back with its row, its features and its people as its backup has them; on a platform
@@ -513,8 +514,11 @@ fn placed(
             .all("SELECT * FROM dsp_features WHERE dsp_id=?", [dsp])?;
         Ok::<_, Error>((row, features))
     })?;
-    // Its folder and its row can't come in one step. Until both are there the DSP is as one whose
-    // setup failed, which a server starting leaves alone: cut short, the restore is run again.
+    // Its folder, its row and its jobs can't come in one step. Until all have, the DSP is as one
+    // still being set up, which no server uses and only a restore goes on with: cut short, it's
+    // run again.
+    const COMING: &str = "provisioning";
+    let status = s(&row, "status").to_owned();
     let had: Option<(String,)> = real
         .platform
         .one_as("SELECT status FROM dsps WHERE id=?", [dsp])?;
@@ -522,7 +526,7 @@ fn placed(
         real.platform
             .exec("UPDATE dsps SET status=? WHERE id=?", [status, dsp])
     };
-    set_status("failed")?;
+    set_status(COMING)?;
     let brought = real.platform.transaction(|| {
         // Past what any page open on it has seen, so each reads it anew.
         let seen: Option<(i64,)> = real
@@ -530,6 +534,7 @@ fn placed(
             .one_as("SELECT revision FROM dsps WHERE id=?", [dsp])?;
         let mut row = row;
         row["revision"] = (n(&row, "revision").max(seen.map_or(0, |(seen,)| seen)) + 1).into();
+        row["status"] = COMING.into();
         put(&real.platform, "dsps", "id", &row)?;
         real.platform
             .exec("DELETE FROM dsp_features WHERE dsp_id=?", [dsp])?;
@@ -547,8 +552,7 @@ fn placed(
         {
             restored(&real, dsp)?;
         }
-        // Last, as its jobs are in a database of their own: what waited was for the DSP as it was.
-        real.cancel_dsp(dsp)
+        Ok(())
     });
     if brought.is_err() {
         if folder.try_exists().map_err(Error::from)? {
@@ -558,7 +562,12 @@ fn placed(
             set_status(&status)?;
         }
     }
-    Ok(brought?)
+    brought?;
+    // Its jobs are in a database of their own, and what waited was for the DSP as it was: only now
+    // that it won't go back to that.
+    real.cancel_dsp(dsp)?;
+    set_status(&status)?;
+    Ok(())
 }
 
 /// Why the DSP `dsp` can't come back to `platform` with the row `row` its backup has, if it can't:

@@ -10,6 +10,7 @@ use dispatch_core::{
     foundation::crypto,
     manifest::people,
     server::live::Topic,
+    tenancy::api::types::DspStatus,
 };
 use dispatch_paycom as paycom;
 use serde_json::{Value, json};
@@ -596,6 +597,33 @@ async fn every_access_kind_refuses_and_admits_the_right_callers() {
         .await;
     let call = Call::post("/api/auth/password", json!({}));
     server.expect(call, 400, "invalid_input").await;
+}
+
+#[tokio::test]
+async fn only_a_dsp_whose_setup_failed_is_set_up_again() {
+    let server = Server::start().await;
+    let owner = server.member("owner@dispatch.test").await;
+    let dsp = server.dsp("Summit Delivery").await;
+    let path = format!("/api/platform/dsps/{dsp}/retry");
+    // Whether the DSP, as it `stands`, is set up again, and how it stands then.
+    let retried = async |stands: &'static str| {
+        let status = "UPDATE dsps SET status=?2 WHERE id=?1";
+        let of = dsp.clone();
+        let set = server.state.write(Changes::Everything, move |db| {
+            db.platform.exec(status, [&of, stands])
+        });
+        set.await.unwrap();
+        let answer = server.send(Call::post(&path, json!({})).who(&owner)).await;
+        let of = dsp.clone();
+        let now = server.state.read(move |db| Ok(db.find_dsp(&of)?.status));
+        (answer.status, now.await.unwrap())
+    };
+    // A restore cut short leaves its DSP `provisioning`, half of it there: it's run again.
+    assert_eq!(
+        retried("provisioning").await,
+        (409, DspStatus::Provisioning)
+    );
+    assert_eq!(retried("failed").await, (200, DspStatus::Active));
 }
 
 #[cfg(all(feature = "timecard", feature = "settings"))]

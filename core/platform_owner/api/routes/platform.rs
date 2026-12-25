@@ -17,6 +17,7 @@ use crate::{
         mail, operations,
     },
     tenancy::{
+        api::types::DspStatus,
         deletion, roles,
         switches::switching::{self, Asked},
     },
@@ -135,24 +136,26 @@ fn create_dsp(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
 fn retry_dsp(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
     v::fields(&input.body, &[])?;
     let id = input.param("id");
+    // One still being set up isn't one that failed: a restore cut short leaves its DSP so, to be
+    // run again.
+    ensure(
+        db.find_dsp(id)?.status == DspStatus::Failed,
+        Code::DspAlreadyInitialized.as_str(),
+        409,
+    )?;
     let retried = db.provision(id);
-    // A retry refused before it began isn't one; one that failed again is, with its error.
-    let refused = retried
-        .as_ref()
-        .is_err_and(|error| error.is_any(&[Code::DspNotFound, Code::DspAlreadyInitialized]));
-    if !refused {
-        let failed = retried.as_ref().err().map(|error| error.code.clone());
-        db.audit_with(
-            Some(&owner.user.id),
-            Some(id),
-            "dsp.setup_retried",
-            "",
-            None,
-            &failed
-                .map(|code| vec![("error", None, Some(code))])
-                .unwrap_or_default(),
-        )?;
-    }
+    // One that failed again is logged too, with its error.
+    let failed = retried.as_ref().err().map(|error| error.code.clone());
+    db.audit_with(
+        Some(&owner.user.id),
+        Some(id),
+        "dsp.setup_retried",
+        "",
+        None,
+        &failed
+            .map(|code| vec![("error", None, Some(code))])
+            .unwrap_or_default(),
+    )?;
     retried?;
     Reply::of(&db.find_dsp(id)?)
 }
