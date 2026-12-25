@@ -414,6 +414,11 @@ impl Session {
                     self.verified(state, job, owner, metrics).await?;
                     metrics.phase(crate::collection::metrics::Phase::Collection);
                 }
+                Err(error) if error.is(crate::Code::CaptchaRequired) => {
+                    return Err(state
+                        .left_to_owner(&self.dsp, self.provider, self.revision)
+                        .await);
+                }
                 collected => return collected,
             }
         }

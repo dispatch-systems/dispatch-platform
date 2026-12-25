@@ -24,7 +24,7 @@ use std::{
     },
 };
 
-use tokio::time::Instant;
+use tokio::{sync::Notify, time::Instant};
 fn authorized() -> dispatch_core::collection::browser::Pending<'static, ()> {
     Box::pin(async { Ok(()) })
 }
@@ -88,6 +88,9 @@ enum Plays {
     OneListThrottled,
     /// The list's page hands out another session's cookie, and only it signs in from then on.
     RenewsTheSession,
+    /// The summaries fail with this, and the route summaries, answered once they have, ask for a
+    /// person.
+    AsksForAPerson(StatusCode),
 }
 
 /// Cortex for one session: its list page hands out a key, and every read must be signed
@@ -103,6 +106,8 @@ struct Stand {
     asked: Mutex<HashMap<String, usize>>,
     /// The stand-in rejects a retry before the delay it told the reader has passed.
     throttled_until: Mutex<Option<Instant>>,
+    /// Told once the summaries have failed, for the route summaries that wait for it.
+    failed: Notify,
     /// Itineraries being answered now, and the most there were at once.
     answering: AtomicUsize,
     most_at_once: AtomicUsize,
@@ -230,6 +235,22 @@ impl Stand {
                     .unwrap(),
                 _ => status(StatusCode::NOT_FOUND),
             };
+        }
+        if let Some(list @ ("summaries" | "route-summaries")) =
+            path.strip_prefix("/operations/execution/api/")
+            && let Plays::AsksForAPerson(failed) = self.plays
+        {
+            self.ask(list);
+            if list == "route-summaries" {
+                return status(StatusCode::PRECONDITION_REQUIRED);
+            }
+            self.failed.notify_one();
+            // A cooldown longer than a read waits, where it is one.
+            return Response::builder()
+                .status(failed)
+                .header(header::RETRY_AFTER, "180")
+                .body(Body::empty())
+                .unwrap();
         }
         if let Some(list @ ("summaries" | "route-summaries")) =
             path.strip_prefix("/operations/execution/api/")
@@ -424,9 +445,13 @@ async fn answer(State(stand): State<Arc<Stand>>, request: Asked) -> Response<Bod
         return page;
     }
     // An itinerary takes a moment of the test's clock, so those asked for together overlap.
-    // The summaries answer once the route summaries' cooldown has begun.
+    // The summaries answer once the route summaries' cooldown has begun, and the route summaries
+    // that ask for a person once the summaries have failed.
     if matches!(stand.plays, Plays::OneListThrottled) && path.ends_with("/api/summaries") {
         tokio::time::sleep(Duration::from_secs(10)).await;
+    }
+    if matches!(stand.plays, Plays::AsksForAPerson(_)) && path.ends_with("/api/route-summaries") {
+        stand.failed.notified().await;
     }
     let held = matches!(stand.plays, Plays::ThrottledTwice) && path.contains("/itineraries/");
     if held {
@@ -457,6 +482,7 @@ async fn stand_in(plays: Plays) -> (Arc<Stand>, SignedIn) {
         reads: AtomicUsize::new(0),
         asked: Mutex::default(),
         throttled_until: Mutex::default(),
+        failed: Notify::new(),
         answering: AtomicUsize::new(0),
         most_at_once: AtomicUsize::new(0),
     });
@@ -523,6 +549,12 @@ async fn a_day_not_read_whole_says_why() {
         (Plays::MalformedList, "cortex_content_incomplete", 1),
         (Plays::ItineraryDown, "provider_unavailable", 1),
         (Plays::WrongItinerary, "routes_scope_mismatch", 1),
+        // Whatever else it met: nothing more is asked of Cortex.
+        (
+            Plays::AsksForAPerson(StatusCode::TOO_MANY_REQUESTS),
+            "captcha_required",
+            1,
+        ),
     ];
     let outcomes = futures_util::future::join_all(cases.map(|(plays, _, _)| async move {
         let (stand, session) = stand_in(plays).await;
@@ -535,7 +567,7 @@ async fn a_day_not_read_whole_says_why() {
                 capture.validate(&request()).unwrap();
                 "read".to_owned()
             }
-            Err(Failure::Unavailable(error)) => error.code,
+            Err(Failure::Unavailable(error) | Failure::Stopped(error)) => error.code,
             Err(failure) => failure.label().to_owned(),
         };
         (plays, outcome, stand.pages.load(Ordering::SeqCst))
@@ -549,6 +581,25 @@ async fn a_day_not_read_whole_says_why() {
             "{plays:?}"
         );
     }
+}
+
+// Cortex briefly unavailable for one list, which would be asked again, asks for a person at the
+// other: the read ends then.
+#[tokio::test]
+async fn once_one_list_asks_for_a_person_the_other_is_not_asked_again() {
+    let (stand, session) = stand_in(Plays::AsksForAPerson(StatusCode::SERVICE_UNAVAILABLE)).await;
+    let mut native = Native::new(&session).unwrap();
+    let read = native
+        .read(&stand.day.scope, Mode::Final, &authorized)
+        .await;
+    let Err(Failure::Stopped(error)) = read else {
+        panic!("the read went on")
+    };
+    assert_eq!(error.code, "captcha_required");
+    assert_eq!(
+        (stand.asked("summaries"), stand.asked("route-summaries")),
+        (1, 1)
+    );
 }
 
 async fn unprompted(_: i64, _: String) -> Result<()> {

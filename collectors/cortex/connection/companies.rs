@@ -1,4 +1,5 @@
 //! The companies a Cortex session sees and refusals from authenticated HTTP reads.
+use super::{CAPTCHA, captcha};
 use crate as cortex;
 use dispatch_core::{
     Error, Result, collection::browser::http::Refusal, ensure, foundation::validate::token,
@@ -11,6 +12,7 @@ pub(crate) fn refusal(error: Refusal) -> Error {
     match error {
         Refusal::Unavailable => Error::new("provider_unavailable", 502),
         Refusal::Unreadable("http_signed_out") => Error::new("verification_required", 409),
+        Refusal::Unreadable(CAPTCHA) => captcha(),
         Refusal::Unreadable(_) => Error::new(cortex::codes::CORTEX_SOURCE_CHANGED.as_str(), 502),
     }
 }

@@ -413,10 +413,8 @@ impl Driver {
                 )
                 .await
             };
-            for lane in lanes {
-                for (c, read) in lane? {
-                    records.add(c, read);
-                }
+            for (c, read) in gate::drained(lanes)?.into_iter().flatten() {
+                records.add(c, read);
             }
             // A finished day changes no more: when every route was complete and read
             // as listed, its list is not read again to confirm it.
@@ -459,6 +457,7 @@ fn evidence(result: Value, metrics: &Recorder) -> Result<Value> {
             codes::CORTEX_INVALID_IDENTITY,
             codes::CORTEX_SOURCE_CHANGED,
             codes::INVALID_CORTEX_SCOPE,
+            dispatch_core::Code::CaptchaRequired,
         ];
         return Err(Error::new(
             if dispatch_core::Code::text_is_any(error, &allowed) {
@@ -471,3 +470,7 @@ fn evidence(result: Value, metrics: &Recorder) -> Result<Value> {
     }
     Ok(result)
 }
+
+#[cfg(test)]
+#[path = "../../../tests/backend/collections/meals/page.rs"]
+mod tests;

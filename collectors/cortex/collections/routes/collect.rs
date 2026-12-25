@@ -20,7 +20,7 @@ use super::{
 };
 use crate as cortex;
 use crate::{
-    connection::{Driver, Tab, browser_required},
+    connection::{Driver, Tab, browser_required, gate},
     discovery::Scope,
 };
 use dispatch_core::{
@@ -403,12 +403,7 @@ where
         for page in &others {
             let _ = page.close().await;
         }
-        Ok(read
-            .into_iter()
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .flatten()
-            .collect())
+        Ok(gate::drained(read)?.into_iter().flatten().collect())
     }
     /// Reads itineraries in one tab until none are left. `loaded` is whether the tab
     /// already shows the application it can move within.

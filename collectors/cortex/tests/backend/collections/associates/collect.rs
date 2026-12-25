@@ -123,6 +123,10 @@ async fn a_photo_comes_from_where_its_address_redirects_without_amazons_cookies_
             get(|| async { Response::builder().status(401).body(Body::empty()).unwrap() }),
         )
         .route(
+            "/workforce/person",
+            get(|| async { Response::builder().status(428).body(Body::empty()).unwrap() }),
+        )
+        .route(
             "/workforce/placeholder",
             get(|| async {
                 Response::builder()
@@ -214,6 +218,14 @@ async fn a_photo_comes_from_where_its_address_redirects_without_amazons_cookies_
         fetch("/workforce/signed-out", None).await.unwrap_err(),
         Missed::Refused("http_signed_out")
     );
+    // Cortex asking for a person ends the collection, not only its photos.
+    assert_eq!(
+        fetch("/workforce/person", None).await.unwrap_err(),
+        Missed::Captcha
+    );
+    let metrics = Recorder::new(&json!({}));
+    let ended = Tally::default().add(0, "/workforce/person", Err(Missed::Captcha), &metrics);
+    assert_eq!(ended.unwrap_err().code, "captcha_required");
     let s3 = url::Url::parse(&format!("https://{PHOTO_HOST}/photo?X-Amz-Expires=180")).unwrap();
     assert!(cortex::PHOTO_HOSTS.allows(&s3));
     assert!(!cortex::HOSTS.allows(&s3));

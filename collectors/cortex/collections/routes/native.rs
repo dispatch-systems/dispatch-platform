@@ -19,7 +19,10 @@ use super::protocol::{
     owned_by, parsed,
 };
 use crate as cortex;
-use crate::connection::gate::{self, Authority, Budget, Gate};
+use crate::connection::{
+    CAPTCHA, captcha,
+    gate::{self, Authority, Budget, Gate},
+};
 use crate::discovery::Scope;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dispatch_core::{
@@ -46,6 +49,7 @@ use std::{
     },
     time::Duration,
 };
+use tokio::sync::Notify;
 
 /// Rounds of itineraries a read asks for at most, so one Cortex throttles with no delay ends.
 const ROUNDS: usize = 12;
@@ -77,7 +81,8 @@ pub enum Failure {
     SignedOut,
     /// Cortex asked for a cooldown. Neither signing again nor opening a page helps it.
     Throttled(Error),
-    /// The caller withdrew or changed its authority while a read was waiting.
+    /// Nothing more may be asked: the caller withdrew or changed its authority while a read was
+    /// waiting, or Cortex asks for a person.
     Stopped(Error),
     /// Cortex did not answer every read, or answered what the day cannot be read from; the
     /// error says which.
@@ -103,15 +108,15 @@ impl Failure {
             Self::Invalid => "routes_native_invalid",
         }
     }
-    /// Throttling stops the attempt before another key or browser is asked for. Otherwise
-    /// a refusal says the key, a redirect the session, before a single unread response.
+    /// A stop, then throttling, ends the attempt before another key or browser is asked for.
+    /// Otherwise a refusal says the key, a redirect the session, before a single unread response.
     fn worse(self, other: Self) -> Self {
         let rank = |failure: &Self| match failure {
-            Self::Throttled(_) => 0,
             Self::Stopped(_) => 0,
-            Self::Refused => 1,
-            Self::SignedOut => 2,
-            _ => 3,
+            Self::Throttled(_) => 1,
+            Self::Refused => 2,
+            Self::SignedOut => 3,
+            _ => 4,
         };
         if rank(&other) < rank(&self) {
             other
@@ -125,6 +130,7 @@ impl From<Refusal> for Failure {
         match refusal {
             Refusal::Unreadable("http_refused") => Self::Refused,
             Refusal::Unreadable("http_redirected") => Self::SignedOut,
+            Refusal::Unreadable(CAPTCHA) => Self::Stopped(captcha()),
             Refusal::Unreadable("http_too_large") => {
                 Self::Unavailable(Error::new("routes_source_too_large", 502))
             }
@@ -263,6 +269,8 @@ pub(super) struct Throttle {
     budget: Budget,
     /// Requests Cortex throttled during the read under way.
     refused: AtomicU64,
+    /// Told once Cortex asks for a person, which ends the read.
+    person: Notify,
 }
 impl Throttle {
     /// A read's, at the gate of `provider`, a company on Cortex, at `origin`.
@@ -271,6 +279,7 @@ impl Throttle {
             gate: gate::of(origin, provider),
             budget: Budget::whole(),
             refused: AtomicU64::new(0),
+            person: Notify::new(),
         }
     }
     fn failure(&self) -> Failure {
@@ -283,6 +292,9 @@ impl Throttle {
             json!({"endpoint":endpoint,"status":error.status,"downloads":self.gate.width(),
                 "retryAfterMs":error.retry_after.map(|d|d.as_millis().min(u64::MAX as u128) as u64)}),
         );
+        if matches!(error.refusal, Refusal::Unreadable(CAPTCHA)) {
+            self.person.notify_one();
+        }
         if error.status != Some(429) {
             return error.refusal.into();
         }
@@ -597,7 +609,13 @@ impl Native {
                 kept: reuse.then_some(&self.kept),
                 wanted,
             };
-            match ask(&reading).await {
+            let read = tokio::select! {
+                biased;
+                read = ask(&reading) => read,
+                // Whatever else it waits on then, as a cooldown or a list to ask again.
+                _ = throttle.person.notified() => Err(Failure::Stopped(captcha())),
+            };
+            match read {
                 // The page is asked once more: Cortex stopped accepting its key, or sends the
                 // session to sign in, which the page then shows.
                 Err(Failure::Refused | Failure::SignedOut) if !asked_again => asked_again = true,

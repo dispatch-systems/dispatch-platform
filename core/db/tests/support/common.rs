@@ -3,13 +3,19 @@
 //! reach it as `crate::testing`; every other crate's tests as `dispatch_core::testing`, through
 //! the `testing` feature.
 use crate::{
-    Error, Result,
+    Error, Result, State,
     collection::{
-        api::types::ScheduledCollection, browser::Collected, registry::Provider,
+        api::types::ScheduledCollection,
+        browser::{Collected, http::SignedIn},
+        readers::Reading,
+        registry::Provider,
         schedules::Scheduled,
     },
     db::{self, Migration, Migrations, Store, migrations::Apply, s},
-    foundation::config::{Config, Environment},
+    foundation::{
+        clock,
+        config::{Config, Environment},
+    },
     manifest::{
         self, Agents, Collector, Feature, Keeper, Permission, Registry, Schedules, feature,
         mandatory, optional, perm, schedules,
@@ -17,7 +23,11 @@ use crate::{
     server::{operations, startup},
 };
 use serde_json::Value;
-use std::{collections::BTreeSet, os::unix::fs::PermissionsExt, sync::Mutex};
+use std::{
+    collections::BTreeSet,
+    os::unix::fs::PermissionsExt,
+    sync::{Arc, Mutex},
+};
 
 /// A stand-in for R2, for the tests of what's kept in the object store.
 #[path = "objects.rs"]
@@ -26,7 +36,7 @@ pub mod objects;
 /// Runs `work` as a request's, as the server's middleware runs each request: its database calls
 /// may take every slot, and a request's give up with `platform_busy` after two seconds.
 pub async fn requested<F: std::future::Future>(work: F) -> F::Output {
-    let trace = std::sync::Arc::new(std::sync::Mutex::new(
+    let trace = Arc::new(Mutex::new(
         crate::foundation::observability::RequestContext::default(),
     ));
     crate::foundation::observability::REQUEST_TRACE
@@ -97,7 +107,8 @@ pub fn whole(
 /// What the parts a test names leave a registry without. A registry is whole: each of its
 /// collections kept once, and each database's migrations numbered from 1 without a gap, though other owners add
 /// some of them. A stand-in takes the place of each missing owner: it keeps nothing, owns
-/// no table, and its migrations change nothing.
+/// no table, and its migrations change nothing. Where no collector is named it adds an account
+/// for a DSP to connect, as managing connections exists only while something does.
 fn stand_in(
     agents: Option<&'static Agents>,
     collectors: &[&'static dyn Collector],
@@ -156,6 +167,7 @@ fn stand_in(
             mandatory("stand_in", "Stand-in")
         },
         permissions: if runs { COLLECT } else { &[] },
+        dsp_connection: collectors.is_empty(),
         keeps: leak(keeps),
         migrations: leak(missing),
         ..feature("stand_in")
@@ -225,7 +237,7 @@ pub fn seeded() -> (tempfile::TempDir, Store) {
 /// server's `DISPATCH_FIXTURE_TODAY` does; none unpins it. A test that pins a day unpins it as it
 /// ends.
 pub fn pin_today(day: Option<jiff::civil::Date>) {
-    crate::foundation::clock::pin(day);
+    clock::pin(day);
 }
 
 /// The newest audit events the platform (`None`) or one DSP may see.
@@ -365,8 +377,10 @@ pub fn disable_connection(db: &Store, dsp: &str, provider: Provider) -> Result<(
 
 /// Switches a DSP's connection to `provider` on and ready, as a verified sign-in leaves it.
 pub fn ready_connection(db: &Store, dsp: &str, provider: Provider) -> Result<()> {
-    db.collector(dsp, provider)?
-        .exec("UPDATE connections SET enabled=1,status='ready'", [])?;
+    db.collector(dsp, provider)?.exec(
+        "UPDATE connections SET enabled=1,status='ready',error=NULL",
+        [],
+    )?;
     Ok(())
 }
 
@@ -383,6 +397,31 @@ pub fn connect(db: &Store, dsp: &str, provider: Provider, credentials: &Value) -
         sealed.as_bytes(),
     )?;
     ready_connection(db, dsp, provider)
+}
+
+/// Saves `session` for a DSP's connection to `provider`, as its last sign-in left it: a job or a
+/// live read starts from it with no browser.
+pub fn save_session(db: &Store, dsp: &str, provider: Provider, session: &SignedIn) -> Result<()> {
+    let revision = db.connection_revision(dsp, provider)?;
+    db.save_session(dsp, provider, revision.expect("connected"), session)
+}
+
+/// What each hook of `feature`'s live reader is handed as it reads today for a DSP.
+pub fn reading(
+    state: &Arc<State>,
+    db: &Store,
+    dsp: &str,
+    feature: &'static Feature,
+) -> Result<Reading> {
+    let timezone = clock::zone(&db.find_dsp(dsp)?.timezone)?;
+    Ok(Reading {
+        state: state.clone(),
+        dsp: dsp.into(),
+        day: clock::today(&timezone),
+        timezone,
+        reader: feature.live_readers[0].id(),
+        feature,
+    })
 }
 
 /// One read a live reader recorded for a DSP.

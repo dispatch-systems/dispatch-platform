@@ -236,14 +236,16 @@ where
             if waiting.is_empty() {
                 continue;
             }
-            match self
+            // Itself a failure once Cortex asked for a person, whatever else it answered.
+            let taken = self
                 .browser
                 .evaluate(
                     &page.id,
                     "window.__dispatchMeals ? window.__dispatchMeals.taken() : null",
                 )
                 .await
-            {
+                .and_then(|taken| evidence(taken, self.metrics));
+            match taken {
                 Ok(Value::Object(taken)) => {
                     for (id, value) in taken {
                         let Some(index) = waiting.iter().position(|a| a.candidate.id == id) else {

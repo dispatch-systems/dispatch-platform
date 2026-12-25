@@ -1,6 +1,6 @@
 //! Provider connection state, encrypted credentials, and cross-process account leases.
 use crate::{
-    Error, Result,
+    Code, Error, Result,
     accounts::Context,
     collection::{
         api::types::{Connection, ConnectionCheck},
@@ -20,12 +20,16 @@ use std::{fs::File, path::Path};
 pub(crate) struct ConnectionLease {
     pub enabled: bool,
     pub revision: i64,
+    /// Whether its provider asked for a person, so only its owner's own sign-in goes on with it.
+    pub left_to_owner: bool,
 }
 impl FromRow for ConnectionLease {
     fn from_row(row: &Row<'_>) -> Result<Self> {
+        let error: Option<String> = row.get("error")?;
         Ok(Self {
             enabled: row.get("enabled")?,
             revision: row.get("revision")?,
+            left_to_owner: error.as_deref() == Some(Code::CaptchaRequired.as_str()),
         })
     }
 }
@@ -54,7 +58,7 @@ impl Store {
         provider: Provider,
     ) -> Result<Option<ConnectionLease>> {
         self.collector(dsp, provider)?.one_as(
-            "SELECT enabled,revision FROM connections WHERE provider=?",
+            "SELECT enabled,revision,error FROM connections WHERE provider=?",
             [provider.id()],
         )
     }
@@ -65,6 +69,14 @@ impl Store {
         Ok(self
             .connection_lease(id, provider)?
             .filter(|lease| lease.enabled)
+            .map(|lease| lease.revision))
+    }
+    /// `connection_revision` for a live reader, which may hold a session of its own: none, too,
+    /// while the connection is left to its owner.
+    pub fn readable_revision(&self, id: &str, provider: Provider) -> Result<Option<i64>> {
+        Ok(self
+            .connection_lease(id, provider)?
+            .filter(|lease| lease.enabled && !lease.left_to_owner)
             .map(|lease| lease.revision))
     }
     pub fn connection_for(&self, id: &str, provider: Provider) -> Result<Connection> {
@@ -101,6 +113,10 @@ impl Store {
             &json!({"revision":revision,"checks":checks}),
         )
     }
+    /// Writes how far a sign-in to `provider` came, while `revision` is still the DSP's enabled
+    /// connection's. One left to its owner goes on saying so until it's ready, whatever a check of
+    /// theirs comes to, and never says that it's signing in: were that check cut off, nothing else
+    /// would end it.
     pub fn connection_state(
         &self,
         id: &str,
@@ -109,6 +125,14 @@ impl Store {
         status: &str,
         error: Option<&str>,
     ) -> Result<()> {
+        let lease = self.connection_lease(id, provider)?;
+        let left_to_owner = lease.is_some_and(|lease| lease.left_to_owner);
+        let error = match status {
+            "ready" => None,
+            "signing_in" if left_to_owner => return Ok(()),
+            _ if left_to_owner => Some(Code::CaptchaRequired.as_str()),
+            _ => error,
+        };
         self.collector(id, provider)?.exec(
             "UPDATE connections SET \
             status=?,error=?,updated_at=?,verified_at=CASE WHEN ?='ready' THEN ? ELSE \
@@ -117,6 +141,19 @@ impl Store {
             params![status, error, iso(), status, iso(), provider.id(), revision],
         )?;
         Ok(())
+    }
+    /// Ends a sign-in nobody finished under `revision`, where the connection still waits on it.
+    pub(crate) fn expire_sign_in(&self, id: &str, provider: Provider, revision: i64) -> Result<()> {
+        let waiting = self.collector(id, provider)?.one(
+            "SELECT 1 FROM connections WHERE provider=? \
+             AND status IN ('signing_in','needs_verification')",
+            [provider.id()],
+        )?;
+        if waiting.is_none() {
+            return Ok(());
+        }
+        let expired = Some("verification_expired");
+        self.connection_state(id, provider, revision, "error", expired)
     }
     /// Marks a connection ready on fixture credentials, verified now, as a development
     /// seed's DSP shows it.

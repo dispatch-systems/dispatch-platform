@@ -2,12 +2,14 @@
 //! their expiry no longer opens. A session the provider refused goes only at the revision it was
 //! saved under, and a job that lost its authority as the provider refused it leaves the saved
 //! session as it is and starts no browser.
-use super::super::{ProviderAuthority, http::Cookie, tests::registered};
+use super::super::{
+    ProviderAuthority,
+    http::Cookie,
+    tests::{PROVIDER, registered},
+};
 use super::*;
 use crate::{State, collection::metrics::SavedSession, testing};
 use serde_json::{Value, json};
-
-const PROVIDER: Provider = Provider::new("probe_site");
 
 fn cookie(name: &str, expires: Option<i64>) -> Cookie {
     Cookie {

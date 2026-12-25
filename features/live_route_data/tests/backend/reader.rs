@@ -53,8 +53,15 @@ fn a_reader_failing_fresh_from_a_browser_leaves_the_next_reads_to_the_browser() 
     assert!(!ladder.native_first());
 }
 
-use dispatch_core::collection::browser::http::{FIXTURE, SignedIn};
-use std::{future::Future, task::Poll};
+use dispatch_core::{
+    State,
+    collection::{
+        api::types::ConnectionStatus,
+        browser::http::{FIXTURE, SignedIn},
+    },
+    testing,
+};
+use std::{future::Future, sync::Arc, task::Poll, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn authorized() -> dispatch_core::collection::browser::Pending<'static, ()> {
@@ -85,7 +92,9 @@ fn response(status: u16, delay: Option<u64>, body: &str) -> String {
     )
 }
 
-async fn native(responses: Vec<String>) -> (Native, tokio::task::JoinHandle<()>) {
+/// A session signed in to a stand-in for Cortex that answers `responses` in turn, and it, ended
+/// once each is sent.
+async fn stand_in(responses: Vec<String>) -> (SignedIn, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{FIXTURE}:{}", listener.local_addr().unwrap().port());
     let server = tokio::spawn(async move {
@@ -98,13 +107,38 @@ async fn native(responses: Vec<String>) -> (Native, tokio::task::JoinHandle<()>)
             stream.write_all(response.as_bytes()).await.unwrap();
         }
     });
-    let native = Native::new(&SignedIn {
+    let session = SignedIn {
         origin,
         cookies: Vec::new(),
         user_agent: "Fixture".into(),
-    })
-    .unwrap();
-    (native, server)
+    };
+    (session, server)
+}
+async fn native(responses: Vec<String>) -> (Native, tokio::task::JoinHandle<()>) {
+    let (session, server) = stand_in(responses).await;
+    (Native::new(&session).unwrap(), server)
+}
+/// A DSP at a station whose routes are read live, its Cortex connected.
+fn read_live() -> (tempfile::TempDir, Store, String, Arc<State>) {
+    testing::install(
+        &[&cortex::COLLECTOR],
+        &[&dispatch_routes::FEATURE, &crate::FEATURE],
+    );
+    let (root, store, dsp) = testing::bootstrapped();
+    let owner = testing::platform_owner(&store);
+    store
+        .set_profile(
+            &dsp,
+            json!({"stationCode":"TST1","abbreviation":"FXTR","setupRequired":false}),
+        )
+        .unwrap();
+    for feature in ["routes", "live_route_data"] {
+        store.set_feature(&dsp, feature, true, &owner).unwrap();
+    }
+    let credentials = json!({"username":"fixture@example.test","password":"fixture-password"});
+    testing::connect(&store, &dsp, cortex::PROVIDER, &credentials).unwrap();
+    let state = State::new(store.config.clone()).unwrap();
+    (root, store, dsp, state)
 }
 
 #[tokio::test]
@@ -126,7 +160,7 @@ async fn throttling_and_cancelling_its_cooldown_keep_the_reader_until_its_connec
         ..Held::default()
     };
     for _ in 0..4 {
-        let result = held.read_native(&request, Some(7), &authorized).await;
+        let result = held.read_native(&request, 7, &authorized).await;
         assert_eq!(
             result.err().map(|e| e.code).as_deref(),
             Some("cortex_throttled")
@@ -135,7 +169,7 @@ async fn throttling_and_cancelling_its_cooldown_keep_the_reader_until_its_connec
         assert_eq!(held.ladder, Ladder::default());
     }
     server.await.unwrap();
-    let mut pending = Box::pin(held.read_native(&request, Some(7), &authorized));
+    let mut pending = Box::pin(held.read_native(&request, 7, &authorized));
     std::future::poll_fn(|cx| {
         assert!(pending.as_mut().poll(cx).is_pending());
         Poll::Ready(())
@@ -144,7 +178,7 @@ async fn throttling_and_cancelling_its_cooldown_keep_the_reader_until_its_connec
     drop(pending);
     assert!(held.native.is_some());
     assert!(
-        held.read_native(&request, Some(8), &authorized)
+        held.read_native(&request, 8, &authorized)
             .await
             .unwrap()
             .is_err()
@@ -168,7 +202,7 @@ async fn a_first_read_keeps_a_long_cooldown_and_releases_subsequent_turns_withou
     );
     server.await.unwrap();
     assert!(held.native.as_ref().unwrap().native.has_cooldown());
-    let mut next = Box::pin(held.read_native(&request, Some(7), &authorized));
+    let mut next = Box::pin(held.read_native(&request, 7, &authorized));
     std::future::poll_fn(|cx| {
         // No timer or provider request may occupy the shared turn during a long cooldown.
         let Poll::Ready(Err(error)) = next.as_mut().poll(cx) else {
@@ -210,7 +244,7 @@ async fn cancelling_a_first_native_read_retains_its_cooldown_before_the_browser_
     drop(reading);
     server.await.unwrap();
     assert!(held.native.as_ref().unwrap().native.has_cooldown());
-    let mut next = Box::pin(held.read_native(&request, Some(7), &authorized));
+    let mut next = Box::pin(held.read_native(&request, 7, &authorized));
     std::future::poll_fn(|cx| {
         // The browser ladder cannot discard a newly handed reader's outstanding cooldown.
         assert!(next.as_mut().poll(cx).is_pending());
@@ -220,7 +254,7 @@ async fn cancelling_a_first_native_read_retains_its_cooldown_before_the_browser_
     drop(next);
     assert!(held.native.is_some());
     assert!(
-        held.read_native(&request, Some(8), &authorized)
+        held.read_native(&request, 8, &authorized)
             .await
             .unwrap()
             .is_err()
@@ -231,37 +265,19 @@ async fn cancelling_a_first_native_read_retains_its_cooldown_before_the_browser_
 #[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]
 #[tokio::test]
 async fn changing_connection_or_route_scope_during_a_cooldown_stops_its_retry() {
-    use dispatch_core::{State, testing};
-    use std::{sync::Arc, time::Duration};
-    testing::install(
-        &[&cortex::COLLECTOR],
-        &[&dispatch_routes::FEATURE, &crate::FEATURE],
-    );
     for (change, code) in [
         ("credentials", "connection_changed"),
+        ("owner", "connection_changed"),
         ("published_scope", "routes_scope_mismatch"),
     ] {
-        let (_root, store, dsp) = testing::bootstrapped();
-        let owner = testing::platform_owner(&store);
-        store
-            .set_profile(
-                &dsp,
-                json!({"stationCode":"TST1","abbreviation":"FXTR","setupRequired":false}),
-            )
-            .unwrap();
-        for feature in ["routes", "live_route_data"] {
-            store.set_feature(&dsp, feature, true, &owner).unwrap();
-        }
-        let credentials = json!({"username":"fixture@example.test","password":"fixture-password"});
-        testing::connect(&store, &dsp, cortex::PROVIDER, &credentials).unwrap();
+        let (_root, store, dsp, state) = read_live();
         let revision = store
             .connection_revision(&dsp, cortex::PROVIDER)
             .unwrap()
             .unwrap();
         let request = dispatch_routes::live_request(&store, &dsp).unwrap();
         let scope = routes::fixture(&request).unwrap().scope;
-        let state = Arc::new(State::new(store.config.clone()).unwrap());
-        let check = authorize(&state, &dsp, &request, Some(revision));
+        let check = authorize(&state, &dsp, &request, revision);
         let page = r#"<title>DSP Console</title>{"hmacSession":{"sessionKey":"fixture-key","sessionId":"fixture-session"}}"#;
         let (native, server) =
             native(vec![response(200, None, page), response(429, Some(20), "")]).await;
@@ -291,6 +307,9 @@ async fn changing_connection_or_route_scope_during_a_cooldown_stops_its_retry() 
             )
             .unwrap();
             testing::change_connection(&store, &dsp, cortex::PROVIDER).unwrap();
+        } else if change == "owner" {
+            // A job is asked for a person meanwhile.
+            state.left_to_owner(&dsp, cortex::PROVIDER, revision).await;
         } else {
             // Another collection publishes a newly resolved scope while this native reader
             // still holds the one discovery resolved before its cooldown.
@@ -318,4 +337,64 @@ async fn changing_connection_or_route_scope_during_a_cooldown_stops_its_retry() 
         assert!(held.native.is_none());
         tokio::time::resume();
     }
+}
+
+// A job is asked for a person while the live reader holds a session of its own.
+#[tokio::test]
+async fn a_connection_left_to_its_owner_is_not_read_with_the_session_a_reader_holds() {
+    let (_root, store, dsp, state) = read_live();
+    let revision = store.connection_revision(&dsp, cortex::PROVIDER);
+    let revision = revision.unwrap().unwrap();
+    let request = dispatch_routes::live_request(&store, &dsp).unwrap();
+    let (native, _cortex) = native(vec![response(200, None, "")]).await;
+    let mut held = Held {
+        native: Some(Handed {
+            native,
+            scope: routes::fixture(&request).unwrap().scope,
+            revision,
+        }),
+        ..Held::default()
+    };
+    let reads = || READER.schedule(&store, &dsp).unwrap().is_some();
+    assert!(reads());
+    state.left_to_owner(&dsp, cortex::PROVIDER, revision).await;
+    assert!(!reads());
+    // Told at once, the server stops the reader, which loses the session it held.
+    let told = tokio::time::timeout(Duration::ZERO, state.readers_wake.notified());
+    assert!(told.await.is_ok());
+    let reading = testing::reading(&state, &store, &dsp, &crate::FEATURE).unwrap();
+    let read = READER.read(&reading, &mut held).await;
+    assert_eq!(
+        read.err().map(|error| error.code).as_deref(),
+        Some("connection_required")
+    );
+    // The owner signs in.
+    testing::ready_connection(&store, &dsp, cortex::PROVIDER).unwrap();
+    assert!(reads());
+}
+
+#[tokio::test]
+async fn a_read_asked_for_a_person_opens_no_browser_and_leaves_its_connection_to_the_owner() {
+    let (_root, store, dsp, state) = read_live();
+    // A day read before names the scope, so this read starts from the saved session.
+    let day = routes::fixture(&dispatch_routes::live_request(&store, &dsp).unwrap()).unwrap();
+    let saved = dispatch_routes::save_day(&state, &dsp, "before", day).await;
+    assert!(saved.unwrap());
+    let (session, server) = stand_in(vec![response(428, None, "")]).await;
+    testing::save_session(&store, &dsp, cortex::PROVIDER, &session).unwrap();
+    let reading = testing::reading(&state, &store, &dsp, &crate::FEATURE).unwrap();
+    let mut held = Held::default();
+    let read = READER.read(&reading, &mut held).await;
+    let why = Some("captcha_required");
+    assert_eq!(read.err().map(|error| error.code).as_deref(), why);
+    server.await.unwrap();
+    let connection = store.connection_for(&dsp, cortex::PROVIDER).unwrap();
+    assert_eq!(
+        (connection.status, connection.error.as_deref()),
+        (ConnectionStatus::Error, why)
+    );
+    // The next read asks Cortex with neither.
+    assert!(held.native.is_none());
+    let saved = reading.saved_session(cortex::PROVIDER).await.unwrap();
+    assert!(saved.is_none());
 }
