@@ -416,7 +416,8 @@ async fn sent_again_an_answer_slack_took_unkept_is_kept_and_not_posted_twice() {
     );
 }
 
-#[tokio::test]
+// Paused, so the pace Slack asks for, a message a second in a channel, takes no time.
+#[tokio::test(start_paused = true)]
 async fn an_answer_slack_took_unkept_is_found_however_much_was_written_after_it() {
     let (_root, state, bot) = support::connected(TEAM).await;
     let dsp = bot.dsp.clone();
