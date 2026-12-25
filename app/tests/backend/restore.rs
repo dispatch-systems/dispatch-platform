@@ -89,10 +89,10 @@ impl Server {
             .await
             .map_err(|refusal| refusal.0)
     }
-    /// The same server on another machine: `root`, with nothing in it.
+    /// The same server on another machine, whose folder in `root` isn't there yet.
     fn elsewhere(&self, root: &tempfile::TempDir) -> Config {
         Config {
-            root: root.path().canonicalize().unwrap(),
+            root: root.path().canonicalize().unwrap().join("server"),
             ..self.state.config.clone()
         }
     }
@@ -224,7 +224,7 @@ async fn a_restore_refuses_what_it_cant_put_back_whole_and_leaves_whats_there() 
     let object = server
         .sql(move |db| {
             let sql = "SELECT json_extract(value,'$.object') FROM backups,json_each(files) \
-                 WHERE id=? AND json_extract(value,'$.path')='data/dispatch.sqlite'";
+                 WHERE backups.id=? AND json_extract(value,'$.path')='data/dispatch.sqlite'";
             let (object,): (String,) = db.platform.one_as(sql, params![id]).unwrap().unwrap();
             object
         })

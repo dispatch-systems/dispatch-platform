@@ -75,6 +75,11 @@ impl From<Error> for Refusal {
                  it has."
                     .into()
             }
+            "private_storage_permissions_required" => {
+                "The server's folder can be opened by others. Make it this user's alone, with \
+                 `chmod 700` and its path, then run this again."
+                    .into()
+            }
             code => {
                 let cause = std::error::Error::source(&error)
                     .map(|cause| format!(" ({cause})"))
@@ -115,6 +120,8 @@ pub async fn list(vault: &Vault) -> Restored<()> {
 /// Restores the backup `id` on the server `config` is of, whose lock the caller holds.
 pub async fn restore(config: &Config, vault: &Vault, id: &str) -> Restored<()> {
     let of = source_of(config, vault, id).await?;
+    // As a server starting makes sure of.
+    db::private_dir(&config.root)?;
     let staging = config.root.join(STAGING);
     if staging.try_exists().map_err(Error::from)? {
         fs::remove_dir_all(&staging).map_err(Error::from)?;
@@ -183,15 +190,17 @@ impl Restoring<'_> {
         let known = history::taken(&Db(db::read_only(
             self.staging.root.join(contents::PLATFORM_DATABASE),
         )?))?;
-        let mut adopted = Vec::new();
-        for listed in backups.iter().filter(|b| !known.contains(&b.backup)) {
-            // One that can't be read is left as the platform has it: not known.
-            if let Ok(mut described) =
-                take::description(self.vault, &listed.dsp, &listed.backup).await
-            {
-                adopted.push((listed.clone(), described["files"].take()));
-            }
-        }
+        let unknown = backups.iter().filter(|b| !known.contains(&b.backup));
+        let adopted: Vec<(Listed, Value)> = stream::iter(unknown)
+            .map(async |listed| {
+                // One that can't be read is left as the platform has it: not known.
+                let described = take::description(self.vault, &listed.dsp, &listed.backup).await;
+                Some((listed.clone(), described.ok()?["files"].take()))
+            })
+            .buffer_unordered(listing::AT_ONCE)
+            .filter_map(async |adopted| adopted)
+            .collect()
+            .await;
         let (staging, root) = (self.staging.clone(), config.root.clone());
         let dsps: Vec<(String, String)> = blocking(move || {
             end_access(&rusqlite::Connection::open(
