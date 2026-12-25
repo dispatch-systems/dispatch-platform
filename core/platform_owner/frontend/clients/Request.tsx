@@ -33,8 +33,10 @@ function draft(id: string, written: string) {
   }
   for (const changed of shownDrafts) changed();
 }
-/** Drops what was written to a request that is gone. */
-export const forgetDraft = (id: string) => draft(id, '');
+/** Drops what was written to each request that is `gone`. */
+export function forgetDrafts(gone: (id: string) => boolean) {
+  for (const id of drafts.keys()) if (gone(id)) draft(id, '');
+}
 /** Puts back a reply that wasn't sent, ahead of whatever the owner has written since. */
 function putBack(id: string, written: string) {
   const since = drafts.get(id);

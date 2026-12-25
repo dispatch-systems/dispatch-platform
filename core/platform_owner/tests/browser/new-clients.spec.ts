@@ -138,6 +138,7 @@ test('a reply half written on New Clients keeps a page that could not load from 
   dispatch: f,
 }) => {
   await fromSite(f, asked('a'));
+  await page.clock.install();
   let ready = false;
   await page.route('**/api/browser-update', (route) =>
     route.fulfill({ json: { build: 'e'.repeat(64), ready } satisfies BrowserUpdate }),
@@ -159,11 +160,15 @@ test('a reply half written on New Clients keeps a page that could not load from 
   await expect(box).toHaveValue('Hi Maria, does Thursday');
   expect(await asksToClose(page)).toBe(true);
 
-  // Deleted with its request, it holds nothing back.
-  await open.getByRole('button', { name: 'Delete' }).click();
-  await page
+  // Its request deleted in another tab, it holds nothing back once the requests are read again.
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await other.getByRole('button', { name: 'Delete' }).click();
+  await other
     .getByRole('dialog', { name: 'Delete this request?' })
     .getByRole('button', { name: 'Delete', exact: true })
     .click();
+  await expect(other.getByText('Request deleted')).toBeVisible();
+  await page.clock.fastForward(20_000);
   await expect.poll(() => asksToClose(page)).toBe(false);
 });

@@ -30,7 +30,7 @@ import {
 } from '../../../shell/frontend/ui/index.js';
 import { Board } from './Board.js';
 import { Inbox, type Showing } from './Inbox.js';
-import { forgetDraft, Request } from './Request.js';
+import { forgetDrafts, Request } from './Request.js';
 
 // The requests for a demo the public site's form sent, for the owner to answer and keep track
 // of: an inbox, the list beside the open request, or a board with a column for each status.
@@ -51,9 +51,12 @@ const POLL_MS = 20_000;
 
 export function NewClientsPage() {
   const { data, error, refresh } = useDemoRequests(POLL_MS);
-  // The sidebar's count follows each reading of them.
+  // The sidebar's count follows each reading of them, and a reply to one deleted in another tab
+  // goes with it.
   useEffect(() => {
-    if (data) countDemoRequests(data);
+    if (!data) return;
+    countDemoRequests(data);
+    forgetDrafts((id) => !data.some((request) => request.id === id));
   }, [data]);
   const phone = useNarrow();
   useFillsWindow(wide);
@@ -105,7 +108,7 @@ export function NewClientsPage() {
       setRemoving((before) => [...before, request.id]);
       try {
         await deleteDemoRequest(request.id);
-        forgetDraft(request.id);
+        forgetDrafts((id) => id === request.id);
       } finally {
         setRemoving((before) => before.filter((id) => id !== request.id));
       }
