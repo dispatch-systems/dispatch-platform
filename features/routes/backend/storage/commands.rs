@@ -221,7 +221,7 @@ pub(super) fn stage_routes_itineraries(
 /// (`publish_day`), with the work phones live route data keeps of the day. The job a stopped live
 /// day queued (`live::collect_live_day`) empties live route data of it with that, whichever read is
 /// the day's. A day either changed is noted, to tell of (`changed`). Answers whether it is the
-/// day's read now. A failure leaves both databases as they were.
+/// day's read now. Refused, it leaves both as they were.
 pub(super) fn publish_routes(store: &Store, id: &str, job: &str, staged: &Staged) -> Result<bool> {
     let (routes, live) = (&*store.routes_db(id)?, &*store.routes_live_db(id)?);
     let day = &staged.day;
