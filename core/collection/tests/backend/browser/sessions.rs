@@ -61,7 +61,7 @@ pub(super) fn registered(
         last_used: Mutex::new(std::time::Instant::now()),
         collecting: std::sync::atomic::AtomicBool::new(true),
         reader,
-        credential_lease: Mutex::new(Some(tempfile::tempfile().unwrap())),
+        credential_lease: Mutex::new(Some(Arc::new(tempfile::tempfile().unwrap()))),
         said: Mutex::default(),
     });
     let mut sessions = state.browsers.sessions.lock().unwrap();

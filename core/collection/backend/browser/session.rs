@@ -12,6 +12,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
+    fs::File,
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -63,9 +64,10 @@ pub struct Session {
     /// The live reader whose hook opened it, by its id: its own, which no job's end closes,
     /// and which closes as the reader stops for the DSP.
     pub(super) reader: Option<&'static str>,
-    pub(super) credential_lease: Mutex<Option<std::fs::File>>,
-    /// What its connection said before its sign-in began, until how that went is written.
-    pub(super) said: Mutex<Option<Said>>,
+    pub(super) credential_lease: Mutex<Option<Arc<File>>>,
+    /// What its connection said before its sign-in began, until how that went is written, with the
+    /// lease it signs in under: no other sign-in begins while this may still be put back.
+    pub(super) said: Mutex<Option<(Said, Option<Arc<File>>)>>,
 }
 impl Session {
     /// A session about to start as `prepared`, holding its browser's `place` and its sign-in's
@@ -73,7 +75,7 @@ impl Session {
     pub(super) fn new(
         prepared: &Prepared,
         place: Option<OwnedSemaphorePermit>,
-        lease: std::fs::File,
+        lease: File,
         reader: Option<&'static str>,
     ) -> Self {
         let (cancel, _) = watch::channel(false);
@@ -100,7 +102,7 @@ impl Session {
             last_used: Mutex::new(std::time::Instant::now()),
             collecting: AtomicBool::new(reader.is_some()),
             reader,
-            credential_lease: Mutex::new(Some(lease)),
+            credential_lease: Mutex::new(Some(Arc::new(lease))),
             said: Mutex::default(),
         }
     }
@@ -228,6 +230,12 @@ impl Session {
         self.status() == Status::Starting
             || self.worker.try_lock().is_err()
             || self.collecting.load(Ordering::SeqCst)
+    }
+    pub(super) fn lease(&self) -> Option<Arc<File>> {
+        self.credential_lease
+            .lock()
+            .expect("credential lease")
+            .clone()
     }
     pub(super) async fn close(&self) {
         *self.status.lock().expect("session status") = Status::Closed;

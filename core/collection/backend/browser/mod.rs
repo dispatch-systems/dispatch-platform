@@ -29,7 +29,10 @@ use std::{
     sync::{Arc, Mutex, atomic::Ordering},
     time::Duration,
 };
-use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore};
+use tokio::{
+    sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore},
+    task::JoinHandle,
+};
 /// The longest a collection runs: its collect, its session and its browser each end by then.
 const LONGEST_COLLECTION: Duration = Duration::from_secs(1800);
 pub struct Manager {
@@ -254,20 +257,22 @@ impl Closing {
     fn keep(mut self) -> Arc<Session> {
         self.session.take().expect("open until it closes")
     }
+    /// Lets its session go, on a task of its own: a caller cut off as it waits for that leaves
+    /// none of it undone.
+    fn let_go(&mut self) -> Option<JoinHandle<()>> {
+        let runtime = tokio::runtime::Handle::try_current().ok()?;
+        let (state, session) = (self.state.clone(), self.session.take()?);
+        Some(runtime.spawn(async move { state.let_go(session).await }))
+    }
     async fn close(&mut self) {
-        if let Some(session) = self.session.take() {
-            self.state.let_go(session).await;
+        if let Some(closing) = self.let_go() {
+            let _ = closing.await;
         }
     }
 }
 impl Drop for Closing {
     fn drop(&mut self) {
-        if let Some(session) = self.session.take()
-            && let Ok(runtime) = tokio::runtime::Handle::try_current()
-        {
-            let state = self.state.clone();
-            runtime.spawn(async move { state.let_go(session).await });
-        }
+        drop(self.let_go());
     }
 }
 
@@ -375,17 +380,18 @@ impl State {
     }
     /// Closes `session`, then undoes what a sign-in of its that was cut off left its connection
     /// saying. Closed first: what the sign-in still had waiting for its turn writes nothing then.
+    /// Its lease is held until the connection is put right, so no newer sign-in is undone.
     async fn let_go(self: &Arc<Self>, session: Arc<Session>) {
         self.browsers.revoke_current(&session).await;
         let state = self.clone();
         let undone = self.write(Changes::Nothing, move |db| {
-            let Some(said) = session.said.lock().expect("connection said").take() else {
+            let Some((said, _lease)) = session.said.lock().expect("connection said").take() else {
                 return Ok(());
             };
             state.changed_in(Some(&session.dsp), DataDomain::TENANT);
             db.sign_in_cut_off(&session.dsp, session.provider, session.revision, &said)
         });
-        let _ = Self::patiently(undone).await;
+        let _ = undone.await;
     }
     /// Closes the DSP's browsers that the live reader `reader` opened, as it stops reading
     /// there, on a task of its own: what a hook still holds of one fails from then on, and the

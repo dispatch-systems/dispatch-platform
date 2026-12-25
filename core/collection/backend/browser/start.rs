@@ -236,7 +236,8 @@ impl State {
         };
         let mut worker = session.worker.lock().await;
         let (dsp, provider, revision) = (session.dsp.clone(), session.provider, session.revision);
-        let (launch_authority, begun) = (authority.clone(), session.clone());
+        let launch_authority = authority.clone();
+        let (begun, lease) = (session.clone(), session.lease());
         self.write(
             Changes::Domain(dsp.clone(), crate::server::cache::DataDomain::TENANT),
             move |db| {
@@ -251,7 +252,7 @@ impl State {
                 let current = connection.enabled && connection.revision == revision;
                 ensure(current, "connection_changed", 409)?;
                 let said = db.sign_in_begins(&dsp, provider, revision, asking.as_deref())?;
-                *begun.said.lock().expect("connection said") = Some(said);
+                *begun.said.lock().expect("connection said") = Some((said, lease));
                 Ok(())
             },
         )
