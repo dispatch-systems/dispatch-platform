@@ -32,9 +32,11 @@ test('a page whose code failed to load asks for it again on the next visit, and 
   await new Promise(setImmediate);
   assert.throws(drawn, /offline/);
 
-  // A visit asks for the page's code before it draws the page.
+  // A visit asks for the page's code before it draws the page, which then waits for it.
   offline = false;
-  await load();
+  const visit = load();
+  assert.throws(drawn, /suspended/);
+  await visit;
   assert.equal(drawn(), '<p>Routes</p>');
   // Code that is in stays, whatever a later load comes to.
   offline = true;
