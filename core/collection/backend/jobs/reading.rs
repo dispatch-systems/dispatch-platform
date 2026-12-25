@@ -11,13 +11,13 @@ use std::collections::HashMap;
 // Each query that reads, counts or runs a job takes `JobKind::known()`, so that none
 // reaches a job of a kind this release doesn't run.
 //
-// The newest jobs of all DSPs, and of each active DSP and kind the last that succeeded or
-// failed, so that it doesn't drop out as others collect.
+// The newest jobs of all DSPs, and of each active DSP and kind the last to succeed or fail, so
+// that it doesn't drop out as others collect.
 const RECENT: &str = "SELECT * FROM jobs WHERE id IN ( \
         SELECT id FROM (SELECT id FROM jobs WHERE kind IN (SELECT value FROM json_each(?1)) \
             ORDER BY created_at DESC LIMIT 200) \
         UNION SELECT (SELECT id FROM jobs WHERE dsp_id=dsps.value AND kind=kinds.value \
-            AND status IN ('succeeded','failed') ORDER BY created_at DESC LIMIT 1) \
+            AND status IN ('succeeded','failed') ORDER BY completed_at DESC LIMIT 1) \
             FROM json_each(?2) AS dsps, json_each(?1) AS kinds) \
     ORDER BY created_at DESC";
 const RECENT_OF_KIND: &str =

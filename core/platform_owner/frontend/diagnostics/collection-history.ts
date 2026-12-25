@@ -116,9 +116,9 @@ export function collectionHistory(jobs: Job[]) {
         warnings.push(
           `Latest full run used ${Math.round((latest.peakBytes / peak - 1) * 100)}% more peak browser memory than the previous five full runs.`,
         );
-      const outcome = runs.find((r) => r.job.status !== 'cancelled')?.job;
-      if (outcome?.status === 'failed') {
-        const { error, kind } = outcome;
+      const outcome = runs.find((r) => r.job.status !== 'cancelled');
+      if (outcome?.job.status === 'failed') {
+        const { error, kind } = outcome.job;
         const reason = error ? `: ${failureText(error, providerName(kind))}` : '';
         warnings.push(`Last collection failed${reason}`);
       }
@@ -135,6 +135,8 @@ export function collectionHistory(jobs: Job[]) {
         /** Queued, running or waiting for verification: no part of the statistics. */
         underway,
         runs,
+        /** The last run to succeed or fail. */
+        outcome,
         latest,
         warnings,
         samples: durations.length,

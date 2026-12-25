@@ -480,7 +480,7 @@ fn listed_jobs_respect_the_cap_scope_names_and_attempt_order() {
     for index in 0..204 {
         let dsp = &dsps[index % dsps.len()];
         let job = format!("job-{index}");
-        db.jobs.exec("INSERT INTO jobs(id,dsp_id,environment,kind,status,available_at,created_at,release,connection_revision,idempotency_key) VALUES (?,?,'preview','paycom.collect','succeeded',0,?,'test',1,?)",rusqlite::params![job,s(dsp,"id"),format!("2026-09-01T{index:04}"),job]).unwrap();
+        db.jobs.exec("INSERT INTO jobs(id,dsp_id,environment,kind,status,available_at,created_at,completed_at,release,connection_revision,idempotency_key) VALUES (?1,?2,'preview','paycom.collect','succeeded',0,?3,?3,'test',1,?1)",rusqlite::params![job,s(dsp,"id"),format!("2026-09-01T{index:04}")]).unwrap();
         for attempt in [2, 1] {
             db.jobs
                 .exec(
@@ -529,16 +529,16 @@ fn a_dsps_last_outcome_is_listed_however_many_of_other_dsps_came_since() {
     let [(quiet,), (busy,)] = &dsps[..] else {
         panic!("two DSPs are seeded")
     };
-    let kind = "paycom.collect";
-    for (index, status) in ["succeeded", "failed", "cancelled"].iter().enumerate() {
-        let at = db::at(db::now() + index as i64);
-        common::finished_jobs(&db, quiet, kind, &[(status.to_string(), at)]).unwrap();
-        db.jobs
-            .exec("UPDATE jobs SET status=?1 WHERE id=?1", [status])
-            .unwrap();
+    let (now, kind) = (db::now(), "paycom.collect");
+    // The failed one was tried again, so it ended after the newer one that succeeded.
+    for (status, created, ended) in [("failed", 1, 5), ("succeeded", 2, 4), ("cancelled", 3, 6)] {
+        let job = (status.to_owned(), db::at(now + created));
+        common::finished_jobs(&db, quiet, kind, &[job]).unwrap();
+        let sql = "UPDATE jobs SET status=?1,completed_at=?2 WHERE id=?1";
+        db.jobs.exec(sql, [status, &db::at(now + ended)]).unwrap();
     }
     let newer: Vec<_> = (0..200)
-        .map(|index| (format!("busy-{index}"), db::at(db::now() + 1000 + index)))
+        .map(|index| (format!("busy-{index}"), db::at(now + 1000 + index)))
         .collect();
     common::finished_jobs(&db, busy, kind, &newer).unwrap();
     let listed = db.recent_jobs(None).unwrap();

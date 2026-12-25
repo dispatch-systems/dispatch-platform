@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import type { MailMessage, PlatformDiagnostics, PlatformHealth } from '../../api/index.js';
 import { parseApiResponse } from '../../../shell/frontend/runtime/replies.js';
 import { issues } from '../../frontend/diagnostics/attention.js';
+import type { CollectionSource } from '../../frontend/diagnostics/collection-history.js';
 import { stage } from '../../frontend/diagnostics/mail.js';
 
 const health = (canStart: boolean, failed: number) =>
@@ -71,6 +72,19 @@ test('a healthy platform needs no attention; memory, storage and failed mail eac
   assert.equal(found[1]!.details[0], 'Only 14.5 GiB of storage is available');
   assert.deepEqual(found[2]!.open, { tab: 'email' });
   assert.equal(found[2]!.details[0], '2 failed deliveries');
+});
+
+test('a collection that failed last opens its failure, not a run cancelled since', () => {
+  const run = (status: 'failed' | 'cancelled') => ({ job: { id: status, status } });
+  const source = {
+    key: 'one:paycom.collect',
+    warnings: ['Last collection failed'],
+    runs: [run('cancelled'), run('failed')],
+    outcome: run('failed'),
+  } as CollectionSource;
+  const [issue] = issues(health(true, 0), diagnostics(15 * 1024 ** 3), [source]);
+  assert.equal(issue!.tone, 'failed');
+  assert.deepEqual(issue!.open, { tab: 'collections', source: source.key, run: 'failed' });
 });
 
 test('an email is undelivered, waiting on the person, or done', () => {

@@ -498,15 +498,16 @@ pub fn set_job_connection_revision(db: &Store, job: &str, revision: i64) -> Resu
     Ok(())
 }
 
-/// Records finished jobs of `kind` for a DSP, each an id and when it was created, in one
-/// transaction, as many workers would have left them.
+/// Records finished jobs of `kind` for a DSP, each an id and when it was created and ended, in
+/// one transaction, as many workers would have left them.
 pub fn finished_jobs(db: &Store, dsp: &str, kind: &str, jobs: &[(String, String)]) -> Result<()> {
     let transaction = db.jobs.0.unchecked_transaction()?;
-    for (id, created_at) in jobs {
+    for (id, at) in jobs {
         db.jobs.exec(
-            "INSERT INTO jobs(id,dsp_id,environment,kind,status,available_at,created_at,release,\
-             connection_revision,idempotency_key) VALUES (?,?,'preview',?,'succeeded',0,?,'test',1,?)",
-            rusqlite::params![id, dsp, kind, created_at, id],
+            "INSERT INTO jobs(id,dsp_id,environment,kind,status,available_at,created_at,completed_at,\
+             release,connection_revision,idempotency_key) \
+             VALUES (?1,?2,'preview',?3,'succeeded',0,?4,?4,'test',1,?1)",
+            rusqlite::params![id, dsp, kind, at],
         )?;
     }
     transaction.commit()?;

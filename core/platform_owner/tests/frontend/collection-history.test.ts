@@ -122,6 +122,7 @@ test('failed jobs do not advance freshness; missing metrics stay unknown and ret
   const history = collectionHistory([success, failed, cancelled])[0]!;
   assert.equal(history.latest!.job.id, success.id);
   assert.deepEqual(history.warnings, ['Last collection failed: Paycom refused the sign-in']);
+  assert.equal(history.outcome!.job.id, failed.id);
   assert.deepEqual(collectionHistory([failed, job(4)])[0]!.warnings, []);
   assert.equal(runHistory(job(3, { metrics: [] })).collectionMs, null);
   assert.equal(runHistory(job(3, { metrics: [] })).peakBytes, null);

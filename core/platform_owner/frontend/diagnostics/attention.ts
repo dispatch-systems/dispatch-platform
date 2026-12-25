@@ -50,9 +50,9 @@ export function issues(
       found.push({
         id: source.key,
         title: source.label,
-        tone: source.newest.status === 'failed' ? 'failed' : 'warning',
+        tone: source.outcome?.job.status === 'failed' ? 'failed' : 'warning',
         details: source.warnings,
-        open: { tab: 'collections', source: source.key, run: source.runs[0]?.job.id },
+        open: { tab: 'collections', source: source.key, run: source.outcome?.job.id },
       });
   if (health.mail.failed > 0)
     found.push({
