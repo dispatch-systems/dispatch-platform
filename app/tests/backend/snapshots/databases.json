@@ -232,7 +232,8 @@
       [12, "days_untold", "a6a4e6203e9c7879"],
       [13, "old_days", "code"],
       [14, "removed", "code"],
-      [15, "zstd_responses", "code"]
+      [15, "zstd_responses", "code"],
+      [16, "unread_rows", "a1eaa28bf556ff92"]
     ]
   },
   {
@@ -243,7 +244,8 @@
       [1, "baseline", "22c1a8563eb030a9"],
       [2, "itinerary_work_phone", "code"],
       [3, "drop_work_phones", "168806212d75a8dc"],
-      [4, "removed", "code"]
+      [4, "removed", "code"],
+      [5, "unread_addresses", "a5919c5212b880dc"]
     ]
   },
   {

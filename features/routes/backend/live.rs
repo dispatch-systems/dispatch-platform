@@ -394,20 +394,14 @@ fn prune_itineraries(db: &Db, publication: &str, itineraries: &[ItineraryRows]) 
     }
     Ok(deleted)
 }
-/// Empties live route data, inside the caller's transaction: every read and driver, and what a
-/// release before kept of each route's own response.
+/// Empties live route data, inside the caller's transaction: every read and driver.
 fn empty(db: &Db) -> Result<()> {
     for table in [
-        "tasks",
-        "stops",
-        "route_raw",
         "breaks",
-        "unknown_stops",
         "driver_days",
         "itineraries",
         "routes",
         "route_publications",
-        "addresses",
         "drivers",
     ] {
         db.exec(&format!("DELETE FROM {table}"), [])?;

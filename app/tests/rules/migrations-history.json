@@ -466,6 +466,11 @@
       "id": 15,
       "name": "zstd_responses",
       "sha256": "e8c945b81fca9080721d7fcb39f77f26b9ddcf57c80ada73015a6b3647fa5821"
+    },
+    {
+      "id": 16,
+      "name": "unread_rows",
+      "sha256": "a1eaa28bf556ff929970cf2a39d6064333f9b1f65b01ebbf2e3ecea1434ad6ab"
     }
   ],
   "scorecard": [
@@ -563,6 +568,11 @@
       "id": 4,
       "name": "removed",
       "sha256": "a7457d4f8c88bdebc9c9c7c72caf7b2a0dd6b32b63c7a8ce39c0454fcd13fe92"
+    },
+    {
+      "id": 5,
+      "name": "unread_addresses",
+      "sha256": "a5919c5212b880dcb41fd66beb3cf1f88084dc28b28a0e06719f1808c7400323"
     }
   ],
   "dsp@features/communications": [

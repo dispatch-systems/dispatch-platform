@@ -103,26 +103,21 @@ pub(crate) fn add_live_work_phone(db: &Db) -> Result<()> {
 pub(crate) fn add_live_removed(db: &Db) -> Result<()> {
     add_column(db, "driver_days", "removed", "INTEGER NOT NULL DEFAULT 0")
 }
-/// The tables route data reads: missing once initialized, they fail closed, rather than
+/// The tables both route databases read: missing once initialized, they fail closed, rather than
 /// recreating lost data.
-const READ_TABLES: [&str; 7] = [
+const READ_TABLES: [&str; 5] = [
     "route_publications",
     "routes",
     "itineraries",
-    "tasks",
     "drivers",
     "driver_days",
-    "route_raw",
 ];
-/// The tables of a publication's rows, all but its responses (`route_raw`). A release before wrote
-/// `stops`, `package_days` and `staged_addresses`, whose rows go as their day is swept or rebuilt.
-pub(super) const ROW_TABLES: [&str; 10] = [
-    "package_days",
+/// The tables of a publication's rows, all but its responses (`route_raw`). Rows a release before
+/// wrote in others go as the upkeep trims a day (`maintenance`), or with the publication itself.
+pub(super) const ROW_TABLES: [&str; 7] = [
     "tasks",
-    "stops",
     "breaks",
     "unknown_stops",
-    "staged_addresses",
     "staged_drivers",
     "driver_days",
     "itineraries",
@@ -134,13 +129,14 @@ fn verify(db: &Db) -> Result<()> {
         "unsupported_routedata_schema",
         503,
     )?;
-    for table in READ_TABLES {
-        db.one(&format!("SELECT count(*) FROM {table} WHERE 0"), [])?;
-    }
-    Ok(())
+    verify_tables(db, &["tasks", "route_raw"])?;
+    verify_live(db)
 }
 fn verify_live(db: &Db) -> Result<()> {
-    for table in READ_TABLES {
+    verify_tables(db, &READ_TABLES)
+}
+fn verify_tables(db: &Db, tables: &[&str]) -> Result<()> {
+    for table in tables {
         db.one(&format!("SELECT count(*) FROM {table} WHERE 0"), [])?;
     }
     Ok(())
@@ -172,9 +168,10 @@ pub trait RoutesStore {
     ) -> Result<()>;
     fn publish_routes(&self, id: &str, job: &str, staged: &Staged) -> Result<bool>;
     fn expire_routes(&self, id: &str) -> Result<usize>;
-    /// One small step of removing what no reader sees: publications a newer one
-    /// replaced, a retention window retired, or a job left unfinished. Answers whether
-    /// more remains. A publication whose job still runs is being staged and is kept.
+    /// One small step of removing what no reader sees: the rows only a release before kept of a
+    /// day, and publications a newer one replaced, a retention window retired, or a job left
+    /// unfinished. Answers whether more remains. A publication whose job still runs is being staged
+    /// and is kept.
     fn sweep_routes(&self, id: &str) -> Result<bool>;
     fn reprocess_routes(&self, id: &str, day: Option<&str>) -> Result<RouteReprocess>;
     fn route_days(&self, id: &str) -> Result<RouteDays>;

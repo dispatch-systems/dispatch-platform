@@ -154,7 +154,7 @@ async fn driver_routes_reads_a_drivers_days_only_while_routes_is_on() {
 }
 
 #[tokio::test]
-async fn packages_taken_off_a_route_are_counted_on_a_day_a_release_before_saved() {
+async fn the_removed_migration_counts_the_packages_taken_off_each_route_of_the_days_it_finds() {
     testing::install(&[&dispatch_cortex::COLLECTOR], &[&crate::FEATURE]);
     let (_root, db, dsp) = testing::bootstrapped();
     db.set_profile(
@@ -166,15 +166,19 @@ async fn packages_taken_off_a_route_are_counted_on_a_day_a_release_before_saved(
     let state = dispatch_core::State::new(db.config.clone()).unwrap();
     let day = (routes_today(&db, &dsp).unwrap() - 1.days()).to_string();
     publish(&state, &db, &dsp, &day, Mode::Final).await;
+    // As a release before it left the day: one route with a row for each package taken off it, and
+    // no count of them.
     let routes = db.routes_db(&dsp).unwrap();
-    routes
-        .exec(
-            "DELETE FROM tasks WHERE active=0 AND itinerary_id='itinerary-1'",
-            [],
-        )
-        .unwrap();
-
-    // The migration counts those of the days it finds.
+    for task in ["task-21", "task-22"] {
+        routes
+            .exec(
+                "INSERT INTO tasks(publication_id,day,itinerary_id,stop_id,task_id,transporter_id,\
+                 events,active) SELECT publication_id,day,itinerary_id,'',?,transporter_id,'[]',0 \
+                 FROM driver_days WHERE itinerary_id='itinerary-2'",
+                [task],
+            )
+            .unwrap();
+    }
     routes
         .exec("ALTER TABLE driver_days DROP COLUMN removed", [])
         .unwrap();
@@ -182,18 +186,8 @@ async fn packages_taken_off_a_route_are_counted_on_a_day_a_release_before_saved(
     let counted = "SELECT removed FROM driver_days ORDER BY itinerary_id";
     assert_eq!(
         routes.all(counted, []).unwrap(),
-        [json!({"removed":0}), json!({"removed":1})]
+        [json!({"removed":0}), json!({"removed":2})]
     );
-    // A day saved after it, once rolled back, says none itself: its rows are counted.
-    routes
-        .exec("UPDATE driver_days SET removed=NULL", [])
-        .unwrap();
-    let offered = dispatch_routes_contract::for_dsp(&db, &dsp)
-        .unwrap()
-        .expect("Routes is on");
-    let read = offered.day(&db, &dsp, &day).unwrap().routes;
-    let removed: Vec<_> = read.iter().map(|route| route.removed).collect();
-    assert_eq!(removed, [0, 1]);
 }
 
 #[test]
@@ -201,58 +195,26 @@ fn route_data_is_read_through_the_indexes_made_for_each_read() {
     testing::install(&[&dispatch_cortex::COLLECTOR], &[&crate::FEATURE]);
     let (_root, db, dsp) = testing::bootstrapped();
     let ids = serde_json::to_string(&["driver-1"]).unwrap();
-    let (historical, live) = (
-        db.routes_db(&dsp).unwrap(),
-        db.routes_live_db(&dsp).unwrap(),
-    );
-    // Each partial index holds only the tasks it names, so a driver's read reaches no other
-    // task: through the indexes on every task of the days, 60 of one driver's were about
-    // 9,000 rows. No read finds tasks by driver and day otherwise.
-    for (routes, sql, table, step) in [
+    let historical = db.routes_db(&dsp).unwrap();
+    // A driver's days, and their packages, are found by the driver, whatever the days kept.
+    for (sql, table, step) in [
         (
-            &historical,
             ROUTES[1],
             "d",
             "SEARCH d USING INDEX driver_days_driver_day ",
         ),
         (
-            &historical,
-            ROUTES[0],
-            "t",
-            "SEARCH t USING COVERING INDEX tasks_removed ",
-        ),
-        (
-            &historical,
-            ROUTES[1],
-            "t",
-            "SEARCH t USING COVERING INDEX tasks_removed ",
-        ),
-        (
-            &historical,
             UNDELIVERED[0],
             "t",
             "SEARCH t USING INDEX tasks_day_driver ",
         ),
         (
-            &historical,
             UNDELIVERED[1],
             "t",
             "SEARCH t USING INDEX tasks_undelivered ",
         ),
-        (
-            &live,
-            ROUTES[0],
-            "t",
-            "SEARCH t USING COVERING INDEX tasks_removed ",
-        ),
-        (
-            &live,
-            ROUTES[1],
-            "t",
-            "SEARCH t USING COVERING INDEX tasks_removed ",
-        ),
     ] {
-        let plan = routes
+        let plan = historical
             .all(
                 &format!("EXPLAIN QUERY PLAN {sql}"),
                 params!["TST1", "2026-08-01", "2026-09-30", ids],

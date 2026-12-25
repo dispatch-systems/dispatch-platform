@@ -161,10 +161,8 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
     assert_eq!(publication["stop_count"], 4);
     assert_eq!(publication["task_count"], 8);
     let pid = s(&publication, "id");
-    // Of the packages on a route only those left undelivered have a row, with the tracking id, the
-    // driver and the outcome: the rest, and the stops, are in the responses. The day is marked so
-    // for the release before, whose tables for them stay empty.
-    assert_eq!(publication["tasks_pruned"], 1);
+    // Of the packages only those left undelivered have a row, with the tracking id, the driver and
+    // the outcome: the rest, and the stops, are in the responses.
     for table in ["stops", "package_days", "addresses", "staged_addresses"] {
         let rows = count(&db, &id, &format!("SELECT count(*) FROM {table}"));
         assert_eq!(rows, 0, "{table}");
@@ -172,7 +170,7 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
     let tasks = storage
         .all(
             "SELECT task_id,tracking_id,task_state,transporter_id,latitude FROM tasks \
-             WHERE publication_id=? AND active=1",
+             WHERE publication_id=?",
             [pid],
         )
         .unwrap();
@@ -245,7 +243,7 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
     assert_eq!(view.itineraries[0].delivered, 2);
     assert_eq!(view.itineraries[1].not_delivered, 1);
     assert!(db.route_day(&id, "2026-09-24").unwrap().is_none());
-    // Breaks, unknown stops and removed tasks have rows of their own; the views join them.
+    // Breaks and unknown stops have rows of their own; the views join them.
     assert_eq!(
         count(&db, &id, "SELECT count(*) FROM breaks WHERE planned=0"),
         2
@@ -255,10 +253,6 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
         2
     );
     assert_eq!(count(&db, &id, "SELECT count(*) FROM unknown_stops"), 2);
-    assert_eq!(
-        count(&db, &id, "SELECT count(*) FROM tasks WHERE active=0"),
-        2
-    );
     let detail = db
         .route_itinerary(&id, "2026-09-25", "itinerary-2")
         .unwrap()
@@ -328,20 +322,6 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
     assert_eq!(tasks, 4);
 }
 
-/// Gives `publication` rows as a release before wrote them, which this one only deletes: a stop, a
-/// package's itinerary and an address the days share, staged.
-fn rows_of_a_release_before(storage: &dispatch_core::db::Db, publication: &str) {
-    for insert in [
-        "INSERT INTO stops(publication_id,day,itinerary_id,stop_id,flags) \
-         VALUES (?,'2026-09-25','itinerary-1','stop-1-1','[]')",
-        "INSERT INTO package_days(publication_id,itinerary_id,tracking_id) \
-         VALUES (?,'itinerary-1','TBA000000000001')",
-        "INSERT INTO staged_addresses(publication_id,address_id) VALUES (?,'address-1')",
-    ] {
-        storage.exec(insert, [publication]).unwrap();
-    }
-}
-
 #[tokio::test]
 async fn a_reprocess_rebuilds_every_row_from_the_stored_responses() {
     install();
@@ -354,11 +334,11 @@ async fn a_reprocess_rebuilds_every_row_from_the_stored_responses() {
     for table in ["tasks", "breaks", "unknown_stops", "driver_days"] {
         storage.exec(&format!("DELETE FROM {table}"), []).unwrap();
     }
-    // Unmarked and with its stops, as a day an earlier release stored with every row is.
+    // With its stops and every package, as a day an earlier release saved is.
     rows_of_a_release_before(&storage, &before.id);
     storage
         .exec(
-            "UPDATE route_publications SET stop_count=0,task_count=0,tasks_pruned=0",
+            "UPDATE route_publications SET stop_count=0,task_count=0,adapter_version=3",
             [],
         )
         .unwrap();
@@ -366,15 +346,12 @@ async fn a_reprocess_rebuilds_every_row_from_the_stored_responses() {
     assert_eq!(result.publications.len(), 1);
     assert_eq!(result.publications[0].stop_count, before.stop_count);
     assert_eq!(result.publications[0].task_count, before.task_count);
-    // Rebuilt as a day is staged: marked, a row for the one task left undelivered and the two
-    // removed, and the delivered and picked-up ones read from their responses, as its stops are.
-    let rebuilt = (
-        count(&db, &id, "SELECT tasks_pruned FROM route_publications"),
-        count(&db, &id, "SELECT count(*) FROM tasks WHERE active=1"),
-        count(&db, &id, "SELECT count(*) FROM tasks WHERE active=0"),
-    );
-    assert_eq!(rebuilt, (1, 1, 2));
-    for table in ["stops", "package_days", "staged_addresses"] {
+    // Rebuilt as a day is staged: a row for the one task left undelivered, and the others read from
+    // their responses, as its stops are.
+    assert_eq!(count(&db, &id, "SELECT count(*) FROM tasks"), 1);
+    // The rows a rebuild doesn't write again are the upkeep's to delete.
+    sweep(&db, &id);
+    for table in ["stops", "package_days"] {
         let rows = count(&db, &id, &format!("SELECT count(*) FROM {table}"));
         assert_eq!(rows, 0, "{table}");
     }
@@ -746,8 +723,8 @@ async fn a_package_moved_between_drivers_is_read_under_each() {
         .push(rescued);
     capture.itineraries[0].detail = Compressed::of_text(&first.to_string()).unwrap();
     publish(&state, &db, &id, "rescue", "2026-09-25", &capture).await;
-    // The task is under each itinerary: removed from the first's route, where it keeps a row,
-    // and delivered on the second's, whose response holds it.
+    // The task is under each itinerary: removed from the first's route, and delivered on the
+    // second's.
     let read =
         |itinerary: &str| (db.route_itinerary(&id, "2026-09-25", itinerary).unwrap()).unwrap();
     let (first, second) = (read("itinerary-1"), read("itinerary-2"));
@@ -756,14 +733,6 @@ async fn a_package_moved_between_drivers_is_read_under_each() {
         .map(|task| (task.task_state.as_deref(), task.active))
         .collect();
     assert_eq!(removed, [(Some("DELIVERED"), false)]);
-    assert_eq!(
-        count(
-            &db,
-            &id,
-            "SELECT count(*) FROM tasks WHERE task_id='task-13' AND itinerary_id='itinerary-1' AND active=0"
-        ),
-        1
-    );
     assert_eq!(
         db.routes_db(&id)
             .unwrap()
@@ -854,10 +823,7 @@ async fn a_later_read_of_a_day_replaces_an_earlier_one_in_either_order_and_keeps
     );
     // Rows under the replaced publication went with it; shared rows stayed.
     assert_eq!(count(&db, &id, "SELECT count(*) FROM itineraries"), 1);
-    assert_eq!(
-        count(&db, &id, "SELECT count(*) FROM tasks WHERE active=0"),
-        1
-    );
+    assert_eq!(count(&db, &id, "SELECT count(*) FROM tasks"), 0);
     assert_eq!(count(&db, &id, "SELECT count(*) FROM driver_days"), 1);
     assert_eq!(count(&db, &id, "SELECT count(*) FROM route_raw"), 3);
     assert_eq!(count(&db, &id, "SELECT count(*) FROM drivers"), 2);
@@ -1014,6 +980,27 @@ fn collection_requests_need_a_station_and_an_allowed_day() {
     assert_eq!(jobs.as_array().unwrap().len(), 3);
 }
 
+/// Gives `publication` rows as a release before wrote them, which this one only deletes: a stop, a
+/// staged address the days share, packages delivered, picked up and taken off a route, and more
+/// packages' itineraries than one step deletes.
+fn rows_of_a_release_before(storage: &Db, publication: &str) {
+    for insert in [
+        "INSERT INTO stops(publication_id,day,itinerary_id,stop_id,flags) \
+         VALUES (?,'2026-09-25','itinerary-2','stop-2-2','[]')",
+        "INSERT INTO staged_addresses(publication_id,address_id) VALUES (?,'address-1')",
+        "INSERT INTO tasks(publication_id,day,itinerary_id,stop_id,transporter_id,events,\
+         task_id,task_type,task_state,active) \
+         SELECT ?,'2026-09-25','itinerary-2','stop-2-2','driver-2','[]',* FROM (VALUES \
+         ('delivered','DROP_OFF','DELIVERED',1),('picked-up','PICK_UP','PICKED_UP',1),\
+         ('removed','DROP_OFF','UNDELIVERABLE',0))",
+        "WITH RECURSIVE package(n) AS (VALUES (0) UNION ALL SELECT n+1 FROM package WHERE n<2000) \
+         INSERT INTO package_days(publication_id,itinerary_id,tracking_id) \
+         SELECT ?,'itinerary-2',n FROM package",
+    ] {
+        storage.exec(insert, [publication]).unwrap();
+    }
+}
+
 #[tokio::test]
 async fn the_sweep_keeps_a_running_jobs_day_and_deletes_what_no_reader_sees() {
     install();
@@ -1081,6 +1068,52 @@ async fn the_sweep_keeps_a_running_jobs_day_and_deletes_what_no_reader_sees() {
             "{table}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_day_a_release_before_saved_is_trimmed_in_steps_to_the_rows_that_are_read() {
+    install();
+    let (_root, db, id) = ready();
+    let state = State::new(db.config.clone()).unwrap();
+    let storage = db.routes_db(&id).unwrap();
+    // The first day's work phones are still to be extracted.
+    let days = [("2026-09-24", 2), ("2026-09-25", 3)];
+    for (day, version) in days {
+        let capture = routes::fixture(&request(day, Mode::Final)).unwrap();
+        publish(&state, &db, &id, day, day, &capture).await;
+        let publication = db.route_day(&id, day).unwrap().unwrap().publication.id;
+        rows_of_a_release_before(&storage, &publication);
+        let set = "UPDATE route_publications SET adapter_version=? WHERE id=?";
+        storage
+            .exec(set, rusqlite::params![version, publication])
+            .unwrap();
+    }
+    let held = || {
+        days.map(|(day, _)| {
+            let rows = |table: &str| {
+                let of_day = format!(
+                    "SELECT count(*) FROM {table} t JOIN route_publications p \
+                     ON p.id=t.publication_id WHERE p.day=?"
+                );
+                storage.count(&of_day, [day]).unwrap()
+            };
+            ["package_days", "stops", "tasks"].map(rows)
+        })
+    };
+    assert_eq!(held(), [[2001, 1, 4]; 2]);
+    // Two steps for the packages' itineraries, one for each other table and one to mark the day.
+    assert_eq!(sweep(&db, &id), 5);
+    assert_eq!(held(), [[2001, 1, 4], [0, 0, 1]]);
+    assert_eq!(
+        storage
+            .all(
+                "SELECT p.adapter_version,t.task_id FROM route_publications p \
+                 JOIN tasks t ON t.publication_id=p.id WHERE p.day='2026-09-25'",
+                [],
+            )
+            .unwrap(),
+        [json!({"adapter_version":4,"task_id":"task-14"})]
+    );
 }
 
 #[tokio::test]
@@ -1254,6 +1287,52 @@ async fn a_days_responses_go_after_ninety_days_and_its_rows_stay() {
     assert_eq!(view(91), without);
 }
 
+#[tokio::test]
+async fn the_unread_rows_migration_counts_packages_taken_off_and_empties_the_addresses() {
+    install();
+    let (_root, db, id) = ready();
+    let state = State::new(db.config.clone()).unwrap();
+    let capture = routes::fixture(&request("2026-09-25", Mode::Final)).unwrap();
+    publish(&state, &db, &id, "first", "2026-09-25", &capture).await;
+    let storage = db.routes_db(&id).unwrap();
+    // One driver's day has the count; the other's only the rows, as a release without it saved them.
+    storage
+        .exec(
+            "UPDATE driver_days SET removed=NULL WHERE itinerary_id='itinerary-2'",
+            [],
+        )
+        .unwrap();
+    for task in ["task-21", "task-22"] {
+        storage
+            .exec(
+                "INSERT INTO tasks(publication_id,day,itinerary_id,stop_id,task_id,transporter_id,\
+                 events,active) SELECT id,day,'itinerary-2','',?,'driver-2','[]',0 \
+                 FROM route_publications",
+                [task],
+            )
+            .unwrap();
+    }
+    storage
+        .exec(
+            "INSERT INTO addresses(address_id,first_seen_day,last_seen_day) \
+             VALUES ('address-1','2026-09-25','2026-09-25')",
+            [],
+        )
+        .unwrap();
+    storage
+        .0
+        .execute_batch(include_str!(
+            "../../../migrations/routedata/0016_unread_rows.sql"
+        ))
+        .unwrap();
+    let counted = "SELECT removed FROM driver_days ORDER BY itinerary_id";
+    assert_eq!(
+        storage.all(counted, []).unwrap(),
+        [json!({"removed":1}), json!({"removed":2})]
+    );
+    assert_eq!(count(&db, &id, "SELECT count(*) FROM addresses"), 0);
+}
+
 #[test]
 fn the_task_key_migration_keeps_every_row_and_compacts_events() {
     let db = rusqlite::Connection::open_in_memory().unwrap();
@@ -1412,24 +1491,21 @@ async fn a_stored_day_goes_through_storage_at_full_size() {
                 .len()
         });
     }
-    let active = count(
+    let kept = count(
         &db,
         &id,
-        &format!("SELECT count(*) FROM tasks WHERE publication_id='{pid}' AND active=1"),
+        &format!("SELECT count(*) FROM tasks WHERE publication_id='{pid}'"),
     );
-    let inactive = count(
-        &db,
-        &id,
-        &format!("SELECT count(*) FROM tasks WHERE publication_id='{pid}' AND active=0"),
-    );
-    let summed = count(
-        &db,
-        &id,
-        &format!("SELECT sum(delivered) FROM driver_days WHERE publication_id='{pid}'"),
-    );
-    assert_eq!(active as usize, raw_kept);
-    assert_eq!(inactive as usize, raw_inactive);
-    assert_eq!(summed, raw_delivered);
+    let summed = |column: &str| {
+        count(
+            &db,
+            &id,
+            &format!("SELECT sum({column}) FROM driver_days WHERE publication_id='{pid}'"),
+        )
+    };
+    assert_eq!(kept as usize, raw_kept);
+    assert_eq!(summed("removed") as usize, raw_inactive);
+    assert_eq!(summed("delivered"), raw_delivered);
     // The same day stored again from its responses, as a job would store it.
     let jobs = db
         .enqueue_routes(
@@ -1482,15 +1558,12 @@ async fn a_stored_day_goes_through_storage_at_full_size() {
             break;
         }
     }
-    let new_active = count(
+    let kept_again = count(
         &db,
         &id,
-        &format!(
-            "SELECT count(*) FROM tasks WHERE publication_id='{}' AND active=1",
-            staged_publication
-        ),
+        &format!("SELECT count(*) FROM tasks WHERE publication_id='{staged_publication}'"),
     );
-    assert_eq!(new_active as usize, raw_kept);
+    assert_eq!(kept_again, kept);
     assert_eq!(
         count(&db, &id, "SELECT count(*) FROM route_publications"),
         1
@@ -1502,8 +1575,7 @@ async fn a_stored_day_goes_through_storage_at_full_size() {
         json!({
             "openedMs": opened_ms, "tasksAfterMigration": tasks_after_migration,
             "reprocessMs": reprocess_ms, "reprocessed": rebuilt.publications.len(),
-            "activeTasks": active, "rawKept": raw_kept, "inactiveTasks": inactive, "rawInactive": raw_inactive,
-            "driverDaysDelivered": summed, "rawDelivered": raw_delivered,
+            "tasks": kept, "delivered": raw_delivered, "removed": raw_inactive,
             "stageMs": stage_ms,
             "publishMs": publish_ms,
             "sweepSteps": sweeps.len(), "sweepMaxMs": sweeps.iter().max(), "sweepTotalMs": sweeps.iter().sum::<u128>(),
