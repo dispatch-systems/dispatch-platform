@@ -72,6 +72,10 @@ test('history isolates DSPs and providers and requires five comparable baselines
   jobs.push(job(7, { kind: 'cortex.meal_breaks.collect' }, { itineraries: 10, employees: null }));
   const groups = collectionHistory(jobs);
   assert.equal(groups.length, 3);
+  assert.deepEqual(
+    groups.map((g) => g.label),
+    ['One · Cortex · Meal breaks', 'One · Paycom · Timecards', 'Two · Paycom · Timecards'],
+  );
   const paycom = groups.find((g) => g.key === 'one:paycom.collect')!;
   assert.equal(paycom.runs.length, 6);
   assert.equal(paycom.medianMs, 10000);
@@ -113,10 +117,13 @@ test('speed comparisons account for workload and exclude resumed or retried runs
 });
 test('failed jobs do not advance freshness; missing metrics stay unknown and retries sum across attempts', () => {
   const success = job(1),
-    failed = job(2, { status: 'failed' }, { outcome: 'failed' });
-  const history = collectionHistory([success, failed])[0]!;
+    failed = job(2, { status: 'failed', error: 'invalid_credentials' }, { outcome: 'failed' }),
+    cancelled = job(3, { status: 'cancelled' }, { outcome: 'cancelled' });
+  const history = collectionHistory([success, failed, cancelled])[0]!;
   assert.equal(history.latest!.job.id, success.id);
-  assert.equal(history.warnings.length, 1);
+  assert.deepEqual(history.warnings, ['Last collection failed: Paycom refused the sign-in']);
+  assert.equal(history.outcome!.job.id, failed.id);
+  assert.deepEqual(collectionHistory([failed, job(4)])[0]!.warnings, []);
   assert.equal(runHistory(job(3, { metrics: [] })).collectionMs, null);
   assert.equal(runHistory(job(3, { metrics: [] })).peakBytes, null);
   const retried = job(4, { attempt: 2 });

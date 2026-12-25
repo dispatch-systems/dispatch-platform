@@ -262,6 +262,9 @@
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
+.diagnostics-sources small span {
+  white-space: nowrap;
+}
 .diagnostics-source-heading {
   display: flex;
   align-items: flex-end;

@@ -10,5 +10,6 @@ CREATE INDEX jobs_created ON jobs(created_at DESC);
 CREATE INDEX jobs_dsp ON jobs(dsp_id,created_at DESC);
 CREATE INDEX jobs_dsp_completed ON jobs(dsp_id,completed_at);
 CREATE INDEX jobs_kind ON jobs(dsp_id,kind,created_at DESC);
+CREATE INDEX jobs_outcomes ON jobs(dsp_id,kind,completed_at DESC) WHERE status IN ('succeeded','failed');
 CREATE INDEX live_reads_dsp ON live_reads(reader,dsp_id,at);
 CREATE UNIQUE INDEX one_active_provider ON jobs(dsp_id,substr(kind,1,instr(kind,'.')-1)) WHERE status IN ('running','waiting_verification');

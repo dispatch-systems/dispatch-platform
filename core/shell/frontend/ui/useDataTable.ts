@@ -82,7 +82,8 @@ interface DataTableOptions<T> {
   total?: number;
   /** Rows shown beneath an expanded row. They sort and page with their parent. */
   subRows?: (row: T) => T[] | undefined;
-  /** Ids of the rows that start expanded. Read once, when the table is first drawn. */
+  /** Ids of the rows that start expanded. Read once, when the table is first drawn, which opens on
+   * the page of the first of them. */
   expanded?: string[];
 }
 
@@ -112,9 +113,9 @@ const compare = (a: unknown, b: unknown) =>
   typeof a === 'number' && typeof b === 'number' ? a - b : text(a).localeCompare(text(b));
 const everything = Number.MAX_SAFE_INTEGER;
 
-function useLocalState(): TableStateStore {
+function useLocalState(firstPage: () => number): TableStateStore {
   const [sort, setSort] = useState<TableSort | null>(null);
-  const [page, setPage] = useState(0);
+  const [page, setPage] = useState(firstPage);
   return { sort, setSort, page, setPage };
 }
 
@@ -129,7 +130,10 @@ export function useDataTable<T extends RowData>({
   subRows,
   expanded: startExpanded,
 }: DataTableOptions<T>): DataTable<T> {
-  const local = useLocalState();
+  const local = useLocalState(() => {
+    const first = rows.findIndex((row, index) => startExpanded?.includes(rowId(row, index)));
+    return Math.max(0, Math.floor(first / pageSize));
+  });
   const state = given ?? local;
   const [expanded, setExpanded] = useState<ExpandedState>(() =>
     Object.fromEntries((startExpanded ?? []).map((id) => [id, true])),
