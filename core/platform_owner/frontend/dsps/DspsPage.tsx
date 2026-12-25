@@ -113,7 +113,7 @@ export function DspsPage() {
           Create new DSP
         </button>
       </Header>
-      <ErrorBox message={error} />
+      <ErrorBox message={error || troubles.error} />
       {!shown && (
         <div className="dsp-counts" role="group" aria-label="DSP summary">
           <button

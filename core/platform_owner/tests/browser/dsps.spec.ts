@@ -54,7 +54,10 @@ test('signing out from the prompt to confirm it’s you closes it for whoever si
   await expect(confirm).toHaveCount(0);
 });
 
-test('a DSP’s row says what’s broken there, on a phone too', async ({ page, dispatch }) => {
+test('a DSP’s row says what’s broken there, on a phone too, and the page when that can’t be read', async ({
+  page,
+  dispatch,
+}) => {
   dispatch.database('data/platform/accounts.sqlite', (db) =>
     db.exec(`
       INSERT INTO troubles(id,dsp_id,words,began_at)
@@ -77,6 +80,11 @@ test('a DSP’s row says what’s broken there, on a phone too', async ({ page, 
     await expect(northline.getByText('DVIC failed', { exact: true })).toBeVisible();
     await expect(row('Summit Delivery').getByText('DVIC failed')).toHaveCount(0);
   }
+  await page.route('**/api/platform/troubles', (route) =>
+    route.fulfill({ status: 503, json: { error: 'unavailable', message: 'Busy' } }),
+  );
+  await table.getByRole('button', { name: 'Refresh DSPs' }).click();
+  await expect(page.getByText('Busy')).toBeVisible();
 });
 
 test('the table shows a count’s DSPs, opens one across the page, another from beside its name, and Back returns to them all', async ({
