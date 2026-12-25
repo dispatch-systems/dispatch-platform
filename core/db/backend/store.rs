@@ -192,6 +192,11 @@ impl Store {
         ensure(identifier(dsp, "dsp_"), "invalid_dsp_id", 400)?;
         Ok(self.config.root.join("dsps").join(dsp))
     }
+    /// The file beside the DSP's folder that says a backup of it is being restored: there from
+    /// before anything of the DSP changes until all of it is back.
+    pub fn restoring(&self, dsp: &str) -> Result<PathBuf> {
+        Ok(self.dsp_folder(dsp)?.with_extension("restoring"))
+    }
     pub fn dsp(&self, id: &str) -> Result<DspLease<'_>> {
         let file = Path::new("dispatch.sqlite");
         self.verified_database(id, file, Kind::DSP, "dispatch", |db| {

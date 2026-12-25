@@ -106,7 +106,8 @@ updaters through the Rust host manager (`ops/host-manager/`); what both use is i
 `tooling/shared/`. See [tooling/ci/README.md](tooling/ci/README.md) for the pipeline and
 [ops/releasing.md](ops/releasing.md) for Dev-only backup and upgrade verification;
 [ops/rollback-storage.md](ops/rollback-storage.md) lists the storage kept only so a release can
-be rolled back.
+be rolled back, and [ops/restoring-a-backup.md](ops/restoring-a-backup.md) is how a server comes
+back from its backups.
 
 ## License
 

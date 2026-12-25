@@ -394,10 +394,12 @@ pub const FEATURE: Feature = Feature {
     // On from the start in every workspace, in place of Slack's answer that DSP Messaging is
     // unavailable.
     integrations: &[integrations::messages::INTEGRATION],
-    // Drop a deleted DSP's temporary receipts and cached group messages.
+    // Drop a deleted DSP's temporary receipts and cached group messages, and keep the pictures a
+    // restored DSP's backup doesn't know yet.
     deleting: Deleting {
         forget: Some(backend::automation::audited::forget),
         forgotten: Some(|_, dsp| backend::slack::delivery::forgotten(dsp)),
+        restored: Some(backend::copies::restored),
         ..Deleting::NONE
     },
     // What it offers every other feature and agent tool, through its contract.

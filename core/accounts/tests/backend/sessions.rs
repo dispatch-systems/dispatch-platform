@@ -1,4 +1,17 @@
 use super::{device_label, quota_ip};
+use crate::{
+    accounts::{SessionLifetime, SignIn},
+    foundation::config::Site,
+};
+
+/// Northline's member, signing in.
+fn member() -> SignIn {
+    SignIn {
+        email: "member@dispatch.test".into(),
+        password: "Dispatch-demo-2026!".into(),
+        ..Default::default()
+    }
+}
 
 #[test]
 fn user_agents_become_bounded_non_identifying_device_labels() {
@@ -43,15 +56,7 @@ async fn a_dsp_disabled_while_its_member_signs_in_gives_them_no_session() {
     drop(db);
     let state = crate::State::new(config).unwrap();
     let refused = state
-        .login(
-            crate::accounts::SignIn {
-                email: "member@dispatch.test".into(),
-                password: "Dispatch-demo-2026!".into(),
-                ..Default::default()
-            },
-            crate::accounts::SessionLifetime::Standard,
-            crate::foundation::config::Site::Dsp("nll".into()),
-        )
+        .login(member(), SessionLifetime::Standard, Site::Dsp("nll".into()))
         .await;
     assert_eq!(refused.err().unwrap().code, "dsp_disabled");
     let sessions = state
@@ -59,4 +64,36 @@ async fn a_dsp_disabled_while_its_member_signs_in_gives_them_no_session() {
         .await
         .unwrap();
     assert_eq!(sessions, 0);
+}
+
+#[tokio::test]
+async fn nobody_is_signed_in_at_the_address_of_a_dsp_that_isnt_active() {
+    crate::testing::install(&[], &[]);
+    let (_root, db) = crate::testing::seeded();
+    let north = db.dsp_at("nll").unwrap().unwrap().id;
+    let config = db.config.clone();
+    drop(db);
+    let state = crate::State::new(config).unwrap();
+    let site = Site::Dsp("nll".into());
+    let signed = state
+        .login(member(), SessionLifetime::Standard, site.clone())
+        .await
+        .unwrap();
+    // Disabled, or its setup or a restore of it not finished.
+    for (status, refusal) in [
+        ("active", None),
+        ("suspended", Some("sign_in_required")),
+        ("failed", Some("sign_in_required")),
+    ] {
+        let (north, site, session) = (north.clone(), site.clone(), signed.session.clone());
+        let refused = state
+            .write(crate::Changes::Everything, move |db| {
+                crate::testing::set_dsp_status(db, &north, status)?;
+                Ok(db.authenticate(&session, &site).err())
+            })
+            .await
+            .unwrap();
+        let refused = refused.map(|error| error.code);
+        assert_eq!(refused.as_deref(), refusal, "{status}");
+    }
 }

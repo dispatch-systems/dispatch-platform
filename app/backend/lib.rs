@@ -111,6 +111,10 @@ mod registry_checks;
 #[path = "../tests/backend/request_log.rs"]
 mod request_log;
 #[cfg(test)]
+#[cfg(feature = "default")]
+#[path = "../tests/backend/restore.rs"]
+mod restores;
+#[cfg(test)]
 #[path = "../tests/backend/retryable_codes.rs"]
 mod retryable_codes;
 #[cfg(test)]

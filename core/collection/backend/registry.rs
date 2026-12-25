@@ -182,6 +182,25 @@ impl Store {
         self.initialize_added_storages(id)?;
         self.reset_live(id)
     }
+    /// Makes anew each of the DSP's collectors' databases that isn't there, as a backup may leave
+    /// one out: a collector's own empty and not connected, one added beside them as
+    /// `open_collectors` makes one a DSP lacks.
+    pub(crate) fn remake_collectors(&self, id: &str) -> Result<()> {
+        let data = self.area(id, "data")?;
+        for provider in Provider::all() {
+            if !data.join(provider.relative_path()).try_exists()? {
+                self.create_collector(id, provider)?;
+            }
+            for storage in provider.added_storages() {
+                let file = data.join(storage.id).join(format!("{}.sqlite", storage.id));
+                if !file.try_exists()? {
+                    self.dsp(id)?
+                        .exec("DELETE FROM settings WHERE key=?", [storage.marker])?;
+                }
+            }
+        }
+        Ok(())
+    }
     /// A provider's added database, verified as that DSP's.
     pub fn added_storage(
         &self,

@@ -58,6 +58,13 @@ codes! {
     InvalidAuthenticatorCode => "invalid_authenticator_code",
     PasskeyFailed => "passkey_failed",
     InvalidRecoveryCode => "invalid_recovery_code",
+    ObjectStoreUnavailable => "object_store_unavailable",
+    InvalidBackup => "invalid_backup",
+    BackupIncomplete => "backup_incomplete",
+    BackupNotFound => "backup_not_found",
+    RestoreUnfinished => "restore_unfinished",
+    PrivateStoragePermissionsRequired => "private_storage_permissions_required",
+    StopServicesBeforeOperation => "stop_services_before_operation",
 }
 impl Code {
     /// A collector raises its own codes as these.

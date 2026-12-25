@@ -91,14 +91,14 @@ impl FromRow for PendingMail {
     }
 }
 
-/// Whether a waiting message of the outbox goes now: not while the DSP it names is disabled. It
-/// stays, unsent, and goes once the DSP is enabled; an invitation of one is discarded instead
-/// (`discard_stale`).
+/// Whether a waiting message of the outbox goes now: not while the DSP it names isn't active,
+/// disabled or not all restored. It stays, unsent, and goes once the DSP is active; an invitation
+/// of one is discarded instead (`discard_stale`).
 const SENDABLE: &str =
-    "(dsp_id IS NULL OR dsp_id NOT IN (SELECT id FROM dsps WHERE status='suspended'))";
+    "(dsp_id IS NULL OR dsp_id NOT IN (SELECT id FROM dsps WHERE status<>'active'))";
 
 /// The mail to send now, resets first, `most` at most, once what no longer stands is
-/// discarded: none held for a disabled DSP (`SENDABLE`).
+/// discarded: none held for a DSP that isn't active (`SENDABLE`).
 pub fn due(db: &Store, most: usize) -> Result<Vec<PendingMail>> {
     discard_stale(db)?;
     db.platform.query_as(

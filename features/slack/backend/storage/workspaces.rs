@@ -65,6 +65,29 @@ pub fn forget_dsp(db: &Store, dsp: &str) -> Result<()> {
     Ok(())
 }
 
+/// Makes each workspace a restored DSP has its own again. One that another DSP added since stays
+/// that DSP's, so this one forgets it. One it added itself since the backup stays its own: it can
+/// be connected again, and the folder the restored one took the place of can still be put back.
+pub fn restored(db: &Store, dsp: &str) -> Result<()> {
+    for workspace in db.slack_workspaces(dsp)? {
+        if !claimed(&db.platform, dsp, &workspace.team, &workspace.connected_at)? {
+            db.remove_slack_workspace(dsp, &workspace.team)?;
+        }
+    }
+    Ok(())
+}
+
+/// Makes the workspace `team` the DSP's, unless another DSP has it: whether it's the DSP's now.
+fn claimed(platform: &Db, dsp: &str, team: &str, connected_at: &str) -> Result<bool> {
+    let claimed = platform.exec(
+        "INSERT INTO slack_teams (team_id,dsp_id,connected_at) VALUES (?1,?2,?3) \
+         ON CONFLICT(team_id) DO UPDATE SET connected_at=excluded.connected_at \
+         WHERE slack_teams.dsp_id=excluded.dsp_id",
+        params![team, dsp, connected_at],
+    )?;
+    Ok(claimed > 0)
+}
+
 /// The tables Slack declares in each DSP's database, which removing a workspace clears of it.
 fn workspace_tables() -> impl Iterator<Item = &'static str> {
     crate::FEATURE
@@ -130,13 +153,13 @@ impl WorkspaceStore for Store {
         ensure(team_id(&workspace.team), "slack_install_failed", 502)?;
         // The workspace becomes the DSP's first, so no two DSPs ever both hold it.
         let held = self.slack_team_dsp(&workspace.team)?.is_some();
-        let claimed = self.platform.exec(
-            "INSERT INTO slack_teams (team_id,dsp_id,connected_at) VALUES (?1,?2,?3) \
-             ON CONFLICT(team_id) DO UPDATE SET connected_at=excluded.connected_at \
-             WHERE slack_teams.dsp_id=excluded.dsp_id",
-            params![workspace.team, dsp, workspace.connected_at],
+        let claimed = claimed(
+            &self.platform,
+            dsp,
+            &workspace.team,
+            &workspace.connected_at,
         )?;
-        ensure(claimed > 0, "slack_workspace_taken", 409)?;
+        ensure(claimed, "slack_workspace_taken", 409)?;
         let kept = self
             .save_slack_tokens(dsp, &workspace.team, tokens)
             .and_then(|()| {

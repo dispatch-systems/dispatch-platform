@@ -250,7 +250,12 @@ pub fn seal_json(
 
 /// The JSON sealed in `from` for `binding`.
 pub fn open_json(key: &[u8; 32], binding: &str, from: &Path) -> Result<serde_json::Value> {
-    let opener = Opener::new(BufReader::new(File::open(from)?), key, binding)?;
+    read_json(key, binding, BufReader::new(File::open(from)?))
+}
+
+/// The JSON sealed for `binding` in what `from` reads.
+pub fn read_json(key: &[u8; 32], binding: &str, from: impl Read) -> Result<serde_json::Value> {
+    let opener = Opener::new(from, key, binding)?;
     let mut plain = Vec::new();
     GzDecoder::new(opener)
         .read_to_end(&mut plain)

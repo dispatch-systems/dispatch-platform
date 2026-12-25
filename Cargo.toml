@@ -26,7 +26,7 @@ base64 = "0.23"
 # Dates, times and timezones, with the timezone rules built in (`tzdb-bundle-always`) and the
 # machine's own never read: every build keeps the same rules, and a newer edition arrives as
 # an update to `jiff-tzdb`.
-jiff = { version = "1", default-features = false, features = ["std", "tz-fat", "tzdb-bundle-always", "perf-inline"] }
+jiff = { version = "1", default-features = false, features = ["std", "tz-fat", "tz-system", "tzdb-bundle-always", "perf-inline"] }
 # The rules jiff builds in, named for their edition, as `2026f`.
 jiff-tzdb = "1"
 flate2 = "1"

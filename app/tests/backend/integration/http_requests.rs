@@ -6,7 +6,7 @@
 use crate::support::{Answer, Call, SCRIPT, Server, Who};
 use dispatch_core::{
     Changes,
-    db::{self, s},
+    db::{self, Store, s},
     foundation::crypto,
     manifest::people,
     server::live::Topic,
@@ -703,6 +703,34 @@ async fn every_access_kind_refuses_and_admits_the_right_callers() {
         .await;
     let call = Call::post("/api/auth/password", json!({}));
     server.expect(call, 400, "invalid_input").await;
+}
+
+#[tokio::test]
+async fn a_setup_is_tried_again_but_never_in_place_of_an_unfinished_restore() {
+    let server = Server::start().await;
+    let owner = server.member("owner@dispatch.test").await;
+    let dsp = server.dsp("Summit Delivery").await;
+    let path = format!("/api/platform/dsps/{dsp}/retry");
+    let retry = || Call::post(&path, json!({})).who(&owner);
+    let stands = async |status: &'static str| {
+        let of = dsp.clone();
+        let sql = "UPDATE dsps SET status=? WHERE id=?";
+        let set = move |db: &Store| db.platform.exec(sql, [status, &of]);
+        server.state.write(Changes::Everything, set).await.unwrap();
+    };
+    // Its setup failed, or the server stopped before it ended.
+    for status in ["failed", "provisioning"] {
+        stands(status).await;
+        let answer = server.send(retry()).await;
+        let now = (answer.status, s(&answer.body, "status"));
+        assert_eq!(now, (200, "active"), "{status}");
+    }
+    stands("failed").await;
+    let of = dsp.clone();
+    let restoring = move |db: &Store| db::private_file(&db.restoring(&of)?, true);
+    let noted = server.state.write(Changes::Nothing, restoring);
+    noted.await.unwrap();
+    server.expect(retry(), 409, "restore_unfinished").await;
 }
 
 #[cfg(all(feature = "timecard", feature = "settings"))]

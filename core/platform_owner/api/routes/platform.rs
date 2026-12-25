@@ -137,9 +137,12 @@ fn retry_dsp(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
     let id = input.param("id");
     let retried = db.provision(id);
     // A retry refused before it began isn't one; one that failed again is, with its error.
-    let refused = retried
-        .as_ref()
-        .is_err_and(|error| error.is_any(&[Code::DspNotFound, Code::DspAlreadyInitialized]));
+    let refusals = [
+        Code::DspNotFound,
+        Code::DspAlreadyInitialized,
+        Code::RestoreUnfinished,
+    ];
+    let refused = retried.as_ref().is_err_and(|error| error.is_any(&refusals));
     if !refused {
         let failed = retried.as_ref().err().map(|error| error.code.clone());
         db.audit_with(

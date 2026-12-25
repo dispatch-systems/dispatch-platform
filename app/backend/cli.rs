@@ -1,7 +1,11 @@
 use dispatch_core::{
-    Changes, Error, Result, State,
+    Changes, Code, Error, Result, State,
     accounts::browser::{self, Access},
-    backups, cancelled,
+    backups::{
+        self, Vault,
+        restore::{self, Refusal},
+    },
+    cancelled,
     collection::{browser::browseros, jobs, readers},
     ensure,
     foundation::{config::Config, observability},
@@ -24,7 +28,7 @@ pub async fn run() -> Result<()> {
     match command {
         // Needs nothing but its arguments.
         "browseros-worker" => browser_worker(&args).await,
-        "restore" => restore(&args),
+        "restore" => restore_copy(&args),
 
         // Needs the configuration, and leaves alone the lock a running server holds.
         "observation-session" => mint_session(&Config::load()?, &args, Access::Read),
@@ -54,6 +58,8 @@ pub async fn run() -> Result<()> {
             let (config, _lock) = locked()?;
             operations::seed(&startup::prepare_storage(config)?)
         }
+        // The backups' bucket: what it holds, and putting one back.
+        "backups" => stored(&args).await,
         "backup" => {
             let (config, _lock) = locked()?;
             backup(&config, &args)
@@ -62,7 +68,7 @@ pub async fn run() -> Result<()> {
         _ => {
             let _locked = locked()?;
             Err(Error::new(
-                "usage_serve_bootstrap_seed_status_backup_restore",
+                "usage_serve_bootstrap_seed_status_backup_restore_backups",
                 400,
             ))
         }
@@ -89,7 +95,7 @@ async fn browser_worker(args: &[String]) -> Result<()> {
     browseros::worker_main(&args[1]).await
 }
 
-fn restore(args: &[String]) -> Result<()> {
+fn restore_copy(args: &[String]) -> Result<()> {
     ensure(args.len() == 3, "usage_restore_backup_empty_target", 400)?;
     println!(
         "{}",
@@ -151,6 +157,36 @@ fn bootstrap(config: Config, args: &[String]) -> Result<()> {
 fn backup(config: &Config, args: &[String]) -> Result<()> {
     ensure(args.len() == 2, "usage_backup_destination", 400)?;
     println!("{}", operations::backup(config, Path::new(&args[1]))?);
+    Ok(())
+}
+
+/// `backups list`, and `backups restore <id>` with the server stopped: an operator reads them, so
+/// each says what it did, or what's wrong and what to do, in plain lines.
+async fn stored(args: &[String]) -> Result<()> {
+    let args: Vec<&str> = args[1..].iter().map(String::as_str).collect();
+    let config = Config::load()?;
+    let done = match (args.as_slice(), &config.backups) {
+        (["list"] | ["restore", _], None) => Err(Refusal(format!(
+            "Set {} and its other four BACKUPS_ settings first: the bucket, its token and the key.",
+            config.setting_variable("BACKUPS_KEY")
+        ))),
+        (["list"], Some(store)) => restore::list(&Vault::new(store)?).await,
+        (["restore", id], Some(store)) => match Lock::acquire(&config.root) {
+            Ok(_lock) => restore::restore(&config, &Vault::new(store)?, id).await,
+            Err(error) if error.is(Code::StopServicesBeforeOperation) => Err(Refusal(
+                "Stop the server first, then run this again.".into(),
+            )),
+            Err(error) => Err(error.into()),
+        },
+        _ => Err(Refusal(
+            "Use `dispatch-backend backups list` or `dispatch-backend backups restore <id>`."
+                .into(),
+        )),
+    };
+    if let Err(refusal) = done {
+        eprintln!("{refusal}");
+        std::process::exit(1);
+    }
     Ok(())
 }
 

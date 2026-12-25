@@ -27,7 +27,6 @@ use dispatch_core::{
     testing::{self, objects::Fake},
 };
 use reqwest::Method;
-use std::time::SystemTime;
 
 #[test]
 fn bytes_gone_once_upkeep_listed_them_went_already() {
@@ -513,6 +512,22 @@ async fn what_no_file_keeps_goes_from_the_object_store_once_a_day_and_only_the_d
     fake.put(&format!("dsps/{dsp}/phones/{dock}"), b"dock");
     assert!(BYTES.release(&state, &dsp).await.is_empty());
     assert_eq!(fake.keys().len(), 2);
+}
+
+#[tokio::test]
+async fn a_restored_dsp_keeps_the_pictures_its_backup_doesnt_know() {
+    let fake = Fake::start().await;
+    let (_root, state, dsp, ..) = added(Some(only(&fake)), b"door");
+    // One received after the backup was taken: the object store has it, and no file keeps it.
+    let since = format!("dsps/{dsp}/phones/{}", crypto::sha(b"dock"));
+    fake.put(&since, b"dock");
+    let (at, restored) = (dsp.clone(), crate::FEATURE.deleting.restored.unwrap());
+    state
+        .write(Changes::Nothing, move |db| restored(db, &at))
+        .await
+        .unwrap();
+    assert!(BYTES.release(&state, &dsp).await.is_empty());
+    assert_eq!(fake.keys(), [since]);
 }
 
 #[test]

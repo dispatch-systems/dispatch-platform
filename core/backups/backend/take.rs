@@ -1,10 +1,16 @@
-//! Taking one backup of a DSP: each file it holds copied aside, a database as SQLite copies one
-//! while it's in use, then sealed; sent unless a file holding the same is kept already, and read
-//! back once sent to check it opens as it was; then the pictures the DSP keeps in the object
-//! store, the same way; then the backup's description, which names each file, what it belongs
-//! to and what it's kept as, with the DSP as the platform knows it and the release that took it,
-//! which is all a restore needs beside the bucket and the key.
-use super::{FILES, MANIFESTS, Vault, blocking, contents, seal};
+//! Taking one backup, of a DSP or of Dispatch's own data: each file it holds copied aside, a
+//! database as SQLite copies one while it's in use, then sealed; sent unless a file holding the
+//! same is kept already, and read back once sent to check it opens as it was; then the pictures the
+//! DSP keeps in the object store, the same way; then the backup's description, which names each
+//! file, what it belongs to and what it's kept as, with the DSP as the platform knows it and the
+//! release that took it, which is all a restore needs beside the bucket and the key; then its entry
+//! in the listing of them all (`listing`).
+use super::{
+    FILES, MANIFESTS, PLATFORM, Vault, blocking,
+    contents::{self, Source},
+    listing::{self, Listed},
+    seal,
+};
 use crate::{
     Changes, Error, Result, State,
     db::{
@@ -28,7 +34,7 @@ use std::{
 /// The description a backup's files are kept under, as it's written.
 pub const FORMAT: i64 = 1;
 
-/// A backup to take: of which DSP, and what it leaves out.
+/// A backup to take: of which DSP, or Dispatch's own data (`PLATFORM`), and what it leaves out.
 pub struct Asked {
     pub id: String,
     pub dsp: String,
@@ -51,26 +57,34 @@ pub fn staging(state: &State) -> PathBuf {
 /// Takes the backup `asked` for, noting each file it sends as it's sent, so a backup that stops
 /// part way, by failing or by the server stopping, lets go of them when it expires.
 pub async fn take(state: &Arc<State>, vault: &Vault, asked: &Asked) -> Result<Taken> {
-    let dsp = asked.dsp.clone();
-    let (folder, row, features, sizes) = state
+    let source = Source::of(&state.config, &asked.dsp)?;
+    let (dsp, id) = (asked.dsp.clone(), asked.id.clone());
+    let (row, features, availability, sizes, kept) = state
         .write(Changes::Nothing, move |db| {
-            let row = db
-                .platform
-                .one("SELECT * FROM dsps WHERE id=?", [&dsp])?
-                .ok_or_else(|| Error::new("dsp_not_found", 404))?;
+            let row = if dsp == PLATFORM {
+                json!({"id": PLATFORM, "name": "Dispatch", "environment": db.config.environment})
+            } else {
+                db.platform
+                    .one("SELECT * FROM dsps WHERE id=?", [&dsp])?
+                    .ok_or_else(|| Error::new("dsp_not_found", 404))?
+            };
             let features = db.platform.all(
                 "SELECT * FROM dsp_features WHERE dsp_id=? ORDER BY feature",
                 [&dsp],
             )?;
             Ok((
-                db.dsp_folder(&dsp)?,
                 row,
                 features,
+                db.platform
+                    .all("SELECT * FROM feature_availability ORDER BY feature", [])?,
                 super::history::sizes(&db.platform, &dsp)?,
+                super::history::kept(&db.platform, &id)?,
             ))
         })
         .await?;
-    let held: Vec<String> = contents::items(&folder)
+    let name = row["name"].as_str().unwrap_or_default().to_owned();
+    let held: Vec<String> = source
+        .items()
         .into_iter()
         .map(|item| item.id)
         .filter(|id| !asked.skipped.contains(id))
@@ -78,59 +92,74 @@ pub async fn take(state: &Arc<State>, vault: &Vault, asked: &Asked) -> Result<Ta
     let here = db::private_dir(&staging(state).join(&asked.id))?;
     let taken = async {
         let holds = Holds {
-            folder: &folder,
+            source: &source,
             items: &held,
-            sizes: &sizes,
+            sizes,
         };
-        let files = send(state, vault, asked, &holds, &here).await?;
+        let files = send(state, vault, asked, holds, &here).await?;
+        let taken_at = now();
         let manifest = json!({
             "format": FORMAT,
             "backup": asked.id,
             "dsp": row,
             "features": features,
+            // What each feature was by default, by which a DSP without a row of its own for one
+            // had it.
+            "availability": availability,
             "release": state.config.release,
+            "version": state.config.source.version,
             "generation": asked.generation,
-            // What the DSP's people's authenticator apps are sealed with, which a platform
-            // started over doesn't have.
+            // What its people's authenticator apps are sealed with, which a platform started over
+            // doesn't have.
             "platformKey": B64.encode(&state.key),
-            "takenAt": at(now()),
+            "takenAt": at(taken_at),
             "holds": held,
             "files": files,
         });
         describe(vault, &asked.dsp, &asked.id, &manifest, &here).await?;
-        Ok::<_, Error>(files)
+        let size = files
+            .iter()
+            .map(|file| file["size"].as_i64().unwrap_or(0))
+            .sum();
+        // Listed once all of it is there, so what's listed is whole.
+        let listed = Listed {
+            backup: asked.id.clone(),
+            dsp: asked.dsp.clone(),
+            name,
+            taken_at,
+            size,
+            holds: held.clone(),
+            kept,
+        };
+        listing::add(vault, &listed, &here).await?;
+        Ok::<_, Error>(Taken { files, size })
     }
     .await;
     let _ = fs::remove_dir_all(&here);
-    let files: Vec<Value> = taken?;
-    let size = files
-        .iter()
-        .map(|file| file["size"].as_i64().unwrap_or(0))
-        .sum();
-    Ok(Taken { files, size })
+    taken
 }
 
-/// What a backup holds: the DSP's folder, the items of it it holds, and how many bytes each file
+/// What a backup holds: what it's of, the items of it it holds, and how many bytes each file
 /// its earlier backups hold holds, by what it's kept as.
 struct Holds<'a> {
-    folder: &'a Path,
+    source: &'a Source,
     items: &'a [String],
-    sizes: &'a HashMap<String, i64>,
+    sizes: HashMap<String, i64>,
 }
 
-/// A file copied aside, still to be sealed and sent: where it is in the DSP's folder, and what it
-/// belongs to.
+/// A file copied aside, still to be sealed and sent: where it is in its source's folder, and what
+/// it belongs to.
 struct Copied {
     path: PathBuf,
     item: String,
     plain: PathBuf,
 }
 
-/// Copies the DSP's files aside: its databases, each as it is at one moment, with the files beside
-/// them found both before and after those are copied, so a file a database names is there whether
-/// it was added or let go of as they were.
-async fn copied(folder: &Path, held: &[String], here: &Path) -> Result<Vec<Copied>> {
-    let (folder, held, here) = (folder.to_owned(), held.to_vec(), here.to_owned());
+/// Copies the source's files aside: its databases, each as it is at one moment, with the files
+/// beside them found both before and after those are copied, so a file a database names is there
+/// whether it was added or let go of as they were.
+async fn copied(source: &Source, held: &[String], here: &Path) -> Result<Vec<Copied>> {
+    let (source, held, here) = (source.clone(), held.to_vec(), here.to_owned());
     blocking(move || {
         let mut copied: Vec<Copied> = Vec::new();
         let mut made = 0;
@@ -138,7 +167,7 @@ async fn copied(folder: &Path, held: &[String], here: &Path) -> Result<Vec<Copie
             for file in found {
                 let plain = here.join(format!("{made}"));
                 made += 1;
-                let from = folder.join(&file.path);
+                let from = source.folder().join(&file.path);
                 if file.database {
                     copy_database(&from, &plain)?;
                 } else {
@@ -163,27 +192,24 @@ async fn copied(folder: &Path, held: &[String], here: &Path) -> Result<Vec<Copie
             }
             Ok(())
         };
-        let beside = |folder: &Path| -> Result<Vec<contents::Found>> {
-            Ok(contents::files(folder, &held)?
+        let found = |databases: bool| -> Result<Vec<contents::Found>> {
+            Ok(source
+                .files(&held)?
                 .into_iter()
-                .filter(|file| !file.database)
+                .filter(|file| file.database == databases)
                 .collect())
         };
-        copy_each(beside(&folder)?)?;
-        let databases: Vec<_> = contents::files(&folder, &held)?
-            .into_iter()
-            .filter(|file| file.database)
-            .collect();
-        // Every backup holds the DSP's own database: one that can't is no backup.
+        copy_each(found(false)?)?;
+        copy_each(found(true)?)?;
+        copy_each(found(false)?)?;
         ensure(
-            databases
+            source
+                .always()
                 .iter()
-                .any(|file| file.path == Path::new(contents::DSP_DATABASE)),
+                .all(|path| copied.iter().any(|file| file.path == Path::new(path))),
             "backup_incomplete",
             500,
         )?;
-        copy_each(databases)?;
-        copy_each(beside(&folder)?)?;
         Ok(copied)
     })
     .await
@@ -195,7 +221,8 @@ struct Sending<'a> {
     vault: &'a Vault,
     asked: &'a Asked,
     here: &'a Path,
-    sizes: &'a HashMap<String, i64>,
+    /// How many bytes each file the bucket keeps holds, where that's known.
+    sizes: HashMap<String, i64>,
     /// The files the bucket keeps already, by what they're kept as.
     kept: HashSet<String>,
     files: Vec<Value>,
@@ -255,8 +282,10 @@ impl Sending<'_> {
                 continue;
             }
             let object = self.vault.file(&self.asked.generation, &sha256);
-            let size = if self.kept.contains(&object) {
-                self.sizes.get(&object).copied().unwrap_or(0) as u64
+            // One kept by a backup that never ended is of no size known: it's sent again.
+            let known = self.sizes.get(&object).copied();
+            let size = if let Some(size) = known.filter(|_| self.kept.contains(&object)) {
+                size as u64
             } else {
                 let plain = self.here.join("picture");
                 let sealed = self.here.join("picture.sealed");
@@ -281,6 +310,7 @@ impl Sending<'_> {
                 sent(self.vault, &dsp, &object, &sealed, &sha256, self.here).await?;
                 fs::remove_file(&sealed)?;
                 self.kept.insert(object.clone());
+                self.sizes.insert(object.clone(), size as i64);
                 size
             };
             self.files.push(json!({
@@ -299,7 +329,7 @@ async fn send(
     state: &Arc<State>,
     vault: &Vault,
     asked: &Asked,
-    holds: &Holds<'_>,
+    holds: Holds<'_>,
     here: &Path,
 ) -> Result<Vec<Value>> {
     let kept = vault
@@ -318,7 +348,7 @@ async fn send(
         files: Vec::new(),
         pictures: HashSet::new(),
     };
-    // The pictures it keeps elsewhere, both before and after its databases are copied, as the
+    // The pictures a DSP keeps elsewhere, both before and after its databases are copied, as the
     // files beside them are.
     let pictures = state
         .objects
@@ -327,7 +357,7 @@ async fn send(
     if let Some(pictures) = pictures {
         sending.pictures(pictures, true).await?;
     }
-    for file in copied(holds.folder, holds.items, here).await? {
+    for file in copied(holds.source, holds.items, here).await? {
         sending.file(file).await?;
     }
     if let Some(pictures) = pictures {
@@ -397,8 +427,52 @@ async fn describe(vault: &Vault, dsp: &str, id: &str, manifest: &Value, here: &P
     crate::ensure(&read == manifest, "backup_not_kept", 502)
 }
 
+/// The description of the DSP's backup `id`, opened: this backup's, in the format this release
+/// reads.
+pub async fn description(vault: &Vault, dsp: &str, id: &str) -> Result<Value> {
+    let object = vault.manifest(id);
+    let manifest = opened(
+        vault,
+        dsp,
+        MANIFESTS,
+        &object,
+        &Vault::described(dsp, id),
+        "backup_incomplete",
+    )
+    .await?;
+    ensure(
+        manifest["format"] == FORMAT && manifest["backup"] == id && manifest["dsp"]["id"] == dsp,
+        "invalid_backup",
+        502,
+    )?;
+    Ok(manifest)
+}
+
+/// The JSON the bucket's `object`, kept as `kind`, holds sealed for `binding`: `missing` when the
+/// bucket hasn't it.
+pub async fn opened(
+    vault: &Vault,
+    dsp: &str,
+    kind: &str,
+    object: &str,
+    binding: &str,
+    missing: &'static str,
+) -> Result<Value> {
+    let mut fetched = vault
+        .objects
+        .get(dsp, kind, object)
+        .await?
+        .ok_or_else(|| Error::new(missing, 502))?;
+    let mut sealed = Vec::new();
+    while let Some(chunk) = fetched.chunks.next().await {
+        sealed.extend(chunk.map_err(|_| Error::new("object_store_unavailable", 503))?);
+    }
+    let (key, binding) = (vault.key, binding.to_owned());
+    blocking(move || seal::read_json(&key, &binding, sealed.as_slice())).await
+}
+
 /// Writes the bucket's `object`, kept as `kind`, to `to`: `missing` when the bucket hasn't it.
-pub async fn fetch(
+pub(super) async fn fetch(
     vault: &Vault,
     dsp: &str,
     kind: &str,

@@ -249,11 +249,18 @@ impl Store {
         self.audit(Some(actor), Some(id), "dsp.created", "")?;
         self.find_dsp(id)
     }
+    /// Sets up the DSP `id`, new or as a setup that failed or was cut short left it. One whose
+    /// restore was cut short is refused (`restore_unfinished`): that's run again instead.
     pub fn provision(&self, id: &str) -> Result<()> {
         let dsp = self.find_dsp(id)?;
         ensure(
             [DspStatus::Provisioning, DspStatus::Failed].contains(&dsp.status),
             Code::DspAlreadyInitialized.as_str(),
+            409,
+        )?;
+        ensure(
+            !self.restoring(id)?.try_exists()?,
+            Code::RestoreUnfinished.as_str(),
             409,
         )?;
         let result = (|| {

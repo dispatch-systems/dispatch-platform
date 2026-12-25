@@ -1,5 +1,5 @@
 //! The platform's mail log: what an email was for, and what became of its invitation; and mail
-//! for a disabled DSP waiting until it's enabled.
+//! for a DSP that isn't active waiting until it is.
 use common::{audits, seeded};
 use dispatch_core::testing as common;
 use dispatch_core::{db::now, server::mail};
@@ -97,7 +97,7 @@ fn the_log_follows_an_invitation_and_failed_mail_can_be_retried_or_discarded() {
 }
 
 #[test]
-fn a_disabled_dsps_mail_waits_unsent_until_it_is_enabled() {
+fn a_dsps_mail_waits_unsent_while_it_isnt_active() {
     common::install(&[], &[]);
     let (_root, db) = seeded();
     let (north,): (String,) = db
@@ -128,11 +128,13 @@ fn a_disabled_dsps_mail_waits_unsent_until_it_is_enabled() {
     };
     let status = |status: &str| common::set_dsp_status(&db, &north, status).unwrap();
     assert_eq!(due(), ["mail_member"]);
-    // Disabled, it's kept and doesn't go, even picked to before.
-    status("suspended");
-    assert!(due().is_empty());
-    assert!(!mail::sendable(&db, "mail_member").unwrap());
-    // Enabled again, it goes.
+    // Disabled, or not all restored, it's kept and doesn't go, even picked to before.
+    for held in ["suspended", "failed"] {
+        status(held);
+        assert!(due().is_empty(), "{held}");
+        assert!(!mail::sendable(&db, "mail_member").unwrap(), "{held}");
+    }
+    // Active again, it goes.
     status("active");
     assert_eq!(due(), ["mail_member"]);
     assert!(mail::sendable(&db, "mail_member").unwrap());

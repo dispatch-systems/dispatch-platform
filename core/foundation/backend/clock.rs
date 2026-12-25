@@ -26,6 +26,10 @@ pub fn zone(name: &str) -> Result<TimeZone> {
         .filter(|zone| zone.iana_name() == Some(name))
         .ok_or_else(|| Error::new("invalid_timezone", 400))
 }
+/// The timezone this server's own clock is in, as its system says: UTC where it says none.
+pub fn server() -> TimeZone {
+    TimeZone::system()
+}
 /// A date written `YYYY-MM-DD`, of a year from 1 to 9000: refused otherwise, as `invalid_date`.
 /// The calendar ends with 9999, and counting past its end panics, so no date is taken so near
 /// either end that the days, weeks or periods a request counts on from it could leave it.

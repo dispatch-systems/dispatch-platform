@@ -116,6 +116,7 @@ pub const FEATURE: Feature = Feature {
     // A deleted DSP's people's codes are listed no more.
     deleting: Deleting {
         forget: Some(backend::codes::forget_dsp),
+        restored: Some(backend::codes::restored),
         ..Deleting::NONE
     },
     ..feature("driver_match")
