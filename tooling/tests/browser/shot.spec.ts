@@ -131,3 +131,42 @@ test('a shot of pages saves each one Next turns to, beside the first, until Next
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a shot of a page or a widget that is not there says so, and names the pages there are', async () => {
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dispatch-shot-test-'));
+  try {
+    const storage = path.join(dir, 'storage.json');
+    fs.writeFileSync(storage, JSON.stringify({ cookies: [], origins: [] }));
+    const said = async (body: string, ...flags: string[]) => {
+      const page = path.join(dir, 'page.html');
+      fs.writeFileSync(page, body);
+      const { stdout } = await run(
+        process.execPath,
+        [
+          'node_modules/tsx/dist/cli.mjs',
+          'tooling/dev/shot.ts',
+          ...['--url', pathToFileURL(page).href, '--storage', storage, '--host', '127.0.0.1'],
+          ...['--size', '1920x1080', '--theme', 'light', '--out', path.join(dir, 'page.png')],
+          ...flags,
+        ],
+        { cwd: root },
+      );
+      return stdout.trim().split('\n')[0];
+    };
+    // The sidebar as a DSP has it, a badge beside a name, and as the platform owner does.
+    const sidebar = `<nav class="app-pages"><a href="#dsp/dsp_2/paycom"><span>Timecard</span><b>3</b></a>
+      <a href="#audit"><span>Audit log</span></a></nav>`;
+    const pages =
+      "There is no such page to open: the sidebar's are paycom (Timecard), audit (Audit log).";
+    for (const words of ['Page not found.', 'This page is not available for your role.'])
+      assert.equal(await said(`${sidebar}<div role="alert">${words}</div>`), pages);
+    assert.equal(await said(`${sidebar}<div role="alert">Paycom failed.</div>`), '');
+    assert.equal(
+      await said('<h1>Home</h1>', '--pages'),
+      'Home has no such widget: it shows Home as it is.',
+    );
+    assert.equal(await said('<h1>Late DAs</h1>', '--pages'), path.join(dir, 'page.png'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

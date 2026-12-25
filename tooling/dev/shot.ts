@@ -102,6 +102,24 @@ try {
   };
   await page.goto(values.url!);
   await ready();
+  // An address of no page shows the app's words for that, and of no widget, Home as it is.
+  const missing = page.getByRole('alert').filter({
+    hasText: /^(Page not found|This page is not available for your role)\.$/,
+  });
+  if (await missing.count()) {
+    const pages = await page.locator('.app-pages a').evaluateAll((links) =>
+      links.map((link) => {
+        const id = link.getAttribute('href')!.replace(/^#(dsp\/[^/]+\/)?/, '');
+        return `${id} (${link.querySelector('span')!.textContent})`;
+      }),
+    );
+    console.log(`There is no such page to open: the sidebar's are ${pages.join(', ')}.`);
+  }
+  if (
+    values.pages &&
+    (await page.getByRole('heading', { level: 1, name: 'Home', exact: true }).count())
+  )
+    console.log('Home has no such widget: it shows Home as it is.');
   if (values.tab) {
     const tab = page.locator(`[role="tab"][data-tab=${JSON.stringify(values.tab)}]`);
     if (await tab.count()) {
