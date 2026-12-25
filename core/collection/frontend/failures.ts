@@ -21,11 +21,14 @@ const failures: Record<string, (provider: string) => string> = {
   browser_lost: () => 'The collection browser stopped responding',
   browser_closed: () => 'The collection browser stopped responding',
   browser_command_timeout: () => 'The collection browser stopped responding',
+  // An answer that wasn't the server's own, as `api` words it.
+  request_failed: () => 'The request could not be completed.',
+  invalid_api_response: () => 'The server returned an unexpected response. Refresh and try again.',
 };
 
 /**
  * Why a collection or a sign-in failed, as every page says it. A code nothing words reads as
- * `unworded`: the code itself, in plain words, unless the caller knows better.
+ * the code itself, in plain words.
  */
-export const failureText = (code: string, provider = 'The provider', unworded = title(code)) =>
-  failures[code]?.(provider) ?? errorLabel(code) ?? unworded;
+export const failureText = (code: string, provider = 'The provider') =>
+  failures[code]?.(provider) ?? errorLabel(code) ?? title(code);

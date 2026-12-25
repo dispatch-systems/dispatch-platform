@@ -1,4 +1,5 @@
 import { api } from '../../shell/frontend/runtime/api.js';
+import { dataCache } from '../../shell/frontend/runtime/data-cache.js';
 import { useCachedData, useData } from '../../shell/frontend/runtime/data-reads.js';
 import type {
   CollectionUpdates,
@@ -61,3 +62,8 @@ export const connectionUrl = (provider: Connection['provider']) =>
   `/api/dsp/connections/${provider}`;
 /** A connection's state, at the address its collector reads it from. */
 export const useConnection = (read: string, poll = 0) => useCachedData<Connection>(read, poll);
+/** Reads it anew, past any read already under way, for every page that shows it. */
+export const readConnection = (read: string) => {
+  dataCache.invalidate((key) => key === read);
+  return dataCache.read(read, (signal) => api<Connection>(read, undefined, signal), true);
+};

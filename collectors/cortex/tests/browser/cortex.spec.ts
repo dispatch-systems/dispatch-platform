@@ -1,3 +1,4 @@
+import type { Connection } from '../../../../core/collection/api/index.js';
 import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
 
 test('Cortex credentials, verification, retest and disconnect stay scoped to its card', async ({
@@ -44,6 +45,29 @@ test('Cortex credentials, verification, retest and disconnect stay scoped to its
   await dialog.getByRole('button', { name: 'Save credentials' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(cortex.getByRole('heading', { name: 'Finish signing in to Cortex' })).toBeVisible();
+  // A wrong code is said until the connection moves on, as when its verification expires.
+  await cortex.getByLabel('Verification code').fill('000000');
+  await cortex.getByRole('button', { name: 'Verify', exact: true }).click();
+  await expect(cortex.getByRole('alert')).toHaveText('Invalid Verification Code');
+  const state = (url: URL) => url.pathname === '/api/dsp/connections/cortex';
+  await page.route(state, async (route) => {
+    const connection = (await (await route.fetch()).json()) as Connection;
+    await route.fulfill({
+      json: {
+        ...connection,
+        status: 'error',
+        error: 'verification_expired',
+        updatedAt: new Date().toISOString(),
+      } satisfies Connection,
+    });
+  });
+  const readAgain = () => page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await readAgain();
+  await expect(cortex.getByRole('alert')).toHaveText(
+    'Verification expired before it was completed',
+  );
+  await page.unroute(state);
+  await readAgain();
   await cortex.getByLabel('Verification code').fill('123456');
   await cortex.getByRole('button', { name: 'Verify', exact: true }).click();
   await expect(cortex.getByRole('status')).toHaveText('Connected');

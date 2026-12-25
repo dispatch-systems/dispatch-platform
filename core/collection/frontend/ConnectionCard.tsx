@@ -9,7 +9,7 @@ import { Badge, ConfirmDialog, DataState, ErrorBox, Modal } from '../../shell/fr
 import { time } from '../../shell/frontend/lib/format.js';
 import { messageOf } from '../../shell/frontend/lib/errors.js';
 import { useAction } from '../../shell/frontend/runtime/useAction.js';
-import { connectionUrl, useConnection } from '../api/client.js';
+import { connectionUrl, readConnection, useConnection } from '../api/client.js';
 import { failureText } from './failures.js';
 
 /** What a connection's account signs in with besides its username and password. */
@@ -93,8 +93,9 @@ export function ConnectionCard({
   }, [status]);
   const [disconnecting, setDisconnecting] = useState(false);
   const [credentialError, setCredentialError] = useState('');
-  // Why the last thing asked of the connection failed, until the next.
-  const [failed, setFailed] = useState<{ code?: string; message: string }>();
+  // Why the last thing asked of the connection failed, and when the state it left the
+  // connection in was written, if that could be read.
+  const [failed, setFailed] = useState<{ code?: string; message: string; left?: string }>();
   const [editing, setEditing] = useState(false),
     [fixing, setFixing] = useState(false),
     [closedVerification, setClosedVerification] = useState<string>();
@@ -107,16 +108,16 @@ export function ConnectionCard({
       setFailed(undefined);
       try {
         await work(...args);
-      } catch (error) {
-        const message = messageOf(error);
-        setFailed(
-          error instanceof ApiError
-            ? { code: error.code, message: failureText(error.code, name, message) }
-            : { message },
-        );
-        throw error;
-      } finally {
         refresh();
+      } catch (error) {
+        const left = await readConnection(read).catch(() => undefined);
+        setFailed({
+          ...(error instanceof ApiError
+            ? { code: error.code, message: failureText(error.code, name) }
+            : { message: messageOf(error) }),
+          left: left?.updatedAt,
+        });
+        throw error;
       }
     };
   const connect = useAction(
@@ -187,11 +188,12 @@ export function ConnectionCard({
       checks?.labels[each.id] && (each.state === 'failed' || !checks.quiet?.includes(each.id)),
   );
   const unmet = !saving && !check.busy && listed.some((each) => each.state === 'failed');
-  // Why the last thing asked failed, else what the connection was left with. A failure its
-  // checks say is theirs alone.
-  const said = listed.some((each) => each.state === 'failed' && each.error === failed?.code);
-  const left = !connecting && !unmet && data?.error ? failureText(data.error, name) : '';
-  const failure = failed ? (said ? '' : failed.message) : left;
+  // Why the last thing asked failed, until the connection moves on from it; else what the
+  // connection says itself. A failure its checks say is theirs alone.
+  const standing = failed && (!failed.left || failed.left === data?.updatedAt) ? failed : undefined;
+  const said = listed.some((each) => each.state === 'failed' && each.error === standing?.code);
+  const own = !connecting && !unmet && data?.error ? failureText(data.error, name) : '';
+  const failure = standing ? (said ? '' : standing.message) : own;
   return (
     <>
       <DataState data={data} error={error} retry={refresh}>
