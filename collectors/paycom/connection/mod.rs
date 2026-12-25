@@ -72,7 +72,7 @@ impl Driver {
             assistance: None,
         })
     }
-    async fn script(&self, mut input: Value) -> Result<Value> {
+    pub(crate) async fn script(&self, mut input: Value) -> Result<Value> {
         input["origin"] = json!(self.origin);
         self.page.evaluate(&call(AUTH, &input)).await
     }
