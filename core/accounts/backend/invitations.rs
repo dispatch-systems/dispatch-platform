@@ -99,7 +99,7 @@ impl Store {
     /// A DSP's last hundred invitations, open or accepted, the latest to expire first.
     pub fn dsp_invitations(&self, dsp: &str) -> Result<Vec<DspInvitation>> {
         self.dsp(dsp)?.query_as(
-            "SELECT i.email,COALESCE(r.name,i.role) role,i.expires_at expiresAt,\
+            "SELECT i.email,r.name role,i.expires_at expiresAt,\
             i.used_at IS NOT NULL accepted FROM invitations i LEFT JOIN roles r ON r.id=i.role_id \
             WHERE i.dsp_id=? ORDER BY i.expires_at DESC LIMIT 100",
             [dsp],

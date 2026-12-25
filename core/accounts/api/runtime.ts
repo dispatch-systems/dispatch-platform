@@ -125,7 +125,7 @@ const accountLink = z.object({
 }) satisfies z.ZodMiniType<AccountLink>;
 const dspInvitation = z.object({
   email: text,
-  role: text,
+  role: z.nullable(text),
   expiresAt: milliseconds,
   accepted: z.union([z.literal(0), z.literal(1)]),
 }) satisfies z.ZodMiniType<DspInvitation>;

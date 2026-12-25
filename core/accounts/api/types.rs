@@ -161,7 +161,8 @@ pub struct Member {
 #[serde(rename_all = "camelCase")]
 pub struct DspInvitation {
     pub email: String,
-    pub role: String,
+    /// None once its role was deleted, which an open invitation goes with.
+    pub role: Option<String>,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub expires_at: i64,
     /// The list preserves SQLite's numeric 0/1 flag on the wire.

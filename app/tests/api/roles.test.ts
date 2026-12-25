@@ -222,6 +222,17 @@ test('team changes need no fresh verification and invitations follow their sende
   assert.equal((await f.request(`/api/invitations/${tokens[2]}`, undefined, at)).status, 404);
   assert.equal((await f.request(`/api/invitations/${tokens[0]}`, undefined, at)).status, 200);
   assert.equal((await write(`/api/dsp/roles/${crew.id}/remove`, {})).value.error, 'role_in_use');
+
+  // Deleted once no member has it, it leaves the invitation accepted into it with no role to name.
+  assert.equal((await write(`/api/dsp/members/${joined.id}`, { role: memberRole.id })).status, 200);
+  assert.equal((await write(`/api/dsp/roles/${crew.id}/remove`, {})).status, 200);
+  const link = await f.request(`/api/invitations/${tokens[0]}`, undefined, at);
+  assert.deepEqual([link.value.accepted, link.value.role], [true, null]);
+  await owner.select(north.id);
+  const listed = (await owner.get('/api/dsp/invitations')).value.find(
+    (i: { email: string }) => i.email === 'from-owner@dispatch.test',
+  );
+  assert.deepEqual([listed.accepted, listed.role], [1, null]);
 });
 
 test('disabled feature grants still count against the durable delegation ceiling', async (t) => {
