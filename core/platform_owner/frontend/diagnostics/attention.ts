@@ -1,4 +1,4 @@
-import type { PlatformDiagnostics, PlatformHealth } from '../../api/index.js';
+import type { PlatformDiagnostics, PlatformHealth, PlatformTrouble } from '../../api/index.js';
 import { bytes } from '../../../shell/frontend/lib/format.js';
 import type { CollectionSource } from './collection-history.js';
 
@@ -20,6 +20,7 @@ export function issues(
   health: PlatformHealth,
   diagnostics: PlatformDiagnostics,
   sources: CollectionSource[],
+  troubles: PlatformTrouble[],
 ): Issue[] {
   const { memory } = health.browsers;
   const found: Issue[] = [];
@@ -45,6 +46,15 @@ export function issues(
         `Only ${bytes(diagnostics.storageAvailableBytes, 'GiB', 1)} of storage is available`,
       ],
     });
+  // Each DSP's at once, or the server's own. A collection's failure is said by its source below.
+  const broken = new Map<string, Issue>();
+  for (const { dspId, name, words } of troubles.filter((trouble) => !trouble.collection)) {
+    const id = `broken:${dspId ?? ''}`;
+    const issue = broken.get(id) ?? { id, title: name, tone: 'failed', details: [] };
+    issue.details.push(words);
+    broken.set(id, issue);
+  }
+  found.push(...broken.values());
   for (const source of sources)
     if (source.warnings.length)
       found.push({

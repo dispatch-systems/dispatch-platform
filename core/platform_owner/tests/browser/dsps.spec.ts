@@ -54,10 +54,7 @@ test('signing out from the prompt to confirm it’s you closes it for whoever si
   await expect(confirm).toHaveCount(0);
 });
 
-test('a DSP’s row says what’s broken there, on a phone too', async ({
-  page,
-  dispatch,
-}) => {
+test('a DSP’s row says what’s broken there, on a phone too', async ({ page, dispatch }) => {
   dispatch.database('data/platform/accounts.sqlite', (db) =>
     db.exec(`
       INSERT INTO troubles(id,dsp_id,words,began_at)

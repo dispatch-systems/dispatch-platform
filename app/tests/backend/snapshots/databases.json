@@ -39,7 +39,8 @@
       [33, "demo_conversations", "code"],
       [34, "audit_by_action", "833e73c38b86b616"],
       [35, "browser_notices", "code"],
-      [36, "account_links", "ef555e99deb64094"]
+      [36, "account_links", "ef555e99deb64094"],
+      [37, "troubles", "5af237ce9a5b5892"]
     ],
     "owned": [
       ["communications", 1, "communications_audit_receipts", "55c598a8cf07aeae"],
