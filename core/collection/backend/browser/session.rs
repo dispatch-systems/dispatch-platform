@@ -116,14 +116,18 @@ impl Session {
         }
     }
     /// Has its browser, if it runs one, at work again, a person done with it, a place free or
-    /// not.
+    /// not. Once closed it asks for none, which another may need meanwhile.
     fn retake_place(&self, browsers: &Manager) {
-        let held = self.place.lock().expect("browser place").is_some();
-        if !held
-            && !self.browserless()
-            && let Ok(place) = browsers.place()
-        {
-            self.hold_place(place);
+        let status = self.status.lock().expect("session status");
+        if *status != Status::Closed {
+            self.take_place(browsers);
+        }
+    }
+    /// `retake_place`, its status locked and not closed.
+    fn take_place(&self, browsers: &Manager) {
+        let mut place = self.place.lock().expect("browser place");
+        if place.is_none() && !self.browserless() {
+            *place = browsers.place().ok();
         }
     }
     fn leave_place(&self) {
@@ -148,6 +152,17 @@ impl Session {
         let mut current = self.status.lock().expect("session status");
         ensure(*current != Status::Closed, "verification_expired", 409)?;
         *current = status;
+        Ok(())
+    }
+    /// Moves it on to ready, unless it closed. If a person was signing it in, its browser is at
+    /// work again by then: a job that sees it ready may find no room, and leave the place.
+    fn signed_in(&self, browsers: &Manager) -> Result<()> {
+        let mut current = self.status.lock().expect("session status");
+        ensure(*current != Status::Closed, "verification_expired", 409)?;
+        if *current == Status::Challenge {
+            self.take_place(browsers);
+        }
+        *current = Status::Ready;
         Ok(())
     }
     pub fn ready(&self) -> bool {
@@ -268,11 +283,7 @@ impl Session {
             .await?;
         *self.last_used.lock().expect("browser idle clock") = std::time::Instant::now();
         if event == Event::Ready {
-            let waited = self.interactive();
-            self.set_status(Status::Ready)?;
-            if waited {
-                self.retake_place(&state.browsers);
-            }
+            self.signed_in(&state.browsers)?;
             self.keep_session(&mut **worker, state, authority).await;
         }
         if event == Event::Challenge {
