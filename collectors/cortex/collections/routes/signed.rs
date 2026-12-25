@@ -16,7 +16,7 @@ use super::protocol::{CaptureBudget, ITINERARY, ROUTE_SUMMARIES, itinerary_path,
 use crate as cortex;
 use crate::{
     connection::{
-        Tab,
+        CAPTCHA, Tab, captcha,
         gate::{Admitted, Authority},
     },
     discovery::Scope,
@@ -344,7 +344,10 @@ where
                 if let Read::Itinerary(index) = read {
                     self.metrics.page_finish(index + 1, Some(refused(&refusal)));
                 }
-                return Ok(());
+                return match refusal {
+                    Refusal::Unreadable(CAPTCHA) => Err(captcha()),
+                    _ => Ok(()),
+                };
             }
         };
         let Read::Itinerary(index) = read else {

@@ -167,6 +167,14 @@ impl WireError {
             .then(|| Self::of(status, Refusal::Unavailable))
     }
 }
+/// The refusal of a response its reader has no use for, by `label`. A 428 keeps its own name:
+/// the provider asks for something first, which its collector may know.
+fn unexpected(status: StatusCode, label: &'static str) -> Refusal {
+    Refusal::Unreadable(match status {
+        StatusCode::PRECONDITION_REQUIRED => "http_precondition_required",
+        _ => label,
+    })
+}
 
 /// An HTTP date, as `Tue, 17 Nov 2026 08:12:31 GMT`, in milliseconds since the epoch.
 fn http_date(value: &str) -> Option<i64> {
@@ -652,7 +660,7 @@ impl Http {
             return Err(failed(Refusal::Unreadable("http_signed_out")));
         }
         if status != StatusCode::OK {
-            return Err(failed(Refusal::Unreadable("http_status")));
+            return Err(failed(unexpected(status, "http_status")));
         }
         let bytes = Self::bytes(response, kind, limit).await.map_err(failed)?;
         utf8(bytes).map_err(failed)
@@ -804,7 +812,7 @@ impl Http {
             return Err(failed(Refusal::Unreadable("http_refused")));
         }
         if status != StatusCode::OK {
-            return Err(failed(Refusal::Unreadable("http_status")));
+            return Err(failed(unexpected(status, "http_status")));
         }
         let gzipped = match response
             .headers()
@@ -900,7 +908,7 @@ impl Http {
             return Err(failed(Refusal::Unreadable("http_signed_out")));
         }
         if !status.is_redirection() {
-            return Err(failed(Refusal::Unreadable("http_not_redirected")));
+            return Err(failed(unexpected(status, "http_not_redirected")));
         }
         response
             .headers()

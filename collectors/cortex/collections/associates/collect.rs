@@ -15,7 +15,7 @@ use crate::connection::{
     gate::{self, Turn},
 };
 use dispatch_core::{
-    Error, Result,
+    Code, Error, Result,
     collection::{
         browser::{
             Run,
@@ -316,7 +316,14 @@ async fn photo(
     let answered = turn
         .ask("/workforce photo", || http.location(&url, referer))
         .await
-        .map_err(|_| Missed::Refused("photo_throttled"))?;
+        .map_err(|error| {
+            let captcha = error.is(Code::CaptchaRequired);
+            Missed::Refused(if captcha {
+                "photo_captcha"
+            } else {
+                "photo_throttled"
+            })
+        })?;
     let source = match answered {
         Err(error) if error.status == Some(403) => {
             return Err(match refusals.refused(address) {

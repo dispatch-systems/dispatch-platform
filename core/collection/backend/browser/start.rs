@@ -160,8 +160,7 @@ impl State {
             let revision = connection.revision;
             let runs = db::private_dir(&db.config.environment_root().join("browser-runs"))?;
             let run = runs.join(crypto::id("run")?);
-            let profile = db::private_dir(&db.area(&dsp, "state")?.join("browsers"))?
-                .join(format!("{}-browseros", provider.id()));
+            let profile = db.browser_profile(&dsp, provider)?;
             let credentials = db.credentials(&dsp, provider)?;
             // Only a job reads with a saved session. An owner's retry signs in as always.
             let kind = match &authority {
@@ -444,6 +443,11 @@ impl State {
         let dsp = session.dsp.clone();
         let revision = session.revision;
         let provider = session.provider;
+        if let Err(error) = result
+            && error.is(crate::Code::CaptchaRequired)
+        {
+            return Err(self.left_to_owner(&dsp, provider, revision).await);
+        }
         let recoverable = result
             .as_ref()
             .is_err_and(|e| e.is_any(crate::Code::RECOVERABLE));

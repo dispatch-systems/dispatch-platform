@@ -39,6 +39,7 @@ codes! {
     ProviderResponseUnreadable => "provider_response_unreadable",
     VerificationRequired => "verification_required",
     ManualVerificationRequired => "manual_verification_required",
+    CaptchaRequired => "captcha_required",
     VerificationIncomplete => "verification_incomplete",
     InvalidVerificationCode => "invalid_verification_code",
     ConnectionBusy => "connection_busy",
@@ -98,8 +99,11 @@ impl Code {
         Code::InvalidCredentials,
     ];
     /// Only a person at the provider's own site can clear these; signing in again would not.
-    pub const NEEDS_OWNER: &'static [Code] =
-        &[Code::ManualVerificationRequired, Code::AccountLocked];
+    pub const NEEDS_OWNER: &'static [Code] = &[
+        Code::ManualVerificationRequired,
+        Code::CaptchaRequired,
+        Code::AccountLocked,
+    ];
     /// No browser could be admitted right now; the job goes back without using an attempt.
     pub const ADMISSION_BUSY: &'static [Code] =
         &[Code::BrowserMemoryBusy, Code::BrowserCapacityBusy];

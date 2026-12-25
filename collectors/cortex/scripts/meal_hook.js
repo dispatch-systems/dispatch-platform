@@ -23,6 +23,8 @@
   const read = (status, text, input) => {
     // A throttled request is asked again by the collection, once the account has cooled.
     if (status === 429) return { throttled: true };
+    // Cortex asks for a person: the collection ends, and leaves the account to its owner.
+    if (status === 428) return fail('captcha_required', 'captcha');
     // The application answers any other failed request itself; the collection loads the page.
     if (status !== 200) return { unanswered: true };
     try {

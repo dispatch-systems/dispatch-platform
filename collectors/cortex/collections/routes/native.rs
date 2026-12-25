@@ -19,7 +19,10 @@ use super::protocol::{
     owned_by, parsed,
 };
 use crate as cortex;
-use crate::connection::gate::{self, Authority, Budget, Gate};
+use crate::connection::{
+    CAPTCHA, captcha,
+    gate::{self, Authority, Budget, Gate},
+};
 use crate::discovery::Scope;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dispatch_core::{
@@ -77,7 +80,8 @@ pub enum Failure {
     SignedOut,
     /// Cortex asked for a cooldown. Neither signing again nor opening a page helps it.
     Throttled(Error),
-    /// The caller withdrew or changed its authority while a read was waiting.
+    /// Nothing more may be asked: the caller withdrew or changed its authority while a read was
+    /// waiting, or Cortex asks for a person.
     Stopped(Error),
     /// Cortex did not answer every read, or answered what the day cannot be read from; the
     /// error says which.
@@ -103,15 +107,15 @@ impl Failure {
             Self::Invalid => "routes_native_invalid",
         }
     }
-    /// Throttling stops the attempt before another key or browser is asked for. Otherwise
-    /// a refusal says the key, a redirect the session, before a single unread response.
+    /// A stop, then throttling, ends the attempt before another key or browser is asked for.
+    /// Otherwise a refusal says the key, a redirect the session, before a single unread response.
     fn worse(self, other: Self) -> Self {
         let rank = |failure: &Self| match failure {
-            Self::Throttled(_) => 0,
             Self::Stopped(_) => 0,
-            Self::Refused => 1,
-            Self::SignedOut => 2,
-            _ => 3,
+            Self::Throttled(_) => 1,
+            Self::Refused => 2,
+            Self::SignedOut => 3,
+            _ => 4,
         };
         if rank(&other) < rank(&self) {
             other
@@ -125,6 +129,7 @@ impl From<Refusal> for Failure {
         match refusal {
             Refusal::Unreadable("http_refused") => Self::Refused,
             Refusal::Unreadable("http_redirected") => Self::SignedOut,
+            Refusal::Unreadable(CAPTCHA) => Self::Stopped(captcha()),
             Refusal::Unreadable("http_too_large") => {
                 Self::Unavailable(Error::new("routes_source_too_large", 502))
             }

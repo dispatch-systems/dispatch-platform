@@ -126,7 +126,7 @@ async fn throttling_and_cancelling_its_cooldown_keep_the_reader_until_its_connec
         ..Held::default()
     };
     for _ in 0..4 {
-        let result = held.read_native(&request, Some(7), &authorized).await;
+        let result = held.read_native(&request, 7, &authorized).await;
         assert_eq!(
             result.err().map(|e| e.code).as_deref(),
             Some("cortex_throttled")
@@ -135,7 +135,7 @@ async fn throttling_and_cancelling_its_cooldown_keep_the_reader_until_its_connec
         assert_eq!(held.ladder, Ladder::default());
     }
     server.await.unwrap();
-    let mut pending = Box::pin(held.read_native(&request, Some(7), &authorized));
+    let mut pending = Box::pin(held.read_native(&request, 7, &authorized));
     std::future::poll_fn(|cx| {
         assert!(pending.as_mut().poll(cx).is_pending());
         Poll::Ready(())
@@ -144,7 +144,7 @@ async fn throttling_and_cancelling_its_cooldown_keep_the_reader_until_its_connec
     drop(pending);
     assert!(held.native.is_some());
     assert!(
-        held.read_native(&request, Some(8), &authorized)
+        held.read_native(&request, 8, &authorized)
             .await
             .unwrap()
             .is_err()
@@ -168,7 +168,7 @@ async fn a_first_read_keeps_a_long_cooldown_and_releases_subsequent_turns_withou
     );
     server.await.unwrap();
     assert!(held.native.as_ref().unwrap().native.has_cooldown());
-    let mut next = Box::pin(held.read_native(&request, Some(7), &authorized));
+    let mut next = Box::pin(held.read_native(&request, 7, &authorized));
     std::future::poll_fn(|cx| {
         // No timer or provider request may occupy the shared turn during a long cooldown.
         let Poll::Ready(Err(error)) = next.as_mut().poll(cx) else {
@@ -210,7 +210,7 @@ async fn cancelling_a_first_native_read_retains_its_cooldown_before_the_browser_
     drop(reading);
     server.await.unwrap();
     assert!(held.native.as_ref().unwrap().native.has_cooldown());
-    let mut next = Box::pin(held.read_native(&request, Some(7), &authorized));
+    let mut next = Box::pin(held.read_native(&request, 7, &authorized));
     std::future::poll_fn(|cx| {
         // The browser ladder cannot discard a newly handed reader's outstanding cooldown.
         assert!(next.as_mut().poll(cx).is_pending());
@@ -220,7 +220,7 @@ async fn cancelling_a_first_native_read_retains_its_cooldown_before_the_browser_
     drop(next);
     assert!(held.native.is_some());
     assert!(
-        held.read_native(&request, Some(8), &authorized)
+        held.read_native(&request, 8, &authorized)
             .await
             .unwrap()
             .is_err()
@@ -261,7 +261,7 @@ async fn changing_connection_or_route_scope_during_a_cooldown_stops_its_retry() 
         let request = dispatch_routes::live_request(&store, &dsp).unwrap();
         let scope = routes::fixture(&request).unwrap().scope;
         let state = Arc::new(State::new(store.config.clone()).unwrap());
-        let check = authorize(&state, &dsp, &request, Some(revision));
+        let check = authorize(&state, &dsp, &request, revision);
         let page = r#"<title>DSP Console</title>{"hmacSession":{"sessionKey":"fixture-key","sessionId":"fixture-session"}}"#;
         let (native, server) =
             native(vec![response(200, None, page), response(429, Some(20), "")]).await;

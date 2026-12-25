@@ -459,6 +459,7 @@ fn evidence(result: Value, metrics: &Recorder) -> Result<Value> {
             codes::CORTEX_INVALID_IDENTITY,
             codes::CORTEX_SOURCE_CHANGED,
             codes::INVALID_CORTEX_SCOPE,
+            dispatch_core::Code::CaptchaRequired,
         ];
         return Err(Error::new(
             if dispatch_core::Code::text_is_any(error, &allowed) {

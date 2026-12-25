@@ -8,11 +8,15 @@
 //! cooldown for every reader of the account and narrows what is admitted next, down to one
 //! at a time; reads that then meet no throttle widen it again, a step at a time. The gates
 //! live as long as the server, one for each company at each Cortex origin.
+use super::{CAPTCHA, captcha};
 use crate as cortex;
 use dispatch_core::{
     Error, Result,
     collection::{
-        browser::{Pending, Run, http::WireError},
+        browser::{
+            Pending, Run,
+            http::{Refusal, WireError},
+        },
         readers,
     },
     ensure,
@@ -289,7 +293,7 @@ impl Turn {
     /// What `send` answered once admitted: asked again after each throttle while the turn
     /// lasts. `endpoint`, fixed and without identifiers, is what a throttle is logged as.
     /// A throttle that outlasts the turn fails it (`cortex_throttled`), keeping its cooldown
-    /// with the gate.
+    /// with the gate. One Cortex answers only a person stops the turn (`captcha`).
     pub(crate) async fn ask<T, Fut>(
         &self,
         endpoint: &'static str,
@@ -315,6 +319,10 @@ impl Turn {
                 Err(error) if error.status == Some(429) => {
                     self.throttled(endpoint, &error);
                     drop(admitted);
+                }
+                Err(error) if matches!(error.refusal, Refusal::Unreadable(CAPTCHA)) => {
+                    self.stop();
+                    return Err(captcha());
                 }
                 answer => return Ok(answer),
             }

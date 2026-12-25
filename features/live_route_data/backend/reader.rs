@@ -66,11 +66,9 @@ struct Handed {
     revision: i64,
 }
 impl Handed {
-    /// Whether it reads the scope `request` names, under the connection's `revision` now: never
-    /// once the connection is disabled.
-    fn serves(&self, request: &Request, revision: Option<i64>) -> bool {
-        revision == Some(self.revision)
-            && request.scope_request().validate_scope(&self.scope).is_ok()
+    /// Whether it reads the scope `request` names, under the connection's `revision` now.
+    fn serves(&self, request: &Request, revision: i64) -> bool {
+        self.revision == revision && request.scope_request().validate_scope(&self.scope).is_ok()
     }
 }
 
@@ -136,15 +134,20 @@ pub struct Read {
 }
 
 impl Held {
+    /// The day `request` names under the connection's `revision`: natively, or in the DSP's
+    /// browser when that can't read it.
+    async fn read(&mut self, reading: &Reading, request: &Request, revision: i64) -> Result<Read> {
+        let check = authorize(&reading.state, &reading.dsp, request, revision);
+        self.resume(reading, request, revision).await?;
+        match self.read_native(request, revision, &check).await? {
+            Ok(read) => Ok(read),
+            Err(fallback) => browse(reading, request, revision, self, fallback, &check).await,
+        }
+    }
     /// Takes up the session the DSP's last sign-in saved where the reader it holds can't read
     /// `request`, as a new day's or after a restart, so the read starts with no browser. A
     /// request whose scope is still to be found needs one, and so do the reads left to it.
-    async fn resume(
-        &mut self,
-        reading: &Reading,
-        request: &Request,
-        revision: Option<i64>,
-    ) -> Result<()> {
+    async fn resume(&mut self, reading: &Reading, request: &Request, revision: i64) -> Result<()> {
         let held = (self.native.as_ref()).is_some_and(|handed| handed.serves(request, revision));
         if held || !self.ladder.native_first() {
             return Ok(());
@@ -166,7 +169,7 @@ impl Held {
     async fn read_native(
         &mut self,
         request: &Request,
-        revision: Option<i64>,
+        revision: i64,
         check: &routes::Authority,
     ) -> Result<std::result::Result<Read, Option<&'static str>>> {
         let native = self.native.as_mut().filter(|handed| {
@@ -288,20 +291,21 @@ impl LiveReader for Routes {
                 .state
                 .read(move |db| {
                     let request = dispatch_routes::live_request(db, &dsp)?;
-                    Ok((request, db.connection_revision(&dsp, cortex::PROVIDER)?))
+                    // One disabled is not read: enabled again since, under a revision this read
+                    // didn't see, it's the next read's.
+                    let revision = db
+                        .connection_revision(&dsp, cortex::PROVIDER)?
+                        .ok_or_else(|| Error::new("connection_required", 409))?;
+                    Ok((request, revision))
                 })
                 .await?;
-            let check = authorize(&reading.state, &reading.dsp, &request, revision);
-            held.resume(reading, &request, revision).await?;
-            let fallback = match held.read_native(&request, revision, &check).await? {
-                Ok(read) => return Ok(read),
-                Err(fallback) => fallback,
-            };
-            // The DSP's browser opens only while its connection is enabled
-            // (`connection_required`): one enabled again since, under a revision this read didn't
-            // see, is the next read's.
-            let revision = revision.ok_or_else(|| Error::new("connection_required", 409))?;
-            browse(reading, &request, revision, held, fallback, &check).await
+            match held.read(reading, &request, revision).await {
+                Err(error) if error.is(Code::CaptchaRequired) => Err(reading
+                    .state
+                    .left_to_owner(&reading.dsp, cortex::PROVIDER, revision)
+                    .await),
+                read => read,
+            }
         })
     }
     /// A day's first read empties live route data of the day before.
@@ -361,7 +365,7 @@ fn authorize(
     state: &std::sync::Arc<dispatch_core::State>,
     dsp: &str,
     request: &Request,
-    revision: Option<i64>,
+    revision: i64,
 ) -> impl Fn() -> Pending<'static, ()> + Send + Sync + 'static {
     let (state, dsp, request) = (state.clone(), dsp.to_owned(), request.clone());
     move || {
@@ -372,8 +376,7 @@ fn authorize(
                     db.ensure_dsp_active(&dsp)?;
                     dispatch_core::ensure(crate::enabled(db, &dsp)?, "feature_disabled", 409)?;
                     dispatch_core::ensure(
-                        revision.is_some()
-                            && db.connection_revision(&dsp, cortex::PROVIDER)? == revision,
+                        db.connection_revision(&dsp, cortex::PROVIDER)? == Some(revision),
                         "connection_changed",
                         409,
                     )?;

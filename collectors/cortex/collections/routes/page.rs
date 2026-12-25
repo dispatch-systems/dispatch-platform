@@ -3,7 +3,11 @@ use super::{
     capture::MAX_BODY,
     protocol::{ITINERARY, ROUTE_SUMMARIES, owned_by},
 };
-use crate::{codes, connection::Tab, discovery::Scope};
+use crate::{
+    codes,
+    connection::{Tab, captcha},
+    discovery::Scope,
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dispatch_core::{
     Error, Result,
@@ -110,6 +114,9 @@ impl Tab<'_> {
         if status == 401 || status == 403 {
             metrics.detail("routes_signed_out");
             return Err(Error::new("verification_required", 409));
+        }
+        if status == 428 {
+            return Err(captcha());
         }
         ensure(status == 200, "provider_unavailable", 502)?;
         let body = body?;
