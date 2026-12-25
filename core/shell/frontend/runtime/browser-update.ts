@@ -29,17 +29,75 @@ export function useKeepUnsaved(dirty: boolean) {
   }, [dirty]);
 }
 
+/** Whether a reload would lose work: a write still on its way, or an editor's unsaved changes. */
+const unfinished = () => writes > 0 || unsaved > 0;
+
+/** The build the page came from; none in Vite development sessions, which use HMR. */
+const pageBuild = () =>
+  document.querySelector<HTMLMetaElement>('meta[name="dispatch-build"]')?.content;
+
+/** The build the server has ready, when it isn't `build`. */
+async function newerBuild(build: string, signal: AbortSignal) {
+  try {
+    const response = await fetch('/api/browser-update', {
+      cache: 'no-store',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+    });
+    if (!response.ok) return undefined;
+    const next = (await response.json()) as { ready?: unknown; build?: unknown };
+    return next.ready === true &&
+      typeof next.build === 'string' &&
+      /^[a-f0-9]{64}$/.test(next.build) &&
+      next.build !== build
+      ? next.build
+      : undefined;
+  } catch {
+    return undefined; // An unreachable or restarting server is never a reload signal.
+  }
+}
+
+let reloading = false;
+/** Reloads the page into `build`, unless it did just now; whether the page is reloading. */
+function reloadInto(build: string) {
+  if (reloading) return true;
+  try {
+    const guardKey = 'dispatch:browser-update:last';
+    const last = JSON.parse(sessionStorage.getItem(guardKey) || 'null') as {
+      build?: string;
+      at?: number;
+    } | null;
+    if (last?.build === build && Date.now() - (last.at ?? 0) < 300_000) return false;
+    sessionStorage.setItem(guardKey, JSON.stringify({ build, at: Date.now() }));
+    saveNavigationState();
+  } catch {
+    // Without storage we cannot protect navigation state or prevent reload loops.
+    return false;
+  }
+  reloading = true;
+  location.reload();
+  return true;
+}
+
+/**
+ * Reloads a page that could not load if a newer build is out, since the server keeps only that
+ * build's scripts; whether the page is reloading. `signal` ends it once the page is left.
+ */
+export async function reloadIfNewer(signal: AbortSignal) {
+  const build = pageBuild();
+  const newer = build ? await newerBuild(build, signal) : undefined;
+  if (!newer || signal.aborted || unfinished()) return false;
+  return reloadInto(newer);
+}
+
 export function useBrowserUpdate(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
-    const build = document.querySelector<HTMLMetaElement>('meta[name="dispatch-build"]')?.content;
-    if (!build) return; // Vite development sessions use HMR.
+    const build = pageBuild();
+    if (!build) return;
     let lastActivity = performance.now();
     let candidate: string | undefined;
     let checkedAt = 0;
     let checking = false;
-    let stopped = false;
-    let reloading = false;
     const controller = new AbortController();
     const activity = () => {
       lastActivity = performance.now();
@@ -47,59 +105,26 @@ export function useBrowserUpdate(enabled: boolean) {
     const unwatch = onActivity(activity);
     const blocked = () =>
       document.hidden ||
-      writes > 0 ||
-      unsaved > 0 ||
+      unfinished() ||
       Boolean(
         document.querySelector(
           'form, [role="dialog"], [aria-busy="true"], [contenteditable="true"]',
         ),
       );
     const check = async () => {
-      if (checking || stopped || document.hidden) return;
+      if (checking || document.hidden) return;
       checking = true;
-      try {
-        const response = await fetch('/api/browser-update', {
-          cache: 'no-store',
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
-        });
-        if (!response.ok) throw new Error('Update check unavailable');
-        const next = (await response.json()) as { ready?: unknown; build?: unknown };
-        if (stopped) return;
-        candidate =
-          next.ready === true &&
-          typeof next.build === 'string' &&
-          /^[a-f0-9]{64}$/.test(next.build) &&
-          next.build !== build
-            ? next.build
-            : undefined;
-        checkedAt = performance.now();
-      } catch {
-        candidate = undefined; // An unreachable or restarting server is never a reload signal.
-      } finally {
-        checking = false;
-      }
+      candidate = await newerBuild(build, controller.signal);
+      checkedAt = performance.now();
+      checking = false;
     };
     const tick = () => {
-      if (!candidate || reloading || blocked() || performance.now() - lastActivity < 2000) return;
+      if (!candidate || blocked() || performance.now() - lastActivity < 2000) return;
       if (performance.now() - checkedAt > 1500) {
         void check();
         return;
       }
-      try {
-        const guardKey = 'dispatch:browser-update:last';
-        const last = JSON.parse(sessionStorage.getItem(guardKey) || 'null') as {
-          build?: string;
-          at?: number;
-        } | null;
-        if (last?.build === candidate && Date.now() - (last.at ?? 0) < 300_000) return;
-        sessionStorage.setItem(guardKey, JSON.stringify({ build: candidate, at: Date.now() }));
-        saveNavigationState();
-      } catch {
-        // Without storage we cannot protect navigation state or prevent reload loops.
-        return;
-      }
-      reloading = true;
-      location.reload();
+      reloadInto(candidate);
     };
     const visible = () => {
       activity();
@@ -110,7 +135,6 @@ export function useBrowserUpdate(enabled: boolean) {
     const idle = window.setInterval(tick, 500);
     void check();
     return () => {
-      stopped = true;
       controller.abort();
       clearInterval(polling);
       clearInterval(idle);

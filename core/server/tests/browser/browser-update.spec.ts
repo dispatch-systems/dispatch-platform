@@ -1,4 +1,4 @@
-import { test, expect, demo } from '../../../shell/tests/support/fixtures.js';
+import { test, expect, atPage, demo, login } from '../../../shell/tests/support/fixtures.js';
 import {
   clockVisible,
   countUpdateChecks,
@@ -143,4 +143,50 @@ test('unavailable update check does not refresh or interrupt sign in', async ({ 
   await expect(page.getByRole('heading', { name: 'DSPs', exact: true })).toBeVisible();
   await runAnswered(page, 35000);
   expect(loads).toBe(1);
+});
+
+test('a page whose script is gone reloads itself into a newer build, and says it could not load without one', async ({
+  page,
+}) => {
+  let released = false;
+  let gone = false;
+  let loads = 0;
+  let errors = 0;
+  page.on('request', (request) => {
+    if (!request.isNavigationRequest()) return;
+    // A page loaded afresh asks for the scripts the server has.
+    loads++;
+    gone = false;
+  });
+  page.on('console', (message) => {
+    if (message.text() === 'load error shown') errors++;
+  });
+  await page.addInitScript(() => {
+    let shown = false;
+    new MutationObserver(() => {
+      const before = shown;
+      shown = Boolean(document.querySelector('[role="alert"]'));
+      if (shown && !before) console.log('load error shown');
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.route('**/assets/*.js', (route) =>
+    gone ? route.fulfill({ status: 404 }) : route.fallback(),
+  );
+  await page.route('**/api/browser-update', (route) =>
+    released
+      ? route.fulfill({ json: { build: 'd'.repeat(64), ready: true } satisfies BrowserUpdate })
+      : route.continue(),
+  );
+  await login(page);
+  await atPage(page, 'platform:dsps');
+
+  gone = true;
+  await page.getByRole('link', { name: 'Audit log', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Reload page', exact: true })).toBeVisible();
+  expect({ loads, errors }).toEqual({ loads: 1, errors: 1 });
+
+  released = true;
+  await page.getByRole('link', { name: 'New Clients', exact: true }).click();
+  await atPage(page, 'platform:new-clients');
+  expect({ loads, errors }).toEqual({ loads: 2, errors: 1 });
 });

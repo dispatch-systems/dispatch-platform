@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError, api, credentials, wordedApi } from '../../frontend/runtime/api.js';
+import { picture } from '../../frontend/runtime/transfer.js';
 import { verified } from '../../frontend/runtime/access-recovery.js';
 import { dataCache } from '../../frontend/runtime/data-cache.js';
 import { readSettings, saveSettings } from '../../../settings/api/client.js';
@@ -52,6 +53,21 @@ test("an error a proxy answers with a page of its own reads as a refused request
     message: 'The request could not be completed.',
     status: 502,
     requestId: 'request-2',
+  });
+});
+
+test('a request that never got an answer says there is no connection, and one aborted passes on', async (t) => {
+  // As a browser without a connection fails it, in words of its own.
+  t.mock.method(globalThis, 'fetch', async (_url: string, { signal }: RequestInit) => {
+    signal?.throwIfAborted();
+    throw new TypeError('Failed to fetch');
+  });
+  // A status that has a read made again, as before.
+  const lost = { code: 'no_connection', message: 'No connection. Please try again.', status: 503 };
+  await assert.rejects(api('/api/dsp/example', {}), lost);
+  await assert.rejects(picture('/api/dsp/example/picture'), lost);
+  await assert.rejects(api('/api/dsp/example', undefined, AbortSignal.abort()), {
+    name: 'AbortError',
   });
 });
 
