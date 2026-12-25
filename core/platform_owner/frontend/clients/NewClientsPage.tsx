@@ -49,15 +49,14 @@ const wide = '(min-width: 761px)';
 /** How often the requests are read again, in ms: an answer shows within that of arriving. */
 const POLL_MS = 20_000;
 
-/** Drops the reply being written to each request that isn't in `all`: another tab deleted it. */
-const forgetDeleted = (all: DemoRequest[]) =>
-  forgetDrafts((id) => !all.some((request) => request.id === id));
-
 export function NewClientsPage() {
-  const { data, error, refresh } = useDemoRequests(POLL_MS, forgetDeleted);
-  // The sidebar's count follows each reading of them.
+  const { data, error, refresh } = useDemoRequests(POLL_MS);
+  // The sidebar's count follows each reading of them, and a reply being written to one that
+  // another tab deleted goes with it.
   useEffect(() => {
-    if (data) countDemoRequests(data);
+    if (!data) return;
+    countDemoRequests(data);
+    forgetDrafts((id) => !data.some((request) => request.id === id));
   }, [data]);
   const phone = useNarrow();
   useFillsWindow(wide);

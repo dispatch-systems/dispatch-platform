@@ -161,25 +161,31 @@ test('a reply half written on New Clients keeps a page that could not load from 
   await expect(box).toHaveValue('Hi Maria, does Thursday');
   expect(await asksToClose(page)).toBe(true);
 
-  // The answer to a change may be older than what the page shows: a request it's without isn't
-  // deleted, and the reply is there when the requests are next read.
+  // The answer to a change may be older than what the page shows: a request it's without stays,
+  // as it was, with the reply.
   await page.route('**/api/platform/demo-requests/*/status', (route) =>
     route.fulfill({ json: [] satisfies DemoRequest[] }),
   );
   await open.getByLabel('Status').selectOption('Contacted');
-  await expect(page.getByText('No requests yet')).toBeVisible();
-  await page.clock.fastForward(20_000);
+  await expect(open.getByLabel('Status')).toHaveValue('new');
   await expect(box).toHaveValue('Hi Maria, does Thursday');
 
-  // Its request deleted in another tab, it holds nothing back once the requests are read again.
+  // Its request deleted in another tab while this one shows another page, it holds nothing back
+  // once New Clients opens again.
+  const clients = page.url();
+  await page.getByRole('link', { name: 'DSPs', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'DSPs', exact: true })).toBeVisible();
   const other = await page.context().newPage();
-  await other.goto(page.url());
+  await other.goto(clients);
   await other.getByRole('button', { name: 'Delete' }).click();
   await other
     .getByRole('dialog', { name: 'Delete this request?' })
     .getByRole('button', { name: 'Delete', exact: true })
     .click();
   await expect(other.getByText('Request deleted')).toBeVisible();
-  await page.clock.fastForward(20_000);
-  await expect.poll(() => asksToClose(page)).toBe(false);
+  expect(await asksToClose(page)).toBe(true);
+  await page.clock.fastForward(60_000);
+  await sidebar.click();
+  await expect(page.getByText('No requests yet')).toBeVisible();
+  expect(await asksToClose(page)).toBe(false);
 });
