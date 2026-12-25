@@ -22,7 +22,7 @@ pub const COLLECTION: Section = section(
         days("days", "Days", Days::ALL),
         time("start", "Start", "08:00"),
         time("stop", "Stop", "21:00"),
-        choice("every", "Every", EVERY, "5"),
+        choice("every", "Every", EVERY, "1"),
         toggle("save_to_history", "Save to historical route data", true),
     ],
 )
@@ -31,11 +31,10 @@ pub const COLLECTION: Section = section(
 
 /// How often it may read, in minutes, each with its label.
 const EVERY: &[(&str, &str)] = &[
+    ("0.5", "30 sec"),
+    ("1", "1 min"),
+    ("2", "2 min"),
     ("5", "5 min"),
-    ("10", "10 min"),
-    ("15", "15 min"),
-    ("30", "30 min"),
-    ("60", "1 hr"),
 ];
 
 /// `COLLECTION`'s values, each field by its id: its default until the DSP saves one.
@@ -52,8 +51,8 @@ pub struct Collection {
 impl Collection {
     /// When the DSP's routes are read, as the live readers keep it.
     pub fn schedule(&self) -> Result<Schedule> {
-        let minutes: u64 = (self.every.parse()).map_err(|_| Error::new("invalid_input", 400))?;
-        let every = Duration::from_secs(minutes * 60);
+        let minutes: f64 = (self.every.parse()).map_err(|_| Error::new("invalid_input", 400))?;
+        let every = Duration::from_secs((minutes * 60.0) as u64);
         Schedule::new(self.days, &self.start, &self.stop, every)
     }
 }

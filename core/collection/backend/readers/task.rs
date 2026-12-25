@@ -4,7 +4,7 @@
 //! within its slot. Its next slot is the first after its last read ended, as that read's record
 //! keeps it, so started again it goes on as it would have.
 use super::{
-    MOVED, Reading, WAITING, now,
+    MOVED, Reading, TIMEOUT, WAITING, now,
     plan::{Day, Plan, Step},
     records,
     turn::Turn,
@@ -99,7 +99,7 @@ pub(super) async fn run(task: Task, mut plans: watch::Receiver<Option<Plan>>) {
             }
             Step::Read(day) => {
                 // A day's first read makes its memory, and lets the records from before the
-                // last two weeks go.
+                // last three days go.
                 if held.as_ref().is_none_or(|(date, _)| *date != day.date) {
                     held = Some((day.date, task.reader.held()));
                     if let Err(error) = task
@@ -228,8 +228,8 @@ impl Task {
     }
 
     /// One try at a read, which must start before `before`: its turn among the server's reads,
-    /// waited for for the plan's timeout at most, then the read, for that timeout at most, and
-    /// what its browser waits for a place, which must come by when its turn must.
+    /// waited for for `TIMEOUT` at most, then the read, for as long at most, and what its browser
+    /// waits for a place, which must come by when its turn must.
     async fn attempt(
         &self,
         plan: &Plan,
@@ -243,9 +243,9 @@ impl Task {
         // is late, though the wall clock reads a moment earlier.
         let start = Instant::now();
         let late = start + Duration::from_millis((before - waited).max(0) as u64);
-        // A read that can't start within its timeout missed its slot, as when the server reads
-        // too much at once.
-        let wait = late.min(start + plan.timeout());
+        // A read that can't start in time missed its slot, as when the server reads too much at
+        // once.
+        let wait = late.min(start + TIMEOUT);
         let turn = tokio::select! {
             turn = tokio::time::timeout_at(wait, self.reads.clone().acquire_owned()) => turn,
             _ = plans.wait_for(Option::is_none) => return Attempt::Dropped(None),
@@ -261,7 +261,7 @@ impl Task {
         if plans.borrow().as_ref() != Some(plan) {
             return Attempt::Late;
         }
-        let turn = Turn::new(&self.reads, turn, wait, plan.timeout());
+        let turn = Turn::new(&self.reads, turn, wait, TIMEOUT);
         let read = turn.run(self.reader.read(reading, held));
         let read = tokio::select! {
             read = read => read.unwrap_or_else(|_| Err(Error::new("live_read_timeout", 504))),
@@ -444,7 +444,7 @@ enum Attempt {
     /// It read from the first instant it holds until the second, and failed: it holds no turn,
     /// as there's nothing to keep.
     Failed(i64, i64, Error),
-    /// Its turn didn't come within its timeout, begun at the instant it holds.
+    /// Its turn didn't come within `TIMEOUT`, waited for from the instant it holds.
     Busy(i64),
     /// Its turn came no earlier than it had to start before, or none came before then, or its
     /// plan changed.

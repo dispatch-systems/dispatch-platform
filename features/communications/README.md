@@ -225,7 +225,7 @@ day's route, until then; the next day's drivers fill it as its live reads start.
   leaves what's open.
 - **Search** finds work conversations, across days, by a driver's name or the digits of any work
   phone they texted on.
-- **Fresh:** read when it or Recents shows, again every minute while the page is in view
+- **Fresh:** read when it or Recents shows, again every half a minute while the page is in view
   (`ROUTES_READ_MS`), as live reads say nothing as they come, at once when an update changes a
   work conversation or the list the page opens with turns out newer (`revision`), and as the page
   comes back into view or the browser back online, a read that failed tried again, as the

@@ -54,11 +54,11 @@ test('Live Route Data words the schedule its page of Settings refuses, and keeps
   // Chosen out of order, the days are kept in the week's.
   await section.getByRole('button', { name: 'Wed', exact: true }).click();
   await section.getByRole('button', { name: 'Mon', exact: true }).click();
-  await section.getByLabel('Every', { exact: true }).selectOption({ label: '15 min' });
+  await section.getByLabel('Every', { exact: true }).selectOption({ label: '30 sec' });
   await save.click();
   await expect(page.getByText('Collection saved', { exact: true })).toBeVisible();
   const values = await kept();
-  expect([values.days, values.every]).toEqual([['mon', 'wed'], '15']);
+  expect([values.days, values.every]).toEqual([['mon', 'wed'], '0.5']);
 });
 
 test('Live Route Data shows its last read, its next and its last error on its page of Settings', async ({

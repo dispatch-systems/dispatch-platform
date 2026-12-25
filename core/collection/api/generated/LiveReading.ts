@@ -4,7 +4,7 @@ import type { LiveRead } from "./LiveRead";
 
 /**
  * How a live reader reads for the DSP, as Settings shows it with the section that sets when
- * it reads: its last read and its last failure, from the last two weeks' records, and when it
+ * it reads: its last read and its last failure, from the last three days' records, and when it
  * reads next.
  */
 export type LiveReading = { lastRead: LiveRead | null, nextRead: string, lastError: LiveError | null, };

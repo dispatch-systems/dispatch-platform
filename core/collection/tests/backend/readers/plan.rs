@@ -35,6 +35,14 @@ fn plan(start: &str, stop: &str) -> Plan {
 }
 
 #[test]
+fn a_schedule_reads_every_half_a_minute_at_most() {
+    let every = |seconds| std::time::Duration::from_secs(seconds);
+    let schedule = |seconds| Schedule::new(Days::ALL, "08:00", "21:00", every(seconds));
+    assert_eq!(schedule(29).unwrap_err().code, "invalid_schedule");
+    assert!(schedule(30).is_ok());
+}
+
+#[test]
 fn a_window_closes_the_same_day_the_next_or_a_whole_day_on() {
     let day = plan("08:00", "21:00").day(date("2026-10-20"));
     assert_eq!(
@@ -92,6 +100,27 @@ fn reads_fall_on_a_grid_of_its_interval_from_the_window_start() {
         quarterly.slot_after(&day, local("2026-10-20 12:04:00")),
         local("2026-10-20 12:15:00")
     );
+}
+
+#[test]
+fn spaced_reads_pass_over_the_slots_too_near_the_one_the_last_ended_in() {
+    let seconds = std::time::Duration::from_secs;
+    let at = |time: &str| local(&format!("2026-10-20 {time}"));
+    for (every, apart, next) in [
+        (30, 0, "08:05:00"),
+        (30, 60, "08:05:30"),
+        (30, 300, "08:09:30"),
+        // Five minutes are three intervals of two.
+        (120, 300, "08:10:00"),
+        (300, 60, "08:05:00"),
+    ] {
+        let mut plan = reading(EVERY_DAY, "08:00", "21:00", seconds(every));
+        plan.schedule = plan.schedule.spaced(seconds(apart));
+        let day = plan.day(date("2026-10-20"));
+        let next_slot = plan.slot_after(&day, at("08:04:50"));
+        assert_eq!(next_slot, at(next), "{every} s, {apart} s apart");
+        assert_eq!(plan.slot_after(&day, i64::MIN), day.open);
+    }
 }
 
 #[test]

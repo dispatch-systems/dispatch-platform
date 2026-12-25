@@ -1,6 +1,6 @@
 //! How a live reader reads for a DSP, as Settings shows it with the section that sets when it
 //! reads: its last read, when it reads next by the DSP's plan, as its task does, and its last
-//! failure, from the records of the last two weeks.
+//! failure, from the records of the last three days.
 use super::{now, plan};
 use crate::{
     Error, Result,

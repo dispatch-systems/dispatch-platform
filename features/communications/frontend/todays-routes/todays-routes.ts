@@ -100,7 +100,7 @@ const busiest = (drivers: readonly RouteDriver[]) =>
 
 /**
  * Whom a conversation is with today, one source for all that shows it: whichever of two reads
- * answered last, Today's Routes' (`todays`), as it's read every minute while it shows, or their
+ * answered last, Today's Routes' (`todays`), as it's read again while it shows, or their
  * conversation's (`read`), as each change to it is. While Today's Routes lists a day, they're
  * working as it has them on a route by any ID Driver Match knows them by, or by the driver a work
  * conversation is with. A work conversation shows the route and work phone it lists by its own
