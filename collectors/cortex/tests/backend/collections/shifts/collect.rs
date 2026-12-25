@@ -1,10 +1,10 @@
 use super::*;
+use crate::connection::gate::tests::listen;
 use axum::{
     Router,
     http::{Response, Uri},
     routing::get,
 };
-use dispatch_core::collection::browser::http::FIXTURE;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -30,8 +30,7 @@ fn reply(body: Value) -> Response<String> {
 
 #[tokio::test]
 async fn both_weeks_are_read_at_the_service_area_every_assignment_with_its_driver() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let origin = format!("http://{FIXTURE}:{}", listener.local_addr().unwrap().port());
+    let (listener, origin) = listen().await;
     // What the stand-in answers: the week, a row of another service area, a week with no shift
     // yet, a roster naming no driver, an error, or a session Amazon ended.
     let scenario = Arc::new(Mutex::new("week"));
