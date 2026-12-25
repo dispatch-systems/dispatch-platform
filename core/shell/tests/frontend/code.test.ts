@@ -19,7 +19,7 @@ test('a page draws at once when its code is in, and with what stands for it unti
   assert.match(drawn(), /<p>Routes<\/p>/);
 });
 
-test('a page whose code failed to load asks for it again on the next visit, and keeps what came', async () => {
+test('a page whose code failed to load asks for it again as it’s drawn, or on the next visit once that failed, and keeps what came', async () => {
   let offline = true;
   const load = loads(async () => {
     if (offline) throw new Error('offline');
@@ -27,9 +27,13 @@ test('a page whose code failed to load asks for it again on the next visit, and 
   });
   const Page = component(load, ({ Page }) => Page);
   const drawn = () => renderToString(createElement(Page, { name: 'Routes' }));
-  // Warmed with nobody waiting for it: a failure left unhandled fails this test.
+  // Warmed with nobody waiting for it, its failure is nobody's: one left unhandled fails this test.
   void load();
   await new Promise(setImmediate);
+  assert.throws(drawn, /suspended/);
+  // Waited for, it's the page's: asked for again at each draw, it would never end offline.
+  await new Promise(setImmediate);
+  assert.throws(drawn, /offline/);
   assert.throws(drawn, /offline/);
 
   // A visit asks for the page's code before it draws the page, which then waits for it.

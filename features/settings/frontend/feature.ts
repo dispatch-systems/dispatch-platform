@@ -11,11 +11,12 @@ declare module '../../../core/shell/frontend/runtime/slots.js' {
 }
 
 // The page, what the member has in Settings and the code of the page it opens on load
-// together, so the page opens whole. Its sidebar is in the same code.
-const load = loads((access?: Access) =>
-  Promise.all([import('./index.js'), preloadSettings(access?.view)]).then(([module]) => module),
-);
-const SettingsPage = component(load, (module) => module.SettingsPage);
+// together, so the page opens whole. Its sidebar is in the same code. Drawn first, the page shows
+// that the rest is on its way.
+const loadPage = loads(() => import('./index.js'));
+const load = (access?: Access) =>
+  Promise.all([loadPage(), preloadSettings(access?.view)]).then(([module]) => module);
+const SettingsPage = component(loadPage, (module) => module.SettingsPage);
 
 export const feature: FrontendFeature = {
   name: 'settings',
@@ -28,7 +29,7 @@ export const feature: FrontendFeature = {
       scope: 'dsp',
       label: 'Settings',
       icon: Settings,
-      draw: { load: () => import('./index.js').then((module) => module.SettingsSidebar) },
+      draw: { load: () => loadPage().then((module) => module.SettingsSidebar) },
     },
   ],
   routes: [
