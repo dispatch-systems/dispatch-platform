@@ -65,26 +65,30 @@ pub(super) async fn stage_capture(
     dsp: &str,
     key: &str,
     request: Request,
-    mut capture: Capture,
+    capture: Capture,
     mine: impl Fn(&Store) -> Result<()> + Clone + Send + 'static,
 ) -> Result<Staged> {
     let blocking = blocking("routes.stage_failed");
-    let (capture_checked, responses) = tokio::task::spawn_blocking(move || {
+    let (capture, responses) = tokio::task::spawn_blocking(move || {
         capture.validate(&request)?;
-        let responses = prepare_lists(&capture)?;
+        let responses = prepare_lists(&capture.lists)?;
         Ok::<_, Error>((capture, responses))
     })
     .await
     .map_err(blocking)??;
-    capture = capture_checked;
-    let shaper = std::sync::Arc::new(Shaper::new(&capture));
-    let itineraries = std::mem::take(&mut capture.itineraries);
+    let Capture {
+        mode,
+        lists,
+        itineraries,
+        ..
+    } = capture;
+    let shaper = std::sync::Arc::new(Shaper::new(&lists.summaries));
     let count = itineraries.len();
     let (d, k, check) = (dsp.to_owned(), key.to_owned(), mine.clone());
     let staged = state
         .run_unpublished(dsp, move |db| {
             check(db)?;
-            stage_prepared_routes_start(db, &d, &k, &capture, count, &responses)
+            stage_prepared_routes_start(db, &d, &k, mode, &lists, count, &responses)
         })
         .await?;
     let shape = |batch: Vec<ItineraryCapture>| {

@@ -93,12 +93,12 @@ async fn ready() -> (Server, String, String, Who, Capture) {
     (server, a, b, who, capture)
 }
 fn later(read: &Capture) -> Capture {
-    Capture {
-        started_at: read.started_at + 1,
-        finished_at: read.finished_at + 1,
-        ..read.clone()
-    }
+    let mut later = read.clone();
+    later.lists.started_at += 1;
+    later.lists.finished_at += 1;
+    later
 }
+/// Keeps `read`'s lists as a live reader does.
 async fn keep(
     state: &Arc<State>,
     dsp: &str,
@@ -109,12 +109,12 @@ async fn keep(
         .read(move |db| db.connection_revision(&at, cortex::PROVIDER))
         .await?
         .unwrap();
-    dispatch_routes::keep_live(state, dsp, read, revision).await
+    dispatch_routes::keep_live(state, dsp, read.lists, revision).await
 }
 /// Collects `read` under `key` as the standard collection does, its features not told yet.
 async fn collect(state: &Arc<State>, dsp: &str, key: &str, read: Capture) {
     let (at, key) = (dsp.to_owned(), key.to_owned());
-    let (day, mode) = (read.scope.date.clone(), read.mode);
+    let (day, mode) = (read.lists.scope.date.clone(), read.mode);
     let queue = move |db: &Store| db.enqueue_routes(&at, None, &key, Some(&day), mode, 1);
     state.write(Changes::Nothing, queue).await.unwrap();
     let data = serde_json::to_value(read).unwrap();
@@ -142,8 +142,8 @@ async fn sheet(server: &Server, who: &Who, code: &str) -> Value {
     answer.body["person"]["name"].clone()
 }
 fn rename(read: &mut Capture, n: usize, first: Value) {
-    read.summaries["transporters"][n]["firstName"] = first.clone();
-    read.route_summaries["transporters"][n]["firstName"] = first.clone();
+    read.lists.summaries["transporters"][n]["firstName"] = first.clone();
+    read.lists.route_summaries["transporters"][n]["firstName"] = first.clone();
     if let Some(itinerary) = read.itineraries.get_mut(n) {
         let mut detail: Value = serde_json::from_str(&itinerary.detail.text().unwrap()).unwrap();
         detail["transporters"][0]["firstName"] = first;
@@ -151,8 +151,8 @@ fn rename(read: &mut Capture, n: usize, first: Value) {
     }
 }
 fn surname(read: &mut Capture, n: usize, last: &str) {
-    read.summaries["transporters"][n]["lastName"] = json!(last);
-    read.route_summaries["transporters"][n]["lastName"] = json!(last);
+    read.lists.summaries["transporters"][n]["lastName"] = json!(last);
+    read.lists.route_summaries["transporters"][n]["lastName"] = json!(last);
     if let Some(itinerary) = read.itineraries.get_mut(n) {
         let mut detail: Value = serde_json::from_str(&itinerary.detail.text().unwrap()).unwrap();
         detail["transporters"][0]["lastName"] = json!(last);
@@ -189,10 +189,8 @@ async fn live_proof_keeps_only_unchanged_people_and_still_refreshes_routes() {
     let (server, a, b, who, mut read) = ready().await;
     let state = &server.state;
     // Known names before itineraries arrive: the route list's assignment-only writer.
-    let summaries = read.summaries["itinerarySummaries"].clone();
-    let itineraries = read.itineraries.clone();
-    read.summaries["itinerarySummaries"] = json!([]);
-    read.itineraries.clear();
+    let summaries = read.lists.summaries["itinerarySummaries"].clone();
+    read.lists.summaries["itinerarySummaries"] = json!([]);
     keep(state, &a, read.clone()).await.unwrap();
     let mut before = everyone(state, &a).await;
     let second = everyone(state, &b).await;
@@ -202,25 +200,18 @@ async fn live_proof_keeps_only_unchanged_people_and_still_refreshes_routes() {
     assert_eq!(name(&before, "driver-2"), "Second Driver");
     assert_eq!(other_read(state, &a, 1).await, 1);
     read = later(&read);
-    read.route_summaries["backendTime"] = json!(42);
+    read.lists.route_summaries["rmsRouteSummaries"][0]["totalStops"] = json!(42);
     let kept = keep(state, &a, read.clone()).await.unwrap();
-    assert!(kept.changed > 0);
+    assert_eq!(kept.changed, 1);
     let at = a.clone();
-    let raw = state
+    let stops = state
         .read(move |db| {
-            let live = db.routes_live_db(&at)?;
-            let body: Vec<u8> = live.0.query_row(
-                "SELECT body FROM route_raw WHERE name='route_summaries'",
-                [],
-                |row| row.get(0),
-            )?;
-            Ok(serde_json::from_slice::<Value>(&dispatch_routes::gunzip(
-                &body,
-            )?)?)
+            let first = "SELECT total_stops FROM routes WHERE route_id='1000'";
+            db.routes_live_db(&at)?.count(first, [])
         })
         .await
         .unwrap();
-    assert_eq!(raw["backendTime"], 42);
+    assert_eq!(stops, 42);
     assert!(Arc::ptr_eq(&before, &everyone(state, &a).await));
     assert!(Arc::ptr_eq(&second, &everyone(state, &b).await));
     assert_eq!(counts(&server, &who).await, initial_counts);
@@ -256,10 +247,10 @@ async fn live_proof_keeps_only_unchanged_people_and_still_refreshes_routes() {
     // Duplicate assignment records retain input order. A temporary rename followed by
     // restoration is deliberately conservative, even though the final spelling is equal.
     read = later(&read);
-    let original = read.route_summaries["transporters"].clone();
+    let original = read.lists.route_summaries["transporters"].clone();
     let mut transient = original[0].clone();
     transient["firstName"] = json!("Transient");
-    read.route_summaries["transporters"]
+    read.lists.route_summaries["transporters"]
         .as_array_mut()
         .unwrap()
         .insert(0, transient);
@@ -268,12 +259,11 @@ async fn live_proof_keeps_only_unchanged_people_and_still_refreshes_routes() {
     assert!(!Arc::ptr_eq(&before, &after));
     assert_eq!(name(&after, "driver-1"), "Driver");
     before = after;
-    read.route_summaries["transporters"] = original;
+    read.lists.route_summaries["transporters"] = original;
     // Itinerary rows now override assigned values; adding activity without a new driver
     // must invalidate even if names/Everyone fields would happen to be identical.
     read = later(&read);
-    read.summaries["itinerarySummaries"] = summaries.clone();
-    read.itineraries = itineraries.clone();
+    read.lists.summaries["itinerarySummaries"] = summaries.clone();
     rename(&mut read, 0, json!("Katherine"));
     keep(state, &a, read.clone()).await.unwrap();
     let active = everyone(state, &a).await;
@@ -286,12 +276,12 @@ async fn live_proof_keeps_only_unchanged_people_and_still_refreshes_routes() {
     before = active;
     let day_events = heard(&a, "day");
     read = later(&read);
-    read.summaries["backendTime"] = json!(99);
-    read.summaries["transporters"][0]["lastLocation"] = json!({"latitude":34.2,"longitude":-118.2});
-    read.summaries["itinerarySummaries"][0]["completedLocations"] = json!(1);
+    read.lists.summaries["transporters"][0]["lastLocation"] =
+        json!({"latitude":34.2,"longitude":-118.2});
+    read.lists.summaries["itinerarySummaries"][0]["completedLocations"] = json!(1);
     keep(state, &a, read.clone()).await.unwrap();
     assert!(Arc::ptr_eq(&before, &everyone(state, &a).await));
-    assert_eq!(heard(&a, "day"), day_events + 1);
+    assert_eq!(heard(&a, "day"), day_events);
     let at = a.clone();
     assert_eq!(
         state
@@ -307,18 +297,11 @@ async fn live_proof_keeps_only_unchanged_people_and_still_refreshes_routes() {
     );
     // A second itinerary for one driver contributes no extra distinct active day.
     read = later(&read);
-    let mut duplicate = read.summaries["itinerarySummaries"][0].clone();
+    let listed = read.lists.summaries["itinerarySummaries"].as_array_mut();
+    let listed = listed.unwrap();
+    let mut duplicate = listed[0].clone();
     duplicate["itineraryId"] = json!("itinerary-extra");
-    read.summaries["itinerarySummaries"]
-        .as_array_mut()
-        .unwrap()
-        .push(duplicate);
-    let mut itinerary = read.itineraries[0].clone();
-    itinerary.id = "itinerary-extra".into();
-    let mut detail: Value = serde_json::from_str(&itinerary.detail.text().unwrap()).unwrap();
-    detail["itineraryDetails"]["itineraryId"] = json!("itinerary-extra");
-    itinerary.detail = dispatch_cortex::routes::Detail::of_text(&detail.to_string()).unwrap();
-    read.itineraries.push(itinerary);
+    listed.push(duplicate);
     keep(state, &a, read.clone()).await.unwrap();
     assert!(Arc::ptr_eq(&before, &everyone(state, &a).await));
     assert_eq!(
@@ -327,11 +310,10 @@ async fn live_proof_keeps_only_unchanged_people_and_still_refreshes_routes() {
     );
     // Remove driver-2's activity while its assigned name remains in the driver table.
     read = later(&read);
-    read.summaries["itinerarySummaries"]
+    read.lists.summaries["itinerarySummaries"]
         .as_array_mut()
         .unwrap()
         .remove(1);
-    read.itineraries.remove(1);
     keep(state, &a, read.clone()).await.unwrap();
     let removed = everyone(state, &a).await;
     assert!(!Arc::ptr_eq(&before, &removed));
@@ -340,9 +322,9 @@ async fn live_proof_keeps_only_unchanged_people_and_still_refreshes_routes() {
     assert_eq!(heard(&a, "people"), initial_events);
     // Equal distinct counts with different active IDs are a semantic change too.
     read = later(&read);
-    read.summaries["itinerarySummaries"] = json!([summaries[1]]);
-    read.itineraries = vec![itineraries[1].clone()];
-    read.route_summaries["transporters"][0]["firstName"] = json!("Katherine");
+    read.lists.summaries["itinerarySummaries"] = json!([summaries[1]]);
+    read.itineraries.remove(0);
+    read.lists.route_summaries["transporters"][0]["firstName"] = json!("Katherine");
     keep(state, &a, read.clone()).await.unwrap();
     let swapped = everyone(state, &a).await;
     assert!(!Arc::ptr_eq(&removed, &swapped));
@@ -358,7 +340,7 @@ async fn live_proof_keeps_only_unchanged_people_and_still_refreshes_routes() {
     assert!(Arc::ptr_eq(&second, &everyone(state, &b).await));
     // Authoritative source workdays survive clearing the live day: history still drove.
     let at = a.clone();
-    let day = read.scope.date.clone();
+    let day = read.lists.scope.date.clone();
     let (worked, collected) = state
         .read(move |db| {
             let kind = dispatch_routes::FEATURE
@@ -404,7 +386,7 @@ async fn fallback_refusal_and_errors_keep_existing_coherence() {
         read = later(&read);
         keep(state, &a, read.clone()).await.unwrap();
         assert!(!Arc::ptr_eq(&before, &everyone(state, &a).await));
-        let (at, day) = (a.clone(), read.scope.date.clone());
+        let (at, day) = (a.clone(), read.lists.scope.date.clone());
         let (first, last) = server
             .state
             .read(move |db| {
@@ -495,7 +477,7 @@ async fn fallback_refusal_and_errors_keep_existing_coherence() {
     }).await.unwrap();
     let before = everyone(state, &a).await;
     let mut rejected = later(&read);
-    rejected.summaries["itinerarySummaries"][0]["completedLocations"] = json!(0);
+    rejected.lists.summaries["itinerarySummaries"][0]["completedLocations"] = json!(0);
     assert!(keep(state, &a, rejected).await.is_err());
     assert!(Arc::ptr_eq(&before, &everyone(state, &a).await));
     // On MayChange the same rollback may evict, and must never resurrect the old Arc.
@@ -549,7 +531,7 @@ async fn fallback_refusal_and_errors_keep_existing_coherence() {
         .await
         .unwrap()
         .unwrap();
-    let error = dispatch_routes::keep_live(state, &a, later(&read), revision + 1)
+    let error = dispatch_routes::keep_live(state, &a, later(&read).lists, revision + 1)
         .await
         .unwrap_err();
     assert_eq!(error.code, "connection_changed");
@@ -648,7 +630,7 @@ async fn cached_questions_and_decisions_refresh_while_unchanged_live_inputs_reus
     let second = everyone(state, &b).await;
     assert_eq!(counts(&server, &who).await, json!({"questions":1}));
     read = later(&read);
-    read.summaries["backendTime"] = json!(33);
+    read.lists.summaries["itinerarySummaries"][0]["completedLocations"] = json!(1);
     keep(state, &a, read.clone()).await.unwrap();
     assert!(Arc::ptr_eq(&before, &everyone(state, &a).await));
     assert_eq!(counts(&server, &who).await, json!({"questions":1}));
@@ -730,7 +712,7 @@ async fn cached_questions_and_decisions_refresh_while_unchanged_live_inputs_reus
 async fn historical_workday_membership_remains_a_broad_matching_input() {
     let (server, a, _b, who, read) = ready().await;
     let state = &server.state;
-    let today = dispatch_core::foundation::clock::date(&read.scope.date).unwrap();
+    let today = dispatch_core::foundation::clock::date(&read.lists.scope.date).unwrap();
     // Two real payroll publications cover both days even across a pay-period boundary.
     for back in [2, 1] {
         let (at, date) = (a.clone(), today - back.days());
@@ -793,8 +775,8 @@ async fn historical_workday_membership_remains_a_broad_matching_input() {
     // Change active workdays with the same retained driver rows/names, replacing only the
     // second historical day with driver-2. Historical writers never use the live exception.
     let mut capture = later(&second_day.unwrap());
-    let second_summary = capture.summaries["itinerarySummaries"][1].clone();
-    capture.summaries["itinerarySummaries"] = json!([second_summary]);
+    let second_summary = capture.lists.summaries["itinerarySummaries"][1].clone();
+    capture.lists.summaries["itinerarySummaries"] = json!([second_summary]);
     capture.itineraries.remove(0);
     collect(state, &a, "directory-workday-replaced", capture).await;
     assert!(!Arc::ptr_eq(&before, &everyone(state, &a).await));

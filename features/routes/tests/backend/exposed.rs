@@ -267,12 +267,11 @@ async fn live_route_data_reads_today_with_its_assigned_routes_and_phones_only_wh
         "dspAbbreviation":"NLOG"}))
     .unwrap()
     .unwrap();
-    let mut read = dispatch_cortex::routes::fixture(&request).unwrap();
+    let mut read = dispatch_cortex::routes::fixture(&request).unwrap().lists;
     let mut dispatched = read.clone();
     dispatched.finished_at += 1;
     let first = read.summaries["itinerarySummaries"][0].clone();
     read.summaries["itinerarySummaries"] = json!([first]);
-    read.itineraries.truncate(1);
     // Another provider's route at the station, its driver assigned, is none of the DSP's.
     let mut other = read.route_summaries["rmsRouteSummaries"][1].clone();
     other["routeId"] = json!("2000");
@@ -388,7 +387,8 @@ async fn live_route_data_reads_today_with_its_assigned_routes_and_phones_only_wh
 
 /// `read` with its list showing no driver's phone, so each itinerary shows its own response's.
 fn unlisted(read: &mut Capture) {
-    for driver in read.summaries["transporters"].as_array_mut().unwrap() {
+    let drivers = &mut read.lists.summaries["transporters"];
+    for driver in drivers.as_array_mut().unwrap() {
         driver.as_object_mut().unwrap().remove("workPhoneNumber");
     }
 }
@@ -472,7 +472,7 @@ async fn a_days_work_phones_are_each_drivers_latest_saying_when_two_share_one() 
         .expect("Routes is on");
     assert_eq!(live.day_phones(&db, &dsp).unwrap(), DayPhones::Uncollected);
     let request = day_request(&db, &dsp, &today.to_string(), Mode::Snapshot).unwrap();
-    let mut read = dispatch_cortex::routes::fixture(&request).unwrap();
+    let mut read = dispatch_cortex::routes::fixture(&request).unwrap().lists;
     read.summaries["transporters"][0]["workPhoneNumber"] = json!("+1 555 010 0009");
     let ever = |phone: &str| routes.ever_work_phone(&db, &dsp, phone).unwrap();
     assert!(!ever("5550100009"));

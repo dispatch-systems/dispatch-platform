@@ -1,6 +1,6 @@
 //! Routes' facade and shared identities. Historical (`routedata`) and live (`routelive`)
-//! databases keep normalized rows and whole compressed responses for reprocessing.
-//! Browser and HTTP captures are untrusted input.
+//! databases keep normalized rows, historical route data each whole response too, compressed,
+//! for reprocessing. Browser and HTTP captures are untrusted input.
 pub(crate) mod changed;
 pub(crate) mod exposed;
 pub(crate) mod keeper;

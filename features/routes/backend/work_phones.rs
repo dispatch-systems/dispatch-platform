@@ -4,7 +4,7 @@
 //! for it (`Stored`). A saved day kept before Routes kept them has them extracted from its stored
 //! responses by the same rule (`phone_backfill`). A day's read answers each driver's latest
 //! (`DayPhones`), and the days kept whether a number was ever one.
-use super::shaping::PreparedItinerary;
+use super::shaping::ItineraryRows;
 use dispatch_core::{
     Result,
     db::{Db, s},
@@ -24,7 +24,7 @@ pub(super) fn digits(text: &str) -> Option<String> {
     (digits.len() >= 10).then(|| digits[digits.len() - 10..].to_owned())
 }
 
-impl PreparedItinerary {
+impl ItineraryRows {
     /// The work phone its read shows (`Shaper::work_phone`), or the one it keeps.
     fn work_phone(&self) -> Option<&str> {
         let (_, phone) = self.columns.iter().find(|(c, _)| c == "work_phone")?;
@@ -140,7 +140,7 @@ impl Stored {
             .collect()
     }
     /// `itineraries`, a read of the day shaped, each that shows no phone given the one it keeps.
-    pub(super) fn keep_in(&self, itineraries: &mut [PreparedItinerary]) {
+    pub(super) fn keep_in(&self, itineraries: &mut [ItineraryRows]) {
         let read: Vec<_> = (itineraries.iter())
             .map(|i| (i.id.as_str(), i.transporter_id.as_str(), i.work_phone()))
             .collect();
@@ -151,8 +151,8 @@ impl Stored {
             }
         }
     }
-    /// `publication`'s itineraries in `routes`, a read of the day staged, each that shows no phone
-    /// given the one it keeps, inside the caller's transaction.
+    /// `publication`'s itineraries in `routes`, a read of the day staged or rebuilt, each that shows
+    /// no phone given the one it keeps, inside the caller's transaction.
     pub(super) fn keep_staged(&self, routes: &Db, publication: &str) -> Result<()> {
         if self.is_empty() {
             return Ok(());

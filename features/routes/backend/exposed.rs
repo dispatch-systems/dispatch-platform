@@ -179,9 +179,9 @@ impl Live {
 
 /// What the drivers holding `ids`, or every driver, drove from `from` to `to` at `station` as
 /// `routes` holds it, and which of those days were collected. Live, with the routes they're
-/// assigned to and haven't started, and without the packages not delivered: until the day is done
-/// those are most of its packages, which no reader of it asks for.
-fn driven(
+/// assigned to and haven't started, and without the packages not delivered, which its lists only
+/// count.
+pub(super) fn driven(
     routes: &Db,
     station: &str,
     ids: Option<&[String]>,

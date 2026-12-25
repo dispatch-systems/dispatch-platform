@@ -1,16 +1,18 @@
 //! The live reader: today's routes at a DSP's station, read on the days, inside the window and as
-//! often as its settings set, and kept as live route data.
+//! often as its settings set, and kept as live route data. A read is Cortex's two lists of the day,
+//! which say how far along each route is, and never a route's own response: the day's collection
+//! reads those, once.
 //!
 //! A read goes natively, with no browser: with the reader the last read left, or, as on a day's
 //! first, one made from the session the DSP's last sign-in saved. With neither, or once that
-//! reader fails, it opens the DSP's Cortex browser, reads the day as the routes collection does,
-//! and keeps the native reader the browser hands back for the next. Cortex briefly unavailable fails a read with no browser, and only a few in a row open
-//! one. A reader that fails on its first read after a browser handed it back leaves the next
-//! reads to the browser for a while, so a native reading that keeps failing doesn't add a
-//! failed read to every browser's. A native reader serves only the connection revision it was
-//! taken under: replacing the DSP's Cortex credentials, or disabling the connection, ends it, and
-//! a read taken under another revision is never kept. While the connection waits on its owner, as
-//! once Cortex asks for a person, nothing is read. A read is kept only whole.
+//! reader fails, it opens the DSP's Cortex browser, reads the lists there, and keeps the native
+//! reader the browser hands back for the next. Cortex briefly unavailable fails a read with no
+//! browser, and only a few in a row open one. A reader that fails on its first read after a browser
+//! handed it back leaves the next reads to the browser for a while, so a native reading that keeps
+//! failing doesn't add a failed read to every browser's. A native reader serves only the connection
+//! revision it was taken under: replacing the DSP's Cortex credentials, or disabling the connection,
+//! ends it, and a read taken under another revision is never kept. While the connection waits on its
+//! owner, as once Cortex asks for a person, nothing is read. A read is kept only with both lists.
 use super::settings;
 use dispatch_core::{
     Code, Error, Result,
@@ -21,7 +23,7 @@ use dispatch_core::{
 use dispatch_cortex::{
     self as cortex,
     discovery::Scope,
-    routes::{self, Browser, Capture, Failure, Native, Request},
+    routes::{self, Browser, Failure, Lists, Native, Request},
 };
 
 /// Native reads in a row that may find Cortex unavailable, each failing without a browser,
@@ -38,8 +40,8 @@ pub static READER: Routes = Routes;
 /// Its id: permanent, as each read's record is kept under it.
 pub(crate) const ID: &str = "live_route_data.routes";
 
-/// What the reader keeps in memory for a DSP between its reads: the native reader that reads
-/// the day, and when the next read goes to the browser.
+/// What the reader keeps in memory for a DSP between its reads: the native reader of the day's
+/// lists, and when the next read goes to the browser.
 #[derive(Default)]
 pub struct Held {
     native: Option<Handed>,
@@ -74,7 +76,7 @@ impl Ladder {
     fn native_first(&self) -> bool {
         self.browser_reads == 0
     }
-    /// The native reader read the day whole.
+    /// The native reader read both lists.
     fn read_natively(&mut self) {
         self.unavailable = 0;
         self.fresh = false;
@@ -94,7 +96,7 @@ impl Ladder {
     fn browsing(&mut self) {
         self.browser_reads = self.browser_reads.saturating_sub(1);
     }
-    /// The browser read the day and handed back a native reader.
+    /// The browser read the lists and handed back a native reader.
     fn browsed(&mut self) {
         self.unavailable = 0;
         self.fresh = true;
@@ -107,22 +109,22 @@ impl Ladder {
     }
 }
 
-/// One whole read of today, and how it was read.
+/// One read of today, and how it was read.
 pub struct Read {
-    capture: Capture,
+    lists: Lists,
     /// The revision of the DSP's Cortex connection it was read under.
     revision: i64,
     /// Whether it opened the DSP's browser.
     browser: bool,
     /// What read it and why native reading fell back, as a job's metrics name them.
     labels: Vec<&'static str>,
-    /// What it met of throttling and what it reused of the read before (`Native::counts`).
+    /// What it met of throttling (`Native::counts`).
     met: Counts,
 }
 
 impl Held {
-    /// The day `request` names under the connection's `revision`: natively, or in the DSP's
-    /// browser when that can't read it.
+    /// The lists of the day `request` names under the connection's `revision`: natively, or in the
+    /// DSP's browser when that can't read them.
     async fn read(&mut self, reading: &Reading, request: &Request, revision: i64) -> Result<Read> {
         let check = authorize(&reading.state, &reading.dsp, request, revision);
         self.resume(reading, request, revision).await?;
@@ -165,12 +167,12 @@ impl Held {
         });
         let fallback = if let Some(handed) = native {
             let native = &mut handed.native;
-            let fallback = match native.read_checked(&handed.scope, request, check).await {
-                Ok(capture) => {
+            let fallback = match native.read_lists(&handed.scope, request, check).await {
+                Ok(lists) => {
                     self.ladder.read_natively();
                     let revision = handed.revision;
                     return Ok(Ok(Read {
-                        capture,
+                        lists,
                         revision,
                         browser: false,
                         labels: vec![routes::NATIVE],
@@ -211,7 +213,7 @@ impl Held {
     }
 
     /// Install a browser's reader before awaiting it: even its first read can be
-    /// throttled or cancelled. An incomplete capture is never handed back for keeping.
+    /// throttled or cancelled. A read missing a list is never handed back for keeping.
     async fn read_fresh(
         &mut self,
         native: Native,
@@ -227,11 +229,11 @@ impl Held {
         });
         let handed = self.native.as_mut().expect("installed native reader");
         let native = &mut handed.native;
-        let fallback = match native.read_checked(&handed.scope, request, check).await {
-            Ok(capture) => {
+        let fallback = match native.read_lists(&handed.scope, request, check).await {
+            Ok(lists) => {
                 self.ladder.browsed();
                 return Ok(Ok(Read {
-                    capture,
+                    lists,
                     revision,
                     browser: true,
                     labels: vec![routes::NATIVE],
@@ -305,7 +307,7 @@ impl LiveReader for Routes {
     fn kept<'a>(&'a self, reading: &'a Reading, read: Read) -> Pending<'a, Counts> {
         Box::pin(async move {
             let (state, dsp) = (&reading.state, &reading.dsp);
-            let kept = dispatch_routes::keep_live(state, dsp, read.capture, read.revision).await?;
+            let kept = dispatch_routes::keep_live(state, dsp, read.lists, read.revision).await?;
             let mut counts = kept.counts();
             if read.browser {
                 counts.push(("browser", 1));
@@ -359,8 +361,8 @@ fn authorize(
     }
 }
 
-/// Today's routes read in the DSP's Cortex browser, and the scope they were read in. The browser
-/// is the reader's alone while it reads, and closes after.
+/// Today's lists read in the DSP's Cortex browser, which leaves `held` a native reader on its
+/// session for the next read. The browser is the reader's alone while it reads, and closes after.
 async fn browse(
     reading: &Reading,
     request: &Request,
@@ -388,18 +390,17 @@ async fn browse(
                 Err(fallback) => labels.push(fallback),
             }
         }
-        let day = browser.read(request, &scope, check).await?;
+        let (lists, method) = browser.read(request, &scope, check).await?;
         held.ladder.browsed();
-        held.native = day.native.map(|native| Handed {
+        held.native = browser.reader().await?.map(|native| Handed {
             native,
             scope,
             revision,
         });
-        labels.extend(day.fallback);
         labels.dedup();
-        labels.extend(day.method);
+        labels.extend(method);
         Ok(Read {
-            capture: day.capture,
+            lists,
             revision,
             browser: true,
             labels,

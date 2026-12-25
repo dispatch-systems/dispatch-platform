@@ -157,13 +157,13 @@ pub(super) async fn publish_edited(
 /// shows them on `phone`.
 pub(super) fn later(read: &mut Capture, driver: &str, phone: &str) {
     let id = format!("itinerary-{}", read.itineraries.len() + 1);
-    let mut summary = read.summaries["itinerarySummaries"][0].clone();
+    let listed = &mut read.lists.summaries["itinerarySummaries"];
+    let mut summary = listed[0].clone();
     let began = summary["itineraryStartTime"].as_i64().unwrap() + 3_600_000;
     summary["itineraryId"] = json!(id);
     summary["transporterId"] = json!(driver);
     summary["itineraryStartTime"] = json!(began);
-    let summaries = read.summaries["itinerarySummaries"].as_array_mut();
-    summaries.unwrap().push(summary);
+    listed.as_array_mut().unwrap().push(summary);
     let mut response: serde_json::Value =
         serde_json::from_str(&read.itineraries[0].detail.text().unwrap()).unwrap();
     response["itineraryDetails"]["itineraryId"] = json!(id);
@@ -234,10 +234,10 @@ fn days_follow_the_mode() {
 fn the_fixture_is_a_valid_day_whose_rows_add_up() {
     let capture = fixture(&request(Mode::Final)).unwrap();
     assert_eq!(capture.itineraries.len(), 2);
-    let shaped = Shaper::new(&capture)
+    let shaped = Shaper::new(&capture.lists.summaries)
         .shape(&capture.itineraries[1])
         .unwrap();
-    let (stops, tasks, day) = (&shaped.stops, &shaped.tasks, &shaped.day);
+    let (stops, tasks, day) = (&shaped.stops, &shaped.tasks, &shaped.rows.day);
     assert_eq!((stops.len(), tasks.len()), (2, 4));
     assert_eq!((day.delivered, day.picked_up, day.not_delivered), (1, 2, 1));
     assert_eq!((day.stops_total, day.stops_completed), (2, 2));
@@ -262,11 +262,11 @@ fn aggregate_response_bytes_stop_at_the_daily_limit() {
 #[test]
 fn a_list_too_large_to_read_back_is_refused() {
     let mut capture = fixture(&request(Mode::Final)).unwrap();
-    assert!(prepare_lists(&capture).is_ok());
+    assert!(prepare_lists(&capture.lists).is_ok());
     // Within the day's limit, and over what a read inflates of one response.
-    capture.route_summaries = json!([" ".repeat(MAX_BODY)]);
+    capture.lists.route_summaries = json!([" ".repeat(MAX_BODY)]);
     assert!(capture.validate_response_budget().is_ok());
-    let error = prepare_lists(&capture).err().unwrap();
+    let error = prepare_lists(&capture.lists).err().unwrap();
     assert_eq!(error.code, "routes_source_too_large");
 }
 #[test]
