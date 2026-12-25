@@ -391,10 +391,11 @@ pub struct DspProfile {
     pub setup_required: bool,
     pub support_visible: bool,
     /// Always true, for one release after AI Support: a tab open since before opens no DSP without
-    /// it, and after a rollback it hides the button from the DSP's members.
+    /// it, and after a rollback it hides the button from the DSP's members. Optional to the page, so
+    /// a tab open as it goes for good opens one all the same.
     #[serde(skip_deserializing)]
-    #[cfg_attr(feature = "ts", ts(skip))]
-    pub ai_support_hidden: bool,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub ai_support_hidden: Option<bool>,
 }
 impl Default for DspProfile {
     fn default() -> Self {
@@ -403,7 +404,7 @@ impl Default for DspProfile {
             station_code: String::new(),
             setup_required: false,
             support_visible: false,
-            ai_support_hidden: true,
+            ai_support_hidden: Some(true),
         }
     }
 }

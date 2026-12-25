@@ -57,6 +57,7 @@ const profile = z.object({
   stationCode: text,
   setupRequired: z.boolean(),
   supportVisible: z.boolean(),
+  aiSupportHidden: z.optional(z.boolean()),
 }) satisfies z.ZodMiniType<DspProfile>;
 const publicFeatures = new Set<string>(features);
 const publicPermissions = new Set<string>(permissions);
