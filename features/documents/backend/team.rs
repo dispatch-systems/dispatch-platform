@@ -275,7 +275,9 @@ async fn take_back(drive: &access::Drive, id: &str, shares: &mut Vec<Share>) -> 
 }
 
 /// Saves who has the folder, in `people`, where it differs from `before`, and emails the members
-/// in `mail`, who need a Google account.
+/// in `mail`, who need a Google account. A member the folder was taken back from who has Use
+/// Documents again by now is kept, without a share, and with the account they may have linked
+/// since: the next sync shares with them there.
 async fn save(
     state: &Arc<State>,
     owner: &Grant,
@@ -292,8 +294,15 @@ async fn save(
             for person in people.iter().filter(|person| !before.contains(person)) {
                 db.save_documents_person(dsp, person)?;
             }
-            for person in &before {
-                if known(&people, &person.user).is_none() {
+            let team = members(db, dsp)?;
+            for person in before {
+                if known(&people, &person.user).is_some() {
+                    continue;
+                }
+                if team.iter().any(|member| member.user == person.user) {
+                    let shared = None;
+                    db.save_documents_person(dsp, &Person { shared, ..person })?;
+                } else {
                     db.remove_documents_person(dsp, &person.user)?;
                 }
             }

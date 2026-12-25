@@ -87,6 +87,19 @@ async fn leaves_documents(state: &Arc<State>, dsp: &str, user: &str) {
         .await
         .unwrap();
 }
+/// Gives the member `user` a new role with Use Documents, when it's called.
+async fn returning(state: &Arc<State>, dsp: &str, user: &str) -> impl FnOnce() + Send + 'static {
+    let (config, key) = (state.config.clone(), state.key.clone());
+    let (c, dsp, user) = (context(state, dsp).await, dsp.to_owned(), user.to_owned());
+    move || {
+        let db = Store::open(config, key).unwrap();
+        let uses = ["documents.use".to_owned()];
+        let role = db.create_role(&c, "Dispatcher", &uses).unwrap();
+        let members = db.members(&dsp).unwrap();
+        let member = members.iter().find(|m| m.user_id == user).unwrap();
+        db.set_role(&c, &member.id, Some(&role.id)).unwrap();
+    }
+}
 /// Links the Google account `email` for the member `user`, when it's called.
 fn linking(
     state: &Arc<State>,
@@ -470,6 +483,33 @@ async fn an_account_linked_while_the_folder_is_shared_outlasts_the_sync() {
     assert!(state.read(move |db| stale(db, &at)).await.unwrap());
     sync(&state, &dsp).await.unwrap();
     assert_eq!(shared_with(&account, &folder), ["avery.r@example.test"]);
+}
+
+// A member given Use Documents back, who links their account while a sync still takes the folder
+// from them, keeps the account they linked: the minute's check shares the folder with it.
+#[tokio::test]
+async fn an_account_linked_by_a_member_who_is_back_outlasts_the_sync_that_took_their_share() {
+    let (_root, state, dsp) = platform();
+    let account = own_account();
+    crate::backend::support::connect_as(&state, &dsp, &account).await;
+    let avery = join(&state, &dsp, "Avery", "avery@example.test").await;
+    join(&state, &dsp, "Blake", "blake@example.test").await;
+    let folder = folder(&state, &dsp).await;
+    sync(&state, &dsp).await.unwrap();
+    leaves_documents(&state, &dsp, &avery).await;
+    let returns = returning(&state, &dsp, &avery).await;
+    let links = linking(&state, &dsp, &avery, "avery.r@example.test");
+    on_sharing(&account, &folder, false, move || {
+        returns();
+        links();
+    });
+    sync(&state, &dsp).await.unwrap();
+    assert_eq!(shared_with(&account, &folder), ["blake@example.test"]);
+    let at = dsp.clone();
+    assert!(state.read(move |db| stale(db, &at)).await.unwrap());
+    sync(&state, &dsp).await.unwrap();
+    let team = ["avery.r@example.test", "blake@example.test"];
+    assert_eq!(shared_with(&account, &folder), team);
 }
 
 // A member who uses the Documents account itself has the folder as its owner, which Google takes
