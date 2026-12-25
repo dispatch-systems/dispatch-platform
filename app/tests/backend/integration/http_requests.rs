@@ -841,7 +841,7 @@ async fn signing_in_and_out_sets_and_clears_the_session_cookie() {
     let (pair, attributes) = cookie.split_once(';').unwrap();
     assert_eq!(
         attributes,
-        " Path=/; HttpOnly; SameSite=Strict; Max-Age=28800"
+        " Path=/; HttpOnly; SameSite=Strict; Max-Age=50400"
     );
     let mut who = Who {
         cookie: pair.to_owned(),
@@ -979,7 +979,7 @@ async fn remembered_sessions_have_a_fixed_fourteen_day_deadline() {
             "email":"owner@dispatch.test", "password":"Dispatch-demo-2026!", "rememberMe":value
         })), 400, "invalid_input").await;
     }
-    for (remember, seconds) in [(false, 28800), (true, 1209600)] {
+    for (remember, seconds) in [(false, 50400), (true, 1209600)] {
         let login = server.send(Call::post("/api/auth/login", json!({
             "email":"owner@dispatch.test", "password":"Dispatch-demo-2026!", "rememberMe":remember
         }))).await;

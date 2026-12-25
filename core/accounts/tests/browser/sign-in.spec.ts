@@ -59,7 +59,7 @@ test('remembering sign-in appearance keeps different accounts independent', asyn
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 });
 
-test('remember me uses fourteen days and unchecked sign-in keeps eight hours', async ({
+test('remember me uses fourteen days and unchecked sign-in keeps fourteen hours', async ({
   page,
   context,
 }) => {
@@ -84,8 +84,8 @@ test('remember me uses fourteen days and unchecked sign-in keeps eight hours', a
   await signIn(page);
   await expect(page.getByRole('heading', { name: 'DSPs', exact: true })).toBeVisible();
   cookie = (await context.cookies()).find((cookie) => cookie.name.includes('dispatch_session'))!;
-  expect(cookie.expires - Date.now() / 1000).toBeGreaterThan(28_700);
-  expect(cookie.expires - Date.now() / 1000).toBeLessThanOrEqual(28_800);
+  expect(cookie.expires - Date.now() / 1000).toBeGreaterThan(50_300);
+  expect(cookie.expires - Date.now() / 1000).toBeLessThanOrEqual(50_400);
 });
 
 test('mobile loads only the form; reset and password reveal still work', async ({
