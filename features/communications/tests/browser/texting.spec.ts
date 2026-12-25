@@ -253,6 +253,69 @@ test('with its phone and no Slack, Communications opens on Recents, where its te
   );
 });
 
+test('a press as someone else’s text moves the list marks nobody done; a moment later, and right after one’s own Done, it does', async ({
+  page,
+  dispatch,
+}) => {
+  const owner = await dispatch.client();
+  const north = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
+  await owner.select(north.id);
+  const pairing = await owner.post('/api/dsp/communications/phones/pairing');
+  const at = dispatch.at(demo.memberDsp);
+  const paired = await dispatch.request(
+    '/api/communications/phone/pair',
+    { code: pairing.value.code, number: '(206) 555-0177', model: 'Pixel 8a', version: '1.0.0' },
+    at,
+  );
+  expect(paired.status, paired.body).toBe(200);
+  /** A text the phone received just now. */
+  const text = async (number: string) => {
+    const reported = await dispatch.request(
+      '/api/communications/phone/texts',
+      {
+        texts: [
+          { clientId: number, direction: 'in', number, body: 'Are you there?', at: Date.now() },
+        ],
+      },
+      { ...at, authorization: `Bearer ${paired.value.key}` },
+    );
+    expect(reported.status, reported.body).toBe(200);
+  };
+  await text('4255550141');
+
+  await page.clock.install();
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Dispatch Phone' }).click();
+  const checks = page
+    .getByRole('region', { name: 'Conversations' })
+    .getByRole('button', { name: /^Done: / });
+  const waiting = () =>
+    checks.evaluateAll((all) => all.map((each) => each.getAttribute('aria-label')!.slice(-4)));
+  await expect.poll(waiting).toEqual(['0141', '0131', '0199', '0190']);
+
+  // Aimed at the third's check, which a text from another number moves down one.
+  const aimed = (await checks.nth(2).boundingBox())!;
+  await page.mouse.move(aimed.x + aimed.width / 2, aimed.y + aimed.height / 2);
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+  await text('4255550152');
+  await expect.poll(waiting).toEqual(['0152', '0141', '0131', '0199', '0190']);
+  const press = async () => {
+    await page.mouse.down();
+    await page.mouse.up();
+  };
+  await press();
+  expect(await waiting()).toEqual(['0152', '0141', '0131', '0199', '0190']);
+
+  // Once the moment has passed, it marks the one under the pointer, and pressed again at once, the
+  // one its own Done moved there.
+  await page.clock.runFor(400);
+  await press();
+  await expect.poll(waiting).toEqual(['0152', '0141', '0199', '0190']);
+  await press();
+  await expect.poll(waiting).toEqual(['0152', '0141', '0190']);
+});
+
 test('quick replies left unsaved ask before Settings moves on: saved, they are kept; discarded, they are gone', async ({
   page,
 }) => {

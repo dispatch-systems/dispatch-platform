@@ -113,6 +113,8 @@ and every other number's in Recents.
   latest written in first under each, each face marked with where it is (Today's Routes or by text), a driver's with their
   route as Today's Routes shows it; down to where the first of the sections it pages stops, the
   next of them read as it's scrolled to its end; and Search finds them in each section it lists.
+  A press on a row that someone else's change moved in the last 0.4 seconds does nothing, as it was
+  aimed at the row there before (`frontend/shared/ListScroll.tsx`).
 - **Contacts:** everyone the DSP can message, A to Z under each first letter: their photo, name
   and role, and with every workspace shown, the one they're in; how long they've waited, or
   when they last wrote. Each opens their conversation, or starts one, as New message does.

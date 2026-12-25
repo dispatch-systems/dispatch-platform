@@ -159,6 +159,7 @@ export function ConversationList({
         (pinned.kind === 'conversation' && pinned.row.lastAt === null ? (
           <Rows>
             <ListRow
+              id={pinned.row.id}
               selected
               waits={false}
               face={<PartyFace conversation={pinned.row} size="list" />}
