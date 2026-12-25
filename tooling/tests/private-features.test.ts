@@ -18,11 +18,13 @@ test('the dashboard build keeps custom entries, lazy code, styles and resources 
   write('app/frontend/shared.ts', 'export const shared = "shared-runtime";');
   // A public component with styles of its own, which a custom feature reuses too.
   write('app/frontend/card.ts', `import './card.css'; export const card = 'public_card';`);
+  write('app/frontend/custom-features.ts', `export const loader = 'custom_loader';`);
   write('app/frontend/card.css', '.public-card { color: green; }');
   write(
     'app/frontend/public.ts',
     `import { shared } from './shared'; document.title = shared;
      window.openCard = () => import('./card');
+     window.openCustom = () => import('./custom-features');
      window.openOwner = () => import(${JSON.stringify(path.join(root, 'core/platform_owner/api/runtime.ts'))});`,
   );
   write('core/platform_owner/api/runtime.ts', 'export const label = "PLATFORM_ONLY_LABEL";');
@@ -66,7 +68,16 @@ test('the dashboard build keeps custom entries, lazy code, styles and resources 
   });
   const privateAssets = JSON.parse(
     fs.readFileSync(path.join(out, 'private-assets.json'), 'utf8'),
-  ) as Record<string, { owner?: string; platform?: boolean; feature?: string; styles?: string[] }>;
+  ) as Record<
+    string,
+    {
+      owner?: string;
+      platform?: boolean;
+      feature?: string;
+      styles?: string[];
+      imports?: string[];
+    }
+  >;
   const entries = Object.entries(privateAssets).filter(([, asset]) => asset.owner && asset.feature);
   const platformEntry = Object.entries(privateAssets).find(
     ([, asset]) => asset.feature === 'platform',
@@ -83,6 +94,21 @@ test('the dashboard build keeps custom entries, lazy code, styles and resources 
     if (entry.feature === 'a11_records') continue;
     assert.ok(entry.styles?.length, `missing styles for ${entry.feature}`);
     for (const style of entry.styles!) assert.equal(privateAssets[style]?.owner, entry.owner);
+  }
+  // Beside its entry, a feature's list names what the entry can't run without and the code that
+  // loads it: neither a page's own code, loaded as it's opened, nor what the page has already.
+  const parts = {
+    a11_alpha: ['ALPHA_PRIVATE_LABEL', 'custom_loader', 'public_card'],
+    a11_records: ['custom_loader'],
+    b22_beta: ['BETA_PRIVATE_LABEL', 'custom_loader', 'public_card'],
+  };
+  const all = [...new Set([...Object.values(parts).flat(), 'shared-runtime', 'private_page'])];
+  for (const [, entry] of entries) {
+    const listed = entry.imports!.map((file) => fs.readFileSync(path.join(out, file), 'utf8'));
+    assert.deepEqual(
+      all.filter((part) => listed.some((code) => code.includes(part))).sort(),
+      parts[entry.feature as keyof typeof parts],
+    );
   }
   const markers = [
     [
