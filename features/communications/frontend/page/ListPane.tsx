@@ -7,6 +7,7 @@ import type { Listing } from '../inbox/listing.js';
 import { waitingIn, type Row } from '../inbox/inbox.js';
 import { groupsSection, lists, sectionNamed, type Section } from '../inbox/sections.js';
 import type { Changed } from '../inbox/useInbox.js';
+import { useSearch } from '../inbox/useSearch.js';
 import { Count } from '../shared/Count.js';
 import { ListScroll } from '../shared/ListScroll.js';
 import { Segments } from '../shared/Segments.js';
@@ -100,6 +101,7 @@ export function ListPane({
   };
   const reachable = view.contacts?.(context);
   const contacts = contacting && reachable !== undefined;
+  const search = useSearch(inbox, section, team, contacts ? '' : name);
   return (
     <section className="pane-list" aria-label={contacts ? 'Contacts' : 'Conversations'}>
       <div className="list-tools">
@@ -142,8 +144,8 @@ export function ListPane({
         )}
       </div>
       <ListScroll
-        shows={[contacts, section, team, name, previousDays].join()}
-        news={[changed, routes.read.routes]}
+        shows={[contacts, section, team, name, search.found?.typed, previousDays].join()}
+        news={[changed, routes.read.routes, search.found]}
       >
         {contacts ? (
           reachable
@@ -155,6 +157,7 @@ export function ListPane({
             section={section}
             team={team}
             typed={name}
+            search={search}
             waiting={waiting}
             draft={lists(section, groupsSection) ? draft : undefined}
             pinned={pinned}

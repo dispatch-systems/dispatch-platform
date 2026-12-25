@@ -16,8 +16,8 @@ type Place = { top: number; bottom: number };
 export class ListScroll extends Component<{
   /** What the list shows, as chosen or searched: another choice moves its rows by one's own doing. */
   shows: string;
-  /** What others' changes came in, each another object once it brings one; one's own Done changes
-   * none. One still undefined is being read for the first time, as the list opens. */
+  /** What others' changes came in, each another object once it brings one; one's own Done moves no
+   * row by them. One still undefined is being read for the first time, as the list opens. */
   news: readonly unknown[];
   children: ReactNode;
 }> {

@@ -287,23 +287,25 @@ test('a press as someone else’s text moves the list marks nobody done; a momen
   await login(page);
   await openDsp(page, 'Northline Logistics');
   await page.getByRole('link', { name: 'Dispatch Phone' }).click();
-  const checks = page
-    .getByRole('region', { name: 'Conversations' })
-    .getByRole('button', { name: /^Done: / });
+  const list = page.getByRole('region', { name: 'Conversations' });
+  const checks = list.getByRole('button', { name: /^Done: / });
   const waiting = () =>
     checks.evaluateAll((all) => all.map((each) => each.getAttribute('aria-label')!.slice(-4)));
   await expect.poll(waiting).toEqual(['0141', '0131', '0199', '0190']);
-
-  // Aimed at the third's check, which a text from another number moves down one.
-  const aimed = (await checks.nth(2).boundingBox())!;
-  await page.mouse.move(aimed.x + aimed.width / 2, aimed.y + aimed.height / 2);
-  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
-  await text('4255550152');
-  await expect.poll(waiting).toEqual(['0152', '0141', '0131', '0199', '0190']);
+  const aim = async (at: number) => {
+    const { x, y, width, height } = (await checks.nth(at).boundingBox())!;
+    await page.mouse.move(x + width / 2, y + height / 2);
+  };
   const press = async () => {
     await page.mouse.down();
     await page.mouse.up();
   };
+
+  // Aimed at the third's check, which a text from another number moves down one.
+  await aim(2);
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+  await text('4255550152');
+  await expect.poll(waiting).toEqual(['0152', '0141', '0131', '0199', '0190']);
   await press();
   expect(await waiting()).toEqual(['0152', '0141', '0131', '0199', '0190']);
 
@@ -314,6 +316,21 @@ test('a press as someone else’s text moves the list marks nobody done; a momen
   await expect.poll(waiting).toEqual(['0152', '0141', '0199', '0190']);
   await press();
   await expect.poll(waiting).toEqual(['0152', '0141', '0190']);
+
+  // What Search finds is read again, a moment after a text from one of them puts it first.
+  const search = list.getByLabel('Search', { exact: true });
+  const found = async () => {
+    await page.clock.runFor(50);
+    return waiting();
+  };
+  await search.fill('5550');
+  await expect.poll(found).toEqual(['0152', '0141', '0190']);
+  await aim(1);
+  await text('2065550190');
+  await expect.poll(found).toEqual(['0190', '0152', '0141']);
+  await press();
+  await search.fill('');
+  expect(await waiting()).toEqual(['0190', '0152', '0141']);
 });
 
 test('quick replies left unsaved ask before Settings moves on: saved, they are kept; discarded, they are gone', async ({

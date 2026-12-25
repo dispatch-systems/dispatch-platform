@@ -1,4 +1,4 @@
-import { Fragment, useCallback, type ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import type { Communications, Conversation } from '../../api/index.js';
 import { Loading } from '../../../../core/shell/frontend/ui/index.js';
 import { PartyFace } from '../conversations/party.js';
@@ -6,23 +6,14 @@ import { dayOf } from '../shared/format.js';
 import { ListEmpty, ListHead, Rows } from '../shared/List.js';
 import { ListRow } from '../shared/ListRow.js';
 import { More } from '../shared/More.js';
-import { useFound } from '../shared/useFound.js';
-import { useLine } from '../line.js';
 import type { Draft } from '../slack/groups/GroupDraft.js';
 import { GroupDraftRow, GroupRow } from '../slack/groups/GroupRow.js';
 import { ConversationRow } from './ConversationRow.js';
 import { atPreviousDays, byDay, byState, responded, type Headed } from './headings.js';
-import { latestFirst, readsNext, rows as listed, type Row } from './inbox.js';
-import {
-  groupsSection,
-  listedIn,
-  lists,
-  mixes,
-  sectionNamed,
-  sectionOf,
-  type Section,
-} from './sections.js';
+import { readsNext, rows as listed, type Row } from './inbox.js';
+import { groupsSection, lists, mixes, sectionOf, type Section } from './sections.js';
 import type { Listing } from './listing.js';
+import type { useSearch } from './useSearch.js';
 
 // Messages: a section's conversations, and in Slack's the groups, of every workspace or the one
 // chosen, those waiting on an answer, then those answered; in Recents its own and Today's Routes',
@@ -40,6 +31,7 @@ export function ConversationList({
   section,
   team,
   typed,
+  search: { found, failed },
   waiting: waitingPeople,
   draft,
   pinned,
@@ -61,6 +53,8 @@ export function ConversationList({
   team?: string;
   /** What's typed in Search, trimmed. */
   typed: string;
+  /** What it finds. */
+  search: ReturnType<typeof useSearch>;
   /** How many people wait, in the workspace chosen or every one. */
   waiting: number;
   /** The message being written to a group, while it is. */
@@ -75,33 +69,7 @@ export function ConversationList({
   /** Shows or hides them as Previous days is pressed: without it, there's no Previous days. */
   showPreviousDays?: (shown: boolean) => void;
 }) {
-  const { texting } = useLine();
   const mixed = mixes(section);
-  // What Search searches: the section's own, and in Recents each other it lists that the DSP has.
-  const searched = listedIn(section)
-    .filter((each) => each === section || sectionNamed(each).offered(inbox))
-    .join(' ');
-  const search = useCallback(
-    () =>
-      Promise.all(
-        searched
-          .split(' ')
-          .map((each) =>
-            texting.searchConversations(typed, sectionNamed(each as Section).listing(team)),
-          ),
-      ).then((found) =>
-        found.length > 1
-          ? found.flatMap((each) => each.conversations).sort(latestFirst)
-          : found[0]!.conversations,
-      ),
-    [texting, typed, searched, team],
-  );
-  const { found, failed } = useFound(
-    typed ? search : undefined,
-    `${section} ${team ?? ''}`,
-    inbox.revision,
-    200,
-  );
   const list = (rows: readonly Row[]) => (
     <Rows>
       {rows.map((each) =>
@@ -120,9 +88,10 @@ export function ConversationList({
     </Rows>
   );
   if (typed) {
-    if (failed || found?.length === 0) return <ListEmpty>{failed || 'No matches'}</ListEmpty>;
+    if (failed || found?.conversations.length === 0)
+      return <ListEmpty>{failed || 'No matches'}</ListEmpty>;
     return found ? (
-      list(found.map((conversation) => ({ kind: 'conversation', row: conversation })))
+      list(found.conversations.map((conversation) => ({ kind: 'conversation', row: conversation })))
     ) : (
       <Loading />
     );
