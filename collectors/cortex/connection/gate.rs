@@ -37,7 +37,7 @@ use tokio::{
 };
 
 /// Requests admitted at once: four, the widest Cortex was seen to answer without throttling
-/// since it began to, then fewer after each round it throttled.
+/// since it began to, then fewer after each cooldown.
 const WIDTHS: [usize; 3] = [4, 2, 1];
 /// How long a throttle that names no delay leaves the account alone.
 pub(crate) const PAUSE: Duration = Duration::from_secs(10);
@@ -79,11 +79,8 @@ pub(crate) struct Gate {
 struct State {
     /// Until when no request is admitted, after a throttle.
     until: Option<Instant>,
-    /// How far down `WIDTHS` throttled rounds have brought the account's reads.
+    /// How far down `WIDTHS` the cooldowns waited out have brought the account's reads.
     narrowed: usize,
-    /// Cortex throttled since itineraries were last asked for: the next round narrows. Kept
-    /// here, it outlasts a read that ends on a long cooldown or is cancelled in one.
-    narrows: bool,
     /// Reads in a row that met no throttle, while narrowed.
     clean: usize,
     /// Requests admitted and not yet answered.
@@ -140,29 +137,19 @@ impl Gate {
             Admitted(self.clone())
         })
     }
-    /// Before a round of requests: one that follows a throttle admits fewer at once, down to
-    /// one.
-    pub(crate) fn narrow(&self) {
-        let mut state = self.state();
-        if std::mem::take(&mut state.narrows) {
-            state.narrowed = (state.narrowed + 1).min(WIDTHS.len() - 1);
-            state.clean = 0;
-        }
-    }
     /// Cortex throttled a request: no reader of the account asks again before `retry` has
     /// passed, `MAX_COOLDOWN` at most, nor before a longer cooldown already under way.
     pub(crate) fn throttled(&self, retry: Duration) {
         let until = Instant::now() + retry.min(MAX_COOLDOWN);
         let mut state = self.state();
-        state.narrows = true;
         state.clean = 0;
         state.until = Some(state.until.map_or(until, |previous| previous.max(until)));
     }
     /// A read ended whole having met no throttle: enough of them in a row widen a narrowed
-    /// gate a step.
+    /// gate a step, but none while a throttle's cooldown is yet to be waited out.
     pub(crate) fn read_clean(&self) {
         let mut state = self.state();
-        if state.narrowed == 0 || state.narrows {
+        if state.narrowed == 0 || state.until.is_some() {
             return;
         }
         state.clean += 1;
@@ -182,12 +169,14 @@ impl Gate {
     pub(crate) fn cooldown(&self) -> Option<Instant> {
         self.state().until
     }
-    /// The cooldown until `waited` was waited out: it is let go, unless a throttle since
-    /// made it longer.
+    /// The cooldown until `waited` was waited out: it is let go, once for every reader that
+    /// waited, and the gate admits fewer at once from then on, down to one. One a throttle since
+    /// made longer stays, to be waited out too.
     pub(crate) fn cooled(&self, waited: Instant) {
         let mut state = self.state();
         if state.until == Some(waited) {
             state.until = None;
+            state.narrowed = (state.narrowed + 1).min(WIDTHS.len() - 1);
         }
     }
 }
@@ -210,7 +199,7 @@ impl Budget {
     /// Waits out a cooldown at `gate`, under way or passed unobserved, as one may while the
     /// requests in flight drained: whether there was one. A healthy read has no timer or added
     /// wait. One past what is left fails the read (`cortex_throttled`) and stays with the gate.
-    /// Whether the read may still ask, and when it asks for fewer at once, is its caller's.
+    /// Whether the read may still ask is its caller's.
     pub(crate) async fn wait(&self, gate: &Gate) -> Result<bool> {
         let Some(until) = gate.cooldown() else {
             return Ok(false);
@@ -272,13 +261,10 @@ pub(crate) struct Turn {
 }
 impl Turn {
     /// A read at the gate of `provider`, a company on Cortex, at `origin`, for as long as
-    /// `authority` allows. One that follows a throttle admits fewer at once, as a round of a
-    /// day's routes would.
+    /// `authority` allows.
     pub(crate) fn of(origin: &str, provider: &str, authority: Box<Authority>) -> Self {
-        let gate = of(origin, provider);
-        gate.narrow();
         Self {
-            gate,
+            gate: of(origin, provider),
             authority,
             budget: Budget::whole(),
             asked: AtomicBool::new(false),
@@ -340,12 +326,10 @@ impl Turn {
         }
     }
     /// A place among the account's requests, once no cooldown is under way and the reader may
-    /// still ask: a cooldown waited out has the gate admit fewer at once.
+    /// still ask.
     async fn admitted(&self) -> Result<Admitted> {
         loop {
-            if self.budget.wait(&self.gate).await? {
-                self.gate.narrow();
-            }
+            self.budget.wait(&self.gate).await?;
             let admitted = self.gate.admit().await;
             // A request that waited may no longer be the reader's to send.
             (self.authority)().await?;

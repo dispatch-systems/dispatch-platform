@@ -1,10 +1,10 @@
-//! A day's routes read outside a job, as the routes collection reads one: for a feature that
+//! A day's lists read outside a job, as the routes collection reads them: for a feature that
 //! opens the DSP's Cortex browser only when it must (`readers::Reading::browser`), and reads
 //! with the native reader it hands back, with no browser, until that reader fails.
-use super::capture::{Request, fixture_in, fixture_scope};
+use super::capture::{Lists, Request, fixture_in, fixture_scope};
 use super::collect::ReadContext;
 use super::native::Native;
-use super::{Authority, Day, Method, Navigation};
+use super::{Authority, Method};
 use crate::{
     HOSTS,
     connection::{Tab, application},
@@ -16,7 +16,6 @@ use dispatch_core::{
         browser::{browseros, http::SignedIn, page::Page},
         metrics::Recorder,
     },
-    db::now,
     foundation::config::Config,
 };
 use serde_json::json;
@@ -81,9 +80,9 @@ impl Browser {
             }
         }
     }
-    /// The browser's session as a native reader, before reading a day. The caller keeps it
-    /// in place while reading, so throttling or cancellation cannot lose its cooldown.
-    /// Fixture reads need no native reader.
+    /// The browser's session, as it is now, as a native reader. The caller keeps it in place
+    /// while reading, so throttling or cancellation cannot lose its cooldown. None in fixture
+    /// mode, where there is no session.
     pub async fn reader(&self) -> Result<Option<Native>> {
         let Some(application) = &self.application else {
             return Ok(None);
@@ -91,45 +90,36 @@ impl Browser {
         let session = SignedIn::of(&application.browser, &application.origin, &HOSTS).await?;
         Native::new(&session).map(Some)
     }
-    /// The day `request` names after the native reader could not read it: the application's
-    /// signatures, then moves and pages. On success it hands back a reader carrying the
-    /// browser's session as the read left it, which the application may have changed.
+    /// The lists of the day `request` names, in `scope`, after the native reader could not read
+    /// them, and what read them as a job's metrics name it: the application's page, then its
+    /// signatures or a move. None names it in fixture mode, as a fixture job names none. The
+    /// application may change the browser's session meanwhile: `reader` carries it as it is.
     pub async fn read(
-        mut self,
+        &mut self,
         request: &Request,
         scope: &Scope,
         check: &Authority,
-    ) -> Result<Day> {
+    ) -> Result<(Lists, Option<&'static str>)> {
+        // The day's, as discovery checks what it finds: one its caller kept too.
+        request.scope_request().validate_scope(scope)?;
         let Some(application) = &mut self.application else {
-            return Ok(Day {
-                capture: fixture_in(request, scope)?,
-                method: None,
-                fallback: None,
-                native: None,
-            });
+            return Ok((fixture_in(request, scope)?.lists, None));
         };
-        let mut day = application
+        let read = application
             .tab()
-            .read_routes(
-                request,
+            .read_in_page(
                 scope,
-                now(),
-                &Method {
-                    navigation: Navigation::Signed,
-                    ..Method::default()
-                },
+                &|_| Ok(Vec::new()),
+                &Method::default(),
                 &ReadContext {
                     metrics: &unrecorded(),
                     check,
                 },
-                |_, _| async { Ok(()) },
+                &|_, _| async { Ok(()) },
             )
             .await?;
-        if day.native.is_none() {
-            let session = SignedIn::of(&application.browser, &application.origin, &HOSTS).await?;
-            day.native = Some(Native::new(&session)?);
-        }
-        Ok(day)
+        read.lists.validate(request)?;
+        Ok((read.lists, Some(read.method)))
     }
 }
 

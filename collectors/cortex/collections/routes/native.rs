@@ -12,11 +12,13 @@
 //! throttled is asked again after each cooldown, fewer at a time. Every request waits its
 //! place at the account's gate (`connection::gate`), which every reader of the account on
 //! this server shares, so a throttle one of them meets cools and narrows them all. A day is
-//! read whole, both lists and every itinerary, or not at all.
-use super::capture::{Capture, Collection, Detail, ItineraryCapture, MAX_BODY, Mode, Request};
+//! read whole, both lists and every itinerary, or not at all; a reader that needs less of it
+//! asks for its lists alone, or for some of its itineraries.
+use super::capture::{
+    Capture, Detail, ItineraryCapture, Lists, MAX_BODY, Mode, Request, itineraries_listed,
+};
 use super::protocol::{
-    CaptureBudget, ITINERARY, ROUTE_SUMMARIES, SUMMARIES, itineraries_listed, itinerary_path,
-    owned_by, parsed,
+    CaptureBudget, ITINERARY, ROUTE_SUMMARIES, SUMMARIES, itinerary_path, owned_by, parsed,
 };
 use crate as cortex;
 use crate::connection::{
@@ -39,9 +41,7 @@ use futures_util::stream::{self, StreamExt};
 use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
     future::Future,
-    hash::{DefaultHasher, Hash, Hasher},
     pin::Pin,
     sync::{
         Arc,
@@ -87,7 +87,7 @@ pub enum Failure {
     /// Cortex did not answer every read, or answered what the day cannot be read from; the
     /// error says which.
     Unavailable(Error),
-    /// The day was read whole, and failed the collection's checks.
+    /// What was asked for was read whole, and failed the collection's checks.
     Invalid,
 }
 impl From<Error> for Failure {
@@ -213,16 +213,14 @@ impl Key {
     }
 }
 
-/// A body decoded within `limit` and `check`ed, away from the threads serving requests.
-async fn decoded(
+/// What `read` makes of a body decoded within `limit`, away from the threads serving requests.
+async fn decoded<T: Send + 'static>(
     wire: Wire,
     limit: usize,
-    check: impl FnOnce(&str) -> Result<()> + Send + 'static,
-) -> std::result::Result<String, Failure> {
-    tokio::task::spawn_blocking(move || -> std::result::Result<String, Failure> {
-        let text = wire.into_text(limit)?;
-        check(&text)?;
-        Ok(text)
+    read: impl FnOnce(String) -> Result<T> + Send + 'static,
+) -> std::result::Result<T, Failure> {
+    tokio::task::spawn_blocking(move || -> std::result::Result<T, Failure> {
+        Ok(read(wire.into_text(limit)?)?)
     })
     .await
     .map_err(|_| Failure::Unavailable(Error::new("cortex_content_incomplete", 502)))?
@@ -244,13 +242,6 @@ async fn detail(
     })
     .await
     .map_err(|_| Failure::Unavailable(Error::new("cortex_content_incomplete", 502)))?
-}
-/// `capture`, once it passes the collection's checks against `request`.
-pub(super) async fn checked(
-    capture: Capture,
-    request: &Request,
-) -> std::result::Result<Capture, Failure> {
-    capture.checked(request).await.map_err(|_| Failure::Invalid)
 }
 /// Whether asking again may help: Cortex was briefly unavailable, or redirected for a
 /// moment, as it once did every request of a poll.
@@ -346,83 +337,6 @@ impl Throttle {
     }
 }
 
-/// Reads of today in a row that reuse settled routes' itineraries, counting the one that
-/// asks for them all: one read in six asks Cortex for every itinerary again, so a change
-/// the list did not show is in live route data within half an hour at the default pace.
-const WHOLE_EVERY: u64 = 6;
-/// What a route's entry in the list, or its itinerary, says that moves with the clock rather
-/// than with what its driver did: left out of what tells a settled route changed.
-const CLOCKED: [&str; 6] = [
-    "timeRemainingSecs",
-    "projectedCompletionTime",
-    "stateOfChargeRemainingPercent",
-    "stateOfChargeRemainingPercentUpdatedAt",
-    "centroid",
-    "weatherData",
-];
-
-/// What a reader keeps of today as it last read it whole or in part, to ask Cortex for less:
-/// each itinerary, compressed, with what the list said of its route then.
-#[derive(Default)]
-struct Kept {
-    scope: Option<Scope>,
-    /// Reads of the scope kept so far.
-    reads: u64,
-    /// Each itinerary by its id, with its route's entry in the list as it was, clock aside.
-    routes: HashMap<String, (u64, Detail)>,
-}
-/// `value` without what moves with the clock, wherever in it that is.
-fn unclocked(mut value: Value) -> Value {
-    fn strip(value: &mut Value) {
-        match value {
-            Value::Object(fields) => {
-                fields.retain(|name, _| !CLOCKED.contains(&name.as_str()));
-                fields.values_mut().for_each(strip);
-            }
-            Value::Array(items) => items.iter_mut().for_each(strip),
-            _ => {}
-        }
-    }
-    strip(&mut value);
-    value
-}
-/// What the list says of a route, clock aside, to tell whether it changed: the same in
-/// whatever order its fields come, as Cortex gives some in another each time.
-fn said(entry: &Value) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    unclocked(entry.clone()).hash(&mut hasher);
-    hasher.finish()
-}
-/// What an itinerary says, clock aside, to tell whether it changed.
-fn told(detail: &Detail) -> Option<Value> {
-    let text = detail.text().ok()?;
-    serde_json::from_str(&text).ok().map(unclocked)
-}
-/// Whether the list shows a route nothing is happening on: finished, its driver's session
-/// ended, or not begun.
-fn settled(entry: &Value) -> bool {
-    let finished = entry["executionStatus"] == "COMPLETE" && entry["driverSessionEnded"] == true;
-    let unbegun = entry["itineraryStartTime"].is_null()
-        && entry["stopProgress"]["completed"].as_u64() == Some(0);
-    finished || unbegun
-}
-impl Kept {
-    /// The itinerary kept for a settled route the list says the same of as when it was read.
-    fn settled(&self, id: &str, entry: &Value) -> Option<&Detail> {
-        let (was, detail) = self.routes.get(id)?;
-        (settled(entry) && *was == said(entry)).then_some(detail)
-    }
-}
-/// Each route's entry in the day's list, by its itinerary.
-fn entries(summaries: &Value) -> HashMap<&str, &Value> {
-    summaries["itinerarySummaries"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| Some((entry["itineraryId"].as_str()?, entry)))
-        .collect()
-}
-
 /// A DSP's routes read over plain HTTP with its session, keeping the key between reads.
 pub struct Native {
     http: Http,
@@ -430,12 +344,6 @@ pub struct Native {
     key: Option<Key>,
     /// The gate of the account it last read, and what that read met of its throttling.
     throttle: Option<Throttle>,
-    kept: Kept,
-    /// Itineraries the last read reused from the read before, asking Cortex for none of them.
-    reused: u64,
-    /// Settled routes whose itinerary the last read, asking for them all, found changed
-    /// though the list said the same: what a read that reuses them would not have seen.
-    unseen: u64,
 }
 impl Native {
     /// A reader carrying `session`: the cookies and user agent a browser signed in with.
@@ -454,27 +362,16 @@ impl Native {
             origin: origin.to_owned(),
             key: None,
             throttle: None,
-            kept: Kept::default(),
-            reused: 0,
-            unseen: 0,
         }
     }
     /// What the last read met, as its record counts it: the requests Cortex throttled
-    /// (`throttled`), how many requests the account's gate admits at once since
-    /// (`downloads`), the itineraries it reused for settled routes (`reused`), and those a
-    /// read of them all found changed though the list said the same (`unseen`). Nothing for
-    /// a read at full width that met no throttle, reused none and found none.
+    /// (`throttled`), and how many requests the account's gate admits at once since
+    /// (`downloads`). Nothing for a read at full width that met no throttle.
     pub fn counts(&self) -> Vec<(&'static str, u64)> {
-        let mut counts = Vec::new();
-        if self.reused > 0 {
-            counts.push(("reused", self.reused));
-        }
-        if self.unseen > 0 {
-            counts.push(("unseen", self.unseen));
-        }
         let Some(throttle) = &self.throttle else {
-            return counts;
+            return Vec::new();
         };
+        let mut counts = Vec::new();
         let refused = throttle.refused.load(Ordering::Relaxed);
         if refused > 0 {
             counts.push(("throttled", refused));
@@ -491,102 +388,58 @@ impl Native {
             .as_ref()
             .is_some_and(|throttle| throttle.gate.cooldown().is_some())
     }
-    /// The day `request` names, in `scope`, read whole as `read` reads it and checked as every
-    /// capture is.
-    pub async fn read_checked(
-        &mut self,
-        scope: &Scope,
-        request: &Request,
-        check: &Authority,
-    ) -> std::result::Result<Capture, Failure> {
-        let capture = self.read(scope, request.mode, check).await?;
-        checked(capture, request).await
-    }
-    /// The day `scope` names as `mode` reads it, whole: both lists and every itinerary the
-    /// list names, each its driver's. Its caller has it `checked`.
-    ///
-    /// A snapshot of the day this reader read last asks Cortex only for the routes
-    /// something may be happening on: a route the list shows finished, or not begun, and says
-    /// the same of as at its last read keeps the itinerary read then. One read in `WHOLE_EVERY`
-    /// read asks for them all, as does a first read, another day's or a completed day's.
+    /// The day `scope` names as `mode` reads it, whole: both lists and every itinerary they
+    /// name, each its driver's. Its caller has it `Capture::checked`.
     pub(super) async fn read(
         &mut self,
         scope: &Scope,
         mode: Mode,
         check: &Authority,
     ) -> std::result::Result<Capture, Failure> {
-        if mode != Mode::Snapshot || self.kept.scope.as_ref() != Some(scope) {
-            self.kept = Kept::default();
-        }
-        let whole = self.kept.reads.is_multiple_of(WHOLE_EVERY);
-        (self.reused, self.unseen) = (0, 0);
-        let started_at = now();
-        let capture = self
-            .keyed(scope, check, !whole, None, move |reading| {
-                Box::pin(reading.day(mode, started_at))
-            })
+        self.keyed(scope, check, None, move |reading| {
+            Box::pin(reading.day(mode))
+        })
+        .await
+    }
+    /// The two lists alone of the day `request` names, in `scope`, checked: for a reader that
+    /// asks often how far along each route is, as a live one does.
+    pub async fn read_lists(
+        &mut self,
+        scope: &Scope,
+        request: &Request,
+        check: &Authority,
+    ) -> std::result::Result<Lists, Failure> {
+        let lists = self
+            .keyed(scope, check, None, |reading| Box::pin(reading.lists()))
             .await?;
-        if mode == Mode::Snapshot {
-            let entries = entries(&capture.summaries);
-            let read = (capture.itineraries.iter())
-                .filter_map(|i| Some((i, *entries.get(i.id.as_str())?)));
-            if whole {
-                // Each by what it says: Cortex may write or compress the same itinerary another
-                // way, which is no change to it.
-                let settled: Vec<(Detail, Detail)> = (read.clone())
-                    .filter_map(|(i, entry)| {
-                        let kept = self.kept.settled(&i.id, entry)?;
-                        Some((kept.clone(), i.detail.clone()))
-                    })
-                    .collect();
-                self.unseen = tokio::task::spawn_blocking(move || {
-                    (settled.iter())
-                        .filter(|(kept, read)| told(kept) != told(read))
-                        .count() as u64
-                })
-                .await
-                .unwrap_or(0);
-            } else {
-                self.reused = (read.clone())
-                    .filter(|(i, entry)| self.kept.settled(&i.id, entry).is_some())
-                    .count() as u64;
-            }
-            self.kept = Kept {
-                scope: Some(scope.clone()),
-                reads: self.kept.reads + 1,
-                routes: read
-                    .map(|(i, entry)| (i.id.clone(), (said(entry), i.detail.clone())))
-                    .collect(),
-            };
-        }
-        Ok(capture)
+        lists.validate(request).map_err(|_| Failure::Invalid)?;
+        Ok(lists)
     }
     /// The day's list for `scope`, and of its itineraries those `wanted` picks from it, each
     /// its driver's: for a reader that needs only some routes of a day, as the meal collection
-    /// does. Nothing of the day is kept for a next read.
+    /// does.
     pub async fn read_some(
         &mut self,
         scope: &Scope,
         check: &Authority,
         wanted: &Wanted<'_>,
     ) -> std::result::Result<Vec<ItineraryCapture>, Failure> {
-        self.keyed(scope, check, false, Some(wanted), |reading| {
+        self.keyed(scope, check, Some(wanted), |reading| {
             Box::pin(reading.some())
         })
         .await
     }
     /// What `ask` reads of `scope`'s day with the key the list's page carries, at the
     /// account's gate: the page asked for its key once more when Cortex refuses what it
-    /// signed or sends the session to sign in. `reuse` is whether the read may keep settled
-    /// routes' itineraries from the read before.
+    /// signed or sends the session to sign in.
     async fn keyed<T>(
         &mut self,
         scope: &Scope,
         check: &Authority,
-        reuse: bool,
         wanted: Option<&Wanted<'_>>,
         ask: impl for<'r> Fn(&'r Reading<'r>) -> Asked<'r, T>,
     ) -> std::result::Result<T, Failure> {
+        let started_at = now();
         self.throttle = Some(Throttle::of(&self.origin, &scope.provider));
         let throttle = self.throttle.as_ref().expect("the read's throttle");
         throttle.wait().await?;
@@ -606,8 +459,9 @@ impl Native {
                 historical: historical(scope),
                 throttle,
                 check,
-                kept: reuse.then_some(&self.kept),
                 wanted,
+                started_at,
+                bytes: CaptureBudget::default(),
             };
             let read = tokio::select! {
                 biased;
@@ -647,7 +501,7 @@ impl Native {
             .wire(&url, "text/html", &[], &referer, PAGE_LIMIT)
             .await
         {
-            Ok(wire) => decoded(wire, PAGE_LIMIT, |_| Ok(())).await?,
+            Ok(wire) => decoded(wire, PAGE_LIMIT, Ok).await?,
             Err(error) => {
                 return Err(
                     match throttle.refused("/operations/execution/itineraries", error) {
@@ -685,80 +539,65 @@ struct Reading<'a> {
     historical: &'static str,
     throttle: &'a Throttle,
     check: &'a Authority,
-    /// What the reader kept of the day, when this read may reuse settled routes' itineraries.
-    kept: Option<&'a Kept>,
     /// The itineraries a read of some of the day's wants.
     wanted: Option<&'a Wanted<'a>>,
+    /// When the read began, before anything it waited on.
+    started_at: i64,
+    /// What its responses come to.
+    bytes: CaptureBudget,
 }
 impl Reading<'_> {
     /// What a list is asked for with: the day, and whether it is past.
-    fn lists(&self) -> [(&str, &str); 3] {
+    fn list_params(&self) -> [(&str, &str); 3] {
         [
             ("historicalDay", self.historical),
             ("localDate", self.scope.date.as_str()),
             ("serviceAreaId", self.scope.service_area_id.as_str()),
         ]
     }
-    /// The itineraries its reader wants of the day's list: none for a reader that wants the day.
-    async fn some(&self) -> std::result::Result<Vec<ItineraryCapture>, Failure> {
-        let text = self.list(SUMMARIES, &self.lists()).await?;
-        let bytes = CaptureBudget::new(text.len())?;
-        let summaries = parsed(&text)?;
-        let listed = match self.wanted {
-            Some(wanted) => wanted(&summaries)?,
-            None => Vec::new(),
-        };
-        self.itineraries(&listed, &HashMap::new(), &bytes).await
-    }
-    async fn day(&self, mode: Mode, started_at: i64) -> std::result::Result<Capture, Failure> {
-        let scope = self.scope;
-        let lists = self.lists();
-        // Neither list depends on the other: both are asked at once, and each is let finish,
-        // so a list waiting out a cooldown ends the read throttled even when the other failed
-        // another way, as the worse of their failures.
-        let (text, routes) = match readers::together(
-            self.list(SUMMARIES, &lists),
+    /// The day's two lists. Neither depends on the other: both are asked at once, and each is
+    /// let finish, so a list waiting out a cooldown ends the read throttled even when the other
+    /// failed another way, as the worse of their failures.
+    async fn lists(&self) -> std::result::Result<Lists, Failure> {
+        let params = self.list_params();
+        let (summaries, route_summaries) = match readers::together(
+            self.list(SUMMARIES, "itinerarySummaries", &params),
             self.list(
                 ROUTE_SUMMARIES,
-                &[lists.as_slice(), &[("statsFromSummaries", "true")]].concat(),
+                "rmsRouteSummaries",
+                &[params.as_slice(), &[("statsFromSummaries", "true")]].concat(),
             ),
         )
         .await
         {
-            (Ok(text), Ok(routes)) => (text, routes),
+            (Ok(summaries), Ok(route_summaries)) => (summaries, route_summaries),
             (Err(failure), Ok(_)) | (Ok(_), Err(failure)) => return Err(failure),
             (Err(first), Err(second)) => return Err(first.worse(second)),
         };
-        let bytes = CaptureBudget::new(text.len())?;
-        let summaries = parsed(&text)?;
-        // A list that is not one would list no itinerary, and replace the day with none.
-        ensure(
-            summaries["itinerarySummaries"].is_array(),
-            "cortex_content_incomplete",
-            502,
-        )?;
-        bytes.add(routes.len())?;
-        let route_summaries = parsed(&routes)?;
-        ensure(
-            route_summaries["rmsRouteSummaries"].is_array(),
-            "cortex_content_incomplete",
-            502,
-        )?;
-        let listed = itineraries_listed(&summaries, scope)?;
-        let itineraries = self
-            .itineraries(&listed, &entries(&summaries), &bytes)
-            .await?;
-        Ok(Capture {
-            version: 1,
-            collection: Collection::Routes,
-            mode,
-            scope: scope.clone(),
-            started_at,
-            finished_at: now().max(started_at),
+        Ok(Lists::of(
+            self.scope,
+            self.started_at,
             summaries,
             route_summaries,
-            itineraries,
-        })
+        ))
+    }
+    /// The day whole: its lists, then every itinerary they name.
+    async fn day(&self, mode: Mode) -> std::result::Result<Capture, Failure> {
+        let lists = self.lists().await?;
+        let listed = itineraries_listed(&lists.summaries, self.scope)?;
+        let itineraries = self.itineraries(&listed).await?;
+        Ok(Capture::of(mode, lists, itineraries))
+    }
+    /// The itineraries its reader wants of the day's list: none for a reader that wants the day.
+    async fn some(&self) -> std::result::Result<Vec<ItineraryCapture>, Failure> {
+        let summaries = self
+            .list(SUMMARIES, "itinerarySummaries", &self.list_params())
+            .await?;
+        let listed = match self.wanted {
+            Some(wanted) => wanted(&summaries)?,
+            None => Vec::new(),
+        };
+        self.itineraries(&listed).await
     }
     /// `endpoint` with `params`, signed and downloaded as it came.
     async fn get(
@@ -784,17 +623,23 @@ impl Reading<'_> {
                 self.throttle.refused(endpoint, error)
             })
     }
-    /// A list's text, asked again while Cortex is briefly unavailable or redirects: a
-    /// redirect that lasts sends the session to sign in.
+    /// A list, holding its `entries`, asked again while Cortex is briefly unavailable or
+    /// redirects: a redirect that lasts sends the session to sign in.
     async fn list(
         &self,
         endpoint: &str,
+        entries: &'static str,
         params: &[(&str, &str)],
-    ) -> std::result::Result<String, Failure> {
+    ) -> std::result::Result<Value, Failure> {
         let mut attempt = 1;
         loop {
             match self.get(endpoint, params, MAX_BODY).await {
-                Ok(wire) => return decoded(wire, MAX_BODY, |_| Ok(())).await,
+                Ok(wire) => {
+                    let read = move |text: String| Ok((text.len(), parsed(&text, entries)?));
+                    let (bytes, list) = decoded(wire, MAX_BODY, read).await?;
+                    self.bytes.add(bytes)?;
+                    return Ok(list);
+                }
                 Err(failure) if passing(&failure) && attempt < LIST_ATTEMPTS => {
                     if !self.throttle.wait().await? {
                         tokio::time::sleep(RETRY_PAUSE * attempt).await;
@@ -835,20 +680,8 @@ impl Reading<'_> {
     async fn itineraries(
         &self,
         listed: &[(String, String)],
-        entries: &HashMap<&str, &Value>,
-        bytes: &CaptureBudget,
     ) -> std::result::Result<Vec<ItineraryCapture>, Failure> {
         let mut read: Vec<Option<Detail>> = vec![None; listed.len()];
-        // A settled route the list says the same of keeps the itinerary read before.
-        if let Some(kept) = self.kept {
-            for (place, (id, _)) in read.iter_mut().zip(listed) {
-                let entry = entries.get(id.as_str());
-                if let Some(detail) = entry.and_then(|entry| kept.settled(id, entry)) {
-                    bytes.add(detail.bytes())?;
-                    *place = Some(detail.clone());
-                }
-            }
-        }
         let mut failure = None;
         let mut asked_again = false;
         for round in 0..ROUNDS {
@@ -866,11 +699,10 @@ impl Reading<'_> {
                 }
                 (self.check)().await.map_err(Failure::Stopped)?;
             }
-            self.throttle.gate.narrow();
             failure = None;
             let mut answers = stream::iter(pending)
                 .map(|index| async move {
-                    let limit = MAX_BODY.min(bytes.remaining());
+                    let limit = MAX_BODY.min(self.bytes.remaining());
                     (index, self.itinerary(&listed[index], limit).await)
                 })
                 // The gate admits as many at once as the account may ask for. As many more
@@ -880,7 +712,7 @@ impl Reading<'_> {
             while let Some((index, answer)) = answers.next().await {
                 match answer {
                     Ok(detail) => {
-                        bytes.add(detail.bytes())?;
+                        self.bytes.add(detail.bytes())?;
                         read[index] = Some(detail);
                     }
                     // Its authority gone, the read ends before another request is admitted

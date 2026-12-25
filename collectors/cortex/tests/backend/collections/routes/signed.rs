@@ -318,7 +318,7 @@ async fn a_signed_download_asked_for_a_person_ends_the_read() {
     let mut signing = Signing {
         day: &Day::new(&scope, &listed),
         read: &mut read,
-        bytes: &CaptureBudget::new(0).unwrap(),
+        bytes: &CaptureBudget::default(),
         metrics: &Recorder::new(&json!({})),
         progress: &|_, _| async { Ok(()) },
         throttle: &Arc::new(Throttle::of("https://signed-person.test", "company-1")),

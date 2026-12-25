@@ -80,7 +80,8 @@ fn a_job_carries_a_capture_compressed_and_it_reads_as_it_was() {
 
 #[test]
 fn concurrent_lanes_cannot_overbook_the_capture_budget() {
-    let budget = Arc::new(CaptureBudget::new(crate::routes::MAX_CAPTURE_BYTES - 1).unwrap());
+    let budget = Arc::new(CaptureBudget::default());
+    budget.add(crate::routes::MAX_CAPTURE_BYTES - 1).unwrap();
     let results = std::thread::scope(|scope| {
         let first = scope.spawn({
             let budget = budget.clone();

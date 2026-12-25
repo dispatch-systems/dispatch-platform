@@ -12,7 +12,9 @@ use super::capture::{Detail, ItineraryCapture, MAX_BODY};
 use super::collect::ReadContext;
 use super::native::{Failure, Throttle};
 use super::page::patterns;
-use super::protocol::{CaptureBudget, ITINERARY, ROUTE_SUMMARIES, itinerary_path, owned_by};
+use super::protocol::{
+    CaptureBudget, ITINERARY, ROUTE_SUMMARIES, itinerary_path, owned_by, parsed,
+};
 use crate as cortex;
 use crate::{
     connection::{
@@ -280,11 +282,11 @@ where
     answer
 }
 /// Before an attempt: a cooldown under way at the account's gate is waited out, and one a
-/// throttle made longer meanwhile, within all the read may wait on throttling; the attempt
-/// then asks for fewer at once, if the read may still be made. A longer cooldown, or
-/// authority gone while it waited, ends the read as it ends a native one. An attempt that
-/// follows one Cortex was `unavailable` to starts no sooner than a pause from now: a cooldown
-/// that long is the whole wait, and one that begins during the pause is waited out as well.
+/// throttle made longer meanwhile, within all the read may wait on throttling, then the read's
+/// authority is asked again. A longer cooldown, or authority gone while it waited, ends the
+/// read as it ends a native one. An attempt that follows one Cortex was `unavailable` to starts
+/// no sooner than a pause from now: a cooldown that long is the whole wait, and one that begins
+/// during the pause is waited out as well.
 async fn cooled(throttle: &Throttle, check: &Authority, unavailable: bool) -> Result<()> {
     let paused = Instant::now() + RETRY_PAUSE;
     loop {
@@ -294,9 +296,7 @@ async fn cooled(throttle: &Throttle, check: &Authority, unavailable: bool) -> Re
         }
         tokio::time::sleep_until(paused).await;
     }
-    check().await?;
-    throttle.gate.narrow();
-    Ok(())
+    check().await
 }
 /// The error a read ends with on a throttle that outlasts it, or once its authority is gone.
 fn ended(failure: Failure) -> Error {
@@ -351,11 +351,9 @@ where
             }
         };
         let Read::Itinerary(index) = read else {
-            if let Ok(value) = serde_json::from_str::<Value>(&text)
-                && value["rmsRouteSummaries"].is_array()
-            {
+            if let Ok(list) = parsed(&text, "rmsRouteSummaries") {
                 self.bytes.add(text.len())?;
-                self.read.routes = Some(value);
+                self.read.routes = Some(list);
             }
             return Ok(());
         };

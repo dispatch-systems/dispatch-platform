@@ -172,7 +172,7 @@ fn collected(data: &impl Serialize, scope: Option<&Scope>) -> Result<Collected> 
 }
 /// A day of routes, its responses carried compressed (`routes::Capture::carried`).
 fn collected_routes(capture: routes::Capture) -> Result<Collected> {
-    let scope = serde_json::to_value(&capture.scope)?;
+    let scope = serde_json::to_value(&capture.lists.scope)?;
     Ok(Collected {
         data: capture.carried()?,
         scope: Some(scope),
