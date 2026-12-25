@@ -6,7 +6,7 @@ use std::{
 };
 
 // Protects the signed credential boundary: a copied or altered grant cannot outlive its
-// audience or account. Existing support tests cover job leases, not host-issued claims.
+// audience or account.
 // Runs real mint/authenticate entry points; no test-only product API is introduced.
 #[test]
 fn observation_credentials_expire_and_cannot_change_audience_or_account() {

@@ -16,7 +16,7 @@ use crate::{
 use dispatch_core::{
     Error, Result,
     collection::browser::Run,
-    db::s,
+    db::{self, s},
     ensure,
     foundation::{clock, validate as v},
 };
@@ -255,11 +255,13 @@ async fn collect_employee(
     v::code(&code)?;
     run.progress(20, format!("Reading timecard for {code}"))
         .await?;
+    let since = db::now();
     let timecards = cards(source, zone, &code, period).await?;
     unrounded(source, zone, period, &timecards).await?;
     let data = workforce(
         source.site,
         &period.provider_period()?,
+        since,
         vec![employee],
         timecards,
     );
@@ -345,6 +347,7 @@ where
     F: FnMut(usize, usize) -> Fut,
     Fut: Future<Output = Result<()>>,
 {
+    let since = db::now();
     let active = source.client.all(ACTIVE).await?;
     let directory = directory(active, source.client.all(ON_LEAVE).await?)?;
     let mut employees = directory
@@ -396,7 +399,7 @@ where
         }
         progress((first + group.len()).min(total), total).await?;
     }
-    let mut data = workforce(source.site, &key, employees, timecards);
+    let mut data = workforce(source.site, &key, since, employees, timecards);
     if !contacts.is_empty() {
         data["contacts"] = json!(contacts);
     }

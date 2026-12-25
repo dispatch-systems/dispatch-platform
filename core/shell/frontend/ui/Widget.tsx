@@ -90,10 +90,21 @@ export const WidgetCount = ({ count, label }: { count: number; label: string }) 
   </div>
 );
 
-/** None to show, as good news: a check and its 0, with a line under it. */
-export const WidgetZero = ({ label, children }: { label: string; children?: ReactNode }) => (
+/**
+ * None to show, as good news: a check and its 0, with a line under it. `early`, while there may
+ * still be some, it has no check.
+ */
+export const WidgetZero = ({
+  label,
+  early = false,
+  children,
+}: {
+  label: string;
+  early?: boolean;
+  children?: ReactNode;
+}) => (
   <div className="widget-zero">
-    <CircleCheck aria-hidden="true" />
+    {!early && <CircleCheck aria-hidden="true" />}
     <span>
       <strong>0</strong> {label}
     </span>

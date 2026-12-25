@@ -61,6 +61,7 @@ export function RoutesList({
                 row.kind === 'driver' && (
                   <ListRow
                     key={rowKey(row)}
+                    id={row.driver.driverId}
                     selected={row.driver.driverId === openDriver}
                     waits={false}
                     face={<Face {...row.driver.person} size="list" />}

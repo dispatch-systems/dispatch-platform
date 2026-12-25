@@ -14,6 +14,7 @@ import { getGifSearch, type Attachments } from '../../api/client.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
 import { Shown } from '../display/display.js';
 import type { Drafts } from './drafts.js';
+import type { GoingPhoto } from './going.js';
 import { useComposerPhotos } from './useComposerPhotos.js';
 import { AddMenu, type Adding } from './AddMenu.js';
 import { GifPicker } from '../gifs/GifPicker.js';
@@ -44,6 +45,7 @@ export function Composer({
   above,
   replied,
   gifs = false,
+  shows = false,
 }: {
   /** What's written in each box, kept by the page. */
   drafts: Drafts;
@@ -60,8 +62,14 @@ export function Composer({
   to?: string;
   /** Whether what's written can go, as once there's someone to send it to. */
   ready?: boolean;
-  /** Sends what's written with the photos added for it, by their IDs, or the GIF chosen. */
-  send: (text: string, photos: string[], gif?: MessageGif) => Promise<void>;
+  /** Sends what's written with the photos added for it, by their IDs, or the GIF chosen; and
+   * those photos as the box shows them, to show meanwhile. */
+  send: (
+    text: string,
+    photos: string[],
+    gif: MessageGif | undefined,
+    going: readonly GoingPhoto[],
+  ) => Promise<void>;
   /** Says the member is writing, for the next few seconds. */
   typing?: () => void;
   /** What sending says beside its arrow, as "Send to 8"; else "Send". */
@@ -76,6 +84,8 @@ export function Composer({
   replied?: { check: () => string | undefined; seen: () => void; show: () => void };
   /** Whether a GIF of KLIPY's may be chosen for it, as the DSP has GIFs. */
   gifs?: boolean;
+  /** Whether what's sent shows above while it goes, its photos there in the box's place. */
+  shows?: boolean;
 }) {
   const text = useSyncExternalStore(
     useCallback((watch: () => void) => drafts.watch(draft, watch), [drafts, draft]),
@@ -86,6 +96,7 @@ export function Composer({
   const replies = own(useLine());
   const {
     photos,
+    going: goingPhotos,
     add,
     remove,
     uploading,
@@ -144,6 +155,7 @@ export function Composer({
   const send = useAction(async () => {
     const sent = capture();
     const going = gif;
+    const uploads = sent.photos.map(({ uploaded, shown }) => ({ ...uploaded!, shown }));
     // What goes leaves the box at once; what's written while it goes stays. Nothing is added
     // meanwhile, so a GIF that didn't go comes back alone.
     drafts.sending(draft, text);
@@ -153,8 +165,9 @@ export function Composer({
     try {
       await deliver(
         text.trim(),
-        sent.photos.map((photo) => photo.uploaded!.id),
+        uploads.map((photo) => photo.id),
         going,
+        uploads,
       );
     } catch (cause) {
       drafts.failed(draft, text);
@@ -196,6 +209,7 @@ export function Composer({
       typing();
     }
   };
+  const boxed = shows ? photos.filter((photo) => !goingPhotos.has(photo.key)) : photos;
   const sending = send.busy ? <LoaderCircle className="spin" size={18} /> : <ArrowUp size={18} />;
   // A message carries photos or a GIF, never both; nothing is added while one goes.
   const attachable = open && !send.busy && !gif && Boolean(limits?.photos);
@@ -267,9 +281,9 @@ export function Composer({
           </li>
         </ul>
       )}
-      {photos.length > 0 && (
+      {boxed.length > 0 && (
         <ul className="adding">
-          {photos.map((photo) => (
+          {boxed.map((photo) => (
             <li key={photo.key}>
               <img src={photo.shown} alt={photo.file.name} />
               {!photo.uploaded && <LoaderCircle className="spin" size={18} aria-hidden="true" />}

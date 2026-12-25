@@ -19,6 +19,7 @@ export const feature: FrontendFeature = {
       'Your saved station was not found in Cortex. Check your DSP profile and Cortex access.',
     cortex_provider_ambiguous:
       'Cortex could not identify your DSP. Check your DSP name and abbreviation.',
+    cortex_throttled: "Cortex is limiting how often it's read.",
   },
   scheduleIssues: {
     schedule_meals_required: 'Connect Cortex before enabling Meal Break collections.',

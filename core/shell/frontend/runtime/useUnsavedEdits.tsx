@@ -24,7 +24,12 @@ export function useUnsavedEdits({
   const answered = useRef(false);
   const leave: Leave = (then) => {
     if (busy) return;
-    if (!edits.dirty || (asksOnce && answered.current)) return then();
+    if (!edits.dirty) return then();
+    if (asksOnce && answered.current) {
+      // Written on after the answer, as where signing out then failed, they go as they did then.
+      edits.discard?.();
+      return then();
+    }
     ask(() => {
       answered.current = true;
       then();
@@ -36,14 +41,4 @@ export function useUnsavedEdits({
   });
   useLeaveGuard(guard);
   return { leave, asking };
-}
-
-/** Has the browser ask before the tab closes or reloads while there are unsaved edits. */
-export function useTabAsks(dirty: boolean) {
-  useEffect(() => {
-    if (!dirty) return;
-    const stay = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', stay);
-    return () => window.removeEventListener('beforeunload', stay);
-  }, [dirty]);
 }

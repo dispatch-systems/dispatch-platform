@@ -11,15 +11,6 @@ through Driver Match.
   timecards (Paycom), and its Meal Breaks tab alone needs meal breaks (Cortex); each switches
   on with what needs it. Its three tabs are parts of its own: Timecard, Meal Breaks and Employee
   Search.
-- **Meal breaks from live route data:** a meal collection may read a scope's day from the live
-  route data the DSP holds of today in place of asking Cortex. Asked for it (`Keeper::kept`,
-  `live`), Timecard gives when that read was taken and the day's list as the source answered it,
-  then each itinerary the collection asks for by its id (`liveItinerary`), a turn each, through
-  that contract alone and only while a feature offers it for the DSP (`meals::live_list`,
-  `meals::live_itinerary`). Only a read of the same day, station, area and company taken within
-  the last 65 minutes is given, never one older than the day Timecard already holds, and an
-  itinerary only of the read the collection began with. The collection reads them with Cortex's
-  meal rules; such a day is as of when live route data read it.
 - **Drivers and employees:** the Meal Breaks tab pairs each driver with their employee through
   core's directory, which Driver Match answers; it matches no names itself. A driver Driver
   Match hasn't reached yet, as while a collection runs, waits unmatched, as does every driver
@@ -55,9 +46,10 @@ through Driver Match.
   Home page while Meal Breaks is on: today's late DAs as Meal Breaks' Late DAs lists them, by the
   DSP's `timecard.late_das` rule, latest in first. It is added at two cells by two and resizes to
   any size up to four by four: the count in one column, with their names under it from two rows;
-  each one's IN DAY time from two columns, their department from three by two, and how late from
-  four. It opens Meal Breaks on today with Late DAs (`?late=<date>`), which a link to any day
-  does.
+  each one's IN DAY time from two columns, their department from three by two, how late from
+  four, and when Paycom was read from two by two. Until Paycom is read today it says there are no
+  punches yet, and none late has its check only once that was after the late time. It opens Meal
+  Breaks on today with Late DAs (`?late=<date>`), which a link to any day does.
 - **The day shown:** Timecard and Meal Breaks share one day. A past day someone picks is kept for
   the tab; today never is, so the page moves on at the DSP's midnight, open or refreshed.
 - **Employee workspace:** the directory scrolls independently of the selected detail.

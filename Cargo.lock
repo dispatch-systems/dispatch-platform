@@ -1379,22 +1379,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dispatch-support-worker"
-version = "0.0.0"
-dependencies = [
- "dispatch-core",
- "dispatchdev-cli",
- "fs2",
- "libc",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "url",
-]
-
-[[package]]
 name = "dispatch-team"
 version = "0.0.0"
 dependencies = [
@@ -1409,7 +1393,6 @@ dependencies = [
  "dispatch-core",
  "dispatch-cortex",
  "dispatch-paycom",
- "dispatch-routes-contract",
  "dispatch-timecard-contract",
  "jiff 1.1.1",
  "rusqlite",

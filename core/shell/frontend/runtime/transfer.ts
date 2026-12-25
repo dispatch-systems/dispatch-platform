@@ -1,5 +1,5 @@
 import { beginBrowserWrite } from './browser-update.js';
-import { ApiError, csrf, errorLabel, responseError, view } from './api.js';
+import { ApiError, csrf, errorLabel, reach, responseError, view } from './api.js';
 
 // Files to and from the server, for a page that moves them: kept out of `api` so only the
 // pages that need them load them.
@@ -71,7 +71,7 @@ function savedName(disposition: string | null): string | undefined {
 
 /** What `url` answers, asked as the page's own calls are: with the session and the DSP's view. */
 async function fetched(url: string, signal?: AbortSignal): Promise<Response> {
-  const response = await fetch(url, {
+  const response = await reach(url, {
     credentials: 'same-origin',
     headers: view ? { 'X-Dispatch-View': view } : {},
     signal,

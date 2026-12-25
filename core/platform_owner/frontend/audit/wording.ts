@@ -1,5 +1,4 @@
 import type { AuditChange, AuditEvent } from '../../api/index.js';
-import { errorLabel } from '../../../shell/frontend/runtime/api.js';
 import {
   calendarDay,
   calendarMonthDay,
@@ -13,6 +12,7 @@ import {
   platformPermissionLabel,
 } from '../../../shell/frontend/runtime/slots.js';
 import { collections } from '../../../collection/api/generated/collections.js';
+import { failureText } from '../../../collection/frontend/failures.js';
 import type { BackupRuleInput } from '../../../backups/api/index.js';
 import { keepText, ruleText } from '../dsps/backupRules.js';
 import { statusLabels as demoStatusLabels } from '../clients/statuses.js';
@@ -140,24 +140,6 @@ const phrases: AuditPhrases = {
   ],
   'dsp.backup_requested': (e) => ['backed up ', dsp(e)],
   'dsp.backup_downloaded': (e) => ['downloaded a backup of ', dsp(e)],
-  'dsp.ai_support_hidden': (e) => ['hid AI Support from ', dsp(e)],
-  'dsp.ai_support_shown': (e) => ['showed AI Support to ', dsp(e)],
-  'support.change_approved': (e) => [
-    'approved the change for AI Support ticket ',
-    strong(e.target ?? 'a ticket'),
-  ],
-  'support.change_declined': (e) => [
-    'declined the change for AI Support ticket ',
-    strong(e.target ?? 'a ticket'),
-  ],
-  'support.resumed': (e) => ['resumed AI Support ticket ', strong(e.target ?? 'a ticket')],
-  'support.reopened': (e) => ['reopened AI Support ticket ', strong(e.target ?? 'a ticket')],
-  'support.browser_opened': (e) => [
-    'let AI Support see Dispatch as ',
-    strong(e.detail),
-    ' for ',
-    strong(e.target ?? 'a ticket'),
-  ],
   'dsp.code_changed': (e) => ['gave ', dsp(e), ' the short code ', strong(e.detail.toUpperCase())],
   'dsp.custom_id_changed': (e) => ['gave ', dsp(e), ' the custom ID ', strong(e.detail)],
   'dsp.settings_updated': () => ['updated DSP settings'],
@@ -244,7 +226,6 @@ const facts = new Set([
   'login',
   'error',
   'verified',
-  'ticket',
 ]);
 const fact = (event: AuditEvent, field: string) =>
   event.changes.find((change) => change.field === field)?.to ?? '';
@@ -272,19 +253,6 @@ function outcome(event: AuditEvent): Part[] {
     result,
   ];
 }
-const failures: Record<string, (provider: string) => string> = {
-  manual_verification_required: (p) => `${p} needs verification — sign-in was challenged`,
-  verification_expired: () => 'Verification expired before it was completed',
-  provider_timeout: (p) => `${p} took too long to respond`,
-  connection_required: (p) => `${p} is not connected`,
-  roster_not_complete: () => 'The roster was not complete yet',
-  job_cancelled: () => 'The collection was cancelled',
-  browser_unavailable: () => 'The collection browser was unavailable',
-  browser_start_failed: () => 'The collection browser could not start',
-  browser_lost: () => 'The collection browser stopped responding',
-  browser_closed: () => 'The collection browser stopped responding',
-  browser_command_timeout: () => 'The collection browser stopped responding',
-};
 // These sentences already say what `detail` holds.
 const spoken = new Set([
   'demo_request.status_changed',
@@ -311,9 +279,6 @@ const spoken = new Set([
   'dsp.feature_hidden',
   'dsp.feature_shown',
   'dsp.feature_beta',
-  'dsp.ai_support_hidden',
-  'dsp.ai_support_shown',
-  'support.browser_opened',
   'settings.changed',
 ]);
 const isSpoken = (action: string) =>
@@ -420,10 +385,8 @@ export function changeText(change: AuditChange) {
   return `${label} ${value(change.from)} → ${value(change.to)}`;
 }
 export const failure = (event: AuditEvent) =>
-  event.action.endsWith('.failed') || event.action === 'collection.retrying'
-    ? (failures[event.detail]?.(connectionName(fact(event, 'provider')) ?? 'The provider') ??
-      errorLabel(event.detail) ??
-      (event.detail ? title(event.detail) : ''))
+  event.detail && (event.action.endsWith('.failed') || event.action === 'collection.retrying')
+    ? failureText(event.detail, connectionName(fact(event, 'provider')))
     : '';
 // The second line: what changed, why it failed, or who asked.
 export function notes(event: AuditEvent, platform: boolean): string[] {

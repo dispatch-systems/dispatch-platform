@@ -121,9 +121,24 @@ test('an owner connects Slack from Communications, answers a member as they writ
   ).toBeVisible();
   // Beside the list, the first conversation is open: answered, it waits no more.
   const conversation = page.getByRole('region', { name: 'Jordan Ellis' });
+  const sending = conversation.getByText('Sending', { exact: true });
+  const run = conversation.locator('.msg-group.out');
+  let going = 0;
+  await page.route(
+    '**/api/dsp/communications/conversations/*/messages',
+    async (route) => {
+      await expect(sending).toBeVisible();
+      going = (await run.boundingBox())!.height;
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await conversation.getByLabel('Message').fill('On my way');
   await conversation.getByLabel('Message').press('Enter');
   await expect(conversation.getByText('On my way')).toBeVisible();
+  await expect(sending).toHaveCount(0);
+  // Sent, it's as tall as while it went.
+  expect((await run.boundingBox())!.height).toBe(going);
   await expect(list.getByRole('heading', { name: 'Responded' })).toBeVisible();
   await expect(list.getByRole('heading', { name: /^Waiting/ })).toHaveCount(0);
   // An emoji found by search goes in where the writer was: Enter in the search picks it and
@@ -142,6 +157,7 @@ test('an owner connects Slack from Communications, answers a member as they writ
   await expect(emoji).toHaveCount(0);
   await box.press('Enter');
   await expect(conversation.getByText('Thanks 👍!')).toBeVisible();
+  await expect(sending).toHaveCount(0);
 
   // Working today, who it's with, above, opens their profile over the conversation, and Escape
   // closes it, back to where it opened; their photo by their messages opens it too, its X closes
@@ -557,6 +573,7 @@ test('Display opens the member’s own Message display, its preview made to fit,
   await box.press('Control+Enter');
   await expect(box).toHaveValue('');
   await expect(casey.getByText('Cam takes Sunday')).toBeVisible();
+  await expect(casey.getByText('Sending', { exact: true })).toHaveCount(0);
 
   // Kept open, a conversation's profile opens with it, though Settings is read after it opens.
   await page.getByRole('button', { name: 'Display' }).click();
@@ -771,6 +788,7 @@ test.describe('on a phone', () => {
     await casey.getByRole('button', { name: 'Send' }).click();
     await expect(box).toHaveValue('');
     await expect(casey.getByText('Cam takes Sunday')).toBeVisible();
+    await expect(casey.getByText('Sending', { exact: true })).toHaveCount(0);
 
     // Turned sideways with its keyboard up, the last message shows over the whole of the box.
     await box.focus();

@@ -426,7 +426,7 @@ const COMMANDS: &[Spec] = &[
     spec(
         "build",
         &["build [--release | --fixture]", "      [--cache-key]"],
-        "Build the backend and support worker, with the relay app's APKs CI built in the \
+        "Build the backend, with the relay app's APKs CI built in the \
          folder DISPATCH_RELAY_APPS names, or the browser tests' assessment fixture, reusing a \
          build of identical inputs.",
         Run::Here(build),
@@ -782,7 +782,7 @@ fn build(line: &Line) -> Result<()> {
     let env = std::env::vars().collect();
     let (release, fixture) = (line.flag("--release"), line.flag("--fixture"));
     if line.flag("--cache-key") {
-        // The backend and worker's entry: CI restores it in place of building them.
+        // The backend's entry: CI restores it in place of building it.
         if fixture {
             return Err("The assessment fixture's entry has no --cache-key.".into());
         }

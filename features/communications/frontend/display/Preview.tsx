@@ -2,6 +2,7 @@ import { useId, useMemo, useRef } from 'react';
 import { slackAttachments } from '../../api/client.js';
 import { Composer } from '../conversations/Composer.js';
 import { Drafts } from '../conversations/drafts.js';
+import type { Changed } from '../inbox/useInbox.js';
 import { ListPane } from '../page/ListPane.js';
 import { phoneText } from '../../../../core/shell/frontend/lib/format.js';
 import { roleText } from '../shared/format.js';
@@ -20,6 +21,8 @@ import { own, useLine } from '../line.js';
 // conversation where the page would have it. A picture: nothing in it can be used.
 
 const nothing = () => undefined;
+/** What an update changed: nothing, as none comes. */
+const UNCHANGED: Changed = { at: 0, ids: [] };
 /** What its box holds: nothing, as nothing is written in it. */
 const drafts = new Drafts('', '');
 
@@ -76,6 +79,7 @@ export function Preview({
             <div className="chat-frame">
               <ListPane
                 inbox={inbox}
+                changed={UNCHANGED}
                 routes={{ groups: [], read: { error: '', retry: nothing }, choose: nothing }}
                 sections={[section]}
                 section={section}

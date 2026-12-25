@@ -59,8 +59,8 @@ and every other number's in Recents.
   its own component, `frontend/replies/`, as a list of texts is none of Settings' kinds of value.
   Up to 30 short replies, each up to 500 characters, in their order, each in a box of its own with
   Remove, Add reply under them, and Save, which leaves out the empty ones; before the page moves
-  on with them unsaved it asks "Save changes?", Save or Discard, and closing the tab drops them
-  silently; a save over another session's since is refused
+  on with them unsaved it asks "Save changes?", Save or Discard, and closing the tab has the
+  browser ask; a save over another session's since is refused
   (`settings_changed_reload_before_saving`) and the list read again.
 - **On every page:** `communications.alerts`, a watcher (`frontend/alerts/`), for those with
   `communications.use`, alerting them to new messages ([New messages](#new-messages)), and to the
@@ -113,6 +113,8 @@ and every other number's in Recents.
   latest written in first under each, each face marked with where it is (Today's Routes or by text), a driver's with their
   route as Today's Routes shows it; down to where the first of the sections it pages stops, the
   next of them read as it's scrolled to its end; and Search finds them in each section it lists.
+  A press on a row that someone else's change moved in the last 0.4 seconds does nothing, as it was
+  aimed at the row there before (`frontend/shared/ListScroll.tsx`).
 - **Contacts:** everyone the DSP can message, A to Z under each first letter: their photo, name
   and role, and with every workspace shown, the one they're in; how long they've waited, or
   when they last wrote. Each opens their conversation, or starts one, as New message does.
@@ -142,8 +144,13 @@ and every other number's in Recents.
   What's written and not sent is kept, each conversation's and each group's, while the
   page is open and in the browser's tab for each member at each DSP, so it's there again as it
   opens again, after a reload too (`frontend/conversations/drafts.ts`); the photos go as it
-  closes. Sent, what was written and photos added while it went stay, and the conversation shows
-  as the server answered, unless an update brought it written in since. Photos
+  closes. Sent, a message shows at once as the conversation's last, which the thread goes to from
+  wherever it was, reading Sending, until the
+  server's takes its place at the same height, brought by the answer, by an update before it, or,
+  stamped before a last message whose phone's clock is ahead, by the next read, never beside it;
+  one that fails goes back in the box (`frontend/conversations/going.ts`). What was written and photos
+  added while it went stay, and the conversation shows as the server answered, unless an update
+  brought it written in since. Photos
   show by Driver Match's person for each (`/api/dsp/people/{code}/photo`), never Slack's own
   addresses. Each conversation read is kept while the page is open, for forty at most, so it
   opens again at once as it was read, and is read again as it opens only once an update changed
@@ -345,7 +352,7 @@ decides ([Texts](#texts)).
   not finished, how many texts wait to go once ten or more do (12 texts waiting to go), and how
   many pictures it received that its texting app hasn't downloaded; Rename and Remove in its menu; a name changed and
   not saved asks "Save changes?", with only Save and Discard, before the dialog closes; closing
-  the browser tab drops it silently. Its routes are refused (`not_found`) while
+  the tab has the browser ask. Its routes are refused (`not_found`) while
   Dispatch Phone is off or out of the member's sight, though managing all the DSP's connections
   still lets a member in; another line's card's, likewise, while that line's own feature is, never
   by Dispatch Phone's. With

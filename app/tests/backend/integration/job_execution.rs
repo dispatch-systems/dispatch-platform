@@ -72,7 +72,7 @@ async fn a_job_no_browser_may_start_for_goes_back_with_its_attempt_unused() {
     // Another's browser holds the DSP's Paycom sign-in.
     let _signed_in = db.browser_lease(&job.dsp_id, paycom::PROVIDER).unwrap();
     let before = db::now();
-    jobs::verify(state, job.clone(), WORKER.into()).await;
+    jobs::run(state, job.clone(), WORKER.into()).await;
     let waiting = db.job_row(&job.id, None).unwrap();
     assert_eq!(waiting.status, JobStatus::Queued);
     assert_eq!(waiting.message, "Waiting for browser resources");
@@ -95,7 +95,7 @@ async fn a_job_that_cannot_be_put_back_is_recovered_once_its_lease_ends() {
             [],
         )
         .unwrap();
-    jobs::verify(state, job.clone(), WORKER.into()).await;
+    jobs::run(state, job.clone(), WORKER.into()).await;
     let left = db.job_row(&job.id, None).unwrap();
     assert_eq!((left.status, left.error), (JobStatus::Running, None));
     assert!(common::audit_actions(&db, &job.dsp_id, "collection.").is_empty());
@@ -156,7 +156,7 @@ async fn a_job_whose_saved_session_no_longer_opens_waits_for_a_browser() {
 async fn a_job_whose_lease_is_lost_stops_and_leaves_it_as_it_was_recovered() {
     // The work waits on the owner's verification, where only a heartbeat asks for the lease.
     let (_root, db, state, job) = claimed("require-verification");
-    let running = tokio::spawn(jobs::verify(state.clone(), job.clone(), WORKER.into()));
+    let running = tokio::spawn(jobs::run(state.clone(), job.clone(), WORKER.into()));
     let row = || db.job_row(&job.id, None).unwrap();
     until("waiting on verification", || {
         row().status == JobStatus::WaitingVerification
@@ -191,7 +191,7 @@ async fn a_heartbeat_waiting_as_its_job_is_published_leaves_it_succeeded() {
     db.jobs
         .exec("UPDATE jobs SET lease_until=?", [expiring])
         .unwrap();
-    let running = tokio::spawn(jobs::verify(state, job.clone(), WORKER.into()));
+    let running = tokio::spawn(jobs::run(state, job.clone(), WORKER.into()));
     until("collecting with its lease renewed", || {
         row().progress == 10 && row().lease_until != Some(expiring)
     })

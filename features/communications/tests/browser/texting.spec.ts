@@ -6,6 +6,7 @@ import type {
   Message,
 } from '../../api/index.js';
 import {
+  asksToClose,
   test,
   expect,
   demo,
@@ -119,9 +120,11 @@ test('with its phone and no Slack, Communications opens on Recents, where its te
   await saveContact.click();
   await newContact.click();
   await name.fill('Jamie Ortiz');
+  expect(await asksToClose(page)).toBe(true);
   await page.keyboard.press('Escape');
   await asking.getByRole('button', { name: 'Discard changes' }).click();
   await expect(name).toHaveCount(0);
+  expect(await asksToClose(page)).toBe(false);
   await expect(stranger).toBeVisible();
   await saveContact.click();
   await newContact.click();
@@ -251,6 +254,86 @@ test('with its phone and no Slack, Communications opens on Recents, where its te
   await expect(contacts.getByRole('listitem').filter({ hasText: 'Jamie Ortiz' })).toContainText(
     '(425) 555-0199',
   );
+});
+
+test('a press as someone else’s text moves the list marks nobody done; a moment later, and right after one’s own Done, it does', async ({
+  page,
+  dispatch,
+}) => {
+  const owner = await dispatch.client();
+  const north = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
+  await owner.select(north.id);
+  const pairing = await owner.post('/api/dsp/communications/phones/pairing');
+  const at = dispatch.at(demo.memberDsp);
+  const paired = await dispatch.request(
+    '/api/communications/phone/pair',
+    { code: pairing.value.code, number: '(206) 555-0177', model: 'Pixel 8a', version: '1.0.0' },
+    at,
+  );
+  expect(paired.status, paired.body).toBe(200);
+  /** A text the phone received just now. */
+  const text = async (number: string) => {
+    const reported = await dispatch.request(
+      '/api/communications/phone/texts',
+      {
+        texts: [
+          { clientId: number, direction: 'in', number, body: 'Are you there?', at: Date.now() },
+        ],
+      },
+      { ...at, authorization: `Bearer ${paired.value.key}` },
+    );
+    expect(reported.status, reported.body).toBe(200);
+  };
+  await text('4255550141');
+
+  await page.clock.install();
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Dispatch Phone' }).click();
+  const list = page.getByRole('region', { name: 'Conversations' });
+  const checks = list.getByRole('button', { name: /^Done: / });
+  const waiting = () =>
+    checks.evaluateAll((all) => all.map((each) => each.getAttribute('aria-label')!.slice(-4)));
+  await expect.poll(waiting).toEqual(['0141', '0131', '0199', '0190']);
+  const aim = async (at: number) => {
+    const { x, y, width, height } = (await checks.nth(at).boundingBox())!;
+    await page.mouse.move(x + width / 2, y + height / 2);
+  };
+  const press = async () => {
+    await page.mouse.down();
+    await page.mouse.up();
+  };
+
+  // Aimed at the third's check, which a text from another number moves down one.
+  await aim(2);
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+  await text('4255550152');
+  await expect.poll(waiting).toEqual(['0152', '0141', '0131', '0199', '0190']);
+  await press();
+  expect(await waiting()).toEqual(['0152', '0141', '0131', '0199', '0190']);
+
+  // Once the moment has passed, it marks the one under the pointer, and pressed again at once, the
+  // one its own Done moved there.
+  await page.clock.runFor(400);
+  await press();
+  await expect.poll(waiting).toEqual(['0152', '0141', '0199', '0190']);
+  await press();
+  await expect.poll(waiting).toEqual(['0152', '0141', '0190']);
+
+  // What Search finds is read again, a moment after a text from one of them puts it first.
+  const search = list.getByLabel('Search', { exact: true });
+  const found = async () => {
+    await page.clock.runFor(50);
+    return waiting();
+  };
+  await search.fill('5550');
+  await expect.poll(found).toEqual(['0152', '0141', '0190']);
+  await aim(1);
+  await text('2065550190');
+  await expect.poll(found).toEqual(['0190', '0152', '0141']);
+  await press();
+  await search.fill('');
+  expect(await waiting()).toEqual(['0190', '0152', '0141']);
 });
 
 test('quick replies left unsaved ask before Settings moves on: saved, they are kept; discarded, they are gone', async ({
@@ -589,6 +672,8 @@ test('a teammate typing shows above the box, and their reply since the member st
   await send.click();
   await expect(conversation.getByText('Gate code is 4412')).toBeVisible();
   await expect(asking).toHaveCount(0);
+  // Answered, the box takes a photo again.
+  await expect(conversation.getByRole('button', { name: 'Attach', exact: true })).toBeEnabled();
 
   // A photo pasted in starts a draft too: a reply before its caption is still asked about, and
   // it goes anyway.
@@ -605,6 +690,143 @@ test('a teammate typing shows above the box, and their reply since the member st
   await anyway.click();
   await expect(asking).toHaveCount(0);
   await expect(conversation.getByText('This gate')).toBeVisible();
+  await expect(conversation.getByText('Sending', { exact: true })).toHaveCount(0);
+});
+
+test('a text shows once from Send on, as Sending until the server has it, whether an update or the answer brings it first, the same words sent again beside it, and refused it goes back in the box with its photo', async ({
+  page,
+}) => {
+  await login(page);
+  await openDsp(page, 'Northline Logistics');
+  await page.getByRole('link', { name: 'Dispatch Phone' }).click();
+  await page
+    .getByRole('region', { name: 'Conversations' })
+    .getByRole('listitem')
+    .filter({ hasText: '(425) 555-0199' })
+    .getByRole('button')
+    .first()
+    .click();
+  const conversation = page.getByRole('region', { name: '(425) 555-0199' });
+  const box = conversation.getByLabel('Message');
+  const send = conversation.getByRole('button', { name: 'Send', exact: true });
+  const sending = conversation.getByText('Sending', { exact: true });
+  await expect(box).toBeEnabled();
+  // How many bubbles say `words`, each time that changes, whatever is drawn between.
+  const counted = (words: string) =>
+    conversation.locator('.thread').evaluateHandle((thread, words) => {
+      const counts: number[] = [];
+      const count = () => {
+        const now = [...thread.querySelectorAll('.bubble')].filter(
+          (bubble) => bubble.textContent === words,
+        ).length;
+        if (now !== (counts.at(-1) ?? 0)) counts.push(now);
+      };
+      new MutationObserver(count).observe(thread, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+      return counts;
+    }, words);
+  const messages = '**/api/dsp/communications/conversations/*/messages';
+
+  // The server has it and an update brings it, its answer still on its way.
+  const words = 'Pull up to door 4';
+  const counts = await counted(words);
+  const answer = eventGate();
+  await page.route(
+    messages,
+    async (route) => {
+      const response = await route.fetch();
+      await answer.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  await box.fill(words);
+  await send.click();
+  await expect(conversation.getByText(words)).toHaveCount(1);
+  await expect(sending).toHaveCount(0);
+  const attach = conversation.getByRole('button', { name: 'Attach', exact: true });
+  await expect(attach).toBeDisabled();
+  answer.release();
+  await expect(attach).toBeEnabled();
+  expect(await counts.jsonValue()).toEqual([1]);
+
+  // The same words again, before the server has them.
+  const asked = eventGate();
+  await page.route(
+    messages,
+    async (route) => {
+      await asked.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await box.fill(words);
+  await send.click();
+  await expect(conversation.getByText(words)).toHaveCount(2);
+  await expect(sending).toBeVisible();
+  await expect(box).toHaveValue('');
+  asked.release();
+  await expect(sending).toHaveCount(0);
+  await expect(attach).toBeEnabled();
+  expect(await counts.jsonValue()).toEqual([1, 2]);
+
+  // One taller than the thread, scrolled up within as it goes, stays where it was read.
+  const long = eventGate();
+  await page.route(
+    messages,
+    async (route) => {
+      await long.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await box.fill(Array.from({ length: 80 }, (_, at) => `Stop ${at + 1}`).join('\n'));
+  await send.click();
+  await expect(sending).toBeVisible();
+  const stops = conversation.locator('.bubble').filter({ hasText: 'Stop 80' });
+  const top = () => stops.evaluate((bubble) => Math.round(bubble.getBoundingClientRect().top));
+  const thread = conversation.locator('.thread');
+  const latest = await top();
+  await thread.evaluate(async (element) => {
+    element.scrollBy(0, -200);
+    // The thread notes its place as it scrolls, before the next frame.
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+  expect(await top()).toBe(latest + 200);
+  long.release();
+  await expect(attach).toBeEnabled();
+  await expect(stops).toHaveCount(1);
+  await expect(stops).not.toHaveAttribute('data-message-id', /^going:/);
+  expect(await top()).toBe(latest + 200);
+
+  // Refused, the thread at what was sent from further up.
+  const refused = eventGate();
+  await page.route(
+    messages,
+    async (route) => {
+      await refused.promise;
+      await route.fulfill({ status: 500, json: { error: 'internal', message: 'Try again.' } });
+    },
+    { times: 1 },
+  );
+  await pastePicture(box, 'door.png');
+  const boxed = conversation.getByRole('button', { name: 'Remove door.png' });
+  await expect(boxed).toBeVisible();
+  await box.fill('This door');
+  await send.click();
+  await expect(conversation.getByText('This door')).toBeInViewport();
+  await expect(conversation.getByRole('img', { name: 'door.png' })).toBeVisible();
+  await expect(sending).toBeVisible();
+  await expect(boxed).toHaveCount(0);
+  await expect(box).toHaveValue('');
+  refused.release();
+  await expect(box).toHaveValue('This door');
+  await expect(boxed).toBeVisible();
+  await expect(sending).toHaveCount(0);
+  await expect(conversation.locator('.bubble').filter({ hasText: 'This door' })).toHaveCount(0);
 });
 
 test('bounded text windows keep the visible part anchored and defer eviction until the photo viewer and its focused opener release it', async ({
@@ -725,7 +947,41 @@ test('bounded text windows keep the visible part anchored and defer eviction unt
     thread.locator('[data-message-id="bounded-399"][data-message-part="text"]'),
   ).toHaveCount(1);
   await expect(bubbles).toHaveCount(150);
-  await expect(pane.getByLabel('Message', { exact: true })).toHaveValue('Draft survives paging');
+  const box = pane.getByLabel('Message', { exact: true });
+  await expect(box).toHaveValue('Draft survives paging');
+
+  // Sent from further up, it shows at once under the conversation's last, before those are read.
+  const latest = eventGate();
+  await page.route('**/conversations/*/window?*', async (route) => {
+    if (!new URL(route.request().url()).searchParams.has('anchor')) await latest.promise;
+    await route.fallback();
+  });
+  const refused = eventGate();
+  await page.route(
+    '**/api/dsp/communications/conversations/*/messages',
+    async (route) => {
+      await refused.promise;
+      await route.fulfill({ status: 500, json: { error: 'internal', message: 'Try again.' } });
+    },
+    { times: 1 },
+  );
+  await thread.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  await expect(bubbles.first()).toHaveAttribute('data-message-id', 'bounded-200');
+  await pane.getByRole('button', { name: 'Send', exact: true }).click();
+  const sending = pane.getByText('Sending', { exact: true });
+  await expect(sending).toBeInViewport();
+  await expect(
+    thread.locator('[data-message-id="bounded-399"][data-message-part="text"]'),
+  ).toBeInViewport();
+  await expect(bubbles).toHaveCount(51);
+  latest.release();
+  await expect(bubbles).toHaveCount(151);
+  await expect(sending).toBeInViewport();
+  refused.release();
+  await expect(box).toHaveValue('Draft survives paging');
+  await expect(bubbles).toHaveCount(150);
 });
 
 function eventGate() {
@@ -1341,5 +1597,7 @@ test('a large photo goes by text as a JPEG the size its phone sends, uploaded in
   }, bytes.toString('base64'));
   expect(side).toEqual([1920, 1280]);
   await conversation.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(conversation.getByRole('button', { name: 'dock.jpg', exact: true })).toBeVisible();
+  const dock = conversation.getByRole('button', { name: 'dock.jpg', exact: true });
+  await expect(dock).toBeEnabled();
+  await expect(dock).toBeVisible();
 });

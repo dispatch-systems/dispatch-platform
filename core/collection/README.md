@@ -18,6 +18,9 @@ the collections kept by features whose `live` permissions it holds, so a hint, s
 employee code a change names, stays with its feature's readers. A job's status isn't
 announced, so a page shows a run's progress by reading its status while it runs.
 
+What a run or a sign-in failed with is a code, which every page words with `failureText`
+(`frontend/failures.ts`), naming the provider where it knows it.
+
 Live readers (`backend/readers/`) run what features declare in `live_readers` within the
 server, beside the jobs rather than as them (`manifest/README.md`, "Live readers", says what a
 feature declares). The server plans each served DSP's reading as it starts, each minute, and at

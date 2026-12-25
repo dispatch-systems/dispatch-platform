@@ -2,7 +2,7 @@ use dispatch_core::{
     Changes, Error, Result, State,
     accounts::browser::{self, Access},
     backups, cancelled,
-    collection::{browser::browseros, jobs, readers, verification},
+    collection::{browser::browseros, jobs, readers},
     ensure,
     foundation::{config::Config, observability},
     manifest::{commands::Commands, registry},
@@ -30,7 +30,6 @@ pub async fn run() -> Result<()> {
         "observation-session" => mint_session(&Config::load()?, &args, Access::Read),
         // It acts as the platform owner, and only on Dev: mint refuses it elsewhere.
         "agent-session" => mint_session(&Config::load()?, &args, Access::Write),
-        "support-provider-egress" => provider_egress(Config::load()?, &args).await,
         "status" => {
             println!("{}", operations::status(&Config::load()?)?);
             Ok(())
@@ -43,7 +42,6 @@ pub async fn run() -> Result<()> {
         }
 
         // Needs the configuration and the platform's lock.
-        "support-verify-collection" => verify_collection(Config::load()?, &args).await,
         "serve" => {
             let (config, _lock) = locked()?;
             serve(config).await
@@ -118,11 +116,6 @@ fn mint_session(config: &Config, args: &[String], access: Access) -> Result<()> 
     Ok(())
 }
 
-async fn provider_egress(config: Config, args: &[String]) -> Result<()> {
-    ensure(args.len() == 3, "invalid_verification_arguments", 400)?;
-    verification::provider_egress(config, &args[1], Path::new(&args[2])).await
-}
-
 /// Starts a restored copy at the root it names, never the configured one, and fails as that
 /// start fails.
 fn upgrade_check(config: &Config, args: &[String]) -> Result<()> {
@@ -130,16 +123,6 @@ fn upgrade_check(config: &Config, args: &[String]) -> Result<()> {
     let (report, started) = operations::upgrade_check(config, Path::new(&args[1]))?;
     println!("{report}");
     started
-}
-
-async fn verify_collection(config: Config, args: &[String]) -> Result<()> {
-    ensure(args.len() == 1, "invalid_verification_arguments", 400)?;
-    let _lock = Lock::acquire(&config.root)?;
-    let mut input = Vec::new();
-    std::io::stdin().take(16385).read_to_end(&mut input)?;
-    let authority = browseros::VerificationAuthority::load(&config)?;
-    println!("{}", verification::run(config, &input, authority).await?);
-    Ok(())
 }
 
 fn bootstrap(config: Config, args: &[String]) -> Result<()> {

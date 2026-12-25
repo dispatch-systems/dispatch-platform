@@ -1,16 +1,16 @@
 import { BrowserVerification } from './BrowserVerification.js';
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { performancePolicy } from '../../shell/frontend/lib/performance-policy.js';
 import { Check, Plug, RefreshCw, X } from 'lucide-react';
 import type { Connection } from '../api/index.js';
-import { api } from '../../shell/frontend/runtime/api.js';
+import { api, ApiError } from '../../shell/frontend/runtime/api.js';
 import { featureLabel } from '../../shell/frontend/runtime/features.js';
 import { Badge, ConfirmDialog, DataState, ErrorBox, Modal } from '../../shell/frontend/ui/index.js';
-import { time, title } from '../../shell/frontend/lib/format.js';
+import { time } from '../../shell/frontend/lib/format.js';
 import { messageOf } from '../../shell/frontend/lib/errors.js';
 import { useAction } from '../../shell/frontend/runtime/useAction.js';
-import { useFeedback } from '../../shell/frontend/runtime/feedback.js';
-import { connectionUrl, useConnection } from '../api/client.js';
+import { connectionUrl, readConnection, useConnection } from '../api/client.js';
+import { failureText } from './failures.js';
 
 /** What a connection's account signs in with besides its username and password. */
 export type Credentials = {
@@ -86,6 +86,8 @@ export function ConnectionCard({
   const endpoint = connectionUrl(provider);
   const [poll, setPoll] = useState(performancePolicy.recoveryPollMs);
   const { data, error, refresh } = useConnection(read, poll);
+  const latest = useRef(data);
+  latest.current = data;
   const status = data?.status;
   useEffect(() => {
     const active = status !== undefined && ['signing_in', 'needs_verification'].includes(status);
@@ -93,58 +95,51 @@ export function ConnectionCard({
   }, [status]);
   const [disconnecting, setDisconnecting] = useState(false);
   const [credentialError, setCredentialError] = useState('');
-  const [saveError, setSaveError] = useState('');
+  // Why the last thing asked of the connection failed, and when the state it left the
+  // connection in was written or, if that one can't be read, the one last read.
+  const [failed, setFailed] = useState<{ code?: string; message: string; left?: string }>();
   const [editing, setEditing] = useState(false),
     [fixing, setFixing] = useState(false),
     [closedVerification, setClosedVerification] = useState<string>();
   // Whether the credentials being saved need no browser, as their dialog said.
   const [direct, setDirect] = useState(false);
-  // A connection that needs no browser says why it failed in its checks, on the card; any
-  // other, at the top of the page too.
-  const { fail } = useFeedback();
-  const connect = useAction(
-    async (credentials: Record<string, unknown>, onCard: boolean) => {
-      fail('');
+  /** `work`, with why it fails on the card and the connection read again however it ends. */
+  const onCard =
+    <A extends unknown[]>(work: (...args: A) => Promise<unknown>) =>
+    async (...args: A) => {
+      setFailed(undefined);
       try {
-        await api(endpoint, credentials);
-      } catch (error) {
-        setSaveError(messageOf(error));
-        if (!onCard) fail(messageOf(error));
-        throw error;
-      } finally {
+        await work(...args);
         refresh();
+      } catch (error) {
+        const left = await readConnection(read).catch(() => latest.current);
+        setFailed({
+          ...(error instanceof ApiError
+            ? { code: error.code, message: failureText(error.code, name) }
+            : { message: messageOf(error) }),
+          left: left?.updatedAt,
+        });
+        throw error;
       }
-    },
+    };
+  const connect = useAction(
+    onCard((credentials: Record<string, unknown>) => api(endpoint, credentials)),
     { success: 'Connection saved', inline: true },
   );
   const verify = useAction(
-    async (code: FormDataEntryValue | null) => {
-      await api(`${endpoint}/verify`, { code });
-      refresh();
-    },
-    { success: 'Verification submitted' },
+    onCard((code: FormDataEntryValue | null) => api(`${endpoint}/verify`, { code })),
+    { success: 'Verification submitted', inline: true },
   );
   const check = useAction(
-    async (onCard: boolean) => {
-      fail('');
-      try {
-        await api(`${endpoint}/check`, {});
-      } catch (error) {
-        if (!onCard) fail(messageOf(error));
-        throw error;
-      } finally {
-        refresh();
-      }
-    },
+    onCard(() => api(`${endpoint}/check`, {})),
     { success: 'Connection checked', inline: true },
   );
   const disconnect = useAction(
-    async () => {
+    onCard(async () => {
       await api(`${endpoint}/disable`, { removeCredentials: true });
-      refresh();
       setDisconnecting(false);
-    },
-    { success: () => `${name} disconnected` },
+    }),
+    { success: () => `${name} disconnected`, inline: true },
   );
   const saving = connect.busy,
     busy = connect.busy || disconnect.busy;
@@ -154,16 +149,14 @@ export function ConnectionCard({
     setEditing(true);
   }
   async function submit(values: Record<string, unknown>, needsNoBrowser = false) {
-    setSaveError('');
     setEditing(false);
     setDirect(needsNoBrowser);
     setClosedVerification(data?.verificationSessionId);
-    await connect.run(values, needsNoBrowser);
+    await connect.run(values);
   }
   function recheck() {
-    setSaveError('');
     setEditing(false);
-    void check.run((data?.checks.length ?? 0) > 0);
+    void check.run();
   }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -197,6 +190,12 @@ export function ConnectionCard({
       checks?.labels[each.id] && (each.state === 'failed' || !checks.quiet?.includes(each.id)),
   );
   const unmet = !saving && !check.busy && listed.some((each) => each.state === 'failed');
+  // Why the last thing asked failed, until the connection moves on from it; else what the
+  // connection says itself. A failure its checks say is theirs alone.
+  const standing = failed?.left === data?.updatedAt ? failed : undefined;
+  const said = listed.some((each) => each.state === 'failed' && each.error === standing?.code);
+  const own = !connecting && !unmet && data?.error ? failureText(data.error, name) : '';
+  const failure = standing ? (said ? '' : standing.message) : own;
   return (
     <>
       <DataState data={data} error={error} retry={refresh}>
@@ -240,19 +239,17 @@ export function ConnectionCard({
                   ))}
                 </ul>
               ) : (
-                <p className="muted">
-                  {saving
-                    ? `Signing in to ${name}…`
-                    : data.status === 'ready'
-                      ? `Your ${name} connection is ready to use.`
+                (saving || data.status !== 'ready') && (
+                  <p className="muted">
+                    {saving
+                      ? `Signing in to ${name}…`
                       : data.enabled
                         ? 'Test your connection or update the saved credentials.'
                         : `Connect your ${name} account to get started.`}
-                </p>
+                  </p>
+                )
               )}
-              {!saving && !unmet && (
-                <ErrorBox message={saveError || (data.error ? title(data.error) : '')} />
-              )}
+              {!saving && <ErrorBox message={failure} />}
               {!saving && data.status === 'needs_verification' && (
                 <div className="verification">
                   <h3>{verification}</h3>
@@ -340,10 +337,7 @@ export function ConnectionCard({
           title={`Disconnect ${name}?`}
           confirm="Disconnect"
           busy={busy}
-          onConfirm={() => {
-            setSaveError('');
-            void disconnect.run();
-          }}
+          onConfirm={() => void disconnect.run()}
           onCancel={() => setDisconnecting(false)}
         >
           Features will lose access to this service until you reconnect. Previously collected data

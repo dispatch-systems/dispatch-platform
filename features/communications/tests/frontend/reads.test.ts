@@ -5,8 +5,10 @@ import type {
   ConversationMessages,
   ConversationWindow,
   Message,
+  Sender,
 } from '../../api/index.js';
 import { dispatchTexting } from '../../api/client.js';
+import { begun, goingMessage, withGoing } from '../../frontend/conversations/going.js';
 import {
   ConversationReads,
   type ConversationViewport,
@@ -573,7 +575,59 @@ test('ready active windows replace in both directions, retain independent latest
   assert.equal(visited.size, 400);
   // Retrying a sparse old row while reading a later window owns a receipt, never the range.
   const old = { ...all[10]!, direction: 'out' as const, status: 'waiting' as const };
+  // Its latest asked for from further up, its last fifty show at once, until it's read: but not
+  // while the rows shown are in use.
+  const start = opened;
+  viewport = { ...viewport, blocked: true };
   await reads.readLatest('tc_a');
+  assert.equal(reads.held('tc_a').opened, start);
+  viewport = { ...viewport, blocked: false };
+  failing = true;
+  const reading = reads.readLatest('tc_a');
+  const last = reads.held('tc_a').opened!;
+  assert.deepEqual(
+    last.messages.map((row) => row.id),
+    all.slice(-50).map((row) => row.id),
+  );
+  assert.equal(last.window!.range.hasAfter, false);
+  await reading;
+  assert.equal(reads.held('tc_a').olderFailed, true);
+  // An answer that comes while the rows shown are in use isn't shown: it's still there to try again.
+  failing = false;
+  reads.change({ at: 1, ids: ['tc_a'] });
+  viewport = { ...viewport, blocked: true };
+  await new Promise((settled) => setImmediate(settled));
+  assert.equal(reads.held('tc_a').opened!.provisional, true);
+  assert.equal(reads.held('tc_a').olderFailed, true);
+  viewport = { ...viewport, blocked: false };
+  // Once read, for whatever reason, there's nothing to try again.
+  reads.change({ at: 2, ids: ['tc_a'] });
+  await new Promise((settled) => setImmediate(settled));
+  opened = observe();
+  assert.equal(opened.messages.at(-1)!.id, 'm399');
+  assert.equal(reads.held('tc_a').olderFailed, false);
+  // What was sent from further up is none of the member's own that only now show.
+  const sender: Sender = {
+    userId: 'user_sam',
+    phoneId: null,
+    automationId: null,
+    name: 'Sam Lee',
+    code: null,
+    photo: null,
+  };
+  const own: Message = { ...all[300]!, direction: 'out', sender };
+  const sent = begun(
+    goingMessage({ text: own.text, photos: [] }, { sender, number: own.number }),
+    start,
+  );
+  const shown = opened.messages.map((row) => (row.id === own.id ? own : row));
+  assert.equal(
+    withGoing(shown, [sent], { latest: true, askedAt: 0 }).messages.at(-1),
+    sent.message,
+  );
+  const latestAt = asked.length;
+  await reads.readLatest('tc_a');
+  assert.equal(asked.length, latestAt, 'its latest, held already, is not read again');
   viewport = { ...viewport, anchor: 'm250', visible: ['m250'] };
   const observed = reads.version('tc_a');
   viewport = { ...viewport, blocked: true };
@@ -698,10 +752,15 @@ test('a ready replacement is fenced by current interactions and navigation, and 
 test('origin capability transitions preserve the current legacy viewport and re-probe on owned updates', async () => {
   const all = history();
   let ready = false;
+  let failing = false;
   const asked: URL[] = [];
   globalThis.fetch = ((address: string) => {
     const url = new URL(address, 'https://dispatch.test');
     asked.push(url);
+    if (failing)
+      return Promise.resolve(
+        new Response(JSON.stringify({ error: 'unavailable' }), { status: 503 }),
+      );
     if (!url.pathname.endsWith('/window')) {
       const before = url.searchParams.get('before');
       const end = before ? all.findIndex((row) => row.ts === before) : all.length;
@@ -751,6 +810,19 @@ test('origin capability transitions preserve the current legacy viewport and re-
   await new Promise((settled) => setImmediate(settled));
   assert.equal(reads.held('tc_a').opened!.window, undefined);
   assert.ok(reads.held('tc_a').opened!.messages.some((row) => row.id === 'm120'));
+  // Its latest, asked for and failed, has nothing to try again once it's read so too.
+  ready = true;
+  reads.change({ at: 3, ids: ['tc_a'] });
+  await new Promise((settled) => setImmediate(settled));
+  failing = true;
+  await reads.readLatest('tc_a');
+  assert.equal(reads.held('tc_a').olderFailed, true);
+  failing = false;
+  ready = false;
+  reads.change({ at: 4, ids: ['tc_a'] });
+  await new Promise((settled) => setImmediate(settled));
+  assert.equal(reads.held('tc_a').opened!.window, undefined);
+  assert.equal(reads.held('tc_a').olderFailed, false);
   stop();
   reads.dispose();
 });

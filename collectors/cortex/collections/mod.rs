@@ -6,7 +6,6 @@ pub mod meals;
 pub mod routes;
 pub mod shifts;
 pub mod vans;
-pub(crate) mod verification;
 pub mod weekly_scorecard;
 
 use crate::{

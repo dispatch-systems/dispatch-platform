@@ -1,5 +1,4 @@
 import { Fragment } from 'react';
-import { ShieldCheck } from 'lucide-react';
 import type { Connection } from '../api/index.js';
 import {
   connectionCard,
@@ -38,10 +37,7 @@ export function ConnectionsPage({
       {providers.length + dsp.length > 0 && (
         <section className="connections-view" aria-labelledby="dsp-connections-heading">
           <header className="connections-heading">
-            <div>
-              <h2 id="dsp-connections-heading">DSP Connections</h2>
-              <p className="muted">Accounts Dispatch uses for the whole DSP.</p>
-            </div>
+            <h2 id="dsp-connections-heading">DSP Connections</h2>
             {adds.length > 0 && <NewConnection pieces={adds} context={context} />}
           </header>
           <div className="connection-cards">
@@ -54,10 +50,6 @@ export function ConnectionsPage({
               <Fragment key={piece.id}>{piece.render(context)}</Fragment>
             ))}
           </div>
-          <p className="connection-permissions muted">
-            <ShieldCheck size={16} />
-            People with Manage DSP Connections can change these.
-          </p>
         </section>
       )}
       {personal.length > 0 && (

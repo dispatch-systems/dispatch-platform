@@ -5,8 +5,8 @@ A suite runs unless every file the PR changes is of a kind it never reads:
 
 - `android`: the Android apps, a Gradle project nothing else builds or reads. Their own job runs
   only for them and for CI's own files.
-- `docs`: Markdown outside `services/`, whose skills the support worker ships. The rules in the
-  api job and the generators in the scaffold job read Markdown, so those two still run.
+- `docs`: Markdown. The rules in the api job and the generators in the scaffold job read it, so
+  those two still run.
 - `frontend`: a `frontend/` folder's code, which no collector's native test reaches and no Rust
   reads, but for the owners' manifests (`frontend/feature.ts`) and the list of them
   (`app/frontend/features.ts`), which the backend's export test writes.
@@ -24,8 +24,8 @@ ship only in a release, which builds and tests them again. Every suite runs when
 can't be read: this fails open. A pull request's checkout is GitHub's merge commit and a push's
 is the commit itself, so the first parent is the base either changes.
 
-It also says whether the debug backend and worker need building for the run (`debug`): only when
-a PR changes what they compile from, as `dispatchdev build`'s key reads it
+It also says whether the debug backend needs building for the run (`debug`): only when
+a PR changes what it compiles from, as `dispatchdev build`'s key reads it
 (`tooling/cli/src/build/key.rs`). Otherwise `main`'s build, which `main`'s own run saves, is the
 same, and the jobs that use it restore it without waiting. Should this list fall behind the key's,
 a job finds no build of its inputs and builds its own: slower, never wrong.
@@ -48,7 +48,7 @@ INERT = {
 }
 SUITES = [*INERT, "android"]
 # What the package's debug build compiles from: the workspace's files and its crates' folders, but
-# frontend code, tests, and the development CLI's own executable and launcher.
+# frontend code and tests. The development CLI's crate is none of the backend's.
 RUST_FILES = {
     "Cargo.toml",
     "Cargo.lock",
@@ -58,19 +58,11 @@ RUST_FILES = {
     "ops/launchers/runtime_artifact.py",
     "ops/launchers/update-dev.py",
     "ops/launchers/update-production.py",
-    "ops/launchers/support-collection.py",
-    "ops/systemd/dispatch-support-worker.service",
 }
 RUST_ROOTS = (
     "app/", "core/", "collectors/", "features/", "mcp/", "ops/host-manager/",
-    "services/support-worker/", "tooling/cli/", "tooling/shared/", ".cargo/",
+    "tooling/shared/", ".cargo/",
 )
-CLI_EXECUTABLE = {
-    "tooling/cli/src/main.rs",
-    "tooling/cli/src/commands.rs",
-    "tooling/cli/src/line.rs",
-    "tooling/cli/dispatchdev",
-}
 
 
 def kind(path: str) -> str:
@@ -78,7 +70,7 @@ def kind(path: str) -> str:
         return "android"
     if path.startswith(".github/") or path == "tooling/ci/changes.py":
         return "ci"
-    if path.endswith(".md") and not path.startswith("services/"):
+    if path.endswith(".md"):
         return "docs"
     folders, name = path.split("/")[:-1], path.split("/")[-1]
     manifest = (folders[-1:] == ["frontend"] and name == "feature.ts") or (
@@ -110,7 +102,7 @@ def needed(paths: list[str] | None, pull_request: bool) -> tuple[dict[str, bool]
 
 
 def compiled(path: str) -> bool:
-    """Whether the debug backend and worker compile from `path`."""
+    """Whether the debug backend compiles from `path`."""
     parts = path.split("/")
     if path in RUST_FILES:
         return True
@@ -118,13 +110,12 @@ def compiled(path: str) -> bool:
         path.startswith(RUST_ROOTS)
         and not {"frontend", "node_modules", "tests"} & set(parts[:-1])
         and not path.endswith((".ts", ".tsx", ".mts", ".cts", ".css"))
-        and path not in CLI_EXECUTABLE
     )
 
 
 def rebuilds(paths: list[str] | None, pull_request: bool) -> bool:
-    """Whether the run builds the debug backend and worker: outside a PR always, to save `main`'s;
-    on one, when it changes what they compile from, or when its change is unknown."""
+    """Whether the run builds the debug backend: outside a PR always, to save `main`'s;
+    on one, when it changes what it compiles from, or when its change is unknown."""
     return not pull_request or not paths or any(compiled(path) for path in paths)
 
 

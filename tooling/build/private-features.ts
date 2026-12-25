@@ -1,9 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Plugin } from 'vite';
+import type { Plugin, Rolldown } from 'vite';
 import { featureAt, featureLocations } from '../shared/features.js';
 
-type Audience = { owner?: string; platform?: boolean; feature?: string; styles?: string[] };
+type Audience = {
+  owner?: string;
+  platform?: boolean;
+  feature?: string;
+  styles?: string[];
+  imports?: string[];
+};
 const ENTRY = '/custom/';
 const VIRTUAL = '\0dispatch-custom:';
 const PLATFORM = '\0dispatch-custom-platform';
@@ -188,20 +194,42 @@ export function privateFeatures(directory: string): Plugin {
             );
         }
       }
+      const reached = (from: string, next: (chunk: Rolldown.OutputChunk) => string[]) => {
+        const chunks = new Map<string, Rolldown.OutputChunk>();
+        const visit = (name: string) => {
+          const chunk = bundle[name];
+          if (chunks.has(name) || chunk?.type !== 'chunk') return;
+          chunks.set(name, chunk);
+          next(chunk).forEach(visit);
+        };
+        visit(from);
+        return chunks;
+      };
+      // What a file can't run without, itself among it. A page's own code loads as it's opened.
+      const needs = (file: string) => [...reached(file, (chunk) => chunk.imports).keys()];
+      const sourceNeeds = (source: string) => {
+        const from = normalized(path.join(root, source));
+        const chunk = Object.values(bundle).find(
+          (file) => file.type === 'chunk' && normalized(file.facadeModuleId ?? '') === from,
+        );
+        return chunk ? needs(chunk.fileName) : [];
+      };
+      const page = new Set(sourceNeeds('app/frontend/index.html'));
+      const loader = sourceNeeds('app/frontend/custom-features.ts');
       for (const [file, entry] of Object.entries(privateAssets)) {
         if (!entry.feature) continue;
-        const seen = new Set<string>();
+        const name = file.slice(1);
         const styles = new Set<string>();
-        const visit = (name: string) => {
-          if (seen.has(name)) return;
-          seen.add(name);
-          const chunk = bundle[name];
-          if (chunk?.type !== 'chunk') return;
+        const chunks = reached(name, (chunk) => [...chunk.imports, ...chunk.dynamicImports]);
+        for (const chunk of chunks.values())
           for (const css of chunk.viteMetadata?.importedCss ?? []) styles.add(`/${css}`);
-          for (const dependency of [...chunk.imports, ...chunk.dynamicImports]) visit(dependency);
-        };
-        visit(file.slice(1));
         entry.styles = [...styles].filter((style) => privateAssets[style]?.owner === entry.owner);
+        // The page the server answers names a DSP's own entries, and with them what loading one
+        // asks for next: what it imports and the code that loads it, past the page's own files.
+        if (entry.owner)
+          entry.imports = [...new Set([...needs(name), ...loader])]
+            .filter((needed) => needed !== name && !page.has(needed))
+            .map((needed) => `/${needed}`);
       }
       this.emitFile({
         type: 'asset',

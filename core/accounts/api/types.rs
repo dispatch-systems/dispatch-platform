@@ -294,7 +294,7 @@ pub struct SessionResponse {
     pub provider_mode: ProviderMode,
     pub source: RuntimeSource,
     pub security: SecurityStatus,
-    /// Host-issued observation and support sessions can only inspect the dashboard.
+    /// Host-issued observation sessions can only inspect the dashboard.
     pub read_only: bool,
 }
 
@@ -381,7 +381,7 @@ pub struct AccountSession {
     pub device: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts", ts(export_to = "core/accounts/api/generated/"))]
 #[serde(default, rename_all = "camelCase")]
@@ -390,8 +390,23 @@ pub struct DspProfile {
     pub station_code: String,
     pub setup_required: bool,
     pub support_visible: bool,
-    /// The platform owner hid the AI Support button from this DSP's members.
-    pub ai_support_hidden: bool,
+    /// Always true, for one release after AI Support: a tab open since before opens no DSP without
+    /// it, and after a rollback it hides the button from the DSP's members. Optional to the page, so
+    /// a tab open as it goes for good opens one all the same.
+    #[serde(skip_deserializing)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub ai_support_hidden: Option<bool>,
+}
+impl Default for DspProfile {
+    fn default() -> Self {
+        Self {
+            abbreviation: String::new(),
+            station_code: String::new(),
+            setup_required: false,
+            support_visible: false,
+            ai_support_hidden: Some(true),
+        }
+    }
 }
 text_enum! {
     pub enum UserStatus {

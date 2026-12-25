@@ -5,7 +5,7 @@ import {
   type PageEntry,
 } from '../../../shell/frontend/runtime/features.js';
 import { useUpdateState } from '../../../shell/frontend/runtime/navigation-state.js';
-import { aiSupport, type FeatureSwitches, type Item } from './useFeatureSwitches.js';
+import type { FeatureSwitches, Item } from './useFeatureSwitches.js';
 
 const byLabel = (a: { label: string }, b: { label: string }) => a.label.localeCompare(b.label);
 function grouped(
@@ -15,12 +15,9 @@ function grouped(
   return [
     [
       'Features',
-      [
-        ...catalog.filter(
-          (f): f is PageEntry => f.kind === 'page' && !f.mandatory && !custom.has(f.id),
-        ),
-        aiSupport,
-      ].sort(byLabel),
+      catalog
+        .filter((f): f is PageEntry => f.kind === 'page' && !f.mandatory && !custom.has(f.id))
+        .sort(byLabel),
     ],
     [
       'Custom',
@@ -48,7 +45,7 @@ type Filter = (typeof filters)[number][0];
 export type FeatureFilter = ReturnType<typeof useFeatureFilter>;
 
 /** A DSP's features in their groups, searched by name and narrowed by how they are switched. */
-export function useFeatureFilter({ catalog, custom, has, isOn, reaches }: FeatureSwitches) {
+export function useFeatureFilter({ catalog, custom, has, reaches }: FeatureSwitches) {
   const [query, setQuery] = useUpdateState('dsp-feature-query', '');
   const [filter, setFilter] = useUpdateState<Filter>('dsp-feature-filter', 'all');
   const groups = grouped(catalog, custom);
@@ -57,7 +54,7 @@ export function useFeatureFilter({ catalog, custom, has, isOn, reaches }: Featur
   // or by one of its parts that is.
   const passes = (item: Item, to: Filter) => {
     if (to === 'all') return true;
-    if (to === 'on' || to === 'off') return isOn(item) === (to === 'on');
+    if (to === 'on' || to === 'off') return has(item) === (to === 'on');
     return (
       item.kind === 'page' &&
       has(item) &&

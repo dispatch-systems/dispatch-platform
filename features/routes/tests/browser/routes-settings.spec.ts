@@ -1,4 +1,5 @@
 import {
+  asksToClose,
   test,
   expect,
   login,
@@ -50,11 +51,7 @@ test('Settings draws route data from its declaration, and a window that deletes 
   await expect(save).toBeDisabled();
   // Unsaved, the page asks before it moves on, as closing the tab does; an edit that can't be
   // saved can only be discarded.
-  expect(
-    await page.evaluate(
-      () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
-    ),
-  ).toBe(true);
+  expect(await asksToClose(page)).toBe(true);
   // Back keeps the page open; opening another, from the app's sidebar, asks.
   await page.getByRole('complementary').getByRole('button', { name: 'Back', exact: true }).click();
   await page

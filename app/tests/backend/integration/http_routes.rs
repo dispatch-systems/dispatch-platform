@@ -53,7 +53,7 @@ const OUTSIDE_THE_API: &[&str] = &[
 /// who can reach it, and a permission changed by accident fails a test.
 fn owners() -> Vec<(String, Vec<Route>)> {
     use dispatch_core::{
-        accounts, backups, collection, manifest, platform_owner, server, settings, support, tenancy,
+        accounts, backups, collection, manifest, platform_owner, server, settings, tenancy,
     };
     dispatch_backend::install();
     let registry = dispatch_core::manifest::registry();
@@ -68,7 +68,6 @@ fn owners() -> Vec<(String, Vec<Route>)> {
         ),
         ("core/server".to_owned(), server::api::routes()),
         ("core/settings".to_owned(), settings::api::routes()),
-        ("core/support".to_owned(), support::api::routes()),
         ("core/tenancy".to_owned(), tenancy::api::routes()),
     ];
     owners.extend(
@@ -238,8 +237,8 @@ fn no_route_is_registered_twice_and_only_get_and_post_exist() {
     }
 }
 
-// The versioned API admits agent keys and dedicated support service bearers, never
-// browser sessions. Those credentials cannot call the dashboard's routes.
+// The versioned API admits agent keys, never browser sessions, and an agent key cannot call
+// the dashboard's routes.
 #[test]
 fn only_agents_reach_the_versioned_api_and_nothing_else() {
     for route in table() {
@@ -247,16 +246,7 @@ fn only_agents_reach_the_versioned_api_and_nothing_else() {
         let agent = matches!(route.access, Agent(_));
         assert_eq!(versioned, agent, "{} {}", route.method, route.path);
         if let Agent(access) = route.access {
-            let admitted = match access {
-                "read" => !route.path.starts_with("/api/v1/support/"),
-                "support worker" => {
-                    route.path.starts_with("/api/v1/support/worker/")
-                        && route.path != "/api/v1/support/worker/github/events"
-                }
-                "support github" => route.path == "/api/v1/support/worker/github/events",
-                _ => false,
-            };
-            assert!(admitted, "{} requires {access}", route.path);
+            assert_eq!(access, "read", "{}", route.path);
             // Calls are counted in memory, so a read is never a write. Only the MCP server
             // reads its own requests, and its tools only read.
             assert!(

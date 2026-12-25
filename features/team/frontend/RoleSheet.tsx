@@ -48,7 +48,7 @@ export function RoleSheet({
     },
     { success: role ? 'Role updated' : 'Role created' },
   );
-  // Edits leave only through Save or Discard; closing the tab drops them silently.
+  // Edits leave only through Save or Discard.
   const { leave, asking } = useSaveChanges({
     sentence: 'This role has unsaved changes.',
     dirty,

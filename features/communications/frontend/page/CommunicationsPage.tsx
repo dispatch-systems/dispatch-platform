@@ -284,6 +284,7 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
             <div className="chat-frame">
               <ListPane
                 inbox={inbox}
+                changed={changed}
                 routes={routes}
                 sections={sections}
                 section={section}
@@ -351,7 +352,7 @@ function LinePage({ view, user }: { view: DspView; user: string }) {
                   seen={seen}
                   reads={reads}
                   typing={inbox.typing.writing}
-                  me={user}
+                  me={view.acting}
                   show={show}
                   openGroup={openGroup}
                   todays={todays.read}

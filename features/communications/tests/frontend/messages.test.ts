@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Message, Sender } from '../../api/index.js';
+import { goingMessage, withGoing, type Going } from '../../frontend/conversations/going.js';
 import { fresh, runs } from '../../frontend/conversations/messages.js';
 import { Replies, repliedText } from '../../frontend/conversations/replied.js';
 import { isPhoto, whyNotSent } from '../../frontend/shared/format.js';
@@ -196,4 +197,54 @@ test('a clipped run uses its actual origin sender, prior run and day, and keeps 
     firstDay: before,
   });
   assert.equal(extended!.runs[1]!.sentBefore!.name, 'Original name');
+});
+
+test('what the member sends shows last until the server’s of it is there, told from every other message that says the same', () => {
+  const sender: Sender = { ...phone('', 'Sam Lee'), userId: 'user_sam', phoneId: null };
+  const says = (id: string, minutes: number, by: Sender | null = sender): Message => ({
+    ...text(id, minutes, by),
+    text: 'On my way',
+  });
+  const [old, first, held] = [says('old', 0), text('one', 5), says('two', 6)];
+  const to = { sender, number: held.number, after: held };
+  const message = goingMessage({ text: 'On my way', photos: [] }, to);
+  const going: Going = { message, held: new Set(['one', 'two']), since: first };
+  const read = { latest: true, askedAt: 0 };
+  const shown = (messages: Message[], send: Going = going, as = read) =>
+    ids(withGoing(messages, [send], as).messages);
+
+  // An older page read meanwhile, a teammate's, or one that went to a group is not it.
+  const teammate = says('ana', 7, { ...sender, userId: 'user_ana' });
+  const grouped = { ...says('grp', 7), group: { id: 'grp', name: 'Drivers' } };
+  const others = [old, first, held, teammate, grouped];
+  assert.deepEqual(shown(others), [...ids(others), message.id]);
+  // Nor one without its photo.
+  const upload = { id: 'file_1', name: 'door.png', mime: 'image/png', size: 70, shown: 'blob:1' };
+  const pictured = goingMessage({ text: 'On my way', photos: [upload] }, { sender, number: null });
+  const own = says('own', 8);
+  const withPhoto: Going = { ...going, message: pictured };
+  assert.deepEqual(shown([held, own], withPhoto), ['two', 'own', pictured.id]);
+  assert.deepEqual(shown([held, { ...own, files: pictured.files }], withPhoto), ['two', 'own']);
+  // The server's takes its place, by an update or by the answer, which knows it by its ID.
+  const { messages, drawnAs } = withGoing([held, own], [going], read);
+  assert.deepEqual([ids(messages), drawnAs.get('own')], [['two', 'own'], message.id]);
+  const answered: Going = { message, sent: { id: 'own', at: 5 } };
+  assert.deepEqual(shown([held, { ...own, text: 'Edited' }], answered), ['two', 'own']);
+  // Answered, it's not the next one of the same words, sent before it was there.
+  const again = { ...going, message: goingMessage({ text: 'On my way', photos: [] }, to) };
+  const both = withGoing([held, own], [answered, again], read);
+  assert.deepEqual(ids(both.messages), ['two', 'own', again.message.id]);
+  assert.deepEqual([...both.drawnAs], [['own', message.id]]);
+  // Answered, but stamped before a message whose phone's clock is ahead, it stays until a read
+  // asked since, whether that holds it or it went elsewhere.
+  const ahead = text('ahead', 9);
+  assert.deepEqual(shown([held, ahead], answered), ['two', 'ahead', message.id]);
+  assert.deepEqual(shown([held, own, ahead], answered), ['two', 'own', 'ahead']);
+  assert.deepEqual(shown([held, ahead], answered, { ...read, askedAt: 5 }), ['two', 'ahead']);
+  // Followed until then, or while it shows, and no longer.
+  const followed = (messages: Message[], askedAt: number) =>
+    withGoing(messages, [answered], { latest: true, askedAt }).left.length;
+  assert.deepEqual([followed([held], 4), followed([held, own], 5), followed([held], 5)], [1, 1, 0]);
+  // Never after a gap, later messages left to read.
+  assert.deepEqual(shown([held], going, { ...read, latest: false }), ['two']);
 });

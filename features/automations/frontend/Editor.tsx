@@ -73,7 +73,7 @@ export function Editor({
     released.current = true;
     refreshOverview();
   });
-  // Changes leave only through Save or Discard; closing the tab drops them silently.
+  // Changes leave only through Save or Discard.
   const dirty = changed(draft, opened);
   const { leave, asking } = useSaveChanges({
     sentence: 'This automation has unsaved changes.',

@@ -485,11 +485,11 @@ fn ci_names_a_workflow_file_github_refused() {
 #[test]
 fn a_failed_job_names_the_step_it_failed_in() {
     // A job whose sandbox could not be installed never reached its tests: the step says so.
-    let jobs = r#"{"jobs":[{"name":"api (1)","databaseId":9,"conclusion":"failure","steps":[
+    let jobs = r#"{"jobs":[{"name":"core","databaseId":9,"conclusion":"failure","steps":[
             {"name":"Set up job","conclusion":"success"},
-            {"name":"Run ./.github/actions/setup-support-sandbox","conclusion":"failure",
+            {"name":"Run ./.github/actions/setup-sandbox","conclusion":"failure",
              "startedAt":"2026-11-11T23:07:13Z","completedAt":"2026-11-11T23:07:31Z"},
-            {"name":"Run npm run check:ci -- api 1/2","conclusion":"skipped"}]}]}"#;
+            {"name":"Run npm run check:ci -- core tests unit","conclusion":"skipped"}]}]}"#;
     let run = |run| {
         latest(
             Path::new("."),
@@ -505,7 +505,7 @@ fn a_failed_job_names_the_step_it_failed_in() {
     let going = run(r#""status":"in_progress","conclusion":"","startedAt":"2026-11-11T23:06:00Z""#);
     assert_eq!(
         going.failed[0].title(),
-        "api (1) (failure in `Run ./.github/actions/setup-support-sandbox`)"
+        "core (failure in `Run ./.github/actions/setup-sandbox`)"
     );
     // GitHub runs a failed job again only once its whole run ended.
     let ended =

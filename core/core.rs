@@ -19,8 +19,6 @@ pub mod platform_owner;
 pub mod server;
 #[path = "settings/backend/mod.rs"]
 pub mod settings;
-#[path = "support/backend/mod.rs"]
-pub mod support;
 #[path = "tenancy/backend/mod.rs"]
 pub mod tenancy;
 /// Core's test support, for core's tests and, behind the `testing` feature, every other
@@ -65,7 +63,6 @@ pub fn typescript(cfg: &ts_rs::Config) -> Typescript {
     all.extend(platform_owner::api::typescript(cfg));
     all.extend(server::api::typescript(cfg));
     all.extend(settings::api::typescript(cfg));
-    all.extend(support::api::typescript(cfg));
     all.extend(tenancy::api::typescript(cfg));
     all
 }

@@ -81,11 +81,6 @@ pub fn routes() -> Vec<Route> {
             PlatformOwner,
             remove_beta_tester,
         ),
-        write(
-            "/api/platform/dsps/{id}/ai-support",
-            PlatformOwner,
-            show_ai_support,
-        ),
         read("/api/platform/health", PlatformOwner, health),
         read("/api/platform/mail", PlatformOwner, mail_log),
         write("/api/platform/mail/{id}/retry", PlatformOwner, retry_mail),
@@ -334,13 +329,6 @@ fn add_beta_testers(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
 fn remove_beta_tester(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
     v::fields(&input.body, &[])?;
     Reply::of(&db.remove_beta_tester(input.param("id"), input.param("user"), owner.actor())?)
-}
-
-/// Hides the AI Support button from the DSP's members, or shows it to them again.
-fn show_ai_support(db: &Store, owner: &User, input: &Input) -> Result<Reply> {
-    v::fields(&input.body, &["shown"])?;
-    let shown = v::boolean(&input.body, "shown")?;
-    Reply::of(&db.show_ai_support(input.param("id"), shown, owner.actor())?)
 }
 
 async fn set_feature(state: Arc<State>, input: Input, access: PlatformOwner) -> Result<Reply> {

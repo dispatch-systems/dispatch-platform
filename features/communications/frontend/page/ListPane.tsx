@@ -6,7 +6,10 @@ import { ConversationList } from '../inbox/ConversationList.js';
 import type { Listing } from '../inbox/listing.js';
 import { waitingIn, type Row } from '../inbox/inbox.js';
 import { groupsSection, lists, sectionNamed, type Section } from '../inbox/sections.js';
+import type { Changed } from '../inbox/useInbox.js';
+import { useSearch } from '../inbox/useSearch.js';
 import { Count } from '../shared/Count.js';
+import { ListScroll } from '../shared/ListScroll.js';
 import { Segments } from '../shared/Segments.js';
 import type { Draft } from '../slack/groups/GroupDraft.js';
 import { WorkspacePicker } from '../slack/WorkspacePicker.js';
@@ -22,6 +25,7 @@ import './list-pane.css';
 
 export function ListPane({
   inbox,
+  changed,
   sections,
   section,
   chooseSection,
@@ -41,6 +45,8 @@ export function ListPane({
   ...listing
 }: Listing & {
   inbox: Communications;
+  /** What the latest update changed. */
+  changed: Changed;
   /** Today's Routes as the page reads it. */
   routes: RoutesShown;
   /** The list's sections, and the one shown. */
@@ -95,6 +101,7 @@ export function ListPane({
   };
   const reachable = view.contacts?.(context);
   const contacts = contacting && reachable !== undefined;
+  const search = useSearch(inbox, section, team, contacts ? '' : name);
   return (
     <section className="pane-list" aria-label={contacts ? 'Contacts' : 'Conversations'}>
       <div className="list-tools">
@@ -136,7 +143,10 @@ export function ListPane({
           />
         )}
       </div>
-      <div className="list-scroll">
+      <ListScroll
+        shows={[contacts, section, team, name, search.found?.typed, previousDays].join()}
+        news={[changed, routes.read.routes, search.found]}
+      >
         {contacts ? (
           reachable
         ) : view.rows && !name ? (
@@ -147,6 +157,7 @@ export function ListPane({
             section={section}
             team={team}
             typed={name}
+            search={search}
             waiting={waiting}
             draft={lists(section, groupsSection) ? draft : undefined}
             pinned={pinned}
@@ -159,7 +170,7 @@ export function ListPane({
             {...listing}
           />
         )}
-      </div>
+      </ListScroll>
     </section>
   );
 }

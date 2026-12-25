@@ -46,8 +46,8 @@ part. Mandatory: every DSP has it.
   by Back or the browser's Back or Forward, or by a link followed or a hash typed (core's
   `holdAddress`), and before it is drawn anew for another role viewed as. Each with edits asks in turn, in the order they were opened:
   Save, only for edits that may be saved, or Discard. The address stays where it was while it asks,
-  and a save that fails keeps the page. Closing or reloading the tab has the browser ask
-  for a declared section's or a schedule's (core's `useTabAsks`). A declared section's edits, and
+  and a save that fails keeps the page. Closing or reloading the tab has the browser ask,
+  and no update reloads the page while there are some. A declared section's edits, and
   the search, outlive the view opening again for the same member, DSP and role viewed as, as it does
   once another admin edits roles or the DSP's profile is saved: Settings is drawn anew with them as
   they were, each edit at the revision it began at (`frontend/drafts.ts`).

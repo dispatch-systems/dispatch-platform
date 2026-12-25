@@ -163,7 +163,12 @@ test('Paycom window scales input, supports drag/scroll/keyboard, and only contin
     await expect(dialog.getByRole('button', { name: 'Submit', exact: true })).toBeEnabled();
     await dialog.getByRole('button', { name: 'Submit', exact: true }).click();
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByText('Your Paycom connection is ready to use.')).toBeVisible();
+    await expect(
+      page
+        .getByRole('article')
+        .filter({ has: page.getByRole('heading', { name: 'Paycom', exact: true }) })
+        .getByRole('status'),
+    ).toHaveText('Connected');
     expect(submits).toBe(2);
     expect(errors).toEqual([]);
   } finally {

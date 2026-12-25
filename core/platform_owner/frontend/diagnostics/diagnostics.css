@@ -16,7 +16,7 @@
   flex-shrink: 0;
   color: var(--destructive);
 }
-.restored-tabs + .error {
+.restored-tabs + .error-box {
   margin-top: 20px;
 }
 

@@ -34,9 +34,9 @@ impl FromRow for ConnectionLease {
     }
 }
 
-/// One account may be used by one provider browser or trusted verifier at a time, across
-/// processes as well as ordinary job scheduling. Dropping the file releases its lease.
-pub fn credential_lease(root: &Path, dsp: &str, provider: Provider) -> Result<File> {
+/// One account may be used by one provider browser at a time, across processes as well
+/// as ordinary job scheduling. Dropping the file releases its lease.
+fn credential_lease(root: &Path, dsp: &str, provider: Provider) -> Result<File> {
     ensure(db::identifier(dsp, "dsp_"), "invalid_dsp_id", 400)?;
     let directory = db::private_dir(&root.join("dsps").join(dsp).join("state/credential-leases"))?;
     let path = directory.join(format!("{}.lock", provider.id()));
@@ -222,3 +222,7 @@ impl Store {
         credential_lease(&self.config.root, dsp, provider)
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/backend/connections.rs"]
+mod tests;

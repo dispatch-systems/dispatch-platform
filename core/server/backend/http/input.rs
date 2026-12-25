@@ -55,10 +55,6 @@ impl Input {
     pub fn known_browser(&self, development: bool) -> &str {
         self.only_cookie("dispatch_browser", development)
     }
-    /// A support investigation's separate, read-only identity. Duplicate cookies are refused.
-    pub fn support_read_token(&self, development: bool) -> &str {
-        self.only_cookie("dispatch_support_read", development)
-    }
     /// The value of the one cookie called `name`: empty when there is none, or more than one.
     fn only_cookie(&self, name: &'static str, development: bool) -> &str {
         let mut values = cookies(&self.headers, name, development);
@@ -270,7 +266,7 @@ fn cookie_name(name: &str, development: bool) -> String {
     }
 }
 /// The value of each cookie called `name` that the request sent.
-pub(super) fn cookies<'a>(
+fn cookies<'a>(
     headers: &'a HeaderMap,
     name: &'static str,
     development: bool,

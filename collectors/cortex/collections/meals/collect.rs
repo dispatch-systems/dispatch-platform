@@ -118,105 +118,19 @@ fn finished<'a>(kept: &'a [Itinerary], c: &Candidate) -> Option<&'a Itinerary> {
 }
 /// A route the list shows without meals, or whose punches it can't read: there are no
 /// deliveries to bound, so its itinerary is not read and its deliveries are not counted.
-fn without_meals(c: &Candidate, at: i64) -> Itinerary {
+fn without_meals(c: &Candidate) -> Itinerary {
     Itinerary {
         id: c.id.clone(),
         transporter_id: c.transporter_id.clone(),
         driver: c.driver.clone(),
         route: c.route.clone(),
-        observed_at: at,
+        observed_at: now(),
         route_complete: c.route_complete,
         delivery_coverage: Coverage::Unavailable,
         meals: Vec::new(),
         source_url: None,
         unreadable: c.unreadable.clone(),
     }
-}
-/// A day's meals read from responses already kept, as live route data keeps a day's: its
-/// list as `list`, and each itinerary `itinerary` gives by its id, read by the meal rules as
-/// a collection's are, each route as of `at`, when the responses were read. None when the day's
-/// meals can't be read from them whole: a route's itinerary is missing, a response is not the
-/// route the list names, or a meal changed between the list and it. `kept` is what Timecard
-/// already holds for the scope: a finished route it holds unchanged needs no itinerary. Each
-/// response is asked for as it is needed and read away from the threads serving requests.
-async fn from_responses<F, Fut>(
-    scope: &Scope,
-    list: String,
-    kept: &[Itinerary],
-    at: i64,
-    itinerary: F,
-) -> Result<Option<Capture>>
-where
-    F: Fn(String) -> Fut,
-    Fut: Future<Output = Result<Option<String>>>,
-{
-    let of = scope.clone();
-    let listed = tokio::task::spawn_blocking(move || {
-        let summaries = serde_json::from_str::<Value>(&list).ok()?;
-        rules::candidates(&summaries, &of).ok()
-    })
-    .await;
-    let Ok(Some(candidates)) = listed else {
-        return Ok(None);
-    };
-    let mut itineraries = Vec::with_capacity(candidates.len());
-    for c in candidates {
-        let route = if c.meals.is_empty() {
-            without_meals(&c, at)
-        } else if let Some(route) = finished(kept, &c) {
-            route.clone()
-        } else {
-            let Some(text) = itinerary(c.id.clone()).await? else {
-                return Ok(None);
-            };
-            let of = scope.clone();
-            let read = tokio::task::spawn_blocking(move || rules::detail(&text, &c, &of)).await;
-            let Ok(Ok(route)) = read else {
-                return Ok(None);
-            };
-            route
-        };
-        itineraries.push(Itinerary {
-            observed_at: at,
-            source_url: None,
-            ..route
-        });
-    }
-    Ok(Some(Capture {
-        scope: scope.clone(),
-        started_at: at,
-        finished_at: at,
-        itineraries,
-    }))
-}
-/// The scope's day of meals read from the live route data the DSP holds of today, with no
-/// request to Cortex: none when its keeper has no such read to give, or one the day's meals
-/// can't be read from whole, and the day is collected. The keeper gives the read's list, then
-/// each itinerary needed, a turn each, and the meal rules read them here; a read replaced
-/// meanwhile gives no more, and is no day. Each route names the Cortex page it would be read
-/// from, and the day is checked as a collected one is.
-async fn live_meals(run: &Run<'_>, scope: &Scope, origin: &str) -> Option<Value> {
-    let live = kept(run, json!({"live": scope})).await.ok()?;
-    let (at, list) = (live["at"].as_i64()?, live["list"].as_str()?.to_owned());
-    let held = kept_meals(run, scope).await.unwrap_or_default();
-    let itinerary = |id: String| async move {
-        let question = json!({"liveItinerary": {"scope": scope, "at": at, "id": id}});
-        let answer = kept(run, question).await?;
-        Ok(answer.as_str().map(str::to_owned))
-    };
-    let mut day = from_responses(scope, list, &held, at, itinerary)
-        .await
-        .ok()??;
-    // The read every response came from is the one the keeper still holds.
-    let still = kept(run, json!({"live": scope})).await.ok()?;
-    if still["at"].as_i64() != Some(at) {
-        return None;
-    }
-    for route in &mut day.itineraries {
-        route.source_url = Some(format!("{origin}{}", scope.detail_path(&route.id)));
-    }
-    day.validate(scope).ok()?;
-    serde_json::to_value(day).ok()
 }
 /// The routes Timecard already holds for `scope`, which the collection need not read again
 /// while they stay as they were.
@@ -268,9 +182,7 @@ impl Driver {
         run.progress(95, "Publishing meal breaks".into()).await?;
         Ok(day)
     }
-    /// A scope's day of meals: read from the live route data the DSP holds of it when its
-    /// keeper can (`live_meals`), and collected from Cortex otherwise, reading again only what
-    /// Timecard does not already hold.
+    /// A scope's day of meals, reading again only what Timecard does not already hold.
     pub(super) async fn day_of_meals<F, Fut>(
         &mut self,
         run: &Run<'_>,
@@ -281,12 +193,6 @@ impl Driver {
         F: Fn(i64, String) -> Fut,
         Fut: Future<Output = Result<()>>,
     {
-        if let Some(day) = live_meals(run, scope, &self.origin).await {
-            run.metrics.method("meals_live_route_data");
-            // The job is still this worker's to publish it, as a collected day's last step asks.
-            progress(95, "Validating meal publication".into()).await?;
-            return Ok(day);
-        }
         // What Timecard holds only saves reads: without it, every route is read.
         let kept = kept_meals(run, scope).await.unwrap_or_else(|_| {
             run.metrics.detail("meal_kept_unavailable");
@@ -371,7 +277,7 @@ impl Driver {
             } else {
                 "meal_list_only"
             });
-            without_meals(c, now())
+            without_meals(c)
         } else {
             let route = records.finished(c)?;
             metrics.detail("meal_kept");

@@ -1,10 +1,10 @@
 //! A provider over plain HTTP from this process, with the session a browser signed
 //! in. Signing in stays in the browser; only a collection's repeated reads come here.
 //! Requests keep to the browser's egress rules: the provider's own HTTPS hosts on
-//! public IPv4 addresses, no redirects or ambient proxies, bounded in size and time. An
-//! isolated support verification uses its fixed trusted provider broker. Session cookies
-//! stay in memory, for the job or a reader that goes on after it, and are never logged; the
-//! only copy written is the one a sign-in leaves for the next job, encrypted (`saved`).
+//! public IPv4 addresses, no redirects or ambient proxies, bounded in size and time.
+//! Session cookies stay in memory, for the job or a reader that goes on after it, and are
+//! never logged; the only copy written is the one a sign-in leaves for the next job, encrypted
+//! (`saved`).
 use super::{browseros, egress};
 use crate::{Error, Result, db::s};
 use reqwest::{
@@ -428,7 +428,7 @@ impl Http {
         } else {
             Hosts::Provider(hosts)
         };
-        let mut client = verification_proxy(Client::builder().redirect(Policy::none()))?;
+        let mut client = Client::builder().redirect(Policy::none()).no_proxy();
         if !hosts.http2() {
             client = client.http1_only().no_gzip();
         }
@@ -580,11 +580,10 @@ impl Http {
         hosts: Hosts,
         decoded: bool,
     ) -> Result<Self> {
-        let mut client = verification_proxy(
-            Client::builder()
-                .cookie_provider(jar.clone())
-                .redirect(Policy::none()),
-        )?;
+        let mut client = Client::builder()
+            .cookie_provider(jar.clone())
+            .redirect(Policy::none())
+            .no_proxy();
         // HTTP/2 only where the provider's hosts ask for it, never for the local stand-in.
         if !hosts.http2() {
             client = client.http1_only();
@@ -960,25 +959,6 @@ fn utf8(bytes: Vec<u8>) -> std::result::Result<String, Refusal> {
         Some(rest) => rest.to_owned(),
         None => text,
     })
-}
-
-fn verification_proxy(client: reqwest::ClientBuilder) -> Result<reqwest::ClientBuilder> {
-    if std::env::var_os("SUPPORT_VERIFICATION_EGRESS").is_some() {
-        crate::ensure(
-            std::env::var("SUPPORT_VERIFICATION_EGRESS").as_deref()
-                == Ok("/run/support-provider/egress.sock")
-                && std::env::var("DISPATCH_ENVIRONMENT").as_deref() == Ok("preview")
-                && std::env::var("NODE_ENV").as_deref() == Ok("development"),
-            "egress_denied",
-            403,
-        )?;
-        Ok(client.no_proxy().proxy(
-            reqwest::Proxy::https("http://127.0.0.1:17892")
-                .map_err(|_| Error::new("egress_denied", 403))?,
-        ))
-    } else {
-        Ok(client.no_proxy())
-    }
 }
 
 #[cfg(test)]

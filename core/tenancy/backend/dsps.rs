@@ -369,28 +369,6 @@ impl Store {
             self.dsp(id)?.setting("dsp.profile", json!({}))?,
         )?)
     }
-    /// Hides the AI Support button from a DSP's members, or shows it to them again. Only the
-    /// button: their tickets stay as they are, and the platform owner always has it. Audited;
-    /// open views expire, so members lose or regain it at once.
-    pub fn show_ai_support(&self, id: &str, shown: bool, actor: &str) -> Result<DspProfile> {
-        self.find_dsp(id)?;
-        let profile = self.profile(id)?;
-        if profile.ai_support_hidden != shown {
-            return Ok(profile);
-        }
-        let profile = self.set_profile(id, json!({"aiSupportHidden": !shown}))?;
-        self.platform.transaction(|| {
-            let action = if shown {
-                "dsp.ai_support_shown"
-            } else {
-                "dsp.ai_support_hidden"
-            };
-            self.audit(Some(actor), Some(id), action, "")?;
-            self.expire_views(id)?;
-            Ok(())
-        })?;
-        Ok(profile)
-    }
     pub fn set_profile(&self, id: &str, changes: Value) -> Result<DspProfile> {
         let mut profile = serde_json::to_value(self.profile(id)?)?;
         for (k, v) in changes
@@ -403,43 +381,6 @@ impl Store {
         self.dsp(id)?
             .set("dsp.profile", &serde_json::to_value(&profile)?)?;
         Ok(profile)
-    }
-    /// Native collection verification copies only its configured source account's scope
-    /// into isolated preview state. Fixture URL codes and the source DSP stay unchanged.
-    pub fn set_verification_profile(
-        &self,
-        id: &str,
-        name: &str,
-        timezone: &str,
-        abbreviation: &str,
-        station: &str,
-    ) -> Result<()> {
-        ensure(
-            self.config.development && self.config.environment.is_preview() && !self.config.fixture,
-            "support_verification_dev_only",
-            403,
-        )?;
-        ensure(
-            !name.trim().is_empty()
-                && name.len() <= 256
-                && !name.chars().any(char::is_control)
-                && crate::foundation::clock::zone(timezone).is_ok()
-                && (abbreviation.is_empty()
-                    || crate::foundation::validate::token(abbreviation, 32))
-                && (station.is_empty() || is_station_code(station)),
-            "invalid_verification_reference",
-            400,
-        )?;
-        self.ensure_dsp_active(id)?;
-        self.platform.exec(
-            "UPDATE dsps SET name=?,timezone=?,revision=revision+1 WHERE id=?",
-            [name, timezone, id],
-        )?;
-        self.set_profile(
-            id,
-            json!({"abbreviation":abbreviation,"stationCode":station}),
-        )?;
-        Ok(())
     }
     /// Disables the DSP, or enables it again. Nothing acts for a disabled DSP and nobody signs
     /// in to it, so disabling it signs its people out; enabling it runs its schedules from now
