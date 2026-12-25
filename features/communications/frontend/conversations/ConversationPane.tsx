@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import type { DspView } from '../../../../core/accounts/api/index.js';
 import type { Conversation, Elsewhere, Message, SentMessage, Writing } from '../../api/index.js';
 import { ErrorBox } from '../../../../core/shell/frontend/ui/index.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
@@ -13,6 +14,7 @@ import { todayOf, type TodaysRead } from '../todays-routes/todays-routes.js';
 import { Composer } from './Composer.js';
 import { ElsewhereChips } from './ElsewhereChips.js';
 import { elsewhereNow, targetOf } from './elsewhere.js';
+import { goingMessage, useGoing } from './going.js';
 import { KINDS } from './kinds.js';
 import { PARTIES, type Open } from './parties.js';
 import { PartyFace, partyOf } from './party.js';
@@ -28,7 +30,7 @@ import { useLine } from '../line.js';
 // The conversation open: who it's with, the workspace it's in while there are several, the number
 // it texts, or a driver's route today and the work phone they hold, and, while it waits, how long
 // and Done, else Next waiting; what can be done with its number, or a work phone nobody held's; their conversations of other kinds, as chips; its messages; and writing in it, by
-// text through the DSP's phones, or for a driver holding no work phone, their other conversations
+// text through the DSP's phones, what's sent shown in it at once (`going.ts`), or for a driver holding no work phone, their other conversations
 // instead; above the box, who else at the DSP is writing in it, and before sending, whether one of
 // them replied since the member started writing. On a phone it takes the page, with a way back to
 // the list. While whom it's with is working, who it's with, or their photo by their messages,
@@ -74,7 +76,7 @@ export function ConversationPane({
   reads: ConversationReads;
   typing: readonly Writing[];
   /** The member's own account, whose messages are no teammate's reply. */
-  me: string;
+  me: DspView['acting'];
   /** Shows the conversation in the list as the page's own writes left it. */
   show: (conversation: Conversation) => void;
   /** Opens a group, as one a message went to. */
@@ -151,11 +153,18 @@ export function ConversationPane({
     },
     readAfresh,
   });
-  const sent = ({ conversation: theirs, message }: SentMessage, observed: WriteVersion) => {
-    // Filed in another conversation, as its number changed hands as it went: follow it there.
+  const { messages, drawnAs, begin, arrive, drop } = useGoing(opened, !window?.hasAfter);
+  const sent = (
+    { conversation: theirs, message }: SentMessage,
+    observed: WriteVersion,
+    going: string,
+  ) => {
+    // Filed in another conversation, as its number changed hands as it went: follow it there,
+    // what's shown as going left with this one.
     if (theirs.id !== id) return follow(theirs);
     // As the server had it once sent; the next update says so for everyone.
     read.show(theirs, message, observed);
+    arrive(going, message.id);
     show(theirs);
   };
   const retry = useAction(async (failed: Message) => {
@@ -171,7 +180,20 @@ export function ConversationPane({
     () => opened && (last ? [...opened.lastRead, last] : opened.lastRead),
     [opened, last],
   );
-  const replied = useReplied(known, me);
+  const replied = useReplied(known, me.id);
+  // The member as the DSP's messages show them: as their last does, here or in another
+  // conversation, else by their name.
+  const mine = () =>
+    [...messages, ...conversations.map((each) => each.last)].findLast(
+      (message) => message?.sender?.userId === me.id,
+    )?.sender ?? {
+      userId: me.id,
+      phoneId: null,
+      automationId: null,
+      name: `${me.firstName} ${me.lastName}`.trim(),
+      code: null,
+      photo: null,
+    };
   // Asked to show a teammate's reply, the thread goes to its latest.
   const [latest, setLatest] = useState(0);
   const person = conversation?.with;
@@ -226,7 +248,8 @@ export function ConversationPane({
       {opened && conversation ? (
         <Thread
           conversation={conversation}
-          messages={opened.messages}
+          messages={messages}
+          drawnAs={drawnAs}
           window={window}
           viewport={read.viewport}
           resume={read.resume}
@@ -256,10 +279,22 @@ export function ConversationPane({
           limits={opened?.limits}
           attachments={KINDS[shown.conversation.kind].attachments(line.texting)}
           to={person && numberBeside(person.name, number) ? lastFour(number) : undefined}
-          send={async (text, photos, gif) => {
+          send={async (text, photos, gif, shownPhotos) => {
             const observed = read.version();
-            sent(await line.texting.sendMessage(id, text, photos, gif), observed);
+            const going = begin(
+              goingMessage(
+                { text, photos: shownPhotos, gif },
+                { sender: mine(), number: party.number(shown), after: messages.at(-1) },
+              ),
+            );
+            try {
+              sent(await line.texting.sendMessage(id, text, photos, gif), observed, going);
+            } catch (cause) {
+              drop(going);
+              throw cause;
+            }
           }}
+          shows
           gifs={gifs}
           typing={() => void line.texting.sayTyping(id).catch(() => undefined)}
           above={<TypingLine writing={writing} />}

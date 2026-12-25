@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Message, Sender } from '../../api/index.js';
+import { goingMessage, withGoing, type Going } from '../../frontend/conversations/going.js';
 import { fresh, runs } from '../../frontend/conversations/messages.js';
 import { Replies, repliedText } from '../../frontend/conversations/replied.js';
 import { isPhoto, whyNotSent } from '../../frontend/shared/format.js';
@@ -196,4 +197,39 @@ test('a clipped run uses its actual origin sender, prior run and day, and keeps 
     firstDay: before,
   });
   assert.equal(extended!.runs[1]!.sentBefore!.name, 'Original name');
+});
+
+test('what the member sends shows last until the server’s of it is there, told from every other message that says the same', () => {
+  const sender: Sender = { ...phone('', 'Sam Lee'), userId: 'user_sam', phoneId: null };
+  const says = (id: string, minutes: number, by: Sender | null = sender): Message => ({
+    ...text(id, minutes, by),
+    text: 'On my way',
+  });
+  const [old, first, held] = [says('old', 0), text('one', 5), says('two', 6)];
+  const message = goingMessage(
+    { text: 'On my way', photos: [] },
+    { sender, number: held.number, after: held },
+  );
+  const going: Going = { message, held: new Set(['one', 'two']), since: first };
+  const shown = (messages: Message[], send = going, latest = true) =>
+    ids(withGoing(messages, [send], latest).messages);
+
+  // An older page read meanwhile, a teammate's, or one that went to a group is not it.
+  const teammate = says('ana', 7, { ...sender, userId: 'user_ana' });
+  const grouped = { ...says('grp', 7), group: { id: 'grp', name: 'Drivers' } };
+  const others = [old, first, held, teammate, grouped];
+  assert.deepEqual(shown(others), [...ids(others), message.id]);
+  // Nor one without its photo.
+  const upload = { id: 'file_1', name: 'door.png', mime: 'image/png', size: 70, shown: 'blob:1' };
+  const pictured = goingMessage({ text: 'On my way', photos: [upload] }, { sender, number: null });
+  const own = says('own', 8);
+  const withPhoto: Going = { ...going, message: pictured };
+  assert.deepEqual(shown([held, own], withPhoto), ['two', 'own', pictured.id]);
+  assert.deepEqual(shown([held, { ...own, files: pictured.files }], withPhoto), ['two', 'own']);
+  // The server's takes its place, by an update or by the answer, which knows it by its ID.
+  const { messages, drawnAs } = withGoing([held, own], [going], true);
+  assert.deepEqual([ids(messages), drawnAs.get('own')], [['two', 'own'], message.id]);
+  assert.deepEqual(shown([held], { ...going, sent: 'own' }), ['two']);
+  // Never after a gap, later messages left to read.
+  assert.deepEqual(shown([held], going, false), ['two']);
 });

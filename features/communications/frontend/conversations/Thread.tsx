@@ -31,11 +31,13 @@ import './thread.css';
 // went under it, the run's last, or one that failed, with why where that's known, and Retry. The
 // thread goes to its latest as `latest` changes. A driver's work conversation begins each workday with a line across it, with
 // the route and van they drove and the work phone they texted on, earlier days dimmed, and marks
-// where they texted from another work phone that day.
+// where they texted from another work phone that day. A message that takes the place of the one
+// drawn as it was sent (`going.ts`) keeps its place on the page (`drawnAs`).
 
 export function Thread({
   conversation,
   messages,
+  drawnAs,
   more,
   readOlder,
   olderFailed,
@@ -59,6 +61,8 @@ export function Thread({
   context?: MessageRenderContext;
   conversation: Conversation;
   messages: readonly Message[];
+  /** The ID a message was drawn under as it was sent, by the server's. */
+  drawnAs?: ReadonlyMap<string, string>;
   more: boolean;
   readOlder: () => void;
   /** Whether the latest read of older ones failed. */
@@ -126,7 +130,7 @@ export function Thread({
               // The DSP's sender is named once another sent the DSP's before them that day.
               const named = plain || (sender && (!sameSender(sentBefore, sender) || first.group));
               return (
-                <Fragment key={key}>
+                <Fragment key={drawnAs?.get(key) ?? key}>
                   {switched && <Switched number={first.number!} />}
                   {pauses && paused(previous?.at, first.at) && (
                     <PauseLabel>{clock(first.at, timeZone)}</PauseLabel>
@@ -165,7 +169,7 @@ export function Thread({
                     {written.map((message, at) => {
                       const last = at === written.length - 1 && !continued;
                       return (
-                        <Fragment key={message.id}>
+                        <Fragment key={drawnAs?.get(message.id) ?? message.id}>
                           <MessageBody message={message} attachments={attachments} />
                           <Meta
                             message={message}
