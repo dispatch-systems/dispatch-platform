@@ -482,7 +482,8 @@ impl Folder {
     /// Holds off `release` for the DSP for `RESTORED`, as it's restored from a backup.
     pub fn hold(&self, db: &Store, dsp: &str) -> Result<()> {
         let listed = std::fs::File::create(self.in_cache(db, dsp)?.join(LISTED))?;
-        Ok(listed.set_modified(SystemTime::now() + RESTORED)?)
+        let now = UNIX_EPOCH + Duration::from_millis(db::now() as u64);
+        Ok(listed.set_modified(now + RESTORED)?)
     }
     /// Lets go of the DSP's bytes in the object store no file keeps, each on its own, at most once
     /// a day (`LISTED_MS`), as listing them is paid for by the page: why any couldn't be listed or
