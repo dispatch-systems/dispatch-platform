@@ -107,7 +107,8 @@ pub fn whole(
 /// What the parts a test names leave a registry without. A registry is whole: each of its
 /// collections kept once, and each database's migrations numbered from 1 without a gap, though other owners add
 /// some of them. A stand-in takes the place of each missing owner: it keeps nothing, owns
-/// no table, and its migrations change nothing.
+/// no table, and its migrations change nothing. Where no collector is named it adds an account
+/// for a DSP to connect, as managing connections exists only while something does.
 fn stand_in(
     agents: Option<&'static Agents>,
     collectors: &[&'static dyn Collector],
@@ -166,6 +167,7 @@ fn stand_in(
             mandatory("stand_in", "Stand-in")
         },
         permissions: if runs { COLLECT } else { &[] },
+        dsp_connection: collectors.is_empty(),
         keeps: leak(keeps),
         migrations: leak(missing),
         ..feature("stand_in")
