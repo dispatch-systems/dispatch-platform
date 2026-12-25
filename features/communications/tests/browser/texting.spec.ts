@@ -510,7 +510,14 @@ test('with Slack too, the sections switch, each with how many wait, stay as chos
     }),
   );
   expect(written.status).toBe(200);
-  const { conversations } = (await owner.read('/api/dsp/communications')) as Communications;
+  // Slack has its answer before what it sent is kept.
+  let conversations: Conversation[] = [];
+  await expect
+    .poll(async () => {
+      ({ conversations } = (await owner.read('/api/dsp/communications')) as Communications);
+      return conversations.some((each) => each.kind === 'slack');
+    })
+    .toBe(true);
   const linkTo = (found: (each: Conversation) => boolean) =>
     `/#dsp/${north.id}/dispatch-phone?open=${conversations.find(found)!.id}`;
 
