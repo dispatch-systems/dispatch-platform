@@ -16,7 +16,7 @@ use dispatch_core::{
 use dispatch_paycom::PROVIDER as PAYCOM;
 use rusqlite::params;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use std::{collections::BTreeMap, path::Path, pin::pin, sync::Arc};
 
 /// A server whose backups go to a stand-in bucket, and Northline Logistics on it: Paycom's login
 /// saved, and its member's authenticator app.
@@ -174,11 +174,16 @@ async fn a_new_server_gets_the_platform_and_a_dsp_back_from_the_bucket() {
     let described = format!("dsps/{}/backup_manifests/", server.north);
     let described = keys.iter().find(|key| key.starts_with(&described)).unwrap();
     let held = server.bucket.hold(described);
-    let (stopped, ()) = tokio::join!(server.restored(&config, &platform), async {
-        held.arrived().await;
+    let stopped = {
+        let mut restoring = pin!(server.restored(&config, &platform));
+        tokio::select! {
+            early = &mut restoring => panic!("it ended without asking: {early:?}"),
+            () = held.arrived() => {}
+        }
         server.bucket.down(true);
         held.go();
-    });
+        restoring.await
+    };
     assert!(stopped.unwrap_err().contains("run this again"));
     assert!(!config.root.join("data").exists());
     server.bucket.down(false);
