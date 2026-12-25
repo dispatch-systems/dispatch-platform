@@ -100,7 +100,7 @@ pub(super) fn sync_employee(db: &Store, c: &Member, input: &Input) -> Result<Rep
     let job = db.enqueue_employee_timecard(
         c.dsp_id(),
         Some(c.asker()),
-        v::text(body, "requestId", 1, 128)?,
+        v::request_id(body)?,
         code,
         &period,
     )?;
@@ -117,7 +117,7 @@ pub(super) fn employee_sync_status(db: &Store, c: &Member, input: &Input) -> Res
     let query = &input.query;
     v::fields(query, &["from", "to", "requestId"])?;
     let period = sent_period(query)?;
-    let request_id = optional(query, "requestId", |query, key| v::text(query, key, 1, 128))?;
+    let request_id = optional(query, "requestId", |query, _| v::request_id(query))?;
     Reply::of(&db.employee_sync_status(c.dsp_id(), &period, request_id)?)
 }
 
@@ -126,12 +126,7 @@ pub(super) fn sync_employees(db: &Store, c: &Member, input: &Input) -> Result<Re
     let body = &input.body;
     v::fields(body, &["requestId", "from", "to"])?;
     let period = sent_period(body)?;
-    let status = db.enqueue_employee_sync(
-        c.dsp_id(),
-        c.asker(),
-        v::text(body, "requestId", 1, 128)?,
-        &period,
-    )?;
+    let status = db.enqueue_employee_sync(c.dsp_id(), c.asker(), v::request_id(body)?, &period)?;
     c.audit(
         db,
         "collection.requested",

@@ -11,8 +11,8 @@ use serde_json::Value;
 use std::time::Duration;
 
 /// When Live Route Data reads a DSP's routes, where the DSP is: on which days, from when until
-/// when, and how often; and whether the day is saved into historical route data as it stops, for
-/// those holding `live_route_data.manage`, who see how its reads go with it. Its id and its
+/// when, and how often; and whether the day is collected into historical route data as it stops,
+/// for those holding `live_route_data.manage`, who see how its reads go with it. Its id and its
 /// fields' are permanent once shipped: each DSP's values are kept under them.
 pub const COLLECTION: Section = section(
     "live_route_data.collection",
@@ -46,7 +46,7 @@ pub struct Collection {
     pub stop: String,
     /// How often it reads, in minutes: one of `EVERY`'s.
     pub every: String,
-    /// Whether the day is saved into historical route data as it stops.
+    /// Whether the day is collected into historical route data as it stops.
     pub save_to_history: bool,
 }
 impl Collection {

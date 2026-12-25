@@ -129,9 +129,9 @@ pub fn for_dsp(db: &Store, dsp: &str) -> Result<Option<&'static dyn DriverRoutes
 
 /// Live route data: today's routes as the last whole live read left them, and each driver's latest
 /// work phone; nothing of another day. Apart from the historical route data `DriverRoutes` reads: a
-/// day joins it once saved there, and leaves live route data as a stop saves it
-/// (`save_and_clear_live`); a day left unsaved, as when the DSP saves none, stays until the next
-/// day's first read.
+/// day joins it, and leaves live route data, as it's collected once its reading stops
+/// (`collect_live_day`); a day left out, as when the DSP saves none, stays until the next day's
+/// first read.
 pub trait LiveRouteData: Send + Sync {
     /// The source whose IDs name its drivers, to find them among the DSP's people.
     fn source(&self) -> Source;
@@ -188,13 +188,13 @@ pub struct DriverPhone {
 
 /// A day's route data changed, once it's kept: a live read changed what its readers read, rather
 /// than only the responses it keeps whole; live route data was emptied of it, or emptied holding
-/// none, of today; a read of it became the day's in historical route data, saved, collected or
+/// none, of today; a read of it became the day's in historical route data, collected or
 /// reprocessed; or its itineraries' work phones were extracted from its stored responses. Published
-/// after `people.changed` when a live read or a save names drivers anew. A collected or reprocessed
-/// day is published once Routes hears `collection.succeeded` of its collection, before the features
-/// after it in the registry hear it, or by the next minute's upkeep, whichever is first: until then
-/// it's noted in Routes' storage, so one a restart cuts short is published by the next upkeep: a
-/// day may be published again, never not at all.
+/// after `people.changed` when a live read names drivers anew. A collected or reprocessed day is
+/// published once Routes hears `collection.succeeded` of its collection, before the features after
+/// it in the registry hear it, or by the next minute's upkeep, whichever is first: until then it's
+/// noted in Routes' storage, so one a restart cuts short is published by the next upkeep: a day may
+/// be published again, never not at all.
 #[derive(Clone, Debug)]
 pub struct RouteDataChanged {
     /// The day whose route data changed, YYYY-MM-DD in the DSP's own time.

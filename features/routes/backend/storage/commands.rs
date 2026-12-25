@@ -1,12 +1,11 @@
 //! Collection requests, queue scheduling, inactive staging and publication commands.
 use super::RoutesStore;
 use crate::backend::{
-    ADAPTER_VERSION, BACKFILL_DAYS, MAX_DAYS_PER_REQUEST, MAX_JOBS_PER_RUN, changed,
+    ADAPTER_VERSION, BACKFILL_DAYS, MAX_DAYS_PER_REQUEST, MAX_JOBS_PER_RUN, changed, live,
     publishing::{Writes, publish_day, write_itinerary, write_raw, write_routes, write_shared},
     scope::{day_allowed, default_day, retention_start, routes_request, routes_today},
     shaping::{PreparedItinerary, PreparedResponse},
     staging::Staged,
-    work_phones,
 };
 use dispatch_core::{
     Result,
@@ -112,8 +111,7 @@ pub(super) fn routes_jobs(store: &Store, id: &str, mode: Mode) -> Result<Vec<(St
 }
 
 /// Starts a day's inactive publication for `job`: the publication row, both lists'
-/// responses, prepared before its database turn, and the planned routes. A previous attempt's
-/// publication is left to the sweep.
+/// responses, prepared before its database turn, and the planned routes.
 /// `lists` is the validated capture with its itineraries taken out; `itineraries`
 /// is how many it had.
 pub(in crate::backend) fn stage_prepared_routes_start(
@@ -133,11 +131,11 @@ pub(in crate::backend) fn stage_prepared_routes_start(
         .unwrap_or_default();
     let day = capture.scope.date.as_str();
     db.transaction(|| {
-        // A previous attempt's day is handed to `sweep_routes`, which deletes it in
-        // small steps; its job id is freed for this attempt.
+        // The job's ID is freed for this attempt. A day an attempt before it left staged is handed
+        // to `sweep_routes`, which deletes it in small steps; one it made the day's read, as when
+        // the server stopped before the job ended, stays that until this attempt's is published.
         db.exec(
-            "UPDATE route_publications SET job_id=job_id||':abandoned:'||id \
-             WHERE job_id=? AND active=0",
+            "UPDATE route_publications SET job_id=job_id||':abandoned:'||id WHERE job_id=?",
             [job],
         )?;
         db.0.prepare_cached(
@@ -219,15 +217,23 @@ pub(super) fn stage_routes_itineraries(
 }
 
 /// Makes a staged day the day's read if it was collected later than the one the day has
-/// (`publish_day`). A day it changed is noted, to tell of (`changed`). Answers whether it is
-/// the day's read now.
+/// (`publish_day`), with the work phones live route data keeps of the day. The job a stopped live
+/// day queued (`live::collect_live_day`) empties live route data of it with that, whichever read is
+/// the day's. A day either changed is noted, to tell of (`changed`). Answers whether it is the
+/// day's read now. Refused, it leaves both as they were.
 pub(super) fn publish_routes(store: &Store, id: &str, job: &str, staged: &Staged) -> Result<bool> {
-    let routes = &*store.routes_db(id)?;
-    routes.transaction(|| {
-        let current = publish_day(routes, job, staged, work_phones::Stored::default())?;
-        if current {
-            changed::note(routes, &staged.day)?;
-        }
-        Ok(current)
+    let (routes, live) = (&*store.routes_db(id)?, &*store.routes_live_db(id)?);
+    let day = &staged.day;
+    let stopped = live::stopped(&store.job_row(job, Some(id))?, day);
+    live.transaction(|| {
+        let phones = live::phones(live, staged)?;
+        let ended = stopped && live::end(live, day)?;
+        routes.transaction(|| {
+            let current = publish_day(routes, job, staged, phones)?;
+            if current || ended {
+                changed::note(routes, day)?;
+            }
+            Ok(current)
+        })
     })
 }

@@ -1,11 +1,11 @@
 //! The live day: the day live route data holds, while it holds today (`live_route_data`), which
 //! Today's Routes lists and the DSP's work conversations wait on. A work conversation waits only on
 //! texts written on the live day, from the first after its latest answer or Done, and for two hours
-//! after it ends, at the stop, as live route data empties (`AFTER_STOP_MS`): when it ended is kept
-//! as first seen (`watched`), never past the day's own end. Then none waits, and the next day starts
-//! afresh, with what drivers texted before its first live read. For those two hours a driver is
-//! answered at the work phone they had at the stop (`Stopped`). A Slack or number's conversation
-//! waits as its messages say, whichever day.
+//! after it ends, as live route data empties once the day is collected at its stop
+//! (`AFTER_STOP_MS`): when it ended is kept as first seen (`watched`), never past the day's own end.
+//! Then none waits, and the next day starts afresh, with what drivers texted before its first live
+//! read. For those two hours a driver is answered at the work phone they had at the stop
+//! (`Stopped`). A Slack or number's conversation waits as its messages say, whichever day.
 use super::{
     began, date,
     model::{LiveKept, TextConversation},
@@ -115,7 +115,7 @@ impl LiveDay {
 }
 
 /// The DSP's day that stopped last, while the two hours after it last and live route data holds no
-/// day, as historical route data keeps it, which a stop saves it to.
+/// day, as historical route data keeps it, collected at its stop.
 pub struct Stopped {
     pub reader: &'static dyn DriverRoutes,
     /// The source naming its drivers, which their work conversations are kept by.
@@ -255,8 +255,8 @@ pub enum Watched {
 }
 
 /// What's changed of the DSP's live day at `at`, by what was kept of it: none while nothing has.
-/// The day ends as first seen not held, though never after the day itself does, as one a stop
-/// never saved leaves.
+/// The day ends as first seen not held, though never after the day itself does, as one never
+/// collected at its stop leaves.
 pub fn watched(db: &Store, dsp: &str, at: i64) -> Result<Option<Watched>> {
     let live = match routes::live_for_dsp(db, dsp)? {
         Some(reader) => reader.live_day(db, dsp)?,

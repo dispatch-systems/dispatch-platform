@@ -43,7 +43,7 @@ impl Store {
     ) -> Result<Vec<PublicJob>> {
         v::fields(value, &["collects", "requestId"])?;
         let collects = scheduled.offers(v::text(value, "collects", 1, 64)?)?;
-        let request = v::text(value, "requestId", 1, 128)?;
+        let request = v::request_id(value)?;
         self.check_schedule_sources(id, collects)?;
         let key = format!("collect:{request}:");
         self.enqueue_batch(

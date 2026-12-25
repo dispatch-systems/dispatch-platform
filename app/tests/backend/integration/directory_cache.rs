@@ -5,14 +5,12 @@
 mod support;
 use dispatch_core::{
     Changes, Error, State,
-    collection::browser::Collected,
-    db::s,
+    db::{Store, s},
     manifest::{
         Feature, Upkeep,
-        events::{CollectionSucceeded, PeopleChanged},
+        events::{self, CollectionSucceeded, PeopleChanged},
         feature, optional,
         people::{self, Everyone},
-        registry,
     },
     server::cache::{DataDomain, PeopleImpact, Scope},
     testing as common,
@@ -112,6 +110,15 @@ async fn keep(
         .await?
         .unwrap();
     dispatch_routes::keep_live(state, dsp, read, revision).await
+}
+/// Collects `read` under `key` as the standard collection does, its features not told yet.
+async fn collect(state: &Arc<State>, dsp: &str, key: &str, read: Capture) {
+    let (at, key) = (dsp.to_owned(), key.to_owned());
+    let (day, mode) = (read.scope.date.clone(), read.mode);
+    let queue = move |db: &Store| db.enqueue_routes(&at, None, &key, Some(&day), mode, 1);
+    state.write(Changes::Nothing, queue).await.unwrap();
+    let data = serde_json::to_value(read).unwrap();
+    common::run_job(state, dsp, data).await.unwrap();
 }
 async fn everyone(state: &Arc<State>, dsp: &str) -> Arc<Everyone> {
     let (at, shared) = (dsp.to_owned(), state.clone());
@@ -341,20 +348,17 @@ async fn live_proof_keeps_only_unchanged_people_and_still_refreshes_routes() {
     assert!(!Arc::ptr_eq(&removed, &swapped));
     assert_eq!(live_pairs(state, &a).await, [("driver-2".into(), 1)]);
     assert_eq!(name(&swapped, "driver-1"), "Katherine Driver");
-    // The same public historical save still invalidates; it is not a proved live poll.
-    assert_eq!(
-        dispatch_routes::save_live_day(state, &a).await.unwrap(),
-        Some(true)
-    );
-    let saved = everyone(state, &a).await;
-    assert!(!Arc::ptr_eq(&swapped, &saved));
+    // The same read collected still invalidates; it is not a proved live poll.
+    collect(state, &a, "directory-live", read.clone()).await;
+    let collected = everyone(state, &a).await;
+    assert!(!Arc::ptr_eq(&swapped, &collected));
     dispatch_routes::clear_live(state, &a).await.unwrap();
     let cleared = everyone(state, &a).await;
-    assert!(!Arc::ptr_eq(&saved, &cleared));
+    assert!(!Arc::ptr_eq(&collected, &cleared));
     assert!(Arc::ptr_eq(&second, &everyone(state, &b).await));
     // Authoritative source workdays survive clearing the live day: history still drove.
     let at = a.clone();
-    let saved_day = read.scope.date.clone();
+    let day = read.scope.date.clone();
     let (worked, collected) = state
         .read(move |db| {
             let kind = dispatch_routes::FEATURE
@@ -367,8 +371,8 @@ async fn live_proof_keeps_only_unchanged_people_and_still_refreshes_routes() {
         })
         .await
         .unwrap();
-    assert_eq!(worked, [("driver-2".into(), saved_day.clone())]);
-    assert_eq!(collected, [saved_day]);
+    assert_eq!(worked, [("driver-2".into(), day.clone())]);
+    assert_eq!(collected, [day]);
 }
 
 #[tokio::test]
@@ -559,39 +563,8 @@ async fn fallback_refusal_and_errors_keep_existing_coherence() {
 async fn acknowledging_a_delivered_note_keeps_people_and_cached_counts() {
     let (server, a, _b, who, read) = ready().await;
     let state = &server.state;
-    // This is the actual publisher that creates changed-day notes, not a fixture answer: the
-    // day's job leased, staged and published as the executor runs it.
-    let (at, day, mode) = (a.clone(), read.scope.date.clone(), read.mode);
-    let job = state
-        .write(
-            Changes::Domain(a.clone(), DataDomain::new("routes")),
-            move |db| {
-                let queued = db.enqueue_routes(&at, None, "directory-note", Some(&day), mode, 1)?;
-                let job = db.claim_job("worker", |id, _| id == at)?.unwrap();
-                assert_eq!(job.id, s(&queued[0], "id"));
-                Ok(job.id)
-            },
-        )
-        .await
-        .unwrap();
-    let collected = Collected {
-        data: serde_json::to_value(read).unwrap(),
-        scope: None,
-    };
-    let staged = registry()
-        .keeper(routes::JOB_KIND)
-        .stage(state, &a, &job, "worker", collected)
-        .await
-        .unwrap();
-    let at = a.clone();
-    state
-        .write(
-            Changes::Domain(a.clone(), DataDomain::new("routes")),
-            move |db| db.publish_routes(&at, &job, &serde_json::from_value(staged.data)?),
-        )
-        .await
-        .map(|published| assert!(published))
-        .unwrap();
+    // This is the actual publisher that creates changed-day notes, not a fixture answer.
+    collect(state, &a, "directory-note", read).await;
     let event = CollectionSucceeded {
         keeps: routes::JOB_KIND,
     };
@@ -788,18 +761,13 @@ async fn historical_workday_membership_remains_a_broad_matching_input() {
         let mut capture = routes::fixture(&request).unwrap();
         rename(&mut capture, 0, json!("Tony"));
         surname(&mut capture, 0, "Reyes");
-        assert!(
-            dispatch_routes::save_day(
-                state,
-                &a,
-                &format!("directory-workday-{back}"),
-                capture.clone()
-            )
-            .await
-            .unwrap()
-        );
+        collect(state, &a, &date, capture.clone()).await;
         second_day = Some(capture);
     }
+    let succeeded = CollectionSucceeded {
+        keeps: routes::JOB_KIND,
+    };
+    events::publish(state, &a, succeeded).await;
     assert_eq!(counts(&server, &who).await, json!({"questions":1}));
     async fn evidence(state: &Arc<State>, dsp: &str) -> Vec<(Option<usize>, Option<usize>, bool)> {
         let at = dsp.to_owned();
@@ -828,11 +796,7 @@ async fn historical_workday_membership_remains_a_broad_matching_input() {
     let second_summary = capture.summaries["itinerarySummaries"][1].clone();
     capture.summaries["itinerarySummaries"] = json!([second_summary]);
     capture.itineraries.remove(0);
-    assert!(
-        dispatch_routes::save_day(state, &a, "directory-workday-replaced", capture)
-            .await
-            .unwrap()
-    );
+    collect(state, &a, "directory-workday-replaced", capture).await;
     assert!(!Arc::ptr_eq(&before, &everyone(state, &a).await));
     assert!(evidence(state, &a).await.is_empty());
     assert_eq!(counts(&server, &who).await, json!({"questions":1}));

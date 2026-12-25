@@ -59,8 +59,11 @@ use dispatch_core::{
         api::types::ConnectionStatus,
         browser::http::{FIXTURE, SignedIn},
     },
+    foundation::observability,
     testing,
 };
+use dispatch_routes::RoutesStore;
+use serde_json::json;
 use std::{future::Future, sync::Arc, task::Poll, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -139,6 +142,16 @@ fn read_live() -> (tempfile::TempDir, Store, String, Arc<State>) {
     testing::connect(&store, &dsp, cortex::PROVIDER, &credentials).unwrap();
     let state = State::new(store.config.clone()).unwrap();
     (root, store, dsp, state)
+}
+/// Collects the day `request` names, in its scope, as the standard collection does: the scope
+/// the reads after it are in.
+async fn collect(state: &Arc<State>, store: &Store, dsp: &str, request: &Request) {
+    let (day, mode) = (&request.date, request.mode);
+    store
+        .enqueue_routes(dsp, None, "before", Some(day), mode, 1)
+        .unwrap();
+    let read = serde_json::to_value(routes::fixture(request).unwrap()).unwrap();
+    testing::run_job(state, dsp, read).await.unwrap();
 }
 
 #[tokio::test]
@@ -316,16 +329,7 @@ async fn changing_connection_or_route_scope_during_a_cooldown_stops_its_retry() 
             let mut published = request.clone();
             published.service_area_id = Some("new-area".into());
             published.provider = Some("new-provider".into());
-            assert!(
-                dispatch_routes::save_day(
-                    &state,
-                    &dsp,
-                    "scope-during-cooldown",
-                    routes::fixture(&published).unwrap(),
-                )
-                .await
-                .unwrap()
-            );
+            collect(&state, &store, &dsp, &published).await;
         }
         tokio::time::advance(Duration::from_secs(20)).await;
         let result = reading.await;
@@ -377,9 +381,8 @@ async fn a_connection_left_to_its_owner_is_not_read_with_the_session_a_reader_ho
 async fn a_read_asked_for_a_person_opens_no_browser_and_leaves_its_connection_to_the_owner() {
     let (_root, store, dsp, state) = read_live();
     // A day read before names the scope, so this read starts from the saved session.
-    let day = routes::fixture(&dispatch_routes::live_request(&store, &dsp).unwrap()).unwrap();
-    let saved = dispatch_routes::save_day(&state, &dsp, "before", day).await;
-    assert!(saved.unwrap());
+    let today = dispatch_routes::live_request(&store, &dsp).unwrap();
+    collect(&state, &store, &dsp, &today).await;
     let (session, server) = stand_in(vec![response(428, None, "")]).await;
     testing::save_session(&store, &dsp, cortex::PROVIDER, &session).unwrap();
     let reading = testing::reading(&state, &store, &dsp, &crate::FEATURE).unwrap();

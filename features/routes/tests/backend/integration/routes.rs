@@ -12,7 +12,7 @@ use dispatch_cortex::{
     self as cortex,
     routes::{self, Capture, Mode, Request},
 };
-use dispatch_routes::{RoutesStore, save_day};
+use dispatch_routes::RoutesStore;
 use jiff::ToSpan;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -972,93 +972,6 @@ async fn a_later_read_of_a_day_replaces_an_earlier_one_in_either_order_and_keeps
         .map(drop)
         .unwrap_err();
     assert_eq!(refused.code, "routes_scope_mismatch");
-}
-
-#[tokio::test]
-async fn another_features_read_of_a_day_is_saved_whole_when_read_later() {
-    install();
-    let (_root, db, id) = ready();
-    let state = State::new(db.config.clone()).unwrap();
-    let day = "2026-09-25";
-    let capture = routes::fixture(&request(day, Mode::Final)).unwrap();
-    let hour = 3_600_000;
-    // The day's read, by its itineraries.
-    let read = |db: &Store| {
-        let days = db.route_days(&id).unwrap().days;
-        days.iter().map(|d| d.itinerary_count).collect::<Vec<_>>()
-    };
-    let save = |key: &'static str, capture: &Capture| save_day(&state, &id, key, capture.clone());
-
-    // Saved whole; saved again under its key, nothing changes.
-    assert!(save("live-1", &capture).await.unwrap());
-    assert_eq!(read(&db), [2]);
-    assert!(save("live-1", &capture).await.unwrap());
-    assert_eq!(
-        count(&db, &id, "SELECT count(*) FROM route_publications"),
-        1
-    );
-
-    // The standard collection's read, collected later, replaces it whole.
-    let mut later = capture.clone();
-    later.itineraries.truncate(1);
-    later.summaries["itinerarySummaries"]
-        .as_array_mut()
-        .unwrap()
-        .truncate(1);
-    later.finished_at += 2000;
-    publish(&state, &db, &id, "standard", day, &later).await;
-    assert_eq!(read(&db), [1]);
-    // One collected before it changes nothing; one collected after replaces it.
-    let mut earlier = capture.clone();
-    earlier.finished_at += 1000;
-    assert!(!save("live-2", &earlier).await.unwrap());
-    assert_eq!(read(&db), [1]);
-    let mut latest = capture.clone();
-    latest.finished_at += 3000;
-    assert!(save("live-3", &latest).await.unwrap());
-    assert_eq!(read(&db), [2]);
-    sweep(&db, &id);
-    assert_eq!(
-        count(&db, &id, "SELECT count(*) FROM route_publications"),
-        1
-    );
-
-    // Refused, each for one thing, before anything is stored.
-    let mut missing = latest.clone();
-    missing.finished_at += 1000;
-    missing.itineraries.pop();
-    let mut elsewhere = latest.clone();
-    elsewhere.scope.service_area_id = "area-other".into();
-    let mut another = latest.clone();
-    another.scope.provider = "provider-other".into();
-    let mut zoned = latest.clone();
-    zoned.scope.timezone = "America/Chicago".into();
-    // A day's final read once it ended, its snapshot while it lasts.
-    let mut unfinished = latest.clone();
-    unfinished.finished_at = dispatch_core::db::millis(&format!("{day}T20:00:00Z")).unwrap();
-    unfinished.started_at = unfinished.finished_at - hour;
-    let mut past = latest.clone();
-    past.mode = Mode::Snapshot;
-    for (key, capture, code) in [
-        ("live-4", &unfinished, "routes_day_not_available"),
-        ("live-4", &past, "routes_day_not_available"),
-        ("live-4", &missing, "routes_capture_invalid"),
-        ("live-4", &elsewhere, "routes_scope_mismatch"),
-        ("live-4", &another, "routes_scope_mismatch"),
-        ("live-4", &zoned, "routes_scope_mismatch"),
-        ("live 4", &latest, "invalid_input"),
-    ] {
-        let refused = save(key, capture).await.unwrap_err();
-        assert_eq!(refused.code, code, "{key}");
-    }
-    let actor = common::a_user(&db);
-    db.set_feature(&id, "routes", false, &actor).unwrap();
-    let refused = save("live-4", &latest).await.unwrap_err();
-    assert_eq!(refused.code, "routes_off");
-    assert_eq!(
-        count(&db, &id, "SELECT count(*) FROM route_publications"),
-        1
-    );
 }
 
 #[tokio::test]

@@ -2,10 +2,11 @@
 
 A DSP's routes for today, read from Cortex every few minutes on the days and inside the window it
 sets, and kept as live route data through Routes, which keeps them and offers them to other features
-(`live_route_data`, Routes' `LiveRouteData`). As the window ends, the day is saved into historical
-route data if the DSP chose so, and live route data is emptied once it is. A day left unsaved
-stays in live route data until the next day's first read empties it. It reads within the server
-through core's live readers (`core/collection/backend/readers/`), never as jobs.
+(`live_route_data`, Routes' `LiveRouteData`). As the window ends, the day is collected into
+historical route data if the DSP chose so, by a job as a Routes schedule's, and live route data is
+emptied once it is. Until then, or left out, it stays in live route data until the next day's first
+read empties it. It reads within the server through core's live readers
+(`core/collection/backend/readers/`), never as jobs.
 
 - **Switch:** `live_route_data`, off for every DSP until the platform owner switches it on. It needs
   a route source (Cortex), which switches on with it. A development or preview DSP's demo leaves it
@@ -62,19 +63,13 @@ through core's live readers (`core/collection/backend/readers/`), never as jobs.
     whole. One read in six asks for every itinerary again.
   - A read that isn't whole is never kept.
 - **A day:** its first whole read empties live route data of the day before (`clear_live`) before
-  it is kept (`keep_live`). Each read after is kept in place. Once the window ends, the day is
-  saved into historical route data if `save_to_history` is on, and live route data is emptied
-  once it is (`save_and_clear_live`), as when historical route data already has a read of the
-  day collected later; that runs once, even after the server was down, and saving again saves
-  nothing twice. A save Routes refuses for good (`routes_scope_mismatch`,
-  `routes_station_required`, `routes_day_not_available`, `routes_capture_invalid`,
-  `routes_source_too_large`, `invalid_input`, `routes_off`), as when the DSP's station changed
-  since the day was read, ends the day unsaved, logged as `live_route_data.not_saved` with its day
-  and code, so the next day reads; any other failure, as a busy database, fails the stop, which is
-  asked again a minute later. A day unsaved, refused or with `save_to_history` off, stays in live
-  route data until the next day starts. A stopped day reads no more, even with its Stop moved
-  later: the next day starts afresh. A restart inside the window goes on with the day as it was,
-  emptying nothing.
+  it is kept (`keep_live`). Each read after is kept in place. Once the window ends, the day's
+  standard collection is queued if `save_to_history` is on (`collect_live_day`), once, even after
+  the server was down, and live route data is emptied as that job's read is published. One that
+  can't be queued, as while the DSP's queue is full, fails the stop, which is asked again a minute
+  later. A day whose job fails, or with `save_to_history` off, stays in live route data until the
+  next day starts. A stopped day reads no more, even with its Stop moved later: the next day starts
+  afresh. A restart inside the window goes on with the day as it was, emptying nothing.
 - **Throttling:** a native read refused with HTTP 429 keeps its reader and cooldown for the
   next attempt without opening a browser, including when that was its first native read.
   Longer cooldowns return promptly instead of occupying a shared live-read turn; short retries
@@ -100,5 +95,4 @@ through core's live readers (`core/collection/backend/readers/`), never as jobs.
   each only when it happened. A failed read keeps its error's code. The days started and stopped
   are in `live_days`.
 - **Data:** none of its own: live route data and historical route data are Routes'.
-- **API, upkeep, environment:** none. Beside core's `live.*` events, it logs only
-  `live_route_data.not_saved`, a day's code when it can't be saved.
+- **API, upkeep, environment:** none. It logs nothing beside core's `live.*` events.

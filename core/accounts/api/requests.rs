@@ -108,7 +108,7 @@ pub struct CollectionRequest {
 impl CollectionRequest {
     pub fn parse(value: &Value, require_date: bool) -> Result<Self> {
         let input: Self = request(value)?;
-        v::text(value, "requestId", 1, 128)?;
+        v::request_id(value)?;
         if require_date || value.get("date").is_some() {
             v::date(v::text(value, "date", 10, 10)?)?;
         }

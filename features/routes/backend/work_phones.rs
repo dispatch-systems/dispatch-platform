@@ -38,9 +38,11 @@ impl PreparedItinerary {
     }
 }
 
-/// Each itinerary of a publication, with its driver and the work phone it keeps, if any.
-const ITINERARIES: &str = "SELECT itinerary_id,transporter_id,work_phone FROM itineraries \
-    WHERE publication_id=?";
+/// Each itinerary of a publication, with its driver and the work phone it keeps, if any, and when
+/// the publication was collected.
+const ITINERARIES: &str = "SELECT i.itinerary_id,i.transporter_id,i.work_phone,p.collected_at \
+    FROM itineraries i JOIN route_publications p ON p.id=i.publication_id \
+    WHERE i.publication_id=?";
 
 /// The drivers some itineraries give each phone to, by its ten digits.
 struct Drivers<'a>(BTreeMap<&'a str, BTreeSet<&'a str>>);
@@ -69,39 +71,59 @@ impl<'a> Drivers<'a> {
 /// needed: one whose later itinerary shows no phone has the latest that shows one as their latest
 /// of the day already (`of_day`).
 #[derive(Debug, Default)]
-pub(super) struct Stored(BTreeMap<String, (String, Option<String>)>);
+pub(super) struct Stored {
+    /// When the read they're of was collected, the later of two merged; empty without itineraries.
+    collected_at: String,
+    itineraries: BTreeMap<String, (String, Option<String>)>,
+}
 impl Stored {
     /// What `publication`'s itineraries keep in `routes`, live or historical route data.
     pub(super) fn of(routes: &Db, publication: &str) -> Result<Self> {
         let rows = routes.all(ITINERARIES, [publication])?;
-        let stored = rows.iter().map(|row| {
+        let itineraries = rows.iter().map(|row| {
             let phone = row["work_phone"].as_str().map(str::to_owned);
             let driver = s(row, "transporter_id").to_owned();
             (s(row, "itinerary_id").to_owned(), (driver, phone))
         });
-        Ok(Self(stored.collect()))
+        Ok(Self {
+            collected_at: (rows.first())
+                .map(|row| s(row, "collected_at").to_owned())
+                .unwrap_or_default(),
+            itineraries: itineraries.collect(),
+        })
+    }
+    /// Whether they're of no itinerary.
+    pub(super) fn is_empty(&self) -> bool {
+        self.itineraries.is_empty()
     }
     /// Each itinerary they store, its ID, driver and phone, if any.
     fn itineraries(&self) -> Vec<(&str, &str, Option<&str>)> {
-        (self.0.iter())
+        (self.itineraries.iter())
             .map(|(id, (driver, phone))| (id.as_str(), driver.as_str(), phone.as_deref()))
             .collect()
     }
-    /// These, stored more recently, and `older`'s for each itinerary these don't store: one these
-    /// store with no phone keeps none, and a phone these give a driver isn't another's by `older`.
-    pub(super) fn or(mut self, older: Self) -> Self {
-        let older: Vec<_> = {
-            let drivers = Drivers::of(self.0.values().map(|(d, p)| (d.as_str(), p.as_deref())));
-            (older.0.into_iter())
-                .filter(|(itinerary, _)| !self.0.contains_key(itinerary))
+    /// These and `other`'s, two reads of a day: the one collected later's, and the other's for each
+    /// itinerary the later doesn't store. One the later stores with no phone keeps none, and a phone
+    /// it gives a driver isn't another's by the earlier.
+    pub(super) fn with(self, other: Self) -> Self {
+        let (mut later, earlier) = if self.collected_at < other.collected_at {
+            (other, self)
+        } else {
+            (self, other)
+        };
+        let missing: Vec<_> = {
+            let drivers = (later.itineraries.values()).map(|(d, p)| (d.as_str(), p.as_deref()));
+            let drivers = Drivers::of(drivers);
+            (earlier.itineraries.into_iter())
+                .filter(|(itinerary, _)| !later.itineraries.contains_key(itinerary))
                 .map(|(itinerary, (driver, phone))| {
                     let phone = phone.filter(|phone| !drivers.other_than(&driver, phone));
                     (itinerary, (driver, phone))
                 })
                 .collect()
         };
-        self.0.extend(older);
-        self
+        later.itineraries.extend(missing);
+        later
     }
     /// The phone each itinerary of a read that shows none keeps, by its ID: the one stored for it,
     /// unless the read shows that phone on another driver's itinerary, whose it is now. `read` is
@@ -111,7 +133,7 @@ impl Stored {
         (read.iter())
             .filter(|(_, _, phone)| phone.is_none())
             .filter_map(|(itinerary, driver, _)| {
-                let phone = self.0.get(*itinerary)?.1.as_deref()?;
+                let phone = self.itineraries.get(*itinerary)?.1.as_deref()?;
                 (!shown.other_than(driver, phone))
                     .then(|| ((*itinerary).to_owned(), phone.to_owned()))
             })
@@ -132,7 +154,7 @@ impl Stored {
     /// `publication`'s itineraries in `routes`, a read of the day staged, each that shows no phone
     /// given the one it keeps, inside the caller's transaction.
     pub(super) fn keep_staged(&self, routes: &Db, publication: &str) -> Result<()> {
-        if self.0.is_empty() {
+        if self.is_empty() {
             return Ok(());
         }
         let read = Self::of(routes, publication)?;

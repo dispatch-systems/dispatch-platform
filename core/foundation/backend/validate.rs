@@ -117,6 +117,12 @@ pub fn token(value: &str, max: usize) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
 }
+/// The ID a request gives itself (`requestId`), once for which what it asks for is done: a
+/// `token`, so never a key the server makes of its own, each of which has a colon.
+pub fn request_id(v: &Value) -> Result<&str> {
+    let id = v["requestId"].as_str().filter(|id| token(id, 128));
+    id.ok_or_else(|| crate::Error::new("invalid_input", 400))
+}
 
 #[cfg(test)]
 #[path = "../tests/backend/validate.rs"]

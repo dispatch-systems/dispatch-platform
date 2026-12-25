@@ -48,7 +48,7 @@ use tokio::{
 };
 
 /// How many reads run at once across the server, every reader's for every DSP, and the stops
-/// that save their days: what bounds the memory reading takes, and the provider's load,
+/// that end their days: what bounds the memory reading takes, and the provider's load,
 /// however many DSPs read or stop together. A read waits its turn for as long as its interval
 /// at most, and `LONGEST_WAIT`; a stop waits for as long as it takes. A read that only waits, as
 /// on a throttle, lets its turn go meanwhile (`aside`).

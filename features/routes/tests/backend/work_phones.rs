@@ -66,24 +66,36 @@ fn an_itinerarys_work_phone_is_its_drivers_on_the_days_list_else_its_own() {
 }
 
 #[test]
-fn of_two_stores_merged_a_phone_the_newer_gives_a_driver_is_kept_by_no_other_driver() {
+fn of_two_reads_merged_a_phone_the_later_gives_a_driver_is_kept_by_no_other_driver() {
     let (first, second) = ("2065550190", "2065550191");
-    let stored = |itineraries: &[(&str, &str, &str)]| {
-        let stored = itineraries.iter().map(|(itinerary, driver, phone)| {
+    let stored = |collected_at: &str, itineraries: &[(&str, &str, &str)]| {
+        let itineraries = itineraries.iter().map(|(itinerary, driver, phone)| {
             let phone = Some((*phone).to_owned());
             ((*itinerary).to_owned(), ((*driver).to_owned(), phone))
         });
-        Stored(stored.collect())
+        Stored {
+            collected_at: collected_at.into(),
+            itineraries: itineraries.collect(),
+        }
     };
-    // The newer store gives the first phone to the second driver. The older gives it to an
-    // itinerary of the first driver's and another of the second's, neither of which the newer
-    // holds, and the second phone to a third driver.
-    let newer = stored(&[("itinerary-2", "driver-2", first)]);
-    let older = stored(&[
-        ("itinerary-1", "driver-1", first),
-        ("itinerary-3", "driver-2", first),
-        ("itinerary-4", "driver-3", second),
-    ]);
+    // The later read gives the first phone to the second driver. The earlier gives that itinerary
+    // the second phone, the first to an itinerary of the first driver's and another of the
+    // second's, neither of which the later holds, and the second to a third driver.
+    let later = || {
+        stored(
+            "2026-09-25T18:05:00.000Z",
+            &[("itinerary-2", "driver-2", first)],
+        )
+    };
+    let earlier = || {
+        let itineraries = [
+            ("itinerary-1", "driver-1", first),
+            ("itinerary-2", "driver-2", second),
+            ("itinerary-3", "driver-2", first),
+            ("itinerary-4", "driver-3", second),
+        ];
+        stored("2026-09-25T18:00:00.000Z", &itineraries)
+    };
     // A read showing no phone keeps the first phone on the second driver's itineraries alone.
     let read = [
         ("itinerary-1", "driver-1", None),
@@ -91,12 +103,13 @@ fn of_two_stores_merged_a_phone_the_newer_gives_a_driver_is_kept_by_no_other_dri
         ("itinerary-3", "driver-2", None),
         ("itinerary-4", "driver-3", None),
     ];
-    let kept = newer.or(older).kept(&read);
     let want = [
         ("itinerary-2", first),
         ("itinerary-3", first),
         ("itinerary-4", second),
     ];
     let want = want.map(|(itinerary, phone)| (itinerary.to_owned(), phone.to_owned()));
-    assert_eq!(kept, BTreeMap::from(want));
+    for merged in [later().with(earlier()), earlier().with(later())] {
+        assert_eq!(merged.kept(&read), BTreeMap::from(want.clone()));
+    }
 }

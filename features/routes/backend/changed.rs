@@ -1,11 +1,11 @@
 //! The days whose route data changed where nothing was at hand to tell of it: as the standard
-//! collection makes a read the day's, and as a reprocess rebuilds one. Each is noted in the write
-//! that keeps it (`route_days_untold`, by an ID never given again), then told to every feature that
-//! hears it (`routes.data_changed`) once Routes hears its collection succeeded, or by the next
-//! minute's upkeep, whichever is first, and let go once told, the notes read alone, so one made
-//! meanwhile is told again: a restart before then tells of it still, and one cut short while
-//! telling tells of it again. A live read, a save and the extraction of a day's work phones tell of
-//! it themselves, as they keep it.
+//! collection makes a read the day's or ends the live day, and as a reprocess rebuilds one. Each is
+//! noted in the write that keeps it (`route_days_untold`, by an ID never given again), then told to
+//! every feature that hears it (`routes.data_changed`) once Routes hears its collection succeeded,
+//! or by the next minute's upkeep, whichever is first, and let go once told, the notes read alone,
+//! so one made meanwhile is told again: a restart before then tells of it still, and one cut short
+//! while telling tells of it again. A live read, live route data's emptying as a day starts and the
+//! extraction of a day's work phones tell of it themselves, as they keep it.
 use super::{COLLECTION, RoutesStore};
 use dispatch_core::{
     Changes, Error, Result, State,

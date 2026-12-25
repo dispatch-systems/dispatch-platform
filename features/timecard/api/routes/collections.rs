@@ -76,7 +76,7 @@ pub(super) fn collect_cortex_meal_breaks(db: &Store, c: &Member, input: &Input) 
     let b = &input.body;
     let scope = Scope::request(b, c.dsp.timezone.as_str())?;
     let (id, asker) = (c.dsp_id(), Some(c.asker()));
-    let job = db.enqueue_meals(id, asker, v::text(b, "requestId", 1, 128)?, &scope)?;
+    let job = db.enqueue_meals(id, asker, v::request_id(b)?, &scope)?;
     db.audit(Some(c.actor()), Some(id), "cortex.collection.requested", "")?;
     Ok(Reply::status(job, 202))
 }

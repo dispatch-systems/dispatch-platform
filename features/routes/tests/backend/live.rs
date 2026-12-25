@@ -29,7 +29,8 @@ fn a_read_whose_day_ended_before_it_was_written_is_refused_changing_nothing() {
     }
 }
 
-/// Every row the DSP's live route data holds, by table, without the ID its publication is given.
+/// Every row the DSP's live route data holds, by table, without the ID its publication is given,
+/// which stands for its job's too.
 fn held(db: &Store, dsp: &str) -> Vec<Vec<Value>> {
     let live = db.routes_live_db(dsp).unwrap();
     let tables = crate::FEATURE.tables.iter();
@@ -45,11 +46,13 @@ fn held(db: &Store, dsp: &str) -> Vec<Vec<Value>> {
             .unwrap();
         for row in &mut rows {
             let row = row.as_object_mut().unwrap();
-            row.remove(if *table == "route_publications" {
-                "id"
-            } else {
-                "publication_id"
-            });
+            let given: &[&str] = match *table {
+                "route_publications" => &["id", "job_id"],
+                _ => &["publication_id"],
+            };
+            for column in given {
+                row.remove(*column);
+            }
         }
         rows.sort_by_key(Value::to_string);
         rows
