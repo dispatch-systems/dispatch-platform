@@ -1,8 +1,8 @@
 //! Documents's upkeep. Every minute, sharing the folder with who joined the team and taking it
 //! back from who left, and letting go of the copies of DSPs' Drives nobody has looked at for
-//! half an hour. Hourly, noticing a Google connection that stopped working, so the page
-//! says so and the owner can reconnect before someone finds out by trying, and checking the
-//! sharing against Google's own list.
+//! two hours. Hourly, noticing a Google connection that stopped working, so the page says so
+//! and the owner can reconnect before someone finds out by trying, and checking the sharing
+//! against Google's own list, which looks at the copy too.
 use super::{access, google::Google, mirror, storage::DocumentsStore, team};
 use dispatch_core::{
     Error, State,

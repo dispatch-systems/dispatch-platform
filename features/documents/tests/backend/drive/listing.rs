@@ -47,6 +47,67 @@ fn a_change_feed_page_reads_as_files_kept_and_files_gone() {
     assert!(matches!(&changed[0], Changed::Kept(item) if item.parents == ["folder"]));
 }
 
+/// Someone adds two shortcuts in Drive itself: to a file already in Documents, and to one
+/// elsewhere in the account's Drive, which the change feed doesn't describe.
+#[tokio::test]
+async fn a_shortcut_added_in_drive_shows_the_file_it_stands_for() {
+    use super::super::{SHEET, fixture::fixture};
+    use crate::backend::{
+        access, grant,
+        support::{connect_as, context, platform},
+        tree::Tree,
+    };
+    use dispatch_core::{foundation::crypto, server::http::route::Dsp};
+
+    let (_root, state, dsp) = platform();
+    let account = format!(
+        "fixture:shortcuts-{}@example.test",
+        crypto::token().unwrap().to_ascii_lowercase()
+    );
+    connect_as(&state, &dsp, &account).await;
+    let c = context(&state, &dsp).await;
+    let owner = grant::capture_member(&state, c, Dsp("documents.use"), None)
+        .await
+        .unwrap();
+    let google = access::open_for(&state, &owner, false)
+        .await
+        .unwrap()
+        .google;
+    let main = owner.connection.folder_id.as_str();
+    let (plan, tracker) = fixture(&account, |remote| {
+        Ok((
+            remote.create("plan".into(), "Plan.pdf", "application/pdf", Some(main))?,
+            remote.create("tracker".into(), "Route tracker", SHEET, None)?,
+        ))
+    })
+    .unwrap();
+    let mut tree = Tree::new(main, google.inside(&account, main).await.unwrap());
+    let from = google.start_changes(&account).await.unwrap();
+
+    let to_plan = google.shortcut(&account, &plan, main).await.unwrap().id;
+    let feed = google.changes(&account, &from).await.unwrap();
+    assert!(!tree.follow(feed.changed), "Plan.pdf is already known");
+    let to_tracker = google.shortcut(&account, &tracker, main).await.unwrap().id;
+    let feed = google.changes(&account, &feed.next).await.unwrap();
+    assert!(tree.follow(feed.changed), "the Route tracker is never read");
+
+    // Each file is there once, however many shortcuts stand for it.
+    let tree = Tree::new(main, google.inside(&account, main).await.unwrap());
+    let mut shown: Vec<(&str, &str, bool)> = tree
+        .children(main)
+        .iter()
+        .map(|row| (&*row.id, &*row.shown().name, row.unavailable()))
+        .collect();
+    shown.sort_unstable();
+    let mut wanted = [
+        ("plan", "Plan.pdf", false),
+        (to_plan.as_str(), "Plan.pdf", false),
+        (to_tracker.as_str(), "Route tracker", false),
+    ];
+    wanted.sort_unstable();
+    assert_eq!(shown, wanted);
+}
+
 /// The Drive fixture runs the real traversal/continuation loops. Hold the second physical
 /// page before admission; a final publication check cannot make this pass.
 #[tokio::test]

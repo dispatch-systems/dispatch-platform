@@ -1,9 +1,9 @@
 //! Each connected DSP's Documents as Drive last described it, kept in memory so a folder opens
 //! and a search finds without asking Google. Google's change feed brings it up to date, and
 //! what Dispatch changes itself goes in as soon as Google confirms it. A copy nobody has looked
-//! at for half an hour goes, so the server keeps only those of the DSPs using Documents; a
-//! server that starts, or a DSP that connects again or comes back, lists the account's Drive
-//! whole once more.
+//! at for two hours goes, and the hourly check of a connection counts as a look, so the server
+//! keeps only those of the DSPs with Documents on and connected; a server that starts, or a DSP
+//! that connects again or comes back, lists the account's Drive whole once more.
 use super::{
     drive::{Changes, Item},
     grant::Key,
@@ -23,8 +23,9 @@ pub const FRESH: Duration = Duration::from_secs(5);
 /// How long a copy answers at once while Google is asked in the background: an older one asks
 /// before it answers.
 pub const STALE: Duration = Duration::from_secs(60);
-/// How long a copy is kept after it was last looked at.
-const IDLE: Duration = Duration::from_secs(30 * 60);
+/// How long a copy is kept after it was last looked at: past the hourly check, so opening
+/// Documents never waits on a whole listing the check would only make again.
+const IDLE: Duration = Duration::from_secs(2 * 60 * 60);
 /// How long Google's failing to answer stands for those waiting their turn to ask.
 const FAILED: Duration = Duration::from_secs(5);
 /// Confirmed puts are indexed together when read, or once this many wait. This bounds writes
@@ -89,7 +90,7 @@ pub(super) fn current(key: &Key, owner: &Arc<Mirror>) -> bool {
 pub(super) fn forget(namespace: &std::path::Path, dsp: &str) {
     mirrors().retain(|key, _| key.namespace != namespace || key.dsp != dsp);
 }
-/// Forgets the copies nobody has looked at for half an hour.
+/// Forgets the copies nobody has looked at for two hours.
 pub fn sweep() {
     // Readers/refreshers retain the same turn owner, including while a provider is slow.
     mirrors().retain(|_, mirror| Arc::strong_count(mirror) > 1 || mirror.viewed().elapsed() < IDLE);
@@ -167,8 +168,8 @@ impl Mirror {
         });
     }
     /// Brings the copy of `root` up to date with what changed. Answers whether the Drive
-    /// needs listing whole again, as a folder came in from elsewhere in the account: it does
-    /// until that listing is made, so one a confirmation discarded is asked for again. A
+    /// needs listing whole again, as something came in that the copy can't show without it: it
+    /// does until that listing is made, so one a confirmation discarded is asked for again. A
     /// local confirmation since the read discards this answer; the next normal turn reads
     /// again.
     pub fn follow(&self, root: &str, confirmed: Option<u64>, changes: Changes) -> bool {

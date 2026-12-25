@@ -50,12 +50,13 @@ and weeks, so it's best submitted well before the limit.
   each file once, sharing its folder's ID and who changed it. Google's change feed brings it up
   to date: in the background once it's five seconds old, and before it answers once it's a
   minute old. What Dispatch changes goes in as soon as Google confirms it, and a feed that
-  describes the file from before doesn't undo it. A copy nobody has looked at for half an hour
-  goes, so the server keeps only those of the DSPs using Documents. A server that starts, or a
-  DSP that connects again or comes back, lists the Drive whole, as does a feed that lost its
-  place or one that brings a folder in from elsewhere in the account, since the copy doesn't
-  know what it holds. Trashing asks Google where the file is first, in case someone moved it out
-  of Documents in Drive. Every call to Google is logged with how long it took
+  describes the file from before doesn't undo it. A copy nobody has looked at for two hours
+  goes, and the hourly check of a connection counts as a look, so the server keeps only those of
+  the DSPs with Documents on and connected. A server that starts, or a DSP that connects again
+  or comes back, lists the Drive whole, as does a feed that lost its place, or one that brings
+  in a folder from elsewhere in the account or a shortcut to a file the copy doesn't know.
+  Trashing asks Google where the file is first, in case someone moved it out of Documents in
+  Drive. Every call to Google is logged with how long it took
   (`documents.google`), and each refusal with Google's reason and its words, without the IDs
   and addresses in them (`documents.google_refused`).
 - **Reading a folder again:** the page reads a folder or a search with
