@@ -41,6 +41,9 @@ pub fn conversations(
     dsp: &str,
     kept: Vec<StoredConversation>,
 ) -> Result<Vec<Conversation>> {
+    if kept.is_empty() {
+        return Ok(Vec::new());
+    }
     let ids: Vec<String> = kept
         .iter()
         .map(|conversation| conversation.id.clone())
