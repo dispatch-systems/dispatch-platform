@@ -30,7 +30,12 @@ pub fn of(db: &Store, dsp: &str, source: &str, id: &str, texts: &[Text]) -> Resu
         routes::for_dsp(db, dsp)?.filter(|reader| reader.source().as_str() == source)
     {
         for (from, to) in reaches(&days) {
-            let kept = reader.routes(db, dsp, &ids, &from.to_string(), &to.to_string())?;
+            // For the live day alone the filter below would discard every saved route.
+            let first = from.to_string();
+            if from == to && live.as_ref().is_some_and(|live| live.day == first) {
+                continue;
+            }
+            let kept = reader.routes(db, dsp, &ids, &first, &to.to_string())?;
             driven.extend(
                 kept.routes
                     .into_iter()

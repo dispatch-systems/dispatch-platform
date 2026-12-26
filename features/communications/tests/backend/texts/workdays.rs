@@ -128,4 +128,20 @@ async fn each_workday_shows_its_route_and_van_however_far_apart_and_however_many
     for latest in [page.latest_workdays, near.latest_workdays] {
         assert_eq!(workdays(latest), [(day.to_string(), None, None)]);
     }
+
+    // Today's first live read puts Avery back on CX0. Only the latest fifty are all live.
+    let date = day.to_string();
+    support::read_live(&dsp, Some(&date), Vec::new());
+    support::routed(&dsp, vec![route(&date, "A1", "CX0", "VIN0", 10, tail)]);
+    let reference = Reference::Text(id);
+    let (shared, at_dsp) = (state.clone(), dsp.clone());
+    let live = state
+        .read(move |db| windows::read(db, &shared, &at_dsp, None, &reference, Request::Latest))
+        .await
+        .unwrap();
+    assert_eq!(workdays(live.latest_workdays), [shown(day, "0")]);
+    assert_eq!(
+        workdays(live.workdays),
+        [shown(ago(1), "399"), shown(day, "0")]
+    );
 }
