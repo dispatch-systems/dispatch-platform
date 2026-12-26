@@ -4,7 +4,7 @@
 mod api;
 mod backend;
 
-use dispatch_core::manifest::{Feature, feature, optional, perm, sub};
+use dispatch_core::manifest::{Feature, Loads, feature, optional, page_source, perm, sub};
 
 pub const FEATURE: Feature = Feature {
     place: 140,
@@ -22,6 +22,11 @@ pub const FEATURE: Feature = Feature {
         141,
     )])],
     routes: api::routes::routes,
+    page_sources: &[page_source(
+        "live_route_data.tiles",
+        Loads::Calls,
+        "https://tiles.openfreemap.org",
+    )],
     // When it reads, on its own page of Settings.
     settings: &[backend::settings::COLLECTION],
     live_readers: &[&backend::reader::READER],
