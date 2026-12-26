@@ -105,7 +105,14 @@ fn comparisons(
     } else {
         codes
     };
-    let days = punches::daily_sources(store, id, from, to, codes.as_deref())?;
+    let days = punches::daily_sources(
+        store,
+        id,
+        from,
+        to,
+        codes.as_deref(),
+        punches::DailyRead::WithRoster,
+    )?;
     let mut publications: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     let mut ids = vec![];
     for mut publication in cortex.all(

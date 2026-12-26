@@ -1,6 +1,6 @@
 //! What Timecard exposes to every other feature and agent tool: `timecards`, each driver's
 //! days as its own pages read them, through its contract (`dispatch_timecard_contract`).
-use super::punches::daily_sources;
+use super::punches::{DailyRead, daily_sources};
 use crate::api::{
     assessment::AssessedClock,
     types::{EmployeeTimecard, Timecard},
@@ -61,7 +61,7 @@ impl Timecards for Exposed {
             unknown: vec![],
             partial: vec![],
         };
-        for (date, source) in daily_sources(db, dsp, from, to, Some(ids))? {
+        for (date, source) in daily_sources(db, dsp, from, to, Some(ids), DailyRead::Cards)? {
             // A day after the collection that covers it is still to come in Paycom's period,
             // and the collection's own day was under way.
             let reached = source
