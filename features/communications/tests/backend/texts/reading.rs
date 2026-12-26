@@ -3,8 +3,8 @@
 use super::*;
 use crate::backend::{
     phone::{storage::FileStore, support::kept},
-    support::{self, at, phoned, phones, saved, switch, texted, today},
-    texts::reply,
+    support::{self, ReadBudget, at, phoned, phones, saved, switch, texted, today},
+    texts::{reply, storage::ContactStore},
 };
 use axum::body::Bytes;
 use dispatch_core::server::http::upload::Upload;
@@ -110,5 +110,44 @@ async fn a_drivers_work_conversation_is_found_by_the_digits_of_each_work_phone_t
     };
     assert_eq!(found("555-0202").await.unwrap(), ["A1"]);
     assert_eq!(found("0101").await.unwrap(), ["A1"]);
+    assert_eq!(found("+1 (206) 555.0101").await.unwrap(), ["A1"]);
+    assert_eq!(found("1-01").await.unwrap(), ["A1"]);
+    assert!(found("1/01").await.unwrap().is_empty());
     assert!(found("0303").await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn searching_work_by_name_marks_the_match_without_reading_the_whole_text_history() {
+    support::install();
+    let (_root, store, dsp) = dispatch_core::testing::bootstrapped();
+    let phone = support::pair_own(&store, &dsp, "+12065550100");
+    let state = State::new(store.config.clone()).unwrap();
+    let db = store.dsp(&dsp).unwrap();
+    store
+        .save_communications_contact(&dsp, "+12065550101", "Ván 123", "me")
+        .unwrap();
+    db.exec(
+        "INSERT INTO communications_text_conversations(id,kind,number,last_at) \
+         VALUES ('spare','work','+12065550101',5000)",
+        [],
+    )
+    .unwrap();
+    db.exec(
+        "WITH RECURSIVE history(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM history WHERE n<5000) \
+         INSERT INTO phones_texts(id,device_id,direction,origin,number,body,at,change,conversation_id) \
+         SELECT 'text-'||n,?,'in','phone','+12065550101','History',n,n,'spare' FROM history",
+        [phone],
+    )
+    .unwrap();
+
+    for (typed, marks) in [
+        ("van", vec![(0, 3)]),
+        ("van 123", vec![(0, 3), (4, 7)]),
+        ("12", vec![(4, 6)]),
+    ] {
+        let _budget = ReadBudget::new(&db.0);
+        let found = search(&store, &state, &dsp, None, ConversationKind::Work, typed).unwrap();
+        assert_eq!(found.conversations.len(), 1);
+        assert_eq!(found.conversations[0].matched, marks);
+    }
 }
