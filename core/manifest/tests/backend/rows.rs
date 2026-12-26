@@ -1,6 +1,15 @@
 use super::*;
 
 #[test]
+fn daily_keeps_every_shift_and_collects_each_run_of_equal_days_once() {
+    let worked = [("a", ""), ("b", ""), ("a", " "), ("a", "")]
+        .map(|(id, day)| (id.to_owned(), day.to_owned()));
+    let days = Workdays::daily(worked.to_vec());
+    assert_eq!(days.worked, worked);
+    assert_eq!(days.collected, ["", " ", ""]);
+}
+
+#[test]
 fn worked_uses_the_last_column_of_each_name_and_trims_only_ids() {
     let db = Db(rusqlite::Connection::open_in_memory().unwrap());
     let rows = worked(
