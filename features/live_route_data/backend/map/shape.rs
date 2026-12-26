@@ -137,6 +137,14 @@ impl Driver {
     }
 }
 
+pub(super) fn vans_available(db: &Store, dsp: &str) -> Result<bool> {
+    Ok(fleet::for_dsp(db, dsp)?.is_some())
+}
+
+pub(super) fn without_vans(drivers: &[Driver]) -> Vec<LiveDriver> {
+    drivers.iter().map(|driver| driver.shown.clone()).collect()
+}
+
 /// Look up the DSP's own names only while its fleet is available. No VIN leaves this lookup.
 pub(super) fn shown(db: &Store, dsp: &str, drivers: &[Driver]) -> Result<Vec<LiveDriver>> {
     let mut names = HashMap::new();

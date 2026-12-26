@@ -1,7 +1,16 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Package } from 'lucide-react';
 import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type { LiveParcel, LiveStop } from '../api/index.js';
+import type { HoverStore } from './hover.js';
 import { states, stopState, visibleStops, type Clock, type StopState } from './model.js';
 
 const packageLabels: Record<string, string> = {
@@ -74,8 +83,7 @@ type Props = {
   search: string;
   filter: (tab: StopState, query: string) => void;
   select: (s?: LiveStop) => void;
-  hovered?: string;
-  highlight: (id?: string) => void;
+  hover: HoverStore;
   time: Clock;
 };
 
@@ -84,19 +92,21 @@ const StopRow = memo(function StopRow({
   active,
   next,
   time,
-  hot,
-  highlight,
+  hover,
   select,
   previous,
   following,
 }: {
   row: LiveStop;
-  hot: boolean;
   active: boolean;
   next: boolean;
   previous?: LiveStop;
   following?: LiveStop;
-} & Pick<Props, 'time' | 'highlight' | 'select'>) {
+} & Pick<Props, 'time' | 'hover' | 'select'>) {
+  const hot = useSyncExternalStore(
+    useCallback((cb) => hover.subscribeKey(s.id, cb), [hover, s.id]),
+    () => hover.get() === s.id,
+  );
   const state = stopState(s);
   const at =
     state === 'left'
@@ -124,8 +134,8 @@ const StopRow = memo(function StopRow({
         className="lr-stop-row"
         aria-expanded={active}
         onClick={() => select(active ? undefined : s)}
-        onPointerEnter={() => highlight(s.id)}
-        onPointerLeave={() => highlight()}
+        onPointerEnter={() => hover.set(s.id)}
+        onPointerLeave={() => hover.clear(s.id)}
       >
         <span className="lr-face" data-state={state}>
           {s.number}
@@ -188,7 +198,6 @@ export const StopList = memo(function StopList({
   tab,
   search,
   filter,
-  hovered,
   ...other
 }: Props) {
   const query = search.trim().toLowerCase();
@@ -228,7 +237,6 @@ export const StopList = memo(function StopList({
             {...other}
             key={s.id}
             row={s}
-            hot={hovered === s.id}
             next={s === next}
             active={selected === s}
             previous={rows[i - 1]}

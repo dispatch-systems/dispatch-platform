@@ -1,31 +1,54 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, Minus, Plus, Scan, Package } from 'lucide-react';
-import { Map as MapLibreMap } from 'maplibre-gl';
-import type { VectorSourceSpecification } from 'maplibre-gl';
+import {
+  Map as MapLibreMap,
+  type GeoJSONSource,
+  type VectorSourceSpecification,
+} from 'maplibre-gl';
 import type { LiveDriver, LivePoint, LiveStop } from '../../api/index.js';
-import { initials, pace, paceLabel, stopState, valid } from '../model.js';
+import type { HoverStore } from '../hover.js';
+import {
+  initials,
+  pace,
+  paceLabel,
+  stopState,
+  valid,
+  type Pace,
+  type StopState,
+} from '../model.js';
 import { focus, moveCamera, type CameraTarget } from './camera.js';
-import { emptyStyle, streetStyle } from './style.js';
+import {
+  ACTIVE_MARKERS_SOURCE,
+  EMPTY_GEOJSON,
+  MARKER_HIT_LAYERS,
+  MARKERS_SOURCE,
+  emptyStyle,
+  streetStyle,
+  type MarkerCollection,
+  type MarkerFeature,
+} from './style.js';
 import { sampleBounds, tileSource, transformTileRequest } from './tiles.js';
 
-type MarkerItem =
-  | {
-      kind: 'driver';
-      key: string;
-      id: string;
-      lngLat: [number, number];
-      driver: LiveDriver;
-      selected: boolean;
-    }
-  | {
-      kind: 'stop';
-      key: string;
-      id: string;
-      lngLat: [number, number];
-      stop: LiveStop;
-      state: ReturnType<typeof stopState>;
-    };
+type MarkerRecord = {
+  id: string;
+  kind: 'driver' | 'van' | 'stop';
+  lngLat: [number, number];
+  title: string;
+  packages?: number;
+  stop?: LiveStop;
+  feature: MarkerFeature;
+};
 
 type FleetCamera = CameraTarget & {
   key: 'overview' | 'fleet';
@@ -40,104 +63,125 @@ type Props = {
   driver?: LiveDriver;
   stops: LiveStop[];
   stop?: LiveStop;
-  hovered?: string;
-  highlight: (id?: string) => void;
+  hover: HoverStore;
   chooseDriver: (id?: string) => void;
   chooseStop: (stop: LiveStop) => void;
   legend: ReactNode;
 };
 
-type MarkerRowProps = {
-  item: MarkerItem;
-  active: boolean;
-  hot: boolean;
-  highlight: (id?: string) => void;
-  chooseDriver: (id?: string) => void;
-  chooseStop: (stop: LiveStop) => void;
+const PACE_COLORS: Record<Pace, { color: string; textColor: string }> = {
+  ahead: { color: '#088357', textColor: '#ffffff' },
+  behind: { color: '#ffcf33', textColor: '#513601' },
+  late: { color: '#d42f42', textColor: '#ffffff' },
+  done: { color: '#2062e5', textColor: '#ffffff' },
+  unknown: { color: '#687280', textColor: '#ffffff' },
 };
 
-const MarkerNode = memo(function MarkerNode({
-  item,
-  active,
-  hot,
-  highlight,
-  chooseDriver,
-  chooseStop,
-}: MarkerRowProps) {
-  if (item.kind === 'driver') {
-    const d = item.driver;
-    const title = [d.name, d.route, paceLabel(d)].filter(Boolean).join(' · ');
-    const priority = item.selected ? 5 : hot ? 8 : 1;
-    const face = (
-      <span className="lr-dot lr-initials" data-pace={pace(d)}>
-        {initials(d.name)}
-      </span>
-    );
-    return (
-      <div className="lr-marker" style={{ zIndex: priority }}>
-        {item.selected ? (
-          <span aria-label={d.name} className="lr-van">
-            {face}
-          </span>
-        ) : (
-          <button
-            type="button"
-            aria-label={title}
-            onClick={() => chooseDriver(d.id)}
-            onPointerEnter={() => highlight(d.id)}
-            onPointerLeave={() => highlight()}
-          >
-            {face}
-            {hot && <span className="lr-tip">{title}</span>}
-          </button>
-        )}
-      </div>
-    );
-  }
-
-  const s = item.stop;
-  const title = [s.number, s.address].filter(Boolean).join(' · ');
-  const priority = hot
-    ? 8
-    : active
-      ? 7
-      : item.state === 'issue'
-        ? 4
-        : item.state === 'left'
-          ? 3
-          : 2;
-  return (
-    <div className="lr-marker" style={{ zIndex: priority }}>
-      <button
-        type="button"
-        aria-label={'Stop ' + title}
-        aria-pressed={active}
-        onPointerEnter={() => highlight(s.id)}
-        onPointerLeave={() => highlight()}
-        onClick={() => chooseStop(s)}
-      >
-        <span className="lr-dot lr-number" data-state={item.state}>
-          {s.number}
-        </span>
-        {(hot || active) && (
-          <span className="lr-tip">
-            <span>{title}</span>
-            <Package size={13} />
-            {s.packages.length}
-          </span>
-        )}
-      </button>
-    </div>
-  );
-});
+const STATE_COLORS: Record<StopState, string> = {
+  left: '#088357',
+  issue: '#d42f42',
+  completed: '#687280',
+};
 
 const darkTheme = () => document.documentElement.dataset.theme === 'dark';
 
-function positionTip(node: HTMLElement, x: number, y: number, width: number, height: number) {
+function stopDiameter(zoom: number) {
+  if (zoom <= 12.5) return 17;
+  if (zoom >= 18) return 27;
+  if (zoom < 14.5) return 17 + ((zoom - 12.5) / 2) * 4;
+  if (zoom < 16.5) return 21 + ((zoom - 14.5) / 2) * 4;
+  return 25 + ((zoom - 16.5) / 1.5) * 2;
+}
+
+function positionTip(
+  node: HTMLElement,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  size: number,
+) {
+  node.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)';
+  node.style.setProperty('--pin-size', size.toFixed(1) + 'px');
   node.dataset.below = String(y < 94 || (width < 540 && y < height - 82));
   node.dataset.side = x > 268 ? 'left' : x < width - 268 ? 'right' : '';
   node.style.setProperty('--tip-offset', Math.max(118 - x, Math.min(width - 118 - x, 0)) + 'px');
 }
+
+function buildActiveGeoJson(
+  byId: Map<string, MarkerRecord>,
+  stopId?: string,
+  hoveredId?: string,
+): MarkerCollection {
+  const features: MarkerFeature[] = [];
+  if (stopId) {
+    const active = byId.get(stopId);
+    if (active && active.kind === 'stop') features.push(active.feature);
+  }
+  if (hoveredId && hoveredId !== stopId) {
+    const hovered = byId.get(hoveredId);
+    if (hovered && hovered.kind !== 'van') features.push(hovered.feature);
+  }
+  return features.length ? { type: 'FeatureCollection', features } : EMPTY_GEOJSON;
+}
+
+function setGeoJson(scene: MapLibreMap | null, sourceId: string, data: MarkerCollection) {
+  const source = scene?.getSource<GeoJSONSource>(sourceId);
+  if (source) void source.setData(data);
+}
+
+const MapTooltips = memo(function MapTooltips({
+  hover,
+  stopId,
+  byId,
+  overlay,
+  syncRef,
+}: {
+  hover: HoverStore;
+  stopId?: string;
+  byId: Map<string, MarkerRecord>;
+  overlay: HTMLDivElement;
+  syncRef: RefObject<() => void>;
+}) {
+  const hoveredId = useSyncExternalStore(hover.subscribe, hover.get);
+  const tips: MarkerRecord[] = [];
+  if (stopId) {
+    const active = byId.get(stopId);
+    if (active && active.kind === 'stop') tips.push(active);
+  }
+  if (hoveredId && hoveredId !== stopId) {
+    const hovered = byId.get(hoveredId);
+    if (hovered && hovered.kind !== 'van') tips.push(hovered);
+  }
+
+  useLayoutEffect(() => {
+    syncRef.current();
+  }, [tips.length, stopId, hoveredId, byId, syncRef]);
+
+  if (!tips.length) return null;
+  return createPortal(
+    tips.map((tip) => (
+      <div
+        key={tip.id}
+        className="lr-tip-anchor"
+        data-marker={tip.id}
+        data-kind={tip.kind}
+        style={{ zIndex: tip.id === hoveredId ? 8 : 7 }}
+      >
+        <span className="lr-tip" role="status">
+          <span>{tip.title}</span>
+          {tip.packages != null && (
+            <>
+              <Package size={13} />
+              {tip.packages}
+            </>
+          )}
+        </span>
+      </div>
+    )),
+    overlay,
+  );
+});
 
 // The WebGL scene, interaction handlers and camera survive selection, polls and list changes.
 export const RouteMap = memo(function RouteMap({
@@ -147,8 +191,7 @@ export const RouteMap = memo(function RouteMap({
   driver,
   stops,
   stop,
-  hovered,
-  highlight,
+  hover,
   chooseDriver,
   chooseStop,
   legend,
@@ -167,31 +210,64 @@ export const RouteMap = memo(function RouteMap({
   const fleetCamera = useRef<FleetCamera>(undefined);
   const pendingCamera = useRef<CameraTarget>(undefined);
 
-  const items = useMemo<MarkerItem[]>(() => {
-    const list: MarkerItem[] = [];
+  const { markersGeoJson, byId } = useMemo(() => {
+    const features: MarkerFeature[] = [];
+    const lookup = new Map<string, MarkerRecord>();
     for (const d of driver ? [driver] : drivers) {
       if (!valid(d.position)) continue;
-      list.push({
-        kind: 'driver',
-        key: 'd' + d.id,
-        id: d.id,
-        lngLat: [d.position.longitude, d.position.latitude],
-        driver: d,
-        selected: !!driver,
-      });
+      const lngLat: [number, number] = [d.position.longitude, d.position.latitude];
+      const kind = driver ? 'van' : 'driver';
+      const title = [d.name, d.route, paceLabel(d)].filter(Boolean).join(' · ');
+      const palette = PACE_COLORS[pace(d)];
+      const feature: MarkerFeature = {
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: lngLat },
+        properties: {
+          id: d.id,
+          kind,
+          label: initials(d.name),
+          color: palette.color,
+          textColor: palette.textColor,
+          priority: kind === 'van' ? 5 : 1,
+        },
+      };
+      features.push(feature);
+      lookup.set(d.id, { id: d.id, kind, lngLat, title, feature });
     }
     for (const s of stops) {
       if (!valid(s.position)) continue;
-      list.push({
-        kind: 'stop',
-        key: 's' + s.id,
+      const lngLat: [number, number] = [s.position.longitude, s.position.latitude];
+      const state = stopState(s);
+      const title = [s.number, s.address].filter(Boolean).join(' · ');
+      const feature: MarkerFeature = {
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: lngLat },
+        properties: {
+          id: s.id,
+          kind: 'stop',
+          label: String(s.number),
+          color: STATE_COLORS[state],
+          textColor: '#ffffff',
+          priority: state === 'issue' ? 4 : state === 'left' ? 3 : 2,
+        },
+      };
+      features.push(feature);
+      lookup.set(s.id, {
         id: s.id,
-        lngLat: [s.position.longitude, s.position.latitude],
+        kind: 'stop',
+        lngLat,
+        title,
+        packages: s.packages.length,
         stop: s,
-        state: stopState(s),
+        feature,
       });
     }
-    return list;
+    return {
+      markersGeoJson: features.length
+        ? ({ type: 'FeatureCollection', features } satisfies MarkerCollection)
+        : EMPTY_GEOJSON,
+      byId: lookup,
+    };
   }, [drivers, driver, stops]);
 
   const fitted = useMemo<(LivePoint | null)[]>(
@@ -200,25 +276,32 @@ export const RouteMap = memo(function RouteMap({
     [driver, drivers, stops],
   );
 
-  const itemsRef = useRef(items);
-  itemsRef.current = items;
-  const tipIdsRef = useRef<{ hovered?: string; stopId?: string; hasDriver: boolean }>({
-    hovered,
-    stopId: stop?.id,
-    hasDriver: !!driver,
-  });
-  tipIdsRef.current = { hovered, stopId: stop?.id, hasDriver: !!driver };
+  const markersRef = useRef(markersGeoJson);
+  markersRef.current = markersGeoJson;
+  const byIdRef = useRef(byId);
+  byIdRef.current = byId;
+  const stopIdRef = useRef(stop?.id);
+  stopIdRef.current = stop?.id;
+  const hoverRef = useRef(hover);
+  hoverRef.current = hover;
+  const chooseDriverRef = useRef(chooseDriver);
+  chooseDriverRef.current = chooseDriver;
+  const chooseStopRef = useRef(chooseStop);
+  chooseStopRef.current = chooseStop;
 
-  const highlightRef = useRef(highlight);
-  highlightRef.current = highlight;
-  const syncRef = useRef<(forceFull: boolean) => void>(() => {});
   const syncTipsRef = useRef<() => void>(() => {});
+  const syncActiveRef = useRef<() => void>(() => {});
 
   useLayoutEffect(() => {
     const container = target.current!;
+    const initialActive = buildActiveGeoJson(
+      byIdRef.current,
+      stopIdRef.current,
+      hoverRef.current.get(),
+    );
     const scene = new MapLibreMap({
       container,
-      style: emptyStyle(darkTheme()),
+      style: emptyStyle(darkTheme(), markersRef.current, initialActive),
       attributionControl: false,
       dragRotate: false,
       pitchWithRotate: false,
@@ -233,182 +316,136 @@ export const RouteMap = memo(function RouteMap({
     });
     scene.touchZoomRotate.disableRotation();
     map.current = scene;
-    scene.getCanvasContainer().append(overlay);
+    const canvasContainer = scene.getCanvasContainer();
+    canvasContainer.append(overlay);
 
     let width = container.clientWidth;
     let height = container.clientHeight;
-    let lastStopSize = '';
-    let anchor: { zoom: number; lngLat: [number, number]; x: number; y: number } | null = null;
-    let panDx = 0;
-    let panDy = 0;
-    let baseX: number[] = [];
-    let baseY: number[] = [];
-    let culled: boolean[] = [];
-    let hasCulled = false;
-
-    const indexById = new Map<string, number>();
-    const rebuildIndex = (list: MarkerItem[]) => {
-      indexById.clear();
-      for (let i = 0; i < list.length; i++) {
-        const item = list[i]!;
-        if (item.kind === 'stop' || !item.selected) indexById.set(item.id, i);
-      }
-    };
-
-    const hasTip = (item: MarkerItem) => {
-      const t = tipIdsRef.current;
-      if (item.kind === 'driver') return !t.hasDriver && t.hovered === item.id;
-      return t.stopId === item.id || t.hovered === item.id;
-    };
-
-    const syncTipId = (id: string | undefined) => {
-      if (!id || !width || !height) return;
-      const i = indexById.get(id);
-      if (i == null) return;
-      const node = overlay.children[i] as HTMLElement | undefined;
-      if (!node) return;
-      if (culled[i]) {
-        culled[i] = false;
-        node.style.visibility = '';
-      }
-      positionTip(node, (baseX[i] ?? 0) + panDx, (baseY[i] ?? 0) + panDy, width, height);
-    };
+    let dragging = false;
+    let mapHovered: string | undefined;
 
     const syncTips = () => {
-      const t = tipIdsRef.current;
-      syncTipId(t.stopId);
-      if (t.hovered && t.hovered !== t.stopId) syncTipId(t.hovered);
-    };
-
-    const sync = (forceFull: boolean) => {
+      const count = overlay.children.length;
+      if (!count) return;
       if (!width || !height) {
         width = container.clientWidth;
         height = container.clientHeight;
         if (!width || !height) return;
       }
       const zoom = scene.getZoom();
-      const stopSize = zoom < 13.5 ? '17px' : zoom < 15 ? '21px' : zoom < 17 ? '25px' : '27px';
-      if (stopSize !== lastStopSize) {
-        lastStopSize = stopSize;
-        overlay.style.setProperty('--stop-size', stopSize);
-      }
-      const list = itemsRef.current;
-      if (
-        !forceFull &&
-        anchor &&
-        !hasCulled &&
-        Math.abs(zoom - anchor.zoom) < 1e-6 &&
-        baseX.length === list.length
-      ) {
-        const shifted = scene.project(anchor.lngLat);
-        panDx = shifted.x - anchor.x;
-        panDy = shifted.y - anchor.y;
-        overlay.style.transform = 'translate3d(' + panDx + 'px,' + panDy + 'px,0)';
-        syncTips();
-        return;
-      }
-
-      if (panDx !== 0 || panDy !== 0) {
-        panDx = 0;
-        panDy = 0;
-        overlay.style.transform = '';
-      }
-      const center = scene.getCenter();
-      const centerLngLat: [number, number] = [center.lng, center.lat];
-      const centerPixel = scene.project(centerLngLat);
-      anchor = { zoom, lngLat: centerLngLat, x: centerPixel.x, y: centerPixel.y };
-
-      if (baseX.length !== list.length || forceFull) {
-        if (baseX.length !== list.length) {
-          baseX = new Array<number>(list.length);
-          baseY = new Array<number>(list.length);
-          culled = new Array<boolean>(list.length).fill(false);
-        }
-        rebuildIndex(list);
-      }
-      hasCulled = false;
-
-      for (let i = 0; i < list.length; i++) {
-        const item = list[i]!;
-        const node = overlay.children[i] as HTMLElement | undefined;
-        if (!node) continue;
+      const mapLookup = byIdRef.current;
+      for (let i = 0; i < count; i++) {
+        const node = overlay.children[i] as HTMLElement;
+        const id = node.dataset.marker;
+        const item = id ? mapLookup.get(id) : undefined;
+        if (!item) continue;
         const pixel = scene.project(item.lngLat);
-        baseX[i] = pixel.x;
-        baseY[i] = pixel.y;
-        const tip = hasTip(item);
-        const offscreen =
-          !forceFull &&
-          !tip &&
-          (pixel.x < -64 || pixel.x > width + 64 || pixel.y < -64 || pixel.y > height + 64);
-        if (offscreen) {
-          if (!culled[i]) {
-            culled[i] = true;
-            node.style.visibility = 'hidden';
-          }
-          hasCulled = true;
-          continue;
-        }
-        if (culled[i]) {
-          culled[i] = false;
-          node.style.visibility = '';
-        }
-        node.style.transform = 'translate3d(' + pixel.x + 'px,' + pixel.y + 'px,0)';
-        if (tip) positionTip(node, pixel.x, pixel.y, width, height);
+        const size = item.kind === 'stop' ? stopDiameter(zoom) : 30;
+        positionTip(node, pixel.x, pixel.y, width, height, size);
       }
     };
 
-    syncRef.current = sync;
-    syncTipsRef.current = syncTips;
+    const syncActive = () => {
+      const activeData = buildActiveGeoJson(
+        byIdRef.current,
+        stopIdRef.current,
+        hoverRef.current.get(),
+      );
+      setGeoJson(scene, ACTIVE_MARKERS_SOURCE, activeData);
+    };
 
-    // A native click can follow a drag when the same dot stays under the pointer.
-    let dragged = false;
-    const start = () => {
-      dragged = false;
+    syncTipsRef.current = syncTips;
+    syncActiveRef.current = syncActive;
+
+    const hitAt = (point: { x: number; y: number }): MarkerRecord | undefined => {
+      const hits = scene.queryRenderedFeatures([point.x, point.y], {
+        layers: [...MARKER_HIT_LAYERS],
+      });
+      for (const hit of hits) {
+        const props = hit.properties as Record<string, unknown> | undefined;
+        const kind = props?.kind;
+        const id = props?.id;
+        if (kind === 'van' || typeof id !== 'string') continue;
+        const record = byIdRef.current.get(id);
+        if (record) return record;
+      }
+      return undefined;
     };
-    const guard = (e: MouseEvent) => {
-      if (dragged && e.detail > 0) e.stopPropagation();
-    };
-    const blockDblClick = (e: MouseEvent) => {
-      e.stopPropagation();
-    };
+
     const cancelPending = () => {
       pendingCamera.current = undefined;
-    };
-    const onMove = () => sync(false);
-    const onSettle = () => {
-      pendingCamera.current = undefined;
-      sync(true);
     };
     const onResize = () => {
       width = container.clientWidth;
       height = container.clientHeight;
-      sync(true);
+      syncTips();
+    };
+    const clearMapHover = () => {
+      canvasContainer.style.cursor = '';
+      if (mapHovered !== undefined) {
+        const prev = mapHovered;
+        mapHovered = undefined;
+        hoverRef.current.clear(prev);
+      }
     };
 
-    overlay.addEventListener('pointerdown', start);
-    overlay.addEventListener('click', guard, true);
-    overlay.addEventListener('dblclick', blockDblClick);
+    canvasContainer.addEventListener('pointerleave', clearMapHover);
     scene.on('dragstart', () => {
-      dragged = true;
-      overlay.dataset.dragging = 'true';
-      highlightRef.current();
+      dragging = true;
+      clearMapHover();
+      hoverRef.current.set(undefined);
       cancelPending();
     });
     scene.on('dragend', () => {
-      delete overlay.dataset.dragging;
+      dragging = false;
     });
     scene.on('wheel', cancelPending);
     scene.on('touchstart', cancelPending);
-    scene.on('dblclick', cancelPending);
-    scene.on('move', onMove);
-    scene.on('moveend', onSettle);
+    scene.on('mousemove', (e) => {
+      if (dragging) return;
+      const record = hitAt(e.point);
+      const next = record?.id;
+      canvasContainer.style.cursor = next ? 'pointer' : '';
+      if (next === mapHovered) return;
+      const prev = mapHovered;
+      mapHovered = next;
+      if (next !== undefined) hoverRef.current.set(next);
+      else if (prev !== undefined) hoverRef.current.clear(prev);
+    });
+    scene.on('click', (e) => {
+      const record = hitAt(e.point);
+      if (!record) return;
+      if (record.kind === 'driver') chooseDriverRef.current(record.id);
+      else if (record.stop) chooseStopRef.current(record.stop);
+    });
+    scene.on('dblclick', (e) => {
+      cancelPending();
+      if (hitAt(e.point)) e.preventDefault();
+    });
+    scene.on('move', syncTips);
+    scene.on('moveend', () => {
+      pendingCamera.current = undefined;
+      syncTips();
+    });
     scene.on('resize', onResize);
 
+    const unsubscribeHover = hoverRef.current.subscribe(() => {
+      syncActive();
+    });
+
     const observer = new MutationObserver(() => {
+      const activeData = buildActiveGeoJson(
+        byIdRef.current,
+        stopIdRef.current,
+        hoverRef.current.get(),
+      );
       if (sourceRef.current) {
-        scene.setStyle(streetStyle(darkTheme(), sourceRef.current), { diff: true });
+        scene.setStyle(
+          streetStyle(darkTheme(), sourceRef.current, markersRef.current, activeData, fixture),
+          { diff: true },
+        );
       } else {
-        scene.setStyle(emptyStyle(darkTheme()));
+        scene.setStyle(emptyStyle(darkTheme(), markersRef.current, activeData));
       }
     });
     observer.observe(document.documentElement, {
@@ -416,12 +453,10 @@ export const RouteMap = memo(function RouteMap({
       attributeFilter: ['data-theme'],
     });
 
-    sync(true);
     return () => {
+      unsubscribeHover();
       observer.disconnect();
-      overlay.removeEventListener('pointerdown', start);
-      overlay.removeEventListener('click', guard, true);
-      overlay.removeEventListener('dblclick', blockDblClick);
+      canvasContainer.removeEventListener('pointerleave', clearMapHover);
       overlay.remove();
       scene.remove();
       map.current = null;
@@ -429,8 +464,8 @@ export const RouteMap = memo(function RouteMap({
       last.current = undefined;
       fleetCamera.current = undefined;
       pendingCamera.current = undefined;
-      syncRef.current = () => {};
       syncTipsRef.current = () => {};
+      syncActiveRef.current = () => {};
     };
   }, [fixture, overlay]);
 
@@ -446,7 +481,12 @@ export const RouteMap = memo(function RouteMap({
       .then((source) => {
         if (controller.signal.aborted) return;
         sourceRef.current = source;
-        scene.setStyle(streetStyle(darkTheme(), source));
+        const activeData = buildActiveGeoJson(
+          byIdRef.current,
+          stopIdRef.current,
+          hoverRef.current.get(),
+        );
+        scene.setStyle(streetStyle(darkTheme(), source, markersRef.current, activeData, fixture));
       })
       .catch(() => {
         if (!controller.signal.aborted) setFailed(true);
@@ -457,15 +497,16 @@ export const RouteMap = memo(function RouteMap({
     };
   }, [fixture, retry]);
 
-  // Re-sync marker positions only when the actual marker list changes, not on hover.
+  // Push GeoJSON markers to GPU only when drivers/stops change (never on hover).
   useLayoutEffect(() => {
-    syncRef.current(true);
-  }, [items]);
+    setGeoJson(map.current, MARKERS_SOURCE, markersGeoJson);
+    syncActiveRef.current();
+  }, [markersGeoJson]);
 
-  // Update tooltip edge-flip only on the 1-2 active/hovered markers.
+  // Update the 0-2 feature highlight ring when selected stop changes.
   useLayoutEffect(() => {
-    syncTipsRef.current();
-  }, [hovered, stop?.id, driver]);
+    syncActiveRef.current();
+  }, [stop?.id]);
 
   useLayoutEffect(() => {
     // Fit once per navigation, leaving the dispatcher's camera alone on refresh.
@@ -528,20 +569,13 @@ export const RouteMap = memo(function RouteMap({
   return (
     <section className="lr-map" aria-label="Route map">
       <div className="lr-map-target" ref={target} tabIndex={0} aria-label="Map" />
-      {createPortal(
-        items.map((item) => (
-          <MarkerNode
-            key={item.key}
-            item={item}
-            active={item.kind === 'stop' && stop?.id === item.id}
-            hot={hovered === item.id && (item.kind === 'stop' || !item.selected)}
-            highlight={highlight}
-            chooseDriver={chooseDriver}
-            chooseStop={chooseStop}
-          />
-        )),
-        overlay,
-      )}
+      <MapTooltips
+        hover={hover}
+        stopId={stop?.id}
+        byId={byId}
+        overlay={overlay}
+        syncRef={syncTipsRef}
+      />
       <div className="lr-map-top">
         {driver ? (
           <button type="button" className="lr-back" onClick={() => chooseDriver()}>

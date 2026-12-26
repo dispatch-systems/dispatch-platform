@@ -20,7 +20,7 @@ use dispatch_cortex::{
     routes::{self, Failure, Lists, Native, Request},
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex, OnceLock, Weak},
     time::Duration,
 };
@@ -28,6 +28,7 @@ use tokio::{sync::Mutex as AsyncMutex, time::timeout_at};
 
 pub(crate) const SWITCH: &str = "live_route_data.map";
 const DEADLINE: Duration = Duration::from_secs(12);
+const CACHED_ROUTES: usize = 32;
 const NOT_FOUND: Code = Code::new("not_found");
 
 #[derive(Default)]
@@ -46,6 +47,8 @@ struct Roster {
     started: i64,
     updated: i64,
     drivers: Vec<shape::Driver>,
+    shown_with_vans: Mutex<Option<Vec<crate::api::types::LiveDriver>>>,
+    cached: Mutex<VecDeque<Arc<LiveRouteDetail>>>,
     turn: Arc<AsyncMutex<()>>,
     selected: AsyncMutex<Selected>,
 }
@@ -53,7 +56,6 @@ struct Roster {
 #[derive(Default)]
 struct Selected {
     native: Option<Native>,
-    detail: Option<Arc<LiveRouteDetail>>,
 }
 
 pub(super) struct Publication {
@@ -80,10 +82,11 @@ impl Publication {
                 started: lists.started_at,
                 updated: lists.finished_at,
                 drivers: shape::drivers(lists),
+                shown_with_vans: Mutex::new(None),
+                cached: Mutex::new(VecDeque::new()),
                 turn: day.turn.clone(),
                 selected: AsyncMutex::new(Selected {
                     native: native.map(Native::following),
-                    detail: None,
                 }),
             },
         }
@@ -169,7 +172,7 @@ pub(crate) fn routes(db: &Store, state: &State, member: &Context) -> Result<Live
     };
     Ok(LiveRoutes {
         drivers: match &roster {
-            Some(r) => shape::shown(db, dsp, &r.drivers)?,
+            Some(r) => r.shown(db, dsp)?,
             None => Vec::new(),
         },
         updated_at: roster.map(|r| r.updated),
@@ -231,6 +234,11 @@ pub(crate) async fn detail(
     let mut roster = state
         .read(move |db| selected(db, &server, &who, &asked))
         .await?;
+    // Cached routes for the current poll answer concurrently without waiting behind
+    // another viewer's in-flight Cortex fetch.
+    if let Some(detail) = roster.cached(&id) {
+        return Ok(detail);
+    }
     let dsp = member.dsp.id.clone();
     let until = tokio::time::Instant::now() + DEADLINE;
     let _turn = timeout_at(until, roster.turn.clone().lock_owned())
@@ -290,13 +298,51 @@ impl Roster {
                 .is_some_and(|(old, new)| old.transporter == new.transporter)
     }
 
+    fn shown(&self, db: &Store, dsp: &str) -> Result<Vec<crate::api::types::LiveDriver>> {
+        if !shape::vans_available(db, dsp)? {
+            return Ok(shape::without_vans(&self.drivers));
+        }
+        if let Some(cached) = self
+            .shown_with_vans
+            .lock()
+            .expect("live shown")
+            .as_ref()
+            .cloned()
+        {
+            return Ok(cached);
+        }
+        let built = shape::shown(db, dsp, &self.drivers)?;
+        *self.shown_with_vans.lock().expect("live shown") = Some(built.clone());
+        Ok(built)
+    }
+
+    fn cached(&self, id: &str) -> Option<Arc<LiveRouteDetail>> {
+        let mut cache = self.cached.lock().expect("live route cache");
+        let index = cache.iter().position(|entry| entry.id == id)?;
+        let detail = cache.remove(index)?;
+        cache.push_back(detail.clone());
+        Some(detail)
+    }
+
+    fn remember(&self, detail: Arc<LiveRouteDetail>) {
+        let mut cache = self.cached.lock().expect("live route cache");
+        if let Some(index) = cache.iter().position(|entry| entry.id == detail.id) {
+            cache.remove(index);
+        } else if cache.len() >= CACHED_ROUTES {
+            cache.pop_front();
+        }
+        cache.push_back(detail);
+    }
+
+    fn clear_cache(&self) {
+        self.cached.lock().expect("live route cache").clear();
+    }
+
     async fn open(&self, id: &str, check: &routes::Authority) -> Result<Arc<LiveRouteDetail>> {
         let mut selected = self.selected.lock().await;
-        if let Some(detail) = &selected.detail
-            && detail.id == id
-        {
+        if let Some(detail) = self.cached(id) {
             check().await?;
-            return Ok(detail.clone());
+            return Ok(detail);
         }
         let driver = self.driver(id).ok_or_else(missing)?;
         let server = self.server.upgrade().ok_or_else(missing)?;
@@ -319,7 +365,7 @@ impl Roster {
                 Err(Failure::Stopped(error)) => {
                     if error.is(Code::CaptchaRequired) {
                         selected.native = None;
-                        selected.detail = None;
+                        self.clear_cache();
                     }
                     return Err(error);
                 }
@@ -336,7 +382,7 @@ impl Roster {
             .map_err(|_| unavailable())??;
         check().await?;
         let detail = Arc::new(detail);
-        selected.detail = Some(detail.clone());
+        self.remember(detail.clone());
         Ok(detail)
     }
 }

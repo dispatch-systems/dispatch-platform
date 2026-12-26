@@ -5,6 +5,7 @@ import { useFleet, useRoute } from '../api/client.js';
 import type { LiveRoutes, LiveStop } from '../api/index.js';
 import { demo } from './demo.js';
 import { Fleet, Legend, Summary } from './Fleet.js';
+import { HoverStore } from './hover.js';
 import { StopList } from './StopList.js';
 import { RouteMap } from './map/RouteMap.js';
 import { clockIn, matchesDriver, pace, stopState, type Pace, type StopState } from './model.js';
@@ -18,7 +19,7 @@ function Board({ data }: { data: LiveRoutes }) {
   const [stopId, setStop] = useState<string>();
   const [tab, setTab] = useState<StopState>();
   const [search, setSearch] = useState('');
-  const [hovered, highlight] = useState<string>();
+  const [hover] = useState(() => new HoverStore());
   const driver = drivers.find((d) => d.id === selection.id);
   const detail = useRoute(sample ? undefined : driver?.id, data.intervalSeconds, selection.opening);
   const simulated = useMemo(
@@ -41,12 +42,15 @@ function Board({ data }: { data: LiveRoutes }) {
   );
   const state = tab ?? (stops.some((s) => stopState(s) === 'left') ? 'left' : 'completed');
 
-  const filter = useCallback((value: StopState | undefined, text: string) => {
-    setTab(value);
-    setSearch(text);
-    setStop(undefined);
-    highlight(undefined);
-  }, []);
+  const filter = useCallback(
+    (value: StopState | undefined, text: string) => {
+      setTab(value);
+      setSearch(text);
+      setStop(undefined);
+      hover.set(undefined);
+    },
+    [hover],
+  );
   const chooseDriver = useCallback(
     (id?: string) => {
       setDriver((previous) => ({ id, opening: previous.opening + 1 }));
@@ -54,10 +58,13 @@ function Board({ data }: { data: LiveRoutes }) {
     },
     [filter],
   );
-  const chooseStop = useCallback((s?: LiveStop) => {
-    setStop(s?.id);
-    highlight(undefined);
-  }, []);
+  const chooseStop = useCallback(
+    (s?: LiveStop) => {
+      setStop(s?.id);
+      hover.set(undefined);
+    },
+    [hover],
+  );
   const fromMap = useCallback(
     (s: LiveStop) => {
       setSearch('');
@@ -80,8 +87,7 @@ function Board({ data }: { data: LiveRoutes }) {
             time={time}
             search={query}
             onSearch={setQuery}
-            hovered={hovered}
-            highlight={highlight}
+            hover={hover}
             choose={chooseDriver}
           />
         </section>
@@ -96,8 +102,7 @@ function Board({ data }: { data: LiveRoutes }) {
                 tab={stop && !search ? stopState(stop) : state}
                 filter={filter}
                 select={chooseStop}
-                hovered={hovered}
-                highlight={highlight}
+                hover={hover}
                 time={time}
               />
             ) : detail.error ? (
@@ -115,8 +120,7 @@ function Board({ data }: { data: LiveRoutes }) {
         driver={driver}
         stops={stops}
         stop={stop}
-        hovered={hovered}
-        highlight={highlight}
+        hover={hover}
         chooseDriver={chooseDriver}
         chooseStop={fromMap}
         legend={legend}

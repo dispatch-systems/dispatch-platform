@@ -5,6 +5,7 @@ import {
   type VectorSourceSpecification,
 } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import streetLines from './streets.json';
 
 setWorkerUrl(workerUrl);
 
@@ -117,4 +118,36 @@ export async function tileSource(
 export function interFontUrl() {
   const link = document.querySelector<HTMLLinkElement>('link[rel="preload"][as="font"]');
   return link?.href || new URL('/fonts/inter.woff2', location.href).href;
+}
+
+let cachedDemoRoads:
+  | {
+      type: 'FeatureCollection';
+      features: Array<{
+        type: 'Feature';
+        geometry: { type: 'LineString'; coordinates: [[number, number], [number, number]] };
+        properties: Record<string, never>;
+      }>;
+    }
+  | undefined;
+
+/** Low-zoom fallback roads for the offline demo when zoomed below its bundled z14 tiles. */
+export function demoOverviewRoads() {
+  if (!cachedDemoRoads) {
+    cachedDemoRoads = {
+      type: 'FeatureCollection',
+      features: streetLines.map(([, x, y, u, v]) => ({
+        type: 'Feature',
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [tileLon(Number(x), 14), tileLat(Number(y), 14)],
+            [tileLon(Number(u), 14), tileLat(Number(v), 14)],
+          ],
+        },
+        properties: {},
+      })),
+    };
+  }
+  return cachedDemoRoads;
 }

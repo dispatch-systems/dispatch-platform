@@ -660,3 +660,97 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_refresh() {
+    use dispatch_core::{
+        accounts::{SessionLifetime, SignIn},
+        foundation::{clock, config::Site},
+        server::http::route::Dsp,
+    };
+    let (_root, mut store, dsp, _) = read_live();
+    let owner = testing::platform_owner(&store);
+    store.set_feature(&dsp, map::SWITCH, true, &owner).unwrap();
+    let hour = clock::local(&jiff::tz::TimeZone::UTC, dispatch_core::db::now()).hour();
+    let zone = format!("Etc/GMT{:+}", i32::from(hour) - 11);
+    testing::set_dsp(&store, &dsp, "Fixture Logistics", &zone).unwrap();
+    let request = dispatch_routes::live_request(&store, &dsp).unwrap();
+    let capture = routes::fixture(&request).unwrap();
+    let mut list = capture.lists.summaries;
+    list["rmsRouteSummaries"] = capture.lists.route_summaries["rmsRouteSummaries"].clone();
+    let key = r#"{"hmacSession":{"sessionKey":"fixture","sessionId":"key"}}"#;
+    let json_response =
+        |body: &str| response(200, None, body).replace("text/html", "application/json");
+    let lists = json_response(&list.to_string());
+    let first_body = json_response(&capture.itineraries[0].detail.text().unwrap());
+    let second_body = json_response(&capture.itineraries[1].detail.text().unwrap());
+    // Stand-in serves: key, 2 list calls, first route, second route, then first route again only after refresh.
+    let (session, server) = stand_in(vec![
+        response(200, None, key),
+        lists.clone(),
+        lists,
+        first_body.clone(),
+        second_body,
+        first_body,
+    ])
+    .await;
+    store.config.fixture_url = Some(session.origin.clone());
+    let state = State::new(store.config.clone()).unwrap();
+    let raw = state
+        .login(
+            SignIn {
+                email: "owner@example.test".into(),
+                password: "test-password-long".into(),
+                ..Default::default()
+            },
+            SessionLifetime::Standard,
+            Site::Admin,
+        )
+        .await
+        .unwrap()
+        .session;
+    let access = Dsp("live_route_data.view");
+    let auth = store.authenticate(&raw, &Site::Admin).unwrap();
+    let member = store.context(&auth, &dsp, access.0).unwrap();
+    let reading = testing::reading(&state, &store, &dsp, &crate::FEATURE).unwrap();
+    let revision = store
+        .readable_revision(&dsp, cortex::PROVIDER)
+        .unwrap()
+        .unwrap();
+    let mut held = Held {
+        native: Some(Handed {
+            native: Native::new(&session).unwrap(),
+            scope: capture.lists.scope,
+            revision,
+        }),
+        ..Held::default()
+    };
+    let read = READER.read(&reading, &mut held).await.unwrap();
+    let mut next_lists = read.lists.clone();
+    next_lists.finished_at += 1;
+    let refreshed = map::Publication::prepare(
+        &reading,
+        &held.map,
+        &next_lists,
+        revision,
+        request,
+        held.native.as_ref().map(|h| &h.native),
+    );
+    READER.kept(&reading, read).await.unwrap();
+    let routes = map::routes(&store, &state, &member).unwrap();
+    assert_eq!(routes.drivers.len(), 2);
+    let first_id = routes.drivers[0].id.clone();
+    let second_id = routes.drivers[1].id.clone();
+    let open = |id: &str| map::detail(&state, access, member.clone(), id.to_owned());
+    let a1 = open(&first_id).await.unwrap();
+    let b1 = open(&second_id).await.unwrap();
+    // Switching back to the first driver hits the per-roster cache without another Cortex read.
+    let a2 = open(&first_id).await.unwrap();
+    assert!(Arc::ptr_eq(&a1, &a2));
+    assert_ne!(a1.id, b1.id);
+    // A new poll clears cached routes so the next open reads fresh stops.
+    refreshed.publish(&dsp);
+    let a3 = open(&first_id).await.unwrap();
+    assert!(!Arc::ptr_eq(&a1, &a3));
+    server.await.unwrap();
+}

@@ -1,12 +1,47 @@
 import type {
+  DataDrivenPropertyValueSpecification,
+  ExpressionSpecification,
   FilterSpecification,
   LayerSpecification,
   StyleSpecification,
   VectorSourceSpecification,
 } from 'maplibre-gl';
-import { interFontUrl } from './tiles.js';
+import { demoOverviewRoads, interFontUrl } from './tiles.js';
 
 const SOURCE = 'streets';
+export const MARKERS_SOURCE = 'markers';
+export const ACTIVE_MARKERS_SOURCE = 'markers-active';
+
+export const MARKER_HIT_LAYERS = [
+  'markers-active-circle',
+  'markers-b3-circle',
+  'markers-b2-circle',
+  'markers-b1-circle',
+] as const;
+
+export type MarkerFeature = {
+  type: 'Feature';
+  geometry: { type: 'Point'; coordinates: [number, number] };
+  properties: {
+    id: string;
+    kind: 'driver' | 'van' | 'stop';
+    label: string;
+    color: string;
+    textColor: string;
+    priority: number;
+  };
+};
+
+export type MarkerCollection = {
+  type: 'FeatureCollection';
+  features: MarkerFeature[];
+};
+
+export const EMPTY_GEOJSON: MarkerCollection = {
+  type: 'FeatureCollection',
+  features: [],
+};
+
 const PARK_CLASSES = [
   'grass',
   'park',
@@ -23,21 +58,176 @@ const MINOR_ROADS = ['minor', 'residential', 'unclassified'];
 const parkFilter: FilterSpecification = ['in', ['get', 'class'], ['literal', PARK_CLASSES]];
 const nonParkFilter: FilterSpecification = ['!', parkFilter];
 
-export function emptyStyle(dark: boolean): StyleSpecification {
+const dotRadius: ExpressionSpecification = [
+  'interpolate',
+  ['linear'],
+  ['zoom'],
+  12.5,
+  ['case', ['==', ['get', 'kind'], 'stop'], 8.5, 15],
+  14.5,
+  ['case', ['==', ['get', 'kind'], 'stop'], 10.5, 15],
+  16.5,
+  ['case', ['==', ['get', 'kind'], 'stop'], 12.5, 15],
+  18,
+  ['case', ['==', ['get', 'kind'], 'stop'], 13.5, 15],
+];
+
+const ringRadius: ExpressionSpecification = [
+  'interpolate',
+  ['linear'],
+  ['zoom'],
+  12.5,
+  ['case', ['==', ['get', 'kind'], 'stop'], 10.5, 17],
+  14.5,
+  ['case', ['==', ['get', 'kind'], 'stop'], 12.5, 17],
+  16.5,
+  ['case', ['==', ['get', 'kind'], 'stop'], 14.5, 17],
+  18,
+  ['case', ['==', ['get', 'kind'], 'stop'], 15.5, 17],
+];
+
+const labelSize: DataDrivenPropertyValueSpecification<number> = [
+  'interpolate',
+  ['linear'],
+  ['zoom'],
+  12.5,
+  ['case', ['==', ['get', 'kind'], 'stop'], 9, 13],
+  14.5,
+  ['case', ['==', ['get', 'kind'], 'stop'], 10, 13],
+  16.5,
+  ['case', ['==', ['get', 'kind'], 'stop'], 11, 13],
+  18,
+  ['case', ['==', ['get', 'kind'], 'stop'], 12, 13],
+];
+
+function markerBand(
+  prefix: string,
+  source: string,
+  dark: boolean,
+  filter?: FilterSpecification,
+  highlighted = false,
+): LayerSpecification[] {
+  const card = dark ? '#171c26' : '#ffffff';
+  const foreground = dark ? '#edf1f7' : '#171b25';
+  const base = filter ? { filter } : {};
+  const layers: LayerSpecification[] = [
+    {
+      id: `${prefix}-shadow`,
+      type: 'circle',
+      source,
+      ...base,
+      paint: {
+        'circle-radius': dotRadius,
+        'circle-color': '#10182745',
+        'circle-blur': 0.45,
+        'circle-translate': [0, 1.5],
+        'circle-pitch-alignment': 'viewport',
+      },
+    },
+  ];
+  if (highlighted) {
+    layers.push({
+      id: `${prefix}-ring`,
+      type: 'circle',
+      source,
+      ...base,
+      paint: {
+        'circle-radius': ringRadius,
+        'circle-color': 'rgba(0, 0, 0, 0)',
+        'circle-stroke-color': foreground,
+        'circle-stroke-width': 2.2,
+        'circle-pitch-alignment': 'viewport',
+      },
+    });
+  } else if (prefix === 'markers-b3') {
+    layers.push({
+      id: `${prefix}-van-ring`,
+      type: 'circle',
+      source,
+      filter: ['==', ['get', 'kind'], 'van'],
+      paint: {
+        'circle-radius': 17,
+        'circle-color': 'rgba(0, 0, 0, 0)',
+        'circle-stroke-color': foreground,
+        'circle-stroke-width': 2.2,
+        'circle-pitch-alignment': 'viewport',
+      },
+    });
+  }
+  layers.push(
+    {
+      id: `${prefix}-circle`,
+      type: 'circle',
+      source,
+      ...base,
+      paint: {
+        'circle-radius': dotRadius,
+        'circle-color': ['get', 'color'],
+        'circle-stroke-color': card,
+        'circle-stroke-width': highlighted ? 2 : 1.7,
+        'circle-pitch-alignment': 'viewport',
+      },
+    },
+    {
+      id: `${prefix}-label`,
+      type: 'symbol',
+      source,
+      ...base,
+      layout: {
+        'text-field': ['get', 'label'],
+        'text-font': ['Inter'],
+        'text-size': labelSize,
+        'text-allow-overlap': highlighted,
+        'text-ignore-placement': highlighted,
+        'text-padding': 0,
+      },
+      paint: {
+        'text-color': ['get', 'textColor'],
+      },
+    },
+  );
+  return layers;
+}
+
+function markerLayers(dark: boolean): LayerSpecification[] {
+  return [
+    ...markerBand('markers-b1', MARKERS_SOURCE, dark, ['<=', ['get', 'priority'], 2]),
+    ...markerBand('markers-b2', MARKERS_SOURCE, dark, ['==', ['get', 'priority'], 3]),
+    ...markerBand('markers-b3', MARKERS_SOURCE, dark, ['>=', ['get', 'priority'], 4]),
+    ...markerBand('markers-active', ACTIVE_MARKERS_SOURCE, dark, undefined, true),
+  ];
+}
+
+export function emptyStyle(
+  dark: boolean,
+  markers: MarkerCollection = EMPTY_GEOJSON,
+  active: MarkerCollection = EMPTY_GEOJSON,
+): StyleSpecification {
   return {
     version: 8,
-    sources: {},
+    'font-faces': { Inter: interFontUrl() },
+    sources: {
+      [MARKERS_SOURCE]: { type: 'geojson', data: markers },
+      [ACTIVE_MARKERS_SOURCE]: { type: 'geojson', data: active },
+    },
     layers: [
       {
         id: 'background',
         type: 'background',
         paint: { 'background-color': dark ? '#1e2b3c' : '#eef2f6' },
       },
+      ...markerLayers(dark),
     ],
   };
 }
 
-export function streetStyle(dark: boolean, source: VectorSourceSpecification): StyleSpecification {
+export function streetStyle(
+  dark: boolean,
+  source: VectorSourceSpecification,
+  markers: MarkerCollection = EMPTY_GEOJSON,
+  active: MarkerCollection = EMPTY_GEOJSON,
+  fixture = false,
+): StyleSpecification {
   const bg = dark ? '#1e2b3c' : '#eef2f6';
   const land = dark ? '#1b2535' : '#eceff3';
   const park = dark ? '#17392f' : '#d8eadc';
@@ -51,6 +241,26 @@ export function streetStyle(dark: boolean, source: VectorSourceSpecification): S
 
   const layers: LayerSpecification[] = [
     { id: 'background', type: 'background', paint: { 'background-color': bg } },
+    ...(fixture
+      ? ([
+          {
+            id: 'demo-roads-casing',
+            type: 'line',
+            source: 'demo-roads',
+            maxzoom: 13,
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: { 'line-color': outline, 'line-width': 3.2 },
+          },
+          {
+            id: 'demo-roads',
+            type: 'line',
+            source: 'demo-roads',
+            maxzoom: 13,
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: { 'line-color': roadColor, 'line-width': 1.8 },
+          },
+        ] satisfies LayerSpecification[])
+      : []),
     {
       id: 'landcover-land',
       type: 'fill',
@@ -370,12 +580,18 @@ export function streetStyle(dark: boolean, source: VectorSourceSpecification): S
         'text-halo-width': 1.5,
       },
     },
+    ...markerLayers(dark),
   ];
 
   return {
     version: 8,
     'font-faces': { Inter: interFontUrl() },
-    sources: { [SOURCE]: source },
+    sources: {
+      [SOURCE]: source,
+      ...(fixture ? { 'demo-roads': { type: 'geojson' as const, data: demoOverviewRoads() } } : {}),
+      [MARKERS_SOURCE]: { type: 'geojson', data: markers },
+      [ACTIVE_MARKERS_SOURCE]: { type: 'geojson', data: active },
+    },
     layers,
   };
 }

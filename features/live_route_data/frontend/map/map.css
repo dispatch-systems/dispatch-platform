@@ -41,73 +41,22 @@
   inset: 0;
   pointer-events: none;
   overflow: visible;
-  will-change: transform;
 }
-.lr-marker {
+.lr-tip-anchor {
   position: absolute;
   left: 0;
   top: 0;
+  width: var(--pin-size, 30px);
+  height: var(--pin-size, 30px);
+  margin: calc(var(--pin-size, 30px) / -2) 0 0 calc(var(--pin-size, 30px) / -2);
   pointer-events: none;
   contain: layout style;
-}
-.lr-marker button,
-.lr-van {
-  position: absolute;
-  top: 0;
-  left: 0;
-  transform: translate(-50%, -50%);
-  border-radius: 50%;
-  pointer-events: auto;
-}
-.lr-overlay[data-dragging='true'] button {
-  pointer-events: none;
-}
-.lr-van {
-  pointer-events: none;
-}
-.lr-board .lr-marker button:enabled:hover {
-  background: transparent;
-}
-.lr-dot {
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--lr-color);
-  color: var(--lr-text, white);
-  box-shadow:
-    0 0 0 1.6px var(--card),
-    0 2px 5px #10182745;
-  font-weight: 650;
-  letter-spacing: -0.4px;
-  transition:
-    background 0.26s,
-    box-shadow 0.18s;
-  animation: lr-appear 0.24s var(--lr-ease);
-}
-.lr-initials {
-  width: 30px;
-  height: 30px;
-  font-size: 13px;
-}
-.lr-number {
-  width: var(--stop-size);
-  height: var(--stop-size);
-  font-size: clamp(9px, calc(var(--stop-size) * 0.43), 12px);
-}
-.lr-marker :is(button:focus-visible, button:hover, button[aria-pressed='true'], .lr-van) .lr-dot {
-  box-shadow:
-    0 0 0 2px var(--card),
-    0 0 0 4px var(--foreground),
-    0 3px 12px #10182744;
-}
-.lr-van .lr-dot {
-  animation: none;
 }
 .lr-tip {
   position: absolute;
   bottom: calc(100% + 10px);
   left: 50%;
-  transform: translateX(calc(-50% + var(--tip-offset)));
+  transform: translateX(calc(-50% + var(--tip-offset, 0px)));
   width: max-content;
   display: flex;
   align-items: center;
@@ -136,17 +85,17 @@
   padding-left: 7px;
   box-sizing: content-box;
 }
-.lr-marker[data-below='true'] .lr-tip {
+.lr-tip-anchor[data-below='true'] .lr-tip {
   top: calc(100% + 10px);
   bottom: auto;
 }
-.lr-marker:is([data-side='left'], [data-side='right']) .lr-tip {
+.lr-tip-anchor:is([data-side='left'], [data-side='right']) .lr-tip {
   top: 50%;
   bottom: auto;
   transform: translateY(-50%);
   left: calc(100% + 10px);
 }
-.lr-marker[data-side='left'] .lr-tip {
+.lr-tip-anchor[data-side='left'] .lr-tip {
   left: auto;
   right: calc(100% + 10px);
 }

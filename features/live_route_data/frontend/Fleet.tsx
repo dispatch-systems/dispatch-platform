@@ -1,7 +1,8 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { ChevronDown, MapPinOff, Package, Smartphone, Truck } from 'lucide-react';
 import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type { LiveDriver } from '../api/index.js';
+import type { HoverStore } from './hover.js';
 import { initials, pace, paceLabel, paces, valid, type Clock, type Pace } from './model.js';
 
 function Progress({ driver: d }: { driver: LiveDriver }) {
@@ -78,30 +79,31 @@ type FleetProps = {
   time: Clock;
   search: string;
   onSearch: (value: string) => void;
-  hovered?: string;
-  highlight: (id?: string) => void;
+  hover: HoverStore;
   choose: (id: string) => void;
 };
 
 const DriverRow = memo(function DriverRow({
   driver: d,
-  hot,
+  hover,
   time,
-  highlight,
   choose,
 }: {
   driver: LiveDriver;
-  hot: boolean;
+  hover: HoverStore;
   time: Clock;
-  highlight: (id?: string) => void;
   choose: (id: string) => void;
 }) {
+  const hot = useSyncExternalStore(
+    useCallback((cb) => hover.subscribeKey(d.id, cb), [hover, d.id]),
+    () => hover.get() === d.id,
+  );
   return (
     <button
       className="lr-driver lr-line"
       data-highlight={hot}
-      onPointerEnter={() => highlight(d.id)}
-      onPointerLeave={() => highlight()}
+      onPointerEnter={() => hover.set(d.id)}
+      onPointerLeave={() => hover.clear(d.id)}
       onClick={() => choose(d.id)}
     >
       <Face driver={d} />
@@ -130,8 +132,7 @@ export const Fleet = memo(function Fleet({
   time,
   search,
   onSearch,
-  hovered,
-  highlight,
+  hover,
   choose,
 }: FleetProps) {
   const [closed, setClosed] = useState<Partial<Record<Pace, boolean>>>({});
@@ -174,14 +175,7 @@ export const Fleet = memo(function Fleet({
               <div className="lr-disclosure" inert={!open} aria-hidden={!open}>
                 <div>
                   {rows.map((d) => (
-                    <DriverRow
-                      key={d.id}
-                      driver={d}
-                      hot={hovered === d.id}
-                      time={time}
-                      highlight={highlight}
-                      choose={choose}
-                    />
+                    <DriverRow key={d.id} driver={d} hover={hover} time={time} choose={choose} />
                   ))}
                 </div>
               </div>
