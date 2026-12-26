@@ -453,25 +453,32 @@ impl GroupStore for Store {
              WHERE (at,place,id)<(?2,?3,?4) ORDER BY at DESC,place DESC,id DESC LIMIT ?5",
             params![group, at, place, id, most as i64],
         )?;
-        let of = |kind: &str| -> Result<String> {
-            Ok(serde_json::to_string(
-                &rows
-                    .iter()
-                    .filter(|(each, _)| each == kind)
-                    .map(|(_, id)| id)
-                    .collect::<Vec<_>>(),
-            )?)
+        let ids = |kind: &str| {
+            rows.iter()
+                .filter(|(each, _)| each == kind)
+                .map(|(_, id)| id)
+                .collect::<Vec<_>>()
         };
-        let sent = db.query_as(
-            "SELECT * FROM communications_group_messages \
-             WHERE id IN (SELECT value FROM json_each(?)) ORDER BY at,id",
-            [of("sent")?],
-        )?;
-        let answers = db.query_as(
-            "SELECT * FROM communications_messages \
-             WHERE id IN (SELECT value FROM json_each(?)) ORDER BY at,ts,id",
-            [of("answer")?],
-        )?;
+        let sent_ids = ids("sent");
+        let sent = if sent_ids.is_empty() {
+            Vec::new()
+        } else {
+            db.query_as(
+                "SELECT * FROM communications_group_messages \
+                 WHERE id IN (SELECT value FROM json_each(?)) ORDER BY at,id",
+                [serde_json::to_string(&sent_ids)?],
+            )?
+        };
+        let answer_ids = ids("answer");
+        let answers = if answer_ids.is_empty() {
+            Vec::new()
+        } else {
+            db.query_as(
+                "SELECT * FROM communications_messages \
+                 WHERE id IN (SELECT value FROM json_each(?)) ORDER BY at,ts,id",
+                [serde_json::to_string(&answer_ids)?],
+            )?
+        };
         Ok((sent, answers))
     }
     fn communications_group_progress(
