@@ -99,19 +99,28 @@ pub(crate) fn suggest(sides: &[Side<'_>], apart: &BTreeSet<ApartKey<'_>>) -> Vec
             *carried.entry(*contact).or_default() += 1;
         }
     }
-    let names: Vec<Vec<Name>> = sides
-        .iter()
-        .map(|side| side.names.iter().map(|n| Name::new(n)).collect())
-        .collect();
     // Index the old roster numbers once. Never compare all former employees pairwise.
     let mut previous = BTreeMap::new();
-    for (i, side) in sides.iter().enumerate().filter(|(_, side)| !side.asked) {
-        for phone in &side.roster_phones {
-            if carried.get(&(Contact::Phone, phone.1)) == Some(&2) {
-                previous.insert(phone, i);
+    let names: Vec<Vec<Name>> = sides
+        .iter()
+        .enumerate()
+        .map(|(i, side)| {
+            if !side.asked {
+                let mut indexed = false;
+                for phone in &side.roster_phones {
+                    if carried.get(&(Contact::Phone, phone.1)) == Some(&2) {
+                        previous.insert(phone, i);
+                        indexed = true;
+                    }
+                }
+                // Keep the side's slot, but only indexed former employees can be compared.
+                if !indexed {
+                    return vec![];
+                }
             }
-        }
-    }
+            side.names.iter().map(|n| Name::new(n)).collect()
+        })
+        .collect();
     let mut out = vec![];
     for (i, a) in sides.iter().enumerate().filter(|(_, side)| side.asked) {
         let former: BTreeSet<_> = a
