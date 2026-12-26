@@ -108,15 +108,22 @@ impl DriverRoutes for Exposed {
         from: &str,
         to: &str,
     ) -> Result<Driven> {
-        validate::days(from, to, MOST_DAYS)?;
-        validate::ids(ids, MOST_IDS)?;
-        let station = db.profile(dsp)?.station_code;
-        driven(&*db.routes_db(dsp)?, &station, Some(ids), from, to, false)
+        historical(db, dsp, ids, from, to, Read::Full)
+    }
+    fn itineraries(
+        &self,
+        db: &Store,
+        dsp: &str,
+        ids: &[String],
+        from: &str,
+        to: &str,
+    ) -> Result<Vec<RouteDay>> {
+        Ok(historical(db, dsp, ids, from, to, Read::Itineraries)?.routes)
     }
     fn day(&self, db: &Store, dsp: &str, day: &str) -> Result<Driven> {
         validate::days(day, day, 1)?;
         let station = db.profile(dsp)?.station_code;
-        driven(&*db.routes_db(dsp)?, &station, None, day, day, false)
+        driven(&*db.routes_db(dsp)?, &station, None, day, day, Read::Full)
     }
     fn day_phones(&self, db: &Store, dsp: &str, day: &str) -> Result<DayPhones> {
         validate::days(day, day, 1)?;
@@ -173,41 +180,73 @@ impl Live {
                 routes: Vec::new(),
             });
         };
-        driven(&*db.routes_live_db(dsp)?, &station, ids, &day, &day, true)
+        driven(
+            &*db.routes_live_db(dsp)?,
+            &station,
+            ids,
+            &day,
+            &day,
+            Read::Live,
+        )
     }
+}
+
+#[derive(PartialEq)]
+pub(super) enum Read {
+    Full,
+    Itineraries,
+    Live,
+}
+
+fn historical(
+    db: &Store,
+    dsp: &str,
+    ids: &[String],
+    from: &str,
+    to: &str,
+    read: Read,
+) -> Result<Driven> {
+    validate::days(from, to, MOST_DAYS)?;
+    validate::ids(ids, MOST_IDS)?;
+    let station = db.profile(dsp)?.station_code;
+    driven(&*db.routes_db(dsp)?, &station, Some(ids), from, to, read)
 }
 
 /// What the drivers holding `ids`, or every driver, drove from `from` to `to` at `station` as
 /// `routes` holds it, and which of those days were collected. Live, with the routes they're
 /// assigned to and haven't started, and without the packages not delivered, which its lists only
-/// count.
+/// count. For itineraries alone, omit both collection coverage and package details.
 pub(super) fn driven(
     routes: &Db,
     station: &str,
     ids: Option<&[String]>,
     from: &str,
     to: &str,
-    live: bool,
+    read: Read,
 ) -> Result<Driven> {
     let by = usize::from(ids.is_some());
     let ids = ids.map(serde_json::to_string).transpose()?;
     // One read, so a recollection can't land between the itineraries and their packages.
     routes.transaction(|| {
-        let days = routes
-            .all(DAYS, params![station, from, to])?
-            .iter()
-            .map(|row| CollectedDay {
-                day: s(row, "day").into(),
-                complete: row["complete"] == 1,
-            })
-            .collect();
+        let days = if read == Read::Itineraries {
+            Vec::new()
+        } else {
+            routes
+                .all(DAYS, params![station, from, to])?
+                .iter()
+                .map(|row| CollectedDay {
+                    day: s(row, "day").into(),
+                    complete: row["complete"] == 1,
+                })
+                .collect()
+        };
         let rows = routes.all(ROUTES[by], params![station, from, to, ids])?;
         let mut driven: Vec<RouteDay> = rows.iter().map(route_day).collect();
-        if live {
+        if read == Read::Live {
             let planned = routes.all(ASSIGNED[by], params![station, from, to, ids])?;
             driven.extend(planned.iter().map(planned_day));
             driven.sort_by(|a, b| (&a.day, &a.route_code).cmp(&(&b.day, &b.route_code)));
-        } else if !rows.is_empty() {
+        } else if read == Read::Full && !rows.is_empty() {
             let found: HashMap<_, usize> = rows.iter().map(itinerary).zip(0..).collect();
             for row in routes.all(UNDELIVERED[by], params![station, from, to, ids])? {
                 if let Some(&at) = found.get(&itinerary(&row)) {

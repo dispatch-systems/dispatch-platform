@@ -9,7 +9,7 @@ use people_impact::people_impact;
 
 use super::{
     ADAPTER_VERSION, COLLECTION, DOMAIN, RoutesStore,
-    exposed::driven,
+    exposed::{Read, driven},
     publishing::{DriverWrite, Writes, planned_routes, route_id, write_itinerary, write_routes},
     scope::{day_allowed, day_request, routes_today},
     shaping::{ItineraryRows, Shaper, list_text, text},
@@ -188,7 +188,7 @@ fn scope_of(held: &Value) -> [&str; 4] {
 /// route data holds it: each driver's latest work phone, and every driver on a route.
 fn told(db: &Db, scope: &Scope) -> Result<(DayPhones, BTreeSet<String>)> {
     let (station, day) = (&scope.station, &scope.date);
-    let routes = driven(db, station, None, day, day, true)?.routes;
+    let routes = driven(db, station, None, day, day, Read::Live)?.routes;
     let drivers = routes.into_iter().map(|route| route.driver_id);
     Ok((of_day(db, station, day)?, drivers.collect()))
 }

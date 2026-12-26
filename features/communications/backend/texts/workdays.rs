@@ -35,10 +35,9 @@ pub fn of(db: &Store, dsp: &str, source: &str, id: &str, texts: &[Text]) -> Resu
             if from == to && live.as_ref().is_some_and(|live| live.day == first) {
                 continue;
             }
-            let kept = reader.routes(db, dsp, &ids, &first, &to.to_string())?;
+            let kept = reader.itineraries(db, dsp, &ids, &first, &to.to_string())?;
             driven.extend(
-                kept.routes
-                    .into_iter()
+                kept.into_iter()
                     .filter(|route| live.as_ref().is_none_or(|live| route.day != live.day)),
             );
         }
