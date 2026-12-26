@@ -208,7 +208,7 @@ pub fn save_contact(
 
 /// Everyone Driver Match knows who hasn't left, by name, whom a number can be added to.
 pub fn addable(db: &Store, state: &State, dsp: &str) -> Result<TextPeople> {
-    let people = People::read(db, state, dsp)?;
+    let people = Correspondents::read(db, state, dsp)?;
     Ok(TextPeople {
         people: people
             .everyone()
