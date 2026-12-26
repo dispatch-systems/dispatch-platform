@@ -1,14 +1,54 @@
-//! What the sidebar reads of the conversations waiting: the latest message from whom each is
-//! with, which a message the DSP sends a group leaves as it was.
+//! What the page reads as its conversations change, and the latest message the sidebar
+//! shows for each one waiting.
 use super::*;
 use crate::backend::{
     groups::send,
     slack::{delivery, reply},
     support::{self, USE},
+    texts::storage::ContactStore,
 };
 use std::sync::Arc;
 
 const TEAM: &str = "T0FIXTURE2";
+
+#[tokio::test]
+async fn a_slack_update_counts_a_waiting_text_even_when_its_contact_cannot_be_read() {
+    support::install();
+    let (_root, db, dsp) = dispatch_core::testing::bootstrapped();
+    let phone = support::pair_own(&db, &dsp, "+12065550100");
+    let state = State::new(db.config.clone()).unwrap();
+    let number = "+14255550199";
+    support::texted(&state, &dsp, number, "At the gate", 1_700_000_000_000).await;
+    let before = db.communications_revision(&dsp, None).unwrap();
+    db.save_communications_contact(&dsp, number, "Yard", "me")
+        .unwrap();
+    let saved = db.communications_revision(&dsp, None).unwrap();
+    let dm = support::written("1700000001.000000", 1_700_000_001_000, "Running late");
+    let kept = db.keep_communications_message(&dsp, &dm).unwrap().unwrap();
+
+    // A page behind on both changes needs the name it missed.
+    let (both, _) = updates(&db, &state, &dsp, None, before, "me").unwrap();
+    assert_eq!(both.conversations.len(), 2);
+    assert!(
+        both.conversations
+            .iter()
+            .any(|each| each.with.name == "Yard")
+    );
+
+    // A page that already saw the contact still gets the DM and the line's phone.
+    db.dsp(&dsp)
+        .unwrap()
+        .exec(
+            "UPDATE communications_contacts SET name=x'FF' WHERE number=?",
+            [number],
+        )
+        .unwrap();
+    let (slack, _) = updates(&db, &state, &dsp, None, saved, "me").unwrap();
+    assert_eq!(slack.waiting, 2);
+    assert_eq!(slack.conversations.len(), 1);
+    assert_eq!(slack.conversations[0].id, kept.conversation);
+    assert_eq!(slack.phones[0].id, phone);
+}
 
 /// Each waiting conversation's latest message from whom it's with, by who wrote it and its text.
 async fn latest(state: &Arc<State>, dsp: &str) -> Vec<(String, String)> {
