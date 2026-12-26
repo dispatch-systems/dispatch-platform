@@ -72,45 +72,57 @@ pub fn conversations(
     Ok(kept
         .into_iter()
         .map(|conversation| {
-            let last = latest.remove(&conversation.id);
-            let number = conversation
-                .number
-                .clone()
-                .or_else(|| last.as_ref().map(|text| text.number.clone()));
-            let number_or_none = number.as_deref().unwrap_or_default();
-            let with = match (&conversation.driver, conversation.kind) {
-                (Some((source, id)), _) => people.driver(source, id, id),
-                (None, ConversationKind::Work) => {
-                    people.work_phone(number_or_none, numbers.contact(number_or_none))
-                }
-                (None, _) => people.texting(number_or_none, numbers.contact(number_or_none)),
-            };
-            // A number's own conversation, or a work phone's nobody had, is saved as a contact as its
-            // number is; a number's alone is blocked.
-            let own = number
-                .as_deref()
-                .filter(|_| contactable(conversation.kind, conversation.driver.is_some()));
-            let blocked = conversation.kind == ConversationKind::Number
-                && own.is_some_and(|number| numbers.blocked(number));
-            Conversation {
-                id: conversation.id,
-                kind: conversation.kind,
-                driver_id: conversation.driver.map(|(_, id)| id),
-                team_id: None,
-                contact: own.is_some_and(|number| numbers.contact(number).is_some()),
-                added: own.is_some_and(|number| people.everyone().added(number).is_some()),
-                blocked,
-                number,
-                with,
-                state: conversation.state,
-                waiting_since: conversation.waiting_since,
-                last_at: conversation.last_at,
-                last: last.map(|text| messages(people, numbers, vec![text]).remove(0)),
-                matched: Vec::new(),
-                group_id: None,
-            }
+            let last = latest
+                .remove(&conversation.id)
+                .map(|text| messages(people, numbers, vec![text]).remove(0));
+            header(people, numbers, conversation, last)
         })
         .collect())
+}
+
+/// The conversation as of the live day, with its latest message. A driver has no stored
+/// number, so show the work phone they last texted with.
+fn header(
+    people: &People,
+    numbers: &Numbers,
+    conversation: TextConversation,
+    last: Option<Message>,
+) -> Conversation {
+    let number = conversation
+        .number
+        .or_else(|| last.as_ref().and_then(|message| message.number.clone()));
+    let number_or_none = number.as_deref().unwrap_or_default();
+    let with = match (&conversation.driver, conversation.kind) {
+        (Some((source, id)), _) => people.driver(source, id, id),
+        (None, ConversationKind::Work) => {
+            people.work_phone(number_or_none, numbers.contact(number_or_none))
+        }
+        (None, _) => people.texting(number_or_none, numbers.contact(number_or_none)),
+    };
+    // A number's own conversation, or a work phone's nobody had, is saved as a contact as its
+    // number is; a number's alone is blocked.
+    let own = number
+        .as_deref()
+        .filter(|_| contactable(conversation.kind, conversation.driver.is_some()));
+    let blocked = conversation.kind == ConversationKind::Number
+        && own.is_some_and(|number| numbers.blocked(number));
+    Conversation {
+        id: conversation.id,
+        kind: conversation.kind,
+        driver_id: conversation.driver.map(|(_, id)| id),
+        team_id: None,
+        contact: own.is_some_and(|number| numbers.contact(number).is_some()),
+        added: own.is_some_and(|number| people.everyone().added(number).is_some()),
+        blocked,
+        number,
+        with,
+        state: conversation.state,
+        waiting_since: conversation.waiting_since,
+        last_at: conversation.last_at,
+        last,
+        matched: Vec::new(),
+        group_id: None,
+    }
 }
 
 /// `kept` as the page reads them: the DSP's under who sent each, by their account, an automation's
@@ -357,7 +369,18 @@ pub fn opened(
     }
     let people = People::read(db, state, dsp)?;
     let numbers = Numbers::read(db, dsp, line)?;
-    assembled(db, &people, &numbers, dsp, kept, read, more)
+    assembled(
+        db,
+        &people,
+        &numbers,
+        dsp,
+        kept,
+        Selection {
+            texts: read,
+            more,
+            includes_latest: false,
+        },
+    )
 }
 /// The window of the conversation `id` of the line `line` around `anchor`, a text's place and how
 /// many come before it, else its latest, with its latest texts apart from it and, a driver's, their
@@ -396,8 +419,11 @@ pub(crate) fn window(
         numbers,
         dsp,
         kept,
-        rows.messages,
-        rows.has_before,
+        Selection {
+            texts: rows.messages,
+            more: rows.has_before,
+            includes_latest: !rows.has_after,
+        },
     )?;
     let latest = match separate {
         Some(texts) => messages(people, numbers, texts),
@@ -412,7 +438,14 @@ pub(crate) fn window(
     })
 }
 
-/// The conversation `kept` with `read`, the texts selected of it, a page's or a window's, and what
+struct Selection {
+    texts: Vec<Text>,
+    more: bool,
+    /// Only a window reaching the end also establishes the latest text or its absence.
+    includes_latest: bool,
+}
+
+/// The conversation `kept` with the texts selected of it, a page's or a window's, and what
 /// `opened` says of whom it's with: its workdays are those of the texts selected, not of its
 /// latest. Another line's says nothing of their route or their conversations elsewhere, which are
 /// Dispatch Phone's.
@@ -422,8 +455,7 @@ fn assembled(
     numbers: &Numbers,
     dsp: &str,
     kept: TextConversation,
-    read: Vec<Text>,
-    more: bool,
+    selection: Selection,
 ) -> Result<ConversationMessages> {
     let person = whose(people, &kept).filter(|_| kept.line.is_none());
     let (today, working, workdays) = match &kept.driver {
@@ -454,7 +486,7 @@ fn assembled(
             (
                 today,
                 working,
-                workdays::of(db, dsp, source, driver, &read)?,
+                workdays::of(db, dsp, source, driver, &selection.texts)?,
             )
         }
         // Someone texting from their own number: the route they drive today, for its van.
@@ -470,10 +502,19 @@ fn assembled(
         Some(person) => elsewhere::of(db, dsp, person)?,
         None => Vec::new(),
     };
+    let (conversation, messages) = if selection.includes_latest {
+        let kept = live_day::slated(db, dsp, vec![kept])?.remove(0);
+        let messages = messages(people, numbers, selection.texts);
+        let conversation = header(people, numbers, kept, messages.last().cloned());
+        (conversation, messages)
+    } else {
+        let conversation = conversations(db, people, numbers, dsp, vec![kept])?.remove(0);
+        (conversation, messages(people, numbers, selection.texts))
+    };
     Ok(ConversationMessages {
-        conversation: conversations(db, people, numbers, dsp, vec![kept])?.remove(0),
-        messages: messages(people, numbers, read),
-        more,
+        conversation,
+        messages,
+        more: selection.more,
         today,
         working,
         elsewhere,

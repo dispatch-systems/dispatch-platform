@@ -192,6 +192,11 @@ async fn bursts_and_old_retries_edits_files_and_refiling_rebase_complete_windows
     let old_before = old_text.range.before.clone().unwrap();
     let old_after = old_text.range.after.clone().unwrap();
     assert_eq!(bodies(&old_text), (50..200).collect::<Vec<_>>());
+    // The header follows the whole conversation even when the selected window ends earlier.
+    assert_eq!(
+        old_text.conversation.last.as_ref().unwrap().id,
+        "text-000700"
+    );
     let connection = db.dsp(&dsp).unwrap();
     connection
         .exec(
@@ -403,6 +408,11 @@ async fn bursts_and_old_retries_edits_files_and_refiling_rebase_complete_windows
     )
     .unwrap();
     assert_eq!(there.messages[0].id, "text-000100");
+    // The destination keeps its own number. The text still shows where it was sent.
+    let last = there.conversation.last.unwrap();
+    assert_eq!(there.conversation.number.as_deref(), Some("+12065550102"));
+    assert_eq!(last.number.as_deref(), Some("+12065550101"));
+    assert!(last.moved);
     // An unaffected conversation can advance the DSP revision; that must rebase without refusing.
     changed_conversation(&connection, slack.id()).unwrap();
     let again = read(
