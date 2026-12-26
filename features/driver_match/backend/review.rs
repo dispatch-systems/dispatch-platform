@@ -196,13 +196,16 @@ pub(crate) fn suggest(sides: &[Side<'_>], apart: &BTreeSet<ApartKey<'_>>) -> Vec
 /// The days one person worked, where both people's sources were collected, and how many of
 /// them the other worked too. `None` with fewer than two such days, which say nothing.
 pub(crate) fn worked_days(
-    one: &BTreeSet<String>,
-    other: &BTreeSet<String>,
-    one_collected: &BTreeSet<String>,
-    other_collected: &BTreeSet<String>,
+    one: &BTreeSet<&String>,
+    other: &BTreeSet<&String>,
+    one_collected: &BTreeSet<&String>,
+    other_collected: &BTreeSet<&String>,
 ) -> Option<Evidence> {
-    let window: BTreeSet<&String> = one_collected.intersection(other_collected).collect();
-    let days: Vec<&String> = one.iter().filter(|d| window.contains(d)).collect();
+    let window: BTreeSet<&String> = one_collected
+        .intersection(other_collected)
+        .copied()
+        .collect();
+    let days: Vec<&String> = one.iter().copied().filter(|d| window.contains(d)).collect();
     if days.len() < 2 {
         return None;
     }

@@ -128,17 +128,20 @@ fn pair(
 
 /// The days a person worked, and the days the sources that know them were collected for:
 /// none while no source says when they worked.
-fn worked(ids: &[(&IdRow, Source)], days: &Days) -> Option<(BTreeSet<String>, BTreeSet<String>)> {
+fn worked<'a>(
+    ids: &[(&IdRow, Source)],
+    days: &'a Days,
+) -> Option<(BTreeSet<&'a String>, BTreeSet<&'a String>)> {
     let mut worked = BTreeSet::new();
     let mut collected = BTreeSet::new();
     let mut any = false;
     for (row, source) in ids {
         if let Some(set) = days.of(&(*source, row.external_id.clone())) {
-            worked.extend(set.iter().cloned());
+            worked.extend(set);
             any = true;
         }
         if let Some(set) = days.collected.get(source) {
-            collected.extend(set.iter().cloned());
+            collected.extend(set);
         }
     }
     any.then_some((worked, collected))

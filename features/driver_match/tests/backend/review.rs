@@ -121,27 +121,12 @@ fn a_contact_only_two_share_pairs_them_even_within_one_source() {
 }
 #[test]
 fn days_worked_count_only_where_both_sources_were_collected() {
-    let set = |days: &[&str]| {
-        days.iter()
-            .map(|d| (*d).to_owned())
-            .collect::<BTreeSet<_>>()
-    };
-    let clocked = set(&["2026-09-01", "2026-09-02", "2026-09-04"]);
-    let drove = set(&[
-        "2026-09-01",
-        "2026-09-02",
-        "2026-09-03",
-        "2026-09-04",
-        "2026-09-09",
-    ]);
-    let paycom = set(&["2026-09-01", "2026-09-02", "2026-09-03", "2026-09-04"]);
-    let amazon = set(&[
-        "2026-09-01",
-        "2026-09-02",
-        "2026-09-03",
-        "2026-09-04",
-        "2026-09-09",
-    ]);
+    let [first, second, third, fourth, ninth] =
+        [1, 2, 3, 4, 9].map(|day| format!("2026-09-{day:02}"));
+    let clocked = BTreeSet::from([&first, &second, &fourth]);
+    let drove = BTreeSet::from([&first, &second, &third, &fourth, &ninth]);
+    let paycom = BTreeSet::from([&first, &second, &third, &fourth]);
+    let amazon = BTreeSet::from([&first, &second, &third, &fourth, &ninth]);
     let days = worked_days(&drove, &clocked, &amazon, &paycom).unwrap();
     assert_eq!((days.same, days.of), (Some(3), Some(4)));
 }
