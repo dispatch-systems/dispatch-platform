@@ -27,6 +27,10 @@ impl Numbers {
         let phones = phone_names(db, dsp, line)?;
         Self::with_phones(db, dsp, line, phones)
     }
+    /// Contacts shows saved names and blocked numbers, but never names a sending phone.
+    pub(super) fn for_contacts(db: &Store, dsp: &str, line: Option<&str>) -> Result<Self> {
+        Self::with_phones(db, dsp, line, HashMap::new())
+    }
     /// The inbox also lists these phones, in pairing order, with their health as of the answer.
     pub fn for_inbox(db: &Store, dsp: &str, line: Option<&str>) -> Result<(Self, Vec<Device>)> {
         let devices = db.phones_devices(dsp, line)?;
