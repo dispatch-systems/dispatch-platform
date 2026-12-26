@@ -217,6 +217,9 @@ impl Store {
                     409,
                 )?;
             }
+            // Count at the first missing key. Each insert adds one queued job of a
+            // known kind, and no other writer can change the count in this transaction.
+            let mut active = None;
             requests
                 .iter()
                 .zip(&connections)
@@ -225,11 +228,11 @@ impl Store {
                     if let Some(row) = existing {
                         return self.public_job(row);
                     }
-                    ensure(
-                        self.jobs.count(ACTIVE_COUNT, [id, &known])? < capacity,
-                        "queue_full",
-                        429,
-                    )?;
+                    let count = match active {
+                        Some(count) => count,
+                        None => self.jobs.count(ACTIVE_COUNT, [id, &known])?,
+                    };
+                    ensure(count < capacity, "queue_full", 429)?;
                     let job = self.insert_job(
                         id,
                         actor,
@@ -238,6 +241,7 @@ impl Store {
                         connection.revision,
                         request,
                     )?;
+                    active = Some(count + 1);
                     self.public_job(self.job_row(&job, None)?)
                 })
                 .collect()

@@ -59,6 +59,35 @@ fn only_a_kind_a_registered_collector_collects_is_queued() {
     }
 }
 
+#[cfg(all(feature = "timecard", feature = "vans"))]
+#[test]
+fn a_replayed_job_limits_the_batch_without_taking_another_slot() {
+    crate::install();
+    let (_root, store, dsp) = crate::testing::bootstrapped();
+    let cortex = dispatch_cortex::PROVIDER;
+    let paycom = dispatch_paycom::PROVIDER;
+    for provider in [cortex, paycom] {
+        crate::testing::ready_connection(&store, &dsp, provider).unwrap();
+    }
+    let vans = ("fleet".into(), cortex, json!({"collection":"vans"}));
+    let queued = store
+        .enqueue_batch(&dsp, None, std::slice::from_ref(&vans))
+        .unwrap();
+    // Paycom alone would fit. The fleet job limits this batch to five active jobs.
+    let mut requests: Vec<_> = (1..=5)
+        .map(|n| (format!("sync-{n}"), paycom, json!({})))
+        .collect();
+    requests.insert(1, vans);
+    let error = store.enqueue_batch(&dsp, None, &requests).unwrap_err();
+    assert_eq!((error.code.as_str(), error.status), ("queue_full", 429));
+    assert_eq!(store.recent_jobs(Some(&dsp)).unwrap().len(), 1);
+
+    let jobs = store.enqueue_batch(&dsp, None, &requests[..5]).unwrap();
+    assert_eq!(jobs.len(), 5);
+    assert_eq!(jobs[1].id, queued[0].id);
+    assert_eq!(store.recent_jobs(Some(&dsp)).unwrap().len(), 5);
+}
+
 #[test]
 fn queued_jobs_beyond_unknown_and_ineligible_pages_remain_claimable() {
     crate::install();
