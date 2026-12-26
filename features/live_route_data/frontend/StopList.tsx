@@ -28,7 +28,7 @@ function Parcel({ parcel: p, time }: { parcel: LiveParcel; time: Clock }) {
         </span>
         <ChevronDown size={14} />
       </button>
-      <div className="lr-disclosure" inert={!open}>
+      <div className="lr-disclosure" inert={!open} aria-hidden={!open}>
         <div>
           <dl>
             {p.order && (
@@ -139,7 +139,7 @@ const StopRow = memo(function StopRow({
         {at != null && <span>{time(at)}</span>}
         <ChevronDown size={15} />
       </button>
-      <div className="lr-disclosure" inert={!active}>
+      <div className="lr-disclosure" inert={!active} aria-hidden={!active}>
         <div>
           <div className="lr-times">
             <span>

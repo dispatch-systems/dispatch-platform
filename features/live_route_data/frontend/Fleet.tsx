@@ -113,7 +113,7 @@ export function Fleet({ drivers, time, search, onSearch, hovered, highlight, cho
                 <span>{rows.length}</span>
                 <ChevronDown size={15} />
               </button>
-              <div className="lr-disclosure" inert={!open}>
+              <div className="lr-disclosure" inert={!open} aria-hidden={!open}>
                 <div>
                   {rows.map((d) => (
                     <button

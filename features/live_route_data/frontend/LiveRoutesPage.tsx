@@ -57,7 +57,7 @@ function Board({ data }: { data: LiveRoutes }) {
   return (
     <div className="lr-board" data-open={!!driver} data-stop={!!stop}>
       <div className="lr-list">
-        <section className="lr-fleet" aria-label="Drivers" inert={!!driver}>
+        <section className="lr-fleet" aria-label="Drivers" inert={!!driver} aria-hidden={!!driver}>
           <Fleet
             drivers={visible}
             time={time}
