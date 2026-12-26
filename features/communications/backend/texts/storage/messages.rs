@@ -46,6 +46,8 @@ pub trait TextStore {
         dsp: &str,
         line: Option<&str>,
     ) -> Result<Vec<TextConversation>>;
+    /// How many of the line's listed numbers wait.
+    fn count_waiting_communications_texts(&self, dsp: &str, line: Option<&str>) -> Result<usize>;
     /// The numbers' conversations of the line `line` answered, but those of numbers it blocked,
     /// the latest first, before `before` (when last written in, and the ID), the latest `most`.
     fn answered_communications_texts(
@@ -246,6 +248,13 @@ macro_rules! waiting_since {
 fn listed() -> String {
     format!("kind='number' AND line IS ?1 AND number NOT IN {BLOCKED}")
 }
+/// The listed numbers of the line `?1` waiting on an answer.
+fn waiting() -> String {
+    format!(
+        "FROM communications_text_conversations WHERE state='waiting' AND {}",
+        listed()
+    )
+}
 /// A text waiting to be filed, as `Unfiled` reads it, with the line of its phone, from `t`.
 const UNFILED: &str = "t.id,t.number,t.at,t.sent_by,d.line FROM phones_texts t \
                        JOIN phones_devices d ON d.id=t.device_id \
@@ -283,13 +292,14 @@ impl TextStore for Store {
         line: Option<&str>,
     ) -> Result<Vec<TextConversation>> {
         self.dsp(dsp)?.query_as(
-            &format!(
-                "SELECT * FROM communications_text_conversations WHERE state='waiting' \
-                 AND {} ORDER BY waiting_since,id",
-                listed()
-            ),
+            &format!("SELECT * {} ORDER BY waiting_since,id", waiting()),
             [line],
         )
+    }
+    fn count_waiting_communications_texts(&self, dsp: &str, line: Option<&str>) -> Result<usize> {
+        Ok(self
+            .dsp(dsp)?
+            .count(&format!("SELECT count(*) {}", waiting()), [line])? as usize)
     }
     fn answered_communications_texts(
         &self,

@@ -87,6 +87,8 @@ pub trait ConversationStore {
     ) -> Result<bool>;
     /// The conversations waiting, the longest waiting first.
     fn waiting_communications(&self, dsp: &str) -> Result<Vec<Conversation>>;
+    /// How many conversations wait, including each one listed under a group.
+    fn count_waiting_communications(&self, dsp: &str) -> Result<usize>;
     /// Every conversation with a message, the latest first.
     fn communications_with_messages(&self, dsp: &str) -> Result<Vec<Conversation>>;
     /// The conversations `ids` name, in no order.
@@ -97,6 +99,8 @@ pub trait ConversationStore {
     /// one with an answer noted on its way to Slack.
     fn forget_empty_communications(&self, dsp: &str, team: &str) -> Result<()>;
 }
+
+const WAITING: &str = "FROM communications_conversations WHERE state='waiting'";
 
 impl ConversationStore for Store {
     fn communications_conversation(&self, dsp: &str, id: &str) -> Result<Option<Conversation>> {
@@ -155,11 +159,13 @@ impl ConversationStore for Store {
         })
     }
     fn waiting_communications(&self, dsp: &str) -> Result<Vec<Conversation>> {
-        self.dsp(dsp)?.query_as(
-            "SELECT * FROM communications_conversations WHERE state='waiting' \
-             ORDER BY waiting_since,id",
-            [],
-        )
+        self.dsp(dsp)?
+            .query_as(&format!("SELECT * {WAITING} ORDER BY waiting_since,id"), [])
+    }
+    fn count_waiting_communications(&self, dsp: &str) -> Result<usize> {
+        Ok(self
+            .dsp(dsp)?
+            .count(&format!("SELECT count(*) {WAITING}"), [])? as usize)
     }
     fn communications_with_messages(&self, dsp: &str) -> Result<Vec<Conversation>> {
         self.dsp(dsp)?.query_as(
